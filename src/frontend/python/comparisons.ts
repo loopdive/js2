@@ -26,6 +26,8 @@ import { isNumber } from "./objects/integer-values.js";
 import { comparedExactly } from "./objects/integers.js";
 import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
+import { isCollection } from "./collection-type.js";
+import { askDeque, isDequeValue } from "./deques.js";
 import { nameOf } from "./type-names.js";
 import { irTypeOf, isInt, isList, isNumeric, OBJECT, partsOf, type ValueType } from "./types.js";
 
@@ -57,7 +59,7 @@ function compare(
         requireIdentity([left, right], at);
         return comparisonOfObjects(body, operator, boxed(body, left, at), boxed(body, right, at)).id;
       }
-      if ((isList(left.type) || isDict(left.type)) && left.type === right.type)
+      if ([isList, isDict, isCollection].some((is) => is(left.type)) && left.type === right.type)
         return unless(
           body,
           operator === "is not",
@@ -110,6 +112,10 @@ function equal(
     return unless(body, isNegated, askDict(body, "_equal", [left, right], at).id);
   if (isSetValue(left) && isSetValue(right))
     return unless(body, isNegated, askSet(body, "_equal", [left, right], at).id);
+  if (isDequeValue(left) && isDequeValue(right)) {
+    requireEquality(body, left.type.element, at);
+    return unless(body, isNegated, askDeque(body, "_equal", [left, right], at).id);
+  }
   if (isOptionalValue(left)) return unless(body, isNegated, equalOptional(body, left, right, at));
   if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
   if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
@@ -136,6 +142,10 @@ function inOrder(
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
   }
+  if (isDequeValue(left) && isDequeValue(right)) {
+    const [one, other] = [left, right].map((deque) => askDeque(body, "_listed", [deque], at));
+    return inOrder(body, operator, one!, other!, at);
+  }
   if (isListValue(left) && isListValue(right)) {
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     const orSame = truthConstant(body, operator.length === 2);
@@ -152,12 +162,16 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const value = isDict(type) || isList(type) ? heldBy(body, type, 0, given) : given;
+  const value = isDict(type) || isList(type) || isDequeValue(container) ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element) {
     requireEquality(body, value.type, at);
     return body.callListPrelude("_contains", container, value).id;
+  }
+  if (isDequeValue(container) && value.type === container.type.element) {
+    requireEquality(body, value.type, at);
+    return askDeque(body, "_contains", [container, value], at).id;
   }
   if (container.type === "str" && value.type === "str") return body.callPrelude("_text_contains", container, value).id;
   if (isTupleValue(container)) {

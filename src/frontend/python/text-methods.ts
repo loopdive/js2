@@ -44,7 +44,7 @@ export function callTextMethod(
 
 function textsToJoin(body: PythonBody, texts: Expression): PythonValue {
   if (isGenerator(texts)) return comprehension(body, texts);
-  if (isEmpty(texts)) return body.valueAs(texts, listOf("str"), "the texts");
+  if (isEmpty(body, texts)) return body.valueAs(texts, listOf("str"), "the texts");
   const value = required(body, lowerOnce(body, texts), "_none_not_joinable");
   return hasAny(value) ? askAny(body, "_iterate_to_join", [value], texts) : iterableOf(body, value, texts);
 }

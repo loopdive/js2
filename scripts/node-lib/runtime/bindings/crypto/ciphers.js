@@ -3,7 +3,7 @@
 /** `CipherBase` of Node's C++ (`src/crypto/crypto_cipher.cc`). */
 const { library } = requireBuiltin;
 const { bytesOf, encoded, failure, opensslFailure } = library.internalBinding("crypto/bytes");
-const { cipherNamed } = library.internalBinding("crypto/cipher-list");
+const { knownCipher } = library.internalBinding("crypto/cipher-list");
 const { MOST_BYTES, messageFor, unsupportedState } = library.internalBinding("crypto/cipher-messages");
 
 const NO_TAG_LENGTH = -1;
@@ -54,8 +54,7 @@ class CipherBase {
   #tag;
 
   constructor(encrypts, name, key, iv, tagLength, ctsMode, xtsStandard) {
-    const cipher = cipherNamed(name);
-    if (cipher === undefined) throw failure(new Error("Unknown cipher"), "ERR_CRYPTO_UNKNOWN_CIPHER");
+    const cipher = knownCipher(name);
     const start = new Uint8Array(iv === null ? 0 : bytesOf(iv));
     if (!cipher.isStart(start.length))
       throw failure(new TypeError("Invalid initialization vector"), "ERR_CRYPTO_INVALID_IV");

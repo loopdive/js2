@@ -13,9 +13,9 @@ import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-protot
 import { needsProvenCopy, withHoles } from "./array-copies.js";
 import { type ArrayMethod, isCopying } from "./array-methods.js";
 import { methodOf } from "./array-calls.js";
-import { ArrayUses, isNumberOrHole } from "./array-uses.js";
+import { ArrayUses } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
+import { isNullish, isNumber, isWhole, join, type Known, objectsOf, UNDEFINED } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { NumberMemoryUses } from "./number-memory-uses.js";
 import {
@@ -120,7 +120,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     if (form !== "growing") continue;
     const isUnchanged = isPlainLiteral(array.origin.at) && !uses.changed.has(array);
     if (isUnchanged && !(printed.has(array) && hasOmission(array)))
-      accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
+      accepted.set(array, { elements: fixedElementsOf(array, elements), form: "fixed" });
     else setAll([array], kindOfAll([array], accepted, NO_ARRAYS, printed));
   }
   const kindOf = ({ types, open }: Known): ArrayKind | undefined => {
@@ -179,9 +179,16 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     return !open && types.has(object) && [...types].every((type) => typeof type !== "string");
   }
 
-  function kindHeldBy(array: AbstractObject): "number" | "value" | undefined {
+  function fixedElementsOf(array: AbstractObject, elements: ArrayKind["elements"]): ElementKind {
+    if (isPacked(array)) return "int32";
+    return elements === "value" ? "value" : "number";
+  }
+
+  function kindHeldBy(array: AbstractObject): ElementKind | undefined {
     const { types, open } = array.indexed();
     if (open) return undefined;
-    return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
+    const present = [...types].filter((type) => type !== "undefined");
+    if (present.length === 0 || !present.every(isNumber)) return "value";
+    return present.every(isWhole) ? "int32" : "number";
   }
 }

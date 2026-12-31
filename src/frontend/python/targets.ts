@@ -4,6 +4,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { isDict } from "./dictionaries.js";
 import { indexed, indexType, storeElement, unpacked } from "./containers.js";
+import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { changeField, readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
@@ -104,7 +105,8 @@ export function targetType(body: PythonBody, target: Expression): ValueType | un
   const object = held && withoutNothing(held);
   if (!object || object === OBJECT) return object;
   if (target.kind === "index" && isAny(object)) return body.module.any;
-  if (target.kind === "index") return isList(object) ? object.element : isDict(object) ? object.value : undefined;
+  if (target.kind === "index")
+    return isList(object) || isDeque(object) ? object.element : isDict(object) ? object.value : undefined;
   return isInstance(object) ? object.field(target.name) : undefined;
 }
 

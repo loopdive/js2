@@ -11,7 +11,7 @@ import {
 } from "../../../ir/runtime/vector-callables.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
-import { HOLE_F64_BITS } from "../../../shared/contracts/f64-value-markers.js";
+import { HOLE_F64_BITS, NO_WORD } from "../../../shared/contracts/f64-value-markers.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -298,12 +298,16 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
       });
     case "elem-set.externref":
       return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "default" } });
+    case "elem-set.i32":
+      return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "word", value: NO_WORD } });
     case "append.f64":
       return vectorAppendBody(types);
     case "slice.f64":
+    case "slice.i32":
     case "slice.externref":
       return vectorSliceBody(types);
     case "fill.f64":
+    case "fill.i32":
     case "fill.externref":
       return vectorFillBody(types);
     case "new-typed.i8":

@@ -7,7 +7,7 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js";
-import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
+import { mapArray, type IrFunction, type IrInstr, type IrModule } from "../nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
 import { answerElementTests } from "../passes/answer-element-tests.js";
@@ -358,6 +358,7 @@ function hasIntegerMath(fn: IrFunction): boolean {
   return packed.someRow((row) => {
     const kind = packed.kindOf(row);
     if (kind === Kind.if || kind === Kind.intrinsic) return true;
+    if (kind === Kind.const) return isNegativeZero(packed.sources[row]!);
     const op = packed.operationOf(row);
     return (
       op === Op["f64.neg"] ||
@@ -368,6 +369,10 @@ function hasIntegerMath(fn: IrFunction): boolean {
     );
   });
 }
+
+/** One can be the operand of `x + -0`, which is no work for an integer. */
+const isNegativeZero = (instr: IrInstr): boolean =>
+  instr.kind === "const" && instr.value.kind === "f64" && Object.is(instr.value.value, -0);
 
 /** Uses integer division and integer math where a quotient is proven. Answers whether `ranges` still hold. */
 function divideNumbers(functions: IrFunction[], ranges: ProgramRanges, { passes }: Pipeline): boolean {

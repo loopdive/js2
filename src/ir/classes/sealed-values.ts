@@ -7,6 +7,8 @@
  * A dynamic value made of a reference stays known to the builder as such (`boxOperand`). So an instance that goes from
  * a field into an access, an argument or a result is never cast: the dynamic value beside it has no use and is dropped.
  */
+import { returnsCallOf } from "../../shared/function-returns.js";
+import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { isA } from "../core/node-questions.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -48,6 +50,17 @@ export function unboxed(builder: IrFunctionBuilder, value: IrValueId, type: IrTy
   if (type.kind === "string") return builder.emitDynToString(value);
   return irTypeIsBoolean(type) ? builder.emitDynTruthy(value) : builder.emitUnbox(value, JS_TAG_IDS.NumberF64);
 }
+
+/**
+ * (#10725) `value`, which the direct `call` gave, in the type that the declaration answers other calls with: what stores
+ * it is planned for that. A `return` converts what it gets, and a tail call has no code behind it (§15.10).
+ */
+export const resultOfCall = (
+  builder: IrFunctionBuilder,
+  call: ts.CallExpression,
+  value: IrValueId,
+  planned: IrType | null | undefined,
+): IrValueId => (planned && !returnsCallOf(call) ? unboxed(builder, value, planned) : value);
 
 /** ToNumber of `value` as an f64, which the facts say is a number or undefined. */
 export const numberOf = (builder: IrFunctionBuilder, value: IrValueId, mayBeUndefined: boolean): IrValueId => {

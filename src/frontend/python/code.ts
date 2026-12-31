@@ -33,6 +33,7 @@ import {
 } from "./module.js";
 import { isOptional, nothing, type OptionalType, OptionalTypes } from "./optionals.js";
 import { UnionTypes } from "./unions.js";
+import { DequeTypes } from "./deques.js";
 import { DictTypes } from "./dictionaries.js";
 import { SetTypes } from "./sets.js";
 import { type ObjectKnowledge, TRANSLATE_AGAIN } from "./objects/knowledge.js";
@@ -120,6 +121,7 @@ export class PythonCode implements ModuleStorage {
   readonly tuples = new TupleTypes(() => this.classId());
   readonly dicts = new DictTypes((elements) => this.tuples.of(elements));
   readonly sets = new SetTypes((elements) => this.tuples.of(elements));
+  readonly deques = new DequeTypes((elements) => this.tuples.of(elements));
   readonly exceptions: Exceptions;
   readonly unions = new UnionTypes(() => this.classId());
   readonly optionals = new OptionalTypes((element) => this.tuples.of([element]));

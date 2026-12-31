@@ -12,6 +12,7 @@ import { isGlobalObject } from "./built-ins.js";
 import {
   add,
   arithmetic,
+  fraction,
   BOOLEAN,
   From,
   isNothing,
@@ -19,9 +20,10 @@ import {
   type Known,
   logical,
   NONE,
-  NUMBER,
   INT32,
   map,
+  isNumber,
+  keep,
   numeric,
   only,
   objectsOf,
@@ -50,7 +52,7 @@ import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
 import { nameInList } from "./listed-names.js";
-import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
+import { isBitOperation, isNegativeInt32, isOnlyInt32, leavesWhole, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import { type Audit, isGlobalObjectName } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
@@ -492,7 +494,9 @@ export class Evaluation {
         ? add(a, b)
         : isBitOperation(node)
           ? toInt32(arithmetic(a, b))
-          : arithmetic(a, b);
+          : leavesWhole(node)
+            ? fraction(arithmetic(a, b))
+            : arithmetic(a, b);
     if (kind >= api.SyntaxKind.FirstAssignment && kind <= api.SyntaxKind.LastAssignment)
       this.stores.assign(left, shortCircuit ? b : value);
     return value;
@@ -502,7 +506,7 @@ export class Evaluation {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
     this.flow.conversions.addOperands(value);
-    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
+    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : keep(numeric(value), isNumber);
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;
     const result = this.#stepped(node, value);
@@ -517,7 +521,7 @@ export class Evaluation {
     const symbol = limit && this.symbolOf(step.operand as ts.Identifier);
     if (!symbol || !isOnlyInt32(value) || !this.names.isWrittenOnlyBy(symbol, step)) return numeric(value);
     const below = this.expression(limit);
-    return below.open ? NUMBER : map(below, (type) => (type === "int32" ? type : "number"));
+    return below.open ? numeric(value) : map(below, (type) => (type === "int32" ? type : "whole"));
   }
 
   #access(node: Access): Reached {
