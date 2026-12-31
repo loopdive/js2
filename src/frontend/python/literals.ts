@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Lists and dictionaries as the program writes them out, whose values can be of several types. */
 import { commonType } from "./common-types.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { isDict, newDict, setItem } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
@@ -90,7 +90,7 @@ function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueT
 }
 
 /** The elements of `tuple` in a list. */
-export function listOfTuple(body: PythonBody, tuple: TupleValue, at: Node): PythonValue {
+export function listOfTuple(body: PythonBody, tuple: TupleValue, at: Node): ListValue {
   const { elements } = tuple.type;
   const type = commonType(body.module, elements, false)!;
   const element = elementsOf(body, tuple);

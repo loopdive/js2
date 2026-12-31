@@ -35,6 +35,7 @@ const FIXTURES = [
   "numbers",
   "optionals",
   "tuples",
+  "long-tuples",
   "unions",
 ];
 const NODE = `class Node:
