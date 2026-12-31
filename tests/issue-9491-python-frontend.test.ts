@@ -158,7 +158,7 @@ it("refuses what it would not run as Python does", () => {
     "class A:\n    def f(self) -> int:\n        return __g()": /the function '_A__g' is not defined or not supported/,
     "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
     "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
-      /'list' can be the method of the class here/,
+      /'list' can be a member of the class here/,
     "list = 3\nx: list[int] = [1]": /the program gives 'list' another meaning/,
     "class A:\n    'a' if print('hi') else 'b'": /code in a class is not supported/,
     [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,
