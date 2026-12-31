@@ -4,7 +4,7 @@ import type { Group } from "./group.js";
 import { squareRoot, times } from "./group.js";
 import type { Residue } from "./modulus.js";
 import { Modulus } from "./modulus.js";
-import { bytesOfNumber, numberOfBytes } from "./number-bytes.js";
+import { bitsOf, bytesOfNumber, numberOfBytes } from "./number-bytes.js";
 
 /** In hexadecimal digits; `base` is a point as bytes. */
 export interface CurveNumbers {
@@ -41,7 +41,7 @@ export class Curve implements Group<Point> {
     this.#field = field;
     this.order = number(order);
     this.scalars = new Modulus(this.order);
-    this.size = Math.ceil(field.number.toString(2).length / 8);
+    this.size = Math.ceil(bitsOf(field.number) / 8);
     this.#a = field.from(number(a));
     this.#b = field.from(number(b));
     this.#tripleB = field.from(3n * number(b));
@@ -121,6 +121,10 @@ export class Curve implements Group<Point> {
     return this.point(x, y % 2n === last ? y : field.number - y);
   }
 
+  /** Whether `number` can be a secret one, or half of a signature. */
+  isScalar(number: bigint): boolean {
+    return number > 0n && number < this.order;
+  }
   /** The public point of the secret number `scalar`. */
   publicOf(scalar: bigint): Point {
     return times(this, this.base, scalar);

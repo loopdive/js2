@@ -141,6 +141,26 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   // Its functions that wait take a signal, and listen to it.
   ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
   [
+    "internal/crypto/keys",
+    ["aes", "cfrg", "chacha20_poly1305", "ec", "mac", "rsa"].map((name) => ({
+      name: `internal/crypto/${name}`,
+      members: ["toCryptoKey"],
+    })),
+  ],
+  // By the words of the algorithms' names, which may be written small.
+  [
+    "internal/crypto/webcrypto",
+    Object.entries({
+      rsa: ["RSA", "RSASSA"],
+      ec: ["ECDH", "ECDSA"],
+      cfrg: ["Ed25519", "Ed448", "X25519", "X448"],
+      diffiehellman: ["ECDH", "X25519", "X448"],
+    }).map(([name, words]) => ({
+      name: `internal/crypto/${name}`,
+      members: [...words, ...words.map((word) => word.toLowerCase())],
+    })),
+  ],
+  [
     "net",
     [
       { name: "cluster", members: ["cluster"] },
@@ -284,11 +304,25 @@ const ownPart = (
 });
 
 const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
+const KEY_PAIR_JOBS = ["keygen", "rsa", "ec", "cfrg"].map((name) => `internal/crypto/${name}`);
+const RSA_CIPHERS = ["publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt"];
+/** What can hold a key of two parts. */
+const KEY_PAIRS = [
+  ...["createPrivateKey", "createPublicKey", "internal/crypto/diffiehellman", "internal/crypto/sig"],
+  ...KEY_PAIR_JOBS,
+  ...RSA_CIPHERS,
+];
 /** By the binding: the files of Node that call it, and the public functions that do where the file has others too. */
 const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS]],
-  ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS]],
+  ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
+  ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
   ["crypto/cipher-jobs", SECRET_KEY_JOBS],
+  ["crypto/key-documents", KEY_PAIRS],
+  ["crypto/key-pair-jobs", KEY_PAIR_JOBS],
+  ["crypto/key-agreement", ["internal/crypto/diffiehellman"]],
+  ["crypto/signatures", ["internal/crypto/sig", ...KEY_PAIR_JOBS]],
+  ["crypto/rsa-ciphers", ["internal/crypto/rsa", ...RSA_CIPHERS]],
+  ["cryptography/named-curves", ["getCurves", ...KEY_PAIRS]],
   ["fs/copy", ["internal/fs/cp/cp-sync"]],
   ["fs/requests", ["internal/async_hooks"]],
   ["async_wrap/hooks", ["internal/promise_hooks"]],

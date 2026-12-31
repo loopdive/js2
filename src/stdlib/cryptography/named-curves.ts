@@ -75,9 +75,9 @@ const NUMBERS: Record<string, CurveNumbers> = {
 const made = new Map<string, Curve>();
 
 export const curveNames = Object.keys(NUMBERS);
+export const curveNumbers = (name: string): CurveNumbers => NUMBERS[name]!;
 
 export function curveNamed(name: string): Curve | undefined {
-  const numbers = Object.hasOwn(NUMBERS, name) ? NUMBERS[name] : undefined;
-  if (numbers && !made.has(name)) made.set(name, new Curve(numbers));
+  if (Object.hasOwn(NUMBERS, name) && !made.has(name)) made.set(name, new Curve(curveNumbers(name)));
   return made.get(name);
 }
