@@ -131,9 +131,8 @@ describe("#10280 properties of a required value", { timeout: 120_000 }, () => {
     const files = { "a.js": "exports.value = 1;" };
     const value = await entryValue(entry + "module.exports = 10 * a + (vm.isContext({}) ? 4 : 3);", files);
     expect(value).toBe(13);
-    await expect(entryValue(entry + "module.exports = vm.Script;", files)).rejects.toMatchObject({
-      code: "MODULE_NOT_FOUND",
-    });
+    // (#10762) Node's own.
+    expect(await entryValue(entry + "module.exports = typeof vm.Script;", files)).toBe("function");
   });
 
   it("reports missing JSON only on edges kept by the static ES graph", () => {

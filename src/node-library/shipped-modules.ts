@@ -63,9 +63,11 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util/types",
   "v8",
   "zlib",
-  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  // Behind the others, which limits reordering in the generated sources.
   "cluster",
   "domain",
+  "module",
+  "vm",
 ]);
 
 /**
@@ -89,7 +91,6 @@ export function shippedModule(
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
-/** ESM vm imports need the importing Script texts, so vm cannot be a Node image or CommonJS loader module. */
 export const importsVm = (specifier: string): boolean => specifier === "vm" || specifier === "node:vm";
 
 const MODULE_NAME = /["'](?:node:)?([\w/]+)["']/g;
@@ -124,6 +125,4 @@ export const mayReadGlobal = (files: Readonly<Record<string, string>>): boolean 
 
 /** Whether a text of `files` may import one, for a program that then loads their texts. */
 export const mayImportNodeModule = (files: Readonly<Record<string, string>>): boolean =>
-  Object.values(files).some((text) =>
-    [...text.matchAll(MODULE_NAME)].some(([, name]) => importsVm(name!) || SHIPPED_MODULES.has(name!)),
-  );
+  Object.values(files).some((text) => [...text.matchAll(MODULE_NAME)].some(([, name]) => SHIPPED_MODULES.has(name!)));
