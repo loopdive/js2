@@ -1,25 +1,33 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9623) JSON.parse makes its objects with the strings by which the program reads them. */
 import { describe, expect, it } from "vitest";
-import { programNames } from "../src/runtime/wasmgc/values/json-parse-key.js";
+import { programNames } from "../src/runtime/wasmgc/values/json-names.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { buildNumberProgram, expectedNumber, numberProgramSource } from "./helpers/number-programs.js";
 
 const names = Array.from({ length: 150 }, (_, i) => `name${i}`);
-const place = (name: string) => nativeStringLiteralHash(name) & 63;
 
-describe("the names a parse starts with", () => {
-  it("stand where their hash puts them, the first one of a place first", () => {
-    const init = programNames({ nativeStrTypeIdx: 1 }, 2, new Map(names.map((name, i) => [name, i])));
-    expect(init).toHaveLength(65);
-    expect(init.at(-1)).toEqual({ op: "sequence.new_fixed", type: 2, length: 64 });
-    init.slice(0, 64).forEach((op, i) => {
-      const first = names.findIndex((name) => place(name) === i);
-      expect(op).toEqual(first < 0 ? { op: "object.null", type: 1 } : { op: "global.get", index: first });
+describe("the names of the program that a parse finds", () => {
+  it("stand from the place of their hash on, before the first empty place, beside their hashes", () => {
+    const table = programNames(
+      { nativeStrTypeIdx: 1 },
+      { names: 2, hashes: 3 },
+      names.map((name, i) => [name, i]),
+    );
+    const size = 512;
+    expect(table.names.at(-1)).toEqual({ op: "sequence.new_fixed", type: 2, length: size });
+    expect(table.hashes.at(-1)).toEqual({ op: "sequence.new_fixed", type: 3, length: size });
+    names.forEach((name, i) => {
+      const hash = nativeStringLiteralHash(name);
+      let place = hash & (size - 1);
+      for (; !(table.names[place]!.op === "global.get" && table.names[place]!.index === i); place = (place + 1) % size)
+        expect(table.hashes[place]).not.toEqual({ op: "i32.const", value: 0 });
+      expect(table.hashes[place]).toEqual({ op: "i32.const", value: hash });
     });
+    expect(table.names.filter(({ op }) => op === "object.null")).toHaveLength(size - names.length);
   });
 
-  // Several of these names share a place, so a parse replaces names of the program by others and has them back later.
+  // More names than a parse keeps, so some are found in the program's table again and again.
   const text = JSON.stringify([
     Object.fromEntries(names.map((name, i) => [name, i])),
     Object.fromEntries(names.map((name, i) => [`other${name}`, i])),

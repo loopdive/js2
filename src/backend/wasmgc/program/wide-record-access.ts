@@ -49,7 +49,8 @@ export type WideAccess =
   | { readonly kind: "probe" }
   | { readonly kind: "ownWrite" }
   | { readonly kind: "set" }
-  | { readonly kind: "define" };
+  | { readonly kind: "define" }
+  | { readonly kind: "parsed" };
 
 /** The parameters of every operation start with the object and the key. The value and the last operand follow. */
 const [OBJECT, KEY, VALUE, LAST] = [0, 1, 2, 3];
@@ -96,13 +97,14 @@ export function readBody(
   literal?: {
     readonly found: readonly NeutralInstr[];
     readonly loaded: readonly NeutralInstr[];
-    readonly parent: number;
-    readonly probe: NeutralInstr;
+    /** Looks into the table of the prototype before the general Get does. */
+    readonly inherited?: { readonly parent: number; readonly probe: NeutralInstr };
   },
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
-  const inherited = literal
-    ? [tee(literal.parent), isNull, miss, literal.probe, get(literal.parent)]
+  const table = literal?.inherited;
+  const inherited = table
+    ? [tee(table.parent), isNull, miss, table.probe, get(table.parent)]
     : [isNull, miss, ...proto];
   return [
     ...findSlot(
@@ -124,7 +126,7 @@ export function writeBody(
   d: WideLayout,
   at: Locals,
   calls: WideCalls,
-  access: Extract<WideAccess, { kind: "set" | "define" }>,
+  access: Extract<WideAccess, { kind: "set" | "define" | "parsed" }>,
   { found, appended }: Record<"found" | "appended", readonly NeutralInstr[]> = { found: [], appended: [] },
 ): NeutralInstr[] {
   const answer = access.kind === "set" ? [n(1)] : [];
@@ -171,6 +173,8 @@ const LAST_OPERAND = {
   ownWrite: () => [],
   set: (d) => [get(LAST), objectIs(d.record), eqz, miss, get(LAST), comparable, ...matchesReference(OBJECT), eqz, miss],
   define: () => [get(LAST), { op: "f64.const", value: FULL_DATA_DESCRIPTOR }, { op: "f64.ne" }, miss],
+  // The parser defines plain data only.
+  parsed: () => [],
 } satisfies Record<WideAccess["kind"], (d: WideLayout) => NeutralInstr[]>;
 
 /** Literal accesses only take hashed strings. A computed symbol keeps its identity and uses the ordinary table's hash. */
