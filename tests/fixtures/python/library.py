@@ -142,13 +142,13 @@ def checked(number: int) -> int:
 
 
 # An exception ends the merge, and the sources are asked for their iterators with the first value.
-merged = heapq.merge([1, 3, 4], [2, 5], key=checked)
+ended = heapq.merge([1, 3, 4], [2, 5], key=checked)
 try:
-    for number in merged:
+    for number in ended:
         print(number)
 except ValueError as error:
-    print(error, list(merged))
+    print(error, list(ended))
 sizes = {1: "a", 5: "b"}
-merged = heapq.merge(sizes, [2])
+grown = heapq.merge(sizes, [2])
 sizes[7] = "c"
-print(list(merged))
+print(list(grown))

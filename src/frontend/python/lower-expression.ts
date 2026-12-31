@@ -49,7 +49,7 @@ import {
   unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
-import { asLongTuple, joinedTuples, STARRED } from "./tuple-operations.js";
+import { asLongTuple, joinedTuples } from "./tuple-operations.js";
 import { adapted, heldBy, isAny } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDictValue } from "./dictionaries.js";
@@ -114,7 +114,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   dict: lowerDict,
   ellipsis: unsupported("'...' is"),
   named: unsupported("':=' is"),
-  starred: (_, at) => refuse(STARRED, at),
+  starred: unsupported("'*' in front of a value is"),
   slice: unsupported("a slice outside of [ ] is"),
   comprehension: (body, at, expected) =>
     isGenerator(at)

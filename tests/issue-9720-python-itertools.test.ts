@@ -12,7 +12,7 @@ it("refuses what it would not run as Python does", () => {
     'from itertools import chain\nchain([1], ["a"])':
       /chain\(tuple\[list\[int\], list\[str\]\]\).* cannot hold a value of type str/,
     "from itertools import chain\nchain.from_list([1])": /'chain' is not defined/,
-    "x = 3\nprint(max(*x))": /'\*' is only supported in a call: in front of/,
+    "x = 3\nprint(max(*x))": /'\*' in front of a value is not supported/,
   };
   for (const [source, reason] of Object.entries(refused))
     expect(() => pythonProgram(source, "m.py"), source).toThrow(reason);
