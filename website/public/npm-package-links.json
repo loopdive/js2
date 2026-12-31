@@ -23,7 +23,10 @@
   "acorn@8.19.2": {
     "types": "https://unpkg.com/acorn@8.19.2/dist/acorn.d.ts",
     "test": "https://github.com/acornjs/acorn/blob/a6778602db10a56c6dec967cb91ccc4472ca5181/test/run.js",
-    "kind": "example"
+    "kind": "runner",
+    "benchmark": {
+      "source": "https://github.com/acornjs/acorn/blob/a6778602db10a56c6dec967cb91ccc4472ca5181/acorn/src/index.js"
+    }
   },
   "ajv@8.21.0": {
     "types": "https://unpkg.com/ajv@8.21.0/dist/ajv.d.ts",
@@ -203,7 +206,12 @@
   },
   "esbuild@0.28.2": {
     "types": "https://unpkg.com/esbuild@0.28.2/lib/main.d.ts",
-    "test": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/scripts/js-api-tests.js"
+    "test": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/scripts/js-api-tests.js",
+    "benchmark": {
+      "source": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/lib/npm/node.ts",
+      "helper": true,
+      "test": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/scripts/end-to-end-tests.js"
+    }
   },
   "escape-html@1.0.3": {
     "types": "https://unpkg.com/@types/escape-html@1.0.4/index.d.ts",
@@ -221,6 +229,13 @@
   "eslint@10.0.3": {
     "types": "https://unpkg.com/eslint@10.0.3/lib/types/index.d.ts",
     "test": "https://github.com/eslint/eslint/blob/bfce7eaa0ec5d6591fd247b7ff57b51e45fb88a1/tests/lib/shared/deep-merge-arrays.js"
+  },
+  "eslint@10.17.0": {
+    "types": "https://unpkg.com/eslint@10.17.0/lib/types/universal.d.ts",
+    "test": "https://github.com/eslint/eslint/blob/730fb46b00b2ab6dc1b977b685972d8b6389950a/tests/lib/linter/apply-disable-directives.js",
+    "benchmark": {
+      "source": "https://github.com/eslint/eslint/blob/730fb46b00b2ab6dc1b977b685972d8b6389950a/lib/linter/linter.js"
+    }
   },
   "esprima@4.0.1": {
     "types": "https://unpkg.com/@types/esprima@4.0.6/index.d.ts",
@@ -437,7 +452,10 @@
   },
   "lodash@4.18.1": {
     "types": "https://unpkg.com/@types/lodash@4.17.28/index.d.ts",
-    "test": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/test/test.js"
+    "test": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/test/test.js",
+    "benchmark": {
+      "source": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/lodash.js"
+    }
   },
   "lru-cache@11.6.6": {
     "types": "https://unpkg.com/lru-cache@11.6.6/dist/esm/index.d.ts",
@@ -462,7 +480,10 @@
   "marked@18.4.4": {
     "types": "https://unpkg.com/marked@18.4.4/lib/marked.d.ts",
     "test": "https://github.com/markedjs/marked/blob/245f1bd3aed0286d8bcc881c2dce0e8a422790f8/test/specs/commonmark/commonmark.0.31.2.json",
-    "kind": "example"
+    "kind": "fixture",
+    "benchmark": {
+      "source": "https://github.com/markedjs/marked/blob/245f1bd3aed0286d8bcc881c2dce0e8a422790f8/src/marked.ts"
+    }
   },
   "md5@2.3.0": {
     "types": "https://unpkg.com/@types/md5@2.3.6/index.d.ts",
@@ -553,6 +574,14 @@
     "types": "https://unpkg.com/parse-json@8.3.0/index.d.ts",
     "test": "https://github.com/sindresorhus/parse-json/blob/6fee59751db59a539fdf53537101a1d7c6378a65/test.js"
   },
+  "path-browserify@1.0.1": {
+    "types": "https://unpkg.com/@types/path-browserify@1.0.3/index.d.ts",
+    "test": "https://github.com/browserify/path-browserify/blob/872fec31a8bac7b9b43be0e54ef3037e0202c5fb/test/index.js",
+    "benchmark": {
+      "source": "https://github.com/browserify/path-browserify/blob/872fec31a8bac7b9b43be0e54ef3037e0202c5fb/index.js",
+      "helper": true
+    }
+  },
   "path-key@4.0.0": {
     "types": "https://unpkg.com/path-key@4.0.0/index.d.ts",
     "test": "https://github.com/sindresorhus/path-key/blob/d5ad08865acad539d2d64655f14987a7ad764451/test.js"
@@ -581,6 +610,13 @@
     "types": "https://unpkg.com/postcss@8.5.35/lib/postcss.d.ts",
     "test": "https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/test/parse.test.ts"
   },
+  "prettier@3.10.3": {
+    "types": "https://unpkg.com/prettier@3.10.3/standalone.d.ts",
+    "test": "https://github.com/prettier/prettier/blob/1e091656dc8fc802b8b555db8ce891fbdc130bca/tests/format/js/_errors_/assignment/format.test.js",
+    "benchmark": {
+      "source": "https://github.com/prettier/prettier/blob/1e091656dc8fc802b8b555db8ce891fbdc130bca/src/standalone.js"
+    }
+  },
   "prettier@3.8.1": {
     "types": "https://unpkg.com/prettier@3.8.1/index.d.ts",
     "test": "https://github.com/prettier/prettier/blob/90983f40dce5e20beea4e5618b5e0426a6a7f4f0/tests/unit/ast-path.js"
@@ -605,6 +641,13 @@
     "types": "https://unpkg.com/@types/react-dom@19.2.7/index.d.ts",
     "test": "https://github.com/facebook/react/blob/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/CSSPropertyOperations-test.js"
   },
+  "react-dom@19.3.1": {
+    "types": "https://unpkg.com/@types/react-dom@19.3.0/server.d.ts",
+    "test": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-dom/src/__tests__/ReactDOMServerIntegrationAttributes-test.js",
+    "benchmark": {
+      "source": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-dom/server.browser.js"
+    }
+  },
   "react-is@19.3.1": {
     "types": "https://unpkg.com/@types/react-is@19.3.0/index.d.ts",
     "test": "https://github.com/react/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-is/src/__tests__/ReactIs-test.js"
@@ -616,7 +659,9 @@
   "react@19.3.1": {
     "types": "https://unpkg.com/@types/react@19.3.4/index.d.ts",
     "test": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react/src/__tests__/React-hooks-arity.js",
-    "kind": "example"
+    "benchmark": {
+      "source": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react/src/ReactClient.js"
+    }
   },
   "readable-stream@4.8.0": {
     "types": "https://unpkg.com/@types/readable-stream@4.0.25/index.d.ts",
@@ -724,7 +769,11 @@
   },
   "typescript@5.9.3": {
     "types": "https://unpkg.com/typescript@5.9.3/lib/typescript.d.ts",
-    "test": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/testRunner/unittests/asserts.ts"
+    "test": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/testRunner/unittests/asserts.ts",
+    "benchmark": {
+      "source": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/compiler/program.ts",
+      "test": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/testRunner/unittests/programApi.ts"
+    }
   },
   "undici-types@8.14.1": {
     "types": "https://unpkg.com/undici-types@8.14.1/index.d.ts",
@@ -768,6 +817,11 @@
   },
   "zod@4.6.7": {
     "types": "https://unpkg.com/zod@4.6.7/index.d.cts",
-    "test": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/v4/classic/tests/string.test.ts"
+    "test": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/v4/classic/tests/string.test.ts",
+    "benchmark": {
+      "source": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/index.ts",
+      "types": "https://unpkg.com/zod@4.6.7/index.d.ts",
+      "test": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/v4/classic/tests/anyunknown.test.ts"
+    }
   }
 }

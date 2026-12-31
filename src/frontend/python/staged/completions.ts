@@ -5,6 +5,8 @@ import { branched, type Joiner } from "./branches.js";
 import type { Evaluator } from "./evaluator.js";
 import { compared } from "./scalars.js";
 import {
+  complex,
+  isComplex,
   type Constant,
   float,
   int,
@@ -63,6 +65,7 @@ const EMPTY = { int: int(0), float: float(0), bool: bool(false), str: str("") } 
 
 /** A value of the type of `value` for a way where nothing reads it. */
 export function placeholder(value: Value): Value {
+  if (isComplex(value)) return complex(0, 0);
   if (isScalar(value)) return EMPTY[typeName(value) as keyof typeof EMPTY];
   return value.kind === "tuple" ? { ...value, items: value.items.map(placeholder) } : value;
 }

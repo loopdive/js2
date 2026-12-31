@@ -72,7 +72,8 @@ export interface NativeReceiverSlots {
     readonly objectPrototype?: number;
   };
   readonly recordsOnly?: boolean;
-  readonly holdsCollections?: boolean;
+  /** Present for collection storage. Weak collections have no size reader. */
+  readonly collectionSizes?: readonly { readonly type: number; readonly singleton: number; readonly read: number }[];
   /** (#9045) The places that make instances of sealed constructors, which are no records. */
   readonly sealedAllocations?: number;
   readonly cursor?: {
