@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const STDLIB = fileURLToPath(new URL("../../src/stdlib/", import.meta.url));
-const FOLDERS = ["certificates/", "compression/", "cryptography/", "http2-protocol/"];
+const FOLDERS = ["bytes/", "certificates/", "compression/", "cryptography/", "http2-protocol/", "tls-protocol/"];
 
 export const stdlibBindings = (): string[] =>
   FOLDERS.flatMap((folder) =>
