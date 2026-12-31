@@ -1,7 +1,8 @@
 ---
 id: 10729
 title: "TLS for Node's tls and https"
-status: in-progress
+status: done
+completed: 2026-12-31
 assignee: ttraenkler/node-thread
 created: 2026-12-31
 updated: 2026-12-31
@@ -56,3 +57,12 @@ A program hears of each at the call, by an error that names what js2 does not pr
 - `tests/issue-10729-tls-wrap.test.ts`: what Node's files hear of the other side's certificates, on resumption too.
 - `tests/issue-10729-certificate-chains.test.ts`: the same verdict as OpenSSL on each chain.
 - `tests/issue-10729-node-tls-program.test.ts`: one program with both ends says the same in js2 and in Node.
+
+## Result (2026-12-31)
+
+- 241 of the 312 of Node's tests that name TLS pass, on this code run in Node, as before their compilation by js2. 226
+  passed before the reviews. The others need child processes (about 23), Node's internal test binding, PKCS#12, PSK,
+  renegotiation, TLS 1.0 or 1.1, or other suites.
+- The program with both ends has 13.0 MB, takes js2 310 s to compile, and prints the same lines as Node.
+- A program with `http2` that names no TLS holds 0.3 % more source text (1,319,901 of files as before, bindings 872,137 to
+  878,800), one with `net` 0.1 %.
