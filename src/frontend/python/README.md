@@ -685,6 +685,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
 | `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
+| `enum` | `Enum`, `IntEnum`, `StrEnum`, `auto`, `unique`; `int` or `str` in front of `Enum` | `Flag`, `IntFlag`, `__init__`, `_missing_`, a value that is no constant, the class as a value such as `print(Color)`, `__members__`, an enum in a file that TypeScript imports |
 | `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, a `maxsize=` that is no plain number |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
@@ -696,6 +697,11 @@ type without these. A `default_factory` is a lambda without parameters, or the n
 `frozen=True` or `unsafe_hash=True` the instances can be keys of a dictionary and elements of a set, if the fields have a hash; such a set has an order
 of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
 `__init__` and cannot use the name of another field for a variable.
+
+An `Enum` ([#10775](../../../plan/issues/10775-python-enum.md)) becomes a class with one instance for each member before any type is known (`enums.ts`). The compiler calculates the
+values itself, so it knows which names stand for one member. A member of an `IntEnum`, a `StrEnum` or an `Enum` beside `int` or `str` becomes its number or its text where an
+operation or a type needs one (`mixed-members.ts`). The name of an enum cannot be a variable or a parameter anywhere in the program. The order of a set of members is one of the many
+that CPython can have.
 
 `@cache` and `@lru_cache` ([#10746](../../../plan/issues/10746-python-functools.md)) become a function that looks into a dictionary first, before any type is known
 (`cached-functions.ts`), so the parameters and the result need types, and the arguments have to be possible keys. `f.cache_info()` and `f.cache_clear()` work too; the

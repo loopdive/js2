@@ -1,0 +1,25 @@
+Color.RED RED=1 True Color.RED <Color.BLUE: 4> False    Color.RED| Color.RED <Color.GREEN: 2> False    Color.RED|
+Color.GREEN GREEN=2 False Color.GREEN <Color.BLUE: 4> True  Color.GREEN| Color.GREEN <Color.GREEN: 2> True  Color.GREEN|
+Color.BLUE BLUE=4 False Color.BLUE <Color.BLUE: 4> True   Color.BLUE| Color.BLUE <Color.GREEN: 2> True   Color.BLUE|
+3 [<Color.RED: 1>, <Color.GREEN: 2>, <Color.BLUE: 4>] Color.BLUE Color.GREEN Color.RED Color.RED True
+{<Color.RED: 1>: 1, <Color.GREEN: 2>: 2, <Color.BLUE: 4>: 4} [<Color.BLUE: 4>, <Color.GREEN: 2>, <Color.RED: 1>] (<Color.BLUE: 4>, <Color.GREEN: 2>, <Color.RED: 1>)
+True False False True {'a': <Color.RED: 1>, 'b': <Color.GREEN: 2>}
+Color.BLUE
+KeyError 'PINK'
+Color.GREEN
+ValueError 9 is not a valid Color
+run Color.BLUE
+run Color.RED
+3 2 Counter({<Color.RED: 1>: 2, <Color.BLUE: 4>: 1})
+Job(state=<State.NAME: 'NAME'>) ['NAME', None, (1, 'x', -2.0), 0.5] State.NOTHING State.HALF State.PAIR
+Job(state=<State.HALF: 0.5>)
+1 <Level.LOW: 1> 2 -10 -2 2 2 20
+True True True True 10 11
+b bc [0] 0010 001 1
+x True True {<Level.LOW: 1>, <Level.HIGH: 10>} True
+none no yes False True [<Level.LOW: 1>, <Level.HIGH: 10>]
+Number.ONE   Number.TWO 2 [(<Number.ONE: 1>, 'b'), (<Number.TWO: 2>, 'a')]
+read <Mode.Read: 'read'> readx w! READ  read 4
+Kind.A <Kind.A: 'a'> ax True   Kind.A True True b
+a <Shown.A: 'a'>   a 1
+{"level": 10, "mode": "w"}

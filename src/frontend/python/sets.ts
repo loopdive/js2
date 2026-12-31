@@ -3,7 +3,7 @@
 import type { PythonBody, PythonValue } from "./body.js";
 import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
 import type { PythonModule } from "./module.js";
-import { hashOf, hashOfOptional, newParts } from "./dictionaries.js";
+import { hashOf, hashOfMember, hashOfOptional, newParts } from "./dictionaries.js";
 import { isOptionalValue } from "./optionals.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorValue } from "./iterators.js";
@@ -112,5 +112,7 @@ function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValu
   if (type === "float") return body.callPrelude("_number_hash_in_set", element);
   if (type === "bool")
     return { type: "int", id: body.builder.emitUnary("f64.convert_i32_s", element.id, irTypeOf("int")) };
+  const ofMember = hashOfMember(body, element, (inside) => hashInSet(body, inside, at));
+  if (ofMember) return ofMember;
   return canBeKey(type) ? hashOf(body, element, at) : refuse(`a value of type ${type} has no hash here`, at);
 }

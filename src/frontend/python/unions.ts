@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values of one of several types, `int | str`: a struct with the number of the type and the value. `Any` is one too. */
+import { mixedType, plain } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
@@ -147,6 +148,7 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   // An `Any` has the bound of `int`, and so has a number that can be something else, too, where objects are no way out.
   if (isInteger(value) && type !== "int" && (isAny(type) || (hasNoObject(body, type) && canHold(type, "int"))))
     return adapted(body, shortInteger(body, value), type);
+  if (mixedType(value.type) && !canHold(type, value.type)) return adapted(body, plain(body, value), type);
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
   const element = (index: number): PythonValue => elementsOf(body, value as TupleValue)(index);
   if (isTuple(type)) {

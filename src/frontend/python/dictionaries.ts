@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Dictionaries: what their types are and how they are made. What they do is Python code (`dictionary-code.ts`). */
+import { askedPlainly } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
@@ -260,6 +261,17 @@ export const hashOfOptional = (
     () => intConstant(body, HASH_OF_NONE).id,
   );
 
+/** The member of an `IntEnum` or a `StrEnum` has the one of its value; undefined for other values. */
+export function hashOfMember(
+  body: PythonBody,
+  key: PythonValue,
+  hash: (inside: PythonValue) => PythonValue,
+): PythonValue | undefined {
+  const ofNone = (): IrValueId => intConstant(body, HASH_OF_NONE).id;
+  const id = askedPlainly(body, key, (inside) => hash(inside).id, "int", ofNone);
+  return id && { type: "int", id };
+}
+
 /** Equal values have the same one, also those of two types. */
 export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
   if (isTupleValue(key)) {
@@ -273,6 +285,8 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
   if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);
   if (key.type === "float") return body.callPrelude("_number_hash", key);
+  const ofMember = hashOfMember(body, key, (inside) => hashOf(body, inside, at));
+  if (ofMember) return ofMember;
   if (isInstance(key.type)) return body.callLibrary(DICTIONARIES_MODULE, "_hash_of_instance", [key], at)!;
   // What is left has the type frozenset.
   if (key.type !== "int" && key.type !== "bool") return body.callLibrary(SETS_MODULE, "_hash_of_all", [key], at)!;
