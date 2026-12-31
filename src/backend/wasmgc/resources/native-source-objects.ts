@@ -210,6 +210,7 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
+import { fillSharedCharacters, reserveSharedCharacters } from "./native-shared-characters.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
   adoptRegExpMatcher,
@@ -594,12 +595,15 @@ const STRING_INDEX_OF: NativeSourceObjectOperation = {
     return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
   },
 };
+/** `characterText`: the function of `native-shared-characters.ts`. A helper without the row that has it does without. */
+const stringSubstringBody = (
+  { kernel, flatten }: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  characterText?: FuncHandle,
+): NeutralFunction => buildStringSubstringDefinition(stringLayout(tx, kernel), flatten.flatten.handle, characterText);
 const STRING_SUBSTRING: NativeSourceObjectOperation = {
   signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
-  body: ({ kernel, flatten }, tx) => {
-    const layout = stringLayout(tx, kernel);
-    return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-  },
+  body: (dependencies, tx) => stringSubstringBody(dependencies, tx),
 };
 /** (#7932) Only a realm that holds the buffer family serves its contracts. */
 const BUFFER_ROWS = Object.fromEntries(
@@ -837,7 +841,10 @@ const ROWS = {
       return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
-  "js.object.string-substring": STRING_SUBSTRING,
+  "js.object.string-substring": {
+    ...STRING_SUBSTRING,
+    body: (dependencies, tx, _helpers, [characterText]) => stringSubstringBody(dependencies, tx, characterText),
+  },
   "js.object.string-starts-with": stringAffixRow("start"),
   "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {
@@ -1257,6 +1264,8 @@ interface Owner {
   /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
   readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
+  /** (#10779) When the program cuts texts out of others. */
+  readonly characters?: ReturnType<typeof reserveSharedCharacters>;
   /** (#8402) The Math.random generator and (#9537) the clock, each when the program calls it. */
   readonly statefulNumbers: StatefulNumberReservations;
   readonly dependencies: NativeSourceObjectDependencies;
@@ -1331,6 +1340,10 @@ export function reserveNativeSourceObjectResources(
   if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
+  const characters = features.includes("js.object.string-substring")
+    ? reserveSharedCharacters(tx, realmKey, dependencies)
+    : undefined;
+  if (characters) own.set("js.object.string-substring", [characters.text]);
   const statefulNumbers = reserveStatefulNumbers(tx, realmKey, features);
   for (const { feature, next } of statefulNumbers) own.set(feature, [next]);
   const pack = Object.freeze({ served: Object.freeze(served) });
@@ -1342,6 +1355,7 @@ export function reserveNativeSourceObjectResources(
     json,
     jsonPlain,
     casing,
+    characters,
     statefulNumbers,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
@@ -1377,6 +1391,7 @@ const ownedHelpers = ({
   json,
   jsonPlain,
   casing,
+  characters,
   statefulNumbers,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
@@ -1384,18 +1399,28 @@ const ownedHelpers = ({
   ...(json ? Object.values(json.f) : []),
   ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
+  ...(characters ? [characters.text] : []),
   ...statefulNumbers.map(({ next }) => next),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { json, jsonPlain, casing } = requireOwner(tx, pack);
-  return [...(json?.types ?? []), ...(jsonPlain?.types ?? []), ...(casing ? [casing.array] : [])];
+  const { json, jsonPlain, casing, characters } = requireOwner(tx, pack);
+  return [
+    ...(json?.types ?? []),
+    ...(jsonPlain?.types ?? []),
+    ...(casing ? [casing.array] : []),
+    ...(characters ? [characters.type] : []),
+  ];
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { casing, statefulNumbers } = requireOwner(tx, pack);
-  return [...(casing?.globals.map(({ token }) => token) ?? []), ...statefulNumbers.map(({ state }) => state)];
+  const { casing, characters, statefulNumbers } = requireOwner(tx, pack);
+  return [
+    ...(casing?.globals.map(({ token }) => token) ?? []),
+    ...(characters ? [characters.global] : []),
+    ...statefulNumbers.map(({ state }) => state),
+  ];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1426,6 +1451,7 @@ export function fillNativeSourceObjectResources(
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
+  if (owner.characters) fillSharedCharacters(tx, owner.characters);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   if (owner.jsonPlain) {
     if (!numberToString) fail("the JSON writer requires the number formatter");
