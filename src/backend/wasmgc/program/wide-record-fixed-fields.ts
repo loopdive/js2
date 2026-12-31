@@ -13,6 +13,7 @@ import {
   miss,
   block,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { fieldHit } from "./wide-field-training.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -47,7 +48,7 @@ function fixedAccess(
   ];
   const hit: NeutralInstr[] =
     kind === "read"
-      ? [getFixed(d, fixed), tee(arity), { op: "object.is_null" }, miss, get(arity)]
+      ? [getFixed(d, fixed), tee(arity), { op: "object.is_null" }, miss, ...fieldHit(d, 2), get(arity)]
       : [tee(arity), ...vacantFixed(d, fixed), miss, ...setFixed(d, arity, fixed, get(VALUE)), n(1)];
   return {
     name: `__${kind}_fixed_field_${fixed}`,
@@ -72,14 +73,30 @@ export function chooseFixedKeys(
   keys: ReadonlyMap<number, PlacedKey>,
   constructed: ReadonlySet<number>,
   list: number,
+  names?: readonly string[],
 ): ReadonlyMap<number, number> {
+  const preferred = rankedNames(names);
   const byAccesses = [...keys]
     .filter(([key, { write }]) => key < list && write)
     .sort(
       ([a, one], [b, other]) =>
-        +constructed.has(b) - +constructed.has(a) || other.read + other.write - (one.read + one.write),
+        (preferred ? (preferred.get(one.name) ?? FIXED) - (preferred.get(other.name) ?? FIXED) : 0) ||
+        +constructed.has(b) - +constructed.has(a) ||
+        other.read + other.write - (one.read + one.write),
     );
   return new Map(byAccesses.slice(0, FIXED).map(([key], slot) => [key, slot]));
+}
+
+/** Ignore malformed profiles. Missing or ineligible keys keep the ordinary
+ * ranking, which also fills all slots left over after the preferred ones. */
+function rankedNames(names?: readonly string[]) {
+  if (!Array.isArray(names) || !names.length || names.length > FIXED) return;
+  const ranks = new Map<string | undefined, number>();
+  for (const [rank, name] of names.entries()) {
+    if (typeof name !== "string" || ranks.has(name)) return;
+    ranks.set(name, rank);
+  }
+  return ranks;
 }
 
 /** Every access of a fixed key asks its field first. */
@@ -123,7 +140,8 @@ export function useFixedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   const functions = mod.functions.map((fn) => ({ ...fn, list: rewrite(fn.list) }));
   const globals = mod.globals.map((global, i) => (i === list ? fixedKeysGlobal(d, [...fixed.keys()]) : global));
   const result = { ...mod, globals, functions: [...functions, ...added.map((fn) => packFunction(code, fn))] };
-  return projection !== undefined && expectedReads.size
+  // A projected numeric read would skip the observation in the fixed reader.
+  return !d.countReads && projection !== undefined && expectedReads.size
     ? { ...result, functions: projectExpectedFields(result, d, expectedReads, projection) }
     : result;
 }

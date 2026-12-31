@@ -104,8 +104,10 @@ function denseInitialization(
  * The argument vector uses the same sequence type but has a different ABI. */
 export function shareEmptyElements<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
-  { create, type, dense, boxNumber }: NonNullable<NativeReceiverSlots["arrays"]>,
+  arrays: NativeReceiverSlots["arrays"],
 ): M {
+  if (!arrays) return mod;
+  const { create, type, dense, boxNumber } = arrays;
   if (create === undefined || mod.imports.length || type !== dense.arrayTypeIdx) return mod;
   const fn = mod.functions[create];
   if (!fn) return mod;
