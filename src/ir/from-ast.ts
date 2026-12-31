@@ -3490,8 +3490,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
 
 /**
  * (#9382) The dynamic value of a local that later takes a value of another type. `widensLocalToDynamic` finds such a
- * local where the types in the source show it; here the lowered value has one, as in `let t = b + 5; t = "s"` with a
- * boolean `b`, or (#10694) in `let t = { a: 1 }; t = 0` where the analysis gave up and the checker has no types.
+ * local where the checker shows it; here the lowered value has a type, as in `let t = b + 5; t = "s"` with a boolean
+ * `b`, or (#10694, #10766) in `let t = { a: 1 }; t = 0` or `let t = null; t = 0` where the analysis gave up.
  */
 function boxedForOtherStores(
   declaration: LocalDeclaration,
