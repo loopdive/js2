@@ -10,21 +10,6 @@ test("the pinned compiler produces Build 418's diagnostic summary and emitted JS
   assert(text.includes("export var Level39;"));
 });
 
-test("Bun AOT requires a matching build ID in the executable", async () => {
-  const { bunAotCommand, bunBuildId } = await import("./run.mjs");
-  const caller = new URL("./measure.mjs", import.meta.url);
-  const { fileURLToPath } = await import("node:url");
-  const out = "results with spaces/bun-aot";
-  assert.deepEqual(bunAotCommand(out), ["build", "--compile", "--aot", fileURLToPath(caller), "--outfile", out]);
-  const id = "9f839b141e458fe3df52517e16c1b79f";
-  const log = "   build id  " + id + "\n";
-  const executable = Buffer.concat([Buffer.from("prefix"), Buffer.from(id, "hex")]);
-  assert.equal(bunBuildId(log, executable), id);
-  for (const invalid of ["bundle only", log + log, "build id 1234"])
-    assert.throws(() => bunBuildId(invalid, executable), /one Bun AOT build ID/);
-  assert.throws(() => bunBuildId(log, Buffer.from(log)), /missing from executable/);
-});
-
 test(
   "Bun AOT checks and emits the same complete TypeScript program as Node",
   {

@@ -31,7 +31,8 @@ boundaries.
 
 ## Verification
 
-The eight default driver tests passed on Node 25.9.0. The optional Bun
+The command and binary checks run in tests/issue-10668-typescript-bun-aot.test.ts.
+The other seven default driver tests passed on Node 25.9.0. The optional Bun
 test passed separately with Bun 1.5.0 (9749a871a) on macOS ARM64, checking
 12 calls and all 21,738 UTF-16 code units against Node. The ID check also
 accepted the archived 418 reference and rejected a fresh standalone bundle
