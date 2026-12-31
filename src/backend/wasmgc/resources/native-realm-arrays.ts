@@ -516,7 +516,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
-  "js.object.dense-element": arrayOperation([EXTERNREF, F64], ({ types }) => buildDenseElement(types)),
+  "js.object.dense-element": arrayOperation([EXTERNREF, I32], ({ types }) => buildDenseElement(types)),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),

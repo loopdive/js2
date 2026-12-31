@@ -21,6 +21,7 @@ const roles = {
   leave() { process.send("last words"); process.exit(5); },
   tell() { log(JSON.stringify(process.env), process.argv.slice(3).join("|"), typeof process.send); },
   fail() { throw new TypeError("oh"); },
+  both() { process.stdout.write("o".repeat(600)); process.stderr.write("e".repeat(600)); },
   sleep() { setInterval(() => {}, 1000); console.log("sleeping"); },
 };
 const ends = (child) => new Promise((done) => child.on("close", (...how) => done(how.join())));
@@ -72,6 +73,8 @@ function synchronous() {
   show(["echo"]);
   show(["sleep"], { timeout: 1500, killSignal: "SIGKILL" });
   show(["echo"], { input: "x".repeat(1e5), maxBuffer: 1000, stdio: ["pipe", "pipe", "ignore"] });
+  show(["tell"], { input: "x".repeat(3e6), env: {} });
+  log(spawnSync(node, [file, "both"], { maxBuffer: 1000 }).error.code);
   show(["tell"], { stdio: "inherit", env: {} });
   log(execFileSync(node, [file, "tell", "x"], { encoding: "utf8", env: { A: "1" } }).trim());
 }

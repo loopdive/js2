@@ -53,7 +53,7 @@ describe("#9412 ToInt32", () => {
       return count;
     };
     expect(truncations(body.slice(0, -1)) + truncations(last.then)).toBe(0);
-    expect(truncations(last.else!)).toBe(2);
+    expect(truncations(last.else!)).toBe(1);
   });
 
   it("agrees with the engine around each power of two and between", () => {

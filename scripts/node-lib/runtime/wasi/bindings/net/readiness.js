@@ -67,9 +67,8 @@ class Wait {
   }
 }
 
-/** Puts those that had no place in front; the others have the next turn. */
-function rotate() {
-  waits = [...waits.slice(MOST), ...waits.slice(0, MOST)];
+function setWaits(list) {
+  waits = list;
   waits.forEach((wait, place) => wait.put(place));
 }
 
@@ -94,7 +93,8 @@ function poll(rest) {
 function takeTurn() {
   turn = undefined;
   const isFull = waits.length > MOST;
-  if (isFull) rotate();
+  // Those that had no place come to the front; the others have the next turn.
+  if (isFull) setWaits([...waits.slice(MOST), ...waits.slice(0, MOST)]);
   // The keeper and whatever else keeps the program going have an end.
   const next = __js2wasm_agent_next_timeout();
   const ready = poll(isFull ? Math.min(next, PART) : next);
@@ -106,15 +106,11 @@ function takeTurn() {
 /** Waits for some of `watched` while the rest of the program stands still. */
 function waitOnlyFor(watched, rest) {
   const others = waits;
-  const place = (list) => {
-    waits = list;
-    list.forEach((wait, index) => wait.put(index));
-  };
-  place(watched);
+  setWaits(watched);
   try {
     return poll(rest);
   } finally {
-    place(others);
+    setWaits(others);
   }
 }
 
