@@ -504,7 +504,6 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
-        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -2206,6 +2205,10 @@
   ],
   "removals": [
     {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
+      "issue": 10781
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-bigint-number.ts",
       "issue": 9284
     },
@@ -3519,11 +3522,6 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-state.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/backend/wasmgc/program/forking-map.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
