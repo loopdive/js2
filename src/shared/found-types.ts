@@ -19,3 +19,11 @@ export interface FoundTypes {
   /** The members `key` of the program's classes that `receiver` can have; `undefined` where it may have others too. */
   readonly membersOf: (receiver: ts.Expression, key: string) => readonly ts.ClassElement[] | undefined;
 }
+
+/**
+ * (#10704) A checker whose types the flow finds. The flow of a large program can hold a gigabyte, and hardly anybody asks
+ * for types once the program is lowered. Who does after `forgetTypes` waits for another flow, which may know less.
+ */
+export interface ForgetsTypes {
+  readonly forgetTypes: () => void;
+}
