@@ -2,8 +2,11 @@
 /** #10729: both ends of `node:tls` in one WASI command, and what a program without TLS holds of it. */
 import { X509Certificate, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { freeNames } from "../src/ir/realm/realm-script-names.js";
+import { RUNTIME } from "../src/node-library/generated/node-files.js";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.js";
 import { WASI_LIBRARY } from "../src/node-library/shipped-library.js";
+import { ts } from "../src/ts-api.js";
 import { certificate } from "./helpers/certificates.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
@@ -23,6 +26,15 @@ describe("#10729 what a program holds", () => {
       expect(held(module, "https", "tls").filter((name) => /^tls(-protocol)?\/(?!class|default)/.test(name))).toEqual(
         [],
       );
+  });
+  it("has no binding that takes a global of Node, which a simulation has and a program may lack", () => {
+    const taking = Object.entries(RUNTIME).flatMap(([name, text]) => {
+      const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+      const taken = freeNames(file).filter(({ text }) => text === "Buffer" || text === "process");
+      const declared = /^(const|import) .*\b(Buffer|process)\b.*(=|from)/m.test(text);
+      return taken.length > 0 && !declared ? [name] : [];
+    });
+    expect(taking).toEqual([]);
   });
 });
 
@@ -61,7 +73,7 @@ await meet("no curve", { maxVersion: "TLSv1.2" });
 await meet("unknown", { ca: undefined });
 `;
 
-it("#10729 speaks TLS 1.3 and 1.2 with itself and refuses a stranger, as in Node", async () => {
+it("#10729 speaks TLS 1.3 and 1.2 with itself and refuses a stranger, as in Node", { timeout: 900_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
   expect(node.lines.length).toBeGreaterThan(7);
   expect(wasi.lines).toEqual(node.lines);

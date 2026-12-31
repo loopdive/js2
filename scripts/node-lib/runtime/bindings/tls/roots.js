@@ -7,6 +7,7 @@ const { TrustStore } = library.internalBinding("crypto/certificate-trust");
 const { certificatesIn } = library.internalBinding("crypto/certificates");
 const { base64Of } = library.internalBinding("crypto/key-texts");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
+const { bytesOfText } = library.internalBinding("cryptography/number-bytes");
 const { writePem } = library.internalBinding("cryptography/pem");
 /** By Mozilla, as Node has them. */
 const bundled = () => library.internalBinding("tls/bundled-roots").BUNDLED_ROOTS;
@@ -16,12 +17,13 @@ const pemOf = ({ bytes }) => writePem("CERTIFICATE", base64Of(bytes, "base64"));
 let extra;
 /** Those in the file that the environment names. */
 function extraRoots() {
-  const path = process.env.NODE_EXTRA_CA_CERTS;
+  const { env, stderr } = library.process;
+  const path = env.NODE_EXTRA_CA_CERTS;
   if (!path) return [];
   try {
     extra ??= certificatesIn(requireBuiltin("fs").readFileSync(path));
   } catch (error) {
-    process.stderr.write(`Warning: Ignoring extra certs from \`${path}\`, load failed: ${error.message}\n`);
+    stderr.write(`Warning: Ignoring extra certs from \`${path}\`, load failed: ${error.message}\n`);
     extra = [];
   }
   return extra;
@@ -43,7 +45,7 @@ class RootStore extends TrustStore {
 }
 let own;
 const usualStore = () =>
-  new RootStore(() => [...bundled().flatMap((text) => certificatesIn(Buffer.from(text))), ...extraRoots()]);
+  new RootStore(() => [...bundled().flatMap((text) => certificatesIn(bytesOfText(text))), ...extraRoots()]);
 let store = usualStore();
 
 /** From now on the certificates in `texts` are the only ones. */
