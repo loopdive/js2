@@ -88,7 +88,7 @@ export class LeadingKeys {
   #isUnguarded = false;
 
   /**
-   * `followsTexts`: not in an audit, which asks for itself which keys lead on. (#9591) `guardsKeys`: an access in the
+   * `followsTexts`: not in an audit that asks for itself which keys lead on. (#9591) `guardsKeys`: an access in the
    * program's own code finds none of the language's objects under a key that it does not spell (#9190).
    */
   constructor(

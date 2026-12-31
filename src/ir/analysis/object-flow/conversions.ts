@@ -59,9 +59,20 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^RegExp\.prototype\.(exec|test)$/,
 ];
 
-/** (#10199) Whether the built-in function only turns the object into text, and of what it holds the elements of an array. */
-const makesText = (path: string, { code, isIterable }: AbstractObject): boolean =>
-  path === "Function.prototype.toString" ? code !== undefined : path === "Array.prototype.toString" && isIterable;
+/** (#10719) These look at the names of an object, and only copy what it holds. */
+const LOOKS_AT_NAMES =
+  /^Object\.(assign|getOwnPropertyNames|hasOwn|keys)$|^Object\.prototype\.(hasOwnProperty|propertyIsEnumerable)$/;
+
+/**
+ * Whether the built-in function takes nothing out of the object: (#10199) it only turns the object into text, and of
+ * what it holds the elements of an array.
+ */
+const leavesAlone = (path: string, { code, isIterable }: AbstractObject): boolean =>
+  LOOKS_AT_NAMES.test(path) ||
+  (path === "Function.prototype.toString" ? code !== undefined : path === "Array.prototype.toString" && isIterable);
+
+/** (#10719) These compare the texts of the elements, unless they get a function that compares. */
+const SORTS = /^Array\.prototype\.(sort|toSorted)$/;
 
 /** The position of the first argument that is an index, for those of them that take one. */
 const FIRST_INDEX: Readonly<Record<string, number>> = {
@@ -88,6 +99,8 @@ const isNoFunction = (type: Type): boolean => typeof type === "string" || type.c
 
 /** Whether the value can be a struct or a vector: a function and the prototype that it starts with are not. */
 export const hasLayout = (type: Type): boolean => isNoFunction(type) && (typeof type === "string" || !type.isOfClass);
+
+const isOnlyFunction = ({ types, open }: Known): boolean => !open && types.size > 0 && ![...types].some(isNoFunction);
 
 const JOIN = "Array.prototype.join";
 
@@ -116,6 +129,7 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // (#10028) It takes the numbers of a typed array as they are.
   if (path === "%TypedArray%.prototype.set") return join(withoutTypedArrays(argument(args, 0)), argumentsFrom(args, 1));
   const like = asOfArray(path);
+  if (SORTS.test(like) && isOnlyFunction(argument(args, 0))) return likeArrays(self);
   if (!KEEPS.test(like)) return join(self, argumentsFrom(args, 0));
   const [, method] = /^Array\.prototype\.(.*)$/.exec(like) ?? [];
   if (!method) return NONE;
@@ -203,7 +217,7 @@ export class Conversions {
   add(values: Known, builtIn?: string): void {
     this.#roots.add(values);
     if (builtIn === undefined) return;
-    this.#given.add(keep(values, (type) => typeof type === "string" || !makesText(builtIn, type)));
+    this.#given.add(keep(values, (type) => typeof type === "string" || !leavesAlone(builtIn, type)));
     if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
   }
 

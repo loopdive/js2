@@ -14,11 +14,11 @@ import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { leavesBuiltIns, libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
-import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
+import { ObjectStaticsAudit } from "./object-statics-audit.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -99,7 +99,7 @@ function objectStaticUse(
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
-  const audit = new Audit(assumptions.guardsKeys, undefined, ["change", "code", "pass"]);
+  const audit = new ObjectStaticsAudit(assumptions.guardsKeys);
   return knownTypesInTime(entry, checker, { ...assumptions, audit }) ? "stable" : "unknown";
 }
 

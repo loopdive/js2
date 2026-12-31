@@ -50,7 +50,7 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, spelledKeys } from "./keys.js";
+import { keysOfType, spelledKeys, textsOfKey } from "./keys.js";
 import { textOfSum, textOfTemplate } from "./leading-keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
@@ -245,7 +245,9 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
-    const spelledTexts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    // (#10719) The guard of a build with `guardKeys` tells what the source spells from what it passes on.
+    const namesOf = this.guardsKeys ? spelledKeys : textsOfKey;
+    const spelledTexts = node ? namesOf(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (spelledTexts.length > 0) return spelledTexts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
@@ -382,7 +384,7 @@ export class Evaluation {
   readonly #certain = (node: ts.Expression): Known =>
     this.#isAbsent(node)
       ? UNDEFINED
-      : this.#isOfLanguage(node)
+      : this.flow.audit || this.#isOfLanguage(node)
         ? this.valueOf(node)
         : open("value of a condition", node);
 
@@ -395,7 +397,7 @@ export class Evaluation {
 
   /** Whether a condition that was walked always holds, or never does. */
   decided(condition: ts.Expression): boolean | undefined {
-    return decided(condition, this.flow.audit ? this.valueOf : this.#certain);
+    return decided(condition, this.#certain);
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {

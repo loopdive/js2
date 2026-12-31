@@ -13,7 +13,7 @@ import { INDEX, isIndexName, type Key } from "../../src/ir/analysis/object-flow/
 import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
 import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
-import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
+import { type SealedAccess, type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
 import { isSuperCall } from "../../src/ir/objects/super-syntax.ts";
@@ -202,8 +202,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       if (!holds(type, passed[at])) wrong.add(`${place(fn)}: another argument ${at}`);
     });
   };
-  const checkReceiver = (node: ts.Node, value: unknown, { accesses }: SealedView, read: ReadPrivate): void => {
-    const access = accesses.get(node);
+  const checkReceiver = (node: ts.Node, value: unknown, { accesses, choices }: SealedView, read: ReadPrivate): void => {
+    for (const access of choices.get(node) ?? [accesses.get(node)]) checkAccess(node, value, access, read);
+  };
+  const checkAccess = (node: ts.Node, value: unknown, access: SealedAccess | undefined, read: ReadPrivate): void => {
     const maker = made.get(value as object);
     if (!maker) {
       const isExpected = value === null || value === undefined ? access?.mayBeNullish : access?.hasOtherReceivers;

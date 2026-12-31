@@ -12,7 +12,8 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { HOLDS_ELEMENTS } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type IrClassShape, irDynamic } from "../core/types.js";
-import { type MemberSite, namedKey, prototypeOr, prototypeSlot } from "./sealed-members.js";
+import { namedKey } from "../dynamic/named-keys.js";
+import { type MemberSite, prototypeOr, prototypeSlot } from "./sealed-members.js";
 import { PROTOTYPE_SLOT } from "./sealed-shapes.js";
 import { boxed, instanceOf } from "./sealed-values.js";
 
