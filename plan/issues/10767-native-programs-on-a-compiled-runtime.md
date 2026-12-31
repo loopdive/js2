@@ -57,13 +57,17 @@ So the library's object alone makes no build shorter. The 8 s between the first 
    them; the store has it with `isForCommands` and `besideLinear`. A function that no code reaches loses its name, so that
    it does not count as one that asks the host. Alone this is slower (15 s against 12 s for a development build), so it
    lands together with 2.
-2. **The library lowered once, in its file.** Beside its neutral bodies a library keeps its finished linear functions and
-   what the analyses of `src/backend/linear/` ask about them (`CallGraph`, `LoopFields`, `TypeTests`, `tidyFunctions`,
-   `memoryAtEnds`, `keepsObjects`, `AllocatingCode`): one record of facts for each function instead of its body. The
-   program's own functions are lowered against these facts. #10183 already hands the functions from one program to the
-   next inside one process and defines when they are the same.
-3. **The library's object.** `src/native/shared-functions.ts` (#10145) already links a program with weak functions of an
-   earlier one. It takes the library's functions from 2, once for each compiler, processor and optimization level.
+2. **The library lowered once, in its file.** A trial on 2026-12-31 kept the lowered functions of one program for the next
+   (#10183) with no library function left out: for six programs (an object, a class with a `Map`, a loop, `URL` with
+   `JSON.parse` and `sort`, `async` with a timer) all 6,309 functions of the library and all answers of the analyses were the
+   same. A program then takes 3.2 s instead of 6.9 s (warm, `quick-build`). So the lowered library can be a finished module
+   for linear memory, as it is for WasmGC: its host calls behind slots (`COMMAND_SLOTS`), a program's own functions appended
+   (`appendModule`). Beside it the file has one record of facts for each function, for the analyses of `src/backend/linear/`
+   (`CallGraph`, `LoopFields`, `tidyFunctions`, `memoryAtEnds`, `keepsObjects`, `AllocatingCode`), and the answers that
+   `KeptLibrary` compares. A program with other answers is compiled without the library. The functions of the backend that all
+   code shares (123 library functions ask for them first) become part of the library.
+3. **The library's object.** `src/native/` translates only the functions behind the library and links them with an object of
+   the library, built once for each compiler, processor and optimization level. The linker leaves out what nothing uses.
 4. **The program's own passes on a library.** Object flow and the closed passes for the program's functions, with the
    library's facts from its file: only for a library that leaves the built-ins as they are (#10137). The library is built with
    the same passes.
