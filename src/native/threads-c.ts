@@ -239,6 +239,7 @@ static u32 start_thread(u32 record, u32 index) {
   pid_t pid = one < all->threads + ${MOST_THREADS} ? fork() : -1;
   if (!pid) {
     own_number = number;
+    forget_files();
     run_thread(parent, record, own_programs[index]);
   }
   if (pid > 0) {

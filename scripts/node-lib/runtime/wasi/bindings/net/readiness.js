@@ -6,12 +6,13 @@
  */
 const { library } = requireBuiltin;
 const { watchHandles, setImmediate, setInterval } = library.internalBinding("timers");
-const { poll_oneoff, WORDS, BYTES, BYTES_SIZE, loadWord, storeNumber } = library.internalBinding("wasi");
+const { poll_oneoff, WORDS, WAITS, MOST_WAITS, loadWord, storeNumber } = library.internalBinding("wasi");
 
 const KIND = { clock: 0, read: 1, write: 2 };
 const [SUBSCRIPTION_SIZE, EVENT_SIZE] = [48, 32];
-const MOST = Math.floor(BYTES_SIZE / (SUBSCRIPTION_SIZE + EVENT_SIZE));
-const EVENTS = BYTES + MOST * SUBSCRIPTION_SIZE;
+const EVENTS = WAITS + MOST_WAITS * SUBSCRIPTION_SIZE;
+/** One place is for the clock. */
+const MOST = MOST_WAITS - 1;
 const MONOTONIC = 1;
 const NANOSECONDS = 1e6;
 /** The longest time a timer has, in milliseconds. */
@@ -19,7 +20,11 @@ const LONGEST = 2 ** 31 - 1;
 /** How long one call waits where there are more sockets than it takes, in milliseconds. */
 const PART = 10;
 
-const watched = new Set();
+/**
+ * What the program waits for. The host has the first ones as subscriptions, each at the place it has here: they stay in
+ * the memory from call to call, so that the program does nothing for a socket that is quiet.
+ */
+let waits = [];
 let turn;
 /** Counts as a timer while a handle of Node is active: js2 lets a program go on only for its timers. */
 let keeper;
@@ -29,48 +34,66 @@ function keep(hasActiveHandles) {
   else keeper.unref();
 }
 
-function subscribe(index, kind) {
-  const at = BYTES + index * SUBSCRIPTION_SIZE;
-  storeNumber(at, index, 8);
+function subscribe(place, kind) {
+  const at = WAITS + place * SUBSCRIPTION_SIZE;
+  storeNumber(at, place, 8);
   storeNumber(at + 8, kind, 8);
   return at + 16;
 }
 
-/** The sockets something waits for, each with what is called. */
-function subscriptions() {
-  const waits = [];
-  for (const watch of watched) {
-    if (watch.reads) waits.push({ watch, kind: KIND.read });
-    if (watch.writes) waits.push({ watch, kind: KIND.write });
+/** A socket something may wait for in one direction, and what is called then. */
+class Wait {
+  #place = -1;
+  constructor(descriptor, kind, onReady) {
+    this.descriptor = descriptor;
+    this.kind = kind;
+    this.onReady = onReady;
   }
-  return waits;
+  isWanted() {
+    return this.#place >= 0;
+  }
+  want(isWanted) {
+    if (isWanted === this.isWanted()) return;
+    if (isWanted) return this.put(waits.length);
+    // The last one takes the place that is free now.
+    const last = waits.pop();
+    if (last !== this) last.put(this.#place);
+    this.#place = -1;
+  }
+  put(place) {
+    waits[place] = this;
+    this.#place = place;
+    if (place < MOST) storeNumber(subscribe(place, this.kind), this.descriptor);
+  }
+}
+
+/** Puts those that had no place in front; the others have the next turn. */
+function takeTurns() {
+  waits = [...waits.slice(MOST), ...waits.slice(0, MOST)];
+  waits.forEach((wait, place) => wait.put(place));
 }
 
 function poll() {
   turn = undefined;
-  const all = subscriptions();
-  // The others have the next turn; one place is for the clock.
-  const waits = all.slice(0, MOST - 1);
-  for (const { watch } of waits.length < all.length ? waits : []) {
-    watched.delete(watch);
-    watched.add(watch);
-  }
-  waits.forEach(({ watch, kind }, index) => storeNumber(subscribe(index, kind), watch.descriptor));
+  const isFull = waits.length > MOST;
+  if (isFull) takeTurns();
+  const count = Math.min(waits.length, MOST);
   // The keeper and whatever else keeps the program going have an end.
-  const rest = Math.min(__js2wasm_agent_next_timeout(), waits.length < all.length ? PART : LONGEST);
-  const clock = subscribe(waits.length, KIND.clock);
+  const rest = Math.min(__js2wasm_agent_next_timeout(), isFull ? PART : LONGEST);
+  const clock = subscribe(count, KIND.clock);
   storeNumber(clock, MONOTONIC, 8);
   storeNumber(clock + 8, Math.ceil(Math.max(rest, 0) * NANOSECONDS), 8);
   storeNumber(clock + 16, 0, 8);
   storeNumber(clock + 24, 0, 8);
-  if (poll_oneoff(BYTES, EVENTS, waits.length + 1, WORDS) !== 0)
+  if (poll_oneoff(WAITS, EVENTS, count + 1, WORDS) !== 0)
     throw new Error("the host cannot wait for the sockets of the program");
-  const ready = Array.from({ length: loadWord(WORDS) }, (_, index) => loadWord(EVENTS + index * EVENT_SIZE));
-  for (const index of ready) {
-    const { watch, kind } = waits[index] ?? {};
-    if (kind === KIND.read && watch.reads) watch.onRead();
-    if (kind === KIND.write && watch.writes) watch.onWrite();
+  const ready = [];
+  for (let index = 0; index < loadWord(WORDS); index++) {
+    const place = loadWord(EVENTS + index * EVENT_SIZE);
+    if (place < count) ready.push(waits[place]);
   }
+  // What is called changes the places.
+  for (let index = 0; index < ready.length; index++) if (ready[index].isWanted()) ready[index].onReady();
   schedule();
 }
 
@@ -80,30 +103,29 @@ function schedule() {
 }
 
 class Watch {
-  reads = false;
-  writes = false;
+  #read;
+  #write;
+  #isEnded = false;
   constructor(descriptor, onRead, onWrite) {
-    this.descriptor = descriptor;
-    this.onRead = onRead;
-    this.onWrite = onWrite;
+    this.#read = new Wait(descriptor, KIND.read, onRead);
+    this.#write = new Wait(descriptor, KIND.write, onWrite);
   }
-  /** Waits from now on until the socket has something to read, or takes something. */
+  /** Waits from now on until the socket has something to read, or takes something, unless it has ended. */
   wait(reads, writes) {
-    this.reads = reads;
-    this.writes = writes;
+    if (this.#isEnded) return;
+    this.#read.want(reads);
+    this.#write.want(writes);
     schedule();
   }
   end() {
     this.wait(false, false);
-    watched.delete(this);
+    this.#isEnded = true;
   }
 }
 
 function watch(descriptor, onRead, onWrite) {
-  const added = new Watch(descriptor, onRead, onWrite);
-  watched.add(added);
   if (keeper === undefined) watchHandles(keep);
-  return added;
+  return new Watch(descriptor, onRead, onWrite);
 }
 
 module.exports = { watch };
