@@ -34,8 +34,9 @@ number, which wrote the number as text and read that.
 
 1. `joinArms` (`src/ir/dynamic/conditional-carrier-join.ts`) joins the two arms of `? :` and of the short-circuiting operators. Where the
    facts name a storage for the result (`joinStorage` in `sealed-locals.ts`), each arm converts into that content and the result is known
-   as it. It replaces `emitLogicalSelect` and the join in `lowerConditionalBranches`.
-2. The home of a kept property of which each read finds a number is an f64 (`KeptHome` in `sealed-members.ts`).
+   as it. It replaces `emitLogicalSelect` and the join in `lowerConditionalBranches`. Arms that return a call stay as they were: strict code
+   gives up its frame for such a call (§15.10), so nothing can convert the result.
+2. The home of a kept property of which each read finds a number is an f64 (`KeptHome` in `kept-properties.ts`).
 3. `absenceTest` (`sealed-values.ts`): `=== undefined` and `=== null` ask the content.
 4. `parseInt` of an integer below 1e21, without a radix or with 10, is that integer (`realm-static-call.ts`).
 5. The length of a growing array (#9400) is read as an i32 and no longer goes through f64 and back, and its rare path is two

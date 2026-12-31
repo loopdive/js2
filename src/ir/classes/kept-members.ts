@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9690) The access of a property that a global holds too (`kept-properties.ts`). */
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
@@ -8,7 +7,7 @@ import { kept, type MemberSite, namedKey } from "./sealed-members.js";
 import { F64, I32 } from "./sealed-shapes.js";
 import { unboxed } from "./sealed-values.js";
 
-/** (#9690) The read of a property that a global holds from the first read until the next store. */
+/** (#9690) The read of a property (`kept-properties.ts`) that a global holds from the first read until the next store. */
 export class KeptMember implements MemberSite {
   constructor(
     private readonly key: string,

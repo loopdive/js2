@@ -316,15 +316,15 @@ function homesOfProperties(
   storage: SealedProgramStorage,
 ): ReadonlyMap<KeptProperty, KeptHome> {
   if (storage.sourceMapRequest) return new Map();
-  const isNumber = new Map<KeptProperty, boolean>();
+  const holdNumbers = new Map<KeptProperty, boolean>();
   for (const { keptReads, typeOf } of [facts, ...facts.bodies.values()])
     for (const [access, property] of keptReads) {
       const type = typeOf(access as Access);
       const readsNumber = type.nullable === "never" && holdsNumber(type);
-      isNumber.set(property, readsNumber && isNumber.get(property) !== false);
+      holdNumbers.set(property, readsNumber && holdNumbers.get(property) !== false);
     }
   return new Map(
-    [...isNumber].flatMap(([property, isNumber], ordinal) => {
+    [...holdNumbers].flatMap(([property, isNumber], ordinal) => {
       const [span] = property.stores;
       const spec = { name: property.key, role: "kept-property", ordinal, span: span! };
       const home = addGlobal(unitAround(span!, identity), spec, identity, storage, isNumber ? F64 : irDynamic());
