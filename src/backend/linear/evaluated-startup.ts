@@ -11,7 +11,7 @@ import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
 import type { PackedStorage } from "../../wasm/physical/packed-code.js";
-import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
+import { LiveCode, type ModuleStart, type StartLimits, withStepLimit } from "../../wasm/physical/started-module.js";
 import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { finishesOutput, finishedOutput, type MachineState, withFinalLength } from "./settled-output.js";
 
@@ -61,9 +61,9 @@ interface AfterStart extends MachineState {
 }
 
 /** Nothing when the start must stay at run time. */
-function afterStart(module: PackedStorage, start: StartModule, finish: number | undefined): AfterStart | undefined {
+function afterStart(module: PackedStorage, start: ModuleStart, finish: number | undefined): AfterStart | undefined {
   if (module.startFuncIdx === undefined) return { ...asWritten(module), room: 0 };
-  const started = start(observable(module, finish));
+  const started = start.run(observable(module, finish, start));
   if (!started) return undefined;
   const { exports, size } = started;
   return {
@@ -71,7 +71,7 @@ function afterStart(module: PackedStorage, start: StartModule, finish: number | 
       return (exports[MEMORY] as WebAssembly.Memory).buffer;
     },
     global: (index) => (exports[globalExport(index)] as WebAssembly.Global | undefined)?.value,
-    room: roomIn(size),
+    room: start.room(size),
     finish: exports[FINISH] as (() => number) | undefined,
   };
 }
@@ -90,7 +90,7 @@ function asWritten({ memories, dataSegments, globals }: PackedStorage): Omit<Aft
 export function evaluateStartup<M extends PackedStorage>(
   module: M,
   program: StartedProgram,
-  start: StartModule,
+  start: ModuleStart,
   improve: (evaluated?: Evaluated) => M,
 ): M {
   const finish = finishesOutput(module);
@@ -175,12 +175,12 @@ const changingGlobals = ({ globals }: PackedStorage): readonly number[] =>
 const globalExport = (index: number): string => `global ${index}`;
 
 /** `module` with its state and the function `finish` exported, and with limits on what its start may take. */
-function observable(module: PackedStorage, finish: number | undefined): PackedStorage {
+function observable(module: PackedStorage, finish: number | undefined, limits: StartLimits): PackedStorage {
   const globals = changingGlobals(module).map(
     (index): WasmExport => ({ name: globalExport(index), desc: { kind: "global", index } }),
   );
   const functions: WasmExport[] = finish === undefined ? [] : [{ name: FINISH, desc: { kind: "func", index: finish } }];
   const memories = module.memories.map(({ min }) => ({ min, max: Math.max(min, MAX_PAGES) }));
   const memory: WasmExport = { name: MEMORY, desc: { kind: "memory", index: 0 } };
-  return withStepLimit({ ...module, memories, exports: [memory, ...globals, ...functions] });
+  return withStepLimit({ ...module, memories, exports: [memory, ...globals, ...functions] }, limits);
 }

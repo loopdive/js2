@@ -52,7 +52,8 @@ export function nodeBindings() {
   };
   /** Those that a program holds only where it needs them. */
   const loadedBindings: Record<string, { exports: unknown }> = {};
-  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding, loadedBindings };
+  const hasBinding = (name: string): boolean => texts.runtime(`bindings/${name}`) !== undefined;
+  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding, hasBinding, loadedBindings };
   const requireBuiltin = Object.assign((id: string) => modules[id], { library });
   function internalBinding(name: string): any {
     if (name in loaded) return loaded[name];

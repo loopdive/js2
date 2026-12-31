@@ -3,7 +3,7 @@
 import { Modulus } from "./modulus.js";
 import { bitsOf, numberOfReversed, reversedBytes } from "./number-bytes.js";
 
-class Exchange {
+export class Exchange {
   /** The bytes of a key. */
   readonly size: number;
   readonly #field: Modulus;

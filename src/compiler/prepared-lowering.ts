@@ -3,7 +3,13 @@
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
-import { type StartedModule, type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
+import {
+  type ModuleStart,
+  type StartedModule,
+  USUAL_START,
+  WHOLE_START,
+  withEmptiedArray,
+} from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices, withLibraryHosts } from "../runtime/platform/embedder/host-services.js";
@@ -116,7 +122,7 @@ const hasNestedCalls = (program: NeutralProgram): boolean =>
   [PAGE_EXCHANGE, ENGINE, COMPONENT_INVOKE].some((contract) => askedPosition(program, contract) !== undefined);
 
 interface LinearLowering {
-  readonly start?: StartModule;
+  readonly start?: ModuleStart;
   readonly keepsPositions: boolean;
   readonly reserved?: number;
   readonly nestedCalls: boolean;
@@ -272,7 +278,7 @@ export function lowerPreparedProgram(
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
   const nestedCalls = !command && hasNestedCalls(program);
   const keepsPositions = options.sourceMap === true;
-  const lowerToGc = (neutral: Packed<NeutralProgram>, start?: StartModule): FinishedModule => {
+  const lowerToGc = (neutral: Packed<NeutralProgram>, start?: ModuleStart): FinishedModule => {
     const code = toGcModule(neutral);
     // Another module that is joined with this one has data of its own, or none.
     const lowered = start ? evaluateStartup(code, start, separate ? undefined : withStoredTexts) : code;
@@ -285,7 +291,10 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   const services = options.hostServices;
-  const startup: StartModule = services ? (program) => startModule(trappingOnServices(program)) : startModule;
+  const startup: ModuleStart = {
+    ...(options.evaluateStart ? WHOLE_START : USUAL_START),
+    run: services ? (module) => startModule(trappingOnServices(module)) : startModule,
+  };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const simple =
     command &&

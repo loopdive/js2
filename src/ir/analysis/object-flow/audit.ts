@@ -8,6 +8,7 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
+import type { FollowedTexts } from "./leading-keys.js";
 import type { CallLimit } from "./call-limit.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
@@ -19,12 +20,14 @@ export const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "sel
 export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
 /** (#9859) In a finding of the kind `reach`: any global, by a key that the code does not spell. */
 export const EVERY_GLOBAL = "*";
+/** In a finding of the kind `change`: a property whose name the code does not spell. */
+export const UNSPELLED_KEY = "[?]";
 
 export type Finding = { readonly at: tsTypes.Node } & (
   | {
       readonly kind: "change";
       readonly of: Shared;
-      /** The name of the property, `[?]` for one that the code does not spell, or undefined for the object as a whole. */
+      /** The name of the property, {@link UNSPELLED_KEY}, or undefined for the object as a whole. */
       readonly key?: string;
       /** The code changes one of these objects whenever it runs, and never one of its own. */
       readonly isCertain: boolean;
@@ -61,13 +64,10 @@ export class Audit {
    * (#9859) With `isHostName`, it also finds which globals the code gets by way of the global object. Each function that
    * other code has can then be called without an object, which makes `this` the global one in sloppy code. The author did
    * not mean that object, so only names of the host count there, and not `this.name` in a constructor.
-   *
-   * (#10692) The first finding of one of the kinds in `endingAt` answers all that the caller asks, so the analysis ends.
    */
   constructor(
     private readonly isKeyGuarded = false,
     private readonly isHostName?: (name: string) => boolean,
-    private readonly endingAt: readonly Finding["kind"][] = [],
   ) {}
 
   get listsReach(): boolean {
@@ -83,6 +83,14 @@ export class Audit {
   /** The key can lead to what the language gives an object, such as its prototype. */
   canLeadAway(key: Key): boolean {
     return key === ANY && !this.isKeyGuarded;
+  }
+
+  /** (#10719) Whether the texts of the program tell which keys lead away. Else `canLeadAway` does. */
+  readonly followedTexts: FollowedTexts = "none";
+
+  /** (#10692) Whether the finding answers all that the caller asks, which ends the analysis. */
+  protected answers(_finding: Finding): boolean {
+    return false;
   }
 
   /** Whether an open value still lists the objects that code outside the file has. */
@@ -133,7 +141,7 @@ export class Audit {
 
   /** A later round knows more, so what it finds replaces what was found at the same place before. */
   #add(finding: Finding, identity = ""): void {
-    if (this.endingAt.includes(finding.kind)) this.limit?.end();
+    if (this.answers(finding)) this.limit?.end();
     if (!this.#findings.has(finding.at)) this.#findings.set(finding.at, new Map());
     this.#findings.get(finding.at)!.set(`${finding.kind} ${identity}`, finding);
   }
@@ -155,7 +163,7 @@ export class Audit {
     if (!of) return;
     const own = [...changed.types].filter((type) => (typeof type !== "string" ? !type.isBuiltIn : !isNullish(type)));
     const isCertain = own.length === 0 && key !== ANY && (!changed.open || changed.open.from === From.host);
-    const name = key === undefined || typeof key === "string" ? key : "[?]";
+    const name = key === undefined || typeof key === "string" ? key : UNSPELLED_KEY;
     this.#add({ kind: "change", at, of, key: name, isCertain }, name);
   }
 

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** HEADERS and PUSH_PROMISE with their continuations: which streams they begin, and whether their fields are right. */
-import { ByteQueue } from "./byte-queue.js";
+import { ByteQueue } from "../bytes/byte-queue.js";
 import { uint32At } from "./bytes.js";
 import type { Connection } from "./connection.js";
 import { HeaderError } from "./header-error.js";

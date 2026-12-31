@@ -4,16 +4,19 @@
 // another one, which are found once for all that ask, keep their order.
 import type ts from "typescript";
 import { expect, it } from "vitest";
-import { Audit } from "../src/ir/analysis/object-flow/audit.js";
+import { Audit, type Finding } from "../src/ir/analysis/object-flow/audit.js";
 import { objectsOf } from "../src/ir/analysis/object-flow/known.js";
 import { knownTypes, knownTypesInTime } from "../src/ir/analysis/object-flow/known-types.js";
 import { analyzeSource } from "../src/checker/index.js";
 
 const CHANGES = "Array.prototype.one = 1; function next() { Array.prototype.two = 2; } next();";
 
-function audited(text: string, endingAt?: ConstructorParameters<typeof Audit>[2]) {
+class EndingAtChange extends Audit {
+  protected override answers = ({ kind }: Finding): boolean => kind === "change";
+}
+
+function audited(text: string, audit = new Audit()) {
   const { sourceFile, checker } = analyzeSource(text, "input.js", { allowJs: true });
-  const audit = new Audit(false, undefined, endingAt);
   const types = knownTypesInTime(sourceFile, checker, { isScript: true, audit });
   return { isDone: types !== undefined, changes: audit.findings.filter(({ kind }) => kind === "change").length };
 }
@@ -23,11 +26,11 @@ it("finds every change without such a kind", () => {
 });
 
 it("follows no call after the first finding of the kind", () => {
-  expect(audited(CHANGES, ["change"])).toEqual({ isDone: false, changes: 1 });
+  expect(audited(CHANGES, new EndingAtChange())).toEqual({ isDone: false, changes: 1 });
 });
 
 it("ends as before where there is none", () => {
-  expect(audited("const list = [1]; list.push(2);", ["change"])).toEqual({ isDone: true, changes: 0 });
+  expect(audited("const list = [1]; list.push(2);", new EndingAtChange())).toEqual({ isDone: true, changes: 0 });
 });
 
 it("lists the prototypes of a prototype before the next one of the object", () => {
