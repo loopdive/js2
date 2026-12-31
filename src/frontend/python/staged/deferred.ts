@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Deferred annotation evaluation in the defining namespace. */
+import { ANNOTATIONS } from "../future.js";
+import { annotationExpression } from "../annotation-expressions.js";
+import { refuse } from "../diagnostics.js";
+import type { Annotation, Expression, Node, Statement, StatementOf } from "../syntax.js";
+import { eachStatement } from "../names.js";
+import type { Scope } from "./scope.js";
+import type { Evaluator } from "./evaluator.js";
+import { raise, Raised } from "./errors.js";
+import { evaluate } from "./expressions.js";
+import { quoted } from "./text.js";
+import { type ClassObject, type FunctionObject, DictObject, NONE, str, type Value } from "./values.js";
+
+type Owner = ClassObject | FunctionObject;
+function* annotations(owner: Owner): Generator<[string, Annotation]> {
+  if (owner.kind === "class") {
+    for (const stmt of owner.definition?.body ?? [])
+      if ((stmt.kind === "assign" || stmt.kind === "declaration") && stmt.target.kind === "name" && stmt.annotation)
+        yield [stmt.target.name, stmt.annotation];
+  } else {
+    for (const p of owner.parameters) if (p.annotation) yield [p.name, p.annotation];
+    if ("returns" in owner.definition && owner.definition.returns) yield ["return", owner.definition.returns];
+  }
+}
+
+function spelling(expr: Expression): string {
+  switch (expr.kind) {
+    case "name":
+      return expr.name;
+    case "none":
+      return "None";
+    case "str":
+      return quoted(expr.value);
+    case "ellipsis":
+      return "...";
+    case "int":
+      return expr.text ?? String(expr.value);
+    case "attribute":
+      return spelling(expr.object) + "." + expr.name;
+    case "list":
+      return "[" + expr.elements.map(spelling).join(", ") + "]";
+    case "tuple":
+      return "(" + expr.elements.map(spelling).join(", ") + (expr.elements.length === 1 ? "," : "") + ")";
+    case "index": {
+      const index = expr.index;
+      const key =
+        index.kind === "tuple" && index.elements.length > 1 ? index.elements.map(spelling).join(", ") : spelling(index);
+      return spelling(expr.object) + "[" + key + "]";
+    }
+    case "arithmetic":
+      if (expr.operator === "|") return spelling(expr.left) + " | " + spelling(expr.right);
+  }
+  return refuse("cannot stringify this annotation", expr);
+}
+/** Under future annotations the module/class dictionary exists before the
+ * first statement. Only executed simple targets contribute entries. */
+export function prepareAnnotations(run: Evaluator, scope: Scope, body: readonly Statement[]): void {
+  if (
+    !(scope.module.futureFlags & ANNOTATIONS) ||
+    typeof scope.running === "object" ||
+    scope.cells.has("__annotations__")
+  )
+    return;
+  let needed = false;
+  eachStatement(body, (stmt) => {
+    if (stmt.kind === "declaration" || (stmt.kind === "assign" && stmt.annotation)) needed = true;
+  });
+  if (needed) run.heap.set(scope.cells, "__annotations__", new DictObject());
+}
+
+export function recordAnnotation(
+  run: Evaluator,
+  scope: Scope,
+  stmt: StatementOf<"declaration"> | StatementOf<"assign">,
+): void {
+  if (
+    !stmt.annotation ||
+    !(scope.module.futureFlags & ANNOTATIONS) ||
+    typeof scope.running === "object" ||
+    stmt.target.kind !== "name"
+  )
+    return;
+  const dict = scope.cells.get("__annotations__");
+  if (!dict) raise("NameError", "name '__annotations__' is not defined", stmt);
+  if (dict.kind !== "dict") refuse("a custom annotation mapping is not supported", stmt);
+  const expr = annotationExpression(stmt.annotation);
+  if (!expr) refuse("the annotation spelling is unavailable", stmt);
+  run.heap.set(dict.cells, stmt.target.name, str(spelling(expr)));
+}
+
+function resolve(run: Evaluator, owner: Owner, expr: Expression, format: number): Value {
+  if (format === 4) return str(spelling(expr));
+  const scope = owner.kind === "class" ? owner.annotationScope : owner.scope;
+  if (!scope) return refuse("annotation scope is unavailable", expr);
+  try {
+    return evaluate(run, scope, expr);
+  } catch (error) {
+    if (format !== 3 || !(error instanceof Raised) || error.exception !== "NameError") throw error;
+    const ref = run.importModule("annotationlib", expr).cells.get("ForwardRef")!;
+    return run.call(
+      ref,
+      {
+        values: [str(spelling(expr))],
+        keywords: new Map<string, Value>([
+          ["owner", owner],
+          ["module", scope.module.cells.get("__name__") ?? NONE],
+        ]),
+      },
+      expr,
+    );
+  }
+}
+
+export function annotationProvider(run: Evaluator, owner: Owner): Value {
+  const props = owner.kind === "class" ? owner.cells : owner.properties;
+  const known = props.get("__annotate__");
+  if (known) return known;
+  const fields: [string, Expression][] = [];
+  for (const [key, ann] of annotations(owner)) {
+    const expr = annotationExpression(ann);
+    if (expr) fields.push([key, expr]);
+  }
+  if (!fields.length) return NONE;
+  const scope = owner.kind === "class" ? owner.annotationScope : owner.scope;
+  const postponed = scope && scope.module.futureFlags & ANNOTATIONS;
+  if (postponed && owner.kind === "class") return NONE;
+  const fn: Value = {
+    kind: "builtin",
+    name: "__annotate__",
+    call: ({ values, keywords }, at) => {
+      if (values.length !== 1 || keywords.size) return raise("TypeError", "__annotate__() takes one argument", at);
+      const v = values[0]!;
+      const fmt = v.kind === "instance" ? v.scalarValue : v;
+      if (fmt?.kind !== "int" || (postponed ? fmt.value > 2 : ![1, 3, 4].includes(fmt.value)))
+        return raise("NotImplementedError", "", at);
+      const result = new DictObject();
+      for (const [key, expr] of fields) result.cells.set(key, resolve(run, owner, expr, postponed ? 4 : fmt.value));
+      return result;
+    },
+  };
+  run.heap.set(props, "__annotate__", fn);
+  return fn;
+}
+export function annotationsOf(run: Evaluator, owner: Owner, at: Node): Value {
+  const props = owner.kind === "class" ? owner.cells : owner.properties;
+  const cached = props.get("__annotations__");
+  if (cached) return cached;
+  const provider = annotationProvider(run, owner);
+  const result =
+    provider.kind === "none"
+      ? new DictObject()
+      : run.call(provider, { values: [{ kind: "int", value: 1 }], keywords: new Map() }, at);
+  if (result.kind !== "dict") return raise("TypeError", "__annotate__ returned a non-dict", at);
+  run.heap.set(props, "__annotations__", result);
+  return result;
+}

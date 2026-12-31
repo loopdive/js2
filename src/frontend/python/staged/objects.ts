@@ -2,16 +2,24 @@
 /** What Python's `object` and `type` do, behind the methods of the program's own classes. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { changeSpecial } from "./function-attributes.js";
+import { reprOf } from "./text.js";
+import { reduceObject } from "./reduce.js";
+import { raiseInstance } from "./exceptions.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
+import { annotationsOf } from "./deferred.js";
+import { writeSlot } from "./slots.js";
+import { Slot } from "./values.js";
 import { descriptorOf } from "./descriptors.js";
 import { classFromNamespace } from "./classes.js";
 import {
   type Arguments,
   bool,
-  type Cells,
+  Cells,
   ClassObject,
+  DictObject,
   Instance,
   isSet,
   NONE,
@@ -33,8 +41,17 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 /** Where `object` has the attributes that the program gives it. */
 function cellsOf(object: Value, name: string, at: Node): Cells {
   if (name === "__class__" || name === "__dict__") refuse(`a change of ${name} is not supported`, at);
+  if (object.kind === "instance" && name === "__weakref__" && object.type.hasWeakRef)
+    return raise("AttributeError", `attribute '__weakref__' of '${typeName(object)}' objects is not writable`, at);
   if (object.kind === "instance" && !object.type.hasDict)
     raise("AttributeError", `'${typeName(object)}' object has no attribute '${name}'`, at);
+  if (object.kind === "range")
+    return raise(
+      "AttributeError",
+      ["start", "stop", "step"].includes(name) ? "readonly attribute" : `'range' object has no attribute '${name}'`,
+      at,
+    );
+  if (object.kind === "descriptor" && name === "__doc__" && object.metadata) return object.metadata;
   if (object.kind === "descriptor" && name === "__isabstractmethod__")
     raise("AttributeError", `attribute '${name}' of '${object.role}' objects is not writable`, at);
   switch (object.kind) {
@@ -51,6 +68,8 @@ function cellsOf(object: Value, name: string, at: Node): Cells {
 
 /** Python checks abstractness at allocation, including explicit object.__new__ calls. */
 export function newObject(type: ClassObject, at: Node): Instance {
+  // Defining a finalizer has no side effects until there is an object to finalize.
+  if (type.find("__del__")) return refuse("instances with __del__ are not supported", at);
   const missing = type.cells.get("__abstractmethods__");
   if (missing && !isSet(missing)) return refuse("expected a set of abstract methods", at);
   if (missing?.cells.size) {
@@ -68,7 +87,14 @@ export function newObject(type: ClassObject, at: Node): Instance {
   return new Instance(type);
 }
 
+const unordered: Methods[string] = takes(2, (run) => run.builtins.get("NotImplemented")!);
 const OF_OBJECT: Methods = {
+  __lt__: unordered,
+  __le__: unordered,
+  __gt__: unordered,
+  __ge__: unordered,
+  __str__: takes(1, (run, [self], at) => reprOf(run, self!, at)),
+  __reduce_ex__: takes(2, reduceObject),
   __new__: takes(1, (run, [type], at) =>
     type?.kind === "class" && !type.order.some((base) => base.builtin)
       ? newObject(type, at)
@@ -77,25 +103,36 @@ const OF_OBJECT: Methods = {
   __init__: takes([1, Infinity], () => NONE, "**"),
   __init_subclass__: takes(
     1,
-    (_, [cls], at, keywords) => {
+    (run, [cls], at, keywords) => {
       if (cls?.kind !== "class") return refuse("__init_subclass__() needs a class", at);
-      if (keywords.size) return raise("TypeError", `${cls.name}.__init_subclass__() takes no keyword arguments`, at);
+      if (keywords.size)
+        return raiseInstance(run, "TypeError", `${cls.name}.__init_subclass__() takes no keyword arguments`, at);
       return NONE;
     },
     "**",
   ),
   __setattr__: takes(3, (run, [self, attribute, value], at) => {
     const name = nameIn(attribute, at);
-    const inherited = self!.kind === "instance" ? descriptorOf(self.type.find(name)) : undefined;
-    if (inherited?.role !== "property") run.heap.set(cellsOf(self!, name, at), name, value!);
-    else if (inherited.setter && inherited.setter.kind !== "none")
+    if (changeSpecial(run, self!, name, value, at)) return NONE;
+    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    if (found instanceof Slot) return writeSlot(run, found, self!, value, at);
+    const inherited = descriptorOf(found);
+    if (inherited?.role !== "property") {
+      const cells = cellsOf(self!, name, at);
+      if (self?.kind === "instance" && cells === self.cells && !cells.has(name))
+        self.dict.keys.set(name, run.identities.intern(attribute!, at));
+      run.heap.set(cells, name, value!);
+    } else if (inherited.setter && inherited.setter.kind !== "none")
       run.call(inherited.setter, { values: [self!, value!], keywords: new Map() }, at);
     else raise("AttributeError", `property '${name}' of '${typeName(self!)}' object has no setter`, at);
     return NONE;
   }),
   __delattr__: takes(2, (run, [self, attribute], at) => {
     const name = nameIn(attribute, at);
-    const inherited = self!.kind === "instance" ? descriptorOf(self.type.find(name)) : undefined;
+    if (changeSpecial(run, self!, name, undefined, at)) return NONE;
+    const found = self!.kind === "instance" ? self.type.find(name) : undefined;
+    if (found instanceof Slot) return writeSlot(run, found, self!, undefined, at);
+    const inherited = descriptorOf(found);
     if (inherited?.role === "property") {
       if (!inherited.deleter || inherited.deleter.kind === "none")
         return raise("AttributeError", `property '${name}' of '${typeName(self!)}' object has no deleter`, at);
@@ -110,7 +147,21 @@ const OF_OBJECT: Methods = {
 };
 
 const OF_TYPE: Methods = {
-  __new__: takes(4, (run, args, at, keywords) => classFromNamespace(run, args, at, keywords), "**"),
+  __prepare__: takes([0, Infinity], () => new DictObject(), "**"),
+  __new__: takes(
+    [1, Infinity],
+    (run, args, at, keywords) => {
+      if (args.length !== 4)
+        return raiseInstance(
+          run,
+          "TypeError",
+          `type.__new__() takes exactly 3 arguments (${args.length - 1} given)`,
+          at,
+        );
+      return classFromNamespace(run, args, at, keywords);
+    },
+    "**",
+  ),
   __instancecheck__: takes(2, (_, [type, value], at) =>
     type?.kind === "class" ? bool(hasClass(value!, type)) : refuse("type.__instancecheck__() takes a class", at),
   ),
@@ -142,6 +193,66 @@ export function classWith(
       },
     });
   return type;
+}
+
+const INTEGER_METHODS: Methods = {
+  __index__: takes(1, (_, [self], at) =>
+    self?.kind === "instance" && self.scalarValue?.kind === "int"
+      ? self.scalarValue
+      : raise("TypeError", "expected an integer", at),
+  ),
+};
+
+export function scalarClass(run: Evaluator, name: "int" | "str" | "bytes"): ClassObject {
+  const base = classWith(
+    run,
+    name,
+    {
+      ...(name === "int" ? INTEGER_METHODS : {}),
+      __new__: takes(
+        [1, name === "int" ? 3 : 4],
+        (run, [type, ...values], at, keywords) => {
+          const result = run.call(base.builtin!, { values, keywords }, at);
+          if (type === base.builtin) return result;
+          if (type?.kind !== "class" || !type.order.includes(base))
+            return raise("TypeError", name + ".__new__() needs a " + name + " subclass", at);
+          if (result.kind !== name) return refuse(name + " subclasses need a known value", at);
+          return new Instance(type, undefined, undefined, result);
+        },
+        "**",
+      ),
+    },
+    [run.object],
+  );
+  base.builtin = run.builtins.get(name);
+  return base;
+}
+
+/** type.__dict__ exposes unbound descriptors. Never synthesize missing builtins as absent keys. */
+export function typeNamespace(run: Evaluator): Instance {
+  const descriptor: Instance = new Instance(
+    classWith(run, "getset_descriptor", {
+      __get__: takes([1, 2], (run, [owner], at) =>
+        owner?.kind === "none" ? descriptor : classAnnotations(run, owner!, at),
+      ),
+    }),
+  );
+  descriptor.cells.set("__name__", { kind: "str", value: "__annotations__" });
+  return new Instance(
+    classWith(run, "mappingproxy", {
+      __getitem__: takes(2, (_, [, key], at) => {
+        const name = nameIn(key, at);
+        if (name === "__annotations__") return descriptor;
+        return run.type.cells.get(name) ?? refuse(`type.__dict__['${name}'] is not supported`, at);
+      }),
+    }),
+  );
+}
+
+export function classAnnotations(run: Evaluator, owner: Value, at: Node): Value {
+  if (owner.kind === "builtin" || owner === run.object) return raise("AttributeError", "__annotations__", at);
+  if (owner.kind !== "class") return raise("TypeError", "expected a type", at);
+  return annotationsOf(run, owner, at);
 }
 
 export const objectClass = (run: Evaluator): ClassObject => classWith(run, "object", OF_OBJECT);

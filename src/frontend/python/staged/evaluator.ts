@@ -8,13 +8,19 @@ import { branched, Joiner } from "./branches.js";
 import { type Completion, returned } from "./completions.js";
 import { Ended, raise, Raised } from "./errors.js";
 import { exceptionOf, isException } from "./exceptions.js";
+import { intrinsicType } from "./function-attributes.js";
+import { forCall } from "./closures.js";
 import { bindArguments } from "./functions.js";
 import { generatorOf } from "./generators.js";
+import { memberType } from "./slots.js";
 import { Heap } from "./heap.js";
 import { elementsOfView, iteratorOf, valuesOf } from "./iteration.js";
 import { itemsOf } from "./lists.js";
-import { classWith, hasClass, newObject, objectClass, typeClass } from "./objects.js";
+import { Identities } from "./identity.js";
+import { hasClass, newObject, objectClass, scalarClass, typeClass } from "./objects.js";
 import { descriptorBases, descriptorOf } from "./descriptors.js";
+import { complexClass } from "./complex.js";
+import { containerBase } from "./container-class.js";
 import { tupleClass } from "./tuple-class.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
@@ -22,10 +28,14 @@ import { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
-  type Cells,
+  Cells,
+  DictObject,
+  DictCells,
   type Dynamic,
   type ClassObject,
   type FunctionObject,
+  int,
+  NONE,
   type Instance,
   type ListObject,
   type ModuleObject,
@@ -95,9 +105,30 @@ export const isStackOverflow = (error: unknown): boolean =>
 
 export class Evaluator {
   readonly heap: Heap;
+  /** Current statement scopes, including callers that may still hold buffer views. */
+  readonly frames: Scope[] = [];
+  weakCallbacks?: Cells;
+  inCallback = false;
+  /** Temporaries of unfinished expressions. Only needed after the first writable buffer export. */
+  operands?: Value[];
   readonly residual = new Residual();
+  private readonly intrinsicTypes = new Map<string, Value>();
+  intrinsicType(name: string): Value {
+    let type = this.intrinsicTypes.get(name);
+    if (!type) {
+      type = intrinsicType(this, name);
+      this.intrinsicTypes.set(name, type);
+    }
+    return type;
+  }
+  evaluating = false;
+  readonly identities = new Identities();
   readonly object = objectClass(this);
   readonly type = typeClass(this);
+  private memberDescriptor?: ClassObject;
+  get memberType(): ClassObject {
+    return (this.memberDescriptor ??= memberType(this));
+  }
   readonly tupleBase: ClassObject;
   readonly builtinBases: ReadonlyMap<Value, ClassObject>;
   /** Of each library with memory that the program has loaded. */
@@ -108,12 +139,54 @@ export class Evaluator {
   readonly handled: Raised[] = [];
   private depth = 0;
   /** Whether the code that runs belongs to a library. */
-  isInLibrary = false;
+  get isInLibrary(): boolean {
+    return this.files.at(-1)?.isLibrary ?? false;
+  }
+  private readonly files: FileScope[] = [];
+  frameModule(depth: number): Value {
+    const value = this.files.at(-1 - Math.max(depth, 0))?.cells.get("__name__");
+    return value?.kind === "str" ? value : NONE;
+  }
+  private readonly sites: Node[] = [];
+
+  /** A warning names the calling frame, even when warn() is imported under an alias. */
+  warningSite([level, prefixes]: readonly Value[], at: Node): Value {
+    if (level?.kind !== "int" || prefixes?.kind !== "tuple")
+      return raise("TypeError", "expected an integer stacklevel and a tuple of prefixes", at);
+    let remaining = Math.max(1, level.value);
+    for (let i = this.files.length - 2; i >= 0; i--) {
+      const file = this.files[i]!;
+      if (
+        i < this.files.length - 2 &&
+        prefixes.items.some((p) => p.kind === "str" && file.fileName.startsWith(p.value))
+      )
+        continue;
+      if (--remaining) continue;
+      return tuple([new DictObject("dict", file.cells), str(file.fileName), int(this.sites[i + 1]!.position.line)]);
+    }
+    return tuple([this.importModule("sys", at).dict, str("<sys>"), int(0)]);
+  }
+
+  // Before sys publishes the table, imports only affect the private compiler cache.
+  // Once visible, changes to its keys and order participate in dictionary joins.
+  private readonly published = new Cells();
+  get modules(): Cells {
+    const table = this.published.get("modules");
+    return table?.kind === "dict" ? table.cells : this.initialModules;
+  }
+  publishModules(): Value {
+    const known = this.published.get("modules");
+    if (known) return known;
+    const table = new DictObject("dict", new DictCells(this.initialModules));
+    this.heap.set(this.published, "modules", table);
+    return table;
+  }
 
   constructor(
     /** Whether a list whose length only the run knows can become one of the residual program. */
     readonly hasLaterLists: boolean,
     readonly builtins: ReadonlyMap<string, Value>,
+    private readonly initialModules: Cells,
     /** The module `name`, which runs when it is first asked for; undefined: there is none. */
     readonly findModule: (name: string, at: Node) => ModuleObject | undefined,
     /** The module `name` in a library, which the library imports itself. */
@@ -128,13 +201,15 @@ export class Evaluator {
     const bases = new Map(descriptorBases(this));
     bases.set(this.type.builtin!, this.type);
     bases.set(this.tupleBase.builtin!, this.tupleBase);
-    // Their inheritance is known even before we can represent an instance
-    // with an integer or string payload and a Python attribute dictionary.
-    for (const name of ["int", "str"]) {
-      const base = classWith(this, name, {}, [this.object]);
-      base.builtin = builtins.get(name);
+    for (const base of [
+      scalarClass(this, "int"),
+      complexClass(this),
+      scalarClass(this, "str"),
+      scalarClass(this, "bytes"),
+      containerBase(this, "list"),
+      containerBase(this, "dict"),
+    ])
       bases.set(base.builtin!, base);
-    }
     this.builtinBases = bases;
   }
 
@@ -143,12 +218,14 @@ export class Evaluator {
     return this.findModule(name, at) ?? raise("ModuleNotFoundError", `No module named '${name}'`, at);
   }
 
-  call(callee: Value, args: Arguments, at: Node): Value {
+  call(callee: Value, args: Arguments, at: Node, discard = false): Value {
     switch (callee.kind) {
+      case "generic":
+        return this.call(callee.origin, args, at, discard);
       case "function":
-        return this.callFunction(callee, args, at);
+        return this.callFunction(callee, args, at, discard);
       case "method":
-        return this.call(callee.callee, { ...args, values: [callee.self, ...args.values] }, at);
+        return this.call(callee.callee, { ...args, values: [callee.self, ...args.values] }, at, discard);
       case "builtin":
         return callee.call(args, at);
       case "class":
@@ -189,16 +266,17 @@ export class Evaluator {
   }
 
   construct(type: ClassObject, args: Arguments, at: Node): Value {
-    const scalar = type.order.find((base) => base.builtin && (base.name === "int" || base.name === "str"));
-    if (scalar) return refuse(`instances of ${scalar.name} subclasses are not supported`, at);
     const maker = type.find("__new__");
     const made = maker
       ? this.call(maker, { ...args, values: [type, ...args.values] }, at)
       : type === this.object
         ? refuse("object() is not supported", at)
         : newObject(type, at);
-    if (made.kind !== "instance" || !hasClass(made, type)) return made;
-    if (isException(type)) made.cells.set("args", tuple(args.values));
+    if (!hasClass(made, type)) return made;
+    if (made.kind === "instance") {
+      if (maker && made.type.find("__del__")) return refuse("instances with __del__ are not supported", at);
+      if (isException(type)) made.cells.set("args", tuple(args.values));
+    } else if (made.kind !== "class") return made;
     const initializer = type.find("__init__");
     if (initializer) {
       const result = this.call(initializer, { ...args, values: [made, ...args.values] }, at);
@@ -207,13 +285,19 @@ export class Evaluator {
     return made;
   }
 
-  private callFunction(callee: FunctionObject, args: Arguments, at: Node): Value {
+  private callFunction(callee: FunctionObject, args: Arguments, at: Node, discard: boolean): Value {
+    callee = forCall(callee);
     const { body, scope: outer } = callee;
     return this.within(callee, at, () => {
-      const running = { callee, self: args.values[0] };
+      const running = {
+        callee,
+        self: args.values[0],
+        discard: discard && !callee.isAsync && !callee.facts.isGenerator,
+      };
       const scope = new Scope(bindArguments(callee, args, at), outer, outer.module, running);
-      if (callee.facts.isGenerator)
-        return generatorOf(this, scope, body, (node, step) => this.within(callee, node, step));
+      scope.declare(body);
+      if (callee.isAsync || callee.facts.isGenerator)
+        return generatorOf(this, scope, callee, (node, step) => this.within(callee, node, step));
       const interpret = (): Value => returned(new Joiner(this), runStatements(this, scope, body), at);
       const tier = this.live?.tier;
       return tier ? tier.call(callee, scope, this.callsLeft, at, interpret) : interpret();
@@ -283,7 +367,7 @@ export class Evaluator {
     const { exception, text, at, args } = error;
     // Exceptions with structured arguments, such as a UnicodeDecodeError, already have a complete report.
     const value = args && !RAISED.includes(exception) ? exceptionOf(this, error) : error.value;
-    this.emitRaise(exception, str(text), at, value);
+    this.emitRaise(exception, error.describe?.() ?? str(text), at, value);
   }
 
   /** Where the text is known only at run time, the residual program raises, if control gets there. */
@@ -307,8 +391,8 @@ export class Evaluator {
 
   /** `run`, with messages that name a line of the program, and its file if that is another one than the caller's. */
   inFile<T>(file: FileScope, at: Node, run: () => T): T {
-    const caller = this.isInLibrary;
-    this.isInLibrary = file.isLibrary;
+    this.files.push(file);
+    this.sites.push(at);
     try {
       return run();
     } catch (error) {
@@ -317,7 +401,8 @@ export class Evaluator {
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
     } finally {
-      this.isInLibrary = caller;
+      this.files.pop();
+      this.sites.pop();
     }
   }
 }

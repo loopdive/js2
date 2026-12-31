@@ -7,9 +7,12 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { keyName, missingKey } from "./dicts.js";
-import { indexOf, itemOf, position, setItem } from "./items.js";
+import { iteratorOf } from "./iteration.js";
+import { indexIn } from "./indices.js";
+import { writeBuffer } from "./buffers.js";
+import { changeSlice, indexOf, itemOf, position, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
-import { isNumber, ListObject, typeName, type Value } from "./values.js";
+import { bytes, isNumber, ListObject, typeName, type Value } from "./values.js";
 
 export function assign(run: Evaluator, scope: Scope, target: Expression, value: Value): void {
   switch (target.kind) {
@@ -18,10 +21,10 @@ export function assign(run: Evaluator, scope: Scope, target: Expression, value: 
       const { elements } = target;
       if (isNumber(value) || value.kind === "none")
         raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, target);
-      const items = run.iterate(value, target);
       const rest = elements.findIndex(({ kind }) => kind === "starred");
+      const items = unpack(run, value, target, elements.length, rest >= 0);
       const extra = items.length - elements.length;
-      if (rest < 0 ? extra : extra < -1) raise("ValueError", countText(elements.length, extra, rest >= 0), target);
+
       elements.forEach((element, index) => {
         if (element.kind === "starred")
           assign(run, scope, element.value, new ListObject(items.slice(index, index + extra + 1)));
@@ -44,7 +47,7 @@ export function reference(
     case "name":
       return {
         read: () => evaluate(run, scope, target),
-        write: (value) => run.heap.set(scope.target(target.name), target.name, value),
+        write: (value) => scope.assign(run.heap, target.name, value),
       };
     case "attribute": {
       const object = evaluate(run, scope, target.object);
@@ -66,17 +69,39 @@ export function reference(
   }
 }
 
-const countText = (count: number, extra: number, hasRest: boolean): string =>
-  extra > 0
-    ? `too many values to unpack (expected ${count})`
-    : `not enough values to unpack (expected ${hasRest ? `at least ${count - 1}` : count}, got ${count + extra})`;
+/** Fixed-arity unpack consumes at most one extra item, even from an infinite source.
+ * CPython only reports the actual excess count for an exact list, tuple or dict. */
+function unpack(run: Evaluator, value: Value, at: Expression, count: number, rest: boolean): readonly Value[] {
+  const exact = value.kind === "tuple" || value.kind === "list" || value.kind === "dict";
+  let items: readonly Value[];
+  if (rest || exact) items = run.iterate(value, at);
+  else {
+    const iterator = iteratorOf(run, value, at);
+    const taken: Value[] = [];
+    while (taken.length <= count) {
+      const item = iterator.next(at);
+      if (!item) break;
+      taken.push(item);
+    }
+    items = taken;
+  }
+  const minimum = rest ? count - 1 : count;
+  if (items.length < minimum)
+    raise(
+      "ValueError",
+      `not enough values to unpack (expected ${rest ? "at least " : ""}${minimum}, got ${items.length})`,
+      at,
+    );
+  if (!rest && items.length > count)
+    raise("ValueError", `too many values to unpack (expected ${count}${exact ? ", got " + items.length : ""})`, at);
+  return items;
+}
 
 export function remove(run: Evaluator, scope: Scope, target: Expression): void {
   if (target.kind === "name") {
     // Raises for a name without a value.
     evaluate(run, scope, target);
-    if (!scope.target(target.name).has(target.name)) raise("NameError", `name '${target.name}' is not defined`, target);
-    run.heap.delete(scope.target(target.name), target.name);
+    if (!scope.remove(run.heap, target.name)) raise("NameError", `name '${target.name}' is not defined`, target);
     return;
   }
   if (target.kind !== "attribute" && target.kind !== "index") refuse("'del' of this is not supported", target);
@@ -86,7 +111,29 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
     return;
   }
   const index = evaluate(run, scope, target.index);
-  if (object.kind === "list" && index.kind !== "slice") {
+  if (object.kind === "memoryview") {
+    raise(
+      "TypeError",
+      object.check(target).readOnly ? "cannot modify read-only memory" : "cannot delete memory",
+      target,
+    );
+  }
+  if (object.kind === "bytearray") {
+    const key = indexIn(run, index, target);
+    if (key.kind === "slice") {
+      writeBuffer(run, object, key, bytes(""), target);
+      return;
+    }
+    if (key.kind === "dynamic") refuse("deleting a byte needs a known index", target);
+    const i = position(key, object.value.length, "bytearray", target);
+    object.replace(run, object.value.slice(0, i) + object.value.slice(i + 1), target);
+    return;
+  }
+  if (object.kind === "list") {
+    if (index.kind === "slice") {
+      changeSlice(run, object, indexIn(run, index, target) as typeof index, target);
+      return;
+    }
     const key = indexOf(run, index, target);
     if (!object.known || key.kind === "dynamic")
       refuse("deleting an item of a list needs a known index and list", target);
