@@ -150,6 +150,7 @@ export interface PreparedProfileOptions {
    * (#10738) Run all top-level code while compiling, for minutes if it takes them, and keep what it leaves behind whatever
    * its size, as an engine's snapshot does (default: false). Without it, code that takes some seconds or leaves more than
    * 1 MB runs at each start. `CompileResult.startedWhileCompiling` says whether it worked, and a warning if it did not.
+   * (#10749) Of a command for linear memory, the modules run before the first that asks the host for something.
    */
   evaluateStart?: boolean;
   /** (#10123) A WASI command that another program starts on a thread: the exception that ends it is for that program. */

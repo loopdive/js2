@@ -5,6 +5,15 @@ import type { Expression } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
 import { ReferenceType, type ValueType } from "./types.js";
 
+/** What a call of `functools.partial` said about the calls of the function that it made (`partials.ts`). */
+export interface PartialCall {
+  /** The function by its name; undefined if it is the first of the held values. */
+  readonly callee: Expression | undefined;
+  /** How many arguments it holds without names, and the names of those behind these. */
+  readonly count: number;
+  readonly keywords: readonly string[];
+}
+
 /** The code that it runs and the types of the local variables that it holds. */
 export class LambdaType extends ReferenceType {
   readonly irType: TupleType["irType"];
@@ -12,6 +21,7 @@ export class LambdaType extends ReferenceType {
   constructor(
     readonly held: TupleType,
     readonly code: GenericFunction,
+    readonly partial?: PartialCall,
   ) {
     super();
     this.irType = held.irType;
@@ -23,7 +33,7 @@ export class LambdaType extends ReferenceType {
   }
 
   override toString(): string {
-    return `the lambda of line ${this.code.definition.position.line}`;
+    return `the ${this.partial ? "partial" : "lambda"} of line ${this.code.definition.position.line}`;
   }
 }
 

@@ -3,6 +3,7 @@
 // (#10145) What an LLVM module defines, apart from where: a program is one module, or two whose functions and variables
 // name each other.
 
+import { IMAGE_ALIGNMENT, isMemoryImage } from "./memory-image.js";
 import { escapedBytes } from "./llvm-constants.js";
 
 export interface LlvmFunction {
@@ -47,4 +48,5 @@ export const dataConstant = (bytes: Uint8Array, i: number): LlvmVariable => ({
   kind: "constant",
   type: `[${bytes.length} x i8]`,
   value: `c"${escapedBytes(bytes)}"`,
+  ...(isMemoryImage(bytes.length) && { align: IMAGE_ALIGNMENT }),
 });
