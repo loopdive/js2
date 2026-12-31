@@ -35,6 +35,11 @@ export type Solved = Binding | FunctionNode;
 export const isBinding = (node: ts.Node): node is Binding =>
   api.isVariableDeclaration(node) || api.isParameter(node) || api.isBindingElement(node);
 
+export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+export const isAccess = (node: ts.Node): node is Access =>
+  api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node);
+
 export const isFunction = (node: ts.Node | undefined): node is FunctionNode =>
   node !== undefined && api.isFunctionLike(node) && "body" in node && node.body !== undefined;
 
