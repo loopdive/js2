@@ -456,15 +456,10 @@ export class IrFunctionBuilder {
    * post-block `local.set` binds the if-instr's result to whichever
    * carrier ran.
    */
-  emitIfElse(
-    args: Pick<IrInstrIf, "cond" | "then" | "thenValue" | "else" | "elseValue" | "rare"> & { resultType: IrType },
-  ): IrValueId {
-    const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
-    const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
-    return this.produce(
-      { kind: "if", cond: args.cond, then, thenValue, else: orElse, elseValue, ...(args.rare && { rare: args.rare }) },
-      args.resultType,
-    );
+  emitIfElse({ resultType, ...given }: InstrInput<"if"> & { resultType: IrType }): IrValueId {
+    const [then, thenValue] = this.madeInArm(given.then, given.thenValue);
+    const [orElse, elseValue] = this.madeInArm(given.else, given.elseValue);
+    return this.produce({ kind: "if", ...given, then, thenValue, else: orElse, elseValue }, resultType);
   }
 
   /**
@@ -478,6 +473,7 @@ export class IrFunctionBuilder {
     orElse: () => IrValueId,
     resultType: IrType,
     rare?: RareArm,
+    fillsCache?: true,
   ): IrValueId {
     let thenValue!: IrValueId;
     const thenBody = this.collectBodyInstrs(() => {
@@ -487,7 +483,8 @@ export class IrFunctionBuilder {
     const elseBody = this.collectBodyInstrs(() => {
       elseValue = orElse();
     });
-    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType, rare });
+    const marks = { ...(rare && { rare }), ...(fillsCache && { fillsCache }) };
+    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType, ...marks });
   }
 
   // --- string ops (#1169a) ------------------------------------------------

@@ -5,6 +5,7 @@ import type ts from "typescript";
 import { ts as api } from "../../../../ts-api.js";
 import {
   BOOLEAN,
+  canBeArray,
   isArray,
   isNothing,
   join,
@@ -52,9 +53,6 @@ const copied =
   (added: (call: Call) => Known = () => NONE): Row =>
   (call) =>
     call.in.array(call.at, elementsOf(call), added(call));
-
-/** An object can inherit from an array without being one. Typed arrays, Sets and `arguments` do not even that. */
-const canBeArray = (type: Type): boolean => typeof type !== "string" && type.inheritsFrom("Array.prototype");
 
 /** The values, and instead of each array what it holds. */
 const flattened = ({ at, in: { machine } }: Call, values: Known): Known =>

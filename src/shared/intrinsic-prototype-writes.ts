@@ -50,6 +50,7 @@ import { EQUALITY_OPERATORS, isUndeclaredInFile, isUnshadowedGlobalConstant } fr
 import {
   bindingIsUniqueAndNeverWritten,
   isBindingSiteName,
+  isStoreOnlyTarget,
   isStoreTarget,
   isTypePosition,
   skipOuterExpressions,
@@ -452,7 +453,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
             mayPatch(intrinsic, node);
           }
         }
-        if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
+        if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference) && !isMemberStore(reference))
           found.dynamicCodeReferences.push(reference);
       }
       const namesGlobalObject =
@@ -535,6 +536,9 @@ function referencedName(node: ts.Node): string | undefined {
   const key = skipOuterExpressions(node.argumentExpression);
   return ts.isStringLiteralLike(key) ? key.text : undefined;
 }
+
+/** (#10710) `x["Function"] = 16`, as in the code of an enum, gives a member that name and reads none. */
+const isMemberStore = (node: ts.Expression): boolean => !ts.isIdentifier(node) && isStoreOnlyTarget(node);
 
 /** `receiver` is the global `Object`, as `isGlobal` answers a name: a member read off it is a static. */
 export const isObjectConstructor = (receiver: ts.Expression, isGlobal: (name: ts.Identifier) => boolean): boolean =>
