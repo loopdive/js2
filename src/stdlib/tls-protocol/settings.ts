@@ -9,6 +9,8 @@ export interface Credential {
   readonly chain: readonly Uint8Array[];
   /** The type of the key, as the suites of TLS 1.2 name it. */
   readonly signer: "rsa" | "ecdsa";
+  /** The group of the key's curve, which a client of TLS 1.2 must know too. */
+  readonly group?: number | undefined;
   /** How the key signs in a version. */
   schemesIn(version: number): readonly number[];
   sign(scheme: number, bytes: Uint8Array): Uint8Array;

@@ -6,6 +6,7 @@ const { digestNamed } = library.internalBinding("crypto/digests");
 const { PADDING } = library.internalBinding("crypto/rsa-keys");
 const { SALT, isSignature, signatureOf } = library.internalBinding("crypto/signatures");
 const { rsaSize } = library.internalBinding("cryptography/rsa");
+const { GROUPS } = library.internalBinding("tls-protocol/groups");
 const { SCHEME, TLS13 } = library.internalBinding("tls-protocol/numbers");
 
 const STRENGTH = { sha1: 63, sha256: 128, sha384: 192, sha512: 256 };
@@ -63,6 +64,7 @@ const credentialOf = (pair, shown) => ({
   get chain() {
     return shown();
   },
+  group: GROUPS.find(({ names }) => names.includes(pair.name))?.number,
   signer: pair.numbers === undefined ? "ecdsa" : "rsa",
   schemesIn: (version) => SCHEMES.filter((one) => fits(one, pair, version)).map(({ number }) => number),
   sign(number, bytes) {

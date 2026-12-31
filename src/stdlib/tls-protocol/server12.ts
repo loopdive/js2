@@ -103,7 +103,9 @@ function choose(state: State, { extensions }: ClientHello, suites: readonly Suit
   const [group] = shared(settings.groups, offered, settings.prefersOwn);
   if (group === undefined) throw noSharedCipher();
   for (const suite of suites) {
-    const fitting = settings.credentials.filter(({ signer }) => signer === suite.signer);
+    const fitting = settings.credentials.filter(
+      ({ signer, group }) => signer === suite.signer && (group === undefined || offered.includes(group)),
+    );
     const choice = chooseCredential(fitting, TLS12, state.sharedSchemes);
     if (choice === undefined) continue;
     state.suite = suite;

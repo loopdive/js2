@@ -28,12 +28,12 @@ export const OPEN: Protection = { seal: (kind, bytes) => [kind, bytes], open: (k
 const badRecord = (): TlsFailure => new TlsFailure(ALERT.badRecord, "decryption failed or bad record mac");
 
 abstract class Sealed {
-  readonly #suite: Suite;
-  readonly #keys: Keys;
+  readonly #turner: ReturnType<Suite["cipher"]["under"]>;
+  readonly #start: Uint8Array;
   #count = 0;
-  constructor(suite: Suite, keys: Keys) {
-    this.#suite = suite;
-    this.#keys = keys;
+  constructor(suite: Suite, { key, start }: Keys) {
+    this.#turner = suite.cipher.under(key);
+    this.#start = start;
   }
   /** The place of the next record. */
   protected place(): Uint8Array {
@@ -42,12 +42,12 @@ abstract class Sealed {
   /** The nonce of the record at `place`. */
   protected nonceAt(place: Uint8Array): Uint8Array {
     const nonce = new Uint8Array(NONCE);
-    nonce.set(this.#keys.start);
+    nonce.set(this.#start);
     xorInto(nonce, NONCE - place.length, place);
     return nonce;
   }
   protected sealed(nonce: Uint8Array, data: Uint8Array, bytes: Uint8Array): Uint8Array {
-    const stream = this.#suite.cipher.make(this.#keys.key, true, nonce);
+    const stream = this.#turner(true, nonce);
     const sealed = new Uint8Array(bytes.length + TAG);
     sealed.set(bytes);
     stream.addData(data);
@@ -57,7 +57,7 @@ abstract class Sealed {
   }
   protected opened(nonce: Uint8Array, data: Uint8Array, bytes: Uint8Array): Uint8Array {
     if (bytes.length < TAG) throw badRecord();
-    const stream = this.#suite.cipher.make(this.#keys.key, false, nonce);
+    const stream = this.#turner(false, nonce);
     const opened = bytes.slice(0, -TAG);
     stream.addData(data);
     stream.turn(opened);

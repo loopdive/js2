@@ -3,7 +3,7 @@
 import { Aes } from "../cryptography/aes.js";
 import type { MakeHasher } from "../cryptography/block-hasher.js";
 import { chaCha20Poly1305 } from "../cryptography/chacha.js";
-import { gcm } from "../cryptography/gcm.js";
+import { gcmUnder } from "../cryptography/gcm.js";
 import type { SealedStream } from "../cryptography/sealed-stream.js";
 import { sha256 } from "../cryptography/sha256.js";
 import { sha384 } from "../cryptography/sha512.js";
@@ -13,7 +13,8 @@ interface Cipher {
   readonly keySize: number;
   /** How many bytes of the nonce stand in front of each record in TLS 1.2; the key gives the others. */
   readonly openNonce: number;
-  readonly make: (key: Uint8Array, encrypts: boolean, nonce: Uint8Array) => SealedStream;
+  /** Makes what turns a record under `key`, given its nonce. */
+  readonly under: (key: Uint8Array) => (encrypts: boolean, nonce: Uint8Array) => SealedStream;
 }
 
 export interface Suite {
@@ -32,10 +33,14 @@ export interface Suite {
 const aes = (keySize: number): Cipher => ({
   keySize,
   openNonce: 8,
-  make: (key, encrypts, nonce) => gcm(new Aes(key), encrypts, nonce),
+  under: (key) => gcmUnder(new Aes(key)),
 });
 const [AES128, AES256] = [aes(16), aes(32)];
-const CHACHA: Cipher = { keySize: 32, openNonce: 0, make: chaCha20Poly1305 };
+const CHACHA: Cipher = {
+  keySize: 32,
+  openNonce: 0,
+  under: (key) => (encrypts, nonce) => chaCha20Poly1305(key, encrypts, nonce),
+};
 
 const both = (number: number, name: string, cipher: Cipher, hash: MakeHasher): Suite => ({
   number,

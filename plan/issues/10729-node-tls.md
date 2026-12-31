@@ -31,4 +31,23 @@ loc-budget-allow:
   program can answer later.
 - `src/stdlib/certificates/chain.ts`: whether a chain of certificates leads to one that is trusted.
 - `scripts/node-lib/runtime/bindings/`: `tls/` holds the settings (`SecureContext`) and the stream (`TLSWrap`).
+- `http2` loads Node's `tls` and `https` for its secure half. The binding under them is an optional one
+  (`OPTIONAL_BINDINGS`), so that a program whose text names none of them holds no TLS.
 - `HKDF` and the queue of bytes move from the places that had them for themselves (`crypto/derivations`, `http2-protocol/`).
+
+## Limits
+
+A program hears of each at the call, by an error that names what js2 does not provide.
+
+- TLS 1.0 and 1.1, suites with CBC, with RSA or a finite field for the exchange: absent, as nobody should use them.
+  `ciphers: "AES128-SHA"` ends with OpenSSL's "no cipher match".
+- `pfx` (PKCS#12), `pskCallback`, `renegotiate()`, compression of certificates, engines.
+- `enableTrace()` says nothing. No early data.
+- OpenSSL offers X25519MLKEM768 first, js2 X25519.
+- One connection of `node:tls` in a command: its host opens the sockets (#9576).
+
+## Acceptance
+
+- `tests/issue-10729-node-tls.test.ts`: both sides against OpenSSL, wrong and forged messages too.
+- `tests/issue-10729-certificate-chains.test.ts`: the same verdict as OpenSSL on each chain.
+- `tests/issue-10729-node-tls-program.test.ts`: one program with both ends says the same in js2 and in Node.
