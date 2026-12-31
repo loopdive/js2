@@ -225,10 +225,7 @@ export function sealedShapes(
   unitOf: (maker: SealedConstructor) => IrUnitId,
   parentId: IrUnitId,
 ): SealedShapes {
-  const {
-    constructors,
-    arrays: { exist },
-  } = facts;
+  const { constructors } = facts;
   const { header, arrayOf } = arrayShapes(parentId);
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([
@@ -264,9 +261,8 @@ export function sealedShapes(
       if (type.form === "fixed" && type.nullable === "both") return { kind: "dynamic", type: CARRIER };
       return referenceTo(array.shape.classId, () => array, type.nullable);
     }
-    // What the elements of these arrays give goes on into fields and variables.
     const isNumeric = type.kind === "number" || type.kind === "int32";
-    if (isNumeric && type.nullable === "undefined" && exist) return OPTIONAL_NUMBER;
+    if (isNumeric && type.nullable === "undefined") return OPTIONAL_NUMBER;
     if (isNumeric && type.nullable === "null") return NULLABLE_NUMBER;
     return storageOf(type, targetOf);
   };

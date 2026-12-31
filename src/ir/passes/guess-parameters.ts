@@ -11,8 +11,14 @@
 import { shareDirectEnvironments } from "./direct-environments.js";
 import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { calledUnit, parameterGuesses, type GuessedKind, type PassedKinds } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
+import {
+  calledUnit,
+  parameterGuesses,
+  type CallsInside,
+  type GuessedKind,
+  type PassedKinds,
+} from "../analysis/parameter-guesses.js";
+import { forEachBodyInstruction, forEachInLoops, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
@@ -65,7 +71,7 @@ export function guessParameters(
   // Only versions need facts about their callers. If there are candidates, all functions still contribute.
   const eligible = functions.filter(canHaveVersions);
   if (!eligible.length) return { functions, derivedUnits: [] };
-  const guesses = parameterGuesses(eligible, passedKinds(functions));
+  const guesses = parameterGuesses(eligible, callsInside(functions));
   // Keep the original inference order. Only an explicit self edge allows a
   // version to use the closure, even when editing a nested owner as well.
   const updates = new Map<IrFunction, { body: IrFunction; forwarded: boolean }>();
@@ -139,6 +145,23 @@ function stringIdentities(versions: Versions, tidy: Tidy, registry?: AllocSiteRe
     retire(simplified, registry);
   }
   return identities;
+}
+
+const callsInside = (functions: readonly IrFunction[]): CallsInside => ({
+  passed: passedKinds(functions),
+  repeated: repeatedlyCalled(functions),
+});
+
+function repeatedlyCalled(functions: readonly IrFunction[]): ReadonlySet<IrUnitId> {
+  const repeated = new Set<IrUnitId>();
+  for (const fn of functions) {
+    forEachInLoops(fn, (instr) => {
+      const callee = calledUnit(instr);
+      if (callee) repeated.add(callee);
+    });
+    if (calls(fn, (callee) => callee === fn.unitId)) repeated.add(fn.unitId);
+  }
+  return repeated;
 }
 
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */

@@ -212,10 +212,11 @@ export async function structLiterals(source: string, prefer?: BuildPreference): 
 export async function checkModules(
   modules: Readonly<Record<string, string>>,
   sealed: readonly string[],
+  target: "standalone" | "linear" = "standalone",
 ): Promise<void> {
   const files = { ...modules, "entry.ts": `import { test } from "./main.mjs";${READER}` };
   const { fileName: _, inferModuleStrictArguments: _script, ...options } = OPTIONS;
-  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", options as never));
+  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", { ...options, target } as never));
   expect({ answer: await answerIn(binary), sealed: structs.names }).toEqual({
     answer: await engineAnswerOfModules(modules),
     sealed,
