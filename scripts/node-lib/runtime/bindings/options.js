@@ -16,7 +16,6 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
     "--experimental-test-coverage": false,
     "--experimental-test-module-mocks": false,
     "--experimental-test-tag-filter": [],
-    "--experimental-vm-modules": false,
     "--expose-internals": false,
     "--force-fips": false,
     "--heapsnapshot-near-heap-limit": 0,

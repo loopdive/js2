@@ -27,7 +27,6 @@ import dgram from "node:dgram";
 import dns from "node:dns";
 import * as dnsPromises from "node:dns/promises";
 import v8 from "node:v8";
-import wt from "node:worker_threads";
 const show = (name, value) => console.log(name + ": " + value);
 const failing = (name, run) => {
   try { run(); show(name, "no error"); } catch (error) { show(name, [error.name, error.code, error.message].join(" ")); }
@@ -36,10 +35,7 @@ const names = (modules) => {
   for (const [name, module] of Object.entries(modules))
     show(name, Object.keys(module).filter((key) => key !== "default").sort().join());
 };
-names({ dgram, dns, dnsPromises, v8, wt });
-show("main", [wt.isMainThread, wt.parentPort, wt.workerData, wt.threadId].join());
-show("env", String(wt.SHARE_ENV));
-failing("worker", () => new wt.Worker(1));
+names({ dgram, dns, dnsPromises, v8 });
 failing("lookup", () => dns.lookup("x", 1));
 failing("order", () => dns.setDefaultResultOrder("x"));
 show("order", dns.getDefaultResultOrder());
@@ -66,7 +62,7 @@ console.log((await readdir(".")).join());
 
 it.each([
   ["https and tls", SECURE],
-  ["dgram, dns, v8 and worker_threads", OTHERS],
+  ["dgram, dns and v8", OTHERS],
   ["fs/promises without fs", FILES],
 ])("#9717 a WASI command can load %s", { timeout: 1_800_000 }, async (_names, program) => {
   const { wasi, node } = await runOnWasiAndNode(program);

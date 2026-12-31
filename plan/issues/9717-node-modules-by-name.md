@@ -1,6 +1,6 @@
 ---
 id: 9717
-title: "Load `https`, `tls`, `dns`, `worker_threads`, `v8` and `dgram` in WASI commands"
+title: "Load `https`, `tls`, `dns`, `v8` and `dgram` in WASI commands"
 status: done
 sprint: current
 created: 2026-12-26
@@ -24,14 +24,14 @@ loc-budget-allow:
 
 ## Problem
 
-Many packages load `https`, `dns` or `worker_threads` at their top and use them only in some of their
+Many packages load `https`, `tls` or `dns` at their top and use them only in some of their
 functions. js2 refused the whole program for the import.
 
 ## Implementation Plan
 
-- The six modules and `dns/promises` join `SHIPPED_MODULES`: Node's own files, cut to what a program takes. Those that
+- The five modules and `dns/promises` join `SHIPPED_MODULES`: Node's own files, cut to what a program takes. Those that
   stand on files or connections are there only in a program with a system.
-- Bindings for what they ask of C++: `tls_wrap`, `js_stream`, `contextify`, `v8`, `heap_utils`, `internal_only_v8` and
+- Bindings for what they ask of C++: `tls_wrap`, `js_stream`, `v8`, `heap_utils`, `internal_only_v8` and
   `serdes`. js2 has nothing behind them yet, so each member throws `js2 does not provide <name>` when it is called.
 - `runtime/loader.js` sets the order of addresses of `dns`, as Node does before a program starts.
 - A program that takes only `node:fs/promises` gets the files behind `cp`, `rm`, `readLines`, `createReadStream`,
@@ -42,9 +42,10 @@ functions. js2 refused the whole program for the import.
 
 - Each module has the members it has in Node.
 - What needs no C++ answers as in Node: checks of arguments, `tls.checkServerIdentity`, `dns.lookup` of an address,
-  `https.Agent`, the values of the main thread in `worker_threads`.
+  `https.Agent`.
 
 ## Left open
 
-- Behind the names: TLS, workers, V8's format for values.
+- Behind the names: TLS, V8's format for values.
 - `module`, `inspector` and `repl` are still refused at the import. `http2` is #10683, `vm` #10475, `child_process` #10434.
+- `worker_threads` is js2's own (#10123), as Node's file needs C++ for all it does.

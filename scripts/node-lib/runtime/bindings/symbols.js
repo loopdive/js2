@@ -10,7 +10,3 @@ for (const name of ["async_id", "owner", "resource", "trigger_async_id"])
 for (const name of ["handle_onclose", "no_message_symbol", "oninit"]) module.exports[name] = Symbol(name);
 // Where a connection of TLS keeps the callback for a key known to both ends.
 module.exports.onpskexchange = Symbol("onpskexchange");
-// What a script of `vm` goes by for its `import()`, and what stands for a context without an object of the program.
-for (const name of ["default_internal", "main_context_default", "missing_flag", "no_callback"])
-  module.exports[`vm_dynamic_import_${name}`] = Symbol(`vm_dynamic_import_${name}`);
-module.exports.vm_context_no_contextify = Symbol("vm_context_no_contextify");

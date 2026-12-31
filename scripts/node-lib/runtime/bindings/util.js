@@ -20,7 +20,6 @@ module.exports.constants = {
 // V8 hides its private symbols from every own-key list; an ordinary symbol is listed.
 module.exports.privateSymbols = {
   arrow_message_private_symbol: Symbol("node:arrowMessage"),
-  contextify_context_private_symbol: Symbol("node:contextify:context"),
   decorated_private_symbol: Symbol("node:decorated"),
   transfer_mode_private_symbol: Symbol("node:transfer_mode"),
   untransferable_object_private_symbol: Symbol("node:untransferableObject"),
