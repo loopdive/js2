@@ -13,8 +13,11 @@
 //   - fresh parent metadata must exactly match the merge event;
 //   - only parents merged into the repository default branch are handled;
 //   - the original parent head must be an ancestor of the destination branch;
-//   - a child must still be open on the exact parent base ref AND base SHA;
-//   - the original parent head must be an ancestor of the child head;
+//   - a child must still be open on the exact parent base ref;
+//   - the parent commit it was stacked on (its base SHA) must be an ancestor of
+//     both the parent's merged head and the child's head. GitHub does not move
+//     the base SHA when the parent advances, and the queue's refresh merges main
+//     into the parent, so the two heads usually differ (#8568);
 //   - only same-repository heads are mutated;
 //   - each child gets an automation-owned pending label across PATCH ->
 //     exact re-read -> update-branch -> synchronize;
@@ -283,10 +286,8 @@ function assertExactChildBase(pr, parent, repo) {
   if (!isImmediateOpenChildByRef(pr, parent, repo)) {
     throw new Error(`#${pr?.number || "unknown"} is no longer an immediate open child`);
   }
-  if (sha(pr.base) !== sha(parent.head)) {
-    throw new Error(
-      `#${pr.number}: base SHA ${sha(pr.base) || "missing"} does not equal merged parent head ${sha(parent.head)}`,
-    );
+  if (!sha(pr.base)) {
+    throw new Error(`#${pr.number}: base SHA is missing`);
   }
   if (repoFullName(pr.head) !== repo) {
     throw new Error(`#${pr.number}: head repository ${repoFullName(pr.head) || "missing"} is not ${repo}`);
@@ -294,6 +295,15 @@ function assertExactChildBase(pr, parent, repo) {
   if (!sha(pr.head)) {
     throw new Error(`#${pr.number}: head SHA is missing`);
   }
+}
+
+/** Proves that `pr` still stacks on `parent`, whose merged head may have moved on, and returns the commit it stacks on. */
+async function requireStackedChild(api, pr, parent, repo) {
+  assertExactChildBase(pr, parent, repo);
+  const stackedOn = sha(pr.base);
+  await requireAncestor(api, stackedOn, sha(parent.head), `#${pr.number}: child-base ancestry failed`);
+  await requireAncestor(api, stackedOn, sha(pr.head), `#${pr.number}: child-head ancestry failed`);
+  return stackedOn;
 }
 
 export async function retargetImmediateChildren({ api, holdApi, expected, log = console.log }) {
@@ -343,13 +353,7 @@ export async function retargetImmediateChildren({ api, holdApi, expected, log = 
         log(`#${candidate.number}: human hold/do-not-merge/wip label present; skip`);
         continue;
       }
-      assertExactChildBase(current, parent, expected.repo);
-      await requireAncestor(
-        api,
-        sha(parent.head),
-        sha(current.head),
-        `#${candidate.number}: child-head ancestry failed`,
-      );
+      await requireStackedChild(api, current, parent, expected.repo);
 
       if (!hasLabel(current, PENDING_LABEL)) {
         await holdApi.addIssueLabel(candidate.number, PENDING_LABEL);
@@ -365,13 +369,7 @@ export async function retargetImmediateChildren({ api, holdApi, expected, log = 
       if (!hasLabel(current, PENDING_LABEL)) {
         throw new Error(`#${candidate.number}: automation pending label was removed before retarget`);
       }
-      assertExactChildBase(current, parent, expected.repo);
-      await requireAncestor(
-        api,
-        sha(parent.head),
-        sha(current.head),
-        `#${candidate.number}: held child-head ancestry failed`,
-      );
+      const stackedOn = await requireStackedChild(api, current, parent, expected.repo);
       const expectedChildHead = sha(current.head);
 
       const updated = await api.updatePullBase(candidate.number, expected.baseRef);
@@ -407,7 +405,7 @@ export async function retargetImmediateChildren({ api, holdApi, expected, log = 
       );
       await requireAncestor(
         api,
-        sha(parent.head),
+        stackedOn,
         sha(confirmed.head),
         `#${candidate.number}: post-retarget child-head ancestry failed`,
       );
@@ -583,7 +581,7 @@ class FakeApi {
   }
 
   async compare(ancestor, descendant) {
-    const proves = this.ancestorPairs.has(`${ancestor}->${descendant}`);
+    const proves = ancestor === descendant || this.ancestorPairs.has(`${ancestor}->${descendant}`);
     return { merge_base_commit: { sha: proves ? ancestor : "f".repeat(40) } };
   }
 
@@ -906,9 +904,31 @@ async function selfCheck() {
   const reuseApi = new FakeApi([parent, reused], fakeOptions(parentSha, [reused]));
   await assert.rejects(
     retargetImmediateChildren({ api: reuseApi, holdApi: reuseApi, expected, log: () => {} }),
-    /base SHA .* does not equal merged parent head/,
+    /child-base ancestry failed/,
   );
   assert.deepEqual(reuseApi.patchCalls, []);
+
+  // (#8568) The parent advanced after the child was stacked, as when the queue
+  // refreshes it with main: the child knows only the older parent commit.
+  const stackedOn = "c".repeat(40);
+  const olderChild = structuredClone(childReady);
+  olderChild.base.sha = stackedOn;
+  const advancedApi = new FakeApi(
+    [parent, olderChild],
+    fakeOptions(parentSha, [], {
+      ancestorPairs: [
+        [stackedOn, parentSha],
+        [stackedOn, olderChild.head.sha],
+      ],
+    }),
+  );
+  const advanced = await retargetImmediateChildren({
+    api: advancedApi,
+    holdApi: advancedApi,
+    expected,
+    log: () => {},
+  });
+  assert.deepEqual(advanced, { parent: 10, candidates: [11], retargeted: [11], skipped: [] });
 
   const divergedApi = new FakeApi(
     [parent, childReady],

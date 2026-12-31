@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules that only the library in Python can import: the kernels in C, and questions to the evaluation. */
+import { binascii } from "./standard/binascii.js";
+import { SRE_CALLS } from "./standard/sre.js";
+import { suspensionType, machineOf } from "./suspension.js";
+import { dereference, refsTo, weakReference } from "./weak-references.js";
+import { KERNELS } from "./residual.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
+import { raise } from "./errors.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import type { Evaluator } from "./evaluator.js";
@@ -13,8 +19,8 @@ import {
   bool,
   ClassObject,
   DictObject,
+  Instance,
   type Dynamic,
-  type Instance,
   int,
   isConstant,
   isNumber,
@@ -30,8 +36,6 @@ import {
   type Value,
 } from "./values.js";
 
-/** The module that the kernels are in for the residual program. */
-export const KERNELS = "_kernels";
 const KERNEL = /^(int |float |double |void \*)(\w+)\(/gm;
 
 /**
@@ -127,6 +131,28 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
+    ...SRE_CALLS,
+    binascii: (args, at) => binascii(run(), args, at),
+    weak_reference: ({ values: [cls, target, callback] }, at) => weakReference(run(), cls!, target!, callback!, at),
+    weak_target: ({ values: [ref] }, at) => dereference(run(), ref!, at),
+    weak_refs: ({ values: [target] }, at) => new ListObject(refsTo(run(), target!, at)),
+    awaitable: ({ values: [value] }) => {
+      const machine = machineOf(value!);
+      return bool(
+        !!machine &&
+          (machine.flavor === "async_generator_asend" ||
+            machine.flavor === "async_generator_athrow" ||
+            !!machine.fn?.properties.has("iterable_coroutine")),
+      );
+    },
+    suspension_type: ({ values: [name] }, at) => suspensionType(run(), nameIn(name, at)),
+    is_async: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && !fn.facts.isGenerator),
+    is_async_gen: ({ values: [fn] }) => bool(fn?.kind === "function" && fn.isAsync && fn.facts.isGenerator),
+    iterable_coroutine: ({ values: [fn] }, at) => {
+      if (fn?.kind !== "function") return refuse("types.coroutine requires a function", at);
+      if (!fn.isAsync && fn.facts.isGenerator) run().heap.set(fn.properties, "iterable_coroutine", bool(true));
+      return fn;
+    },
     /** The decorator of a class whose instances never change: see `ClassObject.isValue`. */
     value: ({ values: [type] }) => {
       (type as ClassObject).isValue = true;
@@ -134,12 +160,45 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     /** What the object itself has, without its class. */
     attributes: ({ values: [object] }) => dictOf((object as Instance).cells),
+    defaultdict: ({ values, keywords }, at) => {
+      const [factory = NONE, items] = values;
+      if (values.length > 2)
+        return raise("TypeError", `dict expected at most 1 argument, got ${values.length - 1}`, at);
+      if (factory !== NONE) {
+        const callable = run().call(run().builtins.get("callable")!, { values: [factory], keywords: new Map() }, at);
+        if (callable.kind === "bool" && !callable.value)
+          return raise("TypeError", "first argument must be callable or None", at);
+      }
+      const result = new DictObject("dict", undefined, undefined, new Cells([["default_factory", factory]]));
+      if (items) enterAll(run(), result, items, at);
+      for (const [name, value] of keywords) enter(result, str(name), value, at);
+      return result;
+    },
     OrderedDict: ({ values, keywords }, at) => {
       const dict = new DictObject("dict", undefined, new Cells());
       if (values[0]) enterAll(run(), dict, values[0], at);
       for (const [name, value] of keywords) enter(dict, str(name), value, at);
       return dict;
     },
+    // Publishing sys.modules here would make internal imports observable writes
+    // in every loop that uses a library with a global enum, including warnings.
+    defining_module: ({ values: [name] }, at) => {
+      const module = run().modules.get(nameIn(name, at));
+      return module?.kind === "module" ? module : refuse("missing defining module", at);
+    },
+    enum_member: ({ values: [type, value] }, at) => {
+      if (type?.kind !== "class") return refuse("enum member needs an enum type", at);
+      if (!type.order.some((base) => base.builtin === run().builtins.get("int"))) return new Instance(type);
+      if (value?.kind !== "int") return refuse("integer enum requires an integer value", at);
+      return new Instance(type, undefined, undefined, value);
+    },
+    typing_type: ({ values: [name] }, at) => run().intrinsicType(nameIn(name, at)),
+    type_origin: ({ values: [tp] }, at) =>
+      tp?.kind === "generic"
+        ? tp.origin
+        : tp?.kind === "annotation" && tp.union
+          ? run().importModule("types", at).cells.get("UnionType")!
+          : NONE,
     annotation: ({ values: [name] }, at) => ({ kind: "annotation", name: nameIn(name, at) }),
     /** What the original has under this name, for code that only mentions it. */
     absent: ({ values: [name] }, at) => {
@@ -153,16 +212,28 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
     },
     type_name: ({ values: [value] }, at) =>
       value!.kind === "instance" ? refuse("the full name of this class is not supported", at) : str(typeName(value!)),
-    /** The class under another name. */
-    renamed: ({ values: [type, name] }, at) =>
-      new ClassObject(nameIn(name, at), [type as ClassObject], undefined, true),
-    iterates: ({ values: [value] }) => bool(value!.kind === "iterator"),
+    /** Each staged evaluation runs on a single thread. */
+    _find_and_load: ({ values: [name] }, at) => run().importModule(nameIn(name, at), at),
+    split_integer: ({ values: [hi, lo] }, at) => {
+      if (!hi || !lo || !isScalar(hi) || !isScalar(lo) || typeName(hi) !== "int" || typeName(lo) !== "int")
+        return refuse("expected two integer limbs", at);
+      return { kind: "split integer", hi, lo };
+    },
+    _wait_for_lock: (_, at) => refuse("waiting for a held lock is not supported during staging", at),
+    get_ident: ({ values, keywords }, at) => {
+      if (values.length || keywords.size) return raise("TypeError", "get_ident() takes no arguments", at);
+      return run().identities.id(run().object, at);
+    },
+    iterates: ({ values: [value] }) =>
+      bool(
+        value!.kind === "iterator" ||
+          (value?.kind === "instance" && !!value.type.find("__next__") && !!value.type.find("__iter__")),
+      ),
     iterable: ({ values: [value] }) =>
       bool(value!.kind === "instance" ? value!.type.find("__iter__") !== undefined : isIterable(value!)),
     /** What the program can calculate on besides the processor; None if there is nothing. */
     accelerator: () => (accelerator === undefined ? NONE : str(accelerator)),
     annotations: ({ values: [type] }) => new ListObject((type as ClassObject).annotated.map(str)),
-    defines: ({ values: [type, name] }, at) => bool((type as ClassObject).cells.has(nameIn(name, at))),
     /** The tuple as a `torch.Size`. */
     size: ({ values: [sizes] }) => ({ ...(sizes as Tuple), shownAs: "torch.Size" }),
     /** A product that is the same variable for the same factors in any order. */
@@ -205,5 +276,6 @@ export function stagedModule(run: () => Evaluator, accelerator: Accelerator | un
   };
   const cells: Cells = new Cells(Object.entries(calls).map(([name, call]) => [name, { kind: "builtin", name, call }]));
   cells.set("float", { kind: "builtin", name: "float", call: () => NONE });
+  cells.set("exit_callbacks", new ListObject([]));
   return new ModuleObject("_staged", cells, "library");
 }

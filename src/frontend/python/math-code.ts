@@ -29,6 +29,15 @@ def ceil(x) -> int:
 def fabs(x) -> float:
     return abs(x) + 0.0
 
+def isnan(x) -> bool:
+    return x != x
+
+def isinf(x) -> bool:
+    return _is_infinite(_size(x))
+
+def copysign(x, y) -> float:
+    return _with_sign(x, y)
+
 def isfinite(x) -> bool:
     return x - x == 0.0
 

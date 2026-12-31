@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
+import { unpackedParameter } from "./type-parameters.js";
+import { machineOf } from "./suspension.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import type { ByteBuffer } from "./buffers.js";
+import { raiseInstance } from "./exceptions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { itemOf } from "./items.js";
@@ -31,6 +35,8 @@ export const MAX_PASSES = 1_000_000;
 
 /** Both next(it) and a saved it.__next__ advance the very same iterator. */
 export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, otherwise?: Value): Value {
+  const machine = machineOf(iterator);
+  if (machine) return machine.send(at, NONE, undefined, otherwise);
   return iterator.next(at) ?? otherwise ?? run.raiseText("StopIteration", str(""), at, { args: [] });
 }
 
@@ -38,10 +44,33 @@ export function nextItem(run: Evaluator, iterator: IteratorObject, at: Node, oth
 export function iterValue(run: Evaluator, value: Value, at: Node): IteratorObject | Instance {
   if (value.kind !== "instance") return iteratorOf(run, value, at);
   const own = run.special(value, "__iter__", [], at);
-  if (!own && value.type.find("__getitem__")) refuse("a loop over an instance needs __iter__", at);
+  if (!own && value.sequenceValue) return iteratorOf(run, value.sequenceValue, at);
+  if (!own && !value.type.find("__iter__") && value.type.find("__getitem__")) {
+    return counting(
+      run,
+      "iterator",
+      (index, node) => {
+        if (!run.live && index >= MAX_PASSES) refuse("an iterator at compile time has too many steps", node);
+        try {
+          return itemOf(run, value, int(index), node);
+        } catch (error) {
+          if (matchesError(run, error, "IndexError") || matchesError(run, error, "StopIteration")) return undefined;
+          throw error;
+        }
+      },
+      undefined,
+      value,
+    );
+  }
   if (!own) return raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
   if (own.kind === "iterator" || (own.kind === "instance" && own.type.find("__next__"))) return own;
   return raise("TypeError", `iter() returned non-iterator of type '${typeName(own)}'`, at);
+}
+
+function matchesError(run: Evaluator, error: unknown, name: string): boolean {
+  if (!(error instanceof Raised)) return false;
+  const type = run.builtins.get(name);
+  return error.value ? type?.kind === "class" && error.value.type.order.includes(type) : error.exception === name;
 }
 
 function advance(run: Evaluator, object: Instance, at: Node, stop: boolean): Value | undefined {
@@ -49,15 +78,7 @@ function advance(run: Evaluator, object: Instance, at: Node, stop: boolean): Val
   try {
     return run.special(object, "__next__", [], at);
   } catch (error) {
-    if (stop && error instanceof Raised) {
-      const end = run.builtins.get("StopIteration");
-      if (
-        error.value
-          ? end?.kind === "class" && error.value.type.order.includes(end)
-          : error.exception === "StopIteration"
-      )
-        return undefined;
-    }
+    if (stop && matchesError(run, error, "StopIteration")) return undefined;
     throw error;
   }
 }
@@ -77,6 +98,7 @@ export function counting(
   name: string,
   at: (index: number, node: Node) => Value | undefined,
   places?: Omit<Places, "take"> & Partial<Pick<Places, "take">>,
+  source?: Value,
 ): IteratorObject {
   const state = new Cells([["position", int(0)]]);
   const take = (node: Node): void => {
@@ -94,7 +116,13 @@ export function counting(
     run.heap.set(state, "position", int(value ? position.value + 1 : ENDED));
     return value;
   };
-  return new IteratorObject(name, next, places && { ...places, take });
+  const retained = source
+    ? () => {
+        const pos = state.get("position");
+        return pos?.kind === "int" && pos.value === ENDED ? undefined : source;
+      }
+    : undefined;
+  return new IteratorObject(name, next, places && { ...places, take }, undefined, retained);
 }
 
 /** The places of a list or a tuple, which a loop can change while it goes over them. */
@@ -104,8 +132,45 @@ const placesOf = (run: Evaluator, sequence: Sequence): Omit<Places, "take"> => (
   item: (place, at) => itemOf(run, sequence, place, at),
 });
 
+/** A reverse iterator starts at the old end, but reads live bytes on every step. */
+export function bufferIterator(run: Evaluator, value: ByteBuffer, at: Node, reverse = false): IteratorObject {
+  if (value.kind === "memoryview") value.iterable(at);
+  const size = (node: Node) => (value.kind === "memoryview" ? value.check(node).length : value.value.length);
+  const length = size(at);
+  const name = value.kind === "memoryview" ? "memory_iterator" : value.kind + "_iterator";
+  return counting(
+    run,
+    reverse ? "reversed" : name,
+    (offset, node) => {
+      const index = reverse ? length - 1 - offset : offset;
+      if (index < 0 || index >= size(node)) return undefined;
+      return value.kind === "memoryview" ? value.item(index, node) : int(value.value.charCodeAt(index));
+    },
+    undefined,
+    value,
+  );
+}
+
 export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObject {
   switch (value.kind) {
+    case "annotation":
+      if (value.alias || value.variable === "TypeVarTuple")
+        return counting(
+          run,
+          "iterator",
+          (index) => (index === 0 ? unpackedParameter(run, value, at) : undefined),
+          undefined,
+          value,
+        );
+      break;
+    case "generic":
+      return counting(
+        run,
+        "generic_alias_iterator",
+        (index) => (index === 0 ? { ...value, unpacked: true } : undefined),
+        undefined,
+        value,
+      );
     case "iterator":
       return value;
     case "tuple":
@@ -115,20 +180,21 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
         `${value.kind}_iterator`,
         (index, node) => itemsOf(value, node)[index],
         placesOf(run, value),
+        value,
       );
     case "memoryview":
-      value.check(at);
-      return counting(run, "memory_iterator", (index, node) =>
-        index < value.check(node).length ? int(value.source.value.charCodeAt(value.place(index))) : undefined,
-      );
     case "bytearray":
     case "bytes":
-      return counting(run, value.kind + "_iterator", (index) =>
-        index < value.value.length ? int(value.value.charCodeAt(index)) : undefined,
-      );
+      return bufferIterator(run, value, at);
     case "str": {
       const letters = [...value.value];
-      return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
+      return counting(
+        run,
+        "str_iterator",
+        (index) => (index < letters.length ? str(letters[index]!) : undefined),
+        undefined,
+        value,
+      );
     }
     case "set":
     case "frozenset":
@@ -140,8 +206,12 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       const { start, step } = value;
       const length = knownLength(value);
       if (length === undefined || start.kind !== "int" || step.kind !== "int") break;
-      return counting(run, "range_iterator", (index) =>
-        index < length ? int(start.value + index * step.value) : undefined,
+      return counting(
+        run,
+        "range_iterator",
+        (index) => (index < length ? int(start.value + index * step.value) : undefined),
+        undefined,
+        value,
       );
     }
     case "instance": {
@@ -181,11 +251,15 @@ export function hasLaterCount(value: Value): boolean {
 export function elementsOf(set: DictObject, at: Node): readonly Value[] {
   const elements = set.inOrder();
   if (elements.length < 2 || elements.every(({ kind }) => kind === "str")) return elements;
-  if (set.hadLarge) return refuse(UNKNOWN_ORDER, at);
+  if (set.deletedKey === "other") return refuse(UNKNOWN_ORDER, at);
   let size = 8;
   while (elements.length * 5 >= (size - 1) * 3) size *= 2;
   const numbers = elements.map((value) => (value.kind === "int" ? value.value : -1));
-  if (numbers.some((number) => number < 0 || number >= size)) return refuse(UNKNOWN_ORDER, at);
+  // Within the same aligned block the relative hash slots stay ordered
+  // at every larger table size. Past deletions can displace an entry.
+  const block = set.deletedKey ? 0 : Math.floor(numbers[0]! / size);
+  if (numbers.some((n) => n < 0 || n >= 0x7fff_ffff || Math.floor(n / size) !== block))
+    return refuse(UNKNOWN_ORDER, at);
   return numbers.sort((left, right) => left - right).map(int);
 }
 
@@ -210,7 +284,12 @@ function overEntries(run: Evaluator, object: DictObject, pick: View["pick"], at:
   const names = [...cells.keys()];
   return counting(run, kind === "dict" ? "dict_iterator" : "set_iterator", (index, node) => {
     if (cells.size !== keys.length)
-      raise("RuntimeError", `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`, node);
+      raiseInstance(
+        run,
+        "RuntimeError",
+        `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`,
+        node,
+      );
     const key = keys[index];
     if (!key) return undefined;
     if (kind !== "dict") return key;
