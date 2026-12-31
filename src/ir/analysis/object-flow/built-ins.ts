@@ -30,6 +30,7 @@ import {
   STRING,
   type Type,
   UNDEFINED,
+  WHOLE,
   Reason,
 } from "./known.js";
 import {
@@ -107,7 +108,7 @@ function parentOf(path: string): string | undefined {
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
 /** Getters of collections, buffers and views that give a number. */
-const NUMERIC: ReadonlySet<string> = new Set(["size", "length", "byteLength", "byteOffset", "maxByteLength"]);
+const SIZES: ReadonlySet<string> = new Set(["size", "length", "byteLength", "byteOffset", "maxByteLength"]);
 
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
 
@@ -452,7 +453,7 @@ export class BuiltIns {
 
   /** `size`, `flags`, …: accessors of a prototype. */
   #getter(path: string, name: string): Known {
-    if (NUMERIC.has(name)) return NUMBER;
+    if (SIZES.has(name)) return WHOLE;
     // Without one to be on, a view makes its own.
     if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.machine.at)));
     // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.

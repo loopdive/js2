@@ -319,7 +319,7 @@ describe("one closed vector declaration and exact occurrences", () => {
     expect(collectVectorCallableDemands([shadow])[0]!.uses).toEqual([]);
   });
   it.each([
-    "__ir_vec_elem_set_i32",
+    "__ir_vec_elem_set_i8",
     "__ir_vec_new_sized_externref",
     "__ir_holey_array_new",
     "__ir_holey_array_elem_set",
@@ -335,6 +335,10 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     const symbols: Record<string, string> = {
       "elem-set.f64": "__ir_vec_elem_set_f64",
       "elem-set.externref": SYMBOL,
+      // (#10720) arrays whose numbers are mostly int32s
+      "elem-set.i32": "__ir_vec_elem_set_i32",
+      "slice.i32": "__ir_vec_slice_i32",
+      "fill.i32": "__ir_vec_fill_i32",
       // (#8666) a push while there is room
       "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
@@ -554,7 +558,7 @@ describe("logical ABI and typed replay, not physical vector materialization", ()
       blocks: [
         {
           ...fn.blocks[0]!,
-          instrs: [...fn.blocks[0]!.instrs, { ...call(fn), target: irIntrinsicFuncRef("__ir_vec_elem_set_i32") }],
+          instrs: [...fn.blocks[0]!.instrs, { ...call(fn), target: irIntrinsicFuncRef("__ir_vec_elem_set_i8") }],
         },
       ],
     };

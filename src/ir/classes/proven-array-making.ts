@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151, #9480) The code that makes a proven array, in one of its two forms (`proven-array-forms.ts`). */
 import { ts } from "../../ts-api.js";
+import { NO_WORD } from "../../shared/contracts/f64-value-markers.js";
+import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { type CountedArray, countedArray } from "../analysis/object-flow/array-makers.js";
 import { indexLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -9,11 +11,12 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
-import { growingArray, when } from "./proven-array-forms.js";
+import { when } from "./proven-array-forms.js";
+import { growingArray } from "./proven-array-views.js";
 import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray } from "./sealed-facts.js";
-import { CARRIER, I32, type SealedShapes } from "./sealed-shapes.js";
+import { CARRIER, FAR_NUMBERS, I32, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, emptyContent, numberOf } from "./sealed-values.js";
 
 /** What the lowering of the code around it supplies. */
@@ -74,7 +77,16 @@ export function growingStruct(
   // No null prototype: that is the mark of an instance that stands for undefined.
   const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
   const { shape } = shapes.arrayOf(array);
-  return builder.emitBox(builder.emitClassNew(shape, [prototype, vector, others(vector)]), irDynamic());
+  const parts = [prototype, vector, others(vector)];
+  if (array.elements === "int32") parts.push(emptyContent(builder, FAR_NUMBERS));
+  return builder.emitBox(builder.emitClassNew(shape, parts), irDynamic());
+}
+
+/** (#10720) Whether a vector of int32s shows what the element is, without the far one. */
+function isInVector(element: ts.Expression): boolean {
+  if (ts.isOmittedExpression(element)) return true;
+  const value = i32LiteralValue(element);
+  return value !== null && value !== NO_WORD;
 }
 
 /** The array that a literal, `new Array(…)`, `Array(…)` or `Array.from({ length }, …)` makes. */
@@ -89,17 +101,28 @@ export function makeProvenArray(
   const { hole, into } = elements;
   const make = (contents: readonly IrValueId[], others?: (made: IrValueId) => IrValueId): IrValueId =>
     growingStruct(builder, array, shapes, growingVector(builder, elements, contents), others);
+  const contentsOf = (nodes: readonly ts.Expression[]): IrValueId[] =>
+    nodes.map((each) => (ts.isOmittedExpression(each) ? hole() : into(source.value(each))));
+  const makeOf = (nodes: readonly ts.Expression[]): IrValueId => {
+    const contents = contentsOf(nodes);
+    const areInVector = array.elements !== "int32" || nodes.every(isInVector);
+    if (areInVector) return make(contents);
+    const made = make([]);
+    growingArray(builder, made, array, shapes, elements).push(contents);
+    return made;
+  };
   if (ts.isArrayLiteralExpression(node)) {
-    const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.value(element)));
-    const contents = node.elements.map(each);
-    if (array.form !== "fixed") return make(contents);
+    if (array.form !== "fixed") return makeOf(node.elements);
     const { shape } = shapes.arrayOf(array);
-    return builder.emitBox(vectorOf(builder, elements, contents, { kind: "class", shape }), irDynamic());
+    return builder.emitBox(
+      vectorOf(builder, elements, contentsOf(node.elements), { kind: "class", shape }),
+      irDynamic(),
+    );
   }
   const counted = countedArray(node);
   if (counted) return makeCounted(builder, counted, array, shapes, source);
   const args = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
-  if (args.length !== 1) return make(args.map((element) => into(source.value(element))));
+  if (args.length !== 1) return makeOf(args);
   const length = source.value(args[0]!);
   const longest = word(builder, array.form === "dense" ? 0 : VECTOR_LIMIT);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true), longest);

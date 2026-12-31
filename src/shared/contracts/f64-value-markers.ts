@@ -37,5 +37,8 @@ export const UNDEF_F64_BITS = 0x7ff00000deadc0den;
  */
 export const HOLE_F64_BITS = 0x7ff00000deadc01en;
 
+/** (#10720) What a vector of int32s holds for an element that is absent or no int32. That int32 itself counts as none. */
+export const NO_WORD = -0x80000000;
+
 /** A present record property whose value lives in its receiver's side table (#10523). */
 export const MOVED_F64_BITS = 0x7ff00000deadc03en;
