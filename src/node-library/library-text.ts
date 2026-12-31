@@ -39,9 +39,9 @@ export const table = (entries: readonly (readonly [string, string])[]): string =
 export const bindingSource = (library: LibraryFiles, name: string): string | undefined =>
   library.runtime(`bindings/${name}`);
 
-export const PART_PARAMETERS = "module, absent, absentValues";
-export const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
-const PROCESS_PARAMETERS = `${BINDING_PARAMETERS}, cwd`;
+/** The parameters of the function around each part of js2's own: a binding, or a file that stands for one of `lib/`. */
+export const PART_PARAMETERS = "module, absent, absentValues, requireBuiltin";
+const PROCESS_PARAMETERS = `${PART_PARAMETERS}, cwd`;
 
 /** By this module a program asks for any binding by its name. */
 const BINDINGS_MODULE = "internal/test/binding";
@@ -410,7 +410,7 @@ gaps,
 primordials,
 cwd,
 process: ${wrap(PROCESS_PARAMETERS, library.runtime("process")!)},
-bindings: ${table(bindings.map(({ name, text }) => [name, wrap(BINDING_PARAMETERS, text)]))},
+bindings: ${table(bindings.map(({ name, text }) => [name, wrap(PART_PARAMETERS, text)]))},
 standIns: ${table(standIns!.map(({ id, text }) => [id, wrap(PART_PARAMETERS, text)]))},
 builtins: ${table(modules!.map(({ id, text }) => [id, wrapLibraryFile(text, id)]))},
 }, ${JSON.stringify(library.ids())});

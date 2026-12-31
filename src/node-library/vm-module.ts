@@ -10,12 +10,13 @@ import { ts } from "../ts-api.js";
 import type { NodeImport } from "./module-files.js";
 import { ModuleNames, takenMember } from "./module-names.js";
 import { importsVm } from "./shipped-modules.js";
-import { VM_FILE } from "../shared/contracts/node-library-files.js";
+import { SCRIPTS_VM, VM_FILE } from "../shared/contracts/node-library-files.js";
 import { vmSource, type VmUses } from "./vm-context.js";
 import { execution } from "./vm-script.js";
 import { moduleUsesOf } from "./outline.js";
-import { VM_METHODS } from "./vm-methods.js";
 import { elementMember, namedElements, wholeNames } from "./module-statements.js";
+
+const VM_METHODS: ReadonlySet<string> = new Set(["runInNewContext", "isContext", "createContext", "runInContext"]);
 
 type Unsupported = { what: string; at: ts.Node };
 
@@ -144,28 +145,59 @@ function callsIn(source: ts.SourceFile, imports: Methods, uses: Plan, requireNam
 
 /** Only direct uses of imports that the Node join owns can request a realm.
  * A local module called vm and a shadowing parameter keep their own meaning. */
-export function vmModule(imports: readonly NodeImport[], file: string): string | Unsupported {
+function scriptsText(imports: readonly NodeImport[]): string | Unsupported {
   const modules = new Map<ts.SourceFile, Methods>();
   const loadedMembers = new Map<string, ts.Node>();
-  for (const { source, place, id, typeOnly, members } of imports) {
-    if (id !== "vm" || typeOnly || typeof place === "string") continue;
-    const declaration = place.parent;
-    if (!ts.isImportDeclaration(declaration)) return { what: "a re-export of vm", at: place };
+  for (const { source, place, members } of imports) {
+    const { parent: declaration } = place as ts.StringLiteral;
+    if (!ts.isImportDeclaration(declaration)) return { what: "a re-export of vm", at: declaration };
     const bindings = modules.get(source) ?? new Map<string, string>();
     for (const name of wholeNames(declaration)) bindings.set(name, "*");
     for (const specifier of namedElements(declaration)) {
       const member = elementMember(specifier);
       if (specifier.isTypeOnly || member === "default") continue;
-      if (member === LOADER_EXPORT) {
-        if (members === "all") return { what: "a CommonJS vm module used as a value", at: specifier };
-        for (const name of members) loadedMembers.set(name, specifier);
-      } else if (!VM_METHODS.has(member)) return { what: `vm.${member}`, at: specifier };
+      if (member === LOADER_EXPORT) for (const name of members) loadedMembers.set(name, specifier);
+      else if (!VM_METHODS.has(member)) return { what: `vm.${member}`, at: specifier };
       bindings.set(specifier.name.text, member);
     }
     modules.set(source, bindings);
   }
-  const plan = planVm(modules, loadedMembers, "", imports.find((i) => i.id === "vm")!.source);
-  return "what" in plan ? plan : vmSource(file, plan.count, plan);
+  const plan = planVm(modules, loadedMembers, "", imports[0]!.source);
+  return "what" in plan ? plan : vmSource(VM_FILE, plan.count, plan);
+}
+
+/** Whether a CommonJS file requires `vm`, which may be for a call that it never makes. */
+const isRequired = ({ names }: NodeImport): boolean => names.includes(LOADER_EXPORT);
+
+const usesKnownMethods = ({ members }: NodeImport): boolean =>
+  members !== "all" &&
+  members.size > 0 &&
+  [...members].every((name) => VM_METHODS.has(name) || (name === "constants" && members.has("createContext")));
+
+/**
+ * `imports`, of which those of `vm` whose scripts are known here take the module `text` with a realm for each context.
+ * A CommonJS file whose scripts are not known gets Node's own `vm` (#10762), which says so when a script shall run. For an
+ * ES module that is an error here.
+ */
+export function withScriptsVm<Import extends NodeImport>(
+  imports: readonly Import[],
+): { readonly imports: readonly Import[]; readonly text?: string } | Unsupported {
+  let known = imports.filter(
+    (taking) => taking.id === "vm" && !taking.typeOnly && (!isRequired(taking) || usesKnownMethods(taking)),
+  );
+  while (known.length > 0) {
+    const text = scriptsText(known);
+    if (typeof text === "string")
+      return {
+        imports: imports.map((taking) => (known.includes(taking) ? { ...taking, id: SCRIPTS_VM } : taking)),
+        text,
+      };
+    const file = text.at.getSourceFile();
+    const others = known.filter((taking) => taking.source !== file || !isRequired(taking));
+    if (others.length === known.length) return text;
+    known = others;
+  }
+  return { imports };
 }
 
 /** A test graph keeps its original require calls rather than importing a loader. */
