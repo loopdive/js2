@@ -123,9 +123,12 @@ class JoinedArray {
     const before = joined.length();
     const after = (index: IrValueId) => builder.emitBinary("f64.add", before, index, F64);
     joined.setLength(after(count));
-    eachPresent(builder, array, start, count, (index, element) =>
-      joined.write(numberKey(builder, after(index)), this.#elements.into(element)),
-    );
+    const oneByOne = () =>
+      eachPresent(builder, array, start, count, (index, element) =>
+        joined.write(numberKey(builder, after(index)), this.#elements.into(element)),
+      );
+    if (made.elements === known.elements && array instanceof GrowingArray) joined.store(array, before, count, oneByOne);
+    else oneByOne();
   }
 }
 

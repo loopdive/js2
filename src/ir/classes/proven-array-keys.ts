@@ -23,7 +23,7 @@ export const number = (builder: IrFunctionBuilder, value: number): IrValueId =>
 /** `key` as a word, and a test whether that is the index the key names and lies below `end`. */
 export function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (index: IrValueId) => IrValueId) {
   const index = builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
-  if (builder.wordOf(key) !== undefined) return { index, isBelow: end(index) };
+  if (builder.int32s.wordOf(key) !== undefined) return { index, isBelow: end(index) };
   return { index, isBelow: builder.emitBinary("i32.and", emitIsExactIndex(index, key, builder), end(index), I32) };
 }
 

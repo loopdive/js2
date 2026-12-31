@@ -236,7 +236,7 @@ import {
   knownNullish,
   nullishTest,
   numberOf,
-  sameReference,
+  sameKnown,
   resultOfCall,
   unboxed,
   valueType,
@@ -14389,7 +14389,7 @@ function tryLowerDynamicEq(
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 
-  const same = sameReference(cx.builder, lhs, rhs, loose);
+  const same = sameKnown(cx.builder, lhs, rhs, loose);
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);

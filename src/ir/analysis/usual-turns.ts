@@ -15,11 +15,13 @@ import { carriedSlotsIn, type CarriedSlots } from "./carried-slots.js";
 import type { IrEffects } from "./effects.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { steadyStepsOf } from "./steady-steps.js";
-import { hasRareArm, usualParts, usualSteps, type IrBranch } from "./usual-arms.js";
+import { hasRareArm, usualParts, usualSteps, withRareExits, type IrBranch } from "./usual-arms.js";
 import { forEachInstr } from "./value-types.js";
 import { workBehindTests } from "./work-behind-tests.js";
 
 export interface UsualTurns extends CarriedSlots {
+  /** The loop, whose way out is a rare arm too: the copy leaves in front of it, and the loop goes there. */
+  readonly loop: IrLoop;
   /** The instructions of a turn behind the condition of the loop. */
   readonly body: readonly IrInstr[];
   /** The number of instructions of a turn. */
@@ -58,10 +60,12 @@ export function usualTurnsIn(
   const effects = new Map<IrInstr, IrEffects>();
   const testsAnswer = (branch: IrBranch): boolean =>
     branch.kind === "if" && asVal(branch.resultType!)?.kind === "f64" && endsInWord(branch.result!);
-  return (loop) => {
-    if ((loop.kind === "while.loop" && loop.postCond) || loop.params?.length) return undefined;
+  return (original) => {
+    if ((original.kind === "while.loop" && original.postCond) || original.params?.length) return undefined;
+    if (!hasUsualTurn(original)) return undefined;
+    const loop = withRareExits(original);
     const body = bodyOf(loop);
-    const behindTests = hasUsualTurn(loop) ? workBehindTests(loop, body, testsAnswer, effects) : undefined;
+    const behindTests = workBehindTests(loop, body, testsAnswer, effects);
     if (!behindTests) return undefined;
     const turn = [...loop.cond, ...body];
     const slots = slotsOf(turn);
@@ -71,6 +75,6 @@ export function usualTurnsIn(
     const steps = usualSteps(turn);
     const steady = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
     if (dividesLoops && steps.filter(hasRareArm).every((test) => steady.has(test))) return undefined;
-    return { ...slots, body, size: parts.length, behindTests, steady, testsAnswer };
+    return { ...slots, loop, body, size: parts.length, behindTests, steady, testsAnswer };
   };
 }

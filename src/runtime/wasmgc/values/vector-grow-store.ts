@@ -7,7 +7,6 @@ import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-rec
 /** Closed legacy gap initialization choices; no allocating context or callbacks. */
 export type VectorGrowStoreGapFill =
   | { readonly kind: "default" }
-  | { readonly kind: "hole-global"; readonly globalIndex: number }
   | { readonly kind: "f64-hole"; readonly bits: bigint }
   | { readonly kind: "word"; readonly value: number };
 
@@ -22,8 +21,6 @@ function gapFillInstructions(fill: VectorGrowStoreGapFill): NeutralInstr[] {
   switch (fill.kind) {
     case "default":
       return [];
-    case "hole-global":
-      return [{ op: "global.get", index: fill.globalIndex }, { op: "value.from_object" }];
     case "f64-hole":
       return [{ op: "i64.const", value: fill.bits }, { op: "f64.reinterpret_i64" }];
     case "word":
@@ -79,51 +76,30 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        // oldCap = array.len(data)
         { op: "local.get", index: DATA },
         { op: "sequence.length" },
         { op: "local.set", index: OCAP },
-        // newCap = idx + 1
-        { op: "local.get", index: IDX },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: NCAP },
-        // if (oldCap * 2 > newCap) newCap = oldCap * 2
+        // newCap = max(oldCap ? oldCap * 2 + 8 : 4, idx + 1): an array that begins empty takes 4 at first
         { op: "local.get", index: OCAP },
         { op: "i32.const", value: 1 },
         { op: "i32.shl" },
-        { op: "local.get", index: NCAP },
-        { op: "i32.gt_s" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "local.get", index: OCAP },
-            { op: "i32.const", value: 1 },
-            { op: "i32.shl" },
-            { op: "local.set", index: NCAP },
-          ],
-        },
-        // if (4 > newCap) newCap = 4
+        { op: "i32.const", value: 8 },
+        { op: "i32.add" },
         { op: "i32.const", value: 4 },
+        { op: "local.get", index: OCAP },
+        { op: "select" },
+        { op: "local.tee", index: NCAP },
+        { op: "local.get", index: IDX },
+        { op: "i32.const", value: 1 },
+        { op: "i32.add" },
         { op: "local.get", index: NCAP },
-        { op: "i32.gt_s" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            { op: "i32.const", value: 4 },
-            { op: "local.set", index: NCAP },
-          ],
-        },
-        // Branded externref sparse carriers and standalone f64 sparse carriers
-        // fill new capacity with their respective absence markers. Dense
-        // carriers retain the ordinary zero/null default.
-        ...gapFillInit,
+        { op: "local.get", index: IDX },
+        { op: "i32.gt_u" },
+        { op: "select" },
+        { op: "local.set", index: NCAP },
+        // What is behind the length is no element yet: a store there makes the holes in front of it, below.
         { op: "local.get", index: NCAP },
-        ...(hasGapFill
-          ? ([{ op: "sequence.new", type: arrTypeIdx }] satisfies NeutralInstr[])
-          : ([{ op: "sequence.new_default", type: arrTypeIdx }] satisfies NeutralInstr[])),
+        { op: "sequence.new_default", type: arrTypeIdx },
         { op: "local.set", index: NDATA },
         // array.copy newData[0..oldCap] = data[0..oldCap]
         { op: "local.get", index: NDATA },
@@ -145,8 +121,7 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
     ...(hasGapFill
       ? ([
           // A write beyond logical length can land in already-allocated spare
-          // capacity. Preserve absence in the full [oldLength, idx) gap for
-          // both branded externref and standalone f64 sparse carriers.
+          // capacity. Preserve absence in the full [oldLength, idx) gap.
           { op: "local.get", index: VEC },
           { op: "record.get", type: carrierTypeIdx, field: 0 },
           { op: "local.set", index: OLEN },

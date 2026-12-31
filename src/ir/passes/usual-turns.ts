@@ -45,7 +45,7 @@ export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunc
     const isCopied = (loop: IrLoop): boolean => {
       const turns = turnsOf(loop);
       if (!turns || !budget.take(turns.size)) return false;
-      copies.set(loop, [new TurnCopy(turns, loop, added, slots, labels.next()).block()]);
+      copies.set(loop, [new TurnCopy(turns, added, slots, labels.next()).block()]);
       return true;
     };
     /** Outer loops first: what is inside of one that has a copy stays as it is. */
@@ -83,19 +83,19 @@ class TurnCopy extends LoopCopy {
 
   constructor(
     private readonly turns: UsualTurns,
-    private readonly loop: IrLoop,
     private readonly added: NewValues,
     private readonly slots: IrSlotDef[],
     labels: CopyLabels,
   ) {
     super(labels, () => added.next());
-    this.own = new OwnSlots(slots, "turn", this.fresh, loop);
+    this.own = new OwnSlots(slots, "turn", this.fresh, turns.loop);
   }
 
   /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
   block(): IrInstr {
-    const { added, inFront, labels, loop, own, turns } = this;
+    const { added, inFront, labels, own, turns } = this;
     const before = inFront.instrs;
+    const { loop } = turns;
     const { site } = loop;
     for (const [slotIndex, type] of turns.kept) {
       own.add(slotIndex, type, true);
@@ -117,7 +117,8 @@ class TurnCopy extends LoopCopy {
 
   /** The integer that the first turn begins with, if `number` in the slot is one. */
   private firstInteger(slotIndex: number, number: IrValueId, out: IrInstr[]): IrValueId | undefined {
-    const { added, loop, turns } = this;
+    const { added, turns } = this;
+    const { loop } = turns;
     if (turns.carries.has(slotIndex)) return this.integerOf(number, loop, out);
     if (!turns.keys.has(slotIndex)) return undefined;
     // `number << 1 >> 1` leaves room for the step to the next element.
@@ -142,15 +143,15 @@ class TurnCopy extends LoopCopy {
     const out = [...turn.instrs, ...this.behindTests.instrs];
     for (const slot of this.turns.kept.keys()) {
       const value = this.held.get(slot);
-      if (value !== undefined) out.push({ ...writeSlot(this.own.of(slot), value), site: this.loop.site });
+      if (value !== undefined) out.push({ ...writeSlot(this.own.of(slot), value), site: this.turns.loop.site });
     }
     return out;
   }
 
   /** Its steady steps stand in front of the copy after both questions, and a later pass takes the second ones away. */
   private askCondition(place: Place): void {
-    this.copy(this.loop.cond, place);
-    this.leaveUnless(this.valueOf(this.loop.condValue), true, this.loop, place);
+    this.copy(this.turns.loop.cond, place);
+    this.leaveUnless(this.valueOf(this.turns.loop.condValue), true, this.turns.loop, place);
   }
 
   private copy(buffer: readonly IrInstr[], place: Place): void {
