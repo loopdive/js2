@@ -10,7 +10,7 @@ var kinds = { a: new Kind(1), b: new Kind(2), none: undefined };`;
 
 /** The program as it stands gets the code that `sign` tells, and with `general` in the place of `«…»` it does not. */
 interface Case {
-  /** The function whose code counts. */
+  /** The function whose code counts. That is `test` where it gets a copy of the short function that it calls. */
   readonly name: string;
   readonly program: string;
   readonly general: string;
@@ -39,17 +39,17 @@ const CASES: Readonly<Record<string, Case>> = {
     general: `if (names.length > 90) Node = function () {};`,
     sign: (text) => !text.includes("is-constructor"),
   },
-  "the last of a list": {
-    name: "last",
-    program: `function Stack() { this.kinds = [kinds.a]; }
-      function last(stack) { return stack.kinds[stack.kinds.length - «1»]; }
+  "one of the last of a list": {
+    name: "test",
+    program: `function Stack() { this.kinds = [kinds.a, kinds.b, kinds.b]; }
+      function third(stack) { return stack.kinds[stack.kinds.length - «3»]; }
       function test() {
-        var stack = new Stack(), sum = last(stack).at;
-        stack.kinds.push(kinds.b); sum += 10 * last(stack).at; stack.kinds.pop();
-        return sum + 100 * last(stack).at;
+        var stack = new Stack(), sum = third(stack).at;
+        stack.kinds.push(kinds.a); sum += 10 * third(stack).at; stack.kinds.pop();
+        return sum + 100 * third(stack).at;
       }`,
-    general: `(stack.kinds ? 1 : 2)`,
-    sign: (text) => /i32\.const 1\s+i32\.sub/.test(text),
+    general: `(stack.kinds ? 3 : 2)`,
+    sign: (text) => /i32\.const 3\s+i32\.sub/.test(text),
   },
   "a `switch` over instances": {
     name: "which",
