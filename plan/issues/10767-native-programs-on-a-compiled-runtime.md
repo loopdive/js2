@@ -92,12 +92,12 @@ So the library's object alone makes no build shorter. The 8 s between the first 
    needs stored facts for the functions left out, too.
    Trial (2026-12-31, `native-object-prototype.patch`, `hit.mjs` and `native.mjs` in the project files), clang 18, 4 cores:
    - Seven programs print the right text as native programs. The object takes 20 s once (-O3, four parts). Each program then
-     takes 0.3 s to translate, 1.3 to 4.7 s in clang (-O3; 0.6 to 3.9 s with -O1) and 0.1 s to link.
+     takes 0.3 s to translate, 1.3 to 4.7 s in clang (-O3; 0.6 to 3.9 s with -O1, 0.1 to 0.5 s with -O0) and 0.1 s to link.
    - The object has all functions as weak ones. A program defines only those whose text differs, which it lowers itself.
    - Names of globals that the library's code uses come from their numbers, not from their first user, since that may be left
      out. Which functions throw and which signatures change by tail calls comes from the object's module.
-   - What is left for clang are mostly the tail forms (`replaceTailFrames`) that a class, an iterator or a promise asks for:
-     `construct_list` alone has 0.9 MB of text. The library should bring them.
+   - What is left for clang are mostly the program's own versions of functions of the runtime: with a class it gets another
+     `__construct_list` (0.9 MB of text) and `__object_set` (0.6 MB) besides those of the library.
    - First use: development builds (`-O0`) with `--cache`, which already take stored libraries. The default needs step 4.
 4. **The program's own passes on a library.** Object flow and the closed passes for the program's functions, with the
    library's facts from its file: only for a library that leaves the built-ins as they are (#10137). The library is built with

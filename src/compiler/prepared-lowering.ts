@@ -121,7 +121,7 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
     const functions = whole.functions.map((fn, index) =>
       index >= end.function || slots.has(index) ? fn : { ...fn, locals: [], body: [{ op: "unreachable" } as const] },
     );
-    return { bodies, whole: { ...whole, functions } };
+    return { bodies, whole: withValuesFromStart({ ...whole, functions }, library) };
   }
   const functions = whole.functions.map((fn, index) =>
     index >= end.function || (all ? fn.body.length > 0 : reached.has(index)) ? fn : { ...fn, ...DROPPED },
