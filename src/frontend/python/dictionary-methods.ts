@@ -2,10 +2,13 @@
 /** `d.get(key)` and the other methods of dictionaries. */
 import { refuseKeywords } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import type { DictValue, ViewKind } from "./dictionaries.js";
+import { callCounterMethod, isMethodOfCounter } from "./counters.js";
+import { defaultDictCalls } from "./default-dictionaries.js";
+import { dictCalls, type DictValue, type ViewKind } from "./dictionaries.js";
+import { entriesFrom, filled } from "./dictionary-entries.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric } from "./generic.js";
-import { DICTIONARIES_MODULE } from "./library.js";
+import { DICTIONARIES_MODULE, internalCalls } from "./library.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 
 const METHODS: ReadonlySet<string> = new Set(["get", "pop", "popitem", "setdefault", "update", "copy", "clear"]);
@@ -19,6 +22,7 @@ export function callDictMethod(
   name: string,
   at: ExpressionOf<"call">,
 ): PythonValue | undefined {
+  if (isMethodOfCounter(dict, name)) return callCounterMethod(body, object, dict, name, at);
   refuseKeywords(at);
   const { type } = dict;
   if (VIEWS.has(name)) {
@@ -26,15 +30,21 @@ export function callDictMethod(
     return { type: type.view(name as ViewKind), id: dict.id };
   }
   if (!METHODS.has(name)) refuse(`the method '${name}' of ${type} is not supported`, at);
-  const [key] = at.args;
+  const [key, more] = at.args;
+  if (name === "update" && key && !more) {
+    filled(body, dict, entriesFrom(body, key, type), key);
+    return undefined;
+  }
   const generic = body.module.library(DICTIONARIES_MODULE)!.generic(name)!;
   const most = generic.definition.parameters.length - 1;
   if (at.args.length > most) refuse(`${name}() takes at most ${most} arguments, not ${at.args.length}`, at);
   return callGeneric(body, generic, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return dict;
     const what = `the argument of ${name}()`;
-    if (name === "update") return body.valueAs(arg, type, what);
     if (arg === key) return body.partOf(arg, type, 0, what);
     return name === "setdefault" ? body.partOf(arg, type, 1, what) : body.value(arg, type.value);
   });
 }
+
+/** What only the code of `dictionary-code.ts` can call. */
+export const internalDictCall = internalCalls(DICTIONARIES_MODULE, { ...dictCalls, ...defaultDictCalls });

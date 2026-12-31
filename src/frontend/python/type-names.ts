@@ -39,7 +39,7 @@ export const nameOf = (type: ValueType): string =>
     : isList(type)
       ? "list"
       : isDict(type)
-        ? "dict"
+        ? type.name
         : isCollection(type)
           ? type.name
           : isLambda(type)

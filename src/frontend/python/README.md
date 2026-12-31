@@ -151,6 +151,12 @@ Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
 other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
 
+`dict()`, `dict(a=1)`, `dict(pairs)` and `dict(other)` make one too (`collection-classes.ts`). `defaultdict` and `Counter`
+([#10731](../../../plan/issues/10731-python-defaultdict-and-counter.md)) are dictionaries of a class of their own, whose name is a part of the type: they do not fit where `dict[str, int]`
+is declared, and `dict(counts)` makes a copy that does. What a `defaultdict` makes for a missing key has to be known: a class such as `list`, `int` or `Counter`, or a lambda without
+parameters for an empty value or a constant. `lambda: [0] * 26` and own classes are refused. `Counter` has all of its methods and operators but `fromkeys`, keyword arguments and `+c`;
+its counts are integers. Known difference: the text of a `defaultdict` with a lambda has no address, `defaultdict(<function <lambda>>, {})`.
+
 ## Sets
 
 `set[int]` and `frozenset[int]` ([#9708](../../../plan/issues/9708-python-sets.md)) are a struct of lists too: the elements, their hashes and an open table. What they do is
@@ -676,7 +682,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `collections` | `deque` | `defaultdict`, `Counter`, `OrderedDict`, `namedtuple`, `ChainMap` |
+| `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
 | `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |

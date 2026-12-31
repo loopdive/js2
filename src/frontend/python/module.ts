@@ -33,7 +33,7 @@ import { lengthened } from "./open-types.js";
 import { isOptional, type OptionalType, type OptionalTypes, withoutNothing } from "./optionals.js";
 import { hasOpenPlaces, typeOfPlace } from "./places.js";
 import type { UnionTypes } from "./unions.js";
-import type { DictType, DictTypes } from "./dictionaries.js";
+import type { DictName, DictType, DictTypes } from "./dictionaries.js";
 import type { DequeType, DequeTypes } from "./deques.js";
 import type { SetName, SetType, SetTypes } from "./sets.js";
 import { offersType, TYPING } from "./typing-names.js";
@@ -585,10 +585,13 @@ export class PythonModule {
       case "tuple":
         if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
         return this.asContainer(this.annotatedTuple(annotation, element), annotation);
-      case "dict": {
-        if (this.givesMeaning("dict")) refuse("the program gives 'dict' another meaning", annotation);
+      case "dict":
+      case "defaultdict":
+      case "Counter": {
+        const { kind } = annotation;
+        if (kind === "dict" && this.givesMeaning(kind)) refuse("the program gives 'dict' another meaning", annotation);
         const [key, value] = [annotation.key, annotation.value].map((each) => this.typeOf(each, element));
-        return this.asContainer(this.dictOf(key!, value!, annotation), annotation);
+        return this.asContainer(this.dictOf(key!, value!, annotation, kind), annotation);
       }
       case "set": {
         const { name } = annotation;
@@ -638,8 +641,8 @@ export class PythonModule {
     return this.storage.deques.of(element);
   }
 
-  dictOf(key: ValueType, value: ValueType, at: Node): DictType {
-    return this.storage.dicts.of(key, value, at);
+  dictOf(key: ValueType, value: ValueType, at: Node, name: DictName = "dict"): DictType {
+    return this.storage.dicts.of(name, key, value, at);
   }
 
   unionOf(types: readonly ValueType[]): ValueType {

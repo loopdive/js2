@@ -24,6 +24,7 @@ import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
 import { nothingOf, withoutNothing } from "./optionals.js";
 import { isCollection, placeIn } from "./collection-type.js";
+import { changesCounter } from "./counters.js";
 import { changeDeque } from "./deque-methods.js";
 import { isDequeValue, runDeque } from "./deques.js";
 import { isDict, isDictValue, removeItem } from "./dictionaries.js";
@@ -323,9 +324,10 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     written.write(old);
     return;
   }
-  if (isSetValue(old)) {
+  if (isSetValue(old) || isDictValue(old)) {
     const more = lowerExpression(body, value);
-    written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
+    const changes = isSetValue(old) ? changesSet : changesCounter;
+    written.write(changes(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
     return;
   }
   const inPlace = hasAny(old) ? IN_PLACE[operator] : undefined;

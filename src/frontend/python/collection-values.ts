@@ -4,12 +4,14 @@ import { hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type CollectionType, type CollectionValue, elementFor } from "./collection-type.js";
 import { comprehension, eachOf, isGenerator } from "./comprehensions.js";
+import type { DictType } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { lowerOnce } from "./iteration.js";
 import { elementOf } from "./iterators.js";
 import { emptyCallOf, isEmpty } from "./literals.js";
 import { iterableOf } from "./loops.js";
 import { lengthened } from "./open-types.js";
+import { isSetName } from "./sets.js";
 import type { Expression, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { listOf, type ValueType } from "./types.js";
@@ -28,7 +30,7 @@ function typeOfValues(body: PythonBody, expression: Expression, element: ValueTy
   const { module } = body;
   const made = emptyCallOf(body, expression);
   if (made === "deque") return module.dequeOf(element);
-  return made ? module.setOf(made, element, expression) : listOf(element);
+  return made && isSetName(made) ? module.setOf(made, element, expression) : listOf(element);
 }
 
 /**
@@ -51,7 +53,7 @@ export function addValues(
 }
 
 /** The type that `make` makes for a new collection with the elements that a value of the type `values` gives. */
-export function typeForValues<T extends CollectionType>(
+export function typeForValues<T extends CollectionType | DictType>(
   { module }: PythonBody,
   values: ValueType,
   make: (element: ValueType) => T,

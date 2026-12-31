@@ -17,7 +17,7 @@ import { raiseForOperator, required, requiredForOperator } from "./operands.js";
 import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue, withoutNothing } from "./optionals.js";
 import { alikeTuples } from "./tuple-operations.js";
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
-import { askDict, isDict, isDictValue } from "./dictionaries.js";
+import { areSame, askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
@@ -108,8 +108,7 @@ function equal(
   }
   if (isListValue(left) && isListValue(right))
     return unless(body, isNegated, body.callLibrary(ITERABLES_MODULE, "_have_same", [left, right], at)!.id);
-  if (isDictValue(left) && isDictValue(right))
-    return unless(body, isNegated, askDict(body, "_equal", [left, right], at).id);
+  if (isDictValue(left) && isDictValue(right)) return unless(body, isNegated, areSame(body, left, right, at).id);
   if (isSetValue(left) && isSetValue(right))
     return unless(body, isNegated, askSet(body, "_equal", [left, right], at).id);
   if (isDequeValue(left) && isDequeValue(right)) {
