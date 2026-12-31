@@ -61,9 +61,16 @@ describe("#10733 the training script of a native program", () => {
     expect(process.env.LLVM_PROFILE_FILE).toBe(before);
   });
 
+  it("says what failed, and leaves the environment as it was", async () => {
+    const before = process.env.LLVM_PROFILE_FILE;
+    const train = await training(`export default async () => { throw new Error("no answer"); };`);
+    await expect(train("a program", folder())).rejects.toThrow(/train\.mjs failed: no answer/);
+    expect(process.env.LLVM_PROFILE_FILE).toBe(before);
+  });
+
   it("has to end the program, and to be a function", async () => {
     const idle = await training("export default () => {};");
-    await expect(idle("a program", folder())).rejects.toThrow(/SIGTERM ends a server/);
+    await expect(idle("a program", folder())).rejects.toThrow(/by SIGTERM/);
     await expect(training("export const other = 1;")).rejects.toThrow(/default export/);
   });
 });

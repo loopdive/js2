@@ -155,6 +155,8 @@ function programParts(
   const threaded = !!module.workers;
   const forks = uses("@js2_ask_threads(");
   if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
+  if (train && forks)
+    throw new NativeBuildError("programs with workers cannot be trained: only the first process counts");
   const threads = forks ? nativeThreads(binary, system) : undefined;
   Object.assign(modules, threads?.modules);
   const shares = threads !== undefined || uses(`@${SHARED_BYTES_PREFIX}`);

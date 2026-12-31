@@ -22,7 +22,11 @@ async function start(program) {
 
 function send(options, body) {
   return new Promise((done, fail) => {
-    const asked = request(options, (response) => response.resume().on("end", () => done(response.statusCode)));
+    const asked = request(options, (response) => {
+      const { statusCode } = response.resume();
+      if (statusCode >= 400) fail(new Error(`${options.method} ${options.path} answered ${statusCode}`));
+      response.on("end", done);
+    });
     asked.on("error", fail).end(body);
   });
 }

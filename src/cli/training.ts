@@ -7,6 +7,8 @@ import { NativeBuildError } from "../native/clang.js";
 import { wrapCompiledExports } from "../runtime.js";
 
 const COUNTERS = ".profraw";
+/** Where a program with counters of clang reads the place for them. */
+const PLACE = "LLVM_PROFILE_FILE";
 
 /** Why these options leave nothing that `--train` could run, if they do. */
 export function trainingConflict(options: Readonly<Record<string, unknown>>): string | undefined {
@@ -34,16 +36,21 @@ export async function loadTraining(file: string): Promise<NonNullable<CompileOpt
 export async function loadNativeTraining(file: string) {
   const run = await defaultFunction(file, "the path of the program");
   return async (program: string, folder: string): Promise<string[]> => {
-    const { env } = process;
-    process.env = { ...env, LLVM_PROFILE_FILE: join(folder, `%p${COUNTERS}`) };
+    const before = process.env[PLACE];
+    process.env[PLACE] = join(folder, `%p${COUNTERS}`);
     try {
       await run(program);
+    } catch (error) {
+      throw new NativeBuildError(`${file} failed: ${error instanceof Error ? error.message : error}`);
     } finally {
-      process.env = env;
+      if (before === undefined) Reflect.deleteProperty(process.env, PLACE);
+      else process.env[PLACE] = before;
     }
     const counted = readdirSync(folder).filter((name) => name.endsWith(COUNTERS));
     if (!counted.length)
-      throw new NativeBuildError(`${file} did not run ${program} to its end: SIGTERM ends a server that is trained`);
+      throw new NativeBuildError(
+        `no process of the program has written its counters. ${file} has to start it and to wait for its end, by itself or by SIGTERM. A crash writes none.`,
+      );
     return counted.map((name) => join(folder, name));
   };
 }

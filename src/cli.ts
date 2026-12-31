@@ -193,7 +193,8 @@ Options:
                     For standalone and linear modules without imports.
                     With --native it gets the path of the program, starts it,
                     uses it as in real life and waits for its end. SIGTERM ends
-                    a server. See examples/http-server/train.mjs.
+                    a server, but not on Windows. Not for programs with
+                    workers. See examples/http-server/train.mjs.
   --no-performance-report
                     Leave out the performance report and its file.
   --emit-wat        Also write <name>.wat, the module as text. Off by default,
