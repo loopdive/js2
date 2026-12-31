@@ -7099,6 +7099,14 @@
       "nextBoundary": "Loads module-files.ts for a program that imports a module of Node (#9439); moves with it."
     },
     {
+      "path": "src/node-library/node-console.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "10768",
+      "nextBoundary": "Says for module-files.ts whether a program needs Node's console (#10768); moves with it."
+    },
+    {
       "path": "src/node-library/outline.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -57,6 +57,7 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  ["internal/console/constructor", ["internal/util/colors", ...WARNINGS]],
   ["domain", ["internal/promise_hooks"]],
   ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
@@ -99,6 +100,8 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   [BINDINGS_MODULE, WARNINGS],
 ]);
 
+const WEB_ADAPTERS: LazyExports = { name: "internal/webstreams/adapters", members: ["fromWeb", "toWeb"] };
+
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   [
@@ -117,6 +120,21 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     ],
   ],
   ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
+  [
+    "internal/console/constructor",
+    [
+      { name: "internal/cli_table", members: ["table"] },
+      { name: "internal/readline/callbacks", members: ["clear"] },
+      { name: "internal/process/per_thread", members: ["time"] },
+    ],
+  ],
+  [
+    "test/reporters",
+    ["dot", "lcov", "spec", "tap"].map((name) => ({
+      name: `internal/test_runner/reporter/${name}`,
+      members: [name],
+    })),
+  ],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
   ["internal/crypto/x509", [{ name: "internal/tls/common", members: ["toLegacyObject"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
@@ -134,8 +152,11 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
   [
     "internal/streams/duplex",
-    [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }],
+    [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }, WEB_ADAPTERS],
   ],
+  ["internal/streams/readable", [WEB_ADAPTERS]],
+  ["internal/streams/writable", [WEB_ADAPTERS]],
+  ["internal/webstreams/compression", [{ name: "zlib", members: ["CompressionStream", "DecompressionStream"] }]],
   // Behind getters: `util.promisify(setTimeout)`.
   ["timers", [{ name: "timers/promises", members: ["promises", "promisify"] }]],
   ["dns", [{ name: "internal/dns/promises", members: ["promises"] }]],
