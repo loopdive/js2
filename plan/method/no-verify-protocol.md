@@ -48,7 +48,8 @@ enforce anything. Hence the hook.
 | failure | fix |
 | --- | --- |
 | `check:func-budget` | Split the function. If the growth is genuinely intended, list the key under `func-budget-allow:` in the frontmatter of **this change's own issue file**. Never commit `scripts/func-budget-baseline.json` in a PR — it is refreshed post-merge on `main` only (#3131/#3400). |
-| `check:loc-budget` | Same, via `loc-budget-allow:`. |
+| `check:loc-budget`, a file | Same, via `loc-budget-allow:`. |
+| `check:loc-budget`, a layer | Take as many code lines out of the same layer as the change adds. If that is impossible, grant the number with its reason under `layer-budget-allow-<layer>:` in the same issue file (#10761). |
 | prettier / biome | `npx prettier --write <files>` |
 
 The gate's own message names the offending key and prints the allowance syntax.
