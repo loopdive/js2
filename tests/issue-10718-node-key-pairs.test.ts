@@ -85,6 +85,8 @@ describe("#10718 a key", () => {
       }
   });
 
+  // Node 24 and 25 write the members in different orders.
+  const inOrder = (key: object) => JSON.stringify(key, Object.keys(key).toSorted());
   it.each(names)("tells of itself what Node tells: %s", (name) => {
     const { publicKey, privateKey } = KEYS[name]!;
     const { open, secret } = ours(KEYS[name]!);
@@ -98,7 +100,7 @@ describe("#10718 a key", () => {
     ]) {
       const texts = [() => key.export({ format: "jwk" }), () => handle.exportJwk({}, false)].map((write) => {
         try {
-          return JSON.stringify(write());
+          return inOrder(write() as object);
         } catch (error) {
           return (error as Error).message;
         }
@@ -145,10 +147,24 @@ describe("#10718 a key", () => {
       expect(failure(() => handleOf(kKeyTypePrivate, text, kKeyFormatPEM))).toEqual(
         failure(() => native.createPrivateKey(text)),
       );
-    for (const key of [{}, { kty: "no" }, { ...jwk, d: undefined }, { ...jwk, d: other.d }, { ...jwk, crv: "no" }])
+    for (const key of [
+      { ...jwk, d: undefined },
+      { ...jwk, d: other.d },
+      { ...jwk, crv: "no" },
+    ])
       expect(failure(() => handleOf(kKeyTypePrivate, key, kKeyFormatJWK))).toEqual(
         failure(() => native.createPrivateKey({ key, format: "jwk" })),
       );
+    // As Node 24 says it; Node 25 looks at the kind before it asks OpenSSL.
+    for (const [key, message] of [
+      [{}, "Invalid JWK format"],
+      [{ kty: "no" }, "no is not a supported JWK key type"],
+    ] as const)
+      expect(failure(() => handleOf(kKeyTypePrivate, key, kKeyFormatJWK))).toEqual({
+        name: "TypeError",
+        code: "ERR_CRYPTO_INVALID_JWK",
+        message,
+      });
   });
 });
 
@@ -191,17 +207,18 @@ const message = Buffer.from("some message");
 const { RSA_PKCS1_PADDING, RSA_PKCS1_PSS_PADDING, RSA_PKCS1_OAEP_PADDING, RSA_NO_PADDING } = native.constants;
 
 describe("#10718 a signature", () => {
-  const job = (use: number, key: unknown, options: Options, signature?: Uint8Array) => {
+  const job = (use: number, key: unknown, options: Options, signature?: Uint8Array, text = message) => {
     const { digest, saltLength, padding, dsaEncoding, context } = options;
     const encoding = dsaEncoding === "ieee-p1363" ? crypto.kSigEncP1363 : crypto.kSigEncDER;
-    const rest = [message, digest, saltLength, padding, encoding, context, signature];
+    const rest = [text, digest, saltLength, padding, encoding, context, signature];
     return answered(new crypto.SignJob(kCryptoJobSync, use, ...keyArguments(key), ...rest));
   };
   const cases = names
     .filter((name) => !name.startsWith("x"))
     .flatMap((name): [string, Options][] => {
-      if (name.startsWith("ed"))
-        return [undefined, Buffer.from("c")].map((context) => [name, { digest: null, context }]);
+      // Node 25.9 has no context for this one; see the example of the RFC below.
+      if (name === "ed25519") return [[name, { digest: null }]];
+      if (name === "ed448") return [undefined, Buffer.from("c")].map((context) => [name, { digest: null, context }]);
       if (name === "rsa-pss, restricted")
         return [undefined, 12, 40].map((saltLength) => [name, { digest: "sha256", saltLength }]);
       const digests = ["sha256", "sha1", "sha3-256", "sha512-256"];
@@ -232,6 +249,19 @@ describe("#10718 a signature", () => {
       expect(job(crypto.kSignJobModeVerify, open, options, forged)).toBe(false);
     }
     expect(job(crypto.kSignJobModeVerify, open, options, given.subarray(1))).toBe(false);
+  });
+
+  it("is that of RFC 8032 for Ed25519 with a context", () => {
+    const [d, x] = [
+      "0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6",
+      "dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292",
+    ].map((digits) => Buffer.from(digits, "hex").toString("base64url"));
+    const secret = handleOf(kKeyTypePrivate, { kty: "OKP", crv: "Ed25519", d, x }, kKeyFormatJWK);
+    const given = Buffer.from("f726936d19c800494e3fdaff20b276a8", "hex");
+    const made = job(crypto.kSignJobModeSign, secret, { digest: null, context: Buffer.from("foo") }, undefined, given);
+    expect(Buffer.from(made).toString("hex")).toBe(
+      "55a4cc2f70a54e04288c5f4cd1e45a7bb520b36292911876cada7323198dd87a8b36950b95130022907a7fb7c4e9b2d5f6cca685a587b4b21f4b888e4e7edb0d",
+    );
   });
 
   it("answers what OpenSSL says of options that do not fit the key", () => {
@@ -514,7 +544,8 @@ const edwards = createPrivateKey(${texts("ed25519")});
 for (const key of [curve, rsa, edwards]) {
   const open = createPublicKey(key);
   say(key.type, key.asymmetricKeyType, open.export({ format: "pem", type: "spki" }));
-  say(JSON.stringify(key.export({ format: "jwk" })));
+  const jwk = key.export({ format: "jwk" });
+  say(JSON.stringify(jwk, Object.keys(jwk).sort()));
   const hash = key === edwards ? null : "sha256";
   const signature = sign(hash, text, key);
   say(verify(hash, text, open, signature), verify(hash, Buffer.from("other"), open, signature));
