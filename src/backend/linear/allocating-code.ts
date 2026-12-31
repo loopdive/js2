@@ -3,26 +3,13 @@
 // (#8531) Which code can allocate. A loop that cannot has no memory to give back and pays nothing. For its callers a tidy
 // function (`tidy-functions.ts`) does not allocate: it gives its memory back itself.
 
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
+import { type CodeFacts, factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
-/** Whether `code` makes sequences, and the types of the records it makes. */
-const newIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const records = new Set<number>();
-  let sequences = false;
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "record.new") records.add(instr.type);
-    else sequences ||= instr.op.startsWith("sequence.new");
-  });
-  return { sequences, records: [...records] };
-});
-
 export class AllocatingCode {
-  readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
   readonly #functions: FunctionSet;
   readonly #allCalls: CallGraph;
@@ -31,25 +18,24 @@ export class AllocatingCode {
 
   constructor(
     program: PhysicalModuleStorage<NeutralInstr>,
-    types: DeclaredTypes,
+    private readonly types: DeclaredTypes,
     calls: CallGraph,
     tidy: ReadonlySet<number>,
   ) {
-    this.#types = types;
-    this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
+    this.#calls = new CallGraph(program, false);
     this.#allCalls = calls;
-    const allocating = program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : []));
-    this.#functions = this.#calls.reaching(allocating, tidy);
-    this.#making = calls.reaching(allocating);
+    const allocates = (facts: CodeFacts): boolean => this.#allocates(facts);
+    this.#functions = this.#calls.reachingWhere(allocates, tidy);
+    this.#making = calls.reachingWhere(allocates);
   }
 
   has(code: readonly NeutralInstr[]): boolean {
-    return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
+    return this.#allocates(factsOf(code)) || mayReach(this.#calls.calls(code), this.#functions);
   }
 
   /** Whether `code` needs no memory at all, not even some that it gives back itself. */
   makesNothing(code: readonly NeutralInstr[]): boolean {
-    return !this.#allocates(code) && !mayReach(this.#allCalls.calls(code), this.#making);
+    return !this.#allocates(factsOf(code)) && !mayReach(this.#allCalls.calls(code), this.#making);
   }
 
   /** Whether anything allocates, and by their places, which of the functions at `indices` do. */
@@ -61,8 +47,7 @@ export class AllocatingCode {
    * A number or a boolean is no object here. What an argument keeps is not given back before the argument, and a loop
    * that makes the argument allocates anyway: the calls of the graph leave it out.
    */
-  #allocates(code: readonly NeutralInstr[]): boolean {
-    const { sequences, records } = newIn(code);
-    return sequences || records.some((type) => this.#types.primitive(type) === undefined);
+  #allocates({ newSequences, newRecords }: CodeFacts): boolean {
+    return newSequences.size > 0 || [...newRecords].some((type) => this.types.primitive(type) === undefined);
   }
 }
