@@ -5,7 +5,7 @@
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
 import { compoundBitwiseToken, i32LiteralValue, isBitwiseToken } from "../i32-slots.js";
-import { INT32, type Known, map, NUMBER, numeric } from "./known.js";
+import { INT32, isNumber, type Known, map, NUMBER, numeric } from "./known.js";
 
 const { SyntaxKind } = api;
 
@@ -19,7 +19,17 @@ export const isNegativeInt32 = (node: ts.PrefixUnaryExpression | ts.PostfixUnary
   node.operator === SyntaxKind.MinusToken && i32LiteralValue(node) !== null;
 
 /** ToInt32 of an operand; a bigint stays one. */
-export const toInt32 = (value: Known): Known => map(numeric(value), (type) => (type === "number" ? "int32" : type));
+export const toInt32 = (value: Known): Known => map(numeric(value), (type) => (isNumber(type) ? "int32" : type));
+
+/** Whether whole numbers mostly give a fraction, or, as `>>>`, a number above every int32. */
+export const leavesWhole = ({ operatorToken: { kind } }: ts.BinaryExpression): boolean => LEAVES_WHOLE.has(kind);
+
+const LEAVES_WHOLE: ReadonlySet<ts.SyntaxKind> = new Set([
+  SyntaxKind.SlashToken,
+  SyntaxKind.SlashEqualsToken,
+  SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
+  SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+]);
 
 /** `>>>` gives an uint32, which `x >>> 1` and more keep small enough. */
 export function isBitOperation({ operatorToken: { kind }, right }: ts.BinaryExpression): boolean {

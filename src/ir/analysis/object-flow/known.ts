@@ -87,6 +87,11 @@ export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
 /** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */
 export const INT32 = only("int32");
+/**
+ * (#10720) A number that is most often an int32, by the operation that gives it, as the sum of two int32s. That is a guess,
+ * which chooses how something is stored, and proves no more than "number" does.
+ */
+export const WHOLE = only("whole");
 export const STRING = only("string");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
@@ -95,6 +100,7 @@ const NUMERIC = only("number", "bigint");
 const PRIMITIVES: ReadonlySet<Type> = new Set([
   "number",
   "int32",
+  "whole",
   "string",
   "boolean",
   "undefined",
@@ -104,7 +110,8 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
 ]);
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
-export const isNumber = (type: Type): boolean => type === "number" || type === "int32";
+export const isNumber = (type: Type): boolean => type === "number" || isWhole(type);
+export const isWhole = (type: Type): boolean => type === "int32" || type === "whole";
 /** Every value it can be has such a type, and it can be one. */
 export const onlyHolds = ({ types, open }: Known, isSuch: (type: Type) => boolean): boolean =>
   !open && types.size > 0 && [...types].every(isSuch);
@@ -164,14 +171,26 @@ export const present = (known: Known): Known => keep(known, (type) => !isNullish
 /** ToNumeric of one operand: only a bigint, or an object that converts to one, gives a bigint. */
 export function numeric({ types, open }: Known): Known {
   if (open) return NUMERIC;
-  return join(...[...types].map((type) => (type === "bigint" ? only(type) : PRIMITIVES.has(type) ? NUMBER : NUMERIC)));
+  return join(...[...types].map(numericOf));
 }
 
-/** A number and a bigint do not mix: such an operation throws. */
-export function arithmetic(left: Known, right: Known): Known {
-  const other = numeric(right);
-  return keep(numeric(left), (type) => other.types.has(type));
+function numericOf(type: Type): Known {
+  if (type === "bigint") return only(type);
+  if (type === "number" || type === "string") return NUMBER;
+  return isPrimitive(type) ? WHOLE : NUMERIC;
 }
+
+/** What an operation gives for two operands that ToNumeric answered. A number and a bigint do not mix: it throws. */
+function combined({ types: left }: Known, { types: right }: Known): Known {
+  const both = (type: Type): Known => (left.has(type) && right.has(type) ? only(type) : NONE);
+  const isMixed = (left.has("number") && right.has("whole")) || (left.has("whole") && right.has("number"));
+  return join(both("bigint"), both("whole"), both("number"), isMixed ? NUMBER : NONE);
+}
+
+export const arithmetic = (left: Known, right: Known): Known => combined(numeric(left), numeric(right));
+
+/** The result of an operation that seldom gives an int32 for whole numbers. */
+export const fraction = (value: Known): Known => map(value, (type) => (type === "whole" ? "number" : type));
 
 export const isString = ({ types, open }: Known): boolean => !open && types.size === 1 && types.has("string");
 
@@ -180,7 +199,7 @@ function addend({ types, open }: Known): Known {
   if (open) return join(STRING, NUMERIC);
   return join(
     ...[...types].map((type) =>
-      type === "string" ? STRING : PRIMITIVES.has(type) ? numeric(only(type)) : join(STRING, NUMERIC),
+      type === "string" ? STRING : PRIMITIVES.has(type) ? numericOf(type) : join(STRING, NUMERIC),
     ),
   );
 }
@@ -189,10 +208,7 @@ export function add(left: Known, right: Known): Known {
   if (isString(left) || isString(right)) return STRING;
   const [a, b] = [addend(left), addend(right)];
   const strings = a.types.has("string") || b.types.has("string") ? STRING : NONE;
-  return join(
-    strings,
-    keep(a, (type) => type !== "string" && b.types.has(type)),
-  );
+  return join(strings, combined(a, b));
 }
 
 /** `a && b`, `a || b` and `a ?? b`, whose value is one of the two. */

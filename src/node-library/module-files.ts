@@ -15,7 +15,8 @@ import { commandProcess, usesProcess } from "./command-process.js";
 import { readsOfGlobalObject } from "./global-object.js";
 import { readsGlobal } from "./global-reads.js";
 import { MEMBERS } from "./generated/node-files.js";
-import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule, readsBuffers } from "./lean-http.js";
+import { BUFFER, isLeanBufferEnough, leanBufferModule } from "./lean-buffer.js";
+import { HTTP, isLeanEnough, leanHttpFiles, leanHttpModule } from "./lean-http.js";
 import { libraryText } from "./library-text.js";
 import {
   elementMember,
@@ -228,6 +229,9 @@ const readEmitterMethods = (files: ProgramFiles["files"]): ReadonlySet<string> =
  */
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
+const sourcesOf = (files: ProgramFiles["files"]): readonly ts.SourceFile[] =>
+  Object.entries(files).map(([name, text]) => ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
+
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
 export function joinNodeModules(program: ProgramFiles, options: NodeImportOptions = {}): ProgramFiles {
   const taken = new Map<string, TakenModule>();
@@ -282,13 +286,15 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
   // One side effect per realm, not a local const. A write through one spelling must be seen through the other.
   const alias = taken.has("global");
   if (alias) standalone("global", "globalThis.global = globalThis; export {};");
-  const http = uses.get(HTTP);
-  if (http && !compiled && isLeanEnough(http, uses.keys(), program.files)) {
-    const hasNodesBuffer = uses.has("buffer") || readsBuffers(program.files);
+  const http = compiled ? undefined : uses.get(HTTP);
+  const sources = http ? sourcesOf(program.files) : [];
+  if (http && isLeanEnough(http, uses.keys(), sources)) {
+    const hasNodesBuffer = taken.get(BUFFER)?.ofGlobalObject || !isLeanBufferEnough(uses, sources);
     if (hasNodesBuffer)
-      take("buffer", { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
+      take(BUFFER, { members: new Set(["Buffer"]), names: ["Buffer"], whole: false, typeOnly: false });
+    else if (taken.has(BUFFER)) standalone(BUFFER, leanBufferModule(taken.get(BUFFER)!.names));
     Object.assign(files, leanHttpFiles(library, hasNodesBuffer));
-    standalone(HTTP, leanHttpModule(new Set([...http, ...taken.get(HTTP)!.names])));
+    standalone(HTTP, leanHttpModule([...http, ...taken.get(HTTP)!.names]));
   }
   if (taken.has("vm")) {
     const vm = taken.get("vm")!.typeOnly ? "export {};" : vmModule(imports, VM_FILE);

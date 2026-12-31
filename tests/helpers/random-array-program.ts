@@ -7,12 +7,24 @@ import { type SeededPick, seededPick } from "./seeded-pick.js";
 
 const INT32 = ["0", "1", "-1", "7", "2147483647", "-2147483648", "(3 | 0)"];
 const NUMBER = [...INT32, "-0", "NaN", "0.5", "2147483648", "1e300", "-Infinity"];
+/** (#10720) Numbers by operations that mostly give int32s. */
+const COMPUTED = [
+  "big * 32768",
+  "big * -32768",
+  "big * 32768 - one",
+  "zero * -1",
+  "zero % zero",
+  "Math.pow(2, -one)",
+  "Math.pow(0, -one)",
+];
+const WHOLE = [...INT32, "one", "one * 7", "one + 41", ...COMPUTED];
 const VALUE = [...NUMBER, "null", "undefined", "'s'", "true", "new P(1, 2)", "[1, 2]"];
 const KEYS = ["0", "1", "2", "3", "-1", "0.5", "-0", "NaN", "undefined", "9", "4000000000"];
 
 const PARTS = ["", "1", "-2", "0, 2", "1, -1", "h.n, 3", "NaN, 9", "2, 1"];
 
 const PRELUDE = `
+var one = "x".length, zero = one - one, big = 65536 * one;
 function P(x, y) { this.x = x; this.y = y; }
 function show(v) {
   if (v === null) return "null";
@@ -35,8 +47,8 @@ const VISITS = ["every", "filter", "find", "findIndex", "forEach", "some"];
 /** True in `share` of ten picks. */
 const often = (of: SeededPick, share: number): boolean => of([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) < share;
 
-function scenario(id: number, of: SeededPick): string {
-  const pool = of([INT32, INT32, NUMBER, VALUE]);
+function scenario(id: number, of: SeededPick, pools: readonly (readonly string[])[]): string {
+  const pool = of(pools);
   const literal = (): string => {
     const elements = Array.from({ length: of([0, 1, 2, 3, 4, 5]) }, () => of(pool));
     const hole = often(of, 1) ? "1, , 2" : undefined;
@@ -98,9 +110,12 @@ function run${id}(n) {
 }
 
 /** The program's \`test()\` gives a string. */
-export function randomArrayProgram(seed: number, count = 10): string {
+export function randomArrayProgram(seed: number, count = 10, pools = [INT32, INT32, NUMBER, VALUE]): string {
   const of = seededPick(seed);
-  const scenarios = Array.from({ length: count }, (_, id) => scenario(id, of));
+  const scenarios = Array.from({ length: count }, (_, id) => scenario(id, of, pools));
   const runs = scenarios.map((_, id) => `run${id}(0) + "/" + run${id}(1)`);
   return `${PRELUDE}${scenarios.join("\n")}\nfunction test() { return [${runs.join(", ")}].join("\\n"); }`;
 }
+
+/** (#10720) The same with arrays of numbers that are mostly int32s. */
+export const randomWordArrayProgram = (seed: number, count = 10): string => randomArrayProgram(seed, count, [WHOLE]);

@@ -184,6 +184,8 @@ export const PROTOTYPE_SLOT = "[[Prototype]]";
 export interface IrClassFieldDescriptor {
   readonly name: string;
   readonly type: IrType;
+  /** (#10720) A vector that is not the one which the object was made with; every other field of such a type keeps that. */
+  readonly isReplaced?: true;
 }
 
 /**
