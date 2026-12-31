@@ -6,14 +6,19 @@ import { join } from "node:path";
 /** A call of `test/common/fixtures.js` with its arguments. */
 const FIXTURE_CALL = /\bfixtures\.(path|fileURL|readSync|readKey)\(([^)]*)\)/g;
 const LITERALS = /^[\s,[\]]*(?:(?:'[^']*'|"[^"]*")[\s,[\]]*)+$/;
-const LITERAL = /'([^']*)'|"([^"]*)"/g;
+const LITERAL = /'([^'\n]*)'|"([^"\n]*)"/g;
+
+const isKey = (name: string): boolean => /^[\w-]+\.pem$/.test(name);
+const keyPath = (name: string): string => join("keys", name);
 
 /** The paths under `test/fixtures` that `source` names with literals. */
 function fixturesNamed(source: string): string[] {
+  const literals = (text: string) => [...text.matchAll(LITERAL)].map(([, single, double]) => single ?? double!);
   const named = [...source.matchAll(FIXTURE_CALL)].flatMap(([, method, list]) => {
+    // A name that the test computes: any key whose name it spells somewhere can be meant.
+    if (!LITERALS.test(list!)) return method === "readKey" ? literals(source).filter(isKey).map(keyPath) : [];
     // An encoding can follow the path, which then names no file.
-    if (!LITERALS.test(list!)) return [];
-    const parts = [...list!.matchAll(LITERAL)].map(([, single, double]) => single ?? double!);
+    const parts = literals(list!);
     const isJoined = method === "path" || method === "fileURL" || list!.trimStart().startsWith("[");
     return join(method === "readKey" ? "keys" : "", ...(isJoined ? parts : parts.slice(0, 1)));
   });
