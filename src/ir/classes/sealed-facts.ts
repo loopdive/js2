@@ -132,7 +132,7 @@ export interface SealedArrays {
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
   /** (#10719) The accesses of instances whose key can be several names, with what is known for each. */
-  readonly choices: ReadonlyMap<ts.Node, readonly SealedAccess[]>;
+  readonly choices: ReadonlyMap<ts.Node, ReadonlyMap<string, SealedAccess>>;
   /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
   readonly indexed: ReadonlySet<ts.Node>;
   /**
@@ -334,10 +334,11 @@ function factsWith(
     return accessOf(known.expression(node.expression), key, use);
   };
   const accessAt = (node: Access) => accessUnder(node, spelledKey(node));
-  const choicesAt = (node: Access): readonly SealedAccess[] | undefined => {
-    if (spelledKey(node) !== undefined) return undefined;
-    const choices = namesOf(node, known)?.flatMap((name) => accessUnder(node, name) ?? []);
-    return choices?.length ? choices : undefined;
+  const choicesAt = (node: Access): ReadonlyMap<string, SealedAccess> | undefined => {
+    const names = spelledKey(node) === undefined ? namesOf(node, known) : undefined;
+    // Whether instances reach the access does not depend on the name.
+    if (!names || !accessUnder(node, names[0])) return undefined;
+    return new Map(names.map((name) => [name, accessUnder(node, name)!]));
   };
   const isIndexed = (node: Access): boolean =>
     namesOf(node, known) === undefined &&
@@ -483,10 +484,9 @@ function factsWith(
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const running = [...accesses.values(), ...[...choices.values()].flat()].flatMap(({ getters, setters }) => [
-      ...getters.values(),
-      ...setters.values(),
-    ]);
+    const running = [...accesses.values(), ...[...choices.values()].flatMap((each) => [...each.values()])].flatMap(
+      ({ getters, setters }) => [...getters.values(), ...setters.values()],
+    );
     for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...running])
       addBody(callable);
   };

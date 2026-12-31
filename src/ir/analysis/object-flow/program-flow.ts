@@ -26,7 +26,6 @@ import {
   join,
   keep,
   type Known,
-  LEADING_KEYS,
   NONE,
   NUMBER,
   INT32,
@@ -130,9 +129,8 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
-    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit || audit.followsTexts, guardsKeys);
-    // (#10719) For an audit, the pieces of a key count also where the program has no text that is all of it.
-    if (audit?.followsTexts) for (const key of LEADING_KEYS) this.leadingKeys.give(key, "open");
+    const texts = audit ? audit.followedTexts : "types";
+    this.leadingKeys = new LeadingKeys(this.growth, limit, texts, guardsKeys);
     this.conversions = new Conversions(this, modules.sources);
     this.at = source;
     this.outside = new Outside(this, source, refine);
@@ -197,8 +195,7 @@ export class ProgramFlow implements Machine {
   /** Whether a key that the file does not spell in the access can be `__proto__`. */
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
-    if (this.audit && !this.audit.followsTexts) return this.audit.canLeadAway(key);
-    return this.leadingKeys.canBe("__proto__");
+    return this.leadingKeys.areFollowed ? this.leadingKeys.canBe("__proto__") : this.audit!.canLeadAway(key);
   }
 
   /** Whether an object can have a property `__proto__` of its own, got under a key that the file does not spell. */

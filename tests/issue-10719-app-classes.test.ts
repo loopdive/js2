@@ -93,6 +93,13 @@ const CONVERSIONS: Row[] = [
     [],
   ],
   [
+    "a comparator that answers with an instance",
+    `class V { constructor(x) { this.x = x; this.y = 1; } valueOf() { return this.x; } sum() { return this.x + this.y; } }`,
+    `[3, 1, 2].sort((a, b) => new V(a - b)).join(), [3, 1, 2].toSorted((a, b) => [a - b]).join(),
+      new Float32Array([3, 1, 2]).sort((a, b) => ({ valueOf: () => a - b })).join(), new V(1).sum(), new V(3).x`,
+    ["V"],
+  ],
+  [
     "`Array.isArray` of an instance",
     `${V} const one = (v) => (Array.isArray(v) ? v[0] : v);`,
     `one(new V(1, 2)).sum(), one([new V(3, 4)]).sum(), Array.isArray(new V(1, 1)), Array.isArray([]), ${USES}`,
@@ -119,6 +126,16 @@ const AUDIT: Row[] = [
   ],
 ];
 
+/** (#10719) Texts from which a program makes "constructor", which stands nowhere as a whole. */
+const PIECES = [
+  `"con" + ["structor"][log.length]`,
+  `"xconstructor".slice(1)`,
+  `["con", "structor"].join("")`,
+  `"CONSTRUCTOR".toLowerCase()`,
+  `"conXstructor".replace("X", "")`,
+  `"a,constructor".split(",")[1]`,
+];
+
 const LINEAR = { backend: "linear", target: "linear" };
 
 describe.each([
@@ -141,3 +158,13 @@ describe.each([
     60_000,
   );
 });
+
+it.each(PIECES)(
+  "#10719 an object finds its constructor by %s",
+  async (key) => {
+    const code = `${V} ${TABLE} const o = {}; o.a = new V(1, 2);`;
+    const source = testOf(code, `read(o, ${key}) === Object, put("a" + log, new V(1, 2)).sum(), names(table), ${USES}`);
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  },
+  60_000,
+);

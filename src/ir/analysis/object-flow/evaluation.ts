@@ -246,8 +246,8 @@ export class Evaluation {
     const constant = symbol && this.flow.contexts.keyOf(symbol, node!);
     if (constant !== undefined) return [constant];
     // (#10719) The guard of a build with `guardKeys` tells what the source spells from what it passes on.
-    const namesOf = this.guardsKeys ? spelledKeys : textsOfKey;
-    const spelledTexts = node ? namesOf(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    const textsAt = this.guardsKeys ? spelledKeys : textsOfKey;
+    const spelledTexts = node ? textsAt(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
     if (spelledTexts.length > 0) return spelledTexts;
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;

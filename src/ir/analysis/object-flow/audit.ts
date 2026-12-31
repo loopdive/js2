@@ -8,6 +8,7 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
+import type { FollowedTexts } from "./leading-keys.js";
 import type { CallLimit } from "./call-limit.js";
 import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
 import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
@@ -84,8 +85,8 @@ export class Audit {
     return key === ANY && !this.isKeyGuarded;
   }
 
-  /** (#10719) Whether the texts of the program tell which keys lead away, as `leading-keys.ts` follows them. */
-  readonly followsTexts: boolean = false;
+  /** (#10719) Whether the texts of the program tell which keys lead away. Else `canLeadAway` does. */
+  readonly followedTexts: FollowedTexts = "none";
 
   /** (#10692) Whether the finding answers all that the caller asks, which ends the analysis. */
   protected answers(_finding: Finding): boolean {

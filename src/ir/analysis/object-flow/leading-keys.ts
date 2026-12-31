@@ -31,6 +31,12 @@ import {
  */
 type Reach = "all" | "JSON" | "open";
 
+/**
+ * How far the analysis follows the texts: as their types tell; (#10719) "strictly", where a key counts that the program
+ * can make of its pieces or cut out of a longer text, although it has no text that is all of it; or not at all.
+ */
+export type FollowedTexts = "types" | "strictly" | "none";
+
 /** Whether `text` holds the characters of `key` in their order, also with others between them, as `con-structor` does. */
 function isAround(text: string, key: LeadingKey): boolean {
   const lower = text.toLowerCase();
@@ -84,20 +90,27 @@ export const textOfTemplate = (parts: readonly Known[], { head, templateSpans }:
 export class LeadingKeys {
   readonly #given: Record<Reach, Set<LeadingKey>> = { all: new Set(), JSON: new Set(), open: new Set() };
   readonly #changed: Fact;
+  /** (#10719) Those of which the program has a piece, or a text around them, although perhaps never the whole key. */
+  readonly #inParts = new Set<LeadingKey>();
   #parsesJson = false;
   #isUnguarded = false;
 
   /**
-   * `followsTexts`: not in an audit that asks for itself which keys lead on. (#9591) `guardsKeys`: an access in the
+   * `texts`: "none" in an audit that asks for itself which keys lead on. (#9591) `guardsKeys`: an access in the
    * program's own code finds none of the language's objects under a key that it does not spell (#9190).
    */
   constructor(
     growth: Growth,
     private readonly limit: CallLimit,
-    private readonly followsTexts: boolean,
+    private readonly texts: FollowedTexts,
     private readonly guardsKeys: boolean,
   ) {
     this.#changed = new Fact(growth);
+    if (texts === "strictly") for (const key of LEADING_KEYS) this.give(key, "open");
+  }
+
+  get areFollowed(): boolean {
+    return this.texts !== "none";
   }
 
   /** Whether a key that the program does not spell can be this one, although its type does not say so. */
@@ -116,6 +129,11 @@ export class LeadingKeys {
     if (apart.length === 0 || this.limit.followKey()) return apart;
     for (const key of apart) this.give(key, "all");
     return [];
+  }
+
+  /** (#10719) The program may make this one of its texts: from then on it counts as if the program had it whole. */
+  giveFromParts(key: LeadingKey): void {
+    if (this.#inParts.has(key)) this.give(key, "open");
   }
 
   give(key: LeadingKey, reach: Reach): void {
@@ -164,12 +182,14 @@ export class LeadingKeys {
    * whole key as a text, those near it count.
    */
   ofText(text: string): Known {
-    if (!this.followsTexts) return STRING;
+    if (!this.areFollowed) return STRING;
     for (const key of LEADING_KEYS)
       if (text === key) this.give(key, "open");
       else if (text.includes(`"${key}"`)) this.give(key, "JSON");
     // Where a key that is not spelled stands for this one, nobody asks for the type.
-    const known = this.apart(LEADING_KEYS.filter((key) => shareOf(text, key)));
+    const shared = LEADING_KEYS.filter((key) => shareOf(text, key));
+    for (const key of shared) this.#inParts.add(key);
+    const known = this.apart(shared);
     return join(STRING, ...known.map((key) => leadingText(key, shareOf(text, key))));
   }
 }

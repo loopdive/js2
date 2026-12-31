@@ -6,8 +6,7 @@ import { Audit, type Finding, GLOBAL_OBJECT, UNSPELLED_KEY } from "./audit.js";
 const LEADS_TO_OBJECT: readonly (string | undefined)[] = ["Object", "__proto__", UNSPELLED_KEY, undefined];
 
 export class ObjectStaticsAudit extends Audit {
-  /** The types of the same program follow them, too, and rely on what they find. */
-  override readonly followsTexts = true;
+  override readonly followedTexts = "strictly";
 
   /** Any code can change `Object`. (#10719) The store of another global by its name does not. */
   protected override answers(finding: Finding): boolean {

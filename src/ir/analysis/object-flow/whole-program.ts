@@ -128,7 +128,10 @@ function lastRun(
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
       // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
-      if (statics === "unknown") state[0].leadingKeys.give("constructor", "open");
+      const { leadingKeys } = state[0];
+      if (statics === "unknown") leadingKeys.give("constructor", "open");
+      // (#10719) `Object` can also stay as it is although the program finds it by that text.
+      else if (statics === "stable") leadingKeys.giveFromParts("constructor");
       hasLayouts &&= arePossible(...state);
       return true;
     };

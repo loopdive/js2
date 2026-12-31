@@ -17,7 +17,7 @@ import { hasModifier } from "./source-index.js";
 
 type SymbolOf = (name: ts.Identifier) => ts.Symbol | undefined;
 
-/** The most names that count as spelled: the call tests for each of them, and more would cost more than they give. */
+/** The most names that count as spelled: an access tests for each of them, and more would cost more than they give. */
 const MOST_NAMES = 8;
 
 /** Whether `key` is the computed name of a called method: `object[key](…)`. The method itself goes nowhere else. */
@@ -76,8 +76,8 @@ function namesPassedFor(parameter: ts.ParameterDeclaration, symbolOf: SymbolOf):
 const passedNames = new WeakMap<ts.ParameterDeclaration, readonly string[]>();
 
 /**
- * (#9190) The same for the called method `object[key](…)` alone, which a build with `guardKeys` takes for spelled: what
- * another access finds could be handed on.
+ * (#9190) `namesPassed` for the called method `object[key](…)` alone, which a build with `guardKeys` takes for spelled:
+ * what another access finds could be handed on.
  */
 export const spelledMethodNames = (key: ts.Expression, symbolOf: SymbolOf): readonly string[] =>
   namesCalledMethod(key) ? namesPassed(key, symbolOf) : [];

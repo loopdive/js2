@@ -59,8 +59,8 @@ const LEAVES_HELD: readonly RegExp[] = [
   /^RegExp\.prototype\.(exec|test)$/,
 ];
 
-/** (#10719) These look at the names of an object, and only copy what it holds. */
-const LOOKS_AT_NAMES =
+/** (#10719) These look at the names of an object, or copy what it holds as code of the program does. */
+const HANDS_NOTHING_OUT =
   /^Object\.(assign|getOwnPropertyNames|hasOwn|keys)$|^Object\.prototype\.(hasOwnProperty|propertyIsEnumerable)$/;
 
 /**
@@ -68,7 +68,7 @@ const LOOKS_AT_NAMES =
  * what it holds the elements of an array.
  */
 const leavesAlone = (path: string, { code, isIterable }: AbstractObject): boolean =>
-  LOOKS_AT_NAMES.test(path) ||
+  HANDS_NOTHING_OUT.test(path) ||
   (path === "Function.prototype.toString" ? code !== undefined : path === "Array.prototype.toString" && isIterable);
 
 /** (#10719) These compare the texts of the elements, unless they get a function that compares. */

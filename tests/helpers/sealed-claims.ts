@@ -203,7 +203,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     });
   };
   const checkReceiver = (node: ts.Node, value: unknown, { accesses, choices }: SealedView, read: ReadPrivate): void => {
-    for (const access of choices.get(node) ?? [accesses.get(node)]) checkAccess(node, value, access, read);
+    for (const access of choices.get(node)?.values() ?? [accesses.get(node)]) checkAccess(node, value, access, read);
   };
   const checkAccess = (node: ts.Node, value: unknown, access: SealedAccess | undefined, read: ReadPrivate): void => {
     const maker = made.get(value as object);
