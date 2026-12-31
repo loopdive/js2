@@ -15,7 +15,7 @@ area: compiler
 language_feature: none
 goal: performance
 layer-budget-allow-middle:
-  count: 60
+  count: 38
   reason: "2026-12-31: the report tells helpers of the compiler from the program's functions, and code that throws from slower ways, which nothing did before"
 related: [9184, 9513, 10696, 10773]
 origin: "Census of the thread on one analysis of values (#10773)."
@@ -46,7 +46,7 @@ The report says how many operations of a program have proven types (#9513). It c
 
 ## Acceptance criteria
 
-- Tests for both, and for a helper and for code in a `throw` statement, which stay dynamic.
+- Tests for both (`tests/issue-9513-type-shares.test.ts`), and for a helper and for code in a `throw` statement, which stay dynamic.
 - The emitted Wasm does not change: only the report reads this.
 - Quality: one definition of the program's functions, no second walk for code that throws.
 
