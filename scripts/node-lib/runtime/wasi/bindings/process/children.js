@@ -6,6 +6,7 @@
  */
 const { library } = requireBuiltin;
 const { HostStream } = library.internalBinding("net/host-stream");
+const { waitForEnd } = library.internalBinding("process/synchronous");
 const { denySpawn } = library.internalBinding("process/denial");
 const { UV_E2BIG, UV_ENOENT, UV_ENOTSUP, UV_EOF } = library.internalBinding("uv");
 const { readBytes, writeBytes, encode, decode, BYTES_SIZE } = library.internalBinding("wasi");
@@ -13,22 +14,10 @@ const { readBytes, writeBytes, encode, decode, BYTES_SIZE } = library.internalBi
 /** What the host answers. */
 function ask(question) {
   const request = encode(JSON.stringify(question));
-  if (request.length > BYTES_SIZE) return { error: UV_E2BIG, out: 0, err: 0 };
+  if (request.length > BYTES_SIZE) return { error: UV_E2BIG };
   writeBytes(library.spawnDescriptor, request);
   return JSON.parse(decode(readBytes(library.spawnDescriptor, BYTES_SIZE)));
 }
-/** What the host reads next of an answer. */
-function bytesOfAnswer(length) {
-  const bytes = requireBuiltin("buffer").Buffer.alloc(length);
-  for (let at = 0; at < length; ) {
-    const part = readBytes(library.spawnDescriptor, length - at);
-    if (part.length === 0) throw new Error("incomplete child process output");
-    bytes.set(part, at);
-    at += part.length;
-  }
-  return bytes;
-}
-
 /** Whether the command can be started so. Throws where it may start nothing. */
 function canStart({ file, cwd, detached, uid, gid }) {
   if (library.spawnDescriptor === undefined) denySpawn(file);
@@ -65,42 +54,40 @@ class Ending {
   }
 }
 
-/** The number and the first descriptor of a new process, or the number of an error. */
-function askToStart(options, streams) {
-  const { file, args, envPairs } = options;
+/**
+ * Starts a process: its number, its pipes with their descriptors and the places they have in `stdio`, the descriptor
+ * that tells its end, and what signals it. Or the number of an error.
+ */
+function start(options) {
+  const { file, args, envPairs, stdio } = options;
   const isPossible = canStart(options);
   if (file !== library.process.execPath) return UV_ENOENT;
+  const streams = stdio.map(kindOf);
   if (!isPossible || streams.includes(undefined)) return UV_ENOTSUP;
   const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams });
   if (denied) denySpawn(file);
-  return error || { pid, first };
+  if (error) return error;
+  const pipes = streams.flatMap((kind, index) => (kind === "pipe" ? [{ index, descriptor: first + index }] : []));
+  return { pid, pipes, ending: first + streams.length, kill: (signal) => ask({ kill: pid, signal }).error };
 }
 
 module.exports = {
   startChild(options, ended) {
-    const streams = options.stdio.map(kindOf);
-    const pipes = options.stdio.flatMap(({ handle }, index) => (streams[index] === "pipe" ? [{ handle, index }] : []));
-    const started = askToStart(options, streams);
+    const { stdio } = options;
+    const started = start(options);
     if (typeof started === "number") {
-      // As in Node the program can read from them all the same, and finds their end.
-      for (const { handle } of pipes) handle.finish(UV_EOF);
+      // As in Node the program can read from its pipes all the same, and finds their end.
+      for (const { handle, type } of stdio) if (handle && type !== "wrap") handle.finish(UV_EOF);
       return started;
     }
-    const { pid, first } = started;
-    for (const { handle, index } of pipes) handle.open(first + index);
-    new Ending(first + streams.length, ended);
-    return { pid, kill: (signal) => ask({ kill: pid, signal }).error };
+    for (const { index, descriptor } of started.pipes) stdio[index].handle.open(descriptor);
+    new Ending(started.ending, ended);
+    return started;
   },
   runChild(options) {
-    const { file, args, envPairs, maxBuffer, timeout, stdio } = options;
-    const hasPipes = stdio.length === 3 && stdio.every(({ type, input }) => type === "pipe" && input == null);
-    if (!canStart(options) || !hasPipes) denySpawn(file);
-    if (file !== library.process.execPath)
-      return { error: UV_ENOENT, status: null, signal: null, output: null, pid: 0 };
-    const { denied, status, signal, pid, error, out, err } = ask({ file, args: args.map(String), envPairs, maxBuffer, timeout }); // prettier-ignore
-    if (denied) denySpawn(file);
-    const result = { status, signal, pid, output: [null, bytesOfAnswer(out), bytesOfAnswer(err)] };
-    if (error) result.error = error;
-    return result;
+    const started = start(options);
+    if (typeof started === "number") return { error: started, status: null, signal: null, output: null, pid: 0 };
+    const { pid, pipes, ending, kill } = started;
+    return { pid, ...waitForEnd(options, pipes, ending, kill) };
   },
 };

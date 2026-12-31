@@ -48,10 +48,10 @@ lifeline.on("error", () => {}).on("close", () => process.kill(process.pid, "SIGK
   new Worker(code, { eval: true, execArgv: [] }).unref();
 }
 
-/** Its header and program travel as data on the stream whose number is the argument, else on stdin. */
+/** Its header and program travel as data on the stream whose number is the argument. */
 const childCode = (runCode: string): string => `${NAMED}
-const at = Number(process.argv[1] ?? 0);
-if (at > 0) (${endWithParent})(at + 1, require);
+const at = Number(process.argv[1]);
+(${endWithParent})(at + 1, require);
 const input = require("node:fs").readFileSync(at);
 const split = input.indexOf(10);
 const command = JSON.parse(input.subarray(0, split).toString());
