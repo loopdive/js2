@@ -29,7 +29,7 @@ not there, and what these analyses ask about it has to be stored beside the libr
   Numbers, sets and lists only, except for the loops of a function: a loop has facts of its own.
 - The analyses take their answers from it. Removed: `callsIn`, `writesIn`, `newIn`, `temporariesIn`, `namedIn`, `storesIn`'s
   walk, `isUntidy`, and three walks in place.
-- `CallGraph.reachingWhere(test)` replaces five copies of "the functions whose code ..., and what leads to them".
+- `CallGraph.reachingWhere(test)` replaces four copies of "the functions whose code ..., and what leads to them".
 
 Acceptance: the modules stay byte-identical, no analysis walks the code of whole functions itself, no more lines in
 `src/backend/`, compile time unchanged.

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#10774) What the analyses of the linear backend ask about a piece of code: the body of a function, of a loop or of a
-// global. One walk finds all of it, and nobody else walks the code of the whole program.
+// global. One walk finds all of it.
 
 import { rememberedByCode } from "../../wasm/model/code-answers.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
@@ -12,9 +12,14 @@ export interface Field {
   readonly field: number;
 }
 
-export type CodeFacts = Readonly<ReturnType<typeof factsOf>>;
+type Found = ReturnType<typeof factsOf>;
+/** All who ask about the code share them, also in the next program, so nobody may change them. */
+export type CodeFacts = {
+  readonly [Fact in keyof Found]: Found[Fact] extends Set<number> ? ReadonlySet<number> : Readonly<Found[Fact]>;
+};
 
 export const factsOf = rememberedByCode((code: readonly NeutralInstr[]) => {
+  /** By type and field, so that each is there once. */
   const writtenFields = new Map<string, Field>();
   const facts = {
     /** The functions it calls by name, and those that it calls with an argument that keeps the result (#9133). */
@@ -23,7 +28,7 @@ export const factsOf = rememberedByCode((code: readonly NeutralInstr[]) => {
     /** It calls a function value. */
     callsValue: false,
     throws: false,
-    /** It may leave its function before the end, or catch what left another one. */
+    /** An exception or a tail call may take it past the end of its function, or it catches one. */
     jumps: false,
     /** It gives JavaScript objects back. */
     freesObjects: false,

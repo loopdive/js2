@@ -6,7 +6,6 @@
 
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { type CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import { factsOf, type Field } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
@@ -24,17 +23,12 @@ export type WriterAnswers = readonly { readonly field: Field; readonly isWritten
 export const keyOfField = ({ local, type, field }: FieldOfLocal): string => `${local}:${type}:${field}`;
 
 export class LoopFields {
-  /** What each function writes itself. */
-  readonly #written: readonly (readonly Field[])[];
   readonly #writers = new Map<string, Writers>();
 
   constructor(
-    program: PhysicalModuleStorage<NeutralInstr>,
     private readonly types: DeclaredTypes,
     private readonly calls: CallGraph,
-  ) {
-    this.#written = program.functions.map(({ body }) => factsOf(body).writtenFields);
-  }
+  ) {}
 
   /**
    * The fields that the loop reads from variables, if neither a variable nor its field changes in the loop. One more
@@ -82,9 +76,7 @@ export class LoopFields {
    * which one.
    */
   agrees(answers: WriterAnswers): boolean {
-    return answers.every(
-      ({ field, isWritten }) => this.#written.some((fields) => this.#hasWriteTo(fields, field)) === isWritten,
-    );
+    return answers.every(({ field, isWritten }) => this.#writersOf(field).isEmpty !== isWritten);
   }
   /** An object of one type is seen as another only if one of the two is a subtype of the other. */
   #hasWriteTo(fields: readonly Field[], { type, field }: Field): boolean {
