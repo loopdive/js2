@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Parts of js2's own library that Node's bindings stand on, as bindings such as `cryptography/<name>`. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const STDLIB = fileURLToPath(new URL("../../src/stdlib/", import.meta.url));
-const FOLDERS = ["cryptography/", "compression/", "http2-protocol/"];
+const FOLDERS = ["certificates/", "compression/", "cryptography/", "http2-protocol/"];
 
 export const stdlibBindings = (): string[] =>
   FOLDERS.flatMap((folder) =>
@@ -25,8 +26,8 @@ export function stdlibBinding(name: string): string | undefined {
   const text = script
     .replace(/^export (?=const|class|function)/gm, "")
     .replace(
-      /^import (\{.*\}) from "\.\/(.+)\.js";$/gm,
-      `const $1 = requireBuiltin.library.internalBinding("${folder}$2");`,
+      /^import (\{.*\}) from "(\.\.?\/.+)\.js";$/gm,
+      (_, members, file) => `const ${members} = requireBuiltin.library.internalBinding("${posix.join(folder, file)}");`,
     );
   return `"use strict";\n${text}module.exports = { ${exported.join(", ")} };\n`;
 }

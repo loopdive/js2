@@ -29,7 +29,7 @@ import { sharedOperatorHelper } from "./to-primitive-variants.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import { sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
-import { numbersOrShared, type OperatorExpansion } from "./shared-operator-site.js";
+import { numbersOrShared, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
 
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
@@ -324,7 +324,7 @@ export function numericOperatorBuilders(
     (
       helper: string,
       whole: OperatorExpansion,
-      ofUnboxed: (instr: IrInstr, numbers: IrValueId[], r: IrValueId) => IrInstr[],
+      ofUnboxed: (instr: OperatorCall, numbers: IrValueId[], r: IrValueId) => IrInstr[],
     ): OperatorExpansion =>
     (instr) => {
       const { args, result } = instr;
@@ -360,6 +360,8 @@ export function numericOperatorBuilders(
         unaryOperator.helper,
         (instr) => unary(instr, unaryOperator, instr.args[0]!, instr.result!),
         (instr, [value], r) => {
+          // ToNumeric of a Number is that Number: what is boxed stays so.
+          if (unaryOperator === UNARY_NUMERIC_OPERATORS.numeric) return [carried(instr.args[0]!, r)];
           const constant = fresh();
           return [
             numberConst(unaryOperator.constant, constant),

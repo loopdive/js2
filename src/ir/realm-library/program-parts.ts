@@ -7,7 +7,11 @@
  */
 import { anyNode } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
-import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  markRunsAfterUnseenCode,
+  sourceMayReachScriptBinding,
+  sourceNamesMember,
+} from "../../shared/intrinsic-prototype-writes.js";
 import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrary } from "./demand.js";
@@ -86,6 +90,16 @@ export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boole
 export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
 type Sources = readonly ts.SourceFile[];
+
+/**
+ * Whether one of `sources` may reach a script's binding `name` as a property of the global object, or by code nobody sees.
+ * (#10137) A library with a stored proof takes only what it names.
+ */
+export const mayReachScriptBinding = (sources: Sources, name: string): boolean =>
+  sources.some((source) =>
+    leavesBuiltIns(source) ? sourceNamesMember(source, name) : sourceMayReachScriptBinding(source, name),
+  );
+
 const partsOf = new WeakMap<Sources, readonly Sources[]>();
 
 /**

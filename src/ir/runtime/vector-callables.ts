@@ -25,9 +25,7 @@ export const isVectorCallableElement = (kind: string): kind is VectorCallableEle
 /** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
 export type VectorCallable =
   | "elem-set.f64"
-  | "elem-set.externref"
-  | "fill.externref"
-  | "slice.externref"
+  | `${"elem-set" | "fill" | "slice"}.${"externref" | "i32"}`
   | `${IrVectorOperation}.f64`
   | `new-typed.${TypedArrayStorage}`;
 
@@ -74,6 +72,7 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
     I32,
     EXTERNREF,
   ]),
+  "elem-set.i32": declaration("elem-set.i32", irVecElemSetSymbol(I32), [vectorOf(I32), I32, I32]),
   "append.f64": declaration("append.f64", irVecOperationSymbol("append", F64), [vectorOf(F64), F64], [I32]),
   "slice.f64": declaration("slice.f64", irVecOperationSymbol("slice", F64), [vectorOf(F64), I32, I32], [vectorOf(F64)]),
   "slice.externref": declaration(
@@ -82,6 +81,8 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
     [vectorOf(EXTERNREF), I32, I32],
     [vectorOf(EXTERNREF)],
   ),
+  "slice.i32": declaration("slice.i32", irVecOperationSymbol("slice", I32), [vectorOf(I32), I32, I32], [vectorOf(I32)]),
+  "fill.i32": declaration("fill.i32", irVecOperationSymbol("fill", I32), [vectorOf(I32), I32, I32, I32]),
   "fill.f64": declaration("fill.f64", irVecOperationSymbol("fill", F64), [vectorOf(F64), F64, I32, I32]),
   "reverse.f64": declaration("reverse.f64", irVecOperationSymbol("reverse", F64), [vectorOf(F64)]),
   "fill.externref": declaration("fill.externref", irVecOperationSymbol("fill", EXTERNREF), [
@@ -103,9 +104,12 @@ export const VECTOR_CALLABLES = Object.freeze(Object.keys(VECTOR_CALLABLE_DECLAR
 export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCallableElement>> = Object.freeze({
   "elem-set.f64": "f64",
   "elem-set.externref": "externref",
+  "elem-set.i32": "i32",
   "append.f64": "f64",
   "slice.f64": "f64",
   "slice.externref": "externref",
+  "slice.i32": "i32",
+  "fill.i32": "i32",
   "fill.f64": "f64",
   "reverse.f64": "f64",
   "fill.externref": "externref",

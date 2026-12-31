@@ -137,6 +137,8 @@ export interface NumberBufferProgram extends MissingNumbers, Pick<NumberSources,
   /** (#10028) The memory of a typed array that the object flow has proven, where no other form is meant for it. */
   readonly structMemory: (array: ts.Expression) => SealedMemory | undefined;
   readonly sourceFiles: readonly ts.SourceFile[];
+  /** Nothing ever runs the use, and no code is made for it. */
+  readonly isDeadCode: (use: ts.Node) => boolean;
   readonly oracle: TypeOracle;
   readonly ranges: StaticIntegerRangeContext;
   readonly solved: FixpointQuestions;
@@ -161,7 +163,7 @@ interface KnownMemory extends NumberMemory {
 }
 
 export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberBuffers {
-  const { sourceFiles, oracle, ranges, solved, isNumber, isReadAsNumber, prototypesArePristine } = program;
+  const { sourceFiles, oracle, ranges, solved, isNumber, isReadAsNumber, prototypesArePristine, isDeadCode } = program;
   const { mayBeMissing, mayBeNaN, isNumberOrMissing, typedArrays, bufferIn, structMemory, otherWrites } = program;
   const described = new Map<ts.VariableDeclaration | TypedArrayGroup, KnownMemory | undefined>();
 
@@ -240,7 +242,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
         references().some((name) => {
           const named = ts.isExportSpecifier(name.parent) ? undefined : oracle.valueDeclarationOf(name);
           if (named !== declaration) return named === undefined;
-          return group === undefined && !isProvenUse(name, memoryOfHolder(declaration)!);
+          return group === undefined && !isDeadCode(name) && !isProvenUse(name, memoryOfHolder(declaration)!);
         }),
       accesses: () => references().map(({ parent }) => parent),
     };

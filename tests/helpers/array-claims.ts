@@ -18,6 +18,8 @@ export interface CheckedArrays {
   readonly ofNumbers: readonly string[];
   readonly fixed: readonly string[];
   readonly ofInt32: readonly string[];
+  /** (#10720) Those that make arrays which can change and have a vector of int32s. */
+  readonly ofWords: readonly string[];
   /** How many accesses the file has, and how many of them reach nothing but these arrays. */
   readonly accesses: readonly [typed: number, all: number];
   /** How many of the arrays the run made, and how often it met them. */
@@ -56,6 +58,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   const ofNumbers: string[] = [];
   const fixed: string[] = [];
   const ofInt32: string[] = [];
+  const ofWords: string[] = [];
   const accesses: [number, number] = [0, 0];
   const nodes: {
     readonly node: ts.Expression;
@@ -82,7 +85,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       if (kind) {
         makers.push(node.getText());
         if (kind.elements !== "value") ofNumbers.push(node.getText());
-        if (kind.elements === "int32") ofInt32.push(node.getText());
+        if (kind.elements === "int32") (kind.form === "fixed" ? ofInt32 : ofWords).push(node.getText());
         if (kind.form === "fixed") fixed.push(node.getText());
         mark(node, "made");
       } else if (isUsed(node) && node.kind !== ts.SyntaxKind.SuperKeyword) mark(node, "used");
@@ -138,5 +141,5 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       wrong.add(`a fixed array changed: ${before}`);
     if (made.get(array)!.elements === "int32" && !before.every(isInt32)) wrong.add(`no int32: ${before}`);
   }
-  return { makers, ofNumbers, fixed, ofInt32, accesses, made: made.size, met, wrong: [...wrong], thrown };
+  return { makers, ofNumbers, fixed, ofInt32, ofWords, accesses, made: made.size, met, wrong: [...wrong], thrown };
 }

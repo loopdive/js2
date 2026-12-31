@@ -142,7 +142,11 @@ export function reserveSealedClasses(
     tx.reserveType(key, {
       kind: "struct",
       name: className,
-      fields: fields.map(({ name, type }) => ({ name, type: fieldType(type), mutable: type.kind !== "vec" })),
+      fields: fields.map(({ name, type, isReplaced }) => ({
+        name,
+        type: fieldType(type),
+        mutable: type.kind !== "vec" || isReplaced === true,
+      })),
       superTypeIdx: parent ? structOf(parent.classId) : -1,
       ...(parent && !parents.has(classId) && { final: true }),
     });

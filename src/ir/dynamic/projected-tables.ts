@@ -69,7 +69,7 @@ export function privateTable(declaration: ts.VariableDeclaration, program: Modul
     !ts.isArrayLiteralExpression(initializer) ||
     !ts.isVariableDeclarationList(parent) ||
     !isConstantDeclarationList(parent) ||
-    !program.isInitializedInModule(declaration)
+    !program.isInitializedAtTop(declaration)
   )
     return undefined;
   if (!initializer.elements.length || initializer.elements.length > MAX_TABLE_LENGTH) return undefined;
