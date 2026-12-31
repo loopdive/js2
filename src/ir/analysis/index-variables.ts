@@ -15,57 +15,58 @@ import { readingOf, usersIn } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
-/** The conversion of `f64(i32(key)) == key`, the test that `key` is an int32, if that is what `test` tells. */
-export const testedConversion = (test: IrValueId, defs: Definitions): IrValueId | undefined =>
-  defs.operationOf(test) === Op["f64.eq"]
-    ? conversionOf(defs.operandOf(test, 0), defs.operandOf(test, 1), defs)
-    : undefined;
-
-/** The conversion that is exact where `test` holds: the one above, or one tested for the same bits, which `-0` fails. */
-function conversionProvenBy(test: IrValueId, defs: Definitions): IrValueId | undefined {
-  if (defs.operationOf(test) !== Op["i64.eq"]) return testedConversion(test, defs);
-  const [integer, key] = [0, 1].map((at) => defs.operandUnder(Op["i64.reinterpret_f64"], defs.operandOf(test, at)));
-  return integer === undefined ? undefined : conversionOf(integer, key, defs);
+/** The two f64s that `test` tells to be equal, by their value or (#10720) by their bits. */
+export function comparedNumbers(test: IrValueId, defs: Definitions): readonly [IrValueId, IrValueId] | undefined {
+  const sides = [defs.operandOf(test, 0), defs.operandOf(test, 1)] as const;
+  if (defs.operationOf(test) === Op["f64.eq"]) return sides;
+  if (defs.operationOf(test) !== Op["i64.eq"]) return undefined;
+  const [left, right] = sides.map((side) => defs.operandUnder(Op["i64.reinterpret_f64"], side));
+  return left === undefined || right === undefined ? undefined : [left, right];
 }
 
-/** `i32(key)`, if `integer` is `f64(i32(key))`. */
-function conversionOf(integer: IrValueId, key: IrValueId | undefined, defs: Definitions): IrValueId | undefined {
-  const conversion = defs.operandUnder(Op["f64.convert_i32_s"], integer);
-  if (conversion === undefined || key === undefined) return undefined;
+/** The conversion of `f64(i32(key)) == key`, the test that `key` is an int32, if that is what `test` tells. */
+export function testedConversion(test: IrValueId, defs: Definitions): IrValueId | undefined {
+  const [back, key] = comparedNumbers(test, defs) ?? [];
+  const conversion = back === undefined ? undefined : defs.operandUnder(Op["f64.convert_i32_s"], back);
+  if (conversion === undefined) return undefined;
   return defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion) === key ? conversion : undefined;
 }
 
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
 export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
   new UsesWhereExact(fn, defs).among(
-    [...(defs.order as Iterable<IrValueId>)].flatMap((test) => conversionProvenBy(test, defs) ?? []),
+    [...(defs.order as Iterable<IrValueId>)].flatMap((test) => testedConversion(test, defs) ?? []),
   );
 
 class UsesWhereExact extends IndexUses {
   /** The conversions that are exact where `condition` holds. */
   protected knownWhere(condition: IrValueId): readonly IrValueId[] {
     return decidedComparisons(condition, true, this.defs).flatMap(
-      ([comparison, holds]) => (holds ? conversionProvenBy(comparison.result!, this.defs) : undefined) ?? [],
+      ([comparison, holds]) => (holds ? testedConversion(comparison.result!, this.defs) : undefined) ?? [],
     );
   }
 
-  /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
+  /**
+   * `user` is the test, or a comparison that counts only together with it. Neither does more than answer. The test may
+   * have the bits of the number that the conversion gives, so there are two steps to it.
+   */
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
-    const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
+    const isUnary = packed.kindOf(user) === Kind.unary;
+    const isAnswer = isUnary || comparisonOf(packed.operationOf(user)) !== undefined;
     const result = packed.result[user]! as IrValueId;
-    const countsWithTest = (own: number) =>
-      this.isJoinedWithTest(own, conversion) || this.isPartOfTest(own, conversion);
-    return isAnswer && this.isOnlyUsedWhere(result, countsWithTest);
+    const isTested = (own: number): boolean =>
+      this.isJoinedWithTest(own, conversion) || (isUnary && this.isPartOfTest(own, conversion));
+    return isAnswer && this.isOnlyUsedWhere(result, isTested);
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {
     const { packed, defs } = this;
-    if (conversionProvenBy(packed.result[user]! as IrValueId, defs) === conversion) return true;
+    if (testedConversion(packed.result[user]! as IrValueId, defs) === conversion) return true;
     if (packed.operationOf(user) !== Op["i32.and"]) return false;
     return (
-      conversionProvenBy(packed.operandOf(user, 0), defs) === conversion ||
-      conversionProvenBy(packed.operandOf(user, 1), defs) === conversion
+      testedConversion(packed.operandOf(user, 0), defs) === conversion ||
+      testedConversion(packed.operandOf(user, 1), defs) === conversion
     );
   }
 }

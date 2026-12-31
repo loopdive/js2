@@ -15,6 +15,7 @@
  * `proven-array-keys.ts`.
  */
 import type { RareArm } from "../../wasm/model/instructions.js";
+import { placeLoop } from "../arrays/place-loops.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
@@ -43,6 +44,9 @@ export const when = (
   rare?: RareArm,
 ): void =>
   builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
+
+const asWord = (builder: IrFunctionBuilder, index: IrValueId): IrValueId =>
+  builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
 
 /** Places of an array as numbers, neither of them behind its end. */
 export interface ElementRange {
@@ -135,11 +139,27 @@ export class GrowingArray extends ProvenArray {
   part({ start, end }: ElementRange, made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
     const { builder, vector } = this;
     const { type } = this.elements;
-    const place = (index: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
     const slice = irIntrinsicFuncRef(irVecOperationSymbol("slice", type));
-    const own = () => made(builder.emitCall(slice, [vector, place(start), place(end)], irVec(type))!);
+    const own = () =>
+      made(builder.emitCall(slice, [vector, asWord(builder, start), asWord(builder, end)], irVec(type))!);
     const isLonger = builder.emitBinary("f64.gt", end, builder.emitVecLen(vector), I32);
     return builder.emitIfElseValue(this.lacksElements(isLonger), other, own, irDynamic(), "then");
+  }
+
+  /** (#10764) Stores the `count` elements of `from` behind the first `start`, which the length has room for already. */
+  store(from: GrowingArray, start: IrValueId, count: IrValueId, oneByOne: () => void): void {
+    const { builder, vector } = this;
+    const { type } = this.elements;
+    const isLonger = builder.emitBinary("f64.gt", count, builder.emitVecLen(from.vector), I32);
+    const lacksSome = builder.emitBinary("i32.or", from.lacksElements(isLonger), this.#hasOthers(), I32);
+    const all = () => {
+      const before = asWord(builder, start);
+      placeLoop(builder, word(builder, 0), asWord(builder, count), (place) => {
+        const element = builder.emitVecGet(from.vector, place, type, IN_BOUNDS);
+        builder.emitVecSet(vector, builder.emitBinary("i32.add", before, place, I32), element, IN_BOUNDS);
+      });
+    };
+    when(builder, lacksSome, oneByOne, all, "then");
   }
 
   /** Whether `isLonger` holds or the vector does not have all elements below its length. */

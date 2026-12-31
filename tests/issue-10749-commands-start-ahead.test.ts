@@ -2,6 +2,9 @@
 /** #10749: with `evaluateStart`, a command for linear memory runs the modules before the first that asks its host. */
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
+import { providedModule } from "../src/ir-option/system-program.js";
+import { joinNodeModules } from "../src/node-library/module-files.js";
+import { nonZeroSegments } from "../src/wasm/physical/image-inputs.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 
 const LIBRARY = `export const table = new Map();
@@ -60,6 +63,57 @@ describe("#10749 commands that start ahead", () => {
     const { out, err, status } = await runBoth(files);
     expect([out, status]).toEqual(["library\nmain 2\n", 1]);
     expect(err).toContain("TypeError: no");
+  });
+
+  it("asks for the time origin only when it is read", async () => {
+    const files = {
+      "./library.js": `${LIBRARY} export const origin = () => performance.timeOrigin;`,
+      "./main.js": `import { origin } from "./library.js";
+        console.log(origin() > 1.7e12, origin() === origin());`,
+    };
+    expect((await runBoth(files)).out).toBe("true true\n");
+    // A text that the library's module makes.
+    expect(Buffer.from((await command(files)).binary).includes(Buffer.from("v5997", "utf16le"))).toBe(true);
+  });
+
+  it("has Node's library, which asks for the arguments, only in front of modules that can wait", () => {
+    const files = {
+      "./main.js": 'import "./names.js"; import "./waits.js"; import "./global.js"; console.log(process.title);',
+      "./names.js": 'export const text = "setTimeout"; export const wait = ({ setTimeout: later }) => later();',
+      "./waits.js": "export const wait = (then) => setTimeout(then, 1);",
+      "./global.js": "export const { setInterval: every } = globalThis;",
+    };
+    const joined = joinNodeModules({ files }, { provided: providedModule }).files;
+    const added = Object.keys(files).map((name) => joined[name] !== files[name as keyof typeof files]);
+    expect(added).toEqual([true, false, true, true]);
+  });
+
+  it("begins with a memory of any size in as many pieces as engines take", () => {
+    const image = new Uint8Array(60_000 * 100);
+    for (let at = 0; at < image.length; at += 100) image[at] = 1;
+    const segments = nonZeroSegments(image, 0);
+    expect(segments.length).toBeLessThanOrEqual(50_000);
+    const memory = new Uint8Array(image.length);
+    for (const { offset, bytes } of segments) memory.set(bytes, offset);
+    expect(Buffer.compare(memory, image)).toBe(0);
+    expect(nonZeroSegments(image.subarray(0, 1000), 0)).toHaveLength(10);
+  });
+
+  it("gives the program the same passes", async () => {
+    // Objects with so many names from constructors chosen at run time are wide records.
+    const names = Array.from({ length: 140 }, (_, i) => `k${i}`);
+    const files = {
+      "./library.js": `${LIBRARY}
+        function A(kind) { this.kind = kind; ${names.map((name) => `this.${name} = kind;`).join(" ")} }
+        function B(kind) { this.kind = kind + 1; }
+        const kinds = [() => A, () => B];
+        export const create = (kind) => new (kinds[kind % 2]())(kind);`,
+      "./main.js": `import { create } from "./library.js"; console.log(create(+process.argv[2]).kind, create(4).k139);`,
+    };
+    const { binary, startedWhileCompiling } = await command(files);
+    expect(startedWhileCompiling).toBe(true);
+    expect(Buffer.from(binary).includes("__create_wide_record")).toBe(true);
+    expect((await runWasiModule(binary, { args: ["command", "7"] })).out).toBe("8 4\n");
   });
 
   it("leaves random numbers to the host", async () => {

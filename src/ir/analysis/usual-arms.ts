@@ -2,7 +2,11 @@
 /** (#9479) The arms that branches usually take, for what looks at the usual way through a loop only. */
 import type { RareArm } from "../../wasm/model/instructions.js";
 import { isBranch } from "../core/node-questions.js";
-import { nestedBuffers, type IrInstr, type IrInstrIf, type IrInstrIfStmt } from "../core/nodes.js";
+import { labelOf } from "../core/labels.js";
+import { type IrInstr, type IrInstrIf, type IrInstrIfStmt, mapNestedBuffers, nestedBuffers } from "../core/nodes.js";
+import { instructionsOf } from "./loop-constants.js";
+import { labelsSetIn } from "./loop-copies.js";
+import type { IrLoop } from "./slot-ssa.js";
 
 export type IrBranch = IrInstrIf | IrInstrIfStmt;
 
@@ -31,3 +35,21 @@ export const usualParts = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
   usualSteps(buffer).flatMap((step) =>
     hasRareArm(step) ? step : [step, ...nestedBuffers(step).flatMap((inner) => usualParts(inner))],
   );
+
+/** (#10764) `loop` with each arm that leaves it as a rare one, because it takes such an arm once at most. */
+export function withRareExits(loop: IrLoop): IrLoop {
+  const labels = labelsSetIn(instructionsOf(loop));
+  const leaves = (arm: readonly IrInstr[]): boolean => {
+    const last = arm.at(-1);
+    if (last?.kind === "early.return") return true;
+    if (last?.kind !== "br.label") return false;
+    return last.label === labelOf(loop) ? last.mode === "break" : !labels.has(last.label);
+  };
+  const marked = (instr: IrInstr): IrInstr => {
+    const own = mapNestedBuffers(instr, (buffer) => buffer.map(marked));
+    if (!isBranch(own) || rareArmOf(own)) return own;
+    const rare = leaves(own.then) ? "then" : leaves(own.else) ? "else" : undefined;
+    return rare ? { ...own, rare } : own;
+  };
+  return mapNestedBuffers(loop, (buffer) => buffer.map(marked)) as IrLoop;
+}

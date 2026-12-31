@@ -44,8 +44,8 @@ as short as it can be, gained nothing. A third of the function's time is spent i
   outside of it. `indexLoopsOf` finds the loops. A `for`-`of` loop counts as one now, too: a counter that it moves gets an
   index as in the other loops.
 - `analysis/index-variables.ts`: a test for the same bits says as much of a conversion as `==`, so the cheap conversion of
-  #9313 serves the carry as well.
-- Quality: no second pass over the loop, no flag beside `finishes`, one function (`conversionOf`) for both forms of the test.
+  #9313 serves the carry as well. (Main got the same with #10720, whose form of it stays.)
+- Quality: no second pass over the loop, no flag beside `finishes`.
 - Acceptance: Crypto gets faster, no other Octane program slower; every variable read behind the loop has the value that the
   JS engine gives it.
 
@@ -53,6 +53,9 @@ as short as it can be, gained nothing. A third of the function's time is spent i
 
 Median of the least time per run of 24 processes, in turns with main, on the same box (2026-12-31): Crypto 3.44 ms on main,
 3.08 ms here.
+
+Main (50 commits later, with the cheaper number arrays of #10764) and this branch on top of it, 24 processes each: Crypto 3.43
+and 3.09 ms, NavierStokes (12 processes) 3.13 and 2.94 ms, Box2D 6.15 and 6.14 ms.
 
 Tried without gain, and left out: one ToInt32 for `x & 0x3fff` and `x >> 14` together (3.15 ms), the count of turns as an i32,
 the exact index by `i32.trunc_sat_f64_s`, which was 0.7 ms slower.

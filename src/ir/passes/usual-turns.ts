@@ -52,7 +52,7 @@ export function separateUsualTurns(fn: IrFunction, dividesLoops = false): IrFunc
     const isCopied = (loop: IrLoop): boolean => {
       const turns = turnsOf(loop);
       if (!turns || !budget.take(turns.size)) return false;
-      copies.set(loop, new TurnCopy(turns, loop, added, slots, labels.next()));
+      copies.set(loop, new TurnCopy(turns, added, slots, labels.next()));
       return true;
     };
     /** Outer loops first: what is inside of one that has a copy stays as it is. */
@@ -94,18 +94,17 @@ class TurnCopy extends LoopCopy {
 
   constructor(
     private readonly turns: UsualTurns,
-    private readonly loop: IrLoop,
     private readonly added: NewValues,
     private readonly slots: IrSlotDef[],
     labels: CopyLabels,
   ) {
     super(labels, () => added.next());
-    this.own = new OwnSlots(slots, "turn", this.fresh, loop);
+    this.own = new OwnSlots(slots, "turn", this.fresh, turns.loop);
   }
 
   /** Adds the copy to `out`, and the loop behind it, which stands at `row`. */
   addWithLoop(packed: PackedFunction, row: number, out: BufferWriter): void {
-    const { site } = this.loop;
+    const { site } = this.turns.loop;
     const both = this.turns.finishes ? new BufferWriter(packed) : out;
     both.push(this.block());
     both.add(row);
@@ -114,8 +113,9 @@ class TurnCopy extends LoopCopy {
 
   /** The copy behind the tests in front of it. Behind one that fails nothing has changed, so nothing is written back. */
   private block(): IrInstr {
-    const { added, inFront, labels, loop, own, turns } = this;
+    const { added, inFront, labels, own, turns } = this;
     const before = inFront.instrs;
+    const { loop } = turns;
     const { site } = loop;
     for (const [slotIndex, type] of turns.kept) {
       own.add(slotIndex, type, true);
@@ -142,7 +142,8 @@ class TurnCopy extends LoopCopy {
 
   /** The integer that the first turn begins with, if `number` in the slot is one. */
   private firstInteger(slotIndex: number, number: IrValueId, out: IrInstr[]): IrValueId | undefined {
-    const { added, loop, turns } = this;
+    const { added, turns } = this;
+    const { loop } = turns;
     if (turns.carries.has(slotIndex)) return this.integerOf(number, loop, out);
     if (!turns.keys.has(slotIndex)) return undefined;
     // `number << 1 >> 1` leaves room for the step to the next element.
@@ -161,7 +162,8 @@ class TurnCopy extends LoopCopy {
    * in front of the copy after both questions, and a later pass takes the second ones away.
    */
   private turn(): IrInstr[] {
-    const { behindTests, held, inFront, labels, loop, turns } = this;
+    const { behindTests, held, inFront, labels, turns } = this;
+    const { loop } = turns;
     this.copy(loop.cond, inFront);
     this.leaveUnless(this.valueOf(loop.condValue), true, loop, inFront);
     held.clear();
@@ -179,10 +181,11 @@ class TurnCopy extends LoopCopy {
 
   /** Writes to the slots of the copy what the turn has written up to here. */
   private heldWrites(): IrInstr[] {
-    const { held, loop, own, turns } = this;
+    const { held, own, turns } = this;
+    const { site } = turns.loop;
     return [...turns.kept.keys()].flatMap((slot) => {
       const value = held.get(slot);
-      return value === undefined ? [] : [{ ...writeSlot(own.of(slot), value), site: loop.site }];
+      return value === undefined ? [] : [{ ...writeSlot(own.of(slot), value), site }];
     });
   }
 
@@ -198,7 +201,8 @@ class TurnCopy extends LoopCopy {
 
   /** Leaves unless `factor`, which is the same in each turn, is an int32. The turns read it as one. */
   private asInteger(factor: IrValueId): void {
-    const { added, inFront, loop } = this;
+    const { added, inFront } = this;
+    const { loop } = this.turns;
     const number = this.valueOf(factor);
     const integer = this.integerOf(number, loop, inFront.instrs);
     this.leaveUnless(added.haveSameBits(integer, number, loop, inFront.instrs), true, loop, inFront);

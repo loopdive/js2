@@ -9,25 +9,27 @@ import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { MATH_RANDOM_STATE } from "../wasm/physical/math-random.js";
 import type { PackedStorage } from "../wasm/physical/packed-code.js";
 import type { StartedModule } from "../wasm/physical/started-module.js";
-import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import { position, START_UP } from "../runtime/platform/host-functions.js";
 import { COMMAND_CONTRACTS } from "../runtime/platform/wasi/command-module.js";
 import { trappingOn } from "../runtime/platform/trapping-services.js";
 import type { NeutralProgram } from "./library-bodies.js";
 
-/** The export that runs the next part, and answers whether there was one. */
+/** The export that runs the next part, if there is one. */
 const NEXT_PART = "__start_next";
 /** The global that counts the parts that ran. */
 const PARTS = "__started_parts";
 const RANDOM = "random";
 
-/** `program`, whose start runs its parts through {@link NEXT_PART}. */
+/**
+ * `program`, whose start runs its parts through {@link NEXT_PART}. It keeps its list of types: the passes find what they
+ * know about a program by that list.
+ */
 export function withStartInParts(program: NeutralProgram): NeutralProgram {
   const start = program.exports.find(({ name, desc }) => name === START_UP && desc.kind === "func");
   if (!start) return program;
   const at = physicalFunctionIndex(program, start.desc.index);
-  const { body } = program.functions[at]!;
+  const { body, typeIdx } = program.functions[at]!;
   const parts = body.filter(({ op }) => op === "call");
   const [ran, next] = [program.globals.length, program.functions.length];
   const runNext: NeutralInstr[] = parts.flatMap((part, before): NeutralInstr[] => [
@@ -37,30 +39,17 @@ export function withStartInParts(program: NeutralProgram): NeutralProgram {
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [
-        { op: "i32.const", value: before + 1 },
-        { op: "global.set", index: ran },
-        part,
-        { op: "i32.const", value: 1 },
-        { op: "return" },
-      ],
+      then: [{ op: "i32.const", value: before + 1 }, { op: "global.set", index: ran }, part, { op: "return" }],
     },
   ]);
   const inParts = body.flatMap((instr): NeutralInstr[] =>
-    instr.op === "call" ? [{ op: "call", funcIdx: next }, { op: "drop" }] : [instr],
+    instr.op === "call" ? [{ op: "call", funcIdx: next }] : [instr],
   );
   return {
     ...program,
-    types: [...program.types, { kind: "func", params: [], results: [{ kind: "i32" }] }],
     functions: [
       ...program.functions.map((fn, index) => (index === at ? { ...fn, body: inParts } : fn)),
-      {
-        name: NEXT_PART,
-        typeIdx: indexPhysicalTypes(program.types).entries.length,
-        locals: [],
-        body: [...runNext, { op: "i32.const", value: 0 }],
-        exported: true,
-      },
+      { name: NEXT_PART, typeIdx, locals: [], body: runNext, exported: true },
     ],
     globals: [
       ...program.globals,
@@ -86,23 +75,27 @@ export function startParts(
 ): StartedModule | undefined {
   const { startFuncIdx, globals } = module;
   const random = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
+  const ran = position(globals, PARTS)!;
   const exports: WasmExport[] = [
     ...module.exports,
     { name: NEXT_PART, desc: { kind: "func", index: startFuncIdx! } },
+    { name: PARTS, desc: { kind: "global", index: ran } },
     ...(random === undefined ? [] : [{ name: RANDOM, desc: { kind: "global" as const, index: random } }]),
   ];
   const make = instantiate(trappingOn({ ...module, startFuncIdx: undefined, exports }, COMMAND_CONTRACTS));
   if (!make) return undefined;
   const run = (most: number) => {
     const started = make();
-    const next = started.exports[NEXT_PART] as () => number;
+    const next = started.exports[NEXT_PART] as () => void;
+    const stateOf = (name: string) => (started.exports[name] as WebAssembly.Global | undefined)?.value;
     // The host gives a command its random numbers.
-    const state = () => (started.exports[RANDOM] as WebAssembly.Global | undefined)?.value;
-    const before = state();
+    const before = stateOf(RANDOM);
     let parts = 0;
     try {
-      while (parts < most && next()) {
-        if (state() !== before) return { started, parts, stopped: true };
+      while (parts < most) {
+        next();
+        if (stateOf(PARTS) === parts) break;
+        if (stateOf(RANDOM) !== before) return { started, parts, stopped: true };
         parts++;
       }
     } catch {
