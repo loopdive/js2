@@ -9,9 +9,16 @@ import { expect, it } from "vitest";
 import { Http2Session } from "../src/stdlib/http2-protocol/session.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
-const ANSWERS = `
-import http2 from "node:http2";
+const IMPORTS = `
+import events from "node:events";
 import { writeFileSync } from "node:fs";
+import http from "node:http";
+import http2 from "node:http2";
+import net from "node:net";
+import { duplexPair } from "node:stream";
+`;
+
+const ANSWERS = `
 writeFileSync("f.txt", "0123456789".repeat(5000));
 const server = http2.createServer({ settings: { enableConnectProtocol: true } });
 server.on("session", (session) => session.on("goaway", (code, last) => console.log("server goaway " + code + " " + last)));
@@ -47,7 +54,7 @@ const answers = {
   "/echo": (stream) => { stream.respond({ ":status": 200 }); stream.pipe(stream); },
 };
 server.on("stream", (stream, headers) => answers[headers[":path"]](stream));
-server.listen(0, async () => {
+await new Promise((ended) => server.listen(0, async () => {
   const session = http2.connect("http://localhost:" + server.address().port);
   session.on("stream", (stream) => {
     stream.on("push", (headers) => console.log("pushed " + headers[":status"]));
@@ -80,62 +87,13 @@ server.listen(0, async () => {
     done();
   }));
   session.goaway(0, 0, Buffer.from("bye"));
-  session.close(() => { console.log("closed " + session.destroyed); server.close(() => console.log("server closed")); });
-});
+  session.close(() => { console.log("closed " + session.destroyed); server.close(() => { console.log("server closed"); ended(); }); });
+}));
 console.log(http2.getPackedSettings({ enablePush: false }).toString("hex"));
 try { http2.getUnpackedSettings(Buffer.from([1])); } catch (error) { console.log(error.code); }
 `;
 
-const COMPATIBLE_AND_FAILING = `
-import events from "node:events";
-import http2 from "node:http2";
-events.captureRejections = true;
-const exchange = (name, server, path) => new Promise((done) => {
-  server.listen(0, () => {
-    const session = http2.connect("http://localhost:" + server.address().port);
-    const request = session.request({ ":path": path });
-    let text = "";
-    request.setEncoding("utf8");
-    request.on("response", (headers) => console.log(name + " status " + headers[":status"] + " " + headers["x-c"]));
-    request.on("trailers", (headers) => console.log(name + " trailers " + headers["x-t"]));
-    request.on("error", (error) => console.log(name + " client " + error.code));
-    request.on("data", (data) => { text += data; });
-    request.on("close", () => {
-      console.log(name + " close " + request.rstCode + " " + text);
-      session.close();
-      server.close(done);
-    });
-  });
-});
-const failing = (name, answer) => exchange(name, http2.createServer().on("stream", answer), "/");
-await exchange("compatible", http2.createServer((request, response) => {
-  response.setHeader("x-c", request.url);
-  response.writeHead(201, { "content-type": "a/b" });
-  response.write("part");
-  response.addTrailers({ "x-t": request.httpVersion });
-  response.end("end");
-}), "/a?b");
-await failing("after headers", async (stream) => {
-  stream.respond({ ":status": 200 });
-  stream.on("error", (error) => console.log("server " + error.message));
-  throw new Error("kaboom");
-});
-await failing("before headers", async (stream) => {
-  stream.on("error", () => {});
-  throw new Error("kaboom");
-});
-await failing("destroyed", (stream) => {
-  stream.respond({ ":status": 200 });
-  stream.on("error", (error) => console.log("server " + error.message));
-  stream.destroy(new Error("gone"));
-});
-`;
-
 const SURPRISES = `
-import http from "node:http";
-import http2 from "node:http2";
-import net from "node:net";
-import { duplexPair } from "node:stream";
 process.on("uncaughtException", (error) => console.log("uncaught " + error.message));
 const overPair = (server) => {
   const [near, far] = duplexPair();
@@ -224,13 +182,55 @@ await exchange(wrong, "NONSENSE\\r\\n\\r\\n");
 console.log("done");
 `;
 
-it.each([
-  ["answers of every kind", ANSWERS],
-  ["the compatible API and failing listeners", COMPATIBLE_AND_FAILING],
-  ["listeners that destroy, throw and queue", SURPRISES],
-])("#10683 a WASI command has Node's http2: %s", { timeout: 1_800_000 }, async (_name, program) => {
-  const { wasi, node } = await runOnWasiAndNode(program);
-  expect(node.lines.length).toBeGreaterThan(10);
+/** The last part, as `captureRejections` holds from then on. */
+const COMPATIBLE_AND_FAILING = `
+events.captureRejections = true;
+const exchange = (name, server, path) => new Promise((done) => {
+  server.listen(0, () => {
+    const session = http2.connect("http://localhost:" + server.address().port);
+    const request = session.request({ ":path": path });
+    let text = "";
+    request.setEncoding("utf8");
+    request.on("response", (headers) => console.log(name + " status " + headers[":status"] + " " + headers["x-c"]));
+    request.on("trailers", (headers) => console.log(name + " trailers " + headers["x-t"]));
+    request.on("error", (error) => console.log(name + " client " + error.code));
+    request.on("data", (data) => { text += data; });
+    request.on("close", () => {
+      console.log(name + " close " + request.rstCode + " " + text);
+      session.close();
+      server.close(done);
+    });
+  });
+});
+const failing = (name, answer) => exchange(name, http2.createServer().on("stream", answer), "/");
+await exchange("compatible", http2.createServer((request, response) => {
+  response.setHeader("x-c", request.url);
+  response.writeHead(201, { "content-type": "a/b" });
+  response.write("part");
+  response.addTrailers({ "x-t": request.httpVersion });
+  response.end("end");
+}), "/a?b");
+await failing("after headers", async (stream) => {
+  stream.respond({ ":status": 200 });
+  stream.on("error", (error) => console.log("server " + error.message));
+  throw new Error("kaboom");
+});
+await failing("before headers", async (stream) => {
+  stream.on("error", () => {});
+  throw new Error("kaboom");
+});
+await failing("destroyed", (stream) => {
+  stream.respond({ ":status": 200 });
+  stream.on("error", (error) => console.log("server " + error.message));
+  stream.destroy(new Error("gone"));
+});
+`;
+
+// One program, as each of them takes minutes to compile.
+it("#10683 a WASI command has Node's http2", { timeout: 1_800_000 }, async () => {
+  const parts = [ANSWERS, SURPRISES, COMPATIBLE_AND_FAILING];
+  const { wasi, node } = await runOnWasiAndNode(IMPORTS + parts.map((part) => `{${part}}\n`).join(""));
+  expect(node.lines.length).toBeGreaterThan(60);
   expect(wasi.lines).toEqual(node.lines);
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });

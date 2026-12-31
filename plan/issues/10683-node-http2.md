@@ -55,7 +55,7 @@ C library nghttp2 and on a binding of 3,300 lines of C++.
 
 ## Result
 
-`tests/issue-10683-node-http2.test.ts` holds the second point and compares two WASI programs with Node: files, pushes,
+`tests/issue-10683-node-http2.test.ts` holds the second point and compares a WASI program with Node: files, pushes,
 trailers, resets, settings, pings, GOAWAY, streams of the program as connections, and listeners that throw, destroy and
 queue. The last one also covers `http`: the bytes behind an upgrade, and a request whose listener throws.
 
