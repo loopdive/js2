@@ -68,8 +68,11 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "domain",
 ]);
 
-/** Those that Node knows only by their name with `node:`. */
-const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);
+/**
+ * System modules that a program for Node cannot load without a system. Packages import the others for paths that they may
+ * never take; `net` and what rests on it then connect the sockets of the program with each other.
+ */
+const NEEDS_COMMAND: ReadonlySet<string> = new Set([...FILE_MODULES, "cluster", "domain", "test"]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
 export function shippedModule(
@@ -79,8 +82,9 @@ export function shippedModule(
   forNode = false,
 ): string | undefined {
   const id = specifier.replace(/^node:/, "");
-  if (id === specifier && WITH_SCHEME.has(id)) return undefined;
-  if (forNode && id === "child_process") return id;
+  // Node knows it only as `node:test`.
+  if (specifier === "test") return undefined;
+  if (forNode && SYSTEM_MODULES.has(id) && !NEEDS_COMMAND.has(id)) return id;
   if (privateFs && FILE_MODULES.has(id)) return id;
   return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
