@@ -33,6 +33,7 @@ import { arrayShapes } from "../classes/sealed-shapes.js";
 import { objectCarriers, convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
+import { byUnit } from "./number-functions.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
 import { mayWalkPrimitive, stringLane } from "./string-lane.js";
@@ -1123,7 +1124,7 @@ export function programDynamicContracts<Restart = never>(
     },
     legalizeDerived: (fn, owners) => {
       const retargeted = retargetNumberToString(fn);
-      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
+      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners, provenance);
       legalizeDynamicAllocations([legalized], allocations);
       return legalized;
     },
@@ -1398,7 +1399,7 @@ function legalizeSourceDynamicValues(
   const roots = "kind" in declaration ? [declaration] : declaration;
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners, provenance));
   legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
@@ -1471,13 +1472,14 @@ function legalizeOwnDynamicValues(
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
+  { isNumberFunction }: Pick<SourceDynamicProvenance, "isNumberFunction">,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(
-      copyInBlocks(iterateSingleValues(fn, program), allocations, program),
-      allocations,
-      holdsFamily(program, "typedArray"),
-    );
+    const copied = copyInBlocks(iterateSingleValues(fn, program), allocations, program);
+    const guarded = guardNumberLoops(copied, allocations, {
+      holdsTypedArrays: holdsFamily(program, "typedArray"),
+      isNumberFunction: byUnit(isNumberFunction, owners),
+    });
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
     );

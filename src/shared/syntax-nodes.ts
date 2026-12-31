@@ -19,4 +19,11 @@ export function nodesOf(root: ts.Node, is: Test, isApart: Test = () => false): r
   return found;
 }
 
+/** The innermost node of `file` whose text, without the comments before it, holds the place `at`. */
+export function innermostNode(file: ts.SourceFile, at: number): ts.Node | undefined {
+  const visit = (node: ts.Node): ts.Node | undefined =>
+    at < node.getStart(file) || at >= node.end ? undefined : (ts.forEachChild(node, visit) ?? node);
+  return visit(file);
+}
+
 type Test = (node: ts.Node) => boolean;

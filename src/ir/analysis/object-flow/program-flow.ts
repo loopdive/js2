@@ -113,6 +113,8 @@ export class ProgramFlow implements Machine {
   /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
   readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
   readonly #keyGiven = new Fact(this.growth);
+  /** (#9591) A function of the language gets a key that the file does not spell: no guard is in there. */
+  #hasUnguardedKeys = false;
   /** (#10163) Only then does a key count that a JSON text has. */
   #parsesJson = false;
   readonly #cells = new Map<object, Map<string, Cell>>();
@@ -126,6 +128,8 @@ export class ProgramFlow implements Machine {
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
+    /** (#9591) An access in the program's own code finds no built-in under a key that it does not spell (#9190). An audit asks itself. */
+    private readonly guardsKeys: boolean,
     readonly limit: CallLimit,
     readonly audit?: Audit,
   ) {
@@ -197,10 +201,23 @@ export class ProgramFlow implements Machine {
     return this.isGiven("__proto__");
   }
 
+  /** Whether an object can have a property `__proto__` of its own, got under a key that the file does not spell. */
+  #canBeOwn(): boolean {
+    return this.guardsKeys || this.#canBePrototype(ANY);
+  }
+
   /** Whether a key that the file does not spell in the access can be this one. */
   isGiven(key: LeadingKey): boolean {
     this.#keyGiven.read();
+    if (this.guardsKeys && !this.#hasUnguardedKeys) return false;
     return this.#givenKeys.text.has(key) || (this.#parsesJson && this.#givenKeys["JSON text"].has(key));
+  }
+
+  /** A function of the language, or code outside, uses the key. */
+  #noteUnguarded(key: Key): void {
+    if (key !== ANY || this.#hasUnguardedKeys) return;
+    this.#hasUnguardedKeys = true;
+    this.#keyGiven.changed();
   }
 
   giveKey(key: LeadingKey, source: KeySource): void {
@@ -226,10 +243,17 @@ export class ProgramFlow implements Machine {
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known {
+    this.#noteUnguarded(key);
+    return this.accessed(of, key, at, self);
+  }
+
+  /** What an access in the program's own code finds. */
+  accessed(of: Known, key: Key, at: ts.Node, self?: Known): Known {
     return this.#lookUp(of, key, at, UNDEFINED, self);
   }
 
   stored(of: Known, key: Key, at: ts.Node, self?: Known): Known {
+    this.#noteUnguarded(key);
     return this.#lookUp(of, key, at, NONE, self);
   }
 
@@ -275,7 +299,7 @@ export class ProgramFlow implements Machine {
       if (key === "__proto__") {
         found.add(this.#above(type, at));
         if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
-        if (typeof type !== "string" && this.#canBePrototype(ANY)) type.read(ANY, runOn(only(type)), found, absent);
+        if (typeof type !== "string" && this.#canBeOwn()) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string")
@@ -337,8 +361,11 @@ export class ProgramFlow implements Machine {
 
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    if (!access) this.#noteUnguarded(key);
     const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
     this.#put(into, key, value, runOn, access);
+    // Where it is a property like any other, a guarded read finds it under a key that the file does not spell.
+    if (key === "__proto__" && this.guardsKeys) this.define(into, ANY, value);
   }
 
   /** The same for a property that code or the language creates, which runs no setter. */
@@ -362,7 +389,7 @@ export class ProgramFlow implements Machine {
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
-      else if (runOn && this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
+      else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
@@ -519,16 +546,17 @@ export class ProgramFlow implements Machine {
       const self = only(type);
       // (#9859) `globalThis.f()` hands the global object to nobody who does not have it.
       const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
-      return this.call(this.read(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
+      return this.call(this.accessed(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
     });
-    if (of.open && isPrivate(key)) results.push(this.call(this.read(openPart(of), key, at), openPart(of), args, at));
+    if (of.open && isPrivate(key))
+      results.push(this.call(this.accessed(openPart(of), key, at), openPart(of), args, at));
     else if (of.open) {
       this.audit?.reportMethod(of, key, at);
       results.push(this.call(this.audit?.propertyOf(of, key) ?? openPart(of), NONE, args, at));
       // It may be an array, a Map or a Set that was handed out, and then it is no function.
       const handedOut: Known = { types: NONE.types, open: { ...of.open, from: of.open.from & ~From.method } };
       for (const owner of key === ANY && this.audit ? ["Array"] : CONTAINERS)
-        this.call(this.read(this.builtIns.prototype(owner), key, at), handedOut, args, at);
+        this.call(this.accessed(this.builtIns.prototype(owner), key, at), handedOut, args, at);
       if (this.audit) results.push(this.outside.sharedUnder(INDEX));
     }
     return join(...results);

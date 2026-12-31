@@ -8,8 +8,19 @@ import { expect } from "vitest";
 /**
  * Return one complete WAT function form without mistaking a helper prefix for the dispatcher.
  * (#9609) Where direct calls run a function's body, that body and not the entry that calls it.
+ * (#9564) Code that the function shares with others stands where the function calls it.
  */
 export function watFunction(wat: string, name: string): string {
+  const form = watFunctionForm(wat, name);
+  if (!wat.includes("(func $__shared_arm_")) return form;
+  const names = watFunctionNames(wat);
+  return form.replace(/\bcall (\d+)/g, (call, index: string) => {
+    const callee = names[Number(index)];
+    return callee?.startsWith("__shared_arm_") ? watFunction(wat, callee) : call;
+  });
+}
+
+function watFunctionForm(wat: string, name: string): string {
   const body = wat.indexOf(`(func $${name}__body_0 `);
   const start = body >= 0 ? body : wat.indexOf(`(func $${name} `);
   expect(start).toBeGreaterThanOrEqual(0);
