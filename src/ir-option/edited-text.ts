@@ -85,8 +85,8 @@ export function editText(original: string, edits: readonly TextEdit[]): EditedTe
   return { text, original, stages: [spans] };
 }
 
-/** `original` with the values of `define` in place. */
-export function defineText(original: string, define: Record<string, string>): EditedText {
-  const { source, positionMap } = applyDefineSubstitutionsWithMap(original, define);
+/** `original`, the text of `file`, with the values of `define` in place. */
+export function defineText(file: string, original: string, define: Record<string, string>): EditedText {
+  const { source, positionMap } = applyDefineSubstitutionsWithMap(original, define, undefined, file);
   return { text: source, original, stages: positionMap.stages };
 }

@@ -8,8 +8,13 @@
  *
  * Also handles `typeof <identifier>` forms: `typeof process` can be replaced
  * with `"undefined"` to eliminate environment-detection branches.
+ *
+ * (#10693) Only code is replaced: webpack names `process.env.NODE_ENV` in texts, whose quotes the value's would end.
  */
 import type { IrSourceMapTextStage } from "../shared/contracts/ir-unit-inventory.js";
+import { multiFileScriptKind } from "../checker/multi-file-paths.js";
+import { innermostNode } from "../shared/syntax-nodes.js";
+import { ts } from "../ts-api.js";
 import { PositionMap, type SourceEdit } from "../position-map.js";
 
 /**
@@ -36,6 +41,7 @@ export function applyDefineSubstitutionsWithMap(
   source: string,
   defines: Record<string, string>,
   captureStage?: (stage: IrSourceMapTextStage) => void,
+  fileName = "define.ts",
 ): { source: string; positionMap: PositionMap } {
   if (!defines || Object.keys(defines).length === 0) {
     return { source, positionMap: PositionMap.identity() };
@@ -59,7 +65,7 @@ export function applyDefineSubstitutionsWithMap(
     const edits: SourceEdit[] = [];
     let out = "";
     let last = 0;
-    for (const m of current.matchAll(pattern)) {
+    for (const m of matchesInCode(current, pattern, fileName)) {
       const start = m.index ?? 0;
       const end = start + m[0].length;
       out += current.slice(last, start) + replacement;
@@ -76,6 +82,17 @@ export function applyDefineSubstitutionsWithMap(
   }
 
   return { source: current, positionMap: composed };
+}
+
+/** The matches of `pattern` in `text` that begin a piece of code. Those in texts and comments begin no node. */
+function matchesInCode(text: string, pattern: RegExp, fileName: string): readonly RegExpExecArray[] {
+  const matches = [...text.matchAll(pattern)];
+  if (matches.length === 0) return matches;
+  const file = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, multiFileScriptKind(fileName));
+  return matches.filter(({ index }) => {
+    const node = innermostNode(file, index);
+    return node?.getStart(file) === index && !ts.isJsxText(node);
+  });
 }
 
 /**
