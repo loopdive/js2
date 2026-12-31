@@ -60,6 +60,7 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
+import { numberFunctions, type IsNumberFunction } from "./number-functions.js";
 import {
   createdWith,
   isUnannotated,
@@ -148,6 +149,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
+  /** (#9660) A function that only calculates. */
+  readonly isNumberFunction: IsNumberFunction;
 }
 
 /**
@@ -480,6 +483,7 @@ function provenanceWith(
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
+    isNumberFunction: numberFunctions({ oracle: typeOracle, foldsBuiltinMember }),
     ...objectAccess,
   };
 }
