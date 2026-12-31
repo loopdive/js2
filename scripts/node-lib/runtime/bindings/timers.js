@@ -11,20 +11,11 @@ const clearTimeout = globalThis.clearTimeout;
 let waitedUntil = 0;
 const now = () => Math.max(waitedUntil, requireBuiltin("internal/perf/utils").now());
 
+const { currentFrame, withFrame } = requireBuiltin.library.internalBinding("callback_scope");
+
 const immediateInfo = new Uint32Array(3);
-/** What holds the stores of every `AsyncLocalStorage`, where the program has any. */
-const contextFrame = () => requireBuiltin.library.loadedBindings.async_context_frame?.exports;
 /** Enters the program with `part`, which finds the stores that `frame` holds; what comes after it finds none. */
-function enterIn(frame, part) {
-  requireBuiltin.library.enter(() => {
-    contextFrame()?.setContinuationPreservedEmbedderData(frame);
-    try {
-      part();
-    } finally {
-      contextFrame()?.setContinuationPreservedEmbedderData(undefined);
-    }
-  });
-}
+const enterIn = (frame, part) => requireBuiltin.library.enter(() => withFrame(frame, part));
 
 let callbacks;
 /** Calls Node's function `name` as an entry into the program; it goes on with the next callback after one that throws. */
@@ -99,7 +90,7 @@ function completeIn(frame, completion) {
 }
 /** `complete` for an operation or a handle that begins now: with the stores that every `AsyncLocalStorage` has now. */
 function completer() {
-  const frame = contextFrame()?.getContinuationPreservedEmbedderData();
+  const frame = currentFrame();
   return (completion) => completeIn(frame, completion);
 }
 

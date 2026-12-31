@@ -21,7 +21,7 @@ import {
 } from "../core/types.js";
 import { type NumberBufferElement, NUMBER_BUFFER_ELEMENTS, typedArrayType } from "../core/number-buffers.js";
 import { createDerivedIrClassId } from "../identity.js";
-import type { ArrayKind, ElementKind } from "../analysis/object-flow/proven-arrays.js";
+import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
@@ -200,21 +200,25 @@ export const headerShape = (parentId: IrUnitId): IrClassShape =>
 export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "arrayOf"> {
   const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const growingArrays = {
-    number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),
-    value: growingArrayShape(arrayId(1), ELEMENT_TYPES.value, header),
+  const growing = (first: number) => ({
+    number: growingArrayShape(arrayId(first), ELEMENT_TYPES.number, header),
+    value: growingArrayShape(arrayId(first + 1), ELEMENT_TYPES.value, header),
+  });
+  const arrays = {
+    growing: growing(0),
+    fixed: {
+      number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
+      value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
+      int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+    },
+    dense: growing(5 + NUMBER_BUFFER_ELEMENTS.length),
   };
-  const fixedArrays = {
-    number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
-    value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
-    int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
-  };
-  const typedArrays = new Map(
+  const typed = new Map(
     NUMBER_BUFFER_ELEMENTS.map((element, index) => [element, typedArrayShape(arrayId(5 + index), element, header)]),
   );
   const arrayOf = (kind: ArrayKind): StructShape => {
-    if (kind.form === "typed") return typedArrays.get(kind.elements)!;
-    return kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
+    if (kind.form === "typed") return typed.get(kind.elements)!;
+    return kind.form === "fixed" ? arrays.fixed[kind.elements] : arrays[kind.form][kind.elements];
   };
   return { header, arrayOf };
 }

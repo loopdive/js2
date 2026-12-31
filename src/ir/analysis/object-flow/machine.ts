@@ -43,6 +43,8 @@ export interface Machine {
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
+  /** The console prints the values. */
+  print(values: Known): void;
   iterate(value: Known, at: ts.Node): Known;
   /** What an array, or an object like one, holds under its indexes. */
   elements(of: Known, at: ts.Node): Known;
@@ -56,6 +58,8 @@ export interface Machine {
   above(of: Known, at: ts.Node): Known;
   /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
   keptIn(object: AbstractObject, value: Known): void;
+  /** The code that is walked. */
+  readonly at: ts.Node;
   readonly audit?: Audit;
   readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */
@@ -63,6 +67,6 @@ export interface Machine {
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;
   readonly outside: Pick<
     Outside,
-    "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"
+    "anything" | "call" | "changed" | "has" | "keepsBuiltIns" | "leaves" | "touch" | "handOutLoose" | "mayStore"
   >;
 }

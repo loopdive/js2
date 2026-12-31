@@ -47,7 +47,9 @@ it("trains and runs a split executable and preserves writes to globals and memor
       expect(source).toContain(offer);
       expect(source).toContain("declare hidden fastcc i32 @fn_fallback.0");
       expect(source.match(/@fn_read\.0\(\) noinline/g)).toHaveLength(181);
-      execFileSync(exe, [], { env: { ...process.env, LLVM_PROFILE_FILE: file } });
+      execFileSync(exe, [], {
+        env: { ...process.env, LLVM_PROFILE_FILE: file },
+      });
       return [file];
     },
   };
@@ -55,7 +57,11 @@ it("trains and runs a split executable and preserves writes to globals and memor
   const program = nativeProgram(wasm, { ...options, callWeights });
   onTestFinished(() => program.remove());
   expect(program.run()).toMatchObject({ status: 0 });
-  await buildTrainedExecutable(wasm, program.file, { ...options, jobs: 2, callWeights });
+  await buildTrainedExecutable(wasm, program.file, {
+    ...options,
+    jobs: 2,
+    callWeights,
+  });
   expect(program.run()).toMatchObject({ status: 0 });
 }, 60000);
 
@@ -64,7 +70,9 @@ it("does not change quick or data units, stale pairs, untrained builds or small 
   const parts = (hints: (typeof edge)[], budget = limit) => programFiles(module, "whole", budget, hints);
   const base = programFiles(module, "whole", limit);
   const current = parts([edge]);
-  expect(base["program-2.ll"]).not.toContain(offer);
+  // (#10713) A body this short is offered without weights too, at every site.
+  expect(base["program-2.ll"]).toContain(offer);
+  expect(base["program-2.ll"]).not.toContain(" noinline");
   expect(current["program-2.ll"]).toContain(offer);
   expect(Object.keys(base).filter((file) => current[file] !== base[file])).toEqual(["program-2.ll"]);
   expect(Object.keys(current)).toContain("quick-1.ll");
@@ -80,7 +88,10 @@ it("does not change quick or data units, stale pairs, untrained builds or small 
   ])
     expect(parts([{ ...edge, ...hint }])).toEqual(base);
   const untrained = (callWeights?: (typeof edge)[]) =>
-    nativeSources(wasm, "", undefined, { callWeights, maxTrainingBodyBytes: limit });
+    nativeSources(wasm, "", undefined, {
+      callWeights,
+      maxTrainingBodyBytes: limit,
+    });
   expect(untrained([edge])).toEqual(untrained());
 });
 
@@ -92,7 +103,8 @@ it("recovers every original definition on optional frame overflow only", async (
       {
         ...module,
         frame(lines) {
-          if (lines.some((line) => line.startsWith(offer))) {
+          // (#10713) The offer alone is in the ordinary unit too. Only the weighted one marks sites.
+          if (lines.some((line) => line.startsWith(offer)) && lines.some((line) => line.includes(" noinline"))) {
             attempts++;
             throw new RangeError(message);
           }
@@ -115,7 +127,11 @@ it("ranks current direct edges and limits both new copies and their input text",
   );
   const base = new Map([...small].map(([key, f]) => [key, "declare hidden " + f.head]));
   const own = new Set(["@main", "@other", "@outer"]);
-  const weights = targets.map((callee, i) => ({ caller: "main", callee, weight: i + 1 }));
+  const weights = targets.map((callee, i) => ({
+    caller: "main",
+    callee,
+    weight: i + 1,
+  }));
   weights.push({ caller: "outer", callee: "a", weight: 100 });
   const apply = trainedImports(weights, small, new Map());
   const call = (name: string) => "  call fastcc i32 @" + name + "()\n";
@@ -141,7 +157,10 @@ it("ranks current direct edges and limits both new copies and their input text",
 });
 
 it("keeps a group indivisible if it would exceed the copy budget", () => {
-  const helper = { head: "fastcc i32 @f()", body: " ".repeat(1100) + "ret i32 3" };
+  const helper = {
+    head: "fastcc i32 @f()",
+    body: " ".repeat(1100) + "ret i32 3",
+  };
   const apply = trainedImports([{ caller: "main", callee: "f", weight: 1 }], new Map([["@f", helper]]), new Map());
   const call = "  call fastcc i32 @f()\n";
   const input = new Map([["@f", "declare hidden " + helper.head]]);
