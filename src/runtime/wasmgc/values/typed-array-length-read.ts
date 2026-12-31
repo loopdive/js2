@@ -5,8 +5,8 @@
  * looks at three tables and calls the getter.
  *
  * The getter answers where the TypedArray has no property of its own and its two prototypes are the realm's as they were
- * made. Each carries the guard mark until a write changes it. The first one is not compared: whatever else has the mark
- * and links to %TypedArray.prototype% has no `length` of its own either.
+ * made. Each carries the guard mark until a write changes it. The first one is not compared: of the other objects that
+ * have the mark only %String.prototype% has a `length`, and a program that links it to %TypedArray.prototype% aborts.
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -17,21 +17,12 @@ import {
   ifEmpty,
   localGet as get,
   localSet as set,
-  localTee as tee,
   recordGet,
 } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, hasGuardMark } from "./ordinary-object-descriptor-common.js";
-import {
-  carrierLocal,
-  carrierOf,
-  isBranded,
-  type CarrierOperands,
-  type Definition,
-  viewOutOfBounds,
-} from "./realm-buffer-bodies.js";
-import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
-import { liveElementCount, type RealmTypedArrayOperands, unlessNumbers } from "./realm-typed-array-bodies.js";
+import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
+import { liveElementCount } from "./realm-typed-array-bodies.js";
 
 export interface TypedArrayLengthOperands extends CarrierOperands {
   readonly objectTypeIdx: number;
@@ -68,40 +59,6 @@ export function buildTypedArrayReadLengthDefinition(d: TypedArrayLengthOperands)
       ...unless(hasGuardMark(d.objectTypeIdx, [shared])),
       ...liveElementCount(d, carrierOf(d, object)),
       { op: "f64.convert_i32_s" },
-    ],
-  };
-}
-
-export interface HeldLengthOperands extends RealmTypedArrayOperands {
-  /** {@link buildTypedArrayReadLengthDefinition}. */
-  readonly readLength: FuncHandle;
-}
-
-/**
- * `js.object.typed-array-held-length(object) -> length: i32`: the same where the elements are Numbers
- * in bounds that may change, else -1. A loop that calls nothing keeps such an array: its buffer, its window and its
- * length stay as they are.
- */
-export function buildHeldLengthDefinition(d: HeldLengthOperands): Definition {
-  const [length, view] = [1, 2];
-  const none: NeutralInstr[] = [i32(-1), { op: "return" }];
-  return {
-    locals: [{ name: "length", type: { kind: "f64" } }, carrierLocal(d, "view")],
-    body: [
-      get(0),
-      { op: "call", funcIdx: d.readLength },
-      tee(length),
-      get(length),
-      { op: "f64.ne" },
-      ifEmpty(none),
-      ...carrierOf(d, 0),
-      set(view),
-      ...unlessNumbers(d, view, i32(-1)),
-      ...whereViewsImmutable(d, [get(view)], none),
-      ...viewOutOfBounds(d, [get(view)]),
-      ifEmpty(none),
-      get(length),
-      { op: "i32.trunc_sat_f64_s" },
     ],
   };
 }

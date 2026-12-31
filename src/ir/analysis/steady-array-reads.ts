@@ -49,6 +49,10 @@ export interface Definitions {
 export function steadyArraysOf(instrs: readonly IrInstr[], { defs, types }: Definitions): SteadyArrays | undefined {
   const inside = new Set(instrs);
   const written = new Set(instrs.flatMap((instr) => (instr.kind === "slot.write" ? instr.slotIndex : [])));
+  const sourceOf = (array: IrValueId): { name: IrValueId | string; instr: SteadySource } | undefined => {
+    const def = defs.get(array);
+    return def && inside.has(def) ? variableRead(def, (slot) => written.has(slot)) : { name: array, instr: array };
+  };
   const nameOf = new Map<IrValueId | string, IrValueId>();
   const sources = new Map<IrValueId, SteadySource>();
   const reads = new Map<IrValueId, ArrayRead>();
@@ -56,20 +60,13 @@ export function steadyArraysOf(instrs: readonly IrInstr[], { defs, types }: Defi
   for (const instr of instrs) {
     if (instr.kind !== "dyn.member_get" && instr.kind !== "dyn.member_set") continue;
     const { recv, key } = instr;
-    const def = defs.get(recv);
-    let variable: IrValueId | string = recv;
-    let source: SteadySource = recv;
-    if (def && inside.has(def)) {
-      const read = variableRead(def, (slot) => written.has(slot));
-      if (!read) return undefined;
-      variable = read.name;
-      source = read.instr;
-    }
+    const source = sourceOf(recv);
     const isLength = isLengthKey(key, defs);
+    if (!source) return undefined;
     if (isLength ? instr.kind === "dyn.member_set" : numberInBox(key, types, defs) === undefined) return undefined;
-    const array = nameOf.get(variable) ?? recv;
-    nameOf.set(variable, array);
-    if (!sources.has(array)) sources.set(array, source);
+    const array = nameOf.get(source.name) ?? recv;
+    nameOf.set(source.name, array);
+    if (!sources.has(array)) sources.set(array, source.instr);
     if (instr.kind === "dyn.member_set") writes.set(instr, { array, index: key, value: instr.value });
     else reads.set(instr.result!, { array, index: isLength ? undefined : key });
   }

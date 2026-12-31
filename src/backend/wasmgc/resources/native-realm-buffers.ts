@@ -113,14 +113,10 @@ import {
   recordTypedArrayLink,
 } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
-  buildHeldLengthDefinition,
   buildTypedArrayReadLengthDefinition,
-  type HeldLengthOperands,
   type TypedArrayLengthOperands,
 } from "../../../runtime/wasmgc/values/typed-array-length-read.js";
 import {
-  buildHeldReadDefinition,
-  buildHeldWriteDefinition,
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
   buildTypedArrayCountDefinition,
@@ -146,7 +142,13 @@ import {
   buildSteadyNumber,
   type SteadyArrayOperands,
 } from "../../../runtime/wasmgc/values/steady-array-bodies.js";
-import { buildHeldElementsDefinition } from "../../../runtime/wasmgc/values/typed-array-held-bytes.js";
+import {
+  buildHeldElementsDefinition,
+  buildHeldLengthDefinition,
+  buildHeldReadDefinition,
+  buildHeldWriteDefinition,
+  type HeldLengthOperands,
+} from "../../../runtime/wasmgc/values/typed-array-held.js";
 import { buildTypedArrayCopyDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-copy.js";
 import { buildTypedArrayFillDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-fill.js";
 import { buildTypedArraySearchDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-search.js";

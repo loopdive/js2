@@ -51,7 +51,6 @@ import {
   type SomeElements,
 } from "./realm-buffer-bodies.js";
 import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
-import { readHeldByte, writeHeldByte } from "./typed-array-held-bytes.js";
 
 type HeldElement = ViewElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
@@ -276,7 +275,7 @@ const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralIn
   { op: "i32.and" },
 ];
 /** {@link isValidPlace} on a TypedArray that is not out of bounds. */
-const isInWindow = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
+export const isInWindow = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...place,
   ...elementCount(d, view),
   { op: "i32.lt_u" },
@@ -301,7 +300,7 @@ export const elementStart = (
 ): NeutralInstr[] => elementStartAt(d, view, [...index, { op: "i32.trunc_sat_f64_u" }], size);
 
 /** The locals of an access of one element: the TypedArray's carrier, the element's index and its first byte's position. */
-interface ElementLocals {
+export interface ElementLocals {
   readonly view: number;
   readonly place: number;
   readonly start: number;
@@ -335,7 +334,7 @@ const missPast = (place: number, limit: NeutralInstr[], invalid?: NeutralInstr[]
 
 /** The full reader receives a valid index. At a numeric site the view's byte bound
  * already covers one-byte elements. Wider elements need the tighter bound before the load. */
-const readElement = (
+export const readElement = (
   d: RealmTypedArrayOperands,
   at: ElementLocals,
   site?: SomeElements & { byteLength: number },
@@ -354,8 +353,8 @@ const readElement = (
   );
 
 const PLACE: LocalDef = { name: "place", type: I32 };
-const START: LocalDef = { name: "start", type: I32 };
-const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
+export const START: LocalDef = { name: "start", type: I32 };
+export const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
 
 /** Leaves with `answer` where the TypedArray carrier in the local `view` holds BigInts, in a realm that has such. */
 export const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
@@ -373,7 +372,7 @@ export const buildElementReadDefinition = (d: RealmTypedArrayOperands): Definiti
 };
 
 /** Leaves with `invalid` where the i32 `place` is no valid index of the TypedArray carrier in the local `view`. */
-const unlessValidPlace = (
+export const unlessValidPlace = (
   d: RealmTypedArrayOperands,
   { view, place }: Pick<ElementLocals, "view" | "place">,
   invalid: NeutralInstr[],
@@ -519,7 +518,7 @@ export function buildWriteNumberDefinition(d: NumberElementOperands): Definition
 }
 
 /** Writes the Number in the local `number` to the element at the valid index `place`. */
-const writeElement = (
+export const writeElement = (
   d: RealmTypedArrayOperands,
   at: ElementLocals & { readonly number: number; readonly bits: number },
 ): NeutralInstr[] =>
@@ -528,39 +527,6 @@ const writeElement = (
     set(at.bits),
     ...writeBits(d, at.view, at.start, size, at.bits, LITTLE_ENDIAN),
   ]);
-
-/**
- * (#9680) `js.object.typed-array-held-read(elements, index: i32) -> number`: the element of what
- * `js.object.typed-array-held-elements` answered, NaN where it has none at the index.
- */
-export function buildHeldReadDefinition(d: RealmTypedArrayOperands): Definition {
-  const at: ElementLocals = { place: 1, view: 2, start: 3 };
-  return {
-    locals: [carrierLocal(d, "view"), START],
-    body: [
-      ...readHeldByte(d),
-      ...carrierOf(d, 0),
-      set(at.view),
-      ...unlessValidPlace(d, at, [f64(NaN)], isInWindow),
-      ...readElement(d, at),
-    ],
-  };
-}
-
-/** (#9680) `js.object.typed-array-held-write(elements, index: i32, number)`: the write of it, if there is one. */
-export function buildHeldWriteDefinition(d: RealmTypedArrayOperands): Definition {
-  const at = { place: 1, number: 2, view: 3, start: 4, bits: 5 };
-  return {
-    locals: [carrierLocal(d, "view"), START, BITS],
-    body: [
-      ...writeHeldByte(d),
-      ...carrierOf(d, 0),
-      set(at.view),
-      ...unlessValidPlace(d, at, [], isInWindow),
-      ...writeElement(d, at),
-    ],
-  };
-}
 
 /**
  * `js.object.typed-array-write-number`: {@link buildWriteNumberDefinition}, or 0 at once for an ordinary array. The

@@ -43,7 +43,7 @@ one it looked at (`Reflect.set({}, "length", 1, prototype)`, `super.length = 1`)
 
 **Loops that only read.** The copy of the loop stays as it is. In a program that holds typed arrays, its three realm
 functions are `steady-length`, `steady-elements` and `steady-number` (`steady-array-bodies.ts`), which take a dense or a
-typed array. Other programs keep the ones for dense arrays and compile to the same bytes as before.
+typed array. Other programs keep the ones for dense arrays.
 
 **Loops that write.** A write of a Number to a typed array cannot fail and calls no code of the program: at a place the
 array lacks it does nothing. So with typed arrays alone the copy never has to be left.
@@ -53,7 +53,7 @@ array lacks it does nothing. So with typed arrays alone the copy never has to be
 - The test in front asks `typed-array-held-length`: -1 for anything but a typed array of Numbers with the realm's
   `length`, in bounds and with a buffer that may be written.
 
-**Held bytes** (`typed-array-held-bytes.ts`). A whole `Uint8Array` is held as its byte sequence, so an element is one
+**Held arrays** (`typed-array-held.ts`). A whole `Uint8Array` is held as its byte sequence, so an element is one
 array access and no test of its kind.
 
 Reused, and duplicates removed:
@@ -68,7 +68,7 @@ Reused, and duplicates removed:
 
 - Same answers as Node for every kind of typed array, views, NaN, BigInt arrays, detached, resized, shared and immutable
   buffers, changed prototypes, subclasses, proxies, lacking places and overlapping views (`tests/issue-9680-*.test.ts`).
-- A program without typed arrays compiles to the same bytes as before.
+- A program without typed arrays gets no more loops and no other realm functions than before.
 - Loops over dense arrays do not get slower.
 - Code quality: one analysis and one copy for all these loops, no second bounds test or element read.
 

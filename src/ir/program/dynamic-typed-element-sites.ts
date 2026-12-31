@@ -27,7 +27,7 @@ const typedRead = (b: MemberAccessBuilders, { instr, recv }: MemberSite, index: 
 
 /** Whether a read of `name` may be the `length` of a TypedArray. */
 export const mayBeTypedLength = (b: MemberAccessBuilders, name: string): boolean =>
-  b.typedArrayWrite !== undefined && name === "length";
+  name === "length" && b.objects.realmFamilies.has("typedArray");
 
 /** (#9680) The read of the `length` of the object `recv`: of a TypedArray where it is one, else `other`. */
 export const typedLengthOr = (b: MemberAccessBuilders, instr: IrInstr, recv: IrValueId, other: Arm): Arm =>

@@ -15,7 +15,7 @@ import { labelOf } from "../core/labels.js";
 import type { IrType } from "../core/types.js";
 import { stateSlotsOf } from "./effects.js";
 import { lacksUnseen } from "./lacking-elements.js";
-import { convertedToNumber, dynamicOperationOf, isOnNumbers } from "./dynamic-operations.js";
+import { convertedToNumber, convertsOneOf, dynamicOperationOf, isOnNumbers } from "./dynamic-operations.js";
 import { runsUnseen, steadyArraysOf, type SteadyArrays } from "./steady-array-reads.js";
 import { unguarded, type IrLoop, type SlotDef, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 import { numberInBox } from "./value-types.js";
@@ -47,6 +47,10 @@ export interface NumberLoop {
   readonly arrays?: SteadyArrays;
 }
 
+/** Whether `loop` writes to its arrays. Its copy then takes typed arrays alone, and is never left on the way. */
+export const writesElements = ({ arrays }: Pick<NumberLoop, "arrays">): boolean =>
+  arrays !== undefined && arrays.writes.size > 0;
+
 /**
  * The variables and values that `loop` calculates with as Numbers, or `undefined` where a copy on them saves nothing.
  * With `takesElements`, the elements of its arrays count too if they can.
@@ -55,7 +59,7 @@ export function numberLoopOf(loop: IrLoop, facts: NumberLoopFacts, takesElements
   const body = new LoopBody(loop, facts);
   if (body.jumpsPastEnd()) return undefined;
   const arrays = takesElements ? steadyArraysOf(body.instrs, facts) : undefined;
-  const canTake = arrays && (arrays.writes.size === 0 || facts.holdsTypedArrays);
+  const canTake = arrays && (facts.holdsTypedArrays || !writesElements({ arrays }));
   return (canTake && numbersIn(body, arrays)) || numbersIn(body);
 }
 
@@ -220,13 +224,13 @@ function numbersOf(body: LoopBody, { slots, values, arrays }: Taken): ReadonlySe
  */
 function runsOnArrays(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>, arrays: SteadyArrays): boolean {
   const { reads, writes } = arrays;
-  if (writes.size > 0 && !lacksUnseen(body.instrs, arrays, taken.slots, numbers)) return false;
+  if (writesElements({ arrays }) && !lacksUnseen(body.instrs, arrays, taken.slots, numbers)) return false;
   const wanted = calculatedWith(body, taken, numbers).values;
   return body.instrs.every(
     (instr) =>
       (reads.has(instr.result!) && wanted.has(instr.result!)) ||
       (writes.has(instr) && numbers.has(writes.get(instr)!.value)) ||
-      numbers.has(convertedToNumber(instr)!) ||
+      convertsOneOf(numbers, instr) ||
       isOnNumbers(dynamicOperationOf(instr), numbers) ||
       runsUnseen(instr),
   );

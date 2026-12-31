@@ -39,3 +39,8 @@ export const convertedToNumber = (instr: IrInstr): IrValueId | undefined =>
 
 export const isOnNumbers = (operation: DynamicOperation | undefined, numbers: ReadonlySet<IrValueId>): boolean =>
   operation !== undefined && operation.operands.every((operand) => numbers.has(operand));
+
+export function convertsOneOf(numbers: ReadonlySet<IrValueId>, instr: IrInstr): boolean {
+  const value = convertedToNumber(instr);
+  return value !== undefined && numbers.has(value);
+}
