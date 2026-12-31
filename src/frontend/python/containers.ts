@@ -12,6 +12,7 @@ import { refuse } from "./diagnostics.js";
 import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
+import { isLambda } from "./lambda-type.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { required } from "./operands.js";
 import { shortInteger } from "./objects/integer-values.js";
@@ -218,7 +219,7 @@ export function truth(body: PythonBody, value: PythonValue): IrValueId {
     return mapped(body, value, "bool", (inside) => truth(body, inside), no).id;
   }
   if (isUnionValue(value)) return eachArm(body, value, "bool", (inside) => truth(body, inside)).id;
-  if (isIterator(value.type)) return truthConstant(body, true).id;
+  if (isIterator(value.type) || isLambda(value.type)) return truthConstant(body, true).id;
   const size = length(body, value);
   return size === undefined
     ? builder.emitBinary("f64.ne", value.id, floatConstant(body, 0), irBool())

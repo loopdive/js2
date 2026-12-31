@@ -3,7 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { askAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { textConstant } from "./constants.js";
+import { numberConstant, textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
@@ -20,14 +20,6 @@ import { adapted } from "./unions.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
-
-/** A function of exactly one number. */
-const ofNumber =
-  (name: string, call: (body: PythonBody, value: PythonValue) => PythonValue): Builtin =>
-  (body, [value, ...more], at) =>
-    value && !more.length && isNumeric(value.type)
-      ? call(body, numberOf(body, value))
-      : refuse(`${name} takes one number`, at);
 
 /** A function of exactly one value. */
 const ofValue =
@@ -68,7 +60,7 @@ const toInt: Builtin = (body, args, at) => {
 
 const toFloat: Builtin = (body, args, at) => {
   const [value] = args;
-  if (!value) return { type: "float", id: floatConstant(body, 0) };
+  if (!value) return numberConstant(body, 0);
   if (value.type === "str") return body.callPrelude("_float_of_text", value);
   const scalar = numericMethod(body, value, "float", at) ?? value;
   return isNumeric(scalar.type) ? asFloat(body, scalar) : askAny(body, "_to_float", args, at);
@@ -142,19 +134,18 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     const value = shortInteger(body, given);
     return value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at);
   }),
-  abs: ofInteger(
-    sizeOfInteger,
-    ofNumber("abs", (body, value) => {
-      const id = body.builder.emitUnary("f64.abs", value.id, F64);
-      if (value.type === "float") return { type: "float", id };
-      const { min, max } = rangeOf(value);
-      return {
-        type: "int",
-        id,
-        range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
-      };
-    }),
-  ),
+  abs: ofInteger(sizeOfInteger, (body, [given, ...more], at) => {
+    if (!given || more.length || !isNumeric(given.type)) return refuse("abs takes one number", at);
+    const value = numberOf(body, given);
+    const id = body.builder.emitUnary("f64.abs", value.id, F64);
+    if (value.type === "float") return { type: "float", id };
+    const { min, max } = rangeOf(value);
+    return {
+      type: "int",
+      id,
+      range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
+    };
+  }),
   round: ofShortNumber((body, [value, places, ...more], at) => {
     if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
       return refuse("round takes a number and an int", at);

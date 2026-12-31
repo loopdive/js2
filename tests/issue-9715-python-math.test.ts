@@ -12,6 +12,7 @@ it("refuses what math does not have here", () => {
     "from math import phi": /math\.phi is not supported/,
     "from math import pi\npi = 3": /'pi' is defined twice/,
     "import math\nmath.sin()": /sin\(\) needs a value for 'x'/,
+    "import math\nmath.sqrt(x=4.0)": /sqrt\(\) has no parameter 'x'/,
     "import math\nmath.gcd(b=1)": /gcd\(\) has no parameter 'b'/,
   };
   for (const [source, reason] of Object.entries(refused))
@@ -21,6 +22,8 @@ it("refuses what math does not have here", () => {
 it.each(["wasmgc", "linear"] as const)("reports a value of another type on %s", async (backend) => {
   const reports: Record<string, string> = {
     'import math\nmath.sin("a")': "TypeError: must be real number, not str",
+    "import math\nmath.log(2.0, None)": "TypeError: must be real number, not NoneType",
+    "import math\nmath.sumprod([1, 2], [3])": "ValueError: Inputs are not the same length",
     "import math\nmath.factorial(2.5)": "TypeError: 'float' object cannot be interpreted as an integer",
     "import math\nmath.ldexp(1.0, 2.0)": "TypeError: Expected an int as second argument to ldexp.",
     "import math\nmath.floor(1e300)": "OverflowError: an int beyond 2**53 - 1 is not supported",

@@ -10,7 +10,7 @@ import { callGeneric, callInstance, type GenericFunction } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
 import { isInstance } from "./classes.js";
 import { boxed, isOptional } from "./optionals.js";
-import { isOwnCode, ITERABLES_MODULE, TAKING_ITERABLES } from "./library.js";
+import { isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { isLambdaValue } from "./lambdas.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
@@ -51,14 +51,15 @@ const iteratorOfRange = (body: PythonBody, range: ExpressionOf<"call">, name: st
 
 /**
  * The value of `expression` for the code of a module of the library. A range, which no code can change, is a list there,
- * and an iterator for the modules in `TAKING_ITERABLES`; the rest of our own code would show what it is.
+ * and an iterator for the modules that use iterators; the rest of our own code would show what it is.
  */
 export function lowerForLibrary(body: PythonBody, expression: Expression, { name }: PythonModule): PythonValue {
   const range = callOf(body, expression, "range");
-  const once = range && iteratorOfRange(body, range, "_range");
-  if (once && TAKING_ITERABLES.has(name)) return once;
-  if (!once || isOwnCode(name)) return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
-  return callInstance(body, iterables(body).generic("list")!, [once], range)!;
+  const isAboutIterables = usesIterators(name);
+  if (!range || (isOwnCode(name) && !isAboutIterables))
+    return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
+  const once = iteratorOfRange(body, range, "_range");
+  return isAboutIterables ? once : callInstance(body, iterables(body).generic("list")!, [once], range)!;
 }
 
 /** The names in `iterables.ts` of functions that Python writes with any number of arguments. */
@@ -122,9 +123,7 @@ const OWN: Readonly<Record<string, Call>> = {
 /** The functions that ask their arguments for an iterator before the first value. */
 const ASKING_FIRST: ReadonlySet<string> = new Set(["filter", "map", "zip"]);
 
-/** The modules whose code can call what `INTERNAL` has. */
-const USING_ITERATORS: ReadonlySet<string> = new Set([ITERABLES_MODULE, "itertools"]);
-
+/** What the code of modules that use iterators can call. */
 const INTERNAL: Readonly<Record<string, Call>> = {
   _advance: (body, at) => advance(body, body.value(at.args[0]!) as IteratorValue),
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
@@ -137,8 +136,7 @@ const INTERNAL: Readonly<Record<string, Call>> = {
 
 /** The call `at` of Python's own function `name`, if it is about iterators; undefined for another one. */
 export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"call">): PythonValue | undefined {
-  const isInside = USING_ITERATORS.has(body.module.name);
-  if (isInside && Object.hasOwn(INTERNAL, name)) return INTERNAL[name]!(body, at);
+  if (usesIterators(body.module.name) && Object.hasOwn(INTERNAL, name)) return INTERNAL[name]!(body, at);
   if (Object.hasOwn(OWN, name)) return OWN[name]!(body, at);
   const found = Object.hasOwn(BY_COUNT, name) ? BY_COUNT[name]!(at.args.length) : name.startsWith("_") ? "" : name;
   const generic = iterables(body).generic(found);
@@ -146,7 +144,7 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
-  if (TAKING_ALL.has(name))
+  if (TAKING_ALL.has(name) || name === "any" || name === "all")
     for (const arg of at.args) noteUsedNow((callOf(body, arg, "map") ?? callOf(body, arg, "filter"))?.args[0]);
   if (name === "sum" && body.objects && body.hasLongIntegers) return exactSum(body, at);
   return callWithIterables(body, name, generic, at);

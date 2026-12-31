@@ -95,3 +95,12 @@ for step in range(1, 40):
     print(near(math.sin(given)), near(math.cos(given)), near(math.exp(given)), near(math.log(given)), near(math.atan(given)), near(math.pow(given, 1.7)))
 number: int | float = 3
 print(math.sin(number), math.floor(number), [math.sqrt(y) for y in (1, 4.0)])
+print(math.sumprod(iter([1, 2, 3]), [4, 5, 6]), math.log(8.0, 2.0), math.nextafter(1.0, 2.0, steps=2), math.isclose(a=1.0, b=1.0))
+same = iter([1, 2, 3, 4])
+print(math.sumprod(same, same))
+print([near(math.cbrt(x)) for x in (1.7976931348623157e308, 1.1e300, 8.0, 1e-300, 5e-324)])
+for x in (0.0, -1.0, math.inf, math.nan):
+    try:
+        print(math.log2(x), math.log10(x), math.log(x))
+    except ValueError as e:
+        print(x, e)

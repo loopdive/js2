@@ -97,6 +97,8 @@ def _log(x: float) -> float:
     return near + _exp_of(-near, 0.0, x)
 
 def _log10(x: float) -> float:
+    if not x < 1e999:
+        return x
     exponent = _exponent_of(x)
     k = exponent + 1 if exponent < 0 else exponent
     return (k * 3.694239077158931e-13 + 0.4342944819032518 * _log(_scaled(x, -k))) + k * 0.30102999566361177
@@ -197,6 +199,11 @@ def _cube_root(x: float) -> float:
     near = _quick_cbrt(x)
     if x == 0.0 or not _size(x) < 1e999:
         return near
+    # The products below would be too large, or lose digits.
+    if _size(x) > 1e300:
+        return 1024.0 * _cube_root(x / 1073741824.0)
+    if _size(x) < 1e-250:
+        return _cube_root(x * 8.452712498170644e+270) / 2.037035976334486e+90
     square = near * near
     cube = square * near
     rest = _product_rest(square, near, cube) + _product_rest(near, near, square) * near

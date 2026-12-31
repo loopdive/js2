@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9720) `itertools`. `itertools-functions.py`, which `issue-9491-python-frontend.test.ts` runs, compares it with CPython. */
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
+import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 import { pythonProgram } from "../src/frontend/python/program.js";
 
 it("refuses what it would not run as Python does", () => {
@@ -39,4 +41,12 @@ it.each(["wasmgc", "linear"] as const)("raises what CPython raises on %s", async
     const program = compilePython(`from itertools import islice\n${call}`, { backend });
     expect(await runPython(program), call).toMatchObject({ error: `ValueError: ${message}` });
   }
+});
+
+it("evaluates a range for code of our own library once", async () => {
+  const library = (name: string): Buffer => readFileSync(new URL(`../third_party/cpython/${name}`, import.meta.url));
+  const objects = new ObjectLibrary(library("objects.wasm"), new IntegerLibrary(library("integers.wasm")));
+  const source = 'import json\ndef size():\n    print("once")\n    return 3\njson.dumps(range(size()))';
+  const { output } = await runPython(compilePython(source, { backend: "wasmgc", objects }));
+  expect(output).toBe("once\n");
 });

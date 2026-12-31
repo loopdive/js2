@@ -5,13 +5,13 @@
  * wanted. `Constant` is the type of an argument that the compiler has to know, as it decides how many values a tuple has;
  * `_tuple(… for index in range(…))` is a tuple with an element for each `index`, which is a constant in its code.
  */
-export const ITERTOOLS_MODULE = `
+export const ITERTOOLS = `
 def count(start=0, step=1):
     while True:
         yield start
         start += step
 
-def cycle(iterable):
+def cycle(iterable, /):
     source = iter(iterable)
     return _cycle(source, _empty(source))
 
@@ -23,10 +23,15 @@ def _cycle(source, saved):
         for each in saved:
             yield each
 
-def repeat(object, times=None):
-    if times is None:
+def repeat(object, times=...):
+    if times is ...:
         return _repeat_always(object)
-    return _repeat(object, times)
+    return _repeat(object, _index(times))
+
+def _index(x) -> int:
+    if x is None:
+        raise TypeError("'NoneType' object cannot be interpreted as an integer")
+    return x
 
 def _repeat_always(object):
     while True:
@@ -86,7 +91,7 @@ def _compress(data, selectors):
         if is_wanted:
             yield each
 
-def dropwhile(predicate, iterable):
+def dropwhile(predicate, iterable, /):
     return _dropwhile(predicate, iter(iterable))
 
 def _dropwhile(predicate, source):
@@ -97,7 +102,7 @@ def _dropwhile(predicate, source):
         if has_begun:
             yield each
 
-def takewhile(predicate, iterable):
+def takewhile(predicate, iterable, /):
     return _takewhile(predicate, iter(iterable))
 
 def _takewhile(predicate, source):
@@ -106,7 +111,7 @@ def _takewhile(predicate, source):
             break
         yield each
 
-def filterfalse(function, iterable):
+def filterfalse(function, iterable, /):
     return _filterfalse(function, iter(iterable))
 
 def _filterfalse(function, source):
@@ -117,14 +122,14 @@ def _filterfalse(function, source):
         elif not function(each):
             yield each
 
-def starmap(function, iterable):
+def starmap(function, iterable, /):
     return _starmap(function, iter(iterable))
 
 def _starmap(function, source):
     for each in source:
         yield function(*each)
 
-def pairwise(iterable):
+def pairwise(iterable, /):
     return _pairwise(iter(iterable))
 
 def _pairwise(source):
@@ -134,7 +139,7 @@ def _pairwise(source):
             yield before, each
             before = each
 
-def islice(iterable, start, stop=..., step=None):
+def islice(iterable, start, stop=..., step=None, /):
     if stop is ...:
         if start is not None and start < 0:
             raise ValueError("Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
@@ -163,7 +168,7 @@ def _islice(source, start, stop, step):
         wanted = wanted + step if stop < 0 else min(wanted + step, stop)
         yield _current(source)
 
-def tee(iterable):
+def tee(iterable, /):
     source = iter(iterable)
     saved = _empty(source)
     return _tee(source, saved), _tee(source, saved)
@@ -182,30 +187,38 @@ def groupby(iterable, key=None):
 def _groupby(source, key):
     if _advance(source):
         first = _current(source)
-        # What the groups share: the last value, its key, the number of the group that can go on, whether there is more.
+        # What the groups share: the last value, its key, the number of the group that can go on, whether nobody has taken
+        # the last value, and whether it is the first one of its group, whose key can be a NaN.
         values = [first]
         keys = [first if key is None else key(first)]
-        state = [0, 1]
-        while state[1] > 0:
-            state[0] += 1
+        state = [0, 1, 1]
+        while True:
             wanted = keys[0]
+            state[2] = 1
             yield wanted, _group(source, key, values, keys, state, state[0], wanted)
             state[0] += 1
-            while state[1] > 0 and keys[0] == wanted:
-                _next_of_group(source, key, values, keys, state)
+            while state[2] > 0 or wanted == keys[0]:
+                if not _has_next(source, key, values, keys, state):
+                    return
 
 def _group(source, key, values, keys, state, number, wanted):
-    while state[0] == number and state[1] > 0 and keys[0] == wanted:
-        each = values[0]
-        _next_of_group(source, key, values, keys, state)
-        yield each
-
-def _next_of_group(source, key, values, keys, state) -> None:
-    if _advance(source):
-        values[0] = _current(source)
-        keys[0] = values[0] if key is None else key(values[0])
-    else:
+    while state[0] == number:
+        if state[1] == 0 and not _has_next(source, key, values, keys, state):
+            break
+        if state[2] == 0 and not wanted == keys[0]:
+            break
         state[1] = 0
+        yield values[0]
+
+def _has_next(source, key, values, keys, state) -> bool:
+    if not _advance(source):
+        return False
+    value = _current(source)
+    keys[0] = value if key is None else key(value)
+    values[0] = value
+    state[1] = 1
+    state[2] = 0
+    return True
 
 def combinations(iterable, r: Constant):
     return _combinations(list(iterable), r)
@@ -288,9 +301,14 @@ def zip_longest(*iterables, fillvalue=None):
     return _longest(_tuple(iter(iterables[index]) for index in range(len(iterables))), fillvalue)
 
 def _longest(sources, fillvalue):
+    has_more = [True for _ in range(len(sources))]
     while True:
-        has_next = _tuple(_advance(sources[index]) for index in range(len(sources)))
-        if not any(has_next):
+        found = _tuple(_next_or(sources[index], fillvalue, has_more, index) for index in range(len(sources)))
+        if True not in has_more:
             break
-        yield _tuple(_current(sources[index]) if has_next[index] else fillvalue for index in range(len(sources)))
+        yield found
+
+def _next_or(source, fillvalue, has_more, index):
+    has_more[index] = has_more[index] and _advance(source)
+    return _current(source) if has_more[index] else fillvalue
 `;

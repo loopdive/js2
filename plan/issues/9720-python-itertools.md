@@ -35,6 +35,7 @@ Acceptance: random programs with nested iterators whose generators print when th
 ## Result
 
 - 84 random programs with six statements each, iterators nested up to three deep: the same as CPython 3.13 on both backends. One difference was found and fixed: how far `islice` moves its source when the start is behind the stop.
+- The review found more: `groupby` took one value too many before it gave a group's last one and never ended for a key that is NaN, and one iterator as two arguments (`zip_longest(it, it)`, also `zip` and `map` on main) gave a wrong order.
 - `combinations(x, r)` with an `r` that only the run knows is refused, as is `permutations(x)`; both need tuples whose length is not in their type. The same goes for `batched`.
 
 ## Simplified

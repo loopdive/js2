@@ -1,7 +1,8 @@
 """The iterators of itertools, also what they take from their arguments and when."""
 import itertools
+import math
 from itertools import accumulate, chain, combinations, combinations_with_replacement, compress, count, cycle, dropwhile
-from itertools import filterfalse, islice, pairwise, permutations, product, repeat, starmap, takewhile, tee, zip_longest
+from itertools import filterfalse, groupby, islice, pairwise, permutations, product, repeat, starmap, takewhile, tee, zip_longest
 from typing import Iterator
 
 
@@ -58,3 +59,28 @@ pairs = product(numbers(2), numbers(2))
 print("made", next(pairs))
 print([(half, list(group)) for half, group in itertools.groupby(numbers(5), odd)])
 print(sum(islice(count(1), 100)), max(accumulate([3, -1, 4])), sorted(chain([3], [1, 2])), any(accumulate([0, 0])))
+
+
+def shared_sources() -> None:
+    for low in groupby(numbers(4), key=lambda n: n // 2):
+        print("group", low[0], next(low[1]))
+    nan = math.nan
+    print([len(list(group)) for _, group in groupby([nan, 1.0, 1.0, nan])])
+    shared = groupby([1, 1, 2, 2])
+    one, ones = next(shared)
+    two, twos = next(shared)
+    print(one, list(ones), two, list(twos))
+    same = iter(range(7))
+    print(list(zip_longest(same, same, fillvalue=-1)))
+    same = iter(range(6))
+    print(list(compress(same, same)))
+    same = iter(range(7))
+    print(list(zip(same, same)), list(same))
+    same = iter(range(6))
+    print(list(zip(same, same, same)))
+    same = iter(range(6))
+    print(list(map(lambda a, b: a * 10 + b, same, same)))
+    print(list(map(math.sqrt, [1.0, 4.0])), list(starmap(math.pow, [(2.0, 3.0)])), max([1.0, 2.0], key=math.cos))
+
+
+shared_sources()

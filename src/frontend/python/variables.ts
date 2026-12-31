@@ -25,7 +25,7 @@ interface Variable {
 export class LocalVariables {
   private readonly variables = new Map<string, Variable>();
   private readonly globals: ReadonlySet<string>;
-  /** Those that get a value more than once. */
+  /** Those that can have another value when code that has seen them runs again. */
   private readonly changing: Set<string>;
 
   constructor(owner: BodyOwner | undefined) {
@@ -34,7 +34,7 @@ export class LocalVariables {
     this.globals = new Set(names.globals);
     this.changing = new Set([
       ...changingNames(body),
-      ...parameters.flatMap(({ name }) => (names.locals.includes(name) ? name : [])),
+      ...parameters.flatMap(({ name, changes }) => (changes || names.locals.includes(name) ? name : [])),
     ]);
     for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
       if (!this.globals.has(name)) {
@@ -80,15 +80,17 @@ export class LocalVariables {
 
   /** Have new variables `names`, assigned once, for the code at `position` until the function that this answers is called. */
   hide(names: ReadonlySet<string>, { position: { line, column } }: Node): () => void {
-    const outside = [...names].map((name) => [name, this.variables.get(name)] as const);
+    const outside = [...names].map((name) => [name, this.variables.get(name), this.changing.has(name)] as const);
     for (const name of names) {
       this.variables.set(name, { assignments: 1, places: [], key: `${name}@${line}:${column}` });
       this.changing.add(name);
     }
     return () => {
-      for (const [name, variable] of outside)
+      for (const [name, variable, changes] of outside) {
         if (variable) this.variables.set(name, variable);
         else this.variables.delete(name);
+        if (!changes) this.changing.delete(name);
+      }
     };
   }
 }

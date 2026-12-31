@@ -5,6 +5,7 @@
  */
 import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
 import { isLambda, isUsedNow, LambdaType } from "./lambda-type.js";
@@ -15,15 +16,8 @@ import { elementsOf, newTuple, type TupleValue } from "./tuples.js";
 export type LambdaValue = PythonValue & { readonly type: LambdaType };
 export const isLambdaValue = (value: PythonValue): value is LambdaValue => isLambda(value.type);
 
-/** The code of each lambda: the same each time, since a refusal is remembered by its place in the tree. */
-const codes = new WeakMap<Expression, readonly Statement[]>();
-
-function codeOf(lambda: ExpressionOf<"lambda">): readonly Statement[] {
-  const { body: value, position } = lambda;
-  const code = codes.get(lambda) ?? [{ kind: "return", value, position }];
-  codes.set(lambda, code);
-  return code;
-}
+const codeOf = (lambda: ExpressionOf<"lambda">): readonly Statement[] =>
+  derived(lambda, ({ body: value, position }): readonly Statement[] => [{ kind: "return", value, position }]);
 
 /** The function that `at` makes. Python looks at a variable when the function runs, so a changing one can be of no use. */
 export function newLambda(body: PythonBody, at: ExpressionOf<"lambda">): LambdaValue {
@@ -44,7 +38,10 @@ export function newLambda(body: PythonBody, at: ExpressionOf<"lambda">): LambdaV
     kind: "function",
     name: `<lambda ${position.line}:${position.column}>`,
     parameters: [
-      ...names.map((name): Parameter => ({ name, annotation: undefined, standard: undefined, position })),
+      ...names.map((name): Parameter => {
+        const changes = body.canChange(name);
+        return { name, annotation: undefined, standard: undefined, position, changes };
+      }),
       ...parameters,
     ],
     returns: undefined,

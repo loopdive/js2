@@ -46,3 +46,18 @@ print(Scale(3).later())
 print([(k, list(g)) for k, g in groupby([1, 3, 2, 4], key=lambda v: v % 2)])
 print(list(takewhile(lambda v: v < 5, accumulate([1, 2, 3], lambda a, b: a * b))))
 print([sorted([1, 2, 3], key=lambda v: -v * s) for s in (1, -1)])
+
+
+def fresh() -> None:
+    i = 0
+    while i < 3:
+        print((lambda: (lambda: i + 1)())())
+        i += 1
+    squares = [k * k for k in range(3)]
+    k = 7
+    later = lambda: k
+    print(squares, later(), any(map(lambda x: x == i, squares)), all(map(lambda x: x < i, squares)))
+
+
+fresh()
+print(bool(lambda: 0), 1 if (lambda: 0) else 2)

@@ -14,6 +14,7 @@ import { elementOf, isIterator } from "./iterators.js";
 import { isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { noteUsedNow } from "./lambda-type.js";
+import { constantInteger } from "./numbers.js";
 import { adapted, eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
 import { valuesOf } from "./names.js";
 import { anyOfObject } from "./objects/conversions.js";
@@ -174,7 +175,7 @@ export function callInstance(
 function argumentOf(body: PythonBody, value: Expression, lower: (expression: Expression) => PythonValue): Argument {
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "ellipsis") return { kind: "sentinel", name: "..." };
-  return (value.kind === "name" ? functionNamed(body, value) : methodOfText(body, value)) ?? lower(value);
+  return (value.kind === "name" ? functionNamed(body, value) : functionInside(body, value)) ?? lower(value);
 }
 
 /** The function or another constant that `value` stands for. */
@@ -188,9 +189,12 @@ function functionNamed(body: PythonBody, value: ExpressionOf<"name">): Constant 
   return { kind: "function", module, name };
 }
 
-/** The function that `str.lower` is. */
-function methodOfText(body: PythonBody, value: Expression): Constant | undefined {
-  if (value.kind !== "attribute" || value.object.kind !== "name" || value.object.name !== "str") return undefined;
+/** The function that `math.sqrt` or `str.lower` is. */
+function functionInside(body: PythonBody, value: Expression): Constant | undefined {
+  if (value.kind !== "attribute") return undefined;
+  const found = body.libraryNamed(value.object)?.offered(value.name);
+  if (found) return { kind: "function", module: found.module, name: found.definition.name };
+  if (value.object.kind !== "name" || value.object.name !== "str") return undefined;
   if (body.isVariable("str") || body.module.isOwnFunction("str")) return undefined;
   const module = body.module.library(TEXTS_MODULE)!;
   return module.offered(value.name) && { kind: "function", module, name: value.name };
@@ -199,8 +203,10 @@ function methodOfText(body: PythonBody, value: Expression): Constant | undefined
 /** The number that the argument `value` of a parameter with the type `Constant` always is. */
 function numberOf(value: Argument, name: string, at: Node): Constant {
   if ("kind" in value && value.kind === "number") return value;
-  const { min, max } = "id" in value && value.type === "int" && value.range ? value.range : { min: 0, max: 1 };
-  return min === max ? { kind: "number", value: min } : refuse(`${name} has to be a constant number here`, at);
+  const number = "id" in value ? constantInteger(value) : undefined;
+  return number === undefined
+    ? refuse(`${name} has to be a constant number here`, at)
+    : { kind: "number", value: number };
 }
 
 /** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */

@@ -39,6 +39,9 @@ import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfP
 import { isScalar, keyOf, listOf, OBJECT, type ResultType, unique, type ValueType, holdsObjects } from "./types.js";
 import { codeOfVersion, isUntyped, MAX_VERSIONS, UNFINISHED } from "./versions.js";
 
+/** How many calls of functions without types wait for the result of another one, at most. */
+const MAX_DEPTH = 60;
+
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
   readonly module: PythonModule;
@@ -324,13 +327,13 @@ export class PythonModule {
     const constants = new Map<string, Constant>();
     const types: ValueType[] = [];
     const parameters: Parameter[] = [];
-    definition.parameters.forEach(({ name, position }, index) => {
+    definition.parameters.forEach(({ name, position, changes }, index) => {
       const type = args[index]!;
       if (isConstant(type)) constants.set(name, type);
       else {
         types.push(type);
         // Every call gives it a value, so its default has no use.
-        parameters.push({ name, annotation: undefined, standard: undefined, position });
+        parameters.push({ name, annotation: undefined, standard: undefined, position, changes });
       }
     });
     const signature = {
@@ -350,6 +353,7 @@ export class PythonModule {
       return declared;
     }
     if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
+    if (this.unfinished.size === MAX_DEPTH) refuse("a function that calls itself with ever other types", definition);
     this.unfinished.add(name);
     try {
       return this.add({

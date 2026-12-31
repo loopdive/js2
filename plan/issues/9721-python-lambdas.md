@@ -27,7 +27,7 @@ related: [9491, 9634, 9720]
 
 - **A lambda is a struct with the local variables it uses** (`lambdas.ts`). Its type (`lambda-type.ts`) names the code, so every call is direct: no table, no reference to a function, no new IR.
 - **Its code is a function without types** (`generic.ts`), with the held variables in front of its own parameters. One lambda can take an `int` here and a `str` there.
-- **Python looks at a variable when the function runs, a struct holds its value from before.** So a lambda is refused if it uses a local variable that gets several values or loses its value, unless nothing runs it after the expression around it: `key=` of `sorted`, `min`, `max`, `sort`, `heapq` and `bisect`, a `map` or `filter` directly in `list`, `sum`, `sorted`, `min` or `max`, and a lambda that is called where it stands.
+- **Python looks at a variable when the function runs, a struct holds its value from before.** So a lambda is refused if it uses a local variable that gets several values or loses its value, unless nothing runs it after the expression around it: `key=` of `sorted`, `min`, `max`, `sort`, `heapq` and `bisect`, a `map` or `filter` directly in `list`, `sum`, `sorted`, `min` or `max`, also in `any` and `all`, and a lambda that is called where it stands. A lambda inside of another one gets the changing variables as such: a parameter of the outer lambda's code says that it `changes`.
 - What the code cannot do with its values is reported at its place in the lambda.
 
 Acceptance: random programs with lambdas in every place that takes a function give the same as CPython 3.13 on both backends, or are refused with the line.
@@ -35,6 +35,7 @@ Acceptance: random programs with lambdas in every place that takes a function gi
 ## Result
 
 - 48 random programs (`sorted`, `min`, `max`, `map`, `filter`, `groupby`, `accumulate`, `takewhile`, `nsmallest`, `nlargest`, `bisect_left`, nested lambdas): all the same as CPython 3.13 on both backends.
+- The review found that `(lambda: lambda: i)()` kept an old `i`; it is refused now.
 
 ## Simplified
 

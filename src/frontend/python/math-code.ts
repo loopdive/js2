@@ -2,15 +2,19 @@
 /**
  * Python's module `math`, written in Python without types (`generic.ts`): CPython's is in C. The special cases, the messages
  * and the algorithms are those of CPython 3.13 (`Modules/mathmodule.c`): what it calculates itself is the same to the last
- * digit. What it asks the C library for is in `precise-code.ts`, but for the functions that programs call most: `sin`, `cos`,
- * `tan`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2` and `pow` are JavaScript's, three to nine times as fast.
+ * digit. What it asks the C library for is in `precise-code.ts`, or is JavaScript's: for `sinh`, `tanh`, `expm1` and `log1p`
+ * that is as exact, and for `sin`, `cos`, `tan`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2` and `pow`, which programs
+ * call most, three to nine times as fast.
  */
 import { PRECISE } from "./precise-code.js";
 
 /** The functions `names`, each of one number: Python's name and the function that calculates it. */
 const ofOne = (names: Readonly<Record<string, string>>, check: "_in_domain" | "_in_range"): string =>
   Object.entries(names)
-    .map(([name, core]) => `\ndef ${name}(x) -> float:\n    return ${check}(_real(x), ${core}(_real(x)))\n`)
+    .map(
+      ([name, core]) =>
+        `\ndef ${name}(x, /) -> float:\n    value = _real(x)\n    return ${check}(value, ${core}(value))\n`,
+    )
     .join("");
 
 /** The polynomial in `x`, whose even powers `x2`, `x4`, … are calculated, added up two terms at a time. */
@@ -125,39 +129,25 @@ def _atanh(x: float) -> float:
         return _with_sign(0.5 * _quick_log1p(double + double * size / (1.0 - size)), x)
     return _with_sign(0.5 * _quick_log1p(double / (1.0 - size)), x)
 
-def log(x, base=None) -> float:
-    if base is None:
-        return _natural_log(_real(x))
-    top = _natural_log(_real(x))
-    return top / _natural_log(_real(base))
+def log(x, base=..., /) -> float:
+    top = _quick_log(_positive(_real(x)))
+    return top if base is ... else top / _quick_log(_positive(_real(base)))
 
-def _natural_log(x: float) -> float:
+def log2(x, /) -> float:
+    return _quick_log2(_positive(_real(x)))
+
+def log10(x, /) -> float:
+    return _log10(_positive(_real(x)))
+
+def _positive(x: float) -> float:
     if x <= 0.0:
         raise ValueError("math domain error")
-    return _quick_log(x)
-
-def log2(x) -> float:
-    return _positive_log2(_real(x))
-
-def _positive_log2(x: float) -> float:
-    if x <= 0.0:
-        raise ValueError("math domain error")
-    return _quick_log2(x)
-
-def log10(x) -> float:
-    return _positive_log10(_real(x))
-
-def _positive_log10(x: float) -> float:
-    if x <= 0.0:
-        raise ValueError("math domain error")
-    if not x < 1e999:
-        return x
-    return _log10(x)
+    return x
 
 def _is_odd(y: float) -> bool:
     return _remainder(_size(y), 2.0) == 1.0
 
-def pow(x, y) -> float:
+def pow(x, y, /) -> float:
     return _finite_power(_real(x), _real(y), "math range error")
 
 def _finite_power(x: float, y: float, message: str) -> float:
@@ -202,29 +192,29 @@ def _pow(x: float, y: float) -> float:
         raise ValueError("math domain error")
     return _with_sign(_quick_pow(size, y), sign)
 
-def atan2(y, x) -> float:
+def atan2(y, x, /) -> float:
     return _quick_atan2(_real(y), _real(x))
 
-def degrees(x) -> float:
+def degrees(x, /) -> float:
     return _real(x) * 57.29577951308232
 
-def radians(x) -> float:
+def radians(x, /) -> float:
     return _real(x) * 0.017453292519943295
 
-def fabs(x) -> float:
+def fabs(x, /) -> float:
     return _size(_real(x))
 
-def copysign(x, y) -> float:
+def copysign(x, y, /) -> float:
     return _with_sign(_real(x), _real(y))
 
-def isnan(x) -> bool:
+def isnan(x, /) -> bool:
     value = _real(x)
     return value != value
 
-def isinf(x) -> bool:
+def isinf(x, /) -> bool:
     return _is_infinite(_size(_real(x)))
 
-def isfinite(x) -> bool:
+def isfinite(x, /) -> bool:
     return _size(_real(x)) < 1e999
 
 def isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0) -> bool:
@@ -240,18 +230,18 @@ def _is_close(a: float, b: float, rel_tol: float, abs_tol: float) -> bool:
     rest = _size(b - a)
     return rest <= _size(rel_tol * b) or rest <= _size(rel_tol * a) or rest <= abs_tol
 
-def floor(x) -> int:
+def floor(x, /) -> int:
     return int(x) if isinstance(x, int) else _floor_of_float(_real(x))
 
-def ceil(x) -> int:
+def ceil(x, /) -> int:
     return int(x) if isinstance(x, int) else -_floor_of_float(-_real(x))
 
-def trunc(x) -> int:
+def trunc(x, /) -> int:
     if isinstance(x, (int, float)):
         return int(x)
     raise TypeError("type " + _type_name(x) + " doesn't define __trunc__ method")
 
-def fmod(x, y) -> float:
+def fmod(x, y, /) -> float:
     left = _real(x)
     right = _real(y)
     if left != left or right != right:
@@ -260,7 +250,7 @@ def fmod(x, y) -> float:
         raise ValueError("math domain error")
     return left if _is_infinite(_size(right)) else _remainder(left, right)
 
-def remainder(x, y) -> float:
+def remainder(x, y, /) -> float:
     return _nearest_remainder(_real(x), _real(y))
 
 def _nearest_remainder(x: float, y: float) -> float:
@@ -280,20 +270,20 @@ def _nearest_remainder(x: float, y: float) -> float:
         rest -= 2.0 * _remainder(0.5 * (size - rest), step)
     return _with_sign(1.0, x) * rest
 
-def modf(x):
+def modf(x, /):
     value = _real(x)
     whole = _with_sign(_floor(_size(value)), value)
     rest = 0.0 if _is_infinite(_size(value)) else value - whole
     return _with_sign(rest, value), whole
 
-def frexp(x):
+def frexp(x, /):
     value = _real(x)
     if value == 0.0 or not _size(value) < 1e999:
         return value, 0
     exponent = _exponent_of(value) + 1
     return _scaled(value, -exponent), exponent
 
-def ldexp(x, i) -> float:
+def ldexp(x, i, /) -> float:
     if not isinstance(i, int):
         raise TypeError("Expected an int as second argument to ldexp.")
     value = _real(x)
@@ -301,14 +291,14 @@ def ldexp(x, i) -> float:
         return value
     return _in_range(value, _scaled(value, int(i)))
 
-def ulp(x) -> float:
+def ulp(x, /) -> float:
     size = _size(_real(x))
     return _digit(size) if size < 1e999 else size
 
 def _digit(size: float) -> float:
     return _scaled(1.0, max(_exponent(size), -1022) - 52)
 
-def nextafter(x, y, *, steps=None) -> float:
+def nextafter(x, y, /, *, steps=None) -> float:
     count = 1 if steps is None else _index(steps)
     if count < 0:
         raise ValueError("steps must be a non-negative integer")
@@ -420,7 +410,7 @@ def _lgamma(x: float) -> float:
 # After the C library's s_erf.c. Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Developed at SunPro, a
 # Sun Microsystems, Inc. business. Permission to use, copy, modify, and distribute this software is freely granted,
 # provided that this notice is preserved.
-def erf(x) -> float:
+def erf(x, /) -> float:
     value = _real(x)
     size = _size(value)
     if size < 0.84375:
@@ -431,7 +421,7 @@ def erf(x) -> float:
         return _with_sign(1.0, value)
     return _with_sign(1.0 - _erf_tail(size) / size, value) if value == value else value
 
-def erfc(x) -> float:
+def erfc(x, /) -> float:
     value = _real(x)
     size = _size(value)
     if value < 0.25 and size < 0.84375:
@@ -480,7 +470,7 @@ def _erf_tail(size: float) -> float:
     z = _floor(size / digit) * digit
     return _exp(-z * z - 0.5625) * _exp((z - size) * (z + size) + above / below)
 
-def factorial(n) -> int:
+def factorial(n, /) -> int:
     count = _index(n)
     if count < 0:
         raise ValueError("factorial() not defined for negative values")
@@ -489,12 +479,12 @@ def factorial(n) -> int:
         result *= factor
     return result
 
-def perm(n, k=None) -> int:
+def perm(n, k=None, /) -> int:
     if k is None:
         return factorial(n)
     return _arrangements(_index(n), _index(k), False)
 
-def comb(n, k) -> int:
+def comb(n, k, /) -> int:
     return _arrangements(_index(n), _index(k), True)
 
 def _arrangements(n: int, k: int, is_unordered: bool) -> int:
@@ -537,7 +527,7 @@ def lcm(*integers) -> int:
             result = 0 if result == 0 or size == 0 else result // _common(result, size) * size
     return result
 
-def isqrt(n) -> int:
+def isqrt(n, /) -> int:
     value = _index(n)
     if value < 0:
         raise ValueError("isqrt() argument must be nonnegative")
@@ -549,7 +539,7 @@ def hypot(*coordinates) -> float:
         return 0.0
     return _norm([_size(_real(each)) for each in coordinates])
 
-def dist(p, q) -> float:
+def dist(p, q, /) -> float:
     left = [_real(each) for each in p]
     right = [_real(each) for each in q]
     if len(left) != len(right):
@@ -592,7 +582,7 @@ def _norm(sizes) -> float:
     root += (total - 1.0 + (rest + more)) / (2.0 * root)
     return root / scale
 
-def fsum(seq) -> float:
+def fsum(seq, /) -> float:
     parts = [0.0]
     parts.pop()
     special = 0.0
@@ -643,7 +633,7 @@ def fsum(seq) -> float:
             high = x
     return high
 
-def prod(iterable, *, start=1):
+def prod(iterable, /, *, start=1):
     if _gives_float(iterable):
         result = float(start)
     else:
@@ -652,17 +642,29 @@ def prod(iterable, *, start=1):
         result = result * each
     return result
 
-def sumprod(p, q):
-    left = list(p)
-    right = list(q)
-    if len(left) != len(right):
-        raise ValueError("Inputs are not the same length")
+def sumprod(p, q, /):
+    left = _empty(p)
+    right = _empty(q)
+    _take_pairs(iter(p), iter(q), left, right)
     if _gives_float(p) or _gives_float(q):
         return _float_products(left, right)
     total = 0
     for place in range(len(left)):
         total += left[place] * right[place]
     return total
+
+def _take_pairs(p, q, left, right) -> None:
+    while True:
+        has_left = _advance(p)
+        if has_left:
+            left.append(_current(p))
+        has_right = _advance(q)
+        if has_right:
+            right.append(_current(q))
+        if has_left != has_right:
+            raise ValueError("Inputs are not the same length")
+        if not has_left:
+            break
 
 def _float_products(left, right) -> float:
     high = 0.0

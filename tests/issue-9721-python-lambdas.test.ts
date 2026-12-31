@@ -10,6 +10,8 @@ it("refuses what it would not run as Python does", () => {
       /line 3.*uses the variable 'i', which changes/,
     'def f() -> None:\n    try:\n        raise ValueError("a")\n    except ValueError as e:\n        g = lambda: str(e)':
       /line 5.*uses the variable 'e', which changes/,
+    "def f() -> None:\n    i = 0\n    g = (lambda: lambda: i)()\n    i = 5": /line 3, column 18: .*'i', which changes/,
+    "f = lambda f, x: f(f, (x, 1))\nf(f, 1)": /a function that calls itself with ever other types/,
     "def f(b: bool) -> None:\n    if b:\n        k = 1\n    g = lambda: k": /line 4.*'k' may have no value here/,
     "f = lambda: k\nprint(f())\nk = 1": /line 1.*the name 'k' is not defined/,
     "f = lambda x: x\nf = lambda x: x + 1": /the lambda of line 1, not the lambda of line 2/,

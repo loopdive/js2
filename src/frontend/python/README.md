@@ -596,7 +596,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: lists of several types in one list      |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: its empty list needs a type             |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all but `batched`; `import itertools as it`, `chain.from_iterable` | a length of the tuples that is no constant: `permutations(x)` without `r`; `tee` with a number |
 
@@ -605,7 +605,7 @@ powers, …) is the same to the last digit. For the rest it asks the C library o
 `precise-code.ts` gives the float that is next to the true value, as glibc does: in a comparison of 2,000 random values for
 each function up to 4 in 1,000 had another last digit. A known difference is `cbrt`, where glibc is off by a digit for every second number.
 `sin`, `cos`, `tan`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `pow` and `**` are JavaScript's instead, since the precise way takes three to nine
-times as long: 3 to 18 percent of their values have another last digit.
+times as long: 3 to 18 percent of their values have another last digit. `sinh`, `tanh`, `expm1` and `log1p` are JavaScript's too, which are as exact.
 
 `itertools-code.ts` can say `r: Constant` for an argument that the compiler has to know, and `*iterables` for a tuple of all others.
 `_tuple(pool[places[index]] for index in range(r))` is a tuple with an element for each `index` (`constant-tuples.ts`).

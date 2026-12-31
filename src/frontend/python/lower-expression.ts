@@ -123,11 +123,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (!body.objects || !at.text) return refuse(BEYOND_INT, at);
     return integerConstant(body, BigInt(at.text));
   },
-  float: (body, { value }) => ({
-    type: "float",
-    id: floatConstant(body, value),
-    literal: value,
-  }),
+  float: (body, { value }) => ({ ...numberConstant(body, value), literal: value }),
   bool: (body, { value }) => truthConstant(body, value),
   none: (body, at) => body.objects?.none(body) ?? refuse("None needs a type here: name: int | None = None", at),
   bytes: (body, at) => body.objects?.bytes(body, at.value) ?? refuse("bytes literals need CPython's objects", at),
@@ -139,7 +135,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   name: (body, at) => {
     // A constant of a library is one of its variables, too.
     const float = body.isLocal(at.name) ? undefined : body.module.floats.get(at.name);
-    if (float !== undefined) return { type: "float", id: floatConstant(body, float) };
+    if (float !== undefined) return numberConstant(body, float);
     if (body.isOwnName(at.name)) return body.read(at.name, at);
     if (at.name === "__name__") return textConstant(body, body.module.moduleName);
     return typeNamed(body, at.name) ?? body.read(at.name, at);
