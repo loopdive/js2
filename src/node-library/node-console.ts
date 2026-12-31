@@ -5,10 +5,13 @@ import { globalMember, globalObjectNames } from "./global-object.js";
 import type { NodeImport } from "./module-files.js";
 import { CONSOLE, isAssignment, isMemberName } from "./module-names.js";
 
-/** What js2's own lacks. Another name is not in Node's either, and as cheap to ask of js2's. */
-const FURTHER: ReadonlySet<string> = new Set(
-  "Console clear count countReset dir dirxml group groupCollapsed groupEnd table time timeEnd timeLog trace".split(" "),
-);
+/** What js2's own lacks. The last three are the inspector's: Node's answers undefined, where js2's own ends the program. */
+const FURTHER: ReadonlySet<string> = new Set([
+  ..."Console clear count countReset dir dirxml group groupCollapsed groupEnd table time timeEnd timeLog trace".split(
+    " ",
+  ),
+  ..."profile profileEnd timeStamp".split(" "),
+]);
 /** Calls on any object that say enough where the program hands its console on. Maps have `clear`, loggers `trace`. */
 const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|table|timeEnd|timeLog)\s*\(/;
 

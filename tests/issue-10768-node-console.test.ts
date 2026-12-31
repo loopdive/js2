@@ -20,6 +20,7 @@ console.count(), console.count("x"), console.countReset(), console.count();
 console.dir({ a: { b: 1 } }, { depth: 0 });
 console.assert(1 === 2, "is %s", "wrong");
 console.timeLog("none");
+if (console.timeStamp) console.timeStamp();
 console.log(console.log.name, Object.prototype.toString.call(console), globalThis.console === console);
 const { log } = console;
 log("free", console instanceof Console);
@@ -59,6 +60,7 @@ describe("the choice of the console", () => {
     "globalThis.console.table([]);",
     "const { console: c } = globalThis; c.table([]);",
     "const { log, time } = console;",
+    "export const profile = console.profile && ((name) => console.profile(name));",
     "const c = console; c.group();",
     "class Logger { out = console; open() { this.out.group(); } }",
     'import { Console } from "node:console";',

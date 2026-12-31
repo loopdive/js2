@@ -48,6 +48,7 @@ nothing else of `console` is compiled as before; Node's own tests of these modul
 
 - `console.table`, `group`, `time`, `count`, `dir`, `trace` and `clear` work in a command, and 18 more modules load.
   The compiled program of `tests/issue-10768-node-console.test.ts` prints the same as Node 24.22.3.
+- `console.profile`, `profileEnd` and `timeStamp` are `undefined` instead of the end of the program: webpack asks for them.
 - `Readable.toWeb`, `fromWeb`, `CompressionStream` and `DecompressionStream` load what they need.
 - A program that only logs has js2's own console as before.
 
