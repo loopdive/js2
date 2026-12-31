@@ -25,8 +25,8 @@ import {
   namedElements,
   takesNamespace,
 } from "./module-statements.js";
-import { PROCESS } from "./module-names.js";
-import { CONSOLE, withConsoleAsNeeded } from "./node-console.js";
+import { CONSOLE, PROCESS } from "./module-names.js";
+import { withConsoleAsNeeded } from "./node-console.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { privateFileSetup } from "./private-files.js";
 import { MODULE_TYPES } from "./module-types.js";
@@ -259,6 +259,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
       Object.keys(program.files).flatMap((file) =>
         nodeImports(file, program, options, mayUseAlias).map((taking) => ({ file, ...taking })),
       ),
+      Object.values(program.files),
     ),
   );
   if ("what" in vm) {

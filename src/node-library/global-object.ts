@@ -4,11 +4,11 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 
 /**
- * The names in `source` for the object that the globals `first` hold: these, and the variables that start as it
- * (`const root = globalThis`). Scopes are not told apart, so that a name too many may count.
+ * The names for the global object in `source`: Node's two, and the variables that start as it (`const root = globalThis`).
+ * Scopes are not told apart, so that a name too many may count.
  */
-export function namesHolding(source: ts.SourceFile, first: readonly string[]): ReadonlySet<string> {
-  const names = new Set(first);
+export function globalObjectNames(source: ts.SourceFile): ReadonlySet<string> {
+  const names = new Set(["globalThis", "global"]);
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isNamed(node.initializer, names))
       names.add(node.name.text);
@@ -17,10 +17,6 @@ export function namesHolding(source: ts.SourceFile, first: readonly string[]): R
   visit(source);
   return names;
 }
-
-/** The names for the global object in `source`. */
-export const globalObjectNames = (source: ts.SourceFile): ReadonlySet<string> =>
-  namesHolding(source, ["globalThis", "global"]);
 
 function isNamed(node: ts.Expression | undefined, names: ReadonlySet<string>): boolean {
   const value = node && skipOuterExpressions(node);

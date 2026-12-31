@@ -1,7 +1,8 @@
 ---
 id: 10768
 title: "Node's console, stream/web, test/reporters and the modules with older names"
-status: in-progress
+status: done
+completed: 2026-12-31
 assignee: ttraenkler/node-thread
 created: 2026-12-31
 updated: 2026-12-31
@@ -38,14 +39,22 @@ does not have.
   because `console.group` indents what every file prints.
 - `src/node-library/library-text.ts`: what `console.table`, `time`, `clear` and the reporters load at their first use. Node's
   own tests show the same gap in `Readable.toWeb`, `fromWeb` and `CompressionStream`.
-- `scripts/node-lib/runtime/process.js`: `process.versions.modules`, by which webpack tells the age of Node.
+- `scripts/node-lib/runtime/process.js`: `process.versions.modules` and `v8`, by which webpack tells the age of Node.
 
 Acceptance: the program of `tests/issue-10768-node-console.test.ts` prints the same as in Node; a program that names
 nothing else of `console` is compiled as before; Node's own tests of these modules run in the simulation.
 
+## Result
+
+- `console.table`, `group`, `time`, `count`, `dir`, `trace` and `clear` work in a command, and 18 more modules load.
+  The compiled program of `tests/issue-10768-node-console.test.ts` prints the same as Node 24.22.3.
+- `Readable.toWeb`, `fromWeb`, `CompressionStream` and `DecompressionStream` load what they need.
+- A program that only logs has js2's own console as before.
+
 ## Limits
 
-- A program that reads the global `console` as a value and calls a member by a computed name (`console[name]()`) keeps
-  js2's own.
-- The reporter `junit` asks for the name of the host, which WASI does not tell.
+- A program that hands its `console` on as a value gets Node's where any file calls a member such as `x.group()` or
+  `x.table()`. For `x.trace()`, `x.dir()` and `x.count()`, which loggers and collections have too, and for a computed name
+  alone it keeps js2's own, as does one that puts an object of its own in place of `console`.
+- A reporter that a program takes by a computed name is not in it, nor is `junit`, which asks for the name of the host.
 - js2's own global `ReadableStream` and that of `stream/web` are two classes.

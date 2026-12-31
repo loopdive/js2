@@ -1,32 +1,64 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10768) Whether a program needs Node's `console` in place of js2's own, which has the methods for lines of text. */
-import { CONSOLE_OBJECT } from "../shared/contracts/console-output.js";
 import { ts } from "../ts-api.js";
-import { globalMember, namesHolding } from "./global-object.js";
+import { globalMember, globalObjectNames } from "./global-object.js";
 import type { NodeImport } from "./module-files.js";
+import { CONSOLE, isAssignment, isMemberName } from "./module-names.js";
 
-/** The module that the global `console` is. */
-export const CONSOLE = "console";
+/** What js2's own lacks. Another name is not in Node's either, and as cheap to ask of js2's. */
+const FURTHER: ReadonlySet<string> = new Set(
+  "Console clear count countReset dir dirxml group groupCollapsed groupEnd table time timeEnd timeLog trace".split(" "),
+);
+/** Calls on any object that say enough where the program hands its console on. Maps have `clear`, loggers `trace`. */
+const FURTHER_CALL = /\.\s*(?:countReset|dirxml|group|groupCollapsed|groupEnd|table|timeEnd|timeLog)\s*\(/;
 
-const OWN_METHODS: ReadonlySet<string> = new Set(CONSOLE_OBJECT.identityOnly);
+type Reading = "further" | "passed" | "replaced";
 
-/** Whether `source` names a member of the global `console` that js2's own lacks. */
-function namesFurtherMember(source: ts.SourceFile): boolean {
-  const names = namesHolding(source, [CONSOLE]);
-  const visit = (node: ts.Node): boolean => {
-    const member = globalMember(node, names);
-    return (member !== undefined && !OWN_METHODS.has(member)) || ts.forEachChild(node, visit) === true;
+/** What becomes of the console that `node` is, undefined where js2's own is enough. */
+function readingOf(node: ts.Node): Reading | undefined {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) return readingOf(parent);
+  if (ts.isTypeOfExpression(parent)) return undefined;
+  if (isAssignment(parent) && parent.left === node) return "replaced";
+  if (ts.isPropertyAccessExpression(parent)) return FURTHER.has(parent.name.text) ? "further" : undefined;
+  if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) {
+    const { elements } = parent.name;
+    if (elements.some((element) => FURTHER.has((element.propertyName ?? element.name).getText()))) return "further";
+    return elements.some(({ dotDotDotToken }) => dotDotDotToken) ? "passed" : undefined;
+  }
+  return "passed";
+}
+
+function readingsIn(source: ts.SourceFile): ReadonlySet<Reading | undefined> {
+  const readings = new Set<Reading | undefined>();
+  const globalObject = globalObjectNames(source);
+  const visit = (node: ts.Node): void => {
+    const isRead = ts.isIdentifier(node) && node.text === CONSOLE && !isMemberName(node);
+    if (isRead || globalMember(node, globalObject) === CONSOLE) readings.add(readingOf(node));
+    ts.forEachChild(node, visit);
   };
-  return visit(source);
+  visit(source);
+  return readings;
 }
 
 /**
  * `imports` without the global `console` where js2's own is enough for all files. One indents what every file prints
- * (`console.group`), so that they all have the same.
+ * (`console.group`), so that they all have the same. A program that puts its own in place keeps it.
  */
-export function withConsoleAsNeeded<Import extends NodeImport>(imports: readonly Import[]): readonly Import[] {
-  const needsNodes = imports.some(
-    ({ id, place, source }) => id === CONSOLE && (typeof place !== "string" || namesFurtherMember(source)),
+export function withConsoleAsNeeded<Import extends NodeImport>(
+  imports: readonly Import[],
+  texts: readonly string[],
+): readonly Import[] {
+  const ofConsole = imports.filter(({ id, typeOnly }) => id === CONSOLE && !typeOnly);
+  const globals = ofConsole.filter(({ place }) => typeof place === "string");
+  const readings = new Set(
+    [...new Set(globals.map(({ source }) => source))].flatMap((source) => [...readingsIn(source)]),
   );
-  return needsNodes ? imports : imports.filter(({ id }) => id !== CONSOLE);
+  const needsNodes =
+    ofConsole.length > globals.length ||
+    readings.has("further") ||
+    (readings.has("passed") && texts.some((text) => FURTHER_CALL.test(text)));
+  return needsNodes && !readings.has("replaced")
+    ? imports
+    : imports.filter(({ id, place }) => id !== CONSOLE || typeof place !== "string");
 }

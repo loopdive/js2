@@ -125,6 +125,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     [
       { name: "internal/cli_table", members: ["table"] },
       { name: "internal/readline/callbacks", members: ["clear"] },
+      // `process.hrtime`
       { name: "internal/process/per_thread", members: ["time"] },
     ],
   ],

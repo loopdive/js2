@@ -36,8 +36,9 @@ module.exports = {
   versions: {
     node: "24.24.0",
     amaro: undefined,
-    // Of Node's native addons, which js2 cannot load. Packages take a newer Node by it (webpack).
+    // Of Node's native addons, which js2 cannot load, and its engine. Packages tell a newer Node by them (webpack).
     modules: "137",
+    v8: "13.6.233.17-node.66",
     openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
     sqlite: undefined,
   },
@@ -141,7 +142,7 @@ module.exports = {
   removeListener: firstCall("removeListener"),
   setMaxListeners: firstCall("setMaxListeners"),
   // Only a WASI command has streams behind these (`wasi/process/output.js`); Node's modules ask whether one is a terminal,
-  // to color their messages. They have those of the methods above that the program holds (`module-files.ts`).
+  // to color their messages, and `console` by `_write` whether it is a stream. They have those of the methods above that the program holds (`module-files.ts`).
   stderr: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
   stdout: { isTTY: false, columns: undefined, _write: undefined, ...firstCalls },
 };
@@ -160,7 +161,7 @@ absentValues(process, [
 // prettier-ignore
 absentValues(process.versions, [
   "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "napi", "nbytes", "ncrypto", "nghttp2",
-  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
+  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "zlib", "zstd",
 ], "versions.");
 absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
 // `entry.js` gives a CommonJS program its `exit` and its `umask`, `printed.js` its outputs a `write`.

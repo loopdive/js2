@@ -7,6 +7,8 @@ import { loaderName, type ModuleStatement, namedMembers, specifierOf, wholeNames
 
 /** The module that the global `process` is. */
 export const PROCESS = "process";
+/** The module that the global `console` is. */
+export const CONSOLE = "console";
 
 /** Calls that only change their first argument, a module: `ObjectDefineProperties(module.exports, { … })`. */
 const CHANGES = /^(defineLazyProperties|absent|absentValues|Object\.?(assign|define|setPrototypeOf|freeze)\w*)$/i;

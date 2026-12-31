@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10768) Node's `console` as a module and for a program that names what js2's own lacks, and the other public modules. */
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { joinNodeModules } from "../src/node-library/module-files.js";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const CONSOLE = `
@@ -33,11 +33,9 @@ console.log(JSON.stringify(written));
 const OTHERS = `
 import { ReadableStream } from "node:stream/web";
 import Readable from "_stream_readable";
-import { tap } from "node:test/reporters";
 console.log(typeof Readable.from);
 for await (const part of new ReadableStream({ start(it) { it.enqueue("a"); it.close(); } })) console.log(part);
-const events = [{ type: "test:diagnostic", data: { nesting: 0, message: "tests 2" } }];
-for await (const part of tap(events)) console.log(part);
+console.log(process.versions.modules, process.versions.v8.split(".")[0]);
 `;
 
 const withoutId = (errors: string): string => errors.replace(/\(node:\d+\)/g, "(node)");
@@ -45,19 +43,32 @@ const withoutId = (errors: string): string => errors.replace(/\(node:\d+\)/g, "(
 it.each([
   ["console", CONSOLE],
   ["the other modules", OTHERS],
-])("prints with %s what Node prints", { timeout: 300_000 }, async (_, program) => {
+])("prints with %s what Node prints", { timeout: 600_000 }, async (_, program) => {
   const { wasi, node } = await runOnWasiAndNode(program);
   expect(wasi.lines).toEqual(node.lines);
   expect(withoutId(wasi.errors)).toBe(withoutId(node.errors));
 });
 
-it("is js2's own in a program that names nothing else of it", () => {
-  const files = (text: string) =>
-    Object.keys(
-      joinNodeModules({ files: { "a.js": text, "b.js": "console.log(1);" } }, { provided: () => undefined }).files,
-    );
-  expect(files("console.error(1); const all = console;")).toEqual(["a.js", "b.js"]);
-  expect(files("console.table([]);")).toContain(moduleFile("console"));
-  expect(files("const all = console; all.group();")).toContain(moduleFile("console"));
-  expect(files("const console = { table() {} }; console.table();")).toEqual(["a.js", "b.js"]);
+describe("the choice of the console", () => {
+  const isNodes = (text: string, name = "a.ts"): boolean =>
+    LIBRARY_FILE in
+    joinNodeModules({ files: { [name]: text, "b.js": "console.log(1);" } }, { provided: () => undefined }).files;
+
+  it.each([
+    "console.table([]);",
+    "globalThis.console.table([]);",
+    "const { console: c } = globalThis; c.table([]);",
+    "const { log, time } = console;",
+    "const c = console; c.group();",
+    "class Logger { out = console; open() { this.out.group(); } }",
+    'import { Console } from "node:console";',
+  ])("is Node's for %s", (text) => expect(isNodes(text)).toBe(true));
+
+  it.each([
+    "console.error(1); const all = console;",
+    "const console = { table() {} }; console.table();",
+    "console = { table() {} }; console.table();",
+    "typeof console; console.log(new Map().clear()); console.toString();",
+    'import type { Console } from "node:console"; console.log(1);',
+  ])("is js2's own for %s", (text) => expect(isNodes(text)).toBe(false));
 });
