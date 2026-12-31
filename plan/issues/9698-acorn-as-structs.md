@@ -36,12 +36,12 @@ lookup in a table. Each of these was enough to give a constructor up:
 Best time to parse the 230 KB of the benchmark, V8's own time is about 9.5 ms on this machine (Node 25, four to nine
 processes per build in turn, wasm-opt as published):
 
-| | main c3ff185da | with this change | |
+| | PR 10452, 81238f344 | with this change | |
 | --- | --- | --- | --- |
-| linear memory | 18.0 ms, 2.03 MB | 13.9 ms, 1.58 MB | 23 % faster |
-| WasmGC | 20.5 ms, 2.24 MB | 14.6 ms, 1.96 MB | 28 % faster |
+| linear memory | 17.3 ms, 1.99 MB | 13.3 ms, 1.49 MB | 23 % faster |
+| WasmGC | 20.6 ms, 2.24 MB | 14.6 ms, 1.91 MB | 29 % faster |
 
-Each step left out alone, medians against the whole (14.1 and 14.9 ms):
+Each step left out alone, medians against the whole (14.1 and 14.9 ms, before the last merges):
 
 | Step | linear | WasmGC |
 | --- | --- | --- |

@@ -365,6 +365,7 @@ export class Outside {
       if (object.isBuiltIn) return this.handOut(self);
       const calls = this.#passedUnder(names).map((args) => object.code!.call(self, args, this.source));
       const result = join(...calls);
+      this.flow.conversions.noteResult(names, self, result);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);

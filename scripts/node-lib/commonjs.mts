@@ -79,7 +79,7 @@ const filesTable = (graph: RequireGraph, modules?: ReadonlySet<string>): string 
 const originsOf = (globals: readonly NodeGlobal[]): string =>
   JSON.stringify(Object.fromEntries(globals.map(({ name, origin }) => [name, origin])));
 
-const RUNNER_PARTS = ["entry", "globals"];
+const RUNNER_PARTS = ["entry", "globals", "printed"];
 
 /** Whether the selected bindings, including indirect dependencies, need the host's secure source. */
 export function needsRandomHost(library: NodeLibrary, { builtins, mentions }: NodeParts): boolean {
@@ -110,6 +110,7 @@ function runnerText(
           table([
             ["createEntry", own(library, "entry")],
             ["defineGlobals", own(library, "globals")],
+            ["printed", own(library, "printed")],
           ]),
         ]
       : [
@@ -134,14 +135,17 @@ const onEnd = (exitCode, ...errors) => {
     ...errors.map(textOf),
     ...(exitCode ? ["exit code " + exitCode] : []),
   ];
+  flush?.();
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
+let flush;
 return (print, files, main, globals, givenFiles, startup, totalMemory, argv1) => {
   log = print;
   if (parts !== undefined) {
     requireBuiltin.library.givenFiles = givenFiles;
     requireBuiltin.library.totalMemory = totalMemory;
+    flush = parts.printed(requireBuiltin, print);
   }
   return runMain({ files, main, globals, requireBuiltin, parts, onEnd, startup, argv1 });
 };
