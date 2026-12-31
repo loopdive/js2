@@ -4027,11 +4027,16 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   return value;
 }
 
-/** A call that the facts of the whole program know, unless its receiver is a number vector. */
+/**
+ * A call that the facts of the whole program know, unless its receiver is a number vector. (#10725) Its value has the
+ * type that the declaration answers other calls with: what stores or returns it is planned for that.
+ */
 function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const called = vectorMethodCall(expr);
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
-  return functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const value = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const planned = cx.directCalls?.get(expr)?.signature.returnType;
+  return value !== undefined && planned ? unboxed(cx.builder, value, planned) : value;
 }
 
 /** (#9115) A proven array or an immediate choice from it where no number vector stands for it. */
@@ -6443,12 +6448,9 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const known = cx.resolver?.knownCallSignature?.(expr);
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const host = () => functionObjectLoweringHost(cx);
   if (prepared && !cx.sourceMap && !cx.objectEnvironment && (!known || isDynamicClosureSignature(known))) {
-    const read = lowerImmediateRead(
-      expr,
-      () => functionObjectLoweringHost(cx),
-      (access) => lowerNamespaceExportRead(access, cx, true),
-    );
+    const read = lowerImmediateRead(expr, host, (access) => lowerNamespaceExportRead(access, cx, true));
     if (read !== undefined) return read;
   }
   const constant = prepared ? constantTarget(expr, cx) : undefined;
@@ -6464,15 +6466,9 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     );
   const importModule = cx.resolver?.importCall?.(expr);
   if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
-  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
+  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, host);
   if (literalCode !== undefined) return literalCode;
-  const runTimeEval =
-    functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    lowerRunTimeTextEval(
-      expr,
-      () => functionObjectLoweringHost(cx),
-      (text) => lowerDynamicStoreOperand(text, cx),
-    );
+  const runTimeEval = prepared && lowerRunTimeTextEval(expr, host, (text) => lowerDynamicStoreOperand(text, cx));
   if (runTimeEval) return runTimeEval;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
