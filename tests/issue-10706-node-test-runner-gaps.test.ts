@@ -24,12 +24,19 @@ describe("#10706 the outputs of a program without a system", () => {
   it("print whole lines, and the rest at the end", () => {
     const { stdout, stderr, lines, flush } = outputs();
     expect(stdout.write("one ")).toBe(true);
-    stderr.write(Buffer.from("two\nthree\nfo"));
-    stdout.write("ur", "utf8");
+    stderr.write("error");
+    stdout.write(Buffer.from("two\nthree\nfo"));
+    stdout.write("7572", "hex");
     expect(lines).toEqual(["one two\nthree"]);
     flush();
     flush();
-    expect(lines).toEqual(["one two\nthree", "four"]);
+    expect(lines).toEqual(["one two\nthree", "four", "error"]);
+  });
+
+  it("refuse what Node's refuse", () => {
+    const { stdout } = outputs();
+    expect(() => stdout.write("a", "none")).toThrow("Unknown encoding: none");
+    expect(() => stdout.write([65])).toThrow(TypeError);
   });
 
   it("call back later, with an encoding or without one", () => {
@@ -58,12 +65,10 @@ describe("#10706 the files that a test finds", () => {
   it("are the keys that it names in the call", () => {
     expect(given(`fixtures.readKey('a.pem', 'utf8'); f('b.pem');`)).toEqual(["test.js", "a.pem"]);
   });
-  it("are all keys that it spells where it computes the name", () => {
-    expect(given(`for (const key of ['a.pem', "b.pem", 'none.pem']) fixtures.readKey(key);`)).toEqual([
-      "test.js",
-      "a.pem",
-      "b.pem",
-    ]);
+  it("are all keys where it computes the name", () => {
+    const all = ["test.js", "a.pem", "b.pem", "c.pem"];
+    expect(given("fixtures.readKey(`${name}.pem`)")).toEqual(all);
+    expect(given("fixtures.readKey(cert + '-key.pem', 'ascii')")).toEqual(all);
   });
 });
 

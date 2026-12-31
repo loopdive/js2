@@ -49,13 +49,13 @@ const isRequire = (node: ts.Node): boolean =>
   ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require";
 
 /** The file that a call of `fixtures.path` with literals names, where `fixtures` is the folder it looks in. */
-function fixtureOf(node: ts.Node, fixtures: string | undefined): string | undefined {
-  if (fixtures === undefined || !ts.isCallExpression(node) || node.expression.getText() !== "fixtures.path") return;
+function fixtureOf(node: ts.Node, fixtures: string): string | undefined {
+  if (!ts.isCallExpression(node) || node.expression.getText() !== "fixtures.path") return;
   const parts = node.arguments.filter(ts.isStringLiteralLike).map(({ text }) => text);
   return parts.length === node.arguments.length ? join(fixtures, ...parts) : undefined;
 }
 
-function specifierOf(node: ts.Node, fixtures?: string): string | undefined {
+function specifierOf(node: ts.Node, fixtures: string): string | undefined {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
     return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
@@ -114,7 +114,7 @@ function createdNames(source: ts.SourceFile) {
 }
 
 /** `fixtures` is the folder of the files that Node's tests share. */
-export function sourceFacts(fileName: string, text: string, fixtures?: string): SourceFacts {
+export function sourceFacts(fileName: string, text: string, fixtures: string): SourceFacts {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const inModule = isEsModule(source);
   const created = inModule ? createdNames(source) : undefined;

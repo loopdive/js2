@@ -1,6 +1,6 @@
 ---
 id: 10706
-title: "The runner of Node's own tests gives a program its outputs and all keys it reads"
+title: "The runner of Node's own tests gives a program its outputs and the keys it reads"
 status: done
 completed: 2026-12-31
 assignee: ttraenkler/node-thread
@@ -17,7 +17,7 @@ sprint: current
 related: [8549, 9717]
 ---
 
-# The runner of Node's own tests gives a program its outputs and all keys it reads
+# The runner of Node's own tests gives a program its outputs and the keys it reads
 
 `scripts/node-tests/run.mts` failed files for what the runner lacks, not js2:
 
@@ -31,9 +31,16 @@ related: [8549, 9717]
 
 - `scripts/node-lib/runtime/printed.js`: `write` for both outputs. The program prints whole lines, as the runner reads
   lines; the rest comes at the end. A WASI command keeps its real outputs (`wasi/process/output.js`).
-- `scripts/node-tests/given-files.mts`: where a test computes the name of a key, it gets each key that its source spells.
-  The reading of literals, which stood there once per use, is one function.
+- `scripts/node-tests/given-files.mts`: where a test computes the name of a key, it gets the whole folder `keys` (about
+  270 files, 280 KB).
 - `scripts/node-tests/source-facts.mts`: `fixtures.path` with literals names a file as a literal does.
+
+## Limits
+
+- `write` of bytes needs `buffer` in the program, which every test that loads `test/common` has. A character whose bytes
+  come in two writes is lost, and `console.log` after a write without a line's end prints first.
+- A script that cannot be parsed (`fixtures/syntax/bad_syntax.js`) now refuses the program of the test that wants to see it
+  fail, which failed before as well.
 
 ## Acceptance criteria
 

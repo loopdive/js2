@@ -148,7 +148,7 @@ class Uses {
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
     this.#add(join(flow.iterators, flow.thenables));
-    this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
+    flow.conversions.collectInspected(this.found, (object) => canBeSealed(object, flow));
     const printed = [...flow.conversions.printed()].filter((object) => canBeSealed(object, flow));
     this.#add(only(...printed.filter((object) => !printedFields(object))));
   }
