@@ -32,7 +32,7 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import { byIndexedFamily, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
+import { byIndexedFamily, lengthOfArrayLike, objectFirst, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -105,7 +105,7 @@ export function byIterableKind(
       ? iterate(kind)(r)
       : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => objectFirst(b, instr, value, r, arm, b.kinds.kindsOf(value));
 }
 
 /**
