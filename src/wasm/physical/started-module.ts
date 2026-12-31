@@ -28,6 +28,8 @@ export interface StartLimits {
 export interface ModuleStart extends StartLimits {
   /** Instantiates a module. Answers nothing when it does not start. */
   readonly run: (module: PackedStorage) => StartedModule | undefined;
+  /** (#10749) `module` with the start to run, where that is not its own. */
+  readonly entered?: <M extends PackedStorage>(module: M) => M;
 }
 
 /** A few tenths of a second, at most a few seconds, and a third of the module's size, within bounds. */

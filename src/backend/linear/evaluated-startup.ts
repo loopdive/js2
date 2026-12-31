@@ -93,8 +93,8 @@ export function evaluateStartup<M extends PackedStorage>(
   start: ModuleStart,
   improve: (evaluated?: Evaluated) => M,
 ): M {
-  const finish = finishesOutput(module);
-  const started = afterStart(module, start, finish);
+  const finish = start.entered ? undefined : finishesOutput(module);
+  const started = afterStart(start.entered?.(module) ?? module, start, finish);
   if (!started) return improve();
   const { room } = started;
   const evaluated = beginningAt(started, module, program, room);

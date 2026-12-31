@@ -935,8 +935,11 @@ export function check(text) {
 }
 ```
 
-Code that asks the host for something, throws or takes many minutes stays, and a warning says so. So does the code of a
-WASI command and of a program with `--native`, which can read its arguments at any time.
+Code that asks the host for something, throws or takes many minutes stays, and a warning says so.
+
+A program with `--native` can ask for files and arguments at any time. Of it, the modules run while compiling that come
+before the first one that asks: put the preparation in a module of its own and import it first. A WASI command on WasmGC
+keeps all of its start.
 
 ### `--native`
 

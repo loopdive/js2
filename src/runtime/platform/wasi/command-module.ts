@@ -54,6 +54,11 @@ export const keptByCommand = ({ name }: WasmExport) => !CLOSED_EXPORTS.has(name)
 /** Where it keeps the text: as it prints, and as `PREPARE` leaves it for `CHAR`. */
 const TEXT = ["__stdout_acc", "__stdout_flat"];
 const SLEEP = sharedBytesStub("sleep");
+const ASKED = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM];
+/** (#10749) The program's functions that a command connects with its host. */
+export const COMMAND_CONTRACTS = [...ASKED, ...SYSTEM_CONTRACTS, ...Object.values(SHARED_MEMORY_COPIES)].map(
+  (contract) => ({ contract }),
+);
 /** What a WASI host looks for. */
 const START = "_start";
 const MEMORY = "memory";
@@ -174,9 +179,7 @@ class CommandModule {
       this.#hostExit,
       this.#hostStatus,
       this.#hostRandom,
-    ] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT, AGENT_REST, HOST_FLUSH, HOST_EXIT, HOST_STATUS, HOST_RANDOM].map(
-      (contract) => contractPosition(module, contract),
-    );
+    ] = ASKED.map((contract) => contractPosition(module, contract));
     // The realm it belongs to starts its name.
     this.#randomState = position(globals, MATH_RANDOM_STATE, (name) => name.endsWith(MATH_RANDOM_STATE));
     this.#prints = position(module.functions, PREPARE) !== undefined;
