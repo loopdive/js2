@@ -63,11 +63,11 @@ import {
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, STRING_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { buildOwnKeyListDefinition } from "../../../runtime/wasmgc/values/own-key-lists.js";
 import {
   buildArrayCreateDefinition,
   buildArrayLiteralDefinition,
   buildArrayDefineDefinition,
-  buildOwnKeyListDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { RealmCopySlots } from "../../../wasm/model/module-records.js";

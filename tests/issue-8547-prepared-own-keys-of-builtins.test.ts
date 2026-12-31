@@ -13,7 +13,10 @@ afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 600_000;
 /** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
+const IMMUTABLE = ["immutable", "transferToImmutable", "sliceToImmutable"];
 const NEWER = [
+  // #9725 checks the immutable buffer operations on engines that lack them.
+  ...IMMUTABLE,
   // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
   ...["chunks", "includes", "join", "windows"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
@@ -57,6 +60,8 @@ const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
+  const bufferKeys = completeRow("%ArrayBuffer.prototype%")!.properties.map(({ key }) => key.value);
+  expect(bufferKeys).toEqual(expect.arrayContaining(IMMUTABLE));
   const differences = [...COMPLETE_ROW_IDS].flatMap((id) => {
     const row = completeRow(id);
     if (!row) return [`${id}: no row`];
