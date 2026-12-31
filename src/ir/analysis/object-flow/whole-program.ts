@@ -12,7 +12,7 @@ import { anyNode } from "../../../shared/identifier-positions.js";
 import { type BuildPreference, buildLimits } from "../../../shared/contracts/build-preference.js";
 import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
-import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
+import { leavesBuiltIns, libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
 import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
@@ -115,7 +115,8 @@ function lastRun(
   if (isSameRun && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   const hasLibrary = sourceFiles.length > sources.length;
-  const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
+  const keepsBuiltIns = sourceFiles.every((source) => leavesBuiltIns(source) || sources.includes(source));
+  const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary, keepsBuiltIns };
   const assumptions = { ...known, mostCalls };
   let statics: ReturnType<typeof objectStaticUse> | undefined;
   let hasLayouts = true;

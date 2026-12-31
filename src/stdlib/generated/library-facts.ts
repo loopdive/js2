@@ -3,45 +3,45 @@
 
 /** Digests of the texts that only define what their library supplies (`leavesBuiltIns`), also several of them joined. */
 export const LEAVES_BUILT_INS: ReadonlySet<string> = new Set([
-  "7fe624b42be21ae8", // timers
+  "bf7c9f5a687d0c98", // timers
   "8f3b1026c10efcd8", // microtasks
   "e653cecb663ec899", // performance
-  "38f19ae6441b94f4", // text-decoder
+  "6089e24449778118", // text-decoder
   "4a1843cf32eda212", // text-encoder
   "30feba6fd8df131c", // console-tasks
   "38f0da2ebc2f029d", // console-assert
-  "340f05766c8e3e35", // console
-  "e09f5656cffd44e0", // console
-  "65a72a9710d0a613", // console
-  "912dfed347131012", // console
-  "68d596604549d69e", // console
-  "31c1a19a0c7c9813", // console
-  "81cf91cf6e0acb90", // console
-  "27462076aaa70c71", // console
-  "07d6091843228633", // console
-  "e4f8ec1ec3479832", // console
-  "8ec786206f087555", // console
-  "e275368619fe0580", // console
-  "8b5adc25fee05c30", // console
-  "a3de1e82c6f4c391", // console
-  "c24a9162e05afac6", // console
-  "632cdeb59a26d4fb", // console
-  "54671841e2d1007d", // console
-  "c72d49b88e31ada8", // console
-  "7b0411d3a8ea0e6b", // console
-  "309aa4cb0579718a", // console
-  "eb9662ad72a74776", // console
-  "0708ff73d9f3222b", // console
-  "d80f21e098715418", // console
-  "12da4dfbdff6cc19", // console
-  "1fa7d2155a2e997b", // console
-  "f2f9314fcc151f9a", // console
-  "d50cd737a9170e0d", // console
-  "9ced0ac1f7521d38", // console
-  "fb62a4b4fad8cd08", // console
-  "3727ee78f1c398c9", // console
-  "158a56522182094e", // console
-  "6194dffb11dd41c3", // console
+  "83ac8e182cf08fdb", // console
+  "2873e4a18cfdfdc2", // console
+  "841c8e3431280fa5", // console
+  "e160c296f7f15a88", // console
+  "f12267e891d24578", // console
+  "3c51a63d6f5be441", // console
+  "28820c999971ed26", // console
+  "dfda42427a2d3363", // console
+  "7ef31f8927ae5949", // console
+  "ca5b0fea1315e32c", // console
+  "dea63fc98ec7bd07", // console
+  "5cbd32cce103c2be", // console
+  "0cd45c8d86678812", // console
+  "c1d44e8f8590d70f", // console
+  "e14f5a7406812aa4", // console
+  "dbfb952f3723a94d", // console
+  "76c777e10c704477", // console
+  "9d03f20bc475c26e", // console
+  "d2539435197a4f79", // console
+  "b21873be987d501c", // console
+  "a4c41db884a62564", // console
+  "39443f0de12e180d", // console
+  "2e16f1edcbdcd29a", // console
+  "ec8a80080e11c4f7", // console
+  "e310f2046183bcf5", // console
+  "5479939015dea298", // console
+  "ccc1fdefd5f5e02b", // console
+  "4552f388eba44012", // console
+  "1967043132c6312e", // console
+  "12bcef61352a6f4b", // console
+  "e695eb0ce0a6a5e8", // console
+  "09fc2b9339aed7f1", // console
   "d602c9e43a24fee7", // web-values
   "377d493300cde869", // web-utf8
   "00a309985f3e9f7e", // web-urls

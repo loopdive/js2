@@ -8,6 +8,7 @@ import type { Shared } from "../../src/ir/analysis/object-flow/provenance.js";
 import { engineProperty } from "../../src/ir/analysis/object-flow/engine-properties.js";
 import { type SourceSupply, withUses } from "../../src/compiler/realm-library-supply.js";
 import { joinWebLibrary, WEB_LIBRARY_PARTS } from "../../src/compiler/web-library.js";
+import { STRUCT_VIEW } from "../../src/shared/contracts/console-output.js";
 import { ts } from "../../src/ts-api.js";
 import { auditWhile } from "../npm-globals/audit-source.mts";
 
@@ -49,6 +50,16 @@ function spellsGlobals(text: string): boolean {
 }
 
 /**
+ * (#9664) `text` as if the function that shows the console a struct gave the value back. It is the compiler's
+ * (`src/ir/classes/sealed-printing.ts`) and changes nothing, but the audit would take it for one of the program.
+ */
+function withoutStructView(text: string): string {
+  const shown = text.replaceAll(`view["${STRUCT_VIEW}"](`, "((value) => value)(");
+  if (shown === text && text.includes(STRUCT_VIEW)) throw new Error(`${STRUCT_VIEW} is not called as \`view[…](\``);
+  return shown;
+}
+
+/**
  * Whether `library` only adds its globals and members to the realm (`leavesBuiltIns`). A program stands behind its text
  * that gets each of them and stores something there, which runs their accessors.
  */
@@ -72,7 +83,7 @@ export function leavesBuiltIns({ library, text }: Pick<SourceSupply, "library" |
     return builtIns.every((path) => path === "globalThis" || path === holder) && from.every((each) => each === "host");
   };
   const areHarmless = (findings: readonly Finding[]): boolean => findings.every(isHarmless);
-  const audited = auditWhile(areHarmless, text + program);
+  const audited = auditWhile(areHarmless, withoutStructView(text) + program);
   return audited !== undefined && (!audited.gaveAway || areSupplied(audited.gaveAway)) && areHarmless(audited.findings);
 }
 

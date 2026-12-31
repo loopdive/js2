@@ -71,6 +71,13 @@ export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly stri
   ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
 ];
 
+/** Whether a library among `sources` brings `member` of the global object `holder`. */
+export const libraryBrings = (sources: Iterable<ts.SourceFile>, holder: string, member: string): boolean =>
+  [...sources].some((source) => {
+    const library = librarySources.get(source);
+    return library?.holder === holder && library.members.includes(member);
+  });
+
 /** (#9315) Whether a library among `sources` freezes the realm's built-ins. */
 export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boolean =>
   sources.some((source) => librarySources.get(source)?.freezesBuiltIns === true);

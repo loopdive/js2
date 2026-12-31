@@ -67,6 +67,7 @@ import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
+import { isPrintCall } from "./printing.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
@@ -588,9 +589,12 @@ export class BuiltIns {
     }
     const { outside } = this.machine;
     if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
-    // The console can be the library's, which runs methods and accessors of all that it prints.
-    if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
-    this.#convert(path, self, args, at);
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    else {
+      // The console can be the library's, which runs methods and accessors of all that it prints.
+      if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
+      this.#convert(path, self, args, at);
+    }
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(

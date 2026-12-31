@@ -104,7 +104,7 @@ export class ProgramFlow implements Machine {
   readonly takenApart = new Cell(this.growth);
   /** (#9974) Counts for a report. */
   work?: AnalysisWork;
-  readonly conversions = new Conversions(this);
+  readonly conversions: Conversions;
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
@@ -134,6 +134,7 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
+    this.conversions = new Conversions(this, modules.sources);
     this.at = source;
     this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -378,6 +379,7 @@ export class ProgramFlow implements Machine {
 
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    if (typeof key === "string") for (const object of objectsOf(into)) object.defineOnce(key, "several");
     if (!access) this.#noteUnguarded(key);
     const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
     this.#put(into, key, value, runOn, access);
@@ -442,6 +444,10 @@ export class ProgramFlow implements Machine {
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void {
     this.list(values, reason, at);
     this.conversions.add(values, builtIn);
+  }
+
+  print(values: Known): void {
+    this.conversions.addPrinted(values);
   }
 
   remove(from: Known, key: Key): void {

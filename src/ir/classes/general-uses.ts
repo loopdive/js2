@@ -6,7 +6,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isInside } from "../analysis/loop-shape.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
@@ -14,6 +14,7 @@ import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } 
 import { type AbstractObject, isIndex, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
+import { printedFields } from "../analysis/object-flow/printing.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
 import { useOfClass } from "./local-classes.js";
@@ -148,6 +149,8 @@ class Uses {
     }
     this.#add(join(flow.iterators, flow.thenables));
     this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
+    const printed = [...flow.conversions.printed()].filter((object) => canBeSealed(object, flow));
+    this.#add(only(...printed.filter((object) => !printedFields(object))));
   }
 
   readonly visit = (node: ts.Node): void => {
@@ -177,10 +180,18 @@ class Uses {
   }
 
   #access(node: Access): void {
-    // A store through `super` goes into `this`.
-    if (node.expression.kind === api.SyntaxKind.SuperKeyword) this.#add(this.#selfAt(node));
+    if (node.expression.kind === api.SyntaxKind.SuperKeyword) this.#superAccess(node);
     else if (isPrivateAccess(node) ? !this.privateNames.isFixed(node.name) : !isAnswered(node, this.known))
       this.#addAt(node.expression);
+  }
+
+  /** A store through `super` goes into `this`, and an accessor gets that. Reading anything else does not look at it. */
+  #superAccess(node: Access): void {
+    const self = this.#selfAt(node);
+    const key = spelledKey(node);
+    const isPlainRead =
+      key !== undefined && !isStoreTarget(node) && !objectsOf(self).some((each) => each.runsCode(key));
+    if (!isPlainRead) this.#add(self);
   }
 
   #selfAt(node: ts.Node): Known {
