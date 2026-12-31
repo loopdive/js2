@@ -10,7 +10,7 @@ import { functionContents } from "../analysis/function-contents.js";
 import { hasNestedBuffers } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { countInstrs, inlineBody, inlineIntoFunction } from "./inline-small.js";
+import { countInstrs, inlineBody, replaceCalls } from "./inline-small.js";
 
 /** The operations of the greatest body worth it; the constants and the calls it makes are few in one so small. */
 const MAX_OPERATIONS = 16;
@@ -43,13 +43,12 @@ export function unfoldRecursion(
   const body = inlineBody(fn, 1, MAX_OPERATIONS, true);
   if (!body || body.hasLoop || body.returnValue === undefined || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);
-  const sites = { isHot: () => true, isRare: () => true, bodiesOf: () => [body], foldOf: () => undefined };
   const replacedCalls: IrInstrCall[] = [];
   let unfolded = fn;
   for (let level = 0; level < levels; level++) {
     // Part of a level would leave some paths with deeper copies than others.
     if (countInstrs(unfolded) + countInstrs(unfolded, callsItself) * body.size > MAX_UNFOLDED_INSTRS) break;
-    const next = inlineIntoFunction(unfolded, false, itself, sites, replacedCalls, registry);
+    const next = replaceCalls(unfolded, itself, () => body, replacedCalls, registry);
     if (next === unfolded) break;
     unfolded = next;
   }

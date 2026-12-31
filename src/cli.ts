@@ -184,6 +184,12 @@ Options:
   --cpu-profile <f> Order the performance report by the time that a real run
                     took: a profile of the module by node --cpu-prof, compiled
                     with --no-optimize.
+  --train <file>    Run the program on sample data while it is compiled, and
+                    order its code by what runs often, as V8 does while it
+                    runs JavaScript. <file> is a JavaScript module whose default
+                    export gets the program's exports and calls them:
+                      export default ({ parse }) => parse("some text");
+                    For standalone and linear modules without imports.
   --no-performance-report
                     Leave out the performance report and its file.
   --emit-wat        Also write <name>.wat, the module as text. Off by default,
@@ -296,6 +302,7 @@ let wasiVersion: WasiVersion | undefined;
 let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
+let trainingFile: string | undefined;
 let watOnly = false;
 let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
@@ -544,6 +551,12 @@ for (let i = 0; i < args.length; i++) {
       console.error("Error: --cpu-profile expects a file that node --cpu-prof wrote");
       process.exit(1);
     }
+  } else if (arg === "--train" || arg.startsWith("--train=")) {
+    trainingFile = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (!trainingFile) {
+      console.error("error: --train expects a JavaScript file");
+      process.exit(1);
+    }
   } else if (arg === "--explain") {
     explainMode = "text";
   } else if (arg === "--explain-json") {
@@ -690,7 +703,28 @@ if (explainMode !== undefined || cpuProfile) {
 // Neither a standalone executable nor WAT on stdout writes the report. Keep it for profile checks and explain.
 if ((native || watOnly) && !cpuProfile && !explainMode) emitPerformanceReport = false;
 
+let train: CompileOptions["train"];
+if (trainingFile) {
+  const { loadTraining, trainingConflict } = await import("./cli/training.js");
+  const conflict = trainingConflict({
+    "a native program (choose --target standalone or linear)": native || besideNative,
+    "--target wasi": target === "wasi",
+    "--component": component,
+    "--cache-dir": cacheDirectory,
+    "--no-optimize": optimize === false,
+    "--prefer quick-build": prefer === "quick-build",
+  });
+  try {
+    if (conflict) throw new Error(conflict);
+    train = await loadTraining(trainingFile);
+  } catch (error) {
+    console.error(`error: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}
+
 const compileOptions: CompileOptions = {
+  ...(train && { train }),
   regExpLink,
   ...(component && {
     component:

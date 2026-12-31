@@ -95,6 +95,8 @@ const withoutBuiltIns = (value: Known): Known => keep(value, (type) => !isBuiltI
 
 export class Outside {
   readonly anything: Known;
+  /** The arguments that the host gives a function of the entry. */
+  readonly #fromHost: Known;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
@@ -109,6 +111,8 @@ export class Outside {
   readonly #given: Cell;
   /** (#10151) The code outside the file is a library's, which may store in what it is handed, and in its `this`. */
   mayStore = false;
+  /** (#9664) And it leaves the built-ins of the language as they are. */
+  keepsBuiltIns = true;
   #isCalled = false;
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */
@@ -130,6 +134,7 @@ export class Outside {
     private readonly refine: (node: ts.Node, value: Known) => Known,
   ) {
     this.anything = fromOutside(source);
+    this.#fromHost = flow.audit?.fresh(this.anything, source) ?? this.anything;
     this.#given = flow.cell();
     this.#firstCall = new Fact(flow.growth);
     const standIn = (site: string, isIterable: boolean): AbstractObject =>
@@ -208,7 +213,9 @@ export class Outside {
   changed(values: Known, key?: Key): AbstractObject[] {
     const { audit, at } = this.flow;
     audit?.change(values, key, at);
-    const objects = objectsOf(values).filter((object) => audit?.isMeant(object, key) !== false);
+    const objects = objectsOf(values).filter(
+      (object) => !audit || (audit.isMeant(object, key) && !audit.isFrozen(object)),
+    );
     if (values.open) objects.push(this.#anyHandedOut);
     if (audit) return objects;
     const functions = objects.filter(({ isBuiltIn, code }) => isBuiltIn && code);
@@ -357,12 +364,13 @@ export class Outside {
       if (object.isBuiltIn) return this.handOut(self);
       const calls = this.#passedUnder(names).map((args) => object.code!.call(self, args, this.source));
       const result = join(...calls);
+      this.flow.conversions.noteResult(names, self, result);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
       else this.touch(result);
     });
     runEach(this.#exported, (object) =>
-      this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.anything), this.source)),
+      this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.#fromHost), this.source)),
     );
     // (#10512) In a standalone program the language's reads of Object.prototype are
     // already covered by mayRead at the store. A real outside call restores all reads.
@@ -396,6 +404,9 @@ export class Outside {
   /** Reads all of an object, and calls it: a constructor with `new`, and a method on the objects that have it. */
   #use(object: AbstractObject, holders: Known | undefined, accounted: readonly AbstractObject[]): void {
     const self = this.#handedOut.get(object)!;
+    const { code, origin } = object;
+    // What the object does, it does for the code that made it.
+    if (typeof origin.at !== "string") this.flow.at = origin.at;
     if (this.mayStore) this.flow.store(only(object), ANY, this.anything);
     const { listsReach } = this.flow.audit ?? {};
     for (const key of UNKNOWN_KEYS) {
@@ -405,7 +416,6 @@ export class Outside {
       this.handOut(listsReach ? withoutBuiltIns(value) : value, self);
     }
     this.#giveOwn(object);
-    const { code, origin } = object;
     if (!code) return;
     const any = this.given(fromOutside(typeof origin.at === "string" ? this.source : origin.at));
     const args = this.#argumentsFor(object, any);
@@ -414,6 +424,7 @@ export class Outside {
     if (isConstructor && !self.open) return;
     const alone = this.flow.audit?.listsReach ? this.#plainThis(object) : NONE;
     const result = code.call(join(self, holders ?? any, alone), args, this.source);
+    if (typeof origin.at !== "string") this.flow.audit?.giving(result, origin.at);
     this.handOut(result, self);
     this.giveAway(result);
   }
@@ -428,8 +439,9 @@ export class Outside {
 
   /** The file makes objects with it, or gives it methods. */
   #isConstructor(object: AbstractObject): boolean {
+    if (!object.code?.construct) return false;
     const methods = this.flow.madeWith(object, "prototype")?.names() ?? [];
-    return object.code?.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
+    return object.code.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
   }
 
   /** Gives the objects that a function is stored in, and those that inherit from them. */

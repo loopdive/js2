@@ -90,7 +90,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
-import { asProvenNumber } from "./functions/stores-into-proven.js";
+import { asStoredNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -3521,21 +3521,17 @@ function refuseUnprovenScalarLocal(
 }
 
 /**
- * (#3142 Slice 2) Module-scope binding: write the legacy-allocated
- * `__mod_<name>` global (symbolic ref — the lowerer's `resolveGlobal` maps it
- * to the concrete index) and bind as `moduleGlobal` so body reads/writes route
- * through global.get/set. Mutation needs no slot — the global IS the mutable
- * storage. Mirrors legacy `emitTdzInit`: when a TDZ flag global exists for the
- * name, set it to 1 AFTER the value write so cross-function TDZ checks observe
- * initialization.
+ * (#3142) Initializes the global of a module-scope binding, and binds the name so that reads and writes go through it.
+ * Its TDZ flag, where there is one, is set after the value, so that a TDZ check in another function sees the store.
  */
 function storeModuleBinding(
   name: string,
   binding: ModuleBindingGlobal,
-  value: IrValueId,
+  given: IrValueId,
   cx: LowerCtx,
   stringEncoding?: Encoding,
 ): void {
+  const value = asStoredNumber(given, binding.type, cx);
   const valueType = cx.builder.typeOf(value);
   if (!moduleStorageCompatible(valueType, binding.type)) {
     demoteToLegacy(
@@ -6385,6 +6381,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
     makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
+    lifting: cx,
   };
 }
 
@@ -11874,7 +11871,7 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  const lower = (type: IrType): IrValueId => asStoredNumber(lowerExpr(rhs, cx, type), type, cx, id);
   return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
@@ -12271,7 +12268,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
+  const rhsValue = asStoredNumber(lowerForToNumber(rhs, logicalType, cx), logicalType, cx, id);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.
@@ -14518,11 +14515,9 @@ function allocateLoweredLiftedFunctionArtifact(
   displayNameForOrdinal: (ordinal: number) => string,
   preserveDerivedIdentity = false,
 ): IrLiftedFunctionArtifactIdentity {
-  // Exact host plans allocate their targets before AST lowering and compare
-  // against those derived identities when the plan is consumed. They are
-  // compiler-owned artifacts even though their syntax is a source closure;
-  // do not replace their planned target with the source node's unit ID.
-  if (preserveDerivedIdentity) return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
+  // An exact host plan has named its target already, and (#9664) a further body cannot use the source's unit again.
+  if (preserveDerivedIdentity || cx.resolver?.isFurtherBody)
+    return allocateLiftedFunctionArtifact(cx, displayNameForOrdinal);
 
   // Mutable-capture/usage transforms may retain the terminal declaration but
   // clone a nested function-like. TypeScript preserves the exact pre-transform
@@ -15219,9 +15214,9 @@ function liftBodiesApart(
   exact?: ExactClosureLoweringOptions & Pick<AstToIrOptions, "classInitializer">,
 ): void {
   const initializer = exact?.classInitializer;
-  if (initializer?.placement === "static") return;
+  if (initializer?.placement === "static" || cx.resolver?.isFurtherBody) return;
   for (const body of cx.resolver?.sealedBodiesOf?.(initializer?.node ?? fn)?.apart ?? []) {
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites } };
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: body.sites, isFurtherBody: true as const } };
     addSealedBody(body, fn as SealedFunction, inner, exact);
   }
 }

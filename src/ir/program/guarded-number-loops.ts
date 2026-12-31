@@ -45,7 +45,7 @@ import { CopyContext, NumberCopy, type HeldArray } from "./number-loop-copy.js";
 export function guardNumberLoops(
   fn: IrFunction,
   allocations: AllocSiteRegistry,
-  holdsTypedArrays: boolean,
+  program: Pick<NumberLoopFacts, "holdsTypedArrays" | "isNumberFunction">,
 ): IrFunction {
   const ssa = holdsDynamicLoop(fn) ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
@@ -58,7 +58,7 @@ export function guardNumberLoops(
     types: irValueTypes(fn),
     ssa,
     slotReads,
-    holdsTypedArrays,
+    ...program,
   };
   const budget = new CopyBudget();
   const planner = (takesElements: boolean): PlanOf => {

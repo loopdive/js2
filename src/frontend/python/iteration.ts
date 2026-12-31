@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a program does with iterators, beside loops: the functions of `iterables.ts`, `iter` and `next`. */
-import type { PythonBody, PythonValue } from "./body.js";
-import { constantTuple } from "./constant-tuples.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { constantTuple, onlyElement } from "./constant-tuples.js";
 import { comprehension, isGenerator, quantified } from "./comprehensions.js";
 import { dictIterator, isDict, isView } from "./dictionaries.js";
 import { newList } from "./lists.js";
@@ -9,12 +9,13 @@ import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance, type GenericFunction } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
 import { isInstance } from "./classes.js";
+import { isLongTupleValue, tupleFrom, readable } from "./long-tuples.js";
 import { boxed, isOptional } from "./optionals.js";
 import { isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { isLambdaValue } from "./lambdas.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
-import { isEmpty } from "./literals.js";
+import { isEmpty, typeBy } from "./literals.js";
 import type { PythonModule } from "./module.js";
 import { intConstant } from "./numbers.js";
 import { lengthened } from "./open-types.js";
@@ -101,7 +102,23 @@ const nextOf: Call = (body, at) => {
   );
 };
 
+/** The function that `arg`, all of whose values are taken now, calls with each of them. */
+const noteTakenNow = (body: PythonBody, arg: Expression): void =>
+  noteUsedNow((callOf(body, arg, "map") ?? callOf(body, arg, "filter"))?.args[0]);
+
+const tupleOf: Call = (body, at) => {
+  const [of, more] = at.args;
+  if (!of || more || at.keywords.length) return refuse("tuple takes one value here, and an empty tuple is ()", at);
+  noteTakenNow(body, of);
+  if (isGenerator(of)) return tupleFrom(comprehension(body, of) as ListValue);
+  const value = lowerOnce(body, of);
+  if (isTupleValue(value) || isLongTupleValue(value)) return value;
+  const all = callInstance(body, iterables(body).generic("list")!, [iterableOf(body, value, at)], at);
+  return tupleFrom(all as ListValue);
+};
+
 const OWN: Readonly<Record<string, Call>> = {
+  tuple: tupleOf,
   iter: (body, at) => {
     const [of, more] = at.args;
     if (!of || more || at.keywords.length) return refuse("iter takes one value", at);
@@ -113,7 +130,7 @@ const OWN: Readonly<Record<string, Call>> = {
     if (!of || more || at.keywords.length) return refuse("reversed takes one value", at);
     const range = callOf(body, of, "range");
     if (range) return iteratorOfRange(body, range, "_reversed_range");
-    const value = body.value(of);
+    const value = readable(body.value(of));
     if (!isList(value.type) && value.type !== "str" && !isDict(value.type) && !isView(value.type))
       refuse(`reversed() of ${value.type} is not supported`, at);
     return dictIterator(body, value, of, -1) ?? callInstance(body, iterables(body).generic("_reverse")!, [value], at)!;
@@ -128,8 +145,9 @@ const INTERNAL: Readonly<Record<string, Call>> = {
   _advance: (body, at) => advance(body, body.value(at.args[0]!) as IteratorValue),
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
   _tuple: constantTuple,
+  _only: onlyElement,
   _empty: (body, at) => {
-    const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
+    const element = elementOf(typeBy(body, () => body.value(at.args[0]!))) ?? refuse("this is no iterable", at);
     return newList(body, lengthened(body.module, listOf(element), at), []);
   },
 };
@@ -144,8 +162,7 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
-  if (TAKING_ALL.has(name) || name === "any" || name === "all")
-    for (const arg of at.args) noteUsedNow((callOf(body, arg, "map") ?? callOf(body, arg, "filter"))?.args[0]);
+  if (TAKING_ALL.has(name) || name === "any" || name === "all") for (const arg of at.args) noteTakenNow(body, arg);
   if (name === "sum" && body.objects && body.hasLongIntegers) return exactSum(body, at);
   return callWithIterables(body, name, generic, at);
 }

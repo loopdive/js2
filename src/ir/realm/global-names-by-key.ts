@@ -24,6 +24,7 @@ import {
   namedValue,
   outermostParenthesized,
   skipOuterExpressions,
+  storedValue,
 } from "../../shared/binding-writes.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
@@ -185,6 +186,19 @@ const callsReturnThis = (node: ts.Expression): boolean => {
   );
 };
 
+/** The function that hands out a value at `node`, and the value: it returns it, or stores it in a member. */
+function handedOut(node: ts.Node): readonly [maker: ts.Node | undefined, value: ts.Expression] | undefined {
+  if (ts.isArrowFunction(node)) return ts.isBlock(node.body) ? undefined : [node, node.body];
+  if (ts.isReturnStatement(node)) return node.expression && [ts.findAncestor(node, opensVarScope), node.expression];
+  const target = ts.isBinaryExpression(node) ? node.left : undefined;
+  const isMember = target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target));
+  const stored = isMember ? storedValue(target) : undefined;
+  if (!stored) return undefined;
+  const maker = ts.findAncestor(node, opensVarScope);
+  // A function declaration that stores an object is mostly called for something else.
+  return maker && ts.isFunctionDeclaration(maker) ? undefined : [maker, stored];
+}
+
 type Bindings = Set<ts.Symbol | string>;
 
 /** Both literal and computed key scans use the same receivers. Each supplies its own key rules. */
@@ -219,16 +233,18 @@ function importsByTarget(checker: ts.TypeChecker, sourceFiles: readonly ts.Sourc
 /**
  * (#9132) Whether an expression may be the global object: one that spells it, or a name `sourceFiles` give it
  * (`var root = freeSelf || Function("return this")()`, and from there `context = context == null ? root : …`), (#9730)
- * the parameter of a function called with it, (#9575) the call of a function declaration that returns one, or (#10040)
- * a member named `globalThis`. That may be another object, and the names beside it are stored for nothing; in a program
- * that makes realms it may be another realm's, so there it counts for none. A name is found by its binding, or by its
- * text where the checker resolves none.
+ * the parameter of a function called with it, (#9575) the call of a function declaration that returns one, (#10695) a
+ * call of or with a function expression that returns one or stores it in a member (`commonjs(function (module) {
+ * module.exports = globalThis; })`), or (#10040) a member named `globalThis`. That may be another object, and the names
+ * beside it are stored for nothing; in a program that makes realms it may be another realm's, so there it counts for
+ * none. A name is found by its binding, or by its text where the checker resolves none.
  */
 function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]) {
   const hasOneRealm = !makesRealms(sourceFiles);
   const holders = new Set<ts.Symbol | string>();
   /** The functions that may answer the object. */
   const makers = new Set<ts.Symbol | string>();
+  const makerExpressions = new Set<ts.Node>();
   // By scope: where a function and a `var` share a name, the checker gives the `var`'s own node another symbol.
   const bindingOf = (name: ts.Identifier): ts.Symbol | string =>
     checker.resolveName(name.text, name, ts.SymbolFlags.Value, false) ?? name.text;
@@ -241,12 +257,15 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
   const isNamed = (names: ReadonlySet<ts.Symbol | string>, node: ts.Node): boolean =>
     ts.isIdentifier(node) && names.has(node.text) && names.has(bindingOf(node));
   const isGlobalMember = (node: ObjectSource): boolean => hasOneRealm && takesGlobalThis(node);
+  const mayCallMaker = (call: ts.CallExpression): boolean =>
+    isNamed(makers, skipOuterExpressions(call.expression)) ||
+    [call.expression, ...call.arguments].some((part) => makerExpressions.has(skipOuterExpressions(part)));
   const mayBeGlobalObject = (value: ObjectSource): boolean =>
     ts.isBindingElement(value)
       ? isGlobalMember(value)
       : answeringOperands(value).some(
           (node) =>
-            (ts.isCallExpression(node) && isNamed(makers, skipOuterExpressions(node.expression))) ||
+            (ts.isCallExpression(node) && mayCallMaker(node)) ||
             isNamed(holders, node) ||
             spellsGlobalObject(node) ||
             callsReturnThis(node) ||
@@ -258,20 +277,28 @@ function globalObjectTest(checker: ts.TypeChecker, sourceFiles: readonly ts.Sour
     const made = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee)?.valueDeclaration : undefined;
     return made && ts.isFunctionDeclaration(made) ? made : undefined;
   };
-  const visit = (node: ts.Node): void => {
+  const addNamed = (node: ts.Node): void => {
     const [name, value] = namedValue(node) ?? [];
     if (name && value && mayBeGlobalObject(value)) add(holders, name);
+  };
+  const addMaker = (node: ts.Node): void => {
+    const [maker, value] = handedOut(node) ?? [];
+    if (!maker || !mayBeGlobalObject(value!)) return;
+    if (!ts.isFunctionDeclaration(maker)) makerExpressions.add(maker);
+    else if (maker.name) add(makers, maker.name);
+  };
+  const visit = (node: ts.Node): void => {
     if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && isGlobalMember(node)) add(holders, node.name);
     if (ts.isCallExpression(node))
       node.arguments.forEach((argument, i) => {
         const parameter = mayBeGlobalObject(argument) && calledFunction(node)?.parameters[i]?.name;
         if (parameter && ts.isIdentifier(parameter)) add(holders, parameter);
       });
-    if (ts.isReturnStatement(node) && node.expression && mayBeGlobalObject(node.expression)) {
-      const maker = ts.findAncestor(node, opensVarScope);
-      if (maker && ts.isFunctionDeclaration(maker) && maker.name) add(makers, maker.name);
-    }
+    // Code in the value may read the name, and may be what makes the value.
+    addNamed(node);
     ts.forEachChild(node, visit);
+    addNamed(node);
+    addMaker(node);
   };
   // Discover the bindings before resolving any imports, regardless of source order.
   const sources = new Set(sourceFiles.filter((source) => /this|globalThis|\\/.test(source.text)));

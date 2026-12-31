@@ -19,6 +19,7 @@ import { adapted, eachArm, isAny, isUnionValue, type UnionValue } from "./unions
 import { valuesOf } from "./names.js";
 import { anyOfObject } from "./objects/conversions.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
+import { tupleOfAll } from "./tuple-operations.js";
 import { isTuple, newTuple } from "./tuples.js";
 import type {
   Expression,
@@ -86,10 +87,11 @@ export function callGeneric(
   const written = boundArguments(name, parameters, withRest(parameters, at), (value, index) => {
     const { rest, annotation, name: parameter } = parameters[index]!;
     if (rest && value.kind === "tuple") return newTuple(body, value.elements.map(lower));
+    if (rest && value.kind === "starred") return tupleOfAll(body, lower(value.value), value);
     if (USING_NOW[module.name]?.has(name)) noteUsedNow(value);
     const arg = argumentOf(body, value, lower);
     const isConstant = annotation?.kind === "name" && annotation.name === "Constant";
-    return isConstant ? numberOf(arg, `the argument '${parameter}' of ${name}()`, at) : arg;
+    return isConstant ? knownNumber(arg) : arg;
   });
   const args = written.map((arg, index) =>
     "id" in arg ? given(forParameter(body, module, parameters[index]!, arg), index) : arg,
@@ -130,8 +132,9 @@ function besideLists(
 function withRest(parameters: readonly Parameter[], at: ExpressionOf<"call">): ExpressionOf<"call"> {
   const start = parameters.findIndex(({ rest }) => rest === "*");
   if (start < 0) return at;
-  const { position } = at;
   const elements = at.args.slice(start);
+  if (elements[0]?.kind === "starred") return at;
+  const { position } = at;
   const rest: Expression = elements.length ? { kind: "tuple", elements, position } : { kind: "none", position };
   return { ...at, args: [...at.args.slice(0, start), rest] };
 }
@@ -200,13 +203,10 @@ function functionInside(body: PythonBody, value: Expression): Constant | undefin
   return module.offered(value.name) && { kind: "function", module, name: value.name };
 }
 
-/** The number that the argument `value` of a parameter with the type `Constant` always is. */
-function numberOf(value: Argument, name: string, at: Node): Constant {
-  if ("kind" in value && value.kind === "number") return value;
+/** The argument `value` of a parameter with the type `Constant`: a constant if it always is the same number. */
+function knownNumber(value: Argument): Argument {
   const number = "id" in value ? constantInteger(value) : undefined;
-  return number === undefined
-    ? refuse(`${name} has to be a constant number here`, at)
-    : { kind: "number", value: number };
+  return number === undefined ? value : { kind: "number", value: number };
 }
 
 /** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */

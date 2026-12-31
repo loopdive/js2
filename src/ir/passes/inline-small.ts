@@ -144,7 +144,7 @@ const MIN_PROFILED_HITS = 64;
 // Low-density inlining can displace the backend's specialized receiver calls.
 const MIN_STRUCTURED_HITS_PER_COST = 16;
 
-interface InlineBody {
+export interface InlineBody {
   /** The body as a function of one block, with the parameters, slots and labels it names. */
   readonly fn: IrFunction;
   readonly instrs: readonly IrInstr[];
@@ -358,7 +358,21 @@ interface PlannedCopy extends CopiedCall {
   readonly body: InlineBody;
 }
 
-export function inlineIntoFunction(
+/** `caller` with the body that `bodyOf` gives for a call in the place of the call, whatever its size. */
+export function replaceCalls(
+  caller: IrFunction,
+  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
+  bodyOf: (call: IrInstrCall) => InlineBody | undefined,
+  replacedCalls: IrInstrCall[],
+  registry: AllocSiteRegistry,
+  direct?: InlineSites["direct"],
+): IrFunction {
+  const bodiesOf = (_: IrFunction, call: IrInstrCall) => [bodyOf(call)].filter((body) => body !== undefined);
+  const sites = { direct, isHot: () => true, isRare: () => true, bodiesOf, foldOf: () => undefined };
+  return inlineIntoFunction(caller, false, byUnitId, sites, replacedCalls, registry);
+}
+
+function inlineIntoFunction(
   caller: IrFunction,
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
