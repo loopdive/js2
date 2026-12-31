@@ -77,7 +77,7 @@ export const SHAPE = {
   count: 2,
   /** The keys by their hashes, made at the first search. */
   table: 3,
-  /** The child that was asked for last, the newest child, and the child before this one. */
+  /** The child that was asked for last, the front of the list of children, and the next one in that list. */
   last: 4,
   first: 5,
   sibling: 6,
@@ -143,7 +143,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("table", nullableRef(d.shapes), true),
         field("last", shape, true),
         field("first", shape, true),
-        field("sibling", shape),
+        field("sibling", shape, true),
         field("room", i32, true),
         field("proto", nullableRef(d.object)),
         field("top", nullableRef(d.object), true),

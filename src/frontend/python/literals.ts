@@ -3,7 +3,7 @@
 import { commonType } from "./common-types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
-import { isDict, newDict, setItem } from "./dictionaries.js";
+import { type DictName, isDict, isPlainDict, newDict, setItem } from "./dictionaries.js";
 import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { COLLECTIONS_MODULE } from "./library.js";
@@ -12,6 +12,7 @@ import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
 import { lengthened } from "./open-types.js";
 import { isOptional, NONE, nothingOf, withoutNothing } from "./optionals.js";
+import type { GenericFunction } from "./generic.js";
 import { isSet, isSetName, type SetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
@@ -26,18 +27,28 @@ const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "set"
 export const isLiteral = (body: PythonBody, expression: Expression): boolean =>
   LITERALS.has(expression.kind) || emptyCallOf(body, expression) !== undefined;
 
-/** The class that a call makes an empty value of: `set()`, `frozenset()` or `deque(maxlen=n)`. */
-export function emptyCallOf(body: PythonBody, expression: Expression): SetName | "deque" | undefined {
-  if (expression.kind !== "call" || expression.args.length) return undefined;
-  const { callee, keywords } = expression;
-  if (callee.kind === "name") {
-    const { name } = callee;
-    if (isSetName(name)) return keywords.length || body.isOwnName(name) ? undefined : name;
-    if (body.isVariable(name)) return undefined;
-  } else if (callee.kind !== "attribute") return undefined;
-  const generic = callee.kind === "name" ? body.module.generic(callee.name) : functionOfLibrary(body, callee);
-  const isDequeClass = generic?.module.name === COLLECTIONS_MODULE && generic.definition.name === "deque";
-  return isDequeClass && keywords.every(({ name }) => name === "maxlen") ? "deque" : undefined;
+/** The classes of containers that a program calls by their names, not by a literal. */
+export type ClassName = SetName | DictName | "deque";
+
+/** The class of containers that `callee` names. */
+export function classNamed(body: PythonBody, callee: Expression): ClassName | undefined {
+  if (callee.kind === "attribute") return ofCollections(functionOfLibrary(body, callee));
+  if (callee.kind !== "name" || body.isVariable(callee.name)) return undefined;
+  const { name } = callee;
+  if (isSetName(name) || name === "dict") return body.isOwnName(name) ? undefined : name;
+  return ofCollections(body.module.generic(name));
+}
+
+const ofCollections = (generic: GenericFunction | undefined): ClassName | undefined =>
+  generic?.module.name === COLLECTIONS_MODULE ? (generic.definition.name as ClassName) : undefined;
+
+/** The class that a call makes an empty value of, such as `set()`, `deque(maxlen=n)` or `defaultdict(list)`. */
+export function emptyCallOf(body: PythonBody, expression: Expression): ClassName | undefined {
+  if (expression.kind !== "call") return undefined;
+  const { callee, args, keywords } = expression;
+  const name = classNamed(body, callee);
+  if (args.length > (name === "defaultdict" ? 1 : 0)) return undefined;
+  return keywords.every(({ name: keyword }) => name === "deque" && keyword === "maxlen") ? name : undefined;
 }
 
 export const isEmpty = (body: PythonBody, expression: Expression): boolean =>
@@ -48,7 +59,9 @@ export const isEmpty = (body: PythonBody, expression: Expression): boolean =>
 /** The types of what makes a literal of a kind or a call of a class. */
 const KINDS: Readonly<Partial<Record<string, (type: ValueType) => boolean>>> = {
   list: isList,
-  dict: isDict,
+  dict: isPlainDict,
+  defaultdict: (type) => isDict(type) && type.name === "defaultdict",
+  Counter: (type) => isDict(type) && type.name === "Counter",
   set: isSet,
   frozenset: isSet,
   deque: isDeque,
@@ -97,8 +110,8 @@ function sharedType(body: PythonBody, expressions: readonly Expression[]): Value
 function merged(body: PythonBody, types: readonly ValueType[], at: Node): ValueType {
   const inside = types.map(withoutNothing);
   const arms = inside.flatMap((type) => (isUnion(type) && !isAny(type) ? type.arms : [type]));
-  const [lists, dicts] = [arms.filter(isList), arms.filter(isDict)];
-  const others = arms.filter((type) => !isList(type) && !isDict(type));
+  const [lists, dicts] = [arms.filter(isList), arms.filter(isPlainDict)];
+  const others = arms.filter((type) => !isList(type) && !isPlainDict(type));
   const of = (parts: readonly ValueType[]): ValueType => merged(body, parts, at);
   if (lists.length) others.push(listOf(of(lists.map(({ element }) => element))));
   if (dicts.length)
@@ -157,7 +170,7 @@ class Alike {
     const isOpen = (kind: Expression["kind"]): boolean =>
       expressions.some((expression, index) => !given[index] && expression.kind === kind);
     if (isOpen("list") && !types.some(isList)) types.push(listOf(module.any));
-    if (isOpen("dict") && !types.some(isDict)) types.push(module.dictOf("str", module.any, expressions[0]!));
+    if (isOpen("dict") && !types.some(isPlainDict)) types.push(module.dictOf("str", module.any, expressions[0]!));
     const type = commonType(body.module, types, isOpen("none")) ?? module.any;
     const values = expressions.map((expression, index) => {
       const value = given[index] ?? body.value(expression, type);
@@ -194,7 +207,7 @@ export function lowerList(body: PythonBody, at: ExpressionOf<"list">, expected?:
 
 export function lowerDict(body: PythonBody, at: ExpressionOf<"dict">, expected?: ValueType): PythonValue {
   const { entries } = at;
-  const wanted = expected && isDict(expected) ? expected : undefined;
+  const wanted = expected && isPlainDict(expected) ? expected : undefined;
   if (!entries.length) return newDict(body, wanted ?? emptyDictType(body, at));
   const names = entries.map(({ key, value }) => key ?? refuse("'**' in a dictionary is not supported", value));
   const contents = entries.map(({ value }) => value);

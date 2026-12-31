@@ -5,19 +5,12 @@ import {
   HOST_CALL_PARAMETERS,
   hostParameterType,
   systemContract,
-  type SharedMemoryCopy,
+  type ByteCopy,
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import {
-  counterLoopInstrs,
-  i32Const,
-  i32Local,
-  i64Const,
-  ifEmpty,
-  localGet,
-  localSet,
-} from "../../wasmgc/values/emit-idioms.js";
+import { i32Const, i64Const, ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
+import { COPY_LOCALS, copyInWords } from "./copy-in-words.js";
 import { NANOSECONDS } from "./host-time.js";
 
 /** The module that a WASI host provides its functions in. */
@@ -36,14 +29,14 @@ export const SYSTEM_SIGNATURES = Object.fromEntries(
   }),
 ) as Readonly<Record<SystemHostCall, { readonly params: ValType[]; readonly results: ValType[] }>>;
 
-const [DATA, FROM, ADDRESS, COUNT, INDEX, WORD] = [0, 1, 2, 3, 4, 5];
+const { data: DATA, from: FROM, address: ADDRESS, count: COUNT, index: INDEX, word: WORD } = COPY_LOCALS;
 const sum = (left: number, right: number): Instr[] => [localGet(left), localGet(right), { op: "i32.add" }];
 
 /** (#9485) The body of each function that copies bytes: `linear` data lies in the same memory, from its address on. */
 export function sharedMemoryCopies(
   data: "linear" | { readonly typeIdx: number },
   simd = false,
-): Readonly<Record<SharedMemoryCopy, { locals: LocalDef[]; body: Instr[] }>> {
+): Readonly<Record<ByteCopy, { locals: LocalDef[]; body: Instr[] }>> {
   if (data === "linear") {
     const copied = (to: Instr[], from: Instr[]) => ({
       locals: [],
@@ -65,18 +58,7 @@ export function sharedMemoryCopies(
   ];
   /** The place of a byte in a word, as the operand of a shift. */
   const bits = (byte: number): Instr => i64Const(BigInt(8 * byte));
-  const copied = (word: Instr[], byte: Instr[]) => ({
-    locals: [i32Local("index"), { name: "word", type: { kind: simd ? "v128" : "i64" } } as const],
-    body: [
-      ...counterLoopInstrs({
-        i: INDEX,
-        bound: [localGet(COUNT), i32Const(width - 1), { op: "i32.sub" }],
-        body: word,
-        step: width,
-      }),
-      ...counterLoopInstrs({ i: INDEX, bound: [localGet(COUNT)], body: byte }),
-    ],
-  });
+  const copied = (word: Instr[], byte: Instr[]) => copyInWords(width, simd ? "v128" : "i64", word, byte);
   const extract = (lane: number): Instr[] =>
     simd ? [{ op: "i8x16.extract_lane_u", lane }] : [bits(lane), { op: "i64.shr_u" }, { op: "i32.wrap_i64" }];
   const pack = (lane: number): Instr[] =>
@@ -168,11 +150,11 @@ export function systemBodies(
     { op, align: 0, offset: 0 },
     { op: "f64.convert_i32_u" },
   ];
-  const stored = (op: "i32.store8" | "i32.store"): Instr[] => [
+  const storedWord: Instr[] = [
     ...address,
     localGet(1),
     { op: "i32.trunc_sat_f64_u" },
-    { op, align: 0, offset: 0 },
+    { op: "i32.store", align: 0, offset: 0 },
     { op: "f64.const", value: 0 },
   ];
   return new Map<SystemContract, Instr[]>([
@@ -181,7 +163,6 @@ export function systemBodies(
     ),
     [systemContract("load"), loaded("i32.load8_u")],
     [systemContract("load_word"), loaded("i32.load")],
-    [systemContract("store"), stored("i32.store8")],
-    [systemContract("store_word"), stored("i32.store")],
+    [systemContract("store_word"), storedWord],
   ]);
 }

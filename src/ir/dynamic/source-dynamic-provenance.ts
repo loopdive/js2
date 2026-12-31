@@ -36,7 +36,7 @@ import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arg
 import { someReturnedValue } from "../../shared/function-returns.js";
 import {
   callReadsBinding,
-  isInitializedInModule,
+  initializedVariables,
   preparedOtherWrites,
   scriptVarWrites,
 } from "../modules/module-binding-script-var.js";
@@ -180,6 +180,8 @@ interface ProgramKnowledge extends OwnCode {
   readonly tableMemory?: SealedFacts["tableMemory"];
   /** The native async family resumes each frame with the value's own type. */
   readonly awaitsTyped?: boolean;
+  /** `RealmNeeds.isDeadCode`. */
+  readonly isDeadCode?: (node: ts.Node) => boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
@@ -187,9 +189,15 @@ type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...inf
 const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
   (checker.getTypeAtLocation(expression).flags & ts.TypeFlags.StringLike) !== 0;
 
+/** Which keys name no member that leads to a prototype. The flow has no types in code that nothing runs. */
+const harmlessKeys =
+  (isTypedNumber: Carries, isDeadCode: (node: ts.Node) => boolean) =>
+  (key: ts.Expression): boolean =>
+    isDeadCode(key) || isTypedNumber(key);
+
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts, tableMemory, awaitsTyped, ...own }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, tableMemory, awaitsTyped, isDeadCode = () => false, ...own }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -272,12 +280,8 @@ function provenanceWith(
     if (initializer === undefined) return !locals.holdsLateNumbers(declaration);
     return locals.widened(declaration) || walk(initializer, "may-carry");
   });
-  const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   // The resolver's question, never asked inside the fixpoint: every answer it rests on is settled.
-  const bindingHome = (declaration: IrModuleBindingDeclaration): IrScriptVarHome | undefined => {
-    if (!homes.has(declaration)) homes.set(declaration, classify(declaration));
-    return homes.get(declaration);
-  };
+  const bindingHome = remembered((declaration: IrModuleBindingDeclaration) => classify(declaration));
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
@@ -426,6 +430,7 @@ function provenanceWith(
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
     isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
+  const isHarmlessKey = harmlessKeys(typedNumbers(typeOracle, carries), isDeadCode);
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
     return writes?.some(alwaysCarries) ? undefined : writes;
@@ -443,8 +448,10 @@ function provenanceWith(
             otherWrites,
             structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
+            isDeadCode,
+            isHarmlessKey,
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
-            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker, moduleExports),
+            isInitializedAtTop: initializedVariables(checker, sourceFiles, moduleExports),
             isPristineGlobal: pristine,
             convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
@@ -479,7 +486,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    pristineRealm: () => pristineRealm(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
+    pristineRealm: () => pristineRealm(sourceFiles, isHarmlessKey, dynamicCarrier, own),
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),

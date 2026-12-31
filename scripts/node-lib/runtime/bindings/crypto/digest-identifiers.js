@@ -29,7 +29,7 @@ const isNamed = (digest) => entryOf(digest) !== undefined;
 const digestName = (digest) => entryOf(digest)[0];
 /** The name behind an identifier, or undefined. */
 const nameOfIdentifier = (digits) => IDENTIFIERS.find(([, known]) => known === digits)?.[0];
-/** What a document says for `digest`. */
-const digestIdentifier = (digest) => sequence(identifier(entryOf(digest)[1]), nothing());
+/** What a document says for `digest`; some end without the word that nothing follows. */
+const digestIdentifier = (digest, ending = [nothing()]) => sequence(identifier(entryOf(digest)[1]), ...ending);
 
 module.exports = { digestIdentifier, digestName, isNamed, nameOfIdentifier };

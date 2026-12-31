@@ -161,7 +161,7 @@ export function addCellWrites(
     !ts.isIdentifier(alias.name) ||
     !ts.isVariableDeclarationList(alias.parent) ||
     !isConstantDeclarationList(alias.parent) ||
-    !program.isInitializedInModule(alias)
+    !program.isInitializedAtTop(alias)
   )
     return false;
   const uses = identifierIndex(alias.getSourceFile()).get(alias.name.text);

@@ -803,7 +803,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL, text: EXTERNAL }, (name, parameters) =>
     declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
