@@ -38,6 +38,42 @@ almost every blocked file carried several reasons.
 - **What still holds:** standalone only; the IR code-quality rule above; no
   regression in test verdicts or in a completed edition.
 
+## ⚠ The compiler's layers do not grow (project-lead decision, 2026-12-31)
+
+The file ceiling (1,500 lines) and the function ceiling (300 lines) bound one
+unit each. Nothing bounded their sum: a new file was free, and a change-set
+could add 75,000 lines. Between 2026-12-23 and 2026-12-31 the compiler's core
+grew by 187,000 lines (+51 %) with every file under its ceiling. In the 33
+hours before the rule (200 merges up to main `383d9596e5`), 104 of the 136
+merges that changed a source grew a layer, by 20,451 code lines in all, and
+layers shrank by 232 (#10761 has the table).
+
+- **Why code lines and not raw lines.** A budget in raw lines rewards deleting
+  comments and charges for splitting a file into modules, since each new module
+  brings its imports. Code lines leave out blank lines, comments, and import
+  and re-export statements (`scripts/lib/line-counts.mjs`). The file and
+  function ceilings keep counting raw lines.
+- **Why per layer.** The three layers have different owners and different
+  ways to shrink: the middle by one analysis instead of many, the built-ins by
+  moving hand-built bodies into the library written in JavaScript, the output
+  by sharing between the two backends. A layer that shrinks does not pay for
+  one that grows, or the cheapest deletion would fund every addition.
+- **A source belongs to the layer with the longest matching prefix**, so
+  `src/ir/program/dynamic-array.ts` is a built-in although it lies under
+  `src/ir/`. Generated sources follow what they are generated from and are
+  not budgeted, nor is the rest of `src/` (checker, command line, the
+  frontends for other languages).
+- **The grant** is one key per layer in the frontmatter of the PR's own issue
+  file, with `count:` and `reason:`. The counts of several issue files add up,
+  as the growth of a collective PR does. A declaration without a positive
+  count and a reason is reported and grants nothing. Like every allowance it
+  counts only in an issue file the PR adds or edits.
+- **The rule is part of `check:loc-budget`**, so it runs at commit, at push,
+  on every PR and in the merge queue, judges a change-set against its own
+  base, and needs no committed baseline. The gate's message prints the block
+  that grants exactly the growth; treat that as the last resort, after trying
+  to take the lines out of the same layer.
+
 ## Hooks and ratchet gates — never skipped, always before the commit
 
 **Never pass `--no-verify` to `git commit` or `git push`** (project-lead order,

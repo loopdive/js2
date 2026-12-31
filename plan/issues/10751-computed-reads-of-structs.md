@@ -96,3 +96,10 @@ followed those of `Object.prototype` and gave up as well. `BuiltIns` answers tha
 
 Quality findings, all fixed: an import cycle at run time, the copies of `isAccess`, two meanings of `isOfElement`, the names
 collected in two places, an unclear comment, and `#readNamed` without its own step for `__proto__`.
+
+### Line budget of the layer (#10761)
+
+The change adds 106 code lines to the middle layer. It takes 258 out of the same layer: the emission transaction of
+`prepared-program/program.ts` with its candidate types, and the five error codes only it raised. Nothing could reach it:
+`beginEmission` had no implementation, and the two `Object.freeze` statements behind the class kept it from being
+reported by `check:dead-exports`.

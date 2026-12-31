@@ -122,14 +122,20 @@ export function forEachBodyInstruction(fn: IrFunction, visit: (instruction: IrIn
   for (const state of fn.asyncPlan?.states ?? []) for (const root of state.body) forEachInstrDeep(root, visit);
 }
 
-/** The instructions that a loop of `fn` runs again. */
-export function forEachInLoops(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+/** Visits each loop that is in no other one. */
+export function forEachLoop(fn: IrFunction, visit: (loop: IrInstr) => void): void {
   const walk = (instr: IrInstr): void => {
-    if (isLoop(instr))
-      forEachNestedBuffer(instr, (buffer) => buffer.forEach((nested) => forEachInstrDeep(nested, visit)));
+    if (isLoop(instr)) visit(instr);
     else forEachNestedBuffer(instr, (buffer) => buffer.forEach(walk));
   };
   for (const { instrs } of fn.blocks) instrs.forEach(walk);
+}
+
+/** The instructions that a loop of `fn` runs again. */
+export function forEachInLoops(fn: IrFunction, visit: (instruction: IrInstr) => void): void {
+  forEachLoop(fn, (loop) =>
+    forEachNestedBuffer(loop, (buffer) => buffer.forEach((nested) => forEachInstrDeep(nested, visit))),
+  );
 }
 
 /** Where a block goes on. */
