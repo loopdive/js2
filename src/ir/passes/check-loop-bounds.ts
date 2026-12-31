@@ -39,6 +39,9 @@ const MAX_ROUNDS = 4;
 /** The instructions of the loops that are looked at in one function: each asks who reads what it writes. */
 const MAX_EXAMINED = 4000;
 
+/** How many parameters a check asks for beside the bounds. Each takes time in front of the loop. */
+const MAX_PARAMETERS = 2;
+
 type RangesOf = (fn: IrFunction) => IntegerRanges;
 
 /** `fn` with a second copy of the loops that gain integers by a check. */
@@ -66,8 +69,15 @@ interface Trial extends Candidate, CheckedLoop {
 }
 
 const isServed = ({ conversions, saved }: Trial): boolean => saved === conversions.length;
-const moreSaving = (trial: Trial, other: Trial | undefined): Trial =>
-  other && other.saved > trial.saved ? other : trial;
+
+/** `trials`, each replaced by the one of `others` for the same loop where that saves more. */
+function moreSaving(trials: readonly Trial[], others: readonly Trial[]): readonly Trial[] {
+  const byLoop = new Map(others.map((other) => [other.loop, other]));
+  return trials.map((trial) => {
+    const other = byLoop.get(trial.loop);
+    return other && other.saved > trial.saved ? other : trial;
+  });
+}
 
 class LoopChoice {
   private readonly ranges: IntegerRanges;
@@ -110,37 +120,56 @@ class LoopChoice {
   }
 
   /**
-   * Each of `loops` with the check that saves more. Prefer the less restrictive test on a tie. Try
-   * the operands of an index only for conversions left over after both checks of the bounds alone.
+   * Each of `loops` with the check that saves more, and on a tie with the one that holds more often. What the bounds
+   * alone leave is tried with parameters too. A loop whose check fails has no integers at all, so one that has some
+   * already is not asked for small sizes as well.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
-    const whole = this.tried(loops, areWhole);
-    const best = finite.map((trial, index) => moreSaving(trial, whole[index]));
-    const extra = best.flatMap((trial) => (isServed(trial) ? [] : this.withOperands(trial)));
-    if (extra.length === 0) return best;
-    const answers = [areWords, areWhole].map(
-      (check) => new Map(this.tried(extra, check).map((trial) => [trial.loop, trial])),
-    );
-    return best.map((trial) => answers.reduce((chosen, trials) => moreSaving(chosen, trials.get(trial.loop)), trial));
+    const byBounds = moreSaving(finite, this.tried(loops, areWhole));
+    const unserved = byBounds.filter((trial) => !isServed(trial));
+    const byOffsets = moreSaving(byBounds, this.triedWith(unserved, this.offsetsIn, areWords));
+    const unsaved = byOffsets.filter(({ saved }) => saved === 0);
+    return moreSaving(byOffsets, this.triedWith(unsaved, this.factorsIn, areWhole));
   }
 
-  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass, and the bound n - 1 says nothing of the n
-   * in y * n + x. Only consider parameters, which need no code moved out of the loop. */
-  private withOperands(trial: Trial): Candidate[] {
-    const { bounds } = trial.unproven;
-    const checked = new Set(bounds);
-    const operands = new Set(trial.conversions.map(({ value }) => this.throughSlot(value)));
+  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass. */
+  private readonly offsetsIn = (index: IrValueId): readonly IrValueId[] => {
+    const sum = this.ranges.defs.get(index);
+    return sum?.kind === "binary" && (sum.op === "f64.add" || sum.op === "f64.sub") ? [sum.lhs, sum.rhs] : [];
+  };
+
+  /** For y * n + x with y below n - 1, checking that bound says nothing of n. */
+  private readonly factorsIn = (index: IrValueId): readonly IrValueId[] => {
+    const operands = new Set([this.throughSlot(index)]);
     for (const value of operands) {
-      if (this.ranges.rangeOf(value)) continue;
-      const def = this.ranges.defs.get(value);
+      const def = this.ranges.rangeOf(value) ? undefined : this.ranges.defs.get(value);
       if (def?.kind === "binary" && LIMITED_BY_OPERANDS.has(def.op))
         operands.add(this.throughSlot(def.lhs)).add(this.throughSlot(def.rhs));
-      else if (this.fn.params.some((param) => param.value === value)) checked.add(value);
     }
-    if (checked.size === bounds.length || checked.size > bounds.length + 2) return [];
-    return [{ ...trial, unproven: { ...trial.unproven, bounds: [...checked] } }];
+    return [...operands];
+  };
+
+  /** Those of `loops` where `check` can also ask for parameters among the `operandsIn` an index: no code has to move for them. */
+  private triedWith(
+    loops: readonly Candidate[],
+    operandsIn: (index: IrValueId) => readonly IrValueId[],
+    check: EmitCheck,
+  ): readonly Trial[] {
+    const extended = loops.flatMap((loop) => {
+      const { bounds } = loop.unproven;
+      const operands = loop.conversions.flatMap(({ value }) => operandsIn(value));
+      const added = operands.filter((value) => this.isUnlimitedParameter(value));
+      const checked = [...new Set([...bounds, ...added])];
+      const isWorthIt = checked.length > bounds.length && checked.length <= bounds.length + MAX_PARAMETERS;
+      return isWorthIt ? [{ ...loop, unproven: { ...loop.unproven, bounds: checked } }] : [];
+    });
+    return extended.length > 0 ? this.tried(extended, check) : [];
+  }
+
+  private isUnlimitedParameter(value: IrValueId): boolean {
+    return !this.ranges.rangeOf(value) && this.fn.params.some((param) => param.value === value);
   }
 
   /** What `value` is a copy of, by way of a variable that has one definition here. */
