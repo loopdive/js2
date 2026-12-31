@@ -294,6 +294,16 @@ export class ProgramFlow implements Machine {
     return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
   }
 
+  /** (#9698) Whether reading `name` of the value, where that does not throw, can run a getter of the file. */
+  runsGetter(value: Known, name: string, at: ts.Node): boolean {
+    const present = [...value.types].filter((type) => !isNullish(type));
+    const holders = present.map((type) => (typeof type === "string" ? this.#above(type, at) : only(type)));
+    return (
+      value.open !== undefined ||
+      holders.some((each) => each.open !== undefined || objectsOf(each).some((holder) => holder.runsCode(name)))
+    );
+  }
+
   /**
    * (#10215) The same for a key that only may be `__proto__`. A prototype of the language counts as anything here:
    * following an unknown key from one to the next leads to all of them, with every value that passes there. An audit

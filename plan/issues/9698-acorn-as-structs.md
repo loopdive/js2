@@ -29,7 +29,7 @@ lookup in a table. Each of these was enough to give a constructor up:
 | `Object.defineProperties(Parser.prototype, prototypeAccessors)` | an accessor can come at any time |
 | `keywords[word]`, while an error message elsewhere is `"constructor"` | `this.type` can be `Object` |
 | `if (startPos) this.pos = startPos`, where nobody passes `startPos` | `this.pos` can be `undefined` |
-| a bounded audit of `Object` that did not finish | every computed key can be `constructor` |
+| an audit of `Object` that ends without a proof (#10577) | every computed key can be `constructor` |
 
 ## Measured
 
@@ -55,9 +55,9 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 
 **What the analysis knows (`src/ir/analysis/object-flow/`)**
 
-- An accessor has a moment like a value (`clock.ts`, `objects.ts`): one that the start-up code certainly defines before
-  any instance exists is part of the prototype, unless a later definition can change it or take it away. `Functions.runsAtStart` answers for `Object.defineProperty` and
-  `defineProperties`, whose descriptors can be a table that later statements fill.
+- An accessor that the start-up code certainly defines before any instance exists is part of the prototype, unless a later
+  definition can change it or take it away. `Object.defineProperty` came with #9702; `Object.defineProperties` and
+  `Object.create`, whose descriptors can be a table that later statements fill, use the same moment (`momentOf`).
 - `leading-keys.ts` (new; the rule was split over `keys.ts` and `program-flow.ts`): the texts `"constructor"` and
   `"__proto__"` have a type of their own beside `"string"`, which goes where the text goes. A computed key reaches
   `Object.prototype.constructor` only where its type says so. Before, one such text anywhere in the program gave it to
@@ -71,7 +71,8 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
   parser needs. Where the program does not have the whole text, main does not follow these either (#9943); the names of
   functions and the sources of patterns are new. `tests/issue-9698-leading-texts.test.ts` lists both kinds.
 - `tested-values.ts`: code behind a condition that nothing passes adds nothing.
-- `whole-program.ts`: an audit that gives up says nothing about `constructor`, instead of everything.
+- `whole-program.ts`: where the audit of `Object`'s statics (#10577) finds no proof, the program counts as one that has the
+  whole text, so the types follow its pieces too. Every key counted as `constructor` then, in Acorn from the first finding.
 
 **What the lowering does with it (`src/ir/classes/`, `src/ir/strings/`)**
 

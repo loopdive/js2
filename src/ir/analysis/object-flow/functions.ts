@@ -387,9 +387,7 @@ export class Functions {
     const [found, ...others] = [...types].filter((type) => !isPrimitive(type));
     if (unknown || others.length > 0 || typeof found !== "object" || found.origin.at !== fn) return false;
     if (!api.isPropertyAccessExpression(node)) return !api.isElementAccessExpression(node);
-    if (node.questionDotToken) return false;
-    const holders = [...this.flow.valueAt(node.expression).types].filter((type) => !isNullish(type));
-    return holders.every((holder) => typeof holder === "object" && !holder.runsCode(node.name.text));
+    return !node.questionDotToken && !this.flow.runsGetter(this.flow.valueAt(node.expression), node.name.text, node);
   }
 
   /** The functions of the file that a call of `callee` runs at once on the `this` it is given, where it runs no other. */

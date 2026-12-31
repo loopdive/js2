@@ -13,6 +13,10 @@ var Reader = function Reader(text) { this.text = text; this.at = 0; this.marks =
 Reader.prototype.step = function (by) { this.at += by; return this.marks[this.marks.length - 1]; };
 function read(text) { var r = new Reader(text); r.step(2); return r; }`;
 
+/** Gives the same method through a getter that reports each read. */
+const getterOf = (holder: string, name: string): string =>
+  `var original = ${holder}.${name}; Object.defineProperty(${holder}, "${name}", { get: function () { out.push("got"); return original; } });`;
+
 describe("#9698 accessors that stand on a prototype from the start", { timeout: 60_000 }, () => {
   const USE = `function test() { var r = read("abcd"); t(function () { return r.rest; }); t(function () { r.rest = "xy"; return r.text + r.at; });
     t(function () { return r.first; }); return out.join(); }`;
@@ -75,6 +79,7 @@ function test() {
     ["another call", `Function.prototype.call = function (self, by) { return "own" + by; };`],
     ["a call of one function", `rules[0].update.call = function () { return "its own"; };`],
     ["a function of the language", `rules[1].update = Array.prototype.join;`],
+    ["a getter of call", getterOf("Function.prototype", "call")],
     ["a call without a prototype", `Object.setPrototypeOf(rules[0].update, null);`],
   ])("run what else stands there: %s", async (_, change) => {
     const source = CALLS.replace("function test() {", `${change}\nfunction test() {`);
@@ -135,6 +140,8 @@ function test() { var all = ["if", "x", "in", 5, null, undefined, "", "do\\n"]; 
       "starts elsewhere",
       `every.lastIndex = 3; word.lastIndex = { valueOf: function () { out.push("asked"); return 0; } };`,
     ],
+    ["has a getter for test", getterOf("RegExp.prototype", "test")],
+    ["has a getter for exec", getterOf("RegExp.prototype", "exec")],
     ["cannot move", `Object.defineProperty(every, "lastIndex", { value: 1, writable: false });`],
   ])("%s", async (_, change) => {
     const source = WORDS.replace("function test() {", `${change}\nfunction test() {`);
