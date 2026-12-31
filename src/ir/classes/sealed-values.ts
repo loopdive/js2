@@ -238,7 +238,7 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
     const dynamic = boxed(builder, value);
     return storage.type.kind === "dynamic" ? dynamic : builder.emitCoerceToExternref(dynamic);
   }
-  if (storage.kind === "int32") return builder.emitUnary("i32.trunc_sat_f64_s", unboxed(builder, value, F64), I32);
+  if (storage.kind === "int32") return builder.int32s.emit(unboxed(builder, value, F64));
   if (storage.kind === "optional-f64") return intoOptionalNumber(builder, value, storage);
   if (storage.kind !== "reference") return unboxed(builder, value, storage.type);
   const { absent } = storage;
@@ -379,11 +379,27 @@ export function presentReference(builder: IrFunctionBuilder, value: IrValueId): 
 const isKnownAs = (known: ReturnType<typeof referenceOf>, shape: IrClassShape): boolean =>
   known !== undefined && isA(known.storage.target().shape, shape.classId);
 
+/** (#10764) Whether two values are equal, or undefined where that takes more than what is known of both. */
+export const sameKnown = (
+  builder: IrFunctionBuilder,
+  one: IrValueId,
+  other: IrValueId,
+  isLoose: boolean,
+): IrValueId | undefined => sameReference(builder, one, other, isLoose) ?? sameNumber(builder, one, other);
+
+/** For two numbers, one of which may be undefined: its NaN equals no number, and by `==` undefined equals none either. */
+function sameNumber(builder: IrFunctionBuilder, one: IrValueId, other: IrValueId): IrValueId | undefined {
+  const mayLack = (value: IrValueId): boolean => builder.numberContent(value) !== undefined;
+  if (mayLack(one) && mayLack(other)) return undefined;
+  const [left, right] = [knownNumber(builder, one), knownNumber(builder, other)];
+  return left === undefined || right === undefined ? undefined : builder.emitBinary("f64.eq", left, right, BOOLEAN);
+}
+
 /**
  * Whether two values that are known as references are equal, or undefined where one is not. Null references say it
  * alone, except that `undefined` beside null is an instance: any two of those are equal.
  */
-export function sameReference(
+function sameReference(
   builder: IrFunctionBuilder,
   one: IrValueId,
   other: IrValueId,

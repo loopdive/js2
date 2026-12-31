@@ -2,8 +2,12 @@
 /** (#9239) The writer of plain data (`json-plain-bodies.ts`): one pack with its own types, as the parser is. */
 import {
   buildJsonArray,
+  buildJsonClose,
+  buildJsonMemberName,
+  buildJsonMemberValue,
   buildJsonObject,
   buildJsonPlainText,
+  buildJsonQuotedKey,
   buildJsonValue,
   createJsonOrderType,
   type JsonPlainOperands,
@@ -41,6 +45,7 @@ export function reserveJsonPlainWriter(
   const output = tx.reserveType(`${key}output`, createJsonOutputType(strings.nativeStrDataTypeIdx, order.typeIndex));
   const out = nullableRef(output.typeIndex);
   const text: ValType = { kind: "ref", typeIdx: strings.anyStrTypeIdx };
+  const name = nullableRef(strings.nativeStrTypeIdx);
   const fn = (name: string, params: ValType[], results: ValType[] = []) =>
     tx.reserveFunction(key + name, key + name, { params, results });
   const functions = {
@@ -52,6 +57,10 @@ export function reserveJsonPlainWriter(
     string: fn("string", [out, text, I32, I32]),
     value: fn("value", [out, ANYREF, I32], [I32]),
     object: fn("object", [out, ANYREF, I32], [I32]),
+    close: fn("close", [out, I32], [I32]),
+    quotedKey: fn("quoted-key", [ANYREF], [name]),
+    memberName: fn("member-name", [out, name, I32], [I32]),
+    memberValue: fn("member-value", [out, ANYREF, I32, I32, I32], [I32]),
     ...(arrays ? { array: fn("array", [out, ANYREF, I32], [I32]) } : {}),
   };
   return { types: [order, output], order, output, functions };
@@ -93,6 +102,7 @@ export function fillJsonPlainWriter(
     flatten: flatten.flatten.handle,
     findOwn: k.findOrdinary,
     arrayIndex: k.arrayIndex,
+    hashKey: k.hashKey,
     numberToString: numberToString.handle,
     room: functions.room.handle,
     units: functions.units.handle,
@@ -110,5 +120,9 @@ export function fillJsonPlainWriter(
   tx.fillFunction(functions.string, buildJsonString(d));
   tx.fillFunction(functions.value, buildJsonValue(d));
   tx.fillFunction(functions.object, buildJsonObject(d));
+  tx.fillFunction(functions.close, buildJsonClose(d));
+  tx.fillFunction(functions.quotedKey, buildJsonQuotedKey(d));
+  tx.fillFunction(functions.memberName, buildJsonMemberName(d));
+  tx.fillFunction(functions.memberValue, buildJsonMemberValue(d));
   if (array && d.arrays) tx.fillFunction(array, buildJsonArray(d, d.arrays));
 }

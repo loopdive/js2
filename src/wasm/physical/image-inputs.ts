@@ -110,8 +110,15 @@ export function restoreSegments(saved: SavedSegments, values: readonly number[])
 
 /** More zeros than another segment's header has bytes. */
 const SPLITTING_ZEROS = 64;
-/** The bytes from `start` on that are not zero, as memory is already. */
-export function nonZeroSegments(image: Uint8Array, start: number, base = 0): PhysicalModuleStorage["dataSegments"] {
+/** Engines take 100,000 segments, and a library that joins the module brings its own. */
+const MOST_SEGMENTS = 50_000;
+/** The bytes from `start` on that are not zero, as memory is already. Only longer runs of zeros split a large image. */
+export function nonZeroSegments(
+  image: Uint8Array,
+  start: number,
+  base = 0,
+  splittingZeros = SPLITTING_ZEROS,
+): PhysicalModuleStorage["dataSegments"] {
   const segments: { offset: number; bytes: Uint8Array }[] = [];
   let offset = start;
   let end = start;
@@ -120,12 +127,12 @@ export function nonZeroSegments(image: Uint8Array, start: number, base = 0): Phy
   };
   for (let at = start; at < image.length; at++) {
     if (image[at] === 0) continue;
-    if (at - end >= SPLITTING_ZEROS) {
+    if (at - end >= splittingZeros) {
       close();
       offset = at;
     }
     end = at + 1;
   }
   close();
-  return segments;
+  return segments.length > MOST_SEGMENTS ? nonZeroSegments(image, start, base, splittingZeros * 2) : segments;
 }
