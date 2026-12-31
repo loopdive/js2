@@ -37,6 +37,8 @@ export async function compileTasks(compiler: string, tasks: readonly Task[], lim
   for (const result of done) if (result.status === "rejected") throw result.reason;
 }
 
+export type ProfileObjects = (paths: readonly string[]) => void | Promise<void>;
+
 /** Preserve input order even when clang finishes out of order. Precompiled large bodies stay unchanged. */
 export function profileLinker(
   compiler: string,
@@ -45,12 +47,14 @@ export function profileLinker(
   link: (files: string[], output: string, extra: string[]) => void,
   jobs: number,
 ) {
+  const object = (path: string) => (path.endsWith(".o") ? path : path + ".o");
   const sources = files.filter((path) => !path.endsWith(".o"));
-  const objects = files.map((path) => (path.endsWith(".o") ? path : path + ".o"));
-  return async (output: string, extra: string[]) => {
+  const objects = files.map(object);
+  return async (output: string, extra: string[], capture?: ProfileObjects) => {
     const options = [...flags, ...extra];
-    const tasks = sources.map((source) => ({ args: [...options, "-c", source, "-o", source + ".o"] }));
+    const tasks = sources.map((source) => ({ args: [...options, "-c", source, "-o", object(source)] }));
     await compileTasks(compiler, tasks, jobs);
     link(objects, output, extra);
+    if (capture) await capture(sources.filter((source) => source.endsWith(".ll")).map(object));
   };
 }

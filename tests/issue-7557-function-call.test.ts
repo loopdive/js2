@@ -22,6 +22,10 @@ const aborts = (body: string) =>
 describe("#7557 — Function as a realm value agrees with node", () => {
   it.each([
     [
+      "an object made from a constructor whose prototype is a function",
+      "var g = function () {}; var F = function () {}; F.prototype = g; var o = new F(); var out = String(o.bind === g.bind) + typeof o.bind;",
+    ],
+    [
       "typeof, identity, prototype, constructor, length, name",
       `var f = function () {}; var P = Function.prototype;
 var out = typeof Function + typeof P + (P === Function.prototype) + (P.constructor === Function)
@@ -326,10 +330,6 @@ describe("#7557 — what ends at the run-time abort", () => {
       "the object tag through an own call of the method, defined under a computed key",
       `var v = {}, k = "ca"; Object.defineProperty(Object.prototype.toString, k + "ll", { value: function () {} });
 Object.prototype.toString.call(v);`,
-    ],
-    [
-      "an object made from a constructor whose prototype is a function",
-      "var g = function () {}; var F = function () {}; F.prototype = g; var o = new F(); var x = o.bind;",
     ],
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });

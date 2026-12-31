@@ -99,3 +99,21 @@ setTimeout(() => { console.log("first"); back.ref(); }, 10).unref().ref();`,
     "standalone",
   );
 }, 240_000);
+
+it.each(["standalone", "linear"] as const)(
+  "(#10682) an unawaited immediate has its turn as soon as something keeps the program running: %s",
+  (target) =>
+    printsAsNode(
+      {
+        "main.mjs": `let rounds = 0;
+const round = () => {
+  if (++rounds > 3) return;
+  setImmediate(() => console.log("unawaited " + rounds)).unref();
+  setImmediate(() => { console.log("awaited " + rounds); round(); });
+};
+round();`,
+      },
+      target,
+    ),
+  240_000,
+);
