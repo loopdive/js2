@@ -2,8 +2,8 @@
 /**
  * (#7933) The keyed collections (§24.1-24.4: Map, Set, WeakMap, WeakSet) of the dynamic-value legalization. A
  * collection is a realm object branded with its kind, whose entries the realm stores in insertion order
- * (`dynamic-collection-entries.ts`). A weak collection with a permanent root may keep its entries on
- * their object keys. Other entries keep their original, strong storage.
+ * (`dynamic-collection-entries.ts`). A permanent weak collection or a local WeakMap for
+ * private state may keep entries on the keys. Other entries keep their ordered storage.
  *
  * {@link collectionMethod} is one prototype method behind RequireInternalSlot; {@link dynamicCollectionConstruction}
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
@@ -47,7 +47,7 @@ import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isSymbolKind, sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, statementIf } from "./dynamic-value-types.js";
-import { weakKeyStorage } from "./weak-key-storage.js";
+import { privateWeakMap, weakKeyStorage } from "./weak-key-storage.js";
 import { sharedCall } from "./shared-function-family.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -404,7 +404,10 @@ export function dynamicCollectionConstruction(
   if (withoutNew) return withoutNew;
   const [iterable] = args;
   const create = allocate((r) => b.selectorCall("js.object.create-collection", [], ctor.selector, r));
-  if (iterable === undefined) return create(result);
+  if (iterable === undefined) {
+    const local = instr.kind === "dyn.construct" && instr.privateKeys && ctor.name === "WeakMap";
+    return local && b.program.objects.weakCollections ? privateWeakMap(b, instr, create, result) : create(result);
+  }
   const collection = KEYED_COLLECTIONS[ctor.selector]!;
   const target = b.fresh();
   const fill: Arm = (r) =>

@@ -54,7 +54,7 @@ export interface IrBodyLoweringContext<S> {
   readonly dynamicScratch: IrDynamicScratchLocals;
   /** Where the right operand of `Math.imul` waits. */
   readonly ensureMathImulRhs: () => number;
-  readonly ensureJsBitwiseI64Scratch: () => WasmInt32CoercionScratch;
+  readonly ensureBitwiseScratch: () => WasmInt32CoercionScratch;
   readonly ensureMathMinMaxScratch: () => WasmMathMinMaxScratch;
   readonly ensureDateSnapshotScratch: () => { timestamp: number; packed: number; year: number };
   readonly ensureVecDataScratch: (arrayTypeIdx: number) => number;

@@ -30,7 +30,8 @@ export interface BuiltinFunctionEntryOperands {
    */
   readonly metadataTypeIdx: number;
   readonly metadataId: number;
-  readonly liftedTypeIdx: number;
+  /** When realms are copied, the callee holds its own realm's wrapper. */
+  readonly homeCallType?: number;
   readonly singleton: number;
   readonly lifted: FuncHandle;
   readonly algorithm: FuncHandle;
@@ -650,6 +651,7 @@ export function buildBuiltinFunctionAlgorithmDefinition(
             : [{ op: "unreachable" }];
   return { locals: [], body };
 }
+/** An ordinal selects an algorithm, but only the function object selects its home realm (#8781). */
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
   return {
     locals: [{ name: "ordinal", type: { kind: "i32" } }],
@@ -664,16 +666,19 @@ export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperand
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [
-            ...builtinRoot(d),
-            get(1),
-            get(2),
-            ...builtinRoot(d),
-            { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
-            { op: "object.as", type: entry.liftedTypeIdx },
-            { op: "function.call", type: entry.liftedTypeIdx },
-            { op: "return" },
-          ],
+          then:
+            entry.homeCallType === undefined
+              ? [get(1), get(2), call(entry.algorithm), { op: "return" }]
+              : [
+                  ...builtinRoot(d),
+                  get(1),
+                  get(2),
+                  ...builtinRoot(d),
+                  { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
+                  { op: "object.as", type: entry.homeCallType },
+                  { op: "function.call", type: entry.homeCallType },
+                  { op: "return" },
+                ],
         },
       ]),
       ...builtinFailure(d),

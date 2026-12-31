@@ -219,6 +219,7 @@ import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.
 export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
 export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
 export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export { collectWideFieldProfile } from "./backend/wasmgc/program/wide-field-profile.js";
 export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 

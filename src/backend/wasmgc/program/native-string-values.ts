@@ -793,7 +793,8 @@ export function fillNativeStringValueResources(
       recordTruthinessCarrier(module.types, {
         check: pack.number.dynamicValues.toBoolean.handle,
         boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
-        ordinaryObject: realm?.ordinaryObject.typeIndex,
+        anyValue: pack.number.values.types.anyValue.typeIndex,
+        ordinaryObject: pack.number.dynamicValues.emulatesUndefined ? undefined : realm?.ordinaryObject.typeIndex,
       });
   }
   owner.filled = true;

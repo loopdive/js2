@@ -2,6 +2,8 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
+import { exportFieldCounts } from "./wide-field-training.js";
+import type { FieldOrderProfile } from "./profiled-field-order.js";
 import { distinctTypes } from "../../../wasm/physical/canonical-types.js";
 import { arrayKeyWriter } from "./wide-record-array-keys.js";
 import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -68,6 +70,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   fast: Block,
   numbers?: NativeNumberSlots,
   numericLoop = false,
+  wideFields?: FieldOrderProfile["wideFields"],
 ): {
   readonly module: M;
   readonly fast: Block;
@@ -92,6 +95,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     values: first + 2,
     record: first + 3,
     place: first + 4,
+    countReads: wideFields === "instrument",
     fill: first + 5,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
@@ -162,6 +166,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     [reads.get, { kind: "get", get: reads.get, receiver: 2 }],
     [reads.fused, { kind: "get", get: reads.get, receiver: 0 }],
     [source.fieldRead, { kind: "probe" }],
+    [source.ownWrite, { kind: "ownWrite" }],
     [source.set, { kind: "set" }],
     [source.define, { kind: "define" }],
   ];
@@ -182,11 +187,25 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
         isOrdinary: source.construction?.isOrdinary,
         undefinedGlobal: source.undefinedGlobal,
       });
-      const fixed = chooseFixedKeys(keys, new Set(runs.flatMap((run) => run?.keys ?? [])), shapeGlobals.fixedKeys);
+      const fixed = chooseFixedKeys(
+        keys,
+        new Set(runs.flatMap((run) => run?.keys ?? [])),
+        shapeGlobals.fixedKeys,
+        wideFields === "instrument" ? undefined : wideFields,
+      );
       const storage = { object, expand, allocate, create: source.create };
       const selected = expectedFields(module, d, storage, keys, fixed, numbers);
       const filled = fillRecords(selected.module, selected.layout, runs, fixed);
-      return useFixedFields(filled, selected.layout, allAccesses, keys, fixed, shapeGlobals.fixedKeys, projection);
+      const result = useFixedFields(
+        filled,
+        selected.layout,
+        allAccesses,
+        keys,
+        fixed,
+        shapeGlobals.fixedKeys,
+        projection,
+      );
+      return d.countReads ? exportFieldCounts(result, selected.layout, keys, shapeGlobals.fixedKeys) : result;
     },
   };
 }
@@ -201,13 +220,14 @@ export function recordsForReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   fast: Block,
   numbers?: NativeNumberSlots,
   retire?: number,
+  wideFields?: FieldOrderProfile["wideFields"],
 ): ReturnType<typeof compactRecords<M>> & ReturnType<typeof wideRecords<M>> {
   if (!layout?.records) return { module: mod, fast };
   const reads = { get: access.get, fused };
   if (layout.recordsOnly && numbers && hasWideReceiver(mod, layout, layout.records, { fused, numbers })) {
-    const typed = wideRecords(mod, layout, reads, fast, numbers, true);
+    const typed = wideRecords(mod, layout, reads, fast, numbers, true, wideFields);
     if (typed.module !== mod) return typed;
   }
   const compact = compactRecords(mod, layout, access, fused, fast, rewriteChildren, retire, numbers);
-  return compact.module === mod ? wideRecords(mod, layout, reads, fast, numbers) : compact;
+  return compact.module === mod ? wideRecords(mod, layout, reads, fast, numbers, false, wideFields) : compact;
 }

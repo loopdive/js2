@@ -33,7 +33,7 @@ export function recordTruthinessProfile(...args: Parameters<typeof recordIfEdges
   for (const { name, edges } of recordIfEdges(...args)) {
     if (!name.startsWith("__truth_pgo_")) continue;
     const site = decodeTruthinessSite(name);
-    assert(edges.length === 3 || edges.length === 4, "expected raw truthiness probes");
+    assert(edges.length >= 3 && edges.length <= 5, "expected raw truthiness probes");
     const samples = warm(edges[0]!.then) + warm(edges[0]!.otherwise);
     assert(Number.isSafeInteger(samples));
     let remaining = samples;
@@ -44,7 +44,7 @@ export function recordTruthinessProfile(...args: Parameters<typeof recordIfEdges
       return count;
     });
     if (!samples) continue;
-    const [booleanSamples, nullSamples, i31Samples, ordinarySamples = 0] = hits;
+    const [booleanSamples, nullSamples, i31Samples, ordinarySamples = 0, anyValueSamples = 0] = hits;
     sites.push({
       ...site,
       samples,
@@ -52,6 +52,7 @@ export function recordTruthinessProfile(...args: Parameters<typeof recordIfEdges
       nullSamples: nullSamples!,
       i31Samples: i31Samples!,
       ordinarySamples,
+      ...(edges.length === 5 && { anyValueSamples }),
     });
   }
   assert(sites.length, "no trained truthiness sites, expected a raw map build");

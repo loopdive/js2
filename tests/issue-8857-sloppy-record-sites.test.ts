@@ -331,10 +331,33 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
     SLOW,
   );
 
-  // What a module needs before it holds records: `new`, and a constructor in a module variable that writes two fields or
-  // more, or any initializer of three.
+  // (#10675) The conditional construction alone does not identify a constructor.
+  const mixed = (known: string) => `
+    var out = [], bag = {x: 1, y: 2, z: 3};
+    function Wide(v) { ${Array.from({ length: 12 }, (_, i) => `this.f${i} = v;`).join(" ")} }
+    function Small(a, b, c) { this.a = a; this.b = b; this.c = c; }
+    function make(C) { return new C(4, 5, 6, 7); }
+    function read(o) { return o.a; }
+    ${known}
+    var item = make(bag.x ? Small : Wide);
+    out.push(read(item)); item.a = 8; out.push(read(item));
+    delete item.a; Small.prototype.a = 9; out.push(read(item));
+    out.push(bag.y); out = out.join();`;
+  const wide = "out.push(new Wide(3).f3);";
+  const rejected = mixed(wide);
+  it(
+    "reads a changed field and its inherited replacement without record caches",
+    async () => {
+      await agreesWithNode(ORDINARY_INSTANCES + rejected, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
+
   const POINT = `function P(x, y) { this.x = x; this.y = y; } P.prototype.sum = function () { return this.x + this.y; };`;
   it.each([
+    ["only an unknown constructor", mixed(""), true],
+    ["only wide resolved constructors beside a dynamic one", rejected, false],
+    ["a small resolved constructor as well", mixed(wide + "out.push(read(new Small(7, 8, 9)));"), true],
     ["a constructor of two fields", `${POINT} var p = new P(1, 2); if (p.x !== 1 || p.sum() !== 3) throw 1;`, true],
     ["the same constructor, only called", `${POINT} var o = {}; P.call(o, 1, 2); if (o.x !== 1) throw 1;`, false],
     ["a constructor of one field", `function E(m) { this.m = m; } var e = new E(1); if (e.m !== 1) throw 1;`, false],
