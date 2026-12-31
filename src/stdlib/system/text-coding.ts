@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Text as bytes and back, in the encodings of node that programs use for input and output. */
 import { Utf8Decoder, utf8Bytes } from "../encoding/utf8.js";
+import { BYTES, BYTES_SIZE, __js2b_ascii_length, __js2b_load, loadText, storeBytes } from "./memory.js";
 
 export type Encoding = string | null | undefined;
 
@@ -35,18 +36,43 @@ export function encode(text: string, encoding?: Encoding): Uint8Array {
   return bytes;
 }
 
-export function decode(bytes: ArrayLike<number>, encoding?: Encoding): string {
-  const kind = encodingOf(encoding);
-  if (kind === "utf8") {
-    const decoder = new Utf8Decoder();
-    return decoder.write(bytes) + decoder.end();
-  }
+/** What `decoder` makes of `length` bytes of the shared memory. ASCII, which no longer sequence contains, is copied. */
+function written(decoder: Utf8Decoder, address: number, length: number): string {
+  const end = address + length;
   let text = "";
-  for (let index = 0; index < bytes.length; index++) {
-    const byte = +bytes[index]!;
-    text += kind === "hex" ? byte.toString(16).padStart(2, "0") : String.fromCharCode(byte);
+  let at = address;
+  while (at < end) {
+    const plain = __js2b_ascii_length(at, end - at);
+    if (plain > 0) text += decoder.end() + loadText(at, plain);
+    at += plain;
+    const sequences: number[] = [];
+    for (; at < end && __js2b_load(at) >= 0x80; at++) sequences.push(__js2b_load(at));
+    text += decoder.write(sequences);
   }
   return text;
+}
+
+/** The text that is UTF-8 in `length` bytes of the shared memory, which stays as it is. */
+export function textAt(address: number, length: number): string {
+  const decoder = new Utf8Decoder();
+  return written(decoder, address, length) + decoder.end();
+}
+
+/** Goes by way of the shared memory, which is faster than byte by byte: what a call of the host left there is lost. */
+export function decode(bytes: Uint8Array, encoding?: Encoding): string {
+  const kind = encodingOf(encoding);
+  const { length } = bytes;
+  let text = "";
+  if (kind === "hex") {
+    for (let index = 0; index < length; index++) text += (+bytes[index]!).toString(16).padStart(2, "0");
+    return text;
+  }
+  const decoder = new Utf8Decoder();
+  for (let from = 0; from < length; from += BYTES_SIZE) {
+    const count = storeBytes(BYTES, bytes, from, Math.min(BYTES_SIZE, length - from));
+    text += kind === "utf8" ? written(decoder, BYTES, count) : loadText(BYTES, count);
+  }
+  return text + decoder.end();
 }
 
 /** The bytes of all chunks in one. */

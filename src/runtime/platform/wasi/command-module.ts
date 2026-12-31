@@ -341,8 +341,8 @@ class CommandModule {
   ): void {
     const module = this.#module;
     replaceBody(module, this.#hostRandom, { locals: [], body: hostRandomBody(call("random_get")) });
-    for (const [contract, body] of systemBodies(this.#calls, call, flushed, time?.passBy()))
-      replaceBody(module, contractPosition(module, contract), { locals: [], body });
+    for (const [contract, code] of systemBodies(this.#calls, call, flushed, time?.passBy()))
+      replaceBody(module, contractPosition(module, contract), code);
     connectCopies(this.#module);
     // Who hands text over has printed some, so there is a flush.
     replaceBody(module, this.#hostFlush, {

@@ -58,7 +58,8 @@ export type SystemParameter = "number" | "bytes" | "text";
  * four. `store_word` answers nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
  * `store_bytes` with the same parameters copies it there. Both stop at the end of the array and answer how many they copied.
  * (#10728) `load_text` and `store_text` do the same with a text, one character for each byte: the low byte of its unit.
- * The text that `load_text` fills is new (`TEXT_CALLS.create`).
+ * The text that `load_text` fills is new (`TEXT_CALLS.create`). (#10776) `ascii_length(address, count)` answers how many of
+ * the bytes there come before the first that is not ASCII.
  */
 const PARAMETERS = {
   ...(Object.fromEntries(
@@ -73,6 +74,7 @@ const PARAMETERS = {
   store_bytes: ["bytes", "number", "number", "number"],
   load_text: ["text", "number", "number", "number"],
   store_text: ["text", "number", "number", "number"],
+  ascii_length: ["number", "number"],
 } as const satisfies Record<string, readonly SystemParameter[]>;
 type SystemFunction = keyof typeof PARAMETERS;
 export type SystemContract = `js.object.system-${SystemFunction}`;
