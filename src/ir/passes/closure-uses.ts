@@ -123,6 +123,8 @@ export class ClosureUses {
   readonly #bodies = new Map<IrUnitId, IrFunction>();
   readonly #calls = new Map<IrUnitId, number>();
   readonly #creations = new Map<IrUnitId, IrInstrClosureNew | null>();
+  /** (#10748) The environments of bodies that no closure names, as they are versions of one that a closure does. */
+  readonly #ofVersions: readonly NonNullable<IrFunction["closureSubtype"]>[];
   readonly #uses = new Map<IrFunction, ReturnType<typeof bodyUses>>();
 
   constructor(functions: readonly IrFunction[]) {
@@ -137,6 +139,9 @@ export class ClosureUses {
         else this.#calls.set(id, i.kind === "call" ? (this.#calls.get(id) ?? 0) + 1 : Infinity);
       });
     }
+    this.#ofVersions = functions.flatMap(({ closureSubtype, unitId }) =>
+      closureSubtype && !this.#creations.has(unitId) ? [closureSubtype] : [],
+    );
   }
 
   #of(fn: IrFunction) {
@@ -157,6 +162,10 @@ export class ClosureUses {
       make.hostOneShot ||
       make.domCallbackAuthority
     )
+      return undefined;
+    // A new layout would have to reach the versions as well.
+    const { closureSubtype } = body;
+    if (this.#ofVersions.some((layout) => preparedIrDataMismatch(layout, closureSubtype) === undefined))
       return undefined;
     return matchesLiftedSignature(body, make.signature) ? body : undefined;
   }

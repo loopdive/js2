@@ -87,3 +87,18 @@ An adversarial review by an agent with fresh context found no wrong output. Its 
 | the global was nullable and mutable | neither |
 | the body can still do without the table | stays: the cursor's own helper (`servedAs`) is reserved without the row that has it |
 | three tables of texts are declared apart | stays: that of `native-number-format.ts` is a declaration of another kind |
+
+### Line budget of the layer (#10761)
+
+The change adds 111 code lines to the built-ins layer and takes 122 out of it, all in code that cuts, searches or compares
+texts or that this change had to pass through. The modules of six programs on both backends are the same bytes as before
+this part.
+
+- `native-source-object-parts.ts` (new) lists the five parts that only some programs ask for (JSON parser, JSON writer,
+  case tables, shared characters, numbers with a state), each with its functions, types, globals and fill.
+  `native-source-objects.ts` named each of them in seven places.
+- `textRow` is the one form of the rows that need the layout of the strings and the function that flattens one.
+- `string-equality-body.ts` and `string-compare-body.ts` use the idioms of `emit-idioms.ts`. The two searches lost a
+  parameter that was the same in every call.
+
+It came after the review.
