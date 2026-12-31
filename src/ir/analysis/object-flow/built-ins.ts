@@ -9,6 +9,7 @@ import {
   ARRAY,
   From,
   BOOLEAN,
+  isArray,
   isNothing,
   isNullish,
   isNumber,
@@ -21,6 +22,7 @@ import {
   OBJECT,
   objectsOf,
   only,
+  onlyHolds,
   open,
   openPart,
   ownObjects,
@@ -85,6 +87,9 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
   ),
   ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
 ]);
+
+/** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
+const JOINS_ARRAYS = "Array.prototype.concat";
 
 /** Begins the path of the function behind an accessor. */
 const GETTER = "get ";
@@ -471,10 +476,14 @@ export class BuiltIns {
     return open(`built-in property ${name}`, this.source, From.given);
   }
 
+  /** An array for which `concat` makes a plain one, and not what a constructor of the file gives. */
+  readonly #isPlainArray = (self: Known, at: ts.Node): boolean =>
+    onlyHolds(self, isArray) && isNothing(this.#maker(JOINS_ARRAYS, self, at));
+
   #code(path: string): Code {
     const made = constructorAt(path);
     const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
-    if (!made) return { call, construct: call };
+    if (!made) return { call, construct: call, canShareCall: path === JOINS_ARRAYS ? this.#isPlainArray : undefined };
     return {
       call,
       create: (at) => this.make(path, at),
