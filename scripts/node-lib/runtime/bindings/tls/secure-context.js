@@ -129,7 +129,7 @@ class SecureContext {
     this.#current = slot;
   }
   setKey(text, passphrase) {
-    const pair = readKey([text, kKeyFormatPEM, undefined, passphrase], true);
+    const pair = readKey([text, kKeyFormatPEM, undefined, passphrase ?? ""], true);
     const slot = this.#slotOf(pair.type);
     if (slot.key !== undefined && !slot.key.equals(pair))
       throw opensslFailure("05800074", "x509 certificate routines", "key values mismatch", "X509_");
@@ -148,6 +148,10 @@ class SecureContext {
   /** The certificate that the program gave last; undefined without any. */
   get certificate() {
     return this.#current?.own;
+  }
+  /** Whether it says nothing about certificates. */
+  get isEmpty() {
+    return this.certificate === undefined && !this.#hasOwnTrust && this.#revocations.length === 0;
   }
   get issuer() {
     const own = this.certificate;
@@ -223,6 +227,11 @@ class SecureContext {
     lacking("pfx");
   }
   close() {}
+  /** For a part of Node in C++, which js2 has not. */
+  get _external() {
+    if (!(#store in this)) throw new TypeError("Illegal invocation");
+    return undefined;
+  }
 
   // For the connections.
 
@@ -271,6 +280,8 @@ class SecureContext {
     return { ...trust, revocations: [...trust.revocations, ...this.#revocations] };
   }
 }
+
+absent(SecureContext.prototype, ["enableTicketKeyCallback"]);
 
 const bufferOf = (certificate) =>
   certificate === undefined ? null : requireBuiltin("buffer").Buffer.from(certificate.bytes);

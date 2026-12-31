@@ -33,16 +33,21 @@ class TlsStream extends StreamBase {
   /** What the program will hear of this round. */
   #events = [];
   #isInRound = false;
+  /** Whether the protocol works, which may ask the program something. */
+  #isWorking = false;
   #needsRound = false;
   /** What the program wrote before the handshake was done. */
   #unsealed = [];
   /** The write whose end the program waits for, and whether all of it is sealed. */
   #request;
   #isRequestSealed = false;
-  #isSending = false;
+  /** The size of what is on its way below. */
+  #sending = 0;
   /** Whether those who had the stream below before still write to it. */
   #isBelowBusy;
   #isShut = false;
+  /** The end that the program asked for while the protocol worked, or while it looked at a session. */
+  #lateShutdown;
   #hasEnded = false;
 
   constructor(below, isBelowBusy) {
@@ -56,7 +61,7 @@ class TlsStream extends StreamBase {
     return this.connection === undefined || this.#below.isGone();
   }
   get writeQueueSize() {
-    return this.#below.writeQueueSize ?? 0;
+    return this.#sending + (this.connection?.outputSize ?? 0);
   }
 
   // What the program hears.
@@ -103,13 +108,33 @@ class TlsStream extends StreamBase {
     this.#needsRound = false;
     try {
       this.#seal();
-      const failure = this.#hasEnded ? undefined : failureOf(work);
-      for (const event of this.#events.splice(0)) if (this.connection !== undefined) event();
+      const failure = this.#hasEnded ? undefined : this.#failureOf(work);
+      this.#tellAll();
       this.#seal();
       this.#flush();
+      this.#shutLate();
       if (failure !== undefined && this.connection !== undefined) this.callProgram("onerror", errorOf(failure));
     } finally {
       this.#isInRound = false;
+    }
+  }
+  /** The program's queues run once it has heard of everything. */
+  #tellAll() {
+    const events = this.#events.splice(0);
+    if (events.length === 0) return;
+    enterProgram(this.#frame, () => {
+      for (const event of events) if (this.connection !== undefined) event();
+    });
+  }
+  #failureOf(work) {
+    this.#isWorking = true;
+    try {
+      work();
+      return undefined;
+    } catch (failure) {
+      return failure;
+    } finally {
+      this.#isWorking = false;
     }
   }
   #seal() {
@@ -119,13 +144,13 @@ class TlsStream extends StreamBase {
   }
   #flush() {
     const { connection } = this;
-    if (connection === undefined || this.#isSending || this.isHeld || this.#isBelowBusy) return;
+    if (connection === undefined || this.#sending > 0 || this.isHeld || this.#isBelowBusy) return;
     if (this.#request !== undefined && connection.state.isDone) this.#isRequestSealed = true;
-    if (!connection.hasOutput) {
+    if (connection.outputSize === 0) {
       if (this.#unsealed.length === 0) this.#settleWrite(0);
       return;
     }
-    this.#isSending = true;
+    this.#sending = connection.outputSize;
     this.#sendBelow(connection.takeOutput(), (status) => this.#afterFlush(status));
   }
   #afterFlush(status) {
@@ -133,7 +158,7 @@ class TlsStream extends StreamBase {
       if (!this.#isShut) this.#settleWrite(status);
       return;
     }
-    this.#isSending = false;
+    this.#sending = 0;
     this.#seal();
     this.#flush();
   }
@@ -160,7 +185,7 @@ class TlsStream extends StreamBase {
     this.bytesWritten += size;
     this.begin();
     if (size === 0 && !this.#isInRound) this.goOn();
-    if (size === 0 && !this.connection?.hasOutput) {
+    if (size === 0 && (this.connection === undefined || (this.connection.canSend && this.writeQueueSize === 0))) {
       // The stream below may have to do something all the same.
       this.#sendBelow(chunks, (status) => this.#settle(request, status));
     } else {
@@ -186,10 +211,21 @@ class TlsStream extends StreamBase {
     this.#settle(request, status);
   }
   shutdown(request) {
+    if (this.#isWorking || this.isHeld) {
+      this.#lateShutdown = request;
+      return 0;
+    }
     this.connection?.close();
     this.#isShut = true;
     this.#flush();
     return this.#below.shutdown(request);
+  }
+  #shutLate() {
+    const request = this.#lateShutdown;
+    if (request === undefined || !this.connection?.canSend || this.isHeld) return;
+    this.#lateShutdown = undefined;
+    const error = this.shutdown(request);
+    if (error !== 0) this.settle(request, error);
   }
   readStart() {
     return this.#hasEnded ? 0 : this.#below.readStart();
@@ -205,6 +241,8 @@ class TlsStream extends StreamBase {
     if (this.connection === undefined) return;
     this.#isRequestSealed = this.#request !== undefined;
     this.#settleWrite(UV_ECANCELED, "Canceled because of SSL destruction");
+    if (this.#lateShutdown !== undefined) this.#settle(this.#lateShutdown, UV_ECANCELED);
+    this.#lateShutdown = undefined;
     this.connection = undefined;
     this.#below.unconsume(this);
   }
@@ -224,15 +262,6 @@ class TlsStream extends StreamBase {
   /** The same for bytes that came before this stream was there. */
   receive(buffer) {
     this.onRead(buffer.length, viewOf(buffer));
-  }
-}
-
-function failureOf(work) {
-  try {
-    work();
-    return undefined;
-  } catch (failure) {
-    return failure;
   }
 }
 

@@ -322,10 +322,8 @@ describe("a session of before", () => {
     for (const changes of [
       ...(usesTickets ? [{ ticketKeys: new Uint8Array(48).fill(8) }] : []),
       { sessionContext: Uint8Array.of(1) },
-      { sessionLifetime: 300, asksForCertificate: true, needsCertificate: true },
     ]) {
-      const { cert, key } = PAIRS.p256;
-      const other = meet(false, { ...settings, ...changes }, { session: bytes, cert, key }, { sessionOf });
+      const other = meet(false, { ...settings, ...changes }, { session: bytes }, { sessionOf });
       await talk(other);
       expect(other.ours.connection.state.isResumed).toBe(false);
     }

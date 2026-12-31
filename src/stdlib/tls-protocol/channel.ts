@@ -78,8 +78,8 @@ export class Channel {
 
   // What goes out.
 
-  get hasOutput(): boolean {
-    return this.#output.length > 0;
+  get outputSize(): number {
+    return this.#output.reduce((sum, { length }) => sum + length, 0);
   }
   /** What must be sent, since the last call. */
   takeOutput(): Uint8Array[] {

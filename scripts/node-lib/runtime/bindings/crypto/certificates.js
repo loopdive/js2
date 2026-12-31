@@ -58,12 +58,15 @@ function parsed(view) {
   return certificate;
 }
 
-/** All certificates in a text, up to the first that cannot be read. */
-function certificatesIn(view) {
+/** All certificates in a text, up to the first that cannot be read; `refuse` may throw at that. */
+function certificatesIn(view, refuse) {
   const certificates = [];
   for (const { base64 } of readPems(base64Of(new Uint8Array(bytesOf(view)), "latin1"), isLabel)) {
     const certificate = readable(() => readWhole(fromBase64(base64)));
-    if (certificate === undefined) break;
+    if (certificate === undefined) {
+      refuse?.();
+      break;
+    }
     certificates.push(certificate);
   }
   return certificates;

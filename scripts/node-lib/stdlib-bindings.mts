@@ -16,7 +16,7 @@ export const stdlibBindings = (): string[] =>
   );
 
 /** The module of js2's part `name` as the body of a function: `export` and `import` become what a binding does instead. */
-export function stdlibBinding(name: string): string | undefined {
+function translated(name: string): string | undefined {
   const folder = FOLDERS.find((part) => name.startsWith(`bindings/${part}`));
   const path = `${STDLIB}${name.slice("bindings/".length)}.ts`;
   if (!folder || !existsSync(path)) return undefined;
@@ -36,4 +36,12 @@ export function stdlibBinding(name: string): string | undefined {
       (_, members, file) => `const ${members} = requireBuiltin.library.internalBinding("${posix.join(folder, file)}");`,
     );
   return `"use strict";\n${text}module.exports = { ${exported.join(", ")} };\n`;
+}
+
+const known = new Map<string, string | undefined>();
+
+/** As {@link translated}, which takes TypeScript a while. */
+export function stdlibBinding(name: string): string | undefined {
+  if (!known.has(name)) known.set(name, translated(name));
+  return known.get(name);
 }

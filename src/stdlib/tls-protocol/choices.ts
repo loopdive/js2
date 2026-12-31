@@ -42,20 +42,21 @@ export function shownSession(state: State, shown: Uint8Array, isTicket: boolean,
     session.version === version &&
     isFresh(session, host.now()) &&
     session.serverName === serverName &&
-    equalBytes(session.context, settings.sessionContext) &&
-    (session.chain.length > 0 || !settings.needsCertificate);
+    equalBytes(session.context, settings.sessionContext);
   return isRight ? session : undefined;
 }
 
-/** What the server answers to the names of a hello. */
-export function answers(state: State, { extensions }: ClientHello): Extension[] {
-  const answers: Extension[] = [];
-  if (state.serverName !== undefined && !state.isResumed) answers.push([EXTENSION.serverName, new Uint8Array(0)]);
+export function chooseProtocol(state: State, { extensions }: ClientHello): void {
   const offered = readExtension(extensions, EXTENSION.protocols, readProtocols);
-  if (offered === undefined) return answers;
-  const protocol = state.host.chooseProtocol(offered);
+  const protocol = offered === undefined ? null : state.host.chooseProtocol(offered);
   if (protocol === undefined) throw new TlsFailure(ALERT.noProtocol, "no application protocol");
-  if (protocol === null) return answers;
-  state.protocol = protocol;
-  return [...answers, protocolList([protocol])];
+  if (protocol !== null) state.protocol = protocol;
+}
+
+/** What the server answers to the names of a hello. */
+export function answers({ serverName, isResumed, protocol }: State): Extension[] {
+  const answers: Extension[] = [];
+  if (serverName !== undefined && !isResumed) answers.push([EXTENSION.serverName, new Uint8Array(0)]);
+  if (protocol.length > 0) answers.push(protocolList([protocol]));
+  return answers;
 }

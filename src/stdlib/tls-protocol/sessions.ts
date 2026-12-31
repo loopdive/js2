@@ -36,7 +36,8 @@ export interface Session {
   readonly chain: readonly Uint8Array[];
 }
 
-const FORM = 1;
+/** OpenSSL's form begins with it too, by which programs tell a session. */
+const FORM = 0x30;
 
 export const writeSession = (session: Session): Uint8Array<ArrayBuffer> =>
   together([

@@ -3,7 +3,7 @@
 import { equalBytes } from "../cryptography/equal-bytes.js";
 import { checkProof, chooseCredential, demandCertificate, offeredSchemes, showCertificate } from "./authentication.js";
 import type { Steps } from "./channel.js";
-import { answers, hearHello, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
+import { answers, chooseProtocol, hearHello, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
 import type { Extension, KeyShare } from "./extensions.js";
 import {
   numberList,
@@ -42,6 +42,8 @@ export function* answer13(state: State, first: ClientHello, firstMessage: Messag
   channel.transcript.start(state.suite.hash);
   channel.transcript.forget();
 
+  // Before the certificate, which the program may still change when it hears of the protocols.
+  chooseProtocol(state, hello);
   const offered = offeredSchemes(hello.extensions);
   if (session === undefined) {
     if (offered === undefined) throw new TlsFailure(ALERT.missingExtension, "missing sigalgs extension");
@@ -63,7 +65,7 @@ export function* answer13(state: State, first: ClientHello, firstMessage: Messag
   const keys = new Keys13(state, session?.secret);
   keys.startHandshake(secret);
   keys.write();
-  channel.say(message(MESSAGE.encryptedExtensions, writeExtensions(answers(state, hello))));
+  channel.say(message(MESSAGE.encryptedExtensions, writeExtensions(answers(state))));
   const asks = settings.asksForCertificate && !session;
   if (asks) channel.say(request(state));
   if (choice) showCertificate(state, choice);
@@ -77,7 +79,9 @@ export function* answer13(state: State, first: ClientHello, firstMessage: Messag
   const secretOf = keys.secretsForLater();
   keys.readData();
   state.open();
-  giveTickets(state, secretOf, session ? 1 : 2);
+  // A ticket that was shown stays good, a session that the server keeps is used up. As in Node.
+  const again = settings.usesTickets ? 0 : 1;
+  giveTickets(state, secretOf, session ? again : 2);
   yield* hearMore13(state, keys, secretOf);
 }
 

@@ -5,7 +5,7 @@ import { fillRandomly } from "../cryptography/random.js";
 import type { Choice } from "./authentication.js";
 import { checkSigned, chooseCredential, demandCertificate, offeredSchemes } from "./authentication.js";
 import type { Steps } from "./channel.js";
-import { answers, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
+import { answers, chooseProtocol, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
 import type { Extension } from "./extensions.js";
 import { readExtension, readNumbers } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
@@ -120,7 +120,8 @@ function sayHello(
   givesTicket: boolean,
 ): void {
   const { extensions, suites } = hello;
-  const own: Extension[] = answers(state, hello);
+  chooseProtocol(state, hello);
+  const own = answers(state);
   const renegotiation = extensions.get(EXTENSION.renegotiation);
   // This is the first handshake, so there is nothing to tell of one before.
   if (renegotiation !== undefined && (renegotiation.length !== 1 || renegotiation[0] !== 0)) throw badRenegotiation();

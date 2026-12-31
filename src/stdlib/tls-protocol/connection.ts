@@ -51,8 +51,8 @@ export class Connection {
     return true;
   }
 
-  get hasOutput(): boolean {
-    return this.state.channel.hasOutput;
+  get outputSize(): number {
+    return this.state.channel.outputSize;
   }
   /** Whether nothing can be sent any more. */
   get isOver(): boolean {

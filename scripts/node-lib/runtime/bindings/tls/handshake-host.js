@@ -76,7 +76,10 @@ class HandshakeHost {
     const bytes = writeSession(session);
     if (bytes.length > LONGEST_SESSION) return;
     this.#handle.isHeld = this.#handle.isServer;
-    this.#tell("onnewsession", bufferOf(session.id), bufferOf(bytes));
+    this.#handle.addEvent(() => {
+      this.#handle.heardSession = session;
+      this.#handle.callProgram("onnewsession", bufferOf(session.id), bufferOf(bytes));
+    });
   }
   verify(bytes, version, scheme, text, signature) {
     try {
@@ -95,7 +98,7 @@ class HandshakeHost {
     });
   }
   helloCame({ sessionId, extensions }, serverName) {
-    this.#handle[owner_symbol].servername = serverName ?? false;
+    if (serverName) this.#handle[owner_symbol].servername = serverName;
     const settings = this.#settings;
     settings.sessionContext = hashOf(digestNamed("sha256").make, bufferOf(`${this.#sessionContext}\0${serverName ?? ""}`)); // prettier-ignore
     // Who asked for a certificate must know for whom a session was.

@@ -2,7 +2,7 @@
 "use strict";
 /** The certificates that every program trusts, until it names others (`src/crypto/crypto_context.cc`). */
 const { library } = requireBuiltin;
-const { failure } = library.internalBinding("crypto/bytes");
+const { failure, opensslFailure } = library.internalBinding("crypto/bytes");
 const { TrustStore } = library.internalBinding("crypto/certificate-trust");
 const { certificatesIn } = library.internalBinding("crypto/certificates");
 const { base64Of } = library.internalBinding("crypto/key-texts");
@@ -48,7 +48,10 @@ let store = usualStore();
 
 /** From now on the certificates in `texts` are the only ones. */
 function resetRootCertStore(texts) {
-  const certificates = texts.flatMap(certificatesIn);
+  const refuse = () => {
+    throw opensslFailure("0480000D", "PEM routines", "ASN1 lib", "PEM_");
+  };
+  const certificates = texts.flatMap((text) => certificatesIn(text, refuse));
   if (texts.length > 0 && certificates.length === 0)
     throw failure(new Error("No valid certificates found in the provided array"), "ERR_CRYPTO_OPERATION_FAILED");
   own = certificates.filter((one, place) => place === certificates.findIndex(({ bytes }) => equalBytes(bytes, one.bytes))); // prettier-ignore

@@ -40,7 +40,8 @@ const keySize = ({ suite }) => suite.cipher.keySize;
 function olderSuites(text) {
   let list = OLDER.map((suite) => ({ suite, isTaken: false }));
   let level;
-  for (const [index, rule] of text.split(/[:,; ]+/).entries()) {
+  // `ALL@SECLEVEL=0` needs nothing between its two rules.
+  for (const [index, rule] of text.split(/[:,; ]+|(?=@)/).entries()) {
     const [, sign, names] = /^([-+!]?)(.*)$/s.exec(rule);
     const wanted = /^@SECLEVEL=([0-5])$/.exec(names)?.[1];
     if (wanted !== undefined) level = Number(wanted);
