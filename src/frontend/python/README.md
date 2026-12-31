@@ -684,7 +684,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
-| `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
+| `dataclasses` | `dataclass`, `field`, `replace`, `asdict`, `FrozenInstanceError` | `astuple`, `dict_factory=`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
 | `enum` | `Enum`, `IntEnum`, `StrEnum`, `auto`, `unique`; `int` or `str` in front of `Enum` | `Flag`, `IntFlag`, `__init__`, `_missing_`, methods like `__lt__` or `__add__` beside `int` or `str`, a value that is no constant, `1 in Color`, the class as a value such as `print(Color)`, `__members__`, an enum in a file that TypeScript imports |
 | `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, a `maxsize=` that is no plain number |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
@@ -697,6 +697,9 @@ type without these. A `default_factory` is a lambda without parameters, or the n
 `frozen=True` or `unsafe_hash=True` the instances can be keys of a dictionary and elements of a set, if the fields have a hash; such a set has an order
 of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
 `__init__` and cannot use the name of another field for a variable.
+
+`asdict` ([#10796](../../../plan/issues/10796-python-asdict.md)) gives a `dict[str, Any]` that shares nothing with the instance. An `Any` holds no tuple, no set, no
+dictionary with other keys and no instance, so a field with one of these is refused there, as is a plain `Enum`. The member of an `IntEnum` or a `StrEnum` becomes its value.
 
 An `Enum` ([#10775](../../../plan/issues/10775-python-enum.md)) becomes a class with one instance for each member before any type is known (`enums.ts`). The compiler calculates the
 values itself, so it knows which names stand for one member. A member of an `IntEnum`, a `StrEnum` or an `Enum` beside `int` or `str` becomes its number or its text where an

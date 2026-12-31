@@ -3,8 +3,24 @@
 import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import { checked, construct, isInstanceValue, readField } from "./instances.js";
-import type { Expression, ExpressionOf, Parameter } from "./syntax.js";
+import type { IrValueId } from "../../ir/core/nodes.js";
+import { textConstant } from "./constants.js";
+import { isDictValue, newDict, setItem } from "./dictionaries.js";
+import {
+  checked,
+  construct,
+  type InstanceValue,
+  isInstanceValue,
+  isNotNone,
+  isPresent,
+  present,
+  readField,
+} from "./instances.js";
+import { DATACLASSES_MODULE, internalCalls } from "./library.js";
+import { isListValue } from "./lists.js";
+import { isOptionalValue, mapped, nothing, type OptionalType } from "./optionals.js";
+import { adapted, eachArm, isUnionValue } from "./unions.js";
+import type { Expression, ExpressionOf, Node, Parameter } from "./syntax.js";
 import type { ValueType } from "./types.js";
 
 /** `replace(instance, name=value)`; `lower` gives the value for a parameter of `__init__`. */
@@ -29,3 +45,43 @@ export function replaced(
   const values = given.map((each, index) => each ?? readField(body, instance, wanted[index]!.name, at));
   return construct(body, type, values, at);
 }
+
+/** The fields of `value` in a new dictionary, as `asdict` gives them. */
+function fieldsOf(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+  if (!isInstanceValue(value) || !isDataInstance(value))
+    return refuse(`asdict() of a value of type ${value.type} is not supported`, at);
+  const instance = checked(body, value, "_conversion_error", "asdict() should be called on dataclass instances");
+  const fields = newDict(body, body.module.dictOf("str", body.module.any, at));
+  for (const { name } of value.type.definition.fields ?? []) {
+    const key: PythonValue = { type: "str", id: textConstant(body, name).id };
+    setItem(body, fields, key, copied(body, readField(body, instance, name, at), at), at);
+  }
+  return fields;
+}
+
+const isDataInstance = ({ type: { definition } }: InstanceValue): boolean =>
+  definition.data !== undefined && !definition.enumeration;
+
+/** What `asdict` puts in the place of `value`: an `Any` that shares nothing with it. */
+function copied(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+  const { any } = body.module;
+  const copy = (inside: PythonValue): IrValueId => copied(body, inside, at).id;
+  const none = (): IrValueId => nothing(body, any as OptionalType).id;
+  if (isOptionalValue(value)) return mapped(body, value, any, copy, none);
+  if (isUnionValue(value)) return eachArm(body, value, any, copy);
+  if (isInstanceValue(value) && !isPresent(body, value))
+    return body.choose(any, isNotNone(body, value), () => copy(present(body, value)), none);
+  const call = (name: string): PythonValue =>
+    adapted(body, body.callLibrary(DATACLASSES_MODULE, name, [value], at)!, any);
+  if (isInstanceValue(value) && isDataInstance(value)) return call("asdict");
+  if (isListValue(value)) return call("_copy_list");
+  if (isDictValue(value) && value.type.name === "dict" && value.type.keyType === "str") return call("_copy_dict");
+  const held = adapted(body, value, any);
+  return held.type === any ? held : refuse(`asdict() with a value of type ${value.type} inside is not supported`, at);
+}
+
+/** What only the code of `dataclass-code.ts` can call. */
+export const internalDataCall = internalCalls(DATACLASSES_MODULE, {
+  _fields: (body, [of], at) => fieldsOf(body, of!, at),
+  _copy: (body, [value], at) => copied(body, value!, at),
+});
