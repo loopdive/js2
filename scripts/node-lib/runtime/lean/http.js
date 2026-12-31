@@ -2,7 +2,7 @@
 "use strict";
 // `node:http` for a program that is a server: Node's functions and answers without its streams and sockets, for speed.
 // A program that uses more than this gets Node's original instead; #9510 lists what is missing here.
-const { coded } = requireBuiltin("lean/http/errors");
+const { coded } = requireBuiltin("lean/errors");
 const { Connection, checkTime } = requireBuiltin("lean/http/connection");
 const { ServerEmitter } = requireBuiltin("lean/http/events");
 const { begin, end } = requireBuiltin("lean/http/host");

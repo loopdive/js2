@@ -8,7 +8,8 @@ import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-rec
 export type VectorGrowStoreGapFill =
   | { readonly kind: "default" }
   | { readonly kind: "hole-global"; readonly globalIndex: number }
-  | { readonly kind: "f64-hole"; readonly bits: bigint };
+  | { readonly kind: "f64-hole"; readonly bits: bigint }
+  | { readonly kind: "word"; readonly value: number };
 
 export interface VectorGrowStoreResources {
   readonly carrierTypeIndex: number;
@@ -25,6 +26,8 @@ function gapFillInstructions(fill: VectorGrowStoreGapFill): NeutralInstr[] {
       return [{ op: "global.get", index: fill.globalIndex }, { op: "value.from_object" }];
     case "f64-hole":
       return [{ op: "i64.const", value: fill.bits }, { op: "f64.reinterpret_i64" }];
+    case "word":
+      return [{ op: "i32.const", value: fill.value }];
     default:
       throw new Error("unknown vector grow/store gap fill");
   }

@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // The answer to a request: Node's `ServerResponse`, without its stream.
-const { encoded } = requireBuiltin("lean/http/buffer");
+const { Buffer } = requireBuiltin("lean/buffer");
+const { coded } = requireBuiltin("lean/errors");
 const { bytesOf, utf8 } = requireBuiltin("lean/http/bytes");
-const { NOT_IN_HEADER, checkChunk, checkHeaderName, checkHeaderValue, coded, headersSent, writeAfterEnd } =
+const { NOT_IN_HEADER, checkChunk, checkHeaderName, checkHeaderValue, headersSent, writeAfterEnd } =
   requireBuiltin("lean/http/errors");
 const { Emitter } = requireBuiltin("lean/http/events");
 const { later } = requireBuiltin("lean/http/jobs");
@@ -231,7 +232,7 @@ function fixHead(response, given, length) {
 function chunkBytes(chunk, encoding) {
   if (typeof chunk !== "string") return bytesOf(chunk);
   const isUtf8 = typeof encoding !== "string" || encoding === "utf8" || encoding === "utf-8";
-  return isUtf8 ? utf8(chunk) : bytesOf(encoded(chunk, encoding));
+  return isUtf8 ? utf8(chunk) : bytesOf(Buffer.from(chunk, encoding));
 }
 
 /** Sends a part of the body, with the head if that has not gone yet; `isEnd`: it is the last one. */

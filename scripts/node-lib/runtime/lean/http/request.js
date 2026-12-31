@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // A request that a client sends: Node's `IncomingMessage`, without its stream.
-const { encoded } = requireBuiltin("lean/http/buffer");
-const { coded } = requireBuiltin("lean/http/errors");
+const { Buffer } = requireBuiltin("lean/buffer");
+const { coded } = requireBuiltin("lean/errors");
 const { Emitter } = requireBuiltin("lean/http/events");
 const { changed } = requireBuiltin("lean/http/host");
 const { later } = requireBuiltin("lean/http/jobs");
@@ -244,16 +244,16 @@ function nextPart(request) {
 }
 /** A part of the body as the program wants it. */
 function decoded(request, bytes) {
-  if (request.encoding === undefined) return encoded(bytes, "latin1");
+  if (request.encoding === undefined) return Buffer.from(bytes, "latin1");
   if (request.encoding === "latin1") return bytes;
   const text = request.rest + bytes;
   const end = wholeEnd(text);
   request.rest = text.slice(end);
-  return encoded(text.slice(0, end), "latin1").toString();
+  return Buffer.from(text.slice(0, end), "latin1").toString();
 }
 /** What is left at the end is no whole character. */
 function takeRest(request) {
-  const text = encoded(request.rest, "latin1").toString();
+  const text = Buffer.from(request.rest, "latin1").toString();
   request.rest = "";
   return text;
 }
