@@ -13,24 +13,26 @@ import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { isLambda } from "./lambda-type.js";
-import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
+import { elementsIn, isLongTupleValue, readable, tupleFrom } from "./long-tuples.js";
+import { floatConstant, intConstant, MAX_INT, rangeOf, constantInteger } from "./numbers.js";
 import { required } from "./operands.js";
 import { shortInteger } from "./objects/integer-values.js";
 import { clampedInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped, withoutNothing } from "./optionals.js";
 import { LISTS_MODULE } from "./library.js";
+import { asLongTuple } from "./tuple-operations.js";
 import { adapted, eachArm, heldBy, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
 import { partOfText } from "./runtime-calls.js";
 import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
-import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
-import { elementStorage, F64, I32, isList, type ListType, OBJECT, type ValueType } from "./types.js";
+import { elementsOf, isTuple, isTupleValue, type TupleValue, newTuple } from "./tuples.js";
+import { elementStorage, F64, I32, OBJECT, type ValueType } from "./types.js";
 
 /** The length as an `i32`; undefined for a value that has none. */
 function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
-  if (isListValue(value)) return body.builder.emitVecLenI32(value.id);
+  if (isListValue(value) || isLongTupleValue(value)) return body.builder.emitVecLenI32(value.id);
   if (isTuple(value.type)) return i32(body, value.type.elements.length);
   const { type, id } = value;
   if (isDict(type) || isView(type) || isSet(type)) return sizeOf(body, isView(type) ? type.of : type, id);
@@ -74,7 +76,8 @@ function position(body: PythonBody, of: PythonValue, given: PythonValue, failure
 /** The element at a `place` that exists. */
 export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): PythonValue {
   const { builder } = body;
-  if (isListValue(of)) return itemAt(body, of, place);
+  const list = readable(of);
+  if (isListValue(list)) return itemAt(body, list, place);
   return {
     type: "str",
     id: partOfText(body, of.id, place, builder.emitBinary("i32.add", place, i32(body, 1), I32)),
@@ -87,19 +90,25 @@ export const indexType = (type: ValueType): ValueType | undefined => {
   return isDict(of) ? of.keyType : undefined;
 };
 
+/** Whether an index of any number is good for `value`. */
+const hasPlaces = (value: PythonValue): boolean =>
+  isListValue(value) || isLongTupleValue(value) || value.type === "str";
+
 export function indexed(body: PythonBody, given: PythonValue, index: PythonValue, at: Node): PythonValue {
   const of = required(body, given, "_none_not_subscriptable");
   if (hasAny(of)) return askAny(body, "_item", [of, index], at);
   if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
-  if (!isListValue(of) && of.type !== "str") refuse(`a value of type ${of.type} has no elements`, at);
-  return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
+  if (!hasPlaces(of)) refuse(`a value of type ${of.type} has no elements`, at);
+  const kind = isLongTupleValue(of) ? "tuple" : isListValue(of) ? "list" : "string";
+  return elementAt(body, of, position(body, of, index, `_${kind}_index_error`, at));
 }
 
 function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, at: Node): PythonValue {
   const { length } = tuple.type.elements;
   const { min, max } = rangeOf(index);
-  if (index.type !== "int" || min !== max || min < -length || min >= length)
+  if (index.type === "int" && min !== max) return indexed(body, asLongTuple(body, tuple, at)!, index, at);
+  if (index.type !== "int" || min < -length || min >= length)
     refuse(`the index of a ${tuple.type} has to be a constant from ${-length} to ${length - 1}`, at);
   return elementsOf(body, tuple)(min < 0 ? min + length : min);
 }
@@ -115,7 +124,7 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
     if (length !== count) refuse(`${count} targets cannot take the ${length} values of a ${value.type}`, at);
     return places.map(elementsOf(body, value));
   }
-  if (!isListValue(value) && value.type !== "str") refuse(`a value of type ${value.type} has no elements`, at);
+  if (!hasPlaces(value)) refuse(`a value of type ${value.type} has no elements`, at);
   const size = lengthOf(body, value, at);
   // Only of a list does Python's message say how long it is.
   body.runPrelude(isListValue(value) ? "_require_count" : "_require_length", size, intConstant(body, count));
@@ -126,6 +135,19 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
 export function sliceBound(body: PythonBody, value: PythonValue, at: Node): PythonValue {
   const bound = clampedInteger(body, adapted(body, value, "int"), at);
   return bound.type === "int" ? bound : refuse(`an index has to be an int, not ${bound.type}`, at);
+}
+
+/** The part of `tuple` between two bounds that the compiler knows; undefined if it does not or the part is empty. */
+function knownPart(
+  body: PythonBody,
+  tuple: TupleValue,
+  start: PythonValue | undefined,
+  stop: PythonValue | undefined,
+): PythonValue | undefined {
+  const [first, last] = [start && constantInteger(start), stop && constantInteger(stop)];
+  if ((start && first === undefined) || (stop && last === undefined)) return undefined;
+  const places = [...tuple.type.elements.keys()].slice(first, last);
+  return places.length ? newTuple(body, places.map(elementsOf(body, tuple))) : undefined;
 }
 
 /** The part of `of` from the first of the `given` bounds to the second one, by the step that the third one says. */
@@ -142,6 +164,10 @@ export function sliced(
     if (step) refuse("a slice of an Any with a step is not supported", at);
     return askAny(body, "_part", [of, first, stop ?? intConstant(body, MAX_INT)], at);
   }
+  const part = isTupleValue(of) && !step && knownPart(body, of, start, stop);
+  if (part) return part;
+  const tuple = asLongTuple(body, of, at);
+  if (tuple) return tupleFrom(sliced(body, elementsIn(tuple), bounds, at) as ListValue);
   if (!isListValue(of) && of.type !== "str") refuse(`a slice of ${of.type} is not supported`, at);
   if (step) {
     const args = [start, stop].map((bound) => bound ?? ({ kind: "none" } as const));

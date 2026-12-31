@@ -272,7 +272,7 @@ export function sealedSites(
       const { kind, nullable } = facts.typeOf(expr);
       if (kind !== "int32" && kind !== "number") return undefined;
       if (nullable === "never") return "number";
-      return nullable === "undefined" && arrays.exist ? "optional" : undefined;
+      return nullable === "undefined" ? "optional" : undefined;
     },
     primitiveOf: (expr) => primitiveOf(facts.typeOf(expr)),
     isInt32(expr) {
