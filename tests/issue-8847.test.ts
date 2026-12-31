@@ -5,10 +5,7 @@
 // the run-time compiler in one Prepared program. Then match
 // indices, classes under the v flag and RegExp.escape.
 import { describe, expect, it } from "vitest";
-import { search } from "../src/codegen/regex/vm.js";
-import { compile } from "../src/index.js";
-import { parseFlags } from "../src/regexp-compiler/bytecode.js";
-import { compilePattern } from "../src/regexp-compiler/compile.js";
+import { allAnswers } from "./helpers/both-answers.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 /** Pattern, flags, subject. */
@@ -62,76 +59,20 @@ const ERRORS: typeof ROWS = [
   ["(?<❤>a)", "", "a"],
 ];
 
-const nodeAnswer = (pattern: string, flags: string, subject: string): unknown => {
-  try {
-    const match = new RegExp(pattern, flags).exec(subject);
-    return match && [match.index, [...match], match.groups && Object.entries(match.groups)];
-  } catch {
-    return "SyntaxError";
-  }
-};
-
-const engineAnswer = (pattern: string, flags: string, subject: string): unknown => {
-  let program: ReturnType<typeof compilePattern>;
-  try {
-    program = compilePattern(pattern, parseFlags(flags));
-  } catch {
-    return "SyntaxError";
-  }
-  const { prog, classTable, nGroups, nScratch, groupNames } = program;
-  const captures = search(prog, classTable, nGroups, subject, 0, false, nScratch);
-  if (captures === null) return null;
-  const capture = (group: number) =>
-    captures[2 * group]! < 0 ? undefined : subject.slice(captures[2 * group], captures[2 * group + 1]);
-  const numbered = Array.from({ length: nGroups }, (_, group) => capture(group));
-  const named = [...groupNames].map(([name, group]) => [name, capture(group)]);
-  return [captures[0], numbered, named.length > 0 ? named : undefined];
-};
-
 describe("#8847 RegExp pattern syntax", () => {
-  // First: the Prepared helpers below replace the direct generators.
-  describe("the direct backend, whose match results cannot read a repeated name", () => {
-    const direct = (source: string) => compile(source, { target: "standalone" });
-    const answer = async (source: string): Promise<unknown> => {
-      const { success, errors, binary } = await direct(source);
-      expect(errors.map((error) => error.message)).toEqual([]);
-      expect(success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(binary as BufferSource, {});
-      return (instance.exports.run as () => unknown)();
-    };
-
-    // The second is a unit the IR selector must leave to the direct backend, which refuses it.
-    it.each([`/(?<x>a)|(?<x>b)/.exec("b")!.groups!.x`, `String(/(?<x>a)|(?<x>b)/.test("b"))`])(
-      "refuses %s",
-      async (expression) => {
-        const { success, errors } = await direct(`export function run(): string { return ${expression}; }`);
-        const messages = errors.map((error) => error.message).join("\n");
-        expect(success).toBe(false);
-        expect(messages).toContain("duplicate capture group name");
-        expect(messages).not.toContain("IR path failed");
-      },
-    );
-
-    it("leaves one among several patterns to the run-time compiler", async () => {
-      const source = `export function run(): number {
+  it("a group name that two alternatives share", async () => {
+    const { js2, node } = await allAnswers(`
+      export function group() { return /(?<x>a)|(?<x>b)/.exec("b").groups.x; }
+      export function test() { return String(/(?<x>a)|(?<x>b)/.test("b")); }
+      export function oneOfTwo() {
         const patterns = ["(?<x>a)|(?<x>b)", "c"];
         let n = 0;
         for (let i = 0; i < patterns.length; i++) if (new RegExp(patterns[i]).test("bc")) n++;
         return n;
-      }`;
-      expect(await answer(source)).toBe(2);
-    });
-
-    it("reads no group past the match where only the pattern is static", async () => {
-      // Node answers "[a]b"; the template keeps its `$<x>`, as before repeated names compiled.
-      const source = `function flags(n: number): string { return n > 5 ? "g" : ""; }
-        export function run(): number { return "ab".replace(new RegExp("(?<x>a)|(?<x>b)", flags(0)), "[$<x>]").length; }`;
-      expect(await answer(source)).toBe("[$<x>]b".length);
-    });
-  });
-
-  it.each(ROWS)("the literal's compiler: /%s/%s on %j", (pattern, flags, subject) => {
-    expect(engineAnswer(pattern, flags, subject)).toEqual(nodeAnswer(pattern, flags, subject));
+      }
+      function flags(n) { return n > 5 ? "g" : ""; }
+      export function template() { return "ab".replace(new RegExp("(?<x>a)|(?<x>b)", flags(0)), "[$<x>]"); }`);
+    expect(js2).toEqual(node);
   });
 
   it(

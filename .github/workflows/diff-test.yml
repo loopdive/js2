@@ -47,6 +47,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Check report validation and baseline refresh
+        run: node --experimental-strip-types --test scripts/diff-test-report.test.mjs
+
       - name: Run differential harness
         run: npx tsx scripts/diff-test.ts
         # Harness exits non-zero on any non-match; that's expected on a
@@ -130,7 +133,7 @@ jobs:
   # 16 corpus files added after the freeze were in no baseline at all.
   #
   # The blocker is solved the same way every other bot that writes `main` in
-  # this repo solves it (`benchmark-refresh.yml`, `refresh-baseline.yml`): push
+  # this repo solves it (`benchmark-refresh.yml`): push
   # over SSH with the `MAIN_DEPLOY_KEY` deploy key, which the ruleset lets
   # bypass the queue.
   refresh-baseline:

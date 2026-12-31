@@ -2,14 +2,9 @@
 
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { createCodegenContext } from "../src/codegen/context/create-context.js";
-import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
 import { emitPreparedAsyncAwait } from "../src/ir/async/async-from-ast.js";
 import { ASYNC_RUNTIME_FEATURES } from "../src/ir/async-runtime-providers.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { createEmptyModule, type WasmFunction } from "../src/ir/types.js";
-import { ts } from "../src/ts-api.js";
 import {
   asAsyncStateId,
   assertPreparedIrAsyncRuntimeCurrent,
@@ -545,52 +540,6 @@ describe("#3518 complete-program runtime producers", () => {
     );
     expect(adapter?.record).toBe(record);
     expect(adapter?.target.binding).toMatchObject({ kind: "import", module: "env", field: "__get_caught_exception" });
-  });
-
-  it("reports the shared-frame prerequisite for a valid minimal settled plan before allocation", () => {
-    const input = numericAwaitProgram(true);
-    const owner = input.ir.functions[0]!;
-    const param = { value: owner.params[0]!.value, type: EXTERN };
-    const fn: IrFunction = {
-      ...owner,
-      params: [{ ...owner.params[0]!, type: EXTERN }],
-      resultTypes: [EXTERN],
-      asyncPlan: createIrAsyncPlan({
-        ...owner.asyncPlan!,
-        abi: canonicalPromiseAbi(EXTERN),
-        params: [param],
-        values: [param],
-        runtimeIntents: ["promise.capability.create", "promise.settle.fulfill"],
-      }),
-    };
-    const semantic = { ...input, ir: { functions: [fn] } };
-    expect(verifyIrAsyncPlan(fn.asyncPlan!)).toEqual([]);
-    expect(prepareWholeProgramRuntimeManifest({ ...semantic, demands: demandsFor(semantic) })).toMatchObject({
-      kind: "unsupported",
-      stage: "resolve",
-      unitId: fn.unitId,
-      detail: expect.stringContaining("valid semantic plan"),
-    });
-    const projection = prepareIrRuntimeManifest({ functions: [fn], sourceFile: "entry.ts", policy: HOST })!;
-    expect(projection.manifest.hostCapabilityRecords).toHaveLength(3);
-    const module = createEmptyModule();
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker, { target: "standalone", nativeStrings: true });
-    const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "externref" }]);
-    const before = JSON.stringify(module);
-    const existing: WasmFunction = { name: "settled", typeIdx, locals: [], body: [], exported: false };
-    expect(() =>
-      lowerPreparedIrAsyncFunction(
-        ctx,
-        projection.functions[0]!,
-        {
-          resolveFunc() {
-            throw new Error("must reject before physical reference lookup");
-          },
-        },
-        existing,
-      ),
-    ).toThrow(expect.objectContaining({ kind: "unsupported", stage: "resolve" }));
-    expect(JSON.stringify(module)).toBe(before);
   });
 
   it("requires the numeric Promise bridge without changing generic number policy", () => {

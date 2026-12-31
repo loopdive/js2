@@ -1,28 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7106 (#6972 integration census) — a RegExp literal lowers through
-// `extern.regex` → `env.RegExp_new`, which only the host-RegExp lane
-// registers. The selector admitted every literal, so a claimable body holding
-// one (`function f() { /1/g; … }`, or test262's
-// `language/statementList/block-with-statment-regexp-literal-flags.js` once
-// `<module-init>` became claimable) failed the compile with "unknown exact
-// function import env.RegExp_new" — on gc, standalone and WASI alike. The
-// literal then refused where `host-regexp-constructor` is off, the predicate
-// `new RegExp(…)` and the RegExp methods already share; standalone now lowers
-// it natively. The gc rows left with the JS host mode (#8057).
+// (#7106) A regular expression that nothing uses does no harm, in a function or between statements.
 import { describe, expect, it } from "vitest";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
-import { compile } from "../src/index.js";
-
-async function build(source: string, experimentalIR = true) {
+async function build(source: string) {
   return compile(source, {
     fileName: "test.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
     deferTopLevelInit: true,
     target: "standalone",
-    ...(experimentalIR ? {} : { experimentalIR: false }),
   } as Parameters<typeof compile>[1]);
 }
 
@@ -31,10 +18,10 @@ async function run(result: Awaited<ReturnType<typeof build>>): Promise<number> {
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
   (result.importObject as { setInstance?: (i: WebAssembly.Instance) => void } | undefined)?.setInstance?.(instance);
   (instance.exports.__module_init as (() => void) | undefined)?.();
-  return (instance.exports.run as () => number)();
+  return wrapCompiledExports(result, instance).run!() as number;
 }
 
-describe("#7106 — a RegExp literal refuses before claiming off the host-RegExp lane", () => {
+describe("#7106: a regular expression that nothing uses", () => {
   const inFunction = `function f() { /1/g; return 1; }
 export function run() { return f(); }`;
   const atTopLevel = `var x = { length: 3000 };
@@ -42,19 +29,14 @@ export function run() { return f(); }`;
 /1/g;
 export function run() { return x.length === 3000 ? 1 : 0; }`;
 
-  // The standalone native RegExp lowering now claims `f` itself; what this pins is that the literal
-  // never fails the compile after a claim (the #7106 "unknown exact function import" error).
-  it("compiles a literal in a function body with no post-claim error (standalone)", async () => {
-    const result = await build(inFunction);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(await run(result)).toBe(1);
-  }, 60_000);
-
-  it("leaves the module initializer with a literal to legacy, with no post-claim error (standalone)", async () => {
-    const result = await build(atTopLevel);
-    const init = (result.irOutcomes ?? []).find((entry) => entry.displayName === "<module-init>");
-    expect(init?.irBodyEmitted).toBe(false);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(await run(result)).toBe(await run(await build(atTopLevel, false)));
-  }, 60_000);
+  it.each([
+    ["in a function", inFunction],
+    ["between statements", atTopLevel],
+  ])(
+    "%s",
+    async (_name, source) => {
+      expect(await run(await build(source))).toBe(1);
+    },
+    120_000,
+  );
 });

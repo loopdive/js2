@@ -9,6 +9,11 @@ import { ts } from "../../ts-api.js";
 import type { CompileError } from "../../index.js";
 import { markModuleGoalSourceFile } from "./predicates.js";
 
+/** What the text of a source file does not tell about it; see the fields of the same names below. */
+export type EarlyErrorOptions = Partial<
+  Pick<EarlyErrorContext, "moduleGoal" | "scriptGoal" | "scriptTopLevel" | "isFunctionBody">
+>;
+
 export interface EarlyErrorContext {
   /** The source file being validated. */
   readonly sourceFile: ts.SourceFile;
@@ -36,6 +41,8 @@ export interface EarlyErrorContext {
    * reports a module.
    */
   readonly scriptTopLevel: boolean;
+  /** The file is the body of a function, as Node makes one of a CommonJS module: it may `return` at its top level. */
+  readonly isFunctionBody: boolean;
   /** Accumulated errors (rules may push warnings/errors directly). */
   readonly errors: CompileError[];
   /** 1-based line/column for a node. */
@@ -45,10 +52,7 @@ export interface EarlyErrorContext {
 }
 
 /** Build an EarlyErrorContext for a source file, with a fresh error array. */
-export function createEarlyErrorContext(
-  sourceFile: ts.SourceFile,
-  opts?: { moduleGoal?: boolean; scriptGoal?: boolean; scriptTopLevel?: boolean },
-): EarlyErrorContext {
+export function createEarlyErrorContext(sourceFile: ts.SourceFile, opts?: EarlyErrorOptions): EarlyErrorContext {
   const errors: CompileError[] = [];
   // (#6491 r2) Module code is strict (§11.2.2). Registered BEFORE any rule
   // runs, so `isStrictMode`'s memo cannot hold a pre-mark answer for this file.
@@ -65,6 +69,7 @@ export function createEarlyErrorContext(
     moduleGoal: opts?.moduleGoal === true,
     scriptGoal: opts?.scriptGoal === true,
     scriptTopLevel: opts?.scriptTopLevel === true,
+    isFunctionBody: opts?.isFunctionBody === true,
     errors,
     pos,
     addError,

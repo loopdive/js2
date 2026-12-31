@@ -37,9 +37,11 @@ describe("#9518 the page on Python imports", () => {
   });
 
   it("shows sources that the compiler still takes", async () => {
-    const files = Object.fromEntries(
-      ["main.ts", "readings.py"].map((file) => [file, readFileSync(resolve(DEMO, "program", file), "utf8")]),
-    );
+    const readText = (file: string) => readFileSync(resolve(import.meta.dirname, "..", file), "utf8");
+    const files = {
+      "main.ts": readText("scripts/python-import/main.ts"),
+      "readings.py": readText("website/playground/programs/python/readings/readings.py"),
+    };
     expect((await compileMulti(files, "main.ts", { ir: true })).errors).toEqual([]);
   });
 });

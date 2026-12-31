@@ -6,12 +6,18 @@ import { OP, SECTION, TYPE } from "../emit/opcodes.js";
 import { readEnv } from "../env.js";
 import { ByteReader, type Limits } from "./byte-reader.js";
 import { copyBody, copyConstantExpression, type IndexMap } from "./instructions.js";
-import { IMPORT_SPACES, type LinkLayout } from "./layout.js";
+import { IMPORT_SPACES, type LinkLayout, type ModuleLayout } from "./layout.js";
 import type { ElementEntry, ExportEntry, ImportEntry, ParsedObject } from "./reader.js";
+
+/** The part of a {@link LinkLayout} that decides about the bytes. */
+export interface EmitLayout {
+  readonly modules: readonly Pick<ModuleLayout, "map">[];
+  readonly hostImports: readonly { readonly module: Pick<ModuleLayout, "map">; readonly entry: ImportEntry }[];
+}
 
 export function emitLinked(
   parsed: readonly ParsedObject[],
-  layout: LinkLayout,
+  layout: EmitLayout,
   exports: readonly ExportEntry[],
 ): Uint8Array {
   const enc = new WasmEncoder();
@@ -36,7 +42,7 @@ export function emitLinked(
     s.vector(type.params, (param) => s.byte(param));
     s.vector(type.results, (result) => s.byte(result));
   });
-  section(SECTION.import, layout.hostImports, ({ module, entry }, s) => emitImport(s, entry, module.map));
+  section(SECTION.import, [...layout.hostImports], ({ module, entry }, s) => emitImport(s, entry, module.map));
   section(SECTION.function, functionTypes, (type, s) => s.u32(type));
   section(
     SECTION.table,
@@ -146,8 +152,8 @@ function startBody(starts: number[]): Uint8Array {
   return body.finish();
 }
 
-function emitLimits(s: WasmEncoder, { min, max }: Limits): void {
-  s.byte(max === undefined ? 0 : 1);
+function emitLimits(s: WasmEncoder, { min, max, shared }: Limits): void {
+  s.byte(shared ? 3 : max === undefined ? 0 : 1);
   s.u32(min);
   if (max !== undefined) s.u32(max);
 }
@@ -169,7 +175,7 @@ function emitImport(s: WasmEncoder, entry: ImportEntry, map: IndexMap): void {
       emitLimits(s, { min: entry.tableMin!, max: entry.tableMax });
       return;
     case "memory":
-      emitLimits(s, { min: entry.memoryMin!, max: entry.memoryMax });
+      emitLimits(s, { min: entry.memoryMin!, max: entry.memoryMax, shared: entry.memoryShared });
       return;
     case "global":
       s.byte(entry.globalType!);

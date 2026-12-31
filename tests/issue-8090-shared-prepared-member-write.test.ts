@@ -3,14 +3,15 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
-// Both carrier roots must reach the same Set. In particular a closure cannot fall
-// through to the last primitive arm when the ordinary-carrier test fails.
+// A site sets an ordinary object's property itself and leaves a closure and every primitive to the
+// program's shared write (#9768). A closure cannot fall through to the last primitive arm there.
 const source = `
   "use strict";
   function mark(target) { target.extra = 17; }
@@ -117,7 +118,7 @@ function run(binary: Uint8Array) {
   return exports;
 }
 
-it("shares one live Set across ordinary and callable receivers and keeps the arguments check", async () => {
+it("sets an ordinary object in place, leaves other receivers to the shared write and keeps the arguments check", async () => {
   expect(runInNewContext(source + "\n[score, fallback]")).toEqual([14, 2]);
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
@@ -156,23 +157,22 @@ it("shares one live Set across ordinary and callable receivers and keeps the arg
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     run(result.binary);
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing prepared Wasm emission");
     const mod = structuredClone(captured);
     const writes = instrument(mod, "mark");
     const special = instrument(mod, "writeArguments");
     const exports = run(binaryEmitter.emitBinary(mod));
     expect(special(exports)).toEqual({
-      __typeof_function: [2],
-      "js.object.has-own": [1],
+      // `caller`, then (#9735) `prototype`.
+      "js.object.has-own": [1, 1],
+      "js.object.is-ordinary-carrier": [2],
       "js.object.set": [1, 1],
     });
-    // Three ordinary receivers bypass the closure probe. All five primitive
-    // receivers leave before Set, including null and undefined.
+    // The three ordinary receivers reach the Set, the other eight none.
     expect(writes(exports)).toEqual({
       "js.object.is-ordinary-carrier": [11],
-      __typeof_function: [8],
-      "js.object.set": [6],
+      "js.object.set": [3],
     });
   } finally {
     emission.mockRestore();

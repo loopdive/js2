@@ -60,9 +60,6 @@ describe("#6876 in-branch require hoist", () => {
     expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     (instance.exports as { __module_init?: () => void }).__module_init?.();
-    const v = (instance.exports as { v: () => unknown }).v();
-    // A raw standalone export hands JS the native string struct; compare via
-    // the module's own test bridge when present, else just require non-null.
-    expect(v).not.toBeNull();
+    expect((wrapCompiledExports(result, instance) as { v: () => unknown }).v()).toBe("dev");
   });
 });

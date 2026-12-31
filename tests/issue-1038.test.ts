@@ -13,16 +13,15 @@
  * behavior that some test262 assertions implicitly rely on.
  */
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 async function runTest(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "test.ts" });
   expect(result.success, `CE: ${result.errors?.[0]?.message}`).toBe(true);
-  const imports = buildImports(result.imports!, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-  return (instance.exports as Record<string, CallableFunction>).test?.();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, CallableFunction>).test?.();
 }
 
 describe("issue-1038: Function.prototype.bind", () => {

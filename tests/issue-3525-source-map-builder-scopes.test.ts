@@ -325,7 +325,7 @@ describe("requested lexical builder source-origin DATA scopes", () => {
       valid(fn);
       expect(all(fn).filter((instr) => instr.kind === "string.const")).toHaveLength(1);
       expect(registry?.size ?? 0).toBe(hasRegistry ? 1 : 0);
-      expect(fn.valueCount).toBeGreaterThan(2);
+      expect(fn.valueCount).toBe(2);
     },
   );
   it("retains an explicit richer origin and enriches matching diagnostic coordinates only", () => {

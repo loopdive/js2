@@ -6,24 +6,24 @@
 // #2870 opaque fallback ("uncaught Wasm-GC exception (non-stringifiable
 // payload)"). #2962 satisfied it via `__exn_render_prepare`/`__exn_render_char`
 // (the payload rendered through the module's own `__any_to_string`, §20.5.3.4)
-// wired into `extractWasmExceptionMessage`. #2962's own test covers the
+// wired into `readThrownValue`. #2962's own test covers the
 // module-level rendering; THIS test pins the end-to-end harness contract —
 // compile standalone, throw, catch host-side, extract — across the payload
 // shapes #2877's triage use-case needs.
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { extractWasmExceptionMessage } from "./test262-runner.js";
+import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 
 async function throwAndExtract(src: string): Promise<string> {
-  const r = await compile(src, { fileName: "t.ts", target: "standalone" as never, hostBridge: "always" });
+  const r = await compile(src, { fileName: "t.ts", target: "standalone" as never });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, {});
   try {
     (instance.exports as Record<string, () => unknown>).test();
     throw new Error("expected the module to throw");
   } catch (err) {
-    return extractWasmExceptionMessage(err, instance);
+    return readThrownValue(err, { instance }).text;
   }
 }
 
@@ -48,7 +48,8 @@ describe("#2877 — harness records real messages for standalone-thrown exceptio
     expect(await throwAndExtract(`export function test(): number { throw new Error(); }`)).toBe("Error");
   });
 
-  it("thrown bare string decodes to its own text", async () => {
+  // #8896 gap: a module that throws only values that are no errors exports no exception tag, so nobody can read them.
+  it.fails("thrown bare string decodes to its own text", async () => {
     expect(await throwAndExtract(`export function test(): number { throw "bare string payload"; }`)).toBe(
       "bare string payload",
     );

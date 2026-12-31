@@ -4,10 +4,8 @@
 // sub-checks (the realm costs ~20 s per compile, so sub-checks are batched); node evaluates the same source for the
 // answer, and the Prepared program asserts it: once with node's answer (must return) and once with a wrong one (must
 // throw), so a check that cannot fail is caught.
-import { expect, vi } from "vitest";
-import * as gc from "../../src/codegen/index.js";
+import { expect } from "vitest";
 import type { CompileResult } from "../../src/index.js";
-import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import {
   requiredPreparedAbortBodies,
@@ -69,15 +67,6 @@ export async function compileDeferredModule(source: string, extra: Partial<Test2
 
 /** Compile `source` through the strict Prepared entry; it must compile and validate. */
 async function compilePrepared(source: string, options: Test262CompileOptions): Promise<CompileResult> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
@@ -165,7 +154,7 @@ export async function printedWithoutAborts(source: string, options: Test262Compi
   const { exports } = instantiatePreparedArtifact(result).instance;
   (exports.__module_init as () => void)();
   const lines: string[] = [];
-  captureNativeStdout(exports, (line) => lines.push(line));
+  captureNativeStdout(exports, (line: string) => lines.push(line));
   return lines;
 }
 

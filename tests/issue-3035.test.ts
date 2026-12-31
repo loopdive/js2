@@ -1,28 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * #3035 (#2980 class 1) — `.then`/`.catch` on a non-native `$Promise`
- * receiver, under the standalone carrier-widen measurement, falls back to
- * the host `.then` path instead of an unconditional TRAPPING `ref.cast`.
- *
- * `emitStandalonePromiseThen` (src/codegen/async-scheduler.ts) casts its
- * receiver to the native `$Promise` struct. Under
- * `JS2WASM_ASYNC_CARRIER_WIDEN=1` that lowering activates for
- * `--target standalone` too — but several real constructs produce a `.then`
- * receiver that is NOT a native `$Promise` even then: the deferred
- * combinators `Promise.allSettled`/`Promise.any` (promise-combinators.ts only
- * lowers `all`/`race` natively) route through the host `Promise_allSettled`/
- * `Promise_any` import, whose result in the test harness IS a real JS
- * `Promise`, not our GC struct. This was the dominant #2980 decision-measure
- * residual (class 1, −18/60 in the original corpus measure).
- *
- * `JS2WASM_ASYNC_CARRIER_WIDEN` is read ONCE at module load time in
- * `src/codegen/async-scheduler.ts`, so it must be set before `../src/index.js`
- * is ever imported in this process. vitest.config.ts gives every test FILE
- * its own fork process (`singleFork: false` / per-file isolation), so setting
- * it here as the first statement does not leak into other test files.
- */
-process.env.JS2WASM_ASYNC_CARRIER_WIDEN = "1";
-
+/** #3035: `.then` and `.catch` on the results of every promise combinator. */
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";

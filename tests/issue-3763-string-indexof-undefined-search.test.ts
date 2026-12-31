@@ -7,7 +7,7 @@ async function runGc(source: string): Promise<unknown> {
   // The Test262 harness shape exercises the legacy receiver-method lowering
   // fixed by #3763. Pin it here so small probe functions are not claimed by
   // the separate experimental-IR string-call path.
-  const result = await compile(source, { experimentalIR: false, skipSemanticDiagnostics: true } as never);
+  const result = await compile(source, { skipSemanticDiagnostics: true } as never);
   if (!result.success) throw new Error(result.errors?.[0]?.message ?? "compile failed");
   const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
   return (instance.exports as { test(): unknown }).test();

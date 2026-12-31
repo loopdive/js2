@@ -43,26 +43,23 @@ const DEAD_ZONES = [
   "let r = 0; for (let i = 0; i < 2; i++) { try { r += (a * 3 + (m | 0)) | 0; } catch (e) { r -= 7; } let a = n | 0; r += a; } return r;",
 ];
 
-// The second copy writes a typed array, which the IR refuses: the ordinary path then lowers it as legacy does.
+// The second copy also writes a typed array.
 const functions = (bodies: string[]) =>
   bodies.flatMap((body, index) => [
     `export function run${index}(n: number, m: number): number { ${body} }`,
     `export function typed${index}(n: number, m: number): number { const u = new Uint8Array(4); u[0] = n; ${body} }`,
   ]);
 
-async function instantiate(source: string, options: { experimentalIR?: false }) {
-  const result = await compile(source, { fileName: "t.ts", target: "standalone", ...options });
+async function instantiate(source: string) {
+  const result = await compile(source, { fileName: "t.ts", target: "standalone" });
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
   return { wat: result.wat, exports: exports as Record<string, (...args: number[]) => number> };
 }
 
-describe.each([
-  ["ordinary path", {}],
-  ["legacy lowering", { experimentalIR: false } as const],
-])("#8485 ToInt32 on the %s", (_, options) => {
+describe("#8485 ToInt32", () => {
   it("computes what JS computes", async () => {
-    const { exports } = await instantiate(functions(BODIES).join("\n"), options);
+    const { exports } = await instantiate(functions(BODIES).join("\n"));
     BODIES.forEach((body, index) => {
       const inJs = new Function("n", "m", body) as (n: number, m: number) => number;
       for (const name of [`run${index}`, `typed${index}`])
@@ -75,7 +72,7 @@ describe.each([
   });
 
   it("throws for an int32 local that is not initialized yet", async () => {
-    const { exports } = await instantiate(functions(DEAD_ZONES).join("\n"), options);
+    const { exports } = await instantiate(functions(DEAD_ZONES).join("\n"));
     DEAD_ZONES.forEach((body, index) => {
       const expected = (new Function("n", "m", body) as (n: number, m: number) => number)(5, 9);
       expect([exports[`run${index}`]!(5, 9), exports[`typed${index}`]!(5, 9)], body).toEqual([expected, expected]);
@@ -86,7 +83,6 @@ describe.each([
     const { exports } = await instantiate(
       `let log = 0; function f(x: number): number { log = log * 10 + x; return x + 0.5; }
        export function run(n: number): number { const a = n | 0; const r = (a + ((f(1) & f(3)) ^ (f(2) | f(4)))) | 0; return log * 100 + r; }`,
-      options,
     );
     exports.__module_init?.();
     expect(exports.run!(0)).toBe(132400 + ((1 & 3) ^ (2 | 4)));
@@ -95,7 +91,6 @@ describe.each([
   it("adds to an int32 sum without leaving i32", async () => {
     const { wat } = await instantiate(
       `export function run(n: number, x: number): number { let s = 0; for (let k = 0; k < 9; k++) s = (s + (x ^ (n >>> 3))) | 0; return s; }`,
-      options,
     );
     const start = wat.indexOf("(func $run ");
     const body = wat.slice(start, wat.indexOf("(func ", start + 6));

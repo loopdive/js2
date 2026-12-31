@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
-import type { Expression, Statement } from "./syntax.js";
-import { nameOf } from "./typed-subset.js";
+import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -14,37 +13,124 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
   const locals: string[] = [];
   eachStatement(statements, (statement) => {
     if (statement.kind === "global") globals.push(...statement.names);
-    else if (statement.kind === "for") locals.push(nameOf(statement.target));
-    else if ((statement.kind === "assign" || statement.kind === "augmented") && statement.target.kind === "name")
-      locals.push(statement.target.name);
+    else if (statement.kind === "for") locals.push(...namesIn(statement.target));
+    else if (statement.kind === "try") locals.push(...handledNames(statement));
+    else if (statement.kind === "assign")
+      locals.push(...[statement.target, ...(statement.also ?? [])].flatMap(namesIn));
+    else if (statement.kind === "augmented") locals.push(...namesIn(statement.target));
   });
   return { globals, locals };
 }
 
 /** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */
-function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
+export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
-    if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
+    if (statement.kind === "if") eachStatement(statement.then, visit);
     else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
+    else if (statement.kind === "try") {
+      eachStatement(statement.body, visit);
+      for (const handler of statement.handlers) eachStatement(handler.body, visit);
+    }
+    if ("otherwise" in statement) eachStatement(statement.otherwise, visit);
+    if (statement.kind === "try") eachStatement(statement.last, visit);
   }
+}
+
+/** The expressions of one kind in the code of a function, without those in functions, lambdas and classes in it. */
+export function expressionsIn<K extends Expression["kind"]>(code: unknown, kind: K): readonly ExpressionOf<K>[] {
+  if (typeof code !== "object" || code === null) return [];
+  if (Array.isArray(code)) return code.flatMap((each) => expressionsIn(each, kind));
+  const node = code as Expression | Statement;
+  if (node.kind === "function" || node.kind === "class" || node.kind === "lambda") return [];
+  const inside = Object.values(node).flatMap((each) => expressionsIn(each, kind));
+  return node.kind === kind ? [node as ExpressionOf<K>, ...inside] : inside;
+}
+
+/** The names that code loses: Python deletes what stands behind `as` at the end of the handler. */
+export function deletedNames(statements: readonly Statement[]): ReadonlySet<string> {
+  const names: string[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "try") names.push(...handledNames(statement));
+  });
+  return new Set(names);
+}
+
+/** The names behind `as` of a `try`. */
+const handledNames = ({ handlers }: StatementOf<"try">): readonly string[] =>
+  handlers.flatMap(({ name }) => name ?? []);
+
+/** Whether there is a `try` in `statements` or in a definition there. */
+export function hasTry(statements: readonly Statement[]): boolean {
+  let found = false;
+  eachStatement(statements, (statement) => {
+    found ||= statement.kind === "try";
+    if (statement.kind === "function" || statement.kind === "class") found ||= hasTry(statement.body ?? []);
+  });
+  return found;
+}
+
+/** What the statements `name = value` assign; undefined if other statements assign `name` too. */
+export function valuesOf(statements: readonly Statement[], name: string): readonly Expression[] | undefined {
+  const values: Expression[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "assign" && !statement.also && namesIn(statement.target).includes(name))
+      if (statement.target.kind === "name") values.push(statement.value);
+  });
+  return assignedNames(statements).locals.filter((each) => each === name).length === values.length ? values : undefined;
+}
+
+/** Whether the code can raise `StopIteration`, which a generator takes. */
+export function raisesStop(code: unknown): boolean {
+  if (typeof code !== "object" || code === null) return false;
+  const { kind, name, callee } = code as { kind?: unknown; name?: unknown; callee?: Expression };
+  if (kind === "name" && name === "StopIteration") return true;
+  if (kind === "call" && callee!.kind === "name" && callee!.name === "next") return true;
+  return Object.values(code).some(raisesStop);
+}
+
+/** Whether the code declares a type anywhere. The parser gives a type to `self`, at the place of the name itself. */
+export function hasAnnotation(code: unknown): boolean {
+  if (typeof code !== "object" || code === null) return false;
+  const { annotation, returns, position } = code as {
+    annotation?: Annotation;
+    returns?: Annotation;
+    position?: unknown;
+  };
+  const isWritten = !!annotation && annotation.position !== position;
+  return isWritten || !!returns || Object.values(code).some(hasAnnotation);
+}
+
+/** Whether a function with this body can return more than None. */
+export function returnsValue(body: readonly Statement[]): boolean {
+  let found = false;
+  eachStatement(body, (statement) => {
+    found ||= statement.kind === "return" && statement.value !== undefined && statement.value.kind !== "none";
+  });
+  return found;
+}
+
+/** The names that an assignment to `target` binds. */
+export function namesIn(target: Expression): readonly string[] {
+  if (target.kind === "name") return [target.name];
+  if (target.kind === "starred") return namesIn(target.value);
+  return target.kind === "tuple" || target.kind === "list" ? target.elements.flatMap(namesIn) : [];
 }
 
 /** All names that `statements` make local to the function they are the body of. */
 export function localNames(statements: readonly Statement[]): ReadonlySet<string> {
-  const globals: string[] = [];
+  const outer: string[] = [];
   const locals: string[] = [];
   const bind = (target: Expression | undefined): void => {
-    if (target?.kind === "name") locals.push(target.name);
-    else if (target?.kind === "starred") bind(target.value);
-    else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
+    if (target) locals.push(...namesIn(target));
   };
   eachStatement(statements, (statement) => {
     if ("target" in statement) bind(statement.target);
     switch (statement.kind) {
       case "global":
-        globals.push(...statement.names);
+      case "nonlocal":
+        outer.push(...statement.names);
         return;
       case "function":
       case "class":
@@ -59,6 +145,9 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
       case "assign":
         statement.also?.forEach(bind);
         return;
+      case "try":
+        locals.push(...handledNames(statement));
+        return;
       case "with":
         statement.items.forEach(({ target }) => bind(target));
         return;
@@ -66,5 +155,6 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
         statement.targets.forEach(bind);
     }
   });
-  return new Set(locals.filter((name) => !globals.includes(name)));
+  locals.push(...expressionsIn(statements, "named").map(({ target }) => target.name));
+  return new Set(locals.filter((name) => !outer.includes(name)));
 }

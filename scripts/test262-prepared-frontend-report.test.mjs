@@ -24,7 +24,6 @@ const job = {
   isRuntimeNegative: false,
   negativePhase: "parse",
   expectedErrorType: "SyntaxError",
-  originalHarness: true,
 };
 function message(overrides = {}) {
   return {
@@ -200,7 +199,6 @@ test("rejects accessor/inherited DATA without invoking getters", () => {
 test("does not accept mixed emission/execution packets or generic compiler failures", () => {
   for (const extra of [
     { preparedExecutionReport: {} },
-    { preparedReport: {} },
     { runtimeNegativePass: true },
     { binary: new Uint8Array([0]) },
     { status: "compile_error" },

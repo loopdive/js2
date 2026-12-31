@@ -2,7 +2,7 @@
 /** The verdict of one of Node's test files, from what was observed of its compile and run. Pure. */
 import type { Loss } from "../ir-census/pool.mts";
 
-export const STATUSES = ["pass", "fail", "compile-refusal", "timeout", "out-of-scope"] as const;
+export const STATUSES = ["pass", "fail", "compile-refusal", "timeout", "out-of-scope", "platform-skip"] as const;
 export type Status = (typeof STATUSES)[number];
 
 /** What a measurement is doing, once it has read the program. */
@@ -17,8 +17,10 @@ export interface Observation {
   readonly refusal?: string;
   /** What the program threw or trapped with; absent when it returned. */
   readonly thrown?: string;
-  /** Why the test did not run to the end it has in Node (a skip, or the end that the script tells of). */
+  /** Why the test did not run to the end it has in Node. */
   readonly ending?: string;
+  /** The TAP plan printed by common.skip in an otherwise completed script. */
+  readonly skipped?: string;
   /** What a finished program could still have failed at, unseen. */
   readonly unverified: readonly string[];
 }
@@ -37,6 +39,10 @@ export function verdictOf(observation: Observation): Verdict {
   if (refusal !== undefined) return { status: "compile-refusal", reason: refusal };
   const failure = thrown ?? ending;
   if (failure !== undefined) return { status: "fail", reason: failure };
+  // The guest reports Linux even on another host. Keep other skips visible as failures.
+  if (observation.skipped === "1..0 # Skipped: Windows only")
+    return { status: "platform-skip", reason: observation.skipped };
+  if (observation.skipped !== undefined) return { status: "fail", reason: observation.skipped };
   if (unverified.length > 0) return { status: "fail", reason: `finished, but unverified: ${unverified[0]}` };
   return { status: "pass" };
 }

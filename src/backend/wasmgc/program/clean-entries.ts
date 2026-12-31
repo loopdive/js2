@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import { type Packed, packFunction } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { freeName } from "./function-names.js";
+
+const GLOBAL_WRITE = opNumber("global.set");
 
 /**
  * (#8731) Every export starts with the invocation state (`this`, the argument count, the extra arguments, the record
@@ -13,12 +16,16 @@ import { freeName } from "./function-names.js";
  * the host's next entry. The reset stands at the start, since a throw skips the end of an entry, and beside the
  * function, since a call from the program keeps its state.
  */
-export function cleanEntries<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M, slots: InvocationContextSlots): M {
+export function cleanEntries<M extends Packed<PhysicalModuleStorage<NeutralInstr>>>(
+  mod: M,
+  slots: InvocationContextSlots,
+): M {
+  const { code } = mod;
   const state = new Set([...slots.globals, ...slots.constructRecord]);
   const written = new Set<number>();
   for (const fn of mod.functions)
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "global.set" && state.has(op.index)) written.add(op.index);
+    code.walk(fn.list, (row) => {
+      if (code.op[row] === GLOBAL_WRITE && state.has(code.word(row, 0))) written.add(code.word(row, 0));
     });
   if (written.size === 0) return mod;
   const reset = [...written].flatMap((index): NeutralInstr[] => [
@@ -38,17 +45,19 @@ export function cleanEntries<M extends PhysicalModuleStorage<NeutralInstr>>(mod:
     const type = definition.kind === "sub" ? definition.type : definition;
     if (type.kind !== "func") throw new Error("an export of a type that is no function");
     const index =
-      functions.push({
-        name: freeName(names, `${fn.name}__entry`),
-        exported: true,
-        typeIdx: fn.typeIdx,
-        locals: [],
-        body: [
-          ...reset,
-          ...type.params.map((_, param): PlainInstr => ({ op: "local.get", index: param })),
-          { op: "call", funcIdx: handle },
-        ],
-      }) - 1;
+      functions.push(
+        packFunction(code, {
+          name: freeName(names, `${fn.name}__entry`),
+          exported: true,
+          typeIdx: fn.typeIdx,
+          locals: [],
+          body: [
+            ...reset,
+            ...type.params.map((_, param): PlainInstr => ({ op: "local.get", index: param })),
+            { op: "call", funcIdx: handle },
+          ],
+        }),
+      ) - 1;
     entries.set(f, index);
     return index;
   };

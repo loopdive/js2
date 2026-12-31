@@ -53,6 +53,9 @@ class Http2Stream extends StreamBase {
   #headers = [];
   headersKind;
   #headersSize = 0;
+  /** What later settings say holds for later streams. */
+  #mostHeaders;
+  #mostHeaderBytes;
   #keptHeadersSize = 0;
 
   /** The parts of the body that the program has and may not have read yet. */
@@ -67,6 +70,8 @@ class Http2Stream extends StreamBase {
     this.#session = session;
     this.#id = id;
     this.headersKind = kind;
+    this.#mostHeaders = session.mostHeaders;
+    this.#mostHeaderBytes = session.mostHeaderBytes();
     if (options & STREAM_OPTION_GET_TRAILERS) this.#hasTrailers = true;
     if (options & STREAM_OPTION_EMPTY_PAYLOAD) this.shutdown();
     session.addStream(this);
@@ -87,10 +92,10 @@ class Http2Stream extends StreamBase {
     this.headersKind = kind;
   }
   /** False where there are too many. */
-  addHeader(name, value, isSensitive, most, mostBytes) {
+  addHeader(name, value, isSensitive) {
     if (name === "") return true;
     const size = name.length + value.length + HEADER_SIZE;
-    const isTooMuch = this.#headers.length === most || this.#headersSize + size > mostBytes;
+    const isTooMuch = this.#headers.length === this.#mostHeaders || this.#headersSize + size > this.#mostHeaderBytes;
     if (isTooMuch || !this.#session.hasMemory(size)) return false;
     this.#headers.push({ name, value, isSensitive });
     this.#headersSize += size;

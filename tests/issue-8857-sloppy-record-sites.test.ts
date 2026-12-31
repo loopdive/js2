@@ -280,7 +280,15 @@ describe("#8857 named sites of sloppy compact records", () => {
       const added = ["__sloppy_receiver", "__create_compact_record", "__fill_property_site", "__missed_owner_read"];
       expect(watFunctionNames(wat)).toEqual(expect.arrayContaining(added));
       expect(watCallTargets(wat, wat).filter((name) => name === "__bind_this")).toHaveLength(1);
-      expect(watCallTargets(wat, wat).filter((name) => name === "__sloppy_receiver").length).toBeGreaterThan(5);
+      // Three constructors and the two reachable name methods normalize once each.
+      const receivers = watFunctionNames(wat).flatMap((name) =>
+        watCallTargets(wat, watFunction(wat, name))
+          .filter((target) => target === "__sloppy_receiver")
+          .map(() => name),
+      );
+      expect(receivers).toEqual(expect.arrayContaining(["A", "B", "C"]));
+      expect(receivers).toHaveLength(5);
+      expect(new Set(receivers).size).toBe(5);
     },
     SLOW,
   );
@@ -296,7 +304,10 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
       const reads = watFunctionNames(wat)
         .filter((name) => /\bsolo\b/.test(name))
         .map((name) =>
-          watCallTargets(wat, watFunction(wat, name)).filter((target) => target.endsWith("js.object.get")),
+          // (#10003) Either the Get itself or the shared read, which tests the kind of the receiver first.
+          watCallTargets(wat, watFunction(wat, name)).filter((target) =>
+            /(js\.object\.get|__get_with_property_read_base)$/.test(target),
+          ),
         );
       expect(reads.flat()).toHaveLength(1);
     },
@@ -320,10 +331,33 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
     SLOW,
   );
 
-  // What a module needs before it holds records: `new`, and a constructor in a module variable that writes two fields or
-  // more, or any initializer of three.
+  // (#10675) The conditional construction alone does not identify a constructor.
+  const mixed = (known: string) => `
+    var out = [], bag = {x: 1, y: 2, z: 3};
+    function Wide(v) { ${Array.from({ length: 12 }, (_, i) => `this.f${i} = v;`).join(" ")} }
+    function Small(a, b, c) { this.a = a; this.b = b; this.c = c; }
+    function make(C) { return new C(4, 5, 6, 7); }
+    function read(o) { return o.a; }
+    ${known}
+    var item = make(bag.x ? Small : Wide);
+    out.push(read(item)); item.a = 8; out.push(read(item));
+    delete item.a; Small.prototype.a = 9; out.push(read(item));
+    out.push(bag.y); out = out.join();`;
+  const wide = "out.push(new Wide(3).f3);";
+  const rejected = mixed(wide);
+  it(
+    "reads a changed field and its inherited replacement without record caches",
+    async () => {
+      await agreesWithNode(ORDINARY_INSTANCES + rejected, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
+
   const POINT = `function P(x, y) { this.x = x; this.y = y; } P.prototype.sum = function () { return this.x + this.y; };`;
   it.each([
+    ["only an unknown constructor", mixed(""), true],
+    ["only wide resolved constructors beside a dynamic one", rejected, false],
+    ["a small resolved constructor as well", mixed(wide + "out.push(read(new Small(7, 8, 9)));"), true],
     ["a constructor of two fields", `${POINT} var p = new P(1, 2); if (p.x !== 1 || p.sum() !== 3) throw 1;`, true],
     ["the same constructor, only called", `${POINT} var o = {}; P.call(o, 1, 2); if (o.x !== 1) throw 1;`, false],
     ["a constructor of one field", `function E(m) { this.m = m; } var e = new E(1); if (e.m !== 1) throw 1;`, false],

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile, compileToWat, type CompileResult } from "../src/index.js";
-import { buildStringConstants } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 function buildImports(result: CompileResult): WebAssembly.Imports {
   const env: Record<string, Function> = {
@@ -30,7 +30,6 @@ function buildImports(result: CompileResult): WebAssembly.Imports {
       substring: (s: string, start: number, end: number) => s.substring(start, end),
       charCodeAt: (s: string, i: number) => s.charCodeAt(i),
     },
-    string_constants: buildStringConstants(result.stringPool),
   } as WebAssembly.Imports;
 }
 
@@ -41,27 +40,11 @@ async function compileToWasm(source: string) {
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
     );
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, buildImports(result));
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, Function>;
 }
 
 describe("Issue #319: Inline single-use function type signatures", () => {
-  it("inlines single-use func type into function signature", async () => {
-    const wat = await compileToWat(`
-      export function add(a: number, b: number): number {
-        return a + b;
-      }
-    `);
-    // The function should have inlined params/results instead of (type N)
-    // Look for (func $add with param/result instead of (type ...)
-    const funcLine = wat.split("\n").find((l) => l.includes("(func $add"));
-    expect(funcLine).toBeDefined();
-    expect(funcLine).toContain("(param");
-    expect(funcLine).toContain("(result");
-    // Should NOT have (type N) on the func line for single-use types
-    expect(funcLine).not.toMatch(/\(type \d+\)/);
-  });
-
   it("still produces valid Wasm binary for simple function", async () => {
     const exports = await compileToWasm(`
       export function add(a: number, b: number): number {

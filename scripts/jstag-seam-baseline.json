@@ -1,13 +1,8 @@
 {
-  "generated": "2026-12-19T09:20:04.318Z",
+  "generated": "2026-12-26T10:38:39.325Z",
   "totals": {
-    "valueImports": 1,
-    "refs": 30
+    "valueImports": 0,
+    "refs": 0
   },
-  "files": {
-    "src/legacy/ir-bridge/integration.ts": {
-      "valueImports": 1,
-      "refs": 30
-    }
-  }
+  "files": {}
 }

@@ -1,29 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#3613) ONE renderer for a thrown Wasm payload, shared by every test262
-// execution lane.
-//
-// Why this file exists
-// --------------------
-// The local in-process runner (`tests/test262-runner.ts`, used by
-// `runTest262File`, the baseline validator and ~40 issue tests) and the
-// authoritative CI worker (`scripts/test262-worker.mjs`) each carried their
-// OWN copy of this logic, "kept in sync" by a comment. They drifted:
-// `originalHarnessThrownText` — the local ORIGINAL-HARNESS path — never called
-// `tryNativeExnRender`, so on the standalone lane every `Test262Error` was
-// reported locally as
-//
-//     uncaught Wasm-GC exception (non-stringifiable payload)
-//
-// while CI reported the real assertion text. Triage done against the local
-// runner therefore saw one giant undifferentiated bucket where CI saw distinct
-// failures, and standalone runtime-negative tests could not match their
-// expected error TYPE locally because the type name was not in the string.
-//
-// This is the same failure family as a vacuous pass: the machinery lying about
-// what happened. Two implementations of one policy is how that lie survives —
-// so there is now one implementation and a parity test
-// (`tests/issue-3613-render-parity.test.ts`) that pins the two lanes to it.
+// (#3613) ONE reader of a thrown Wasm payload, shared by every test262 lane, so that two lanes never name one failure
+// differently.
 
 import { irThrownText, thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
 
@@ -83,6 +61,12 @@ export function exceptionPayload(error, instance) {
 }
 
 /**
+ * Whether only the module may know what `payload` is: a WasmGC reference, or (#9881) an address in linear memory,
+ * which JavaScript receives as a bigint.
+ */
+const moduleReads = (payload) => ["object", "function", "bigint"].includes(typeof payload);
+
+/**
  * A `Name: message` text for a thrown value, used by the npm-compat report, the dogfood lanes and the local
  * runner's compile-crash detail. No runtime-negative verdict reads it: those read `readThrownValue`'s kinds.
  *
@@ -93,7 +77,7 @@ export function exceptionPayload(error, instance) {
 export function renderHarnessThrownText(error, instance) {
   const payload = exceptionPayload(error, instance);
   if (payload !== undefined) {
-    if (payload != null && (typeof payload === "object" || typeof payload === "function")) {
+    if (payload != null && moduleReads(payload)) {
       const name = payload.name;
       const message = payload.message;
       if (typeof name === "string") return `${name}${message ? `: ${String(message)}` : ""}`;
@@ -176,70 +160,40 @@ export function renderHostError(err, abortBodies = [], abortSite) {
  * constructor is not an instance of it). A runtime-negative verdict compares these and never the message, so
  * `new Error("expected a TypeError")` is an `Error`.
  *
- * A host-opaque WasmGC payload has neither; its kinds are then the ones a module that knows its layout answers
- * (`thrownKinds`, #7453) — the first of `modules` that answers any — never its rendered text: a thrown string
- * or an object whose `toString` returns "TypeError: x" has no kind.
+ * A host-opaque WasmGC payload has neither, nor does an address in linear memory; its kinds are then the ones its module
+ * answers (`thrownKinds`, #7453), never its rendered text: a thrown string or an object whose `toString` returns "TypeError: x" has no kind.
  *
  * @param {unknown} value
- * @param {readonly any[]} [modules] the instances (or `{ exports }` of linked peers) to ask, the one that rendered it first
+ * @param {any} [instance]
  * @returns {string[]}
  */
-function thrownErrorKinds(value, modules = []) {
-  if (value === null || typeof value !== "object") return [];
-  let kinds;
+function thrownErrorKinds(value, instance) {
+  if (value === null || typeof value === "function" || !moduleReads(value)) return [];
   try {
-    kinds = [value.name, value.constructor?.name].filter((kind) => typeof kind === "string");
+    const readable = typeof value === "bigint" ? undefined : value;
+    const kinds = [readable?.name, readable?.constructor?.name].filter((kind) => typeof kind === "string");
+    return kinds.length > 0 ? kinds : thrownKinds(instance?.exports, value);
   } catch {
     // A throwing `name`/`constructor` getter: the kind was not read.
     return [];
   }
-  for (const module of modules) {
-    if (kinds.length > 0) break;
-    kinds = thrownKinds(module?.exports, value);
-  }
-  return kinds;
 }
 
 /** A value the reader could not read: no kind, and a text that says what was not read. */
-function unread(text, observation) {
-  observation?.("text-route", "wasm-nullish-label");
-  observation?.("reader-text", text);
-  return { kinds: [], text };
-}
-
-/** The reading of a payload whose text is known; `modules` are the ones to ask its kinds, as `thrownErrorKinds`. */
-function payloadReading(payload, text, route, observation, modules) {
-  observation?.("text-route", route);
-  observation?.("reader-text", text);
-  return { kinds: thrownErrorKinds(payload, modules), text };
-}
+const unread = (text) => ({ kinds: [], text });
 
 /**
  * Read a `WebAssembly.Exception`'s payload through the instance's own tag: `{ payload }`, or `{ missing }` naming
  * what could not be read.
  */
-function tagPayload(error, instance, observation) {
-  if (!instance) {
-    observation?.("consumer-tag", "no-instance");
-    return { missing: "wasm exception during module init" };
-  }
-  const noTag = { missing: "unknown thrown value: the module exports no exception tag" };
-  let stage = "tag-read";
+function tagPayload(error, instance) {
+  if (!instance) return { missing: "wasm exception during module init" };
+  const tag = instance.exports.__exn_tag ?? instance.exports.__tag;
+  if (!tag) return { missing: "unknown thrown value: the module exports no exception tag" };
   try {
-    const exnTag = instance.exports.__exn_tag;
-    const tag = exnTag ?? instance.exports.__tag;
-    observation?.("consumer-tag", tag ? (exnTag != null ? "__exn_tag" : "__tag") : "no-tag");
-    if (!tag) return noTag;
-    stage = "getArg";
-    const payload = error.getArg(tag, 0);
-    observation?.("extraction", "success");
-    observation?.("payload-category", payload === null ? "null" : typeof payload);
-    return { payload };
+    return { payload: error.getArg(tag, 0) };
   } catch {
-    observation?.("extraction", stage === "getArg" ? "failed" : "tag-read-failed");
-    return stage === "getArg"
-      ? { missing: "unknown thrown value: the module's exception tag does not carry it" }
-      : noTag;
+    return { missing: "unknown thrown value: the module's exception tag does not carry it" };
   }
 }
 
@@ -248,64 +202,28 @@ function tagPayload(error, instance, observation) {
  * could not be read) and its text. A runtime-negative verdict reads only the kinds, so a label written for a value
  * that could not be read can never match an expected type.
  *
- * `peers` are the linked harness providers' exports (#6723), `abortBodies` the Prepared abort table (#7354 U),
- * `abortSites` its run-time abort sites (#7486), `observation` the native-eval boundary recorder.
+ * `abortBodies` are the Prepared abort table (#7354 U), `abortSites` its run-time abort sites (#7486).
  *
  * @param {unknown} error
- * @param {{ instance?: any, peers?: readonly any[], abortBodies?: readonly any[], abortSites?: readonly any[], observation?: Function }} [context]
+ * @param {{ instance?: any, abortBodies?: readonly any[], abortSites?: readonly any[] }} [context]
  * @returns {{ kinds: string[], text: string }}
  */
-export function readThrownValue(error, { instance, peers = [], abortBodies = [], abortSites = [], observation } = {}) {
-  observation?.("consumer-instance", Boolean(instance));
+export function readThrownValue(error, { instance, abortBodies = [], abortSites = [] } = {}) {
   if (error instanceof WebAssembly.Exception) {
-    observation?.("exception-kind", "wasm");
-    const read = tagPayload(error, instance, observation);
-    if (read.missing !== undefined) return unread(read.missing, observation);
-    const { payload } = read;
-    // A null payload is the ordinary codegen's null guard or TDZ throw, or a user `throw null`, so its kind is not
-    // known. Its text stays the label that failing positive rows are bucketed by.
-    if (payload == null) return unread("TypeError (null/undefined access)", observation);
-    if (payload instanceof Error)
-      return payloadReading(payload, payload.message ?? safeStringifyThrown(payload), "payload-Error", observation);
-    // (#2962) A host-opaque GC payload renders through the module's own
-    // exports before falling back to the #2870 label; host-readable
-    // primitives keep the direct String() path.
-    // Its kinds come from the module that rendered it first, then from every module that could have minted it
-    // (#7453) — asked whether or not any of them could render it.
-    const modules = [instance, ...peers.map((exports) => ({ exports }))];
-    const renderedBy = (renderer) => [renderer, ...modules.filter((module) => module !== renderer)];
-    if (typeof payload === "object" || typeof payload === "function") {
-      const native = tryNativeExnRender(instance, payload);
-      observation?.("consumer-native", native);
-      // (#6723 D4) The consumer renders a PROVIDER-minted `Test262Error`
-      // (a provider fnctor instance) as the generic "[object Object]": its
-      // `toString` lives on the provider's prototype. Treat that answer as
-      // "not mine" when a linked peer can do better.
-      if (native != null && (native !== "[object Object]" || peers.length === 0))
-        return payloadReading(payload, native, "consumer-native", observation, modules);
-      // (#6723) A STANDALONE linked row: the payload may be minted by the
-      // harness provider (a `Test262Error` thrown by `assert.*`), whose GC
-      // layout only the provider's own `__exn_render_*` exports can read.
-      let generic = native == null ? undefined : { text: native, renderer: instance };
-      let peerOrdinal = 0;
-      for (const renderer of modules.slice(1)) {
-        const viaPeer = tryNativeExnRender(renderer, payload);
-        observation?.("linked-peer-ordinal", ++peerOrdinal);
-        observation?.("linked-peer-native", viaPeer);
-        if (viaPeer != null && viaPeer !== "[object Object]")
-          return payloadReading(payload, viaPeer, "linked-peer-native", observation, renderedBy(renderer));
-        if (viaPeer != null) generic ??= { text: viaPeer, renderer };
-      }
-      if (generic)
-        return payloadReading(payload, generic.text, "generic-native", observation, renderedBy(generic.renderer));
-    }
-    return payloadReading(payload, safeStringifyThrown(payload), "payload-safe-stringification", observation, modules);
+    const { payload, missing } = tagPayload(error, instance);
+    if (missing !== undefined) return unread(missing);
+    // A null payload is codegen's null guard or TDZ throw, or a user `throw null`, so its kind is not known. Its text
+    // stays the label that failing positive rows are bucketed by.
+    if (payload == null) return unread("TypeError (null/undefined access)");
+    const kinds = thrownErrorKinds(payload, instance);
+    if (payload instanceof Error) return { kinds, text: payload.message ?? safeStringifyThrown(payload) };
+    // (#2962) A host-opaque GC payload renders through the module's own exports before falling back to the #2870 label.
+    return {
+      kinds,
+      text: (moduleReads(payload) ? tryNativeExnRender(instance, payload) : null) ?? safeStringifyThrown(payload),
+    };
   }
-  if (error instanceof Error) {
-    observation?.("exception-kind", "host-Error");
-    const text = renderHostError(error, abortBodies, abortSiteOf(instance, abortSites));
-    return payloadReading(error, text, "host-Error", observation);
-  }
-  observation?.("exception-kind", "non-wasm");
-  return payloadReading(error, safeStringifyThrown(error), "non-wasm-fallback", observation);
+  const kinds = thrownErrorKinds(error);
+  if (!(error instanceof Error)) return { kinds, text: safeStringifyThrown(error) };
+  return { kinds, text: renderHostError(error, abortBodies, abortSiteOf(instance, abortSites)) };
 }

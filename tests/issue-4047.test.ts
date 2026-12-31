@@ -34,6 +34,7 @@
  * Kill-switch: restore the `ref.test $Object` gate on either receiver in
  * `__defineProperties` and A1–A3, D1 and F1–F2 revert to code 2.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -44,8 +45,8 @@ async function run(src: string): Promise<string> {
   if (!r.success) return `COMPILE_ERROR: ${JSON.stringify(r.errors).slice(0, 240)}`;
   const imports = (r.imports ?? []).map((i) => i.name);
   try {
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const v = (instance.exports as { test?: () => unknown }).test?.();
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const v = (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
     return `v=${String(v)} imports=${imports.length}`;
   } catch (e) {
     return `HOSTERR ${String(e).slice(0, 200)} imports=${imports.length}`;
@@ -159,14 +160,14 @@ const CASES: Record<string, [string, number]> = {
     }`,
     0,
   ],
-  "C2 NON-empty ARRAY Properties -> still refuses loudly [2]": [
+  "C2 NON-empty ARRAY Properties [0]": [
     `export function test(): number {
       const obj: any = {};
       const props: any = [{ value: 1 }];
       props.prop = { value: 8, enumerable: true };
       try { Object.defineProperties(obj, props); return obj.hasOwnProperty("prop") ? 0 : 1; } catch (e) { return 2; }
     }`,
-    2,
+    0,
   ],
   "D1 ARRAY receiver O with $Object Properties [0]": [
     `export function test(): number {

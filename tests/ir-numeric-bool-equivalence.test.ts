@@ -1,40 +1,8 @@
-// IR-path equivalence for the numeric/bool function subset.
-//
-// Each case compiles the same source twice — once with the legacy path
-// (experimentalIR off) and once through the IR (experimentalIR on) — and
-// asserts the exported function returns the same value for the same inputs.
-// This is the "divergence gate" in #1131 §3 collapsed to a single test file
-// for Phase 1.
-//
-// If any case here fails with `experimentalIR: true`, the selector or the
-// builder/lower is widening beyond what it can correctly handle.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// Numbers and booleans: js2 answers what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean>,
-): Promise<{ legacy: unknown; ir: unknown }> {
-  const legacy = await compile(source, { nativeStrings: true });
-  if (!legacy.success) {
-    throw new Error(`legacy compile failed:\n${legacy.errors.map((e) => e.message).join("\n")}`);
-  }
-  const ir = await compile(source, { nativeStrings: true, experimentalIR: true });
-  if (!ir.success) {
-    throw new Error(`ir compile failed:\n${ir.errors.map((e) => e.message).join("\n")}`);
-  }
-  const [{ instance: lInst }, { instance: rInst }] = await Promise.all([
-    WebAssembly.instantiate(legacy.binary, buildImports(legacy.imports, undefined, legacy.stringPool)),
-    WebAssembly.instantiate(ir.binary, buildImports(ir.imports, undefined, ir.stringPool)),
-  ]);
-  const lFn = lInst.exports[fnName] as (...a: unknown[]) => unknown;
-  const rFn = rInst.exports[fnName] as (...a: unknown[]) => unknown;
-  return { legacy: lFn(...args), ir: rFn(...args) };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const CASES: {
   name: string;
@@ -174,37 +142,11 @@ const CASES: {
   },
 ];
 
-describe("IR path — numeric/bool equivalence with legacy", () => {
+describe("numbers and booleans: js2 answers what Node answers", () => {
   for (const c of CASES) {
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args);
-      expect(ir).toStrictEqual(legacy);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
-});
-
-describe("IR path — byte-identical output for narrow subset", () => {
-  // Constant-only returns lower to byte-identical output vs legacy because
-  // tree emission reproduces the exact op sequence. This case is the direct
-  // #1131 §7 bullet 6 "first divergence test" — converted to an assertion.
-  it("return literal → byte-identical", async () => {
-    const source = `export function f(): number { return 42; }`;
-    const a = (await compile(source, { nativeStrings: true })).binary;
-    const b = (await compile(source, { nativeStrings: true, experimentalIR: true })).binary;
-    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
-  });
-
-  it("return param → byte-identical", async () => {
-    const source = `export function f(x: number): number { return x; }`;
-    const a = (await compile(source, { nativeStrings: true })).binary;
-    const b = (await compile(source, { nativeStrings: true, experimentalIR: true })).binary;
-    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
-  });
-
-  it("return a + b → byte-identical", async () => {
-    const source = `export function f(a: number, b: number): number { return a + b; }`;
-    const a = (await compile(source, { nativeStrings: true })).binary;
-    const b = (await compile(source, { nativeStrings: true, experimentalIR: true })).binary;
-    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
-  });
 });

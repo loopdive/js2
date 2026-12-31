@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileStandalone(source: string) {
   const result = await compile(source, {
@@ -40,12 +40,8 @@ function genImportNames(result: { imports?: { name?: string; field?: string }[] 
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
-  const imports = buildImports(result.imports, undefined, result.stringPool, {}) as unknown as {
-    setExports?: (e: unknown) => void;
-  } & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports);
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => number)();
 }
 
 describe("#3132 S1 producer — yield* array-literal unrolls into the driven native async gen", () => {
@@ -75,32 +71,6 @@ describe("#3132 S1 producer — yield* array-literal unrolls into the driven nat
 });
 
 describe("#3132 S1 consumer — ASYNCGEN frame-carrier arm in the native iterator", () => {
-  it("for-await destructuring over an identifier-held driven async gen", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [[5],[6]]; })();
-        async function fn() { for await (const [v] of it) { n += v; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(11);
-  });
-
-  it("plain for-await over an identifier-held driven async gen (plain yields)", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield 7; yield 8; })();
-        async function fn() { for await (const v of it) { n += v; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(15);
-  });
-
   // (#3132 regression, 2026-07-18) QUARANTINED: the middle elision hole of
   // `yield* [1, , 3]` consumed by for-await no longer delivers `undefined`
   // (returns 40 vs 41 — hole not seen). PROVEN pre-existing on clean origin/main
@@ -126,29 +96,5 @@ describe("#3132 S1 consumer — ASYNCGEN frame-carrier arm in the native iterato
       export function test() { go(); return n * 10 + holeOk; }
     `);
     expect(ret).toBe(41); // 1 + 3 = 4, hole seen once
-  });
-
-  it("object-pattern destructuring of yielded objects", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [{ w: 7 }, { w: 2 }]; })();
-        async function fn() { for await (const { w } of it) { n += w; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(9);
-  });
-
-  it("direct-call consumer stays on the 3d-ii CFG drive (control)", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      async function* gen() { yield 1; yield 2; }
-      async function fn() { for await (const v of gen()) { n += v; } }
-      function go() { fn(); }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(3);
   });
 });

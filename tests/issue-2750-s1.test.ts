@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // #2750 S1 — single-file `.js` now gets the FULL sound `strict` umbrella
 // (`strict: true`), matching both multi-file analysis blocks, instead of only
@@ -17,10 +17,8 @@ async function runJs(source: string, fn: string, args: unknown[] = []): Promise<
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn](...args);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn](...args);
 }
 
 describe("#2750 S1 — single-file .js gets the sound strict umbrella, noImplicitAny stays OFF", () => {

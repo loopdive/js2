@@ -37,7 +37,7 @@ import {
   type X,
 } from "../regexp-pattern-compiler/dsl.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
-import { DATA, LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
+import { LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
 import { stepCode } from "./matcher-steps.js";
 import {
   enteredSteps,
@@ -48,7 +48,7 @@ import {
   type SearchWindow,
   searchWindow,
 } from "./program-flow.js";
-import { inSet, type UnitSet } from "./unit-set.js";
+import { inSet, onlyUnit, type UnitSet } from "./unit-set.js";
 
 /** `(data, offset, length, start, sticky, captures) -> i32`: whether the pattern matches, its captures in the array. */
 export function buildDirectMatcherBody(
@@ -56,7 +56,7 @@ export function buildDirectMatcherBody(
   slots: number,
   operands: DirectMatcherOperands,
 ): RegExpVmBody {
-  const { words, units, stack, growStack, outOfSteps } = operands;
+  const { words, stack, growStack, outOfSteps } = operands;
   const frame = matcherFrame(operands, slots);
   const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
@@ -90,24 +90,29 @@ export function buildDirectMatcherBody(
   });
 
   const first = firstUnits(steps, 0);
-  const unitAt = (place: X): X => [...get(DATA), ...place, { op: "sequence.get_unsigned", type: units }];
-  const lastTry = matchesOnlyAtStart(steps) ? c(1) : get(STICKY);
+  const { unitAt } = frame;
+  const anchored = matchesOnlyAtStart(steps);
+  const lastTry = anchored ? c(1) : get(STICKY);
   const window = searchWindow(steps);
   const none = ret(c(0));
   const accepts = (accepted: UnitSet, place: X): X => [...set(unit, unitAt(place)), ...inSet(accepted, unit)];
-  /** On by one unit, or answer that there is none. Inside a window that may hold a match, `at` is its last unit. */
+  // Only scan after the first failed comparison. A sticky or anchored search
+  // stops there, and a multi-unit window already has its own skip distance.
+  const wanted = !window && !anchored ? onlyUnit(first) : undefined;
   const onByOne: X = [
     ...if_(lastTry, none),
     ...inc(from),
-    ...(window ? if_(ge(get(at), get(from)), br("units")) : []),
+    ...(wanted !== undefined ? frame.seekUnit(from, wanted) : []),
+    // Behind a lead, a place fits most units, and the window says more about the next one.
+    ...(window && !window.lead ? if_(ge(get(at), get(from)), br("units")) : []),
     ...br("seek"),
   ];
   const nextUnit = (accepted: UnitSet): X => [
     ...if_(ge(get(from), get(end)), none),
     ...if_(eqz(accepts(accepted, get(from))), onByOne),
   ];
-  const skipWindows = ({ size, units: accepted }: SearchWindow): X => [
-    ...set(at, add(get(from), c(size - 1))),
+  const skipWindows = ({ lead, size, units: accepted }: SearchWindow): X => [
+    ...set(at, add(get(from), c(lead + size - 1))),
     ...if_(ge(get(at), get(end)), none),
     ...if_(eqz(accepts(accepted, get(at))), [...if_(lastTry, none), ...inc(from, size), ...br("seek")]),
   ];

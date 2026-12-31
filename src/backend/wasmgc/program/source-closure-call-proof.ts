@@ -18,15 +18,18 @@ import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-la
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
+import { seek } from "../../../wasm/physical/code-columns.js";
+import { projectionRewriter } from "./closed-projection.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { addPrototypeRetirement } from "./compact-record-parents.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { adjacentLiteralKey, literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const i32 = { kind: "i32" } as const;
@@ -80,7 +83,7 @@ function absenceWindow(body: NeutralInstr[], slots: NativeReceiverSlots) {
     saveProbe?.op !== "local.set" ||
     search?.op !== "block" ||
     search.blockType.kind !== "empty" ||
-    search.body.at(-1)?.op !== "br_if"
+    search.body.at(-1)?.op !== "loop"
   )
     return;
   const start = at - 2,
@@ -226,10 +229,9 @@ function installParentProbe(
     ...suffix.slice(mapAt, -1),
     { ...read, body: [...read.body.slice(0, -4), get(eligible), remember, entry, nonnull, current, ret] },
   ];
-  const [singleton, bagRead, save, object, notObject, noObject, bag, asBag, bagFlags, mask, masked, exotic] =
-    suffix.slice(0, mapAt);
+  const [singleton, bagRead, save, object, notObject, noObject] = suffix.slice(0, mapAt);
   if (
-    mapAt !== 12 ||
+    mapAt !== 6 ||
     singleton?.op !== "global.get" ||
     bagRead?.op !== "record.get" ||
     bagRead.field !== CLOSURE_BAG_FIELD_IDX ||
@@ -238,15 +240,7 @@ function installParentProbe(
     object?.op !== "object.is" ||
     object.type !== slots.object ||
     notObject?.op !== "i32.eqz" ||
-    !isMiss(noObject) ||
-    !isGet(bag, base.index) ||
-    asBag?.op !== "object.as" ||
-    asBag.nullable ||
-    asBag.type !== slots.object ||
-    !objectField(bagFlags, slots, OBJECT_FIELD.flags) ||
-    mask?.op !== "i32.const" ||
-    masked?.op !== "i32.and" ||
-    !isMiss(exotic)
+    !isMiss(noObject)
   )
     return { slow };
   // Publication stores the proven parent before the cell, and retirement
@@ -282,11 +276,6 @@ function installParentProbe(
     set(parentOwner),
     ...sameParent,
     eqz,
-    miss,
-    get(parentOwner),
-    bagFlags!,
-    mask,
-    masked,
     miss,
     ...maskOwnDataEntryFlags(slots.propEntry, parentEntry),
     miss,
@@ -364,6 +353,147 @@ function markedTextBag(
   };
 }
 
+// A compact constructor can extend this exact private subtype after selection.
+// Do not grow the bag for modules where no initialized constructor is emitted.
+const markedBags = new WeakMap<
+  NonNullable<NativeReceiverSlots["sourceCallProbe"]>,
+  {
+    typeIdx: number;
+    definition: StructTypeDef;
+  }
+>();
+
+export function installConstructorCell(
+  slots: NativeReceiverSlots,
+  types: TypeDef[],
+  functions: PhysicalModuleStorage<NeutralInstr>["functions"],
+) {
+  const site = slots.sourceCallProbe;
+  if (!site) return;
+  const marked = markedBags.get(site);
+  if (!marked) return;
+  const { typeIdx, definition } = marked;
+  const position = types.indexOf(definition);
+  if (position < 0 || physicalTypeDefinition(types, typeIdx) !== definition) return;
+  const init = functions[site.initFunction]!;
+  const at = init.body.findIndex((op) => op.op === "record.new" && op.type === typeIdx);
+  if (at < 0 || !publishesBag(init.body, at + 1)) return;
+  const bag = init.body[at + 1];
+  if (bag?.op !== "local.tee" || !slots.records) return;
+  let changed = false;
+  walkInstructionDag(init.body.slice(at + 2), (op) => {
+    if ((op.op === "local.tee" || op.op === "local.set") && op.index === bag.index) changed = true;
+  });
+  if (changed) return;
+  const field = definition.fields.length;
+  const candidate = [...types];
+  candidate[position] = {
+    ...definition,
+    fields: [...definition.fields, { name: "prototypeCell", type: nullableRef(slots.propEntry), mutable: true }],
+  };
+  const ids = canonicalTypes(candidate, new Map(), { id: 0 });
+  if (ids.indexOf(ids[typeIdx]!) !== ids.lastIndexOf(ids[typeIdx]!)) return;
+  types[position] = candidate[position]!;
+  // MakeConstructor creates an own non-configurable data property. Keep
+  // its cell in this bag, never the value or the closure. A missing cell
+  // declines permanently. The verified table writers rehash live entries
+  // by reference and tombstone before reuse. Linking new heritage replaces
+  // the bag with a different subtype, which fails the read-side type test.
+  functions[site.initFunction] = {
+    ...init,
+    body: [
+      ...init.body.slice(0, at),
+      objectNull(slots.propEntry),
+      ...init.body.slice(at),
+      get(bag.index),
+      objectAs(typeIdx),
+      get(bag.index),
+      objectAs(typeIdx),
+      globalGet(slots.records.prototypeKey),
+      { op: "call", funcIdx: slots.findOwn },
+      { op: "record.set", type: typeIdx, field },
+    ],
+  };
+  return { typeIdx, field };
+}
+
+/** On every continuing path the key is the second operand. A built-in
+ * takes the original path before any of the guarded helper calls. */
+export function literalCallPrefix(head: readonly NeutralInstr[], keyLocal: number) {
+  const prefix: NeutralInstr[] = [];
+  let literalInKey = false;
+  for (const [at, op] of head.entries()) {
+    if (op.op === "local.tee" && op.index === keyLocal) {
+      if (literalInKey || !isGet(head[at - 1], 1)) return;
+      literalInKey = true;
+    }
+    if (op.op === "if" && op.blockType.kind === "empty" && !op.else?.length) prefix.push(miss);
+    else if (
+      op.op === "local.get" ||
+      op.op === "global.get" ||
+      op.op === "i32.const" ||
+      op.op === "object.is" ||
+      op.op === "object.as" ||
+      op.op === "record.get" ||
+      op.op === "i32.eqz" ||
+      op.op === "i32.ne" ||
+      isMiss(op) ||
+      (op.op === "local.tee" && op.index >= 2)
+    )
+      prefix.push(op);
+    else return;
+  }
+  return literalInKey ? prefix : undefined;
+}
+
+// A constant key can use the existing absence and parent witnesses without
+// checking the literal again. Never reach the short probe via a value call.
+// A miss resumes the full probe with both original operands. In particular
+// the built-in checks, which may call helpers, must run only on that path.
+function specializeCallLiteral(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  site: NonNullable<NativeReceiverSlots["sourceCallProbe"]>,
+  head: NeutralInstr[],
+  keyLocal: number,
+  hit: NeutralInstr[],
+) {
+  const probe = mod.functions[site.probe]!;
+  const signature = physicalTypeDefinition(mod.types, probe.typeIdx);
+  if (mod.imports.length || signature?.kind !== "func" || signature.params.length !== 2) return;
+  const prefix = literalCallPrefix(head, keyLocal);
+  if (!prefix) return;
+  const entry = mod.functions.length;
+  const match = directCallMatcher(mod);
+  const rewrite = projectionRewriter(seek([], mod, { calls: [site.probe] }), (ops, child) =>
+    ops.map((op, i) =>
+      op.op === "call" && match(op, site.probe) && adjacentLiteralKey(ops, i - 1)?.index === site.callKey
+        ? { ...op, funcIdx: entry }
+        : rewriteChildren(op, child),
+    ),
+  );
+  let used = false;
+  for (const [i, fn] of mod.functions.entries()) {
+    if (i === site.probe) continue;
+    const body = rewrite(fn.body);
+    if (body === fn.body) continue;
+    mod.functions[i] = { ...fn, body };
+    used = true;
+  }
+  if (used)
+    mod.functions.push({
+      name: "__read_literal_function_call",
+      typeIdx: probe.typeIdx,
+      exported: false,
+      locals: probe.locals,
+      body: [
+        { op: "block", blockType: { kind: "empty" }, body: [...prefix, ...hit] },
+        get(0),
+        get(1),
+        { op: "call", funcIdx: site.probe },
+      ],
+    });
+}
+
 /** A scalar on the actual source bag remembers absence, never the closure or
  * prototype values. The initializer installs it only on new bags. */
 export function installSourceClosureCallProof(
@@ -421,13 +551,11 @@ export function installSourceClosureCallProof(
   const bagChecks = prefix.slice(bagRead + 2);
   const sourceFlags: NeutralInstr[] = [];
   let at = 3;
-  let previousMask: { index: number; value: number } | undefined;
   while (at < bagChecks.length) {
     const [base, type, field, mask, masked, decline] = bagChecks.slice(at, at + 6);
     if (!isGet(base, bag)) break;
     if (type?.op === "object.is" && isMiss(field)) {
       sourceFlags.push(base, type, field!);
-      previousMask = undefined;
       at += 3;
     } else if (
       type?.op === "object.as" &&
@@ -438,17 +566,26 @@ export function installSourceClosureCallProof(
       masked?.op === "i32.and" &&
       isMiss(decline)
     ) {
-      if (previousMask) {
-        previousMask.value |= mask.value;
-        sourceFlags[previousMask.index] = { ...mask, value: previousMask.value };
-      } else {
-        previousMask = { index: sourceFlags.length + 3, value: mask.value };
-        sourceFlags.push(base, type, field!, mask, masked, decline!);
-      }
+      // Consecutive exclusions read the same flags word with no intervening
+      // effect. Either branch rejects the hit, so test the union once.
+      const prior = sourceFlags.at(-3);
+      if (prior?.op === "i32.const") sourceFlags[sourceFlags.length - 3] = n(prior.value | mask.value);
+      else sourceFlags.push(base, type, field!, mask, masked, decline!);
       at += 6;
     } else break;
   }
   const objectTest = bagChecks[0];
+  const witnessed = [
+    get(bag),
+    objectIs(typeIdx),
+    eqz,
+    miss,
+    get(bag),
+    objectAs(typeIdx),
+    recordGet(typeIdx, fieldIdx),
+    eqz,
+    miss,
+  ];
   const warm: NeutralInstr[] =
     parent.warm &&
     objectTest?.op === "object.is" &&
@@ -461,15 +598,7 @@ export function installSourceClosureCallProof(
             op: "block",
             blockType: { kind: "empty" },
             body: [
-              get(bag),
-              objectIs(typeIdx),
-              eqz,
-              miss,
-              get(bag),
-              objectAs(typeIdx),
-              recordGet(typeIdx, fieldIdx),
-              eqz,
-              miss,
+              ...witnessed,
               get(key),
               objectAs(COMPARABLE_OBJECT),
               globalGet(site.callKey),
@@ -500,23 +629,14 @@ export function installSourceClosureCallProof(
     },
     eqz,
     ifEmpty([
-      ...slow.map(
-        (op): NeutralInstr =>
-          op.op === "br_if"
-            ? { ...op, depth: 1 }
-            : {
-                ...op,
-                ...(op.op === "block" && {
-                  body: op.body.map(
-                    (step): NeutralInstr => (step.op === "br_if" && step.depth === 1 ? { ...step, depth: 2 } : step),
-                  ),
-                }),
-              },
-      ),
+      ...oneBlockDeeper(slow),
       get(eligible),
       ifEmpty([get(bag), objectAs(typeIdx), n(1), { op: "record.set", type: typeIdx, field: fieldIdx }]),
     ]),
   ];
+  const definition = physicalTypeDefinition(types, typeIdx);
+  if (retireParent !== undefined && definition?.kind === "struct" && definition.superTypeIdx === slots.object)
+    markedBags.set(site, { typeIdx, definition });
   mod.types.splice(0, mod.types.length, ...types);
   mod.functions[site.initFunction] = { ...init, body: marked.initialize };
   mod.functions[slots.insert] = { ...insert, body: retire(insert.body) };
@@ -541,4 +661,6 @@ export function installSourceClosureCallProof(
       ...probe.body.slice(1),
     ],
   };
+  if (parent.warm && warm.length)
+    specializeCallLiteral(mod, site, prefix.slice(0, bagRead + 2), key, [...witnessed, ...sourceFlags, ...parent.warm]);
 }

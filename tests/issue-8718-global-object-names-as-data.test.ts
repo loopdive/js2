@@ -16,7 +16,7 @@ import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const SLOW = 300_000;
 
-/** The text of each function of `source`'s module: callees by name, globals without their number. */
+/** The text of each function of `source`'s module: callees by name, globals and types without their number. */
 async function functionTexts(source: string): Promise<ReadonlyMap<string, string>> {
   const { wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
@@ -26,6 +26,7 @@ async function functionTexts(source: string): Promise<ReadonlyMap<string, string
       name!,
       text
         .replace(/\bglobal\.(get|set) \d+/g, "global.$1")
+        .replace(/\b(ref|ref null|type|struct\.\w+|array\.\w+|call_ref|ref\.null) \d+/g, "$1")
         .replace(/\b(call|ref\.func) (\d+)/g, (_, op, index) => `${op} ${names[Number(index)]}`),
     ]),
   );
@@ -40,9 +41,7 @@ it(
       out = ("a" + "${key}" in this) + Object.prototype.hasOwnProperty.call(this, "${key}");
       Object.getOwnPropertyDescriptor(this, "o" + "ut");`;
     const few = await functionTexts(`function f() {} ${uses("One")}`);
-    const many = await functionTexts(
-      `var a, b, c; function g() {} function h() {} function parseInt() {} ${uses("Two")}`,
-    );
+    const many = await functionTexts(`var a, b, c; function g() {} function h() {} function i() {} ${uses("Two")}`);
     const kernel = [...few.keys()].filter((name) => name.startsWith("$native-realm:"));
     for (const role of ["findOwn", "deleteOwn", "lookup", "has", "initialize", "globalKeyState"])
       expect(kernel).toContain(`$native-realm:builtins:${role}`);

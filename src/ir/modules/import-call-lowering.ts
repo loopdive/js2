@@ -16,7 +16,7 @@ import { emitCoroutineStart } from "../async/generator-closures.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { throwRealmError } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";

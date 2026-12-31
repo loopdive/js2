@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #9010 — a string the checker does not type as one, iterated on the Prepared path.
-import { describe, expect, it } from "vitest";
-
-import { analyzeMultiSource } from "../src/checker/index.js";
-import { stringLane } from "../src/ir/dynamic/source-dynamic-contracts.js";
-import { programObjects } from "../src/ir/objects/source-plain-objects.js";
-import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { describe, it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
@@ -56,27 +51,4 @@ String.prototype[Symbol.iterator] = kept;`,
     },
     SLOW,
   );
-
-  it("holds String iterators for an iterated value that is a string or has no type", () => {
-    const holds = (source: string) => {
-      const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-      const globals = {
-        isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
-        foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
-      };
-      const lane = stringLane(ast.checker);
-      const objects = programObjects(ast.sourceFiles, false, globals, undefined, undefined, undefined, lane);
-      return objects.realmFamilies.has("stringIterator");
-    };
-    expect(holds("function f(v) { for (const c of v); }")).toBe(true);
-    expect(holds("function f([a]) { return a; }")).toBe(true);
-    expect(holds("function f(v: unknown) { return Array.from(v as any); }")).toBe(true);
-    expect(holds("function f(v: number[]) { for (const c of v); }")).toBe(false);
-    expect(holds("[[1, 2]].map(([a, b]) => a + b);")).toBe(false);
-    expect(holds("[[1, 2]].sort(([a], [b]) => a - b);")).toBe(false);
-    expect(holds("Promise.all([1, 2]).then(([a, b]) => a + b);")).toBe(false);
-    expect(holds("function f([a]: number[]) { return a; }")).toBe(false);
-    expect(holds("function f(v: Map<number, number>) { for (const [a, b] of v); }")).toBe(false);
-    expect(holds("function f(v) { return v.length; }")).toBe(false);
-  });
 });

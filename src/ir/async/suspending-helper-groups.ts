@@ -28,7 +28,7 @@ export class HelperGroups {
   /** The constants, and views of one, that only helpers read, so that the plan has no value for them. */
   readonly helperOnly = new Set<IrInstr>();
   /** How often the whole body reads each value. */
-  private readonly uses: ReadonlyMap<IrValueId, number>;
+  private readonly uses: Uint32Array;
   private readonly constants = new Set<IrValueId>();
 
   /** `ordinary`: whether an instruction neither suspends nor is taken apart by the state graph. */
@@ -48,7 +48,7 @@ export class HelperGroups {
       if (this.isConstant(instr)) this.constants.add(instr.result!);
       if (inHelper[index]) countUses(collectUses(instr, { deep: true }), helperReads);
     });
-    const held = (value: IrValueId): boolean => helperReads.get(value) !== this.uses.get(value);
+    const held = (value: IrValueId): boolean => (helperReads.get(value) ?? 0) !== this.uses[value];
     for (const instr of instrs) if (this.isConstant(instr) && !held(instr.result!)) this.helperOnly.add(instr);
     for (let end = instrs.length - 1; end >= 0; ) end = this.runEndingAt(instrs, end, inHelper);
   }
@@ -66,7 +66,7 @@ export class HelperGroups {
       if (!inHelper[index]) break;
       const { result, resultType } = instr;
       // The readers of a value follow it, so a longer run does not change which of its values are read outside it.
-      if (result !== null && reads.get(result) !== this.uses.get(result)) {
+      if (result !== null && (reads.get(result) ?? 0) !== this.uses[result]) {
         const answers = answer === null && !this.fused.has(instr) && resultType && frameFieldType(resultType);
         if (!answers) break;
         answer = result;

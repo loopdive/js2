@@ -20,6 +20,7 @@ const VALUE_TYPES: ReadonlySet<number> = new Set([
 export interface Limits {
   min: number;
   max?: number;
+  shared?: true;
 }
 
 export class ByteReader {
@@ -103,9 +104,10 @@ export class ByteReader {
     return type;
   }
 
-  /** Limits of a table or of an unshared 32-bit memory. */
-  limits(): Limits {
-    const flags = this.byte();
+  /** Limits of a table or a 32-bit memory. */
+  limits(memory = false): Limits {
+    const flags = this.u32();
+    if (flags === 3 && memory) return { min: this.u32(), max: this.u32(), shared: true };
     if (flags > 1) throw new Error(`Unsupported limits 0x${flags.toString(16)}`);
     const min = this.u32();
     return flags === 1 ? { min, max: this.u32() } : { min };

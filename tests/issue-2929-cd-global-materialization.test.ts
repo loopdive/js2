@@ -3,47 +3,15 @@
 // GLOBAL var/function bindings must materialize as own properties of the realm
 // global object, and CanDeclareGlobalVar/CanDeclareGlobalFunction must be able
 // to refuse.
-//
-// These are the promoted forms of `.tmp/probe-cd-baseline.mts` and
-// `.tmp/probe-provider-equiv.mts`. They are kept under #2929's name on purpose:
-// `claim-issue.mjs --allocate` cannot reach GitHub from this sandbox, so no new
-// issue id was reserved (hand-picking one is forbidden, #2531).
-//
-// The compiler-side change is a ROUTING predicate in `tryStaticEvalInline`:
-// when a sloppy eval's VariableEnvironment is the GlobalEnvironmentRecord and
-// its body declares vars/functions, the AOT constant-splice hands the call to
-// the runtime-eval provider, whose interpreter already implements the whole of
-// EvalDeclarationInstantiation (`prepareGlobalDeclarations`,
-// `src/interp/eval-environment.ts`). So these assertions exercise the
-// INTERPRETER tier and are skipped when it is not built — a refusal-tier run
-// would report the documented TypeError, which is an instrument state, not a
-// regression (#2928 E7).
 import { describe, expect, it, afterAll, beforeAll } from "vitest";
 import { CompilerPool } from "../scripts/compiler-pool.js";
-import { selectCachedRuntimeEvalProvider } from "../scripts/runtime-eval-provider.mjs";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
-
-function selectInterpreterTier(): { module: unknown; message: string } {
-  const saved = process.env.JS2WASM_EVAL_ENGINE;
-  process.env.JS2WASM_EVAL_ENGINE = "interpreter";
-  try {
-    return selectCachedRuntimeEvalProvider() as { module: unknown; message: string };
-  } finally {
-    if (saved === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EVAL_ENGINE");
-    else process.env.JS2WASM_EVAL_ENGINE = saved;
-  }
-}
-
-// This suite specifies the kept native interpreter's declaration semantics,
-// so it must never inherit the repository's QuickJS default (#4242).
-const selection = selectInterpreterTier();
-const INTERPRETER_TIER = typeof selection?.message === "string" && selection.message.startsWith("INTERPRETER");
 
 let pool: CompilerPool;
 
 beforeAll(async () => {
-  pool = new CompilerPool(1, "unified");
+  pool = new CompilerPool(1);
   await pool.ready();
 }, 120_000);
 
@@ -64,9 +32,7 @@ async function runScript(body: string, label: string): Promise<void> {
   const r = await pool.runTest(
     assembly.primary.source,
     {
-      originalHarness: true,
       asyncTest: assembly.async,
-      inferModuleStrictArguments: false,
       target: "standalone",
       label,
     },
@@ -75,11 +41,7 @@ async function runScript(body: string, label: string): Promise<void> {
   expect(`${r.status}: ${r.error ?? ""}`.trim()).toBe("pass:");
 }
 
-describe.skipIf(!INTERPRETER_TIER)("#2929 bucket C — eval-created GLOBAL bindings become own properties", () => {
-  it("tier announcement is the INTERPRETER provider", () => {
-    expect(selection.message).toMatch(/^INTERPRETER \(key [0-9a-f]+/);
-  });
-
+describe("#2929 bucket C — eval-created GLOBAL bindings become own properties", () => {
   it("direct eval: a NEW global var is an own, fully-configurable property", async () => {
     await runScript(
       `eval('var cdVarNew;');
@@ -187,7 +149,7 @@ if (cdAssigned !== 1) throw new Error('assignment-only eval should still work, g
   });
 });
 
-describe.skipIf(!INTERPRETER_TIER)("#2929 bucket D — CanDeclareGlobalVar/Function can refuse", () => {
+describe("#2929 bucket D — CanDeclareGlobalVar/Function can refuse", () => {
   it("a non-extensible global makes a new eval var a TypeError (direct)", async () => {
     await runScript(
       `var nonExtensible;
@@ -220,25 +182,6 @@ try { (0,eval)('function unlikelyFunctionName() {}'); } catch (e) { error = e; }
 if (!(error instanceof TypeError)) throw new Error('expected TypeError, got ' + error);
 `,
       "d/indirect-func",
-    );
-  });
-});
-
-describe.skipIf(!INTERPRETER_TIER)("#2929 — realm gap that buckets C+D do NOT close", () => {
-  it("NaN is not an own property of the standalone global (why non-definable-global-function still fails)", async () => {
-    // test262 `direct/non-definable-global-{function,generator}` eval
-    // "function NaN(){}" and expect CanDeclareGlobalFunction to refuse because
-    // NaN is an existing {w:false,e:false,c:false} own property of the realm
-    // global. In standalone it is not a global own property at all, so the
-    // check correctly returns true and no TypeError is raised. That is a
-    // realm-POPULATION gap (#4205 G2 neighbourhood), not an eval-routing gap —
-    // pinned here so the next reader does not re-diagnose it as a routing bug.
-    await runScript(
-      `if (Object.prototype.hasOwnProperty.call(this, 'NaN')) {
-  throw new Error('NaN IS now a global own property — revisit the two non-definable-global-function/generator files');
-}
-`,
-      "gap/nan-not-own",
     );
   });
 });

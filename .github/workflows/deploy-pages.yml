@@ -4,25 +4,17 @@ on:
   push:
     branches:
       - main
-  # (#3788) `benchmark-refresh.yml` measures for ~4 minutes and only THEN
-  # commits the refreshed numbers, with `[skip ci]` in the message. That
-  # `[skip ci]` is deliberate (it stops the commit retriggering its own
-  # workflow, and #1951 established that any push to main rebuilds every
-  # queued merge group) — but it suppresses EVERY workflow for that push,
-  # including this one. So the push-triggered deploy above always builds from
-  # the numbers committed BEFORE the current push's refresh, and the fresh
-  # ones only reach the site on the next unrelated push to main. Deploying
-  # once more when Refresh Benchmarks finishes closes that window without
-  # touching the `[skip ci]` semantics.
+  # A refresh can finish after the triggering push. Pages uses its validated snapshot
+  # even when the merge queue defers the data commit (#9171).
   workflow_run:
-    workflows: ["Refresh Benchmarks", "Test262 Sharded"]
+    workflows: ["Refresh Benchmarks", "Test262 Sharded", "CPython tests"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read # Download separate completed IR measurements, never write results to main.
+  actions: read # Download completed measurements, never write results to main.
   pages: write
   id-token: write
 
@@ -77,8 +69,9 @@ jobs:
 
       - name: Fetch baseline data from baselines repo
         run: |
-          # Baseline JSONL and summary JSON now live in js2wasm-baselines,
-          # not in LFS on the main repo, to avoid LFS bandwidth exhaustion.
+          # The last results of the removed compiler, both lanes, with their
+          # history (#8896). They no longer change; the current figures are the
+          # IR ones, which a later step takes from the measurements' artifacts.
           # Sparse + blob-filtered clone (#3028): the baselines repo carries a
           # large runs/ tree (~500 MB cap of per-SHA run JSONLs), so a plain
           # --depth=1 clone downloaded every tip blob and took 3-14 MINUTES.
@@ -169,14 +162,34 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.30.2 --activate
 
+      # A queued data PR may cover only the first of two npm reports (#10389).
+      - name: Include completed npm measurements from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/npm-compat-site-measurements.mjs
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Use the latest successful benchmark measurements from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/benchmark-site-measurements.mjs
+
+      - name: Use the results of the newest daily run of CPython's tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/cpython-site-results.mjs
+
       - name: Build Pages artifact
         run: pnpm build:pages
+
+      # (#10203) A playground that draws nothing is not published: the site stays as it is.
+      - name: Open the playground in Chrome
+        run: node scripts/check-built-playground.mjs
 
       - name: Publish graph data snapshot to labs
         env:
@@ -232,12 +245,45 @@ jobs:
           git push origin HEAD:labs/graph-data
 
       - name: Upload Pages artifact
+        id: upload
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist/pages
+
+      # The upload can finish before the run lists its artifact. Only retry the read, never the deployment.
+      - name: Verify the Pages upload is listed
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: |
+          set -eu
+          : "${ARTIFACT_ID:?missing Pages upload ID}"
+          path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages"
+          for delay in 1 2 4 8; do
+            sleep "$delay"
+            if listed=$(gh api "$path" --jq '.artifacts[] | select(.expired == false) | .id') && [ "$listed" = "$ARTIFACT_ID" ]; then
+              exit 0
+            fi
+          done
+          echo "::error::Could not confirm Pages artifact $ARTIFACT_ID for run $GITHUB_RUN_ID."
+          exit 1
 
       # In the same job (#9610): a job of its own waits for a runner again, ten minutes behind a busy queue.
       - name: Deploy to GitHub Pages
         id: deployment
         timeout-minutes: 15
         uses: actions/deploy-pages@v5
+
+      # After GitHub Pages, so a failure here never holds that site back.
+      - name: Deploy to runboxed.org on Cloudflare
+        timeout-minutes: 10
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is not configured; skipping runboxed.org."
+            exit 0
+          fi
+          cp website/cloudflare/assetsignore dist/pages/.assetsignore
+          npx --yes wrangler@4.177.0 deploy --config website/cloudflare/wrangler.jsonc

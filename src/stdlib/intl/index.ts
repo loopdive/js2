@@ -20,10 +20,14 @@ export const intl: object = {};
 defineToStringTag(intl, "Intl");
 defineMember(intl, "getCanonicalLocales", getCanonicalLocales);
 
+const { prototype: objectPrototype, setPrototypeOf } = Object;
+
 /** Adds the constructor of an object to Intl. */
 export function defineType(name: string, type: { readonly prototype: object }): void {
   // The joined library may have the constructor under another name.
   defineProperty(type, "name", { value: name });
+  // One that extends null has taken none.
+  setPrototypeOf(type.prototype, objectPrototype);
   defineToStringTag(type.prototype, `Intl.${name}`);
   defineMember(intl, name, type);
 }

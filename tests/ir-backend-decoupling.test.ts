@@ -31,7 +31,6 @@
 // parity.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 // Console-log stubs the test programs never call, but harmless to provide.
@@ -53,9 +52,9 @@ async function compileAndRun(
 ): Promise<unknown> {
   const options =
     backend === "legacy-gc"
-      ? { experimentalIR: false, nativeStrings: true }
+      ? { nativeStrings: true }
       : backend === "ir-gc"
-        ? { experimentalIR: true, nativeStrings: true }
+        ? { nativeStrings: true }
         : { target: "linear" as const };
   const result = await compile(source, options);
   if (!result.success) {

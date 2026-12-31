@@ -3,6 +3,7 @@
 // (#7354 U) Abort bodies. Under the `unlowerableBodies` policy of the Prepared producer, a function whose body the
 // path cannot lower gets a body that is the run-time abort, instead of the compile-time refusal of the whole program:
 // a program that never calls the function compiles and runs, one that calls it ends there.
+// (#9943) A function that nothing runs gets the same body, without a row here (`hasAbortBody`).
 //
 // The abort is the `unreachable` terminator, a Wasm trap: no `catch` or `finally` of the program runs, so a program
 // that expects a throw cannot be satisfied by it. Entering the function ends the program, which is why the effects its
@@ -30,6 +31,8 @@ import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
+
+const noInspection = () => false;
 
 type OrdinaryFunction = ts.FunctionExpression | ts.FunctionDeclaration;
 
@@ -126,7 +129,7 @@ export class AbortBodies {
    * `meet` hears of each site's reason and answers whether the site is provisional: a compile with one is only kept when
    * the program does not reach it. It may throw to end the compile.
    */
-  constructor(private readonly meet: (reason: string) => boolean = () => false) {}
+  constructor(private readonly meet: (reason: string) => boolean = noInspection) {}
 
   /** `node` was refused: it gets the abort body. */
   has(node: ts.Node): boolean {
@@ -215,6 +218,20 @@ export class AbortBodies {
   /** What the site `id`, whose row is `_row`, does. */
   protected answerAt(id: number, _row: AbortSiteRow): AbortAnswer {
     return id;
+  }
+
+  /** (#9375) Only plain site diagnostics survive a source edit. Refusals
+   * belong to the old AST and inspection callbacks must run in order. */
+  snapshotSites() {
+    if (this.meet !== noInspection || this.refusals.size || this.#rows.size) return;
+    return { sites: this.sites(), shared: [...this.#shared] };
+  }
+
+  restoreSites(saved: NonNullable<ReturnType<AbortBodies["snapshotSites"]>>) {
+    if (this.#sites.length || !this.snapshotSites()) return false;
+    for (const row of saved.sites) this.#sites.push(row);
+    for (const [reason, id] of saved.shared) this.#shared.set(reason, id);
+    return true;
   }
 
   /** (#7486) The run-time abort sites, by id. */

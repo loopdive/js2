@@ -201,3 +201,24 @@ export const symbolKeyed = (
   property: NativeRealmProperty,
   value: Extract<NativeRealmPropertyKey, { kind: "symbol" }>["value"],
 ): NativeRealmProperty => ({ ...property, key: { kind: "symbol", value } });
+
+/** Collect each reference once in catalog order. Explicit aliases precede the paths through other intrinsics. */
+export function withAliases(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
+  const aliases = new Map(rows.map((row) => [row.id, new Set(row.aliases)]));
+  aliases.get("%Object%")?.add("Object");
+  aliases.get("%Function%")?.add("Function");
+  for (const parent of rows) {
+    const owner = parent.id.slice(1, -1);
+    for (const property of parent.properties) {
+      const { kind, value } = property.key;
+      const path = owner + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
+      if (property.kind === "data") {
+        if (property.value.kind === "intrinsic") aliases.get(property.value.id)?.add(path);
+      } else {
+        aliases.get(property.get)?.add(path + ".get");
+        if (property.set) aliases.get(property.set)?.add(path + ".set");
+      }
+    }
+  }
+  return rows.map((row) => ({ ...row, aliases: [...aliases.get(row.id)!] }));
+}

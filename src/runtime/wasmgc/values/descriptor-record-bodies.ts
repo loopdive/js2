@@ -11,7 +11,7 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
-import type { SourceObjectDefinition } from "./source-object-bodies.js";
+import { stopUnlessKnown, type SourceObjectDefinition } from "./source-object-bodies.js";
 
 export interface DescriptorRecordOperands extends ProxyOperand {
   readonly objectTypeIdx: TypeHandle;
@@ -100,7 +100,7 @@ export function buildToPropertyDescriptorDefinition(
 ): SourceObjectDefinition {
   const record = descriptorRecordLocals(1);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
-  const field = 5;
+  const [field, status] = [5, 6];
   const slots = { value, getter, setter };
   const addBit = (bit: number): NeutralInstr[] => [get(word), n(bit), { op: "i32.or" }, set(word)];
   const readField = (row: (typeof FIELDS)[number]): NeutralInstr[] => {
@@ -123,6 +123,8 @@ export function buildToPropertyDescriptorDefinition(
       get(0),
       ...d.key(row.name),
       call(d.has),
+      // (#9795) A function's prototype may be a proxy, which the kernel does not ask.
+      ...(d.proxyTypeIdx === undefined ? [] : stopUnlessKnown(status)),
       n(1),
       { op: "i32.eq" },
       when([...addBit(row.present), ...getField(d, 0, d.key(row.name), field), ...use]),
@@ -130,7 +132,11 @@ export function buildToPropertyDescriptorDefinition(
   };
   const bits = (mask: number): NeutralInstr[] => [get(word), n(mask), { op: "i32.and" }, n(0), { op: "i32.ne" }];
   return {
-    locals: [...record.locals, { name: "field", type: { kind: "externref" } }],
+    locals: [
+      ...record.locals,
+      { name: "field", type: { kind: "externref" } },
+      { name: "status", type: { kind: "i32" } },
+    ],
     body: [
       ...isServedObject(d, 0),
       { op: "i32.eqz" },

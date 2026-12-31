@@ -45,7 +45,7 @@ import { BLAME_ANNOTATION_TITLE, REGRESSION_ANNOTATION_TITLE } from "./lib/regre
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const DRY = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
 const HOLD_LABEL = "hold"; // matches enqueue-green-prs.mjs HOLD_LABELS
-const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
+export const MARKER = "<!-- auto-park-bot:merge-group-failure -->";
 
 // IMPORTANT: invoke gh via execFileSync with an ARG ARRAY (never a shell
 // string) — args bypass the shell so refs/SHAs with special chars are safe.
@@ -218,7 +218,6 @@ export const RUNNER_KILL_MAX_MS = 35 * 60 * 1000;
 // The two collecting jobs of CI count a cancelled job as a failed one, so they
 // also go red when the queue cancels a run to rebuild the entry (#9548).
 export const DERIVATIVE_AGGREGATE_STEPS = [
-  /^Fail if required test262 shards did not succeed$/,
   /^Verify issue-test jobs completed$/,
   /^Verify every equivalence shard passed its baseline gate$/,
 ];
@@ -689,7 +688,7 @@ function selfCheck() {
           conclusion: "failure",
           started_at: "2026-08-14T00:26:00Z",
           completed_at: "2026-08-14T00:27:00Z",
-          steps: [{ name: "Fail if required test262 shards did not succeed", conclusion: "failure" }],
+          steps: [{ name: "Verify issue-test jobs completed", conclusion: "failure" }],
         },
       ]),
     ),
@@ -833,7 +832,7 @@ function selfCheck() {
           conclusion: "failure",
           started_at: "2026-08-14T00:26:00Z",
           completed_at: "2026-08-14T00:27:00Z",
-          steps: [{ name: "Fail if required test262 shards did not succeed", conclusion: "failure" }],
+          steps: [{ name: "Verify issue-test jobs completed", conclusion: "failure" }],
         },
       ]),
     ),

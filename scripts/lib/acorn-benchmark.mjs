@@ -8,11 +8,12 @@ export const ACORN_BENCHMARK_FILE = "benchmarks/results/acorn-benchmark.json";
 export const PARSE_OPTIONS = Object.freeze({ ecmaVersion: 2025, sourceType: "module" });
 
 /** The compiled program: Acorn as published, and exports that take the text to parse after the module was loaded. */
-export const acornProgram = (acornModule) => ({
+export const acornProgram = (acornModule, { driver = runtimeInputDriver, files = {} } = {}) => ({
   files: {
+    ...files,
     "acorn.mjs": acornModule,
     "entry.ts": `import { parse } from "./acorn.mjs";
-${runtimeInputDriver}
+${driver}
 export function parseSource(): number {
   const text = runtimeInputBuffer.source;
   const ast = parse(text, ${JSON.stringify(PARSE_OPTIONS)});
@@ -25,13 +26,21 @@ export function parseSource(): number {
 
 export const JAVASCRIPT_LANE = "JavaScript, Node.js";
 
-/** The compiled lanes, in the order the charts show them. */
-export const WASM_LANES = Object.freeze(
+/**
+ * Each trained build uses the same two external source files. A target can run on multiple hosts.
+ */
+export const COMPILED_LANES = Object.freeze(
   [
+    { name: "Native", target: "native", host: "native" },
+    { name: "Native, trained on sample runs", target: "native-trained", host: "native" },
     { name: "Linear memory, Wasmtime", target: "linear", host: "wasmtime" },
+    { name: "Linear memory, Wasmtime, trained on sample runs", target: "linear-trained", host: "wasmtime" },
     { name: "Linear memory, Node.js", target: "linear", host: "node" },
+    { name: "Linear memory, Node.js, trained on sample runs", target: "linear-trained", host: "node" },
     { name: "WasmGC, Node.js", target: "standalone", host: "node" },
+    { name: "WasmGC, Node.js, trained on sample runs", target: "trained", host: "node" },
     { name: "WasmGC, Wasmtime", target: "standalone", host: "wasmtime" },
+    { name: "WasmGC, Wasmtime, trained on sample runs", target: "trained", host: "wasmtime" },
   ].map(Object.freeze),
 );
 
@@ -54,11 +63,15 @@ export function laneRows(name, { times, error }, javascriptTimes) {
   }));
 }
 
-/** Throws unless `document` holds every lane in every scenario, each measured or failed with a message. */
-export function validateAcornBenchmark(document) {
+/** The lanes that `document` holds: a file measured before a lane was added is still published without it. */
+export const lanesIn = (document) =>
+  COMPILED_LANES.filter((lane) => document?.benchmarks?.some(({ name }) => name === lane.name));
+
+/** Throws unless `document` holds each of `compiled` in every scenario, each measured or failed with a message. */
+export function validateAcornBenchmark(document, compiled = COMPILED_LANES) {
   const rows = document?.benchmarks;
   if (!Array.isArray(rows)) throw new Error(`${ACORN_BENCHMARK_FILE}.benchmarks must be an array`);
-  const lanes = [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)];
+  const lanes = [JAVASCRIPT_LANE, ...compiled.map(({ name }) => name)];
   const expected = lanes.flatMap((name) => SCENARIOS.map((scenario) => `${name}:${scenario}`));
   const actual = rows.map(({ name, scenario }) => `${name}:${scenario}`);
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {

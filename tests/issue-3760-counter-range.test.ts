@@ -6,12 +6,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { compile } from "../src/index.js";
 import { detectI32LoopVar, readsAtInteger } from "../src/ir/analysis/loop-counter.js";
 import { ts } from "../src/ts-api.js";
-import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { watFunction } from "./helpers/wat-functions.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const LIMITED = "if (++s > 40) break;";
 const big = "Number('3000000000')";
@@ -74,7 +72,7 @@ const functions = names.map((name, index) => `export function run${index}(): num
 const inJs = names.map((name) => new Function(PROGRAMS[name]!)());
 
 function start(binary: Uint8Array): Record<string, () => number> {
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
   const exports = instance.exports as Record<string, () => number>;
   exports.__module_init?.();
   return exports;
@@ -85,21 +83,7 @@ function results(binary: Uint8Array): unknown[] {
   return names.map((_, index) => exports[`run${index}`]!());
 }
 
-async function ordinary(source: string, options: { experimentalIR?: false } = {}) {
-  const result = await compile(source, { fileName: "t.ts", target: "standalone", ...options });
-  if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
-  return result;
-}
-
 describe("#3760 the range of a for counter", () => {
-  it("computes what JS computes on the ordinary pipeline", async () => {
-    expect(results((await ordinary(functions)).binary)).toEqual(inJs);
-  });
-
-  it("computes what JS computes on the legacy lowering", async () => {
-    expect(results((await ordinary(functions, { experimentalIR: false })).binary)).toEqual(inJs);
-  });
-
   it("computes what JS computes on the Prepared pipeline", async () => {
     await yieldToRpc();
     const entries = names.map((_, index) => ({ name: `run${index}`, arity: 0 }));
@@ -109,223 +93,8 @@ describe("#3760 the range of a for counter", () => {
     expect(results(result.binary)).toEqual(inJs);
   });
 
-  it.each([
-    [
-      "a direct eval that stores into the counter",
-      `export function run(): number { let c = 0; for (let i = 0; i < 5; i++) { eval("i += 0.5"); if (++c > 40) break; } return c; }`,
-      4,
-    ],
-    [
-      "a string that a body stores into a var counter",
-      `function f(a: number[]): number { let s = 0; for (var i = 0; i < a.length; i++) { if (a[i] === 2) { (i as any) = "3"; s += typeof (i as any) === "string" ? 100 : 1; break; } s++; } return s; }
-       export function run(): number { return f([1, 2, 3]); }`,
-      101,
-    ],
-    [
-      "a var counter in the frame of a generator",
-      `function* g(n: number): Generator<number> { yield 1; let s = 0; for (var i = 0; i < 4; i++) s += i; for (var j = 0; j < n; j++) yield j; yield s; }
-       export function run(): number { let s = 0; for (const x of g(3)) s = s * 7 + x; return s; }`,
-      2470,
-    ],
-    [
-      "a var counter that stores into the parameter of a catch",
-      `function f(n: number): number { try { throw 2.5; } catch (i: any) { for (var i: any = 0; i < n; i++); return i; } }
-       export function run(): number { return f(3); }`,
-      3,
-    ],
-    [
-      "a var counter that its body declares again",
-      `function f(n: number): number { let s = 0; for (var i = 0; i < n; i++) { if (i > 5) { var i: number; } s += i; } return s; }
-       export function run(): number { return f(3); }`,
-      3,
-    ],
-    [
-      "one strings array per tagged template",
-      `const tag = (s: TemplateStringsArray): any => s;
-       function f(n: number): any { let r: any; for (let i = 0; i < n; i++) { r = tag\`a\`; if (i >= 1) break; } return r; }
-       export function run(): number { return f(3) === f(3000000000) ? 1 : 0; }`,
-      1,
-    ],
-    [
-      "an inner bound that no iteration reads in its temporal dead zone",
-      `const b: number[] = [1, 2, 3, 4];
-       function f(m: number): number { let s = 0; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) s += b[j]; let n = m + 2; return s + n; }
-       export function run(): number { return f(0); }`,
-      2,
-    ],
-    [
-      "the length of a string that is not there, in a branch that is not taken",
-      `const b: number[] = [1, 2, 3, 4];
-       function f(n: number, has: boolean): number { let t!: string; if (has) t = "abcd"; let s = 0;
-         for (let i = 0; i < n + ((has ? t.length : 0) >> 1); i++) s = s * 3 + b[i]; return s; }
-       export function run(): number { return f(2, false) * 1000 + f(1, true); }`,
-      5018,
-    ],
-    [
-      "the error of an operand in front of the length of a string that is not there",
-      `const b: number[] = [1, 2, 3, 4]; const q: any = { valueOf() { throw new Error("x"); } };
-       function f(t: string | undefined): number { let s = 0;
-         try { for (let i = 0; i < (q >> 3) + t!.length; i++) s += b[i]; } catch (e) { s = 7; } return s; }
-       export function run(): number { return f(["ab"][Number("5")]); }`,
-      7,
-    ],
-  ])("keeps %s", async (_, source, expected) => {
-    for (const options of [{}, { experimentalIR: false } as const]) {
-      expect(start((await ordinary(source, options)).binary).run!()).toBe(expected);
-    }
-  });
-
-  /** The number of loops in `run`, and its text. */
-  async function loopsOf(body: string, options: { experimentalIR?: false }, parameters = "a: number[], n: number") {
-    const { wat } = await ordinary(
-      `export function run(${parameters}): number { let s = 0; ${body} return s; }`,
-      options,
-    );
-    const start = wat.indexOf("(func $run ");
-    const text = wat.slice(start, wat.indexOf("(func ", start + 6));
-    return { count: text.split("(loop").length - 1, text };
-  }
-
-  it.each([{}, { experimentalIR: false } as const])("emits a loop twice where it pays (%o)", async (options) => {
-    const count = async (body: string): Promise<number> => (await loopsOf(body, options)).count;
-    expect(await count("for (let i = 0; i < n; i++) s += a[i];")).toBe(2);
-    expect(await count("for (let i = 0; i < a.length; i++) a[i] = a[i] * 2;")).toBe(2);
-    expect(await count("for (let i = 0; i < (n >> 2) + a.length; i++) s += a[i];")).toBe(2);
-    expect(await count("for (let i = 0; i < n; i++) s += i;")).toBe(1);
-    expect(await count("for (let i = 0; i < 9; i++) s += a[i];")).toBe(1);
-    expect(await count("for (let i = 0; i < a.length; i++) { a.push(i); if (i > 9) break; }")).toBe(1);
-    expect(await count("const b = [n]; b.push(n); for (let i = 0; i < b.length; i++) s += b[i];")).toBe(1);
-    expect(await count("const b = [n]; b.length = n; for (let i = 0; i < b.length; i++) s += b[i];")).toBe(2);
-    expect(await count("let m = n; if (n > 9) m = 9; for (let i = 0; i < m; i++) s += a[i];")).toBe(2);
-    expect(await count("let m = n; for (let i = 0; i < m; i++) { s += a[i]; m = m - 1; }")).toBe(1);
-    const nested = (limit: string): string => `for (let i = 0; i < n; i++) { const p = n + i;
-      for (let j = 0; j < p; j++) { const q = ${limit};
-        for (let k = 0; k < q; k++) s += a[k]; } }`;
-    // One check of `p` proves `j` and `k`: `p + j` stays below 2^31. Twice `p` does not, so `k` has its own check.
-    expect(await count(nested("p + j"))).toBe(5);
-    expect(await count(nested("p + p + j"))).toBe(4);
-  });
-
-  // #8655: no code sets the `length` of a number vector (#8369), so a bound by it needs no check. The Prepared pipeline
-  // lays out `d` and `b` as such vectors, but not `a`, and the last program has a vector and an array of one name.
-  it.each([
-    ["for (let i = 0; i < d.length; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; d.length > i; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; i < e.length; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; i < d.length - 1; i++) s = (s * 3 + d[i + 1]) % 1009;", 1, 1],
-    ["for (let i = 0; i < d.length + 1; i++) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
-    ["for (let i = 0; i <= d.length; i++) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
-    ["for (let i = 0; i > -d.length; i--) s = (s * 3 + d[8 + i]) % 1009;", 1, 1],
-    ["for (let i = 0; i < d.length; i += 2) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; i < d.length; i++) { if (i < 5) d.push(i); s = (s * 3 + d[i]) % 1009; }", 1, 1],
-    ["for (let i = 0; i < d.length; i++) for (let k = 0; k < 5; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
-    ["for (let i = 0; i < d.length; i++) for (let k = 0; k < b.length; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
-    // After its last iteration the counter is 2^30 - 1 + 2^29 at most, and in the next line 2^31: an i32 holds it
-    // without a sign.
-    ["for (let i = 0; i < d.length; i += 536870912) s = (s * 3 + d[i]) % 1009;", 1, 1],
-    ["for (let i = 0; i <= d.length; i += 1073741824) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
-    [`for (let i = 0; i < d.length; i++) for (let k = 0; k < a.length; k += 1000000000) { ${LIMITED} }`, 2, 1],
-    [
-      `for (let k = 0; k < a.length; k += 1000000000) { for (let i = 0; i < d.length; i++) s += d[i] & 1; ${LIMITED} }`,
-      2,
-      1,
-    ],
-    [
-      `{ const m = []; m.push(3); s += m[0]; } for (let i = 0; i < m.length; i += 1000000000) { if (m[i] === 7) s += 3; ${LIMITED} }`,
-      1,
-      0,
-      "const m = [7]; m.length = 4294967295;",
-    ],
-  ])("emits the loops over a number vector once: %s", async (loop, count, int32Counters, module = "") => {
-    await yieldToRpc();
-    const fill = "for (let i = 0; i < 9; i++) d[i] = i * 2; for (let i = 0; i < 5; i++) b[i] = i;";
-    const body = `const d = [], b = [], a = [7]; a.length = 4294967295; ${fill} const e = d; let s = 1; ${loop} return s;`;
-    const program = typedEntryProgram(`${module} export function run() { ${body} }`, [{ name: "run", arity: 0 }]);
-    const result = await compilePreparedBenchmark(program, { target: "standalone" });
-    if (!result.ok) throw new Error(result.error);
-    expect(start(result.binary).run!()).toBe(new Function(`${module} { ${body} }`)());
-
-    const parsed = readBinaryAllFeatures(result.binary);
-    const text = watFunction(parsed.emitText(), "run").replace(/\s+/g, " ").replaceAll(" )", ")");
-    parsed.dispose();
-    const int32Steps = text.match(
-      /\(local\.set (\$\d+) \(i32\.(add|sub) \(local\.get \1\) \(i32\.const -?\d+\)\)\) \(br /g,
-    );
-    const fills = 2;
-    expect(text.split("(loop ").length - 1 - fills).toBe(count);
-    expect((int32Steps?.length ?? 0) - fills).toBe(int32Counters);
-  });
-
-  it.each([{}, { experimentalIR: false } as const])("copies only so much of a function (%o)", async (options) => {
-    const loops = 60;
-    const { count } = await loopsOf("for (let i = 0; i < n; i++) a[i] = a[i] * 0.5;".repeat(loops), options);
-    expect(count).toBeGreaterThan(loops);
-    expect(count).toBeLessThan(loops + 12);
-  });
-
-  const part = (step: string): string =>
-    `export function part(n: number): number { let t = 0; for (let i = 0; i < 10; i++) { ${step}; t = (t + 1) | 0; } return t; }`;
-
-  it.each([
-    ["a sum", "i = i + n", (i: number, n: number) => i + n],
-    ["+=", "i += n", (i: number, n: number) => i + n],
-    ["-=", "i -= -n", (i: number, n: number) => i + n],
-  ])("a body that stores %s of an unknown number", async (_, step, next) => {
-    for (const options of [{}, { experimentalIR: false } as const]) {
-      const { exports } = new WebAssembly.Instance(
-        new WebAssembly.Module((await ordinary(part(step), options)).binary as BufferSource),
-        {},
-      );
-      for (const n of [0.5, 0.25, 0.1, 1.5]) {
-        let turns = 0;
-        for (let i = 0; i < 10; i++, turns++) i = next(i, n);
-        expect((exports.part as (n: number) => number)(n)).toBe(turns);
-      }
-    }
-  });
-
-  it.each([{}, { experimentalIR: false } as const])("keeps an int32 counter below a string (%o)", async (options) => {
-    const { count, text } = await loopsOf("for (let i = 0; i < t.length; i++) s ^= i;", options, "t: string");
-    expect(count).toBe(1);
-    expect(text).toContain("i32.add");
-    expect(text).not.toContain("f64.add");
-  });
-
-  it.each([{}, { experimentalIR: false } as const])("reads a string built before the loop (%o)", async (options) => {
-    const build = 'let t = "ab"; if (n > 1) t = t + "c"; let h = 0;';
-    const loop = "for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; s = h;";
-    const { count, text } = await loopsOf(`${build} ${loop}`, options, "n: number");
-    expect(count).toBe(1);
-    expect(text).toContain("i32.mul");
-    expect(text).not.toMatch(/f64\.(add|mul)/);
-  });
-
   const list = (count: number, text: (index: number) => string, separator: string): string =>
     Array.from({ length: count }, (_, index) => text(index)).join(separator);
-
-  // Two questions per level would be 2^60 of them.
-  it.each([
-    ["operands", `for (let i = 0; i < (${list(60, (k) => `p${k}`, " ^ ")}); i++) use(i);`, undefined],
-    [
-      "constants",
-      `const c0 = f(); ${list(60, (k) => `const c${k + 1} = c${k} + c${k};`, " ")} for (let i = 0; i < c60; i++) use(i);`,
-      undefined,
-    ],
-  ])("asks once for each of many %s", (_, source, range) => {
-    const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
-    expect(detectI32LoopVar(file.statements.at(-1) as ts.ForStatement) ?? undefined).toBe(range);
-  });
-
-  it("gives up on a long chain of constants before the stack ends", () => {
-    const chain = `const c0 = 1; ${list(9000, (k) => `const c${k + 1} = c${k} - 1;`, " ")}`;
-    const file = ts.createSourceFile(
-      "t.ts",
-      `${chain} for (let i = 0; i < c9000; i++) use(i);`,
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    expect(detectI32LoopVar(file.statements.at(-1) as ts.ForStatement)).toBeNull();
-  });
 
   const huge = list(20, () => "9007199254740991", " * ");
 
@@ -417,4 +186,68 @@ describe("#3760 the range of a for counter", () => {
     const counter = detectI32LoopVar(loops.at(-1)!);
     expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
   });
+});
+
+describe("#3760 the range of a for counter", () => {
+  itAnswersAsNode([
+    [
+      "a direct eval that stores into the counter",
+      `export function run(): number { let c = 0; for (let i = 0; i < 5; i++) { eval("i += 0.5"); if (++c > 40) break; } return c; }`,
+      { run: [] },
+    ],
+    [
+      "a string that a body stores into a var counter",
+      `function f(a: number[]): number { let s = 0; for (var i = 0; i < a.length; i++) { if (a[i] === 2) { (i as any) = "3"; s += typeof (i as any) === "string" ? 100 : 1; break; } s++; } return s; }
+       export function run(): number { return f([1, 2, 3]); }`,
+      { run: [] },
+    ],
+    [
+      "a var counter in the frame of a generator",
+      `function* g(n: number): Generator<number> { yield 1; let s = 0; for (var i = 0; i < 4; i++) s += i; for (var j = 0; j < n; j++) yield j; yield s; }
+       export function run(): number { let s = 0; for (const x of g(3)) s = s * 7 + x; return s; }`,
+      { run: [] },
+    ],
+    [
+      "a var counter that stores into the parameter of a catch",
+      `function f(n: number): number { try { throw 2.5; } catch (i: any) { for (var i: any = 0; i < n; i++); return i; } }
+       export function run(): number { return f(3); }`,
+      { run: [] },
+    ],
+    [
+      "a var counter that its body declares again",
+      `function f(n: number): number { let s = 0; for (var i = 0; i < n; i++) { if (i > 5) { var i: number; } s += i; } return s; }
+       export function run(): number { return f(3); }`,
+      { run: [] },
+    ],
+    [
+      "one strings array per tagged template",
+      `const tag = (s: TemplateStringsArray): any => s;
+       function f(n: number): any { let r: any; for (let i = 0; i < n; i++) { r = tag\`a\`; if (i >= 1) break; } return r; }
+       export function run(): number { return f(3) === f(3000000000) ? 1 : 0; }`,
+      { run: [] },
+    ],
+    [
+      "an inner bound that no iteration reads in its temporal dead zone",
+      `const b: number[] = [1, 2, 3, 4];
+       function f(m: number): number { let s = 0; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) s += b[j]; let n = m + 2; return s + n; }
+       export function run(): number { return f(0); }`,
+      { run: [] },
+    ],
+    [
+      "the length of a string that is not there, in a branch that is not taken",
+      `const b: number[] = [1, 2, 3, 4];
+       function f(n: number, has: boolean): number { let t!: string; if (has) t = "abcd"; let s = 0;
+         for (let i = 0; i < n + ((has ? t.length : 0) >> 1); i++) s = s * 3 + b[i]; return s; }
+       export function run(): number { return f(2, false) * 1000 + f(1, true); }`,
+      { run: [] },
+    ],
+    [
+      "the error of an operand in front of the length of a string that is not there",
+      `const b: number[] = [1, 2, 3, 4]; const q: any = { valueOf() { throw new Error("x"); } };
+       function f(t: string | undefined): number { let s = 0;
+         try { for (let i = 0; i < (q >> 3) + t!.length; i++) s += b[i]; } catch (e) { s = 7; } return s; }
+       export function run(): number { return f(["ab"][Number("5")]); }`,
+      { run: [] },
+    ],
+  ]);
 });

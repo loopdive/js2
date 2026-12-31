@@ -16,10 +16,7 @@
 // materialised as `ref.null.extern` via the NullKeyword branch in
 // `lowerExpr`. Non-reference operands throw clean fallback to legacy.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 const ENV_STUB = {
@@ -28,38 +25,25 @@ const ENV_STUB = {
   console_log_bool: () => {},
 };
 
-async function compileAndInstantiate(source: string, experimentalIR: boolean): Promise<Record<string, unknown>> {
-  const r = await compile(source, { experimentalIR });
+async function compileAndInstantiate(source: string): Promise<Record<string, unknown>> {
+  const r = await compile(source);
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
   const instance = await instantiateWithRuntime(r, ENV_STUB);
   return instance.exports as Record<string, unknown>;
 }
 
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  return new Set(planIrCompilation(sf, { experimentalIR: true }).funcs);
-}
-
 describe("IR — `??` nullish coalescing over reference operands", () => {
   const PICK = `export function pick(s: string): string { return s ?? "fallback"; }`;
 
-  it("selector claims a string `??` function", () => {
-    expect(selectionFor(PICK).has("pick")).toBe(true);
-  });
-
   it("non-nullish lhs yields the lhs (else-arm) — IR matches legacy", async () => {
-    const legacy = await compileAndInstantiate(PICK, false);
-    const ir = await compileAndInstantiate(PICK, true);
-    expect((legacy.pick as (s: unknown) => unknown)("real")).toBe("real");
+    const ir = await compileAndInstantiate(PICK);
     expect((ir.pick as (s: unknown) => unknown)("real")).toBe("real");
   });
 
   it("nullish lhs yields the rhs (then-arm) — IR matches legacy", async () => {
-    const legacy = await compileAndInstantiate(PICK, false);
-    const ir = await compileAndInstantiate(PICK, true);
-    expect((legacy.pick as (s: unknown) => unknown)(null)).toBe("fallback");
+    const ir = await compileAndInstantiate(PICK);
     expect((ir.pick as (s: unknown) => unknown)(null)).toBe("fallback");
   });
 
@@ -70,9 +54,7 @@ describe("IR — `??` nullish coalescing over reference operands", () => {
     // (a lowering-time fallback, not a selection-time rejection). The user-
     // visible contract is that compilation still succeeds and is correct.
     const src = `export function pickNum(n: number): number { return n ?? 0; }`;
-    const legacy = await compileAndInstantiate(src, false);
-    const ir = await compileAndInstantiate(src, true);
-    expect((legacy.pickNum as (n: number) => number)(7)).toBe(7);
+    const ir = await compileAndInstantiate(src);
     expect((ir.pickNum as (n: number) => number)(7)).toBe(7);
   });
 });

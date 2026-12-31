@@ -9,21 +9,12 @@
 //   loop-carried allocation.
 
 import { describe, expect, it } from "vitest";
-
-import {
-  AccessSet,
-  AllocSiteRegistry,
-  IrFunctionBuilder,
-  analyzeOwnership,
-  irImportFuncRef,
-  findStackAllocCandidates,
-  irVal,
-  joinOwnership,
-  ownershipLeq,
-  type IrObjectShape,
-  type IrType,
-  type IrValueId,
-} from "../../src/ir/index.js";
+import { AccessSet, joinOwnership } from "../../src/ir/analysis/lattice.js";
+import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { analyzeOwnership } from "../../src/ir/analysis/ownership.js";
+import { irImportFuncRef } from "../../src/ir/callable-bindings.js";
+import { irVal, type IrObjectShape, type IrType, type IrValueId } from "../../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("ir/ownership-analysis");
@@ -54,12 +45,6 @@ describe("#1587 — ownership / access lattices", () => {
     expect(joinOwnership("owned", "owned")).toBe("owned");
     // commutative
     expect(joinOwnership("escaped", "owned")).toBe("escaped");
-  });
-
-  it("ownership order is owned ⊑ borrowed ⊑ shared ⊑ escaped", () => {
-    expect(ownershipLeq("owned", "escaped")).toBe(true);
-    expect(ownershipLeq("shared", "borrowed")).toBe(false);
-    expect(ownershipLeq("borrowed", "borrowed")).toBe(true);
   });
 
   it("access set union is join; subset is the order", () => {
@@ -254,43 +239,8 @@ describe("#1587 — analysis on IR fragments", () => {
     expect(annot!.ops).toContain("escape");
   });
 
-  it("demonstration consumer: an owned non-escaped object is a stack-alloc candidate", () => {
-    const { fn, reg } = buildFn((b) => {
-      const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
-      const o = b.emitObjectNew(OBJ_SHAPE, [zero]);
-      const one = b.emitConst({ kind: "f64", value: 1 }, F64);
-      b.emitObjectSet(o, "x", one); // mutated but never escapes
-      return [];
-    });
-    const objInstr = fn.blocks[0]!.instrs.find((i) => i.kind === "object.new")!;
-    const candidates = findStackAllocCandidates(fn, reg);
-    expect(candidates.map((c) => c.allocId)).toContain(objInstr.alloc! as unknown as number);
-    expect(candidates[0]!.kind).toBe("object");
-    // The marker is merged into the ownership annotation.
-    const annot = reg.read<{ stackCandidate?: boolean }>(objInstr.alloc!, "ownership");
-    expect(annot!.stackCandidate).toBe(true);
-  });
-
-  it("demonstration consumer: an escaped object is NOT a stack-alloc candidate", () => {
-    const { fn, reg } = buildFn(
-      (b) => {
-        const one = b.emitConst({ kind: "f64", value: 1 }, F64);
-        const o = b.emitObjectNew(OBJ_SHAPE, [one]);
-        return [o]; // escapes via return
-      },
-      { resultTypes: [OBJ_TYPE] },
-    );
-    const candidates = findStackAllocCandidates(fn, reg);
-    expect(candidates).toEqual([]);
-  });
-
   it("a function parameter is seeded shared/read, never owned", () => {
-    const { fn } = buildFn(
-      (b) => {
-        return [];
-      },
-      { params: 1 },
-    );
+    const { fn } = buildFn(() => [], { params: 1 });
     const p0 = fn.params[0]!.value;
     const r = analyzeOwnership(fn);
     expect(r.ownershipOf(p0)).toBe("shared");

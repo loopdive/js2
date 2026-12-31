@@ -4,6 +4,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_REACHABLE_KEYS, isArrayIndexKey } from "./builtin-prototype-keys.js";
 import { constantKeyOf, type MemberAccessBuilders } from "./dynamic-member-access.js";
+import { probeRead } from "./dynamic-read-probes.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, carried, statementIf } from "./dynamic-value-types.js";
 
@@ -188,7 +189,7 @@ function selectParameterStores(
   b: MemberAccessBuilders,
   parameters: ReadonlySet<IrValueId>,
 ): ParameterStores | undefined {
-  const [first, key, box, second] = buffer.slice(index, index + instrsPerStorePair);
+  const first = buffer[index];
   if (
     first?.kind !== "dyn.member_set" ||
     first.result != null ||
@@ -196,6 +197,9 @@ function selectParameterStores(
     !parameters.has(first.value)
   )
     return;
+  const key = buffer[index + 1];
+  const box = buffer[index + 2];
+  const second = buffer[index + 3];
   if (
     key?.kind !== "string.const" ||
     box?.kind !== "box" ||
@@ -229,19 +233,9 @@ function lowerParameterStores(
 
 /** The field of `array[i].field`, whose element is already read. */
 function guardedRead(read: Read, b: MemberAccessBuilders, lower: (instr: IrInstr) => IrInstr[]): IrInstr[] {
-  const value = b.fresh();
-  const missed = b.fresh();
-  return [
-    realmCall("js.object.try-element-field-read", [read.recv, read.key], value),
-    { kind: "unary", op: "ref.is_null", rand: value, result: missed, resultType: BOOLEAN },
-    b.branch(
-      missed,
-      (result) => lower({ ...read, result }),
-      (result) => [carried(value, result)],
-      read.result!,
-      CARRIER,
-    ),
-  ];
+  return probeRead(b, "js.object.try-element-field-read", read.recv, read.key, (result) => lower({ ...read, result }))(
+    read.result!,
+  );
 }
 
 /** Keep the original effects and order on a miss. */

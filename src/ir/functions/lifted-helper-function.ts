@@ -36,7 +36,7 @@ export interface LiftedFunctionHost {
 /**
  * Lift `name`: a function of the named `parameters` and of `resultTypes`, whose one block `fill` writes and whose
  * answer are the values `fill` returns. With `closure` it is that closure signature's function (it takes `__self`
- * first, and (#8167) has `captureFieldTypes`); without, a plain function a unit calls directly.
+ * first, (#8167) has `captureFieldTypes`, and (#9173) can be one whose every call is known); without, a plain function a unit calls directly.
  */
 export function liftFunction(
   cx: LiftedFunctionHost,
@@ -46,10 +46,13 @@ export function liftFunction(
   fill: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => readonly IrValueId[],
   closure?: IrClosureSignature,
   captureFieldTypes: readonly IrType[] = [],
+  isOnlyCalledDirectly = false,
 ): IrFuncRef {
   const lower = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) =>
     builder.terminate({ kind: "return", values: fill(builder, args, self) });
-  return irUnitFuncRef(liftSourceBody(cx, name, parameters, resultTypes, lower, closure, captureFieldTypes));
+  return irUnitFuncRef(
+    liftSourceBody(cx, name, parameters, resultTypes, lower, closure, captureFieldTypes, isOnlyCalledDirectly),
+  );
 }
 
 /**
@@ -64,6 +67,7 @@ export function liftSourceBody(
   lower: (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => void,
   closure?: IrClosureSignature,
   captureFieldTypes: readonly IrType[] = [],
+  isOnlyCalledDirectly = false,
 ): IrFunction {
   const owner = { ownerUnitId: cx.builder.id.unitId, liftedCounter: cx.liftedCounter };
   const identity = allocateLiftedFunctionArtifact(owner, () => name);
@@ -78,7 +82,8 @@ export function liftSourceBody(
     closure && {
       signature: closure,
       captureFieldTypes: [...captureFieldTypes],
-      parameters: { kind: "fixed", count, publicLength: count },
+      parameters: { kind: "fixed", count, publicLength: closure.defaultParamStart ?? count },
+      ...(isOnlyCalledDirectly && { isOnlyCalledDirectly }),
     },
   );
   cx.lifted.push(lifted);
@@ -88,7 +93,8 @@ export function liftSourceBody(
 /**
  * Lift `name`: `(...parameters) -> helper(...parameters)`, dynamic operands but those of `parameterTypes`, and a dynamic
  * result by default; with `closure`, that closure's function; (#8781) with `realmOfParameter`, one that runs in the
- * realm of that parameter's built-in (a program that makes realms: `backend/wasmgc/program/realm-copies.ts`).
+ * realm of that parameter's built-in (a program that makes realms: `backend/wasmgc/program/realm-copies.ts`); (#10001)
+ * with `isForRareCase`, one that is copied only to few calls.
  */
 export function liftHelperFunction(
   cx: LiftedFunctionHost,
@@ -100,11 +106,13 @@ export function liftHelperFunction(
     resultType = DYNAMIC,
     parameterTypes = new Map(),
     realmOfParameter,
+    isForRareCase,
   }: {
     closure?: IrClosureSignature;
     resultType?: IrType;
     parameterTypes?: ReadonlyMap<string, IrType>;
     realmOfParameter?: number;
+    isForRareCase?: true;
   } = {},
 ): IrFuncRef {
   const typed = parameters.map((parameter) => [parameter, parameterTypes.get(parameter) ?? DYNAMIC] as const);
@@ -112,10 +120,11 @@ export function liftHelperFunction(
     builder.emitCall(irRuntimeFuncRef(helper), args, resultType)!,
   ];
   const ref = liftFunction(cx, name, typed, [resultType], fill, closure);
-  if (realmOfParameter !== undefined) {
-    // The function lifted last; a closure's takes `__self` first.
-    const at = cx.lifted.length - 1;
-    cx.lifted[at] = { ...cx.lifted[at]!, realmOfParameter: realmOfParameter + (closure ? 1 : 0) };
-  }
+  // The function lifted last; a closure's takes `__self` first.
+  cx.lifted.push({
+    ...cx.lifted.pop()!,
+    ...(realmOfParameter !== undefined && { realmOfParameter: realmOfParameter + (closure ? 1 : 0) }),
+    ...(isForRareCase && { isForRareCase }),
+  });
   return ref;
 }

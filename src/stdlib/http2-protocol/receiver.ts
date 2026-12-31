@@ -70,20 +70,18 @@ export class Receiver {
 
   /** 0, or the number of an error after which nothing can be read. */
   receive(bytes: Uint8Array): number {
+    const connection = this.#connection;
+    // Asked only here: what comes together with the last word of the other end is read too.
+    if (!connection.wantsRead()) return 0;
     this.#queue.add(bytes);
     try {
-      while (this.#canGoOn() && this.#step());
+      while (!connection.isEnding && this.#step());
+      if (connection.isEnding) this.#queue.clear();
       return 0;
     } catch (error) {
       if (error instanceof Failure) return error.code;
       throw error;
     }
-  }
-
-  #canGoOn(): boolean {
-    if (!this.#connection.isEnding && this.#connection.wantsRead()) return true;
-    this.#queue.clear();
-    return false;
   }
 
   /** Reads the next part; false where it is not there yet. */

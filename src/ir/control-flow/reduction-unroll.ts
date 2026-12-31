@@ -44,8 +44,8 @@
  *
  * The tempting design — synthesize `s0..s7` in the AST, unroll, lower normally,
  * inherit every existing proof — does not work. Synthetic `ts` nodes carry no
- * symbols, so the checker cannot type them, so `proveUnboxedNumberLocal`
- * (#2782/#2790) cannot discharge its proof on the new accumulators; they fail
+ * symbols, so the checker cannot type them, so the legacy pipeline's
+ * scalar proof (#2782/#2790) fails on the new accumulators; they fail
  * the gate and the whole function demotes to legacy, losing the win. Operating
  * on already-typed IR buffers sidesteps that entirely: slots declared here are
  * i32 by construction and need no type proof.

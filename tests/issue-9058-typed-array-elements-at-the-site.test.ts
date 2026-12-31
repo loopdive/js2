@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { forEachInstrDeep, type IrInstr, type IrInstrIf } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
-import { irVal, verifyIrFunction } from "../src/ir/index.js";
+import { irVal } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { splitNumbers } from "../src/ir/passes/split-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";
@@ -72,6 +73,14 @@ list[0] = { valueOf: function () { list[1] = 77; return 3; } }; put(list.join())
     `var big = new BigInt64Array(2); put(write(big, 0, 5n)); put(read(big, 0)); put(read(big, 2)); attempt(write, big, 0, 1); attempt(write, new Uint8Array(1), 0, 1n);`,
   ],
   [
+    "a short view ends before the backing store at every element width",
+    `for (var kind of kinds) {
+  var full = new kind([4, 8, 12, 16]), part = new kind(full.buffer, kind.BYTES_PER_ELEMENT, 2);
+  for (var index of [-1, -0, 1, 1.5, 2, 3, 0x40000000]) put(read(part, index));
+  full.buffer.transfer(); put(read(part, 0));
+}`,
+  ],
+  [
     "a buffer that changes its size",
     `var buffer = new ArrayBuffer(4, { maxByteLength: 16 }), all = new Uint16Array(buffer), two = new Uint8Array(buffer, 2, 2);
 function look() { for (var i = 0; i < 7; i++) { put(read(all, i)); put(write(two, i, i + 1)); put(read(two, i)); } }
@@ -136,12 +145,14 @@ describe("#9058 the code of a site", () => {
   const copy = `function copy(o, i) { o[i] = o[i + 1]; }\n`;
 
   it(
-    "asks for the element first in a program with TypedArrays, and only there",
+    "asks for the element first where a TypedArray is one of several values, and only there",
     async () => {
       const element = (calls: string[]) =>
         calls.filter((name) => /typed-array-(read|write)-number$/.test(name)).map((name) => name.split("-").at(-2));
-      expect(element(await callsOf(`${copy}copy(new Uint8Array(2), 0); var out = "";`))).toEqual(["read", "write"]);
-      expect(element(await callsOf(`${copy}copy([1, 2], 0); var out = "";`))).toEqual([]);
+      const mixed = `${copy}copy(new Uint8Array(2), 0); copy([1, 2], 0); var out = "";`;
+      expect(element(await callsOf(mixed))).toEqual(["read", "write"]);
+      for (const only of ["[1, 2]", "new Uint8Array(2)"])
+        expect(element(await callsOf(`${copy}copy(${only}, 0); var out = "";`))).toEqual([]);
     },
     SLOW,
   );

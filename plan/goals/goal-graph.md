@@ -111,7 +111,7 @@ and a goal being "ready" doesn't mean it should be worked on immediately.
    Depends on:             Depends on:
    compilable (met)        compiler-architecture
    crash-free (partial)    (activatable)
-   ── both feed #1584 (in-Wasm bytecode interpreter), which needs ──
+   ── both fed #1584 (in-Wasm bytecode interpreter, dropped in #10186), which needed ──
    ── compiled-acorn (self-hosting-dogfood) AND a non-Wasm IR     ──
    ── backend (backend-agnostic-ir) ──
 
@@ -143,7 +143,7 @@ and a goal being "ready" doesn't mean it should be worked on immediately.
    self-hosting-dogfood (#1710 Acorn-via-js2wasm)
    substrate: #2864 ($Frame), #2527 (core-wasm linking)
    ── umbrella #1584; docs/architecture/runtime-eval-interpreter.md. ──
-   ── Tiers 0/1 shipped (#1163/#1164); interpreter = Tier 2.        ──
+   ── Tiers 0/1 shipped (#1163/#1164); interpreter (Tier 2) dropped, #10186. ──
    ── env-reification + dynamic-MOP substrate CONVERGES with        ──
    ── `with` and Proxy (#1355) — built once, shared.               ──
 ```

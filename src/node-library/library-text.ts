@@ -57,6 +57,8 @@ const processParts = (mentions: Mentions): readonly string[] =>
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["util", ["internal/util/comparisons", ...WARNINGS]],
   ["assert", ["internal/util/comparisons"]],
+  ["domain", ["internal/promise_hooks"]],
+  ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
   ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
   // UTF-16, in a Node without ICU.
@@ -96,6 +98,22 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  [
+    "internal/blob",
+    [
+      { name: "internal/webstreams/readablestream", members: ["stream", "textStream"] },
+      { name: "internal/webstreams/encoding", members: ["textStream"] },
+      { name: "internal/per_context/domexception", members: ["openAsBlob"] },
+    ],
+  ],
+  [
+    "internal/url",
+    [
+      { name: "internal/blob", members: ["createObjectURL"] },
+      { name: "internal/crypto/random", members: ["createObjectURL"] },
+    ],
+  ],
+  ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["internal/util/inspect", [{ name: "buffer", members: ["ArrayBuffer", "SharedArrayBuffer"] }]],
@@ -132,6 +150,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       { name: "internal/util/throttle", members: ["throttle"] },
     ],
   ],
+  ["internal/fs/promises", [{ name: "internal/fs/cp/cp", members: ["cp"] }]],
   [
     "fs",
     [
@@ -160,29 +179,55 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
 ]);
 
+/**
+ * By a module that loads a file for each group of its members: the files, itself included, of which a program that takes
+ * members by name holds only what these ask for, at once or at their first use. Its other words say nothing:
+ * `getRandomValues` may be the global `crypto`'s.
+ */
+const BY_MEMBER: ReadonlyMap<string, readonly string[]> = new Map([["crypto", ["crypto", "internal/crypto/hash"]]]);
+
+/** Those files, cut to what the program takes of `modules`. */
+function cutByMember(library: LibraryFiles, modules: ModuleUses): ReadonlyMap<string, LibraryFile> {
+  const nothing: OwnPart = { texts: [], process: "", bindingNames: [], binding: () => undefined };
+  const cut = [...modules].flatMap(([id, members]) => {
+    const files = members === "all" ? undefined : BY_MEMBER.get(id)?.map((name) => library.file(name)!);
+    return files ? cutFiles(files, new Map([[id, members]]), nothing).files : [];
+  });
+  return new Map(cut.map((file) => [file.id, file]));
+}
+
 const mentionsNothing: Mentions = () => false;
+
+const loadsHere = (library: LibraryFiles, id: string): boolean => missingParts(library, id).length === 0;
+
+/** What an ordinary use of `file` loads later. */
+function firstUses(library: LibraryFiles, file: LibraryFile, mentions: Mentions, isCut: boolean): string[] {
+  const { id, process, requires, lazyExports } = file;
+  const lazy = file.standIn ? [] : (FIRST_USE_OF.get(id) ?? []);
+  const later = isCut
+    ? requires.filter(({ lazy }) => lazy)
+    : [...lazyExports, ...lazy].filter(({ members }) => members.some(mentions));
+  return [
+    ...(FIRST_USE.get(id) ?? []),
+    ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
+    ...later.map(({ name }) => name).filter((name) => loadsHere(library, name)),
+  ];
+}
 
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
 function programFiles(
   library: LibraryFiles,
   ids: readonly string[],
   mentions: Mentions,
+  cut: ReadonlyMap<string, LibraryFile> = new Map(),
 ): ReturnType<LibraryFiles["closure"]> {
-  const { files, missing } = library.closure(
-    ids.includes(PROCESS) ? [...ids, ...processParts(mentions)] : ids,
-    mentions,
-  );
+  const loaded = ids.includes(PROCESS) ? [...ids, ...processParts(mentions)] : ids;
+  const { files, missing } = library.closure(loaded, mentions, cut);
   const entered = new Set([...files.map(({ id }) => id), ...missing]);
   const firstUsed = files
-    .flatMap(({ id, process, lazyExports }) => [
-      ...(FIRST_USE.get(id) ?? []),
-      ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
-      ...[...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].flatMap(({ name, members }) =>
-        members.some(mentions) && missingParts(library, name).length === 0 ? [name] : [],
-      ),
-    ])
+    .flatMap((file) => firstUses(library, cut.get(file.id) ?? file, mentions, cut.has(file.id)))
     .filter((id) => !entered.has(id));
-  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions);
+  if (firstUsed.length > 0) return programFiles(library, [...ids, ...firstUsed], mentions, cut);
   return { files, missing };
 }
 
@@ -191,8 +236,9 @@ export function libraryFiles(
   library: LibraryFiles,
   ids: readonly string[],
   mentions: Mentions = mentionsNothing,
+  cut?: ReadonlyMap<string, LibraryFile>,
 ): LibraryFile[] {
-  const { files, missing } = programFiles(library, ids, mentions);
+  const { files, missing } = programFiles(library, ids, mentions, cut);
   if (missing.length > 0) throw new Error(`Node's lib has no module ${missing.join(", ")}`);
   return files;
 }
@@ -207,20 +253,32 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
-  texts: [
-    // `runtime/loader.js` calls them when their module has loaded.
-    { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
-    { name: "loader", text: 'requireBuiltin("internal/dns/utils").initializeDns;' },
-    ...parts.map((name) => ({ name, text: library.runtime(name)! })),
-  ],
+const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
+  texts: parts.map((name) => ({ name, text: library.runtime(name)! })),
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
-  binding: (name) => bindingSource(library, name),
+  binding(name) {
+    // Keep optional binding code only with its Node caller or direct binding access.
+    const caller = OPTIONAL_BINDINGS.get(name);
+    if (caller && !files.some(({ id }) => id === caller || id === BINDINGS_MODULE)) return undefined;
+    return bindingSource(library, name);
+  },
 });
+
+const OPTIONAL_BINDINGS = new Map([
+  ["fs/copy", "internal/fs/cp/cp-sync"],
+  ["fs/requests", "internal/async_hooks"],
+  ["async_wrap/hooks", "internal/promise_hooks"],
+]);
 
 /** Every member of the modules `ids`. */
 export const wholeModules = (ids: Iterable<string>): ModuleUses => new Map([...ids].map((id) => [id, "all"]));
+
+/** Only createHook installs Promise observers. AsyncLocalStorage uses the continuation frame. */
+export function observesPromises(modules: ModuleUses): boolean {
+  const hooks = modules.get("async_hooks");
+  return hooks === "all" || !!hooks?.has("createHook");
+}
 
 /** What a program that takes `modules` holds of the library. */
 export const shippedFiles = (
@@ -228,13 +286,24 @@ export const shippedFiles = (
   modules: ModuleUses,
   mentions: Mentions,
   parts: readonly string[] = [],
-): CutLibrary =>
-  cutFiles(
-    libraryFiles(library, [...modules.keys()], mentions),
+): CutLibrary => {
+  // Copying buffer's enumerable properties reads File even when the program
+  // never mentions its name. Keep the providers recorded by defineLazyProperties.
+  const roots = new Set(modules.keys());
+  if (observesPromises(modules)) roots.add("internal/promise_hooks");
+  if (modules.get("buffer") === "all") {
+    for (const { name } of library.file("buffer")?.lazyExports ?? []) {
+      if (loadsHere(library, name)) roots.add(name);
+    }
+  }
+  const files = libraryFiles(library, [...roots], mentions, cutByMember(library, modules));
+  return cutFiles(
+    files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts),
+    ownPart(library, parts, files),
   );
+};
 
 /**
  * An expression: the function `(gaps, cwd) => require` for what `taken` has of the public modules. What the program

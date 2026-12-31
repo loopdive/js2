@@ -88,33 +88,28 @@ describe("#2980/#3132/#7010 native Promise carriers and generator refusal contra
     expect(await standaloneBinaryImports(DISTINCT_STEM_NATIVE)).toEqual([]);
   });
 
-  it("NON-drivable async-gen module (stem collision): #7010 refuses the unavailable host buffer", async () => {
-    // Preserve the original two-method collision and Promise consumer unchanged.
-    // #7010 removes the old standalone host-buffer route; this exact unsupported
-    // shape must report that refusal, not silently mix native and host carriers.
+  it("two async generator methods of one name: each loop drains its own", async () => {
     const r = await compile(
       `
       const o1 = { async *g(): AsyncGenerator<number> { yield 1; } };
       const o2 = { async *g(): AsyncGenerator<number> { yield 2; } };
-      export async function f(): Promise<number> {
+      let sum = 0;
+      async function f(): Promise<number> {
         const p = await Promise.resolve(7);
-        for await (const x of o1.g()) { void x; }
-        for await (const x of o2.g()) { void x; }
+        for await (const x of o1.g()) sum += x;
+        for await (const x of o2.g()) sum += 10 * x;
         return p;
       }
+      f().then((p) => { sum += 100 * p; });
+      export function test(): number { return sum; }
     `,
       { fileName: "t.ts", target: "standalone", nativeStrings: true },
     );
-    expect(r.success).toBe(false);
-    expect(r.errors.length).toBeGreaterThan(0);
-    for (const error of r.errors) {
-      expect(error.message).toMatch(/generator-no-host-free-lowering:[^\n]*#7010/);
-    }
-    // No successful artifact can hide an unavailable host buffer or the old
-    // host-exception lane. The native positive controls above still require
-    // compilation, Wasm validation and an actually decoded empty import section.
-    expect(r.binary.byteLength).toBe(0);
-    expect(r.imports ?? []).toEqual([]);
+    expect(r.success).toBe(true);
+    const module = new WebAssembly.Module(r.binary);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const { test } = new WebAssembly.Instance(module, {}).exports as { test(): number };
+    expect(test()).toBe(721);
   });
 
   it("NON-async-gen module: Promise.reject stays NATIVE (widen wins, unchanged since #2980)", async () => {

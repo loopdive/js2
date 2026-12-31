@@ -44,9 +44,9 @@ module.exports.JSStream = class JSStream extends StreamBase {
     // The reader may keep the bytes; they are the program's.
     const bytes = new Uint8Array(buffer);
     this.bytesRead += bytes.length;
-    if (bytes.length > 0) this.report(bytes.length, bytes);
+    if (bytes.length > 0) this.give(bytes.length, bytes);
   }
   emitEOF() {
-    this.report(UV_EOF);
+    this.give(UV_EOF);
   }
 };

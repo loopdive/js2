@@ -4,31 +4,11 @@
 // that stores `undefined` as null. Its comparator-less `sort()` and its
 // `join()` `ref.as_non_null`'d every element, so `["c", undefined, "a"].sort()`
 // trapped with a null dereference. undefined now sorts last (§23.1.3.30.2) and
-// joins as "" (§23.1.3.18). Each row is diffed against native JS on the gc
-// (native-first), standalone and wasi lanes.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+// joins as "" (§23.1.3.18). Each row is diffed against native JS.
+import { describe } from "vitest";
+import { programsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
-// Standalone returns a native string struct, so every row returns a numeric
-// digest of its string and all lanes compare numbers.
-const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
 const SHOW = `function show(x: string | undefined): string { return x === undefined ? "U" : x; }\n`;
-
-const LANES = [
-  { lane: "standalone", options: { target: "standalone" } },
-  { lane: "wasi", options: { target: "wasi" } },
-] as const;
-
-async function expectSameOnAllLanes(prelude: string, body: string): Promise<void> {
-  const src = `${ENC}${SHOW}${prelude}export function test(): number { return enc((() => { ${body} })()); }`;
-  const expected = evaluateAsJs(src).test!();
-  for (const { lane, options } of LANES) {
-    const result = await compile(src, { fileName: "probe.ts", ...options });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
 
 const U = `const a: (string | undefined)[] = `;
 
@@ -86,7 +66,7 @@ const ROWS: [string, string, string][] = [
 ];
 
 describe("#7165 default sort/join of a nullable string vec", () => {
-  for (const [name, prelude, body] of ROWS) {
-    it(name, () => expectSameOnAllLanes(prelude, body));
-  }
+  programsAgreeWithNode(
+    ROWS.map(([name, prelude, body]) => [name, `${SHOW}${prelude}export function test(): string { ${body} }`]),
+  );
 });

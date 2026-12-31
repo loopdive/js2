@@ -7,7 +7,7 @@ import { compile, buildImports } from "./standalone-helpers.js";
  * not widening block types (if/block/loop) while widening function types.
  */
 async function compileFast(source: string) {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }

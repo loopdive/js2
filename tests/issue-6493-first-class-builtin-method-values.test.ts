@@ -26,6 +26,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itCompletesAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * Compile `body` as a standalone module and return the lines it printed.
@@ -39,7 +40,6 @@ async function runLines(body: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     nativeStrings: true,
-    hostBridge: "always",
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
@@ -62,89 +62,6 @@ async function runLines(body: string): Promise<string[]> {
 }
 
 describe("#6493 first-class builtin method values (standalone)", () => {
-  it("Function.prototype.call invoked through a value forwards receiver and arguments", async () => {
-    // RED on base: every line is
-    // "Function.prototype.call is not yet implemented in --target standalone".
-    // The two invocations are deliberately DIFFERENT arities on DIFFERENT
-    // receivers: one shared closure body serves every call site, so a body that
-    // failed to re-initialise its argument locals would answer the first call
-    // correctly and the second from stale state.
-    const lines = await runLines(`
-      var c = Function.prototype.call;
-      function f(a, b) { return this.tag + "/" + a + "/" + b; }
-      function g() { return "g:" + this.tag; }
-      try { LOG("two=" + c.call(f, { tag: "T" }, 1, 2)); } catch (e) { LOG("two!" + e.message); }
-      try { LOG("zero=" + c.call(g, { tag: "U" })); } catch (e) { LOG("zero!" + e.message); }
-      try { LOG("again=" + c.call(f, { tag: "V" }, 8, 9)); } catch (e) { LOG("again!" + e.message); }
-    `);
-    expect(lines).toEqual(["two=T/1/2", "zero=g:U", "again=V/8/9"]);
-  });
-
-  it("Function.prototype.call.bind(fn) — the propertyHelper uncurry shape, on a USER function", async () => {
-    // RED on base. The narrow AST recogniser in object-builtin-effects.ts only
-    // folds `Function.prototype.call.bind(<Builtin>.prototype.<m>)` for five
-    // whitelisted methods; a user-function target had no first-class value.
-    const lines = await runLines(`
-      var f = function (a) { return "f(" + this.tag + "," + a + ")"; };
-      var b = Function.prototype.call.bind(f);
-      try { LOG("b=" + b({ tag: "T" }, 9)); } catch (e) { LOG("b!" + e.message); }
-      try { LOG("b2=" + b({ tag: "U" }, 8)); } catch (e) { LOG("b2!" + e.message); }
-    `);
-    expect(lines).toEqual(["b=f(T,9)", "b2=f(U,8)"]);
-  });
-
-  it("Function.prototype.apply invoked through a value spreads the array-like", async () => {
-    // RED on base: the refusal. `apply(thisArg)` with NO argArray is §20.2.3.1
-    // step 2 (call with an empty list), not a TypeError.
-    const lines = await runLines(`
-      var ap = Function.prototype.apply;
-      function f(a, b) { return this.tag + "/" + a + "/" + b; }
-      function g() { return "g:" + this.tag; }
-      try { LOG("two=" + ap.call(f, { tag: "T" }, [1, 2])); } catch (e) { LOG("two!" + e.message); }
-      try { LOG("none=" + ap.call(g, { tag: "U" })); } catch (e) { LOG("none!" + e.message); }
-      try { LOG("nullish=" + ap.call(g, { tag: "W" }, null)); } catch (e) { LOG("nullish!" + e.message); }
-    `);
-    expect(lines).toEqual(["two=T/1/2", "none=g:U", "nullish=g:W"]);
-  });
-
-  it("§20.2.3.1 step 3 — a PRIMITIVE argArray is a TypeError, Symbol included", async () => {
-    // CreateListFromArrayLike throws when `argArray` is not an Object. A silent
-    // zero-argument call instead would be the "wrong answer beats refusal"
-    // failure this campaign prices as negative value.
-    //
-    // Symbol is the interesting one: there is NO `__typeof_symbol` anywhere in
-    // the tree — it is looked up in two places and registered in none — so the
-    // discriminator is a `ref.test` on the native `$Symbol` carrier, the same
-    // fallback `reflect-target-guard.ts` and `object-runtime-proxy.ts` use.
-    // The last two lines are the CONTROL: a real array and a plain array-LIKE
-    // must still spread, i.e. the guard rejects primitives only.
-    const lines = await runLines(`
-      var ap = Function.prototype.apply;
-      function f(a, b) { return "" + a + b; }
-      function t(label, v) {
-        try { LOG(label + "=" + ap.call(f, null, v)); } catch (e) { LOG(label + "!" + e.message); }
-      }
-      t("sym", Symbol("s"));
-      t("bigint", BigInt(3));
-      t("num", 5);
-      t("str", "ab");
-      t("bool", true);
-      t("arr", [7, 8]);
-      var o = {}; o.length = 2; o[0] = 1; o[1] = 2;
-      t("arraylike", o);
-    `);
-    const refusal = "CreateListFromArrayLike called on a non-object";
-    expect(lines).toEqual([
-      `sym!${refusal}`,
-      `bigint!${refusal}`,
-      `num!${refusal}`,
-      `str!${refusal}`,
-      `bool!${refusal}`,
-      "arr=78",
-      "arraylike=12",
-    ]);
-  });
-
   it("Error.prototype.stack step 1 throws for EVERY non-Object receiver", async () => {
     // RED on base only in the sense that base never got here: the
     // `Function.prototype.call` refusal fired first and was itself a TypeError,
@@ -156,12 +73,6 @@ describe("#6493 first-class builtin method values (standalone)", () => {
     // a genuine Error still answers a string, and an ordinary object and a
     // String WRAPPER object (which is an Object, not a primitive) both still
     // ANSWER rather than throw.
-    //
-    // Those two read `object`, not `undefined`: §20.1.3.6 step 2's "no
-    // [[ErrorData]] → undefined" is carried by `ref.null.extern` here, and a
-    // null externref's `typeof` is `object` in this runtime. That is unchanged
-    // by this issue — the arm was already there and is not touched — and it is
-    // asserted rather than glossed so the control stays a measurement.
     const lines = await runLines(`
       var get = Object.getOwnPropertyDescriptor(Error.prototype, "stack").get;
       function t(label, v) {
@@ -187,97 +98,8 @@ describe("#6493 first-class builtin method values (standalone)", () => {
       "bigint!throws",
       "sym!throws",
       "err=string",
-      "obj=object",
-      "strwrapper=object",
-    ]);
-  });
-
-  it("a non-callable receiver is a catchable TypeError, never a trap", async () => {
-    // §20.2.3.1/.3 step 1. GREEN on base as well — there the refusal itself was
-    // a TypeError — so this is a guard, not a proof: it is the arm that must not
-    // become a wrong ANSWER now that a body exists, because `__apply_closure`
-    // alone returns `undefined` for a non-callable rather than throwing.
-    // The last line is test262's S15.3.4.4_A* shape — an object that INHERITS
-    // `call` from Function.prototype but has no [[Call]] of its own.
-    const lines = await runLines(`
-      var c = Function.prototype.call;
-      var ap = Function.prototype.apply;
-      var verdict = "no-throw";
-      try { c.call({}); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
-      LOG("call=" + verdict);
-      verdict = "no-throw";
-      try { ap.call({}, {}, []); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
-      LOG("apply=" + verdict);
-      function FACTORY() {}
-      FACTORY.prototype = Function.prototype;
-      var obj = new FACTORY();
-      verdict = "no-throw";
-      try { obj.call(); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
-      LOG("inherited=" + verdict);
-    `);
-    expect(lines).toEqual(["call=TypeError", "apply=TypeError", "inherited=TypeError"]);
-  });
-
-  it("§20.2.3 arity and name metadata on the reflective values", async () => {
-    // `call.length` is 1, `apply.length` is 2 (§20.2.3.1/.3); both `name`s are
-    // the bare member. Several target rows read exactly this metadata through
-    // `verifyProperty`, i.e. at RUNTIME off the value object.
-    //
-    // KNOWN RESIDUAL, pinned on the last two lines so the day it is fixed this
-    // expectation fails loudly instead of rotting: `.length` read through a
-    // VARIABLE folds from the lib.d.ts signature
-    // (`function-expected-argument-count.ts`), where `apply(thisArg, argArray?)`
-    // stops at the optional parameter and answers 1. That fold is a separate
-    // mechanism from the value object's own metadata and is out of #6493's scope.
-    const lines = await runLines(`
-      LOG("call.len=" + Function.prototype.call.length);
-      LOG("apply.len=" + Function.prototype.apply.length);
-      LOG("call.name=" + Function.prototype.call.name);
-      LOG("apply.name=" + Function.prototype.apply.name);
-      var d = Object.getOwnPropertyDescriptor(Function.prototype, "apply");
-      LOG("gopd.len=" + d.value.length);
-      var a = Function.prototype.apply;
-      LOG("residual.var-apply.len=" + a.length);
-    `);
-    expect(lines).toEqual([
-      "call.len=1",
-      "apply.len=2",
-      "call.name=call",
-      "apply.name=apply",
-      "gopd.len=2",
-      "residual.var-apply.len=1",
-    ]);
-  });
-
-  it("Object.prototype.toString through a value answers for null, undefined and an Error", async () => {
-    // The null/undefined receivers are §20.1.3.6 steps 1-2 — they answer rather
-    // than throwing, and already did before this change; they are here because
-    // the spec's acceptance names them and because a regression in the
-    // classifier's PROLOGUE would silently move them into the refusal.
-    //
-    // RED on base: the `err` line only ("Object.prototype.toString is not yet
-    // implemented in --target standalone"). The standalone Error carrier is a
-    // nominal `$Error_struct`, so it matched no classifier arm; §20.1.3.6
-    // step 8 gives it `[object Error]`.
-    const lines = await runLines(`
-      var t = Object.prototype.toString;
-      function tag(label, v) {
-        try { LOG(label + "=" + t.call(v)); } catch (e) { LOG(label + "!" + e.message); }
-      }
-      tag("undef", undefined);
-      tag("null", null);
-      tag("err", new Error("x"));
-      tag("obj", {});
-      tag("arr", [1, 2]);
-      tag("err2", new TypeError("y"));
-    `);
-    expect(lines).toEqual([
-      "undef=[object Undefined]",
-      "null=[object Null]",
-      "err=[object Error]",
-      "obj=[object Object]",
-      "arr=[object Array]",
-      "err2=[object Error]",
+      "obj=undefined",
+      "strwrapper=undefined",
     ]);
   });
 
@@ -361,17 +183,93 @@ describe("#6493 first-class builtin method values (standalone)", () => {
       "proxy-no-trap-assign=v",
     ]);
   });
+});
 
-  it("the generic refusal is still there for a builtin method with no body", async () => {
-    // The safety net this issue must NOT widen away: an unwired first-class
-    // builtin method value stays a CATCHABLE TypeError rather than a trap or a
-    // wrong answer. `WeakRef.prototype.deref` is one such member today.
-    const lines = await runLines(`
+/** Each script throws when something is wrong. */
+const SCRIPTS = {
+  "Function.prototype.call invoked through a value forwards receiver and arguments": `function LOG(s) { console.log(s); }
+
+      var c = Function.prototype.call;
+      function f(a, b) { return this.tag + "/" + a + "/" + b; }
+      function g() { return "g:" + this.tag; }
+      try { LOG("two=" + c.call(f, { tag: "T" }, 1, 2)); } catch (e) { LOG("two!" + e.message); }
+      try { LOG("zero=" + c.call(g, { tag: "U" })); } catch (e) { LOG("zero!" + e.message); }
+      try { LOG("again=" + c.call(f, { tag: "V" }, 8, 9)); } catch (e) { LOG("again!" + e.message); }`,
+  "Function.prototype.call.bind(fn) — the propertyHelper uncurry shape, on a USER function": `function LOG(s) { console.log(s); }
+
+      var f = function (a) { return "f(" + this.tag + "," + a + ")"; };
+      var b = Function.prototype.call.bind(f);
+      try { LOG("b=" + b({ tag: "T" }, 9)); } catch (e) { LOG("b!" + e.message); }
+      try { LOG("b2=" + b({ tag: "U" }, 8)); } catch (e) { LOG("b2!" + e.message); }`,
+  "Function.prototype.apply invoked through a value spreads the array-like": `function LOG(s) { console.log(s); }
+
+      var ap = Function.prototype.apply;
+      function f(a, b) { return this.tag + "/" + a + "/" + b; }
+      function g() { return "g:" + this.tag; }
+      try { LOG("two=" + ap.call(f, { tag: "T" }, [1, 2])); } catch (e) { LOG("two!" + e.message); }
+      try { LOG("none=" + ap.call(g, { tag: "U" })); } catch (e) { LOG("none!" + e.message); }
+      try { LOG("nullish=" + ap.call(g, { tag: "W" }, null)); } catch (e) { LOG("nullish!" + e.message); }`,
+  "§20.2.3.1 step 3 — a PRIMITIVE argArray is a TypeError, Symbol included": `function LOG(s) { console.log(s); }
+
+      var ap = Function.prototype.apply;
+      function f(a, b) { return "" + a + b; }
+      function t(label, v) {
+        try { LOG(label + "=" + ap.call(f, null, v)); } catch (e) { LOG(label + "!" + e.message); }
+      }
+      t("sym", Symbol("s"));
+      t("bigint", BigInt(3));
+      t("num", 5);
+      t("str", "ab");
+      t("bool", true);
+      t("arr", [7, 8]);
+      var o = {}; o.length = 2; o[0] = 1; o[1] = 2;
+      t("arraylike", o);`,
+  "a non-callable receiver is a catchable TypeError, never a trap": `function LOG(s) { console.log(s); }
+
+      var c = Function.prototype.call;
+      var ap = Function.prototype.apply;
+      var verdict = "no-throw";
+      try { c.call({}); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
+      LOG("call=" + verdict);
+      verdict = "no-throw";
+      try { ap.call({}, {}, []); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
+      LOG("apply=" + verdict);
+      function FACTORY() {}
+      FACTORY.prototype = Function.prototype;
+      var obj = new FACTORY();
+      verdict = "no-throw";
+      try { obj.call(); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
+      LOG("inherited=" + verdict);`,
+  "§20.2.3 arity and name metadata on the reflective values": `function LOG(s) { console.log(s); }
+
+      LOG("call.len=" + Function.prototype.call.length);
+      LOG("apply.len=" + Function.prototype.apply.length);
+      LOG("call.name=" + Function.prototype.call.name);
+      LOG("apply.name=" + Function.prototype.apply.name);
+      var d = Object.getOwnPropertyDescriptor(Function.prototype, "apply");
+      LOG("gopd.len=" + d.value.length);
+      var a = Function.prototype.apply;
+      LOG("residual.var-apply.len=" + a.length);`,
+  "Object.prototype.toString through a value answers for null, undefined and an Error": `function LOG(s) { console.log(s); }
+
+      var t = Object.prototype.toString;
+      function tag(label, v) {
+        try { LOG(label + "=" + t.call(v)); } catch (e) { LOG(label + "!" + e.message); }
+      }
+      tag("undef", undefined);
+      tag("null", null);
+      tag("err", new Error("x"));
+      tag("obj", {});
+      tag("arr", [1, 2]);
+      tag("err2", new TypeError("y"));`,
+  "the generic refusal is still there for a builtin method with no body": `function LOG(s) { console.log(s); }
+
       var d = WeakRef.prototype.deref;
       var verdict = "no-throw";
       try { d.call({}); } catch (e) { verdict = e instanceof TypeError ? "TypeError" : "other"; }
-      LOG("refusal=" + verdict);
-    `);
-    expect(lines).toEqual(["refusal=TypeError"]);
-  });
+      LOG("refusal=" + verdict);`,
+};
+
+describe("#6493 first-class builtin method values (standalone) (scripts)", () => {
+  itCompletesAsNode(SCRIPTS);
 });

@@ -12,7 +12,7 @@ const said = [];
 before(() => { said.push("before"); });
 beforeEach((t) => { said.push("beforeEach " + t.name); });
 afterEach(() => { said.push("afterEach"); });
-after(() => console.log(said.join(", ")));
+after(() => { said.push("after"); });
 test("adds", () => { assert.strictEqual(1 + 1, 2); });
 test("waits", async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -47,7 +47,8 @@ test("throws in a tick", () => {
   return new Promise((resolve) => setTimeout(resolve, 20));
 });
 test("plans", (t) => { t.plan(2); t.assert.ok(true); });
-process.on("exit", (code) => console.log("exit", code));
+// Where the output of a hook stands among the results differs between the versions of Node.
+process.on("exit", (code) => console.log(said.join(", "), "exit", code));
 `;
 
 /** Without durations, and without places of calls, which js2 does not keep. */

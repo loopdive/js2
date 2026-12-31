@@ -43,15 +43,25 @@ module.exports.FileHandle = class FileHandle extends StreamBase {
     this.#isReading = false;
     return 0;
   }
+  /** How many bytes there are, or an error. */
+  #fill(part) {
+    if (part.length === 0) return 0;
+    try {
+      return answer([], "read", [], () => files.read(this.fd, part, this.#position));
+    } catch (error) {
+      return error.errno;
+    }
+  }
   #read(size) {
     this.complete(() => {
       if (!this.#isReading) return;
       const part = new Uint8Array(Math.min(size, LONGEST_READ, this.#left));
-      const count = part.length === 0 ? 0 : answer([], "read", [], () => files.read(this.fd, part, this.#position));
+      const count = this.#fill(part);
+      if (count < 0) return this.give(count);
       if (this.#position !== undefined) this.#position += count;
       this.#left -= count;
       this.bytesRead += count;
-      this.report(count || UV_EOF, count === 0 ? undefined : part.subarray(0, count));
+      this.give(count || UV_EOF, count === 0 ? undefined : part.subarray(0, count));
       if (this.#isReading) this.#read(size);
     });
   }

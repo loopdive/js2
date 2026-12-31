@@ -66,13 +66,25 @@ export function erasedModuleSyntax(checker: ts.TypeChecker, source: ts.SourceFil
 }
 
 const exportsType = (checker: ts.TypeChecker, { expression }: ts.ExportAssignment): boolean =>
-  ts.isIdentifier(expression) && !namesValue(checker, checker.getSymbolAtLocation(expression));
+  ts.isIdentifier(expression) && !namesValue(checker, exportedBy(checker, expression));
+
+/** What `export default name` exports. A type and an exported value of one name are two symbols, of which it is the value. */
+const exportedBy = (checker: ts.TypeChecker, name: ts.Identifier): ts.Symbol | undefined =>
+  checker.resolveName(name.text, name, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false) ??
+  checker.getSymbolAtLocation(name);
 
 function importedBindings(clause: ts.ImportClause): (ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier)[] {
   const { namedBindings } = clause;
   const named = !namedBindings ? [] : ts.isNamespaceImport(namedBindings) ? [namedBindings] : namedBindings.elements;
   return clause.name ? [clause, ...named] : [...named];
 }
+
+/** The names that an `import * as name` of `source` declares. */
+export const importedNamespaces = (source: ts.SourceFile): readonly ts.Identifier[] =>
+  source.statements.flatMap((statement) => {
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    return bindings && ts.isNamespaceImport(bindings) ? [bindings.name] : [];
+  });
 
 /** The import bindings of `source` that code of it reads or exports, and that name a value. */
 function importsUsedAsValues(checker: ts.TypeChecker, source: ts.SourceFile): ReadonlySet<ts.Symbol> {
@@ -100,11 +112,16 @@ function importsUsedAsValues(checker: ts.TypeChecker, source: ts.SourceFile): Re
       if (!ts.isTypeOnlyImportOrExportDeclaration(node)) add(checker.getExportSpecifierLocalTargetSymbol(node));
     } else if (ts.isIdentifier(node) && names.has(node.text) && (isValueReference(node) || namesMember(node)))
       add(identifierValueSymbol(checker, node));
+    // What a compiler makes of JSX can call it.
+    if (isJsx(node) && names.has("React")) add(checker.getSymbolAtLocation(names.get("React")!));
     ts.forEachChild(node, visit);
   };
   visit(source);
   return used;
 }
+
+const isJsx = (node: ts.Node): boolean =>
+  ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
 
 /** The `ns.key` or `key` of a computed member name `[ns.key]`: tsc counts it as used in an interface too. */
 function namesMember(node: ts.Expression): boolean {
@@ -119,7 +136,13 @@ const EMITTED_VALUE = ts.SymbolFlags.Value & ~ts.SymbolFlags.ConstEnum;
 /** Whether `symbol` leads to a value, through no `import type` or `export type`. A name nothing declares counts. */
 export function namesValue(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): boolean {
   const seen = new Set<ts.Symbol>();
-  for (let next = symbol; next && !seen.has(next); next = checker.getImmediateAliasedSymbol(next)) {
+  const target = (alias: ts.Symbol): ts.Symbol | undefined => {
+    const assigned = alias.declarations?.find(ts.isExportAssignment)?.expression;
+    return assigned && ts.isIdentifier(assigned)
+      ? exportedBy(checker, assigned)
+      : checker.getImmediateAliasedSymbol(alias);
+  };
+  for (let next = symbol; next && !seen.has(next); next = target(next)) {
     if (next.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return false;
     if ((next.flags & ts.SymbolFlags.Alias) === 0) return (next.flags & EMITTED_VALUE) !== 0;
     seen.add(next);

@@ -1,61 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7448 option C — a JSDoc `@param {number} x` is a hint, not an arity: the
-// checker accepts `h()` in a JavaScript file, and `x` is then `undefined`, so
-// `x + 1` is NaN. The legacy callee lowered `x` to an f64 slot and the caller
-// padded the missing argument with 0, answering 1. A direct call in the
-// declaring file that omits the argument now makes the parameter omittable,
-// like `@param {number=} x` (`parameterMayBeOmitted`): legacy widens the slot
-// and stops re-narrowing its reads (`checkerTypeIgnoresOmission`), and the IR
-// selector asks legacy for that slot instead of claiming an f64 one. Every
-// shape is also compiled with the IR off, so the legacy half is pinned on its
-// own, and no shape may claim a function and then withdraw it.
-import ts from "typescript";
+// #7448 — a call may leave out an argument that a JSDoc comment gives a type. The parameter is `undefined` then, whatever
+// the comment says.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-type Lane = "default" | "standalone" | "legacy";
-
-async function compileJs(source: string, lane: Lane) {
-  const result = await compile(source, {
-    fileName: "issue-7448.js",
-    allowJs: true,
-    ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-    ...(lane === "legacy" ? { experimentalIR: false } : {}),
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  return result;
-}
-
-async function runWasm(source: string, lane: Lane) {
-  const result = await compileJs(source, lane);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(
-    result.binary,
-    (lane === "standalone" ? {} : imports) as WebAssembly.Imports,
-  );
-  imports.setInstance?.(instance);
-  const answers: Record<string, unknown> = {};
-  for (const name of exportNames(source)) answers[name] = (instance.exports[name] as () => unknown)();
-  return { answers, postClaimErrors: result.irPostClaimErrors ?? [] };
-}
-
-function exportNames(source: string): string[] {
-  return [...source.matchAll(/export function (\w+)\(\)/g)].map((match) => match[1]!);
-}
-
-function runNode(source: string): Record<string, unknown> {
-  const exports: Record<string, () => unknown> = {};
-  new Function("exports", ts.transpile(source, { module: ts.ModuleKind.CommonJS }))(exports);
-  const answers: Record<string, unknown> = {};
-  // A Wasm boolean result is an i32.
-  for (const name of exportNames(source)) {
-    const value = exports[name]!();
-    answers[name] = typeof value === "boolean" ? Number(value) : value;
-  }
-  return answers;
-}
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const H = "/** @param {number} x */\nfunction h(x) { return x + 1; }\n";
 const XY = "/**\n * @param {number} x\n * @param {number} y\n */\n";
@@ -111,39 +59,18 @@ export function g() { return h() === "undefined!"; }`,
 function h(b) { return b === undefined; }
 export function g() { return h(); }`,
   "omitted, and also used as a value": `${H}var f = h;\nvar o = { m: h };\nexport function g() { return h(); }\nexport function k() { return f(2) + o.m(3); }`,
+  "omitted by `new`": `${H}export function g() { var o = new h(); return h(2) + typeof o; }`,
   "exported and omitted": `/** @param {number} x */\nexport function h2(x) { return x + 1; }\nexport function g() { return h2(); }`,
 };
 
-describe("#7448 — a JS caller omits a JSDoc-typed parameter", () => {
-  for (const lane of ["default", "standalone", "legacy"] as const) {
-    for (const [name, source] of Object.entries(CASES)) {
-      it(`${lane}: ${name}`, async () => {
-        const { answers, postClaimErrors } = await runWasm(source, lane);
-        expect(answers).toEqual(runNode(source));
-        expect(postClaimErrors).toEqual([]);
-      });
+describe("#7448 a call leaves out an argument with a JSDoc type", () => {
+  it.each(Object.entries(CASES))("%s", async (_name, source) => {
+    const js2 = await js2Exports(source, { fileName: "omitted.js", allowJs: true, skipSemanticDiagnostics: true });
+    for (const [name, answer] of Object.entries(nodeExports(source))) {
+      // A boolean may come out of a program as 0 or 1.
+      const expected = answer();
+      const actual = js2[name]!();
+      expect(typeof expected === "boolean" ? Boolean(actual) : actual, name).toBe(expected);
     }
-  }
-
-  for (const lane of ["default", "standalone"] as const) {
-    it(`${lane}: a function every caller passes the argument to keeps its numeric claim`, async () => {
-      const source = `${H}export function g() { return h(2); }`;
-      expect((await runWasm(source, lane)).answers).toEqual({ g: 3 });
-      expect((await compileJs(source, lane)).irCompiledFuncs).toContain("h");
-    });
-
-    // `new h()` binds `undefined` too, but a constructed function's body is
-    // compiled by the fnctor path, which does not read the direct slot.
-    it(`${lane}: \`new h()\` does not widen the slot direct callers use`, async () => {
-      const source = `${H}export function g() { var o = new h(); return h(2); }`;
-      const result = await compile(source, {
-        fileName: "issue-7448.js",
-        allowJs: true,
-        emitWat: true,
-        ...(lane === "standalone" ? { target: "standalone" as const } : {}),
-      });
-      expect(result.success).toBe(true);
-      expect(result.wat).toContain("(func $h (param f64) (result f64)");
-    });
-  }
+  });
 });

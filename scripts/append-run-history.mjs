@@ -4,9 +4,7 @@
  * trend-history files that back the landing page's mini edition trend graphs
  * and the scope-reactive primary trend graph.
  *
- * Mirrors the existing runs/index.json append pattern (inline in
- * test262-sharded.yml / refresh-baseline.yml) as a single shared, testable
- * script instead of duplicating the snippet a fourth time.
+ * Mirrors the existing runs/index.json append pattern as a single shared, testable script.
  *
  * Usage:
  *   node scripts/append-run-history.mjs --runs-dir <dir> [--sha <sha>] \
@@ -76,9 +74,7 @@ function appendEntry(indexPath, entry, isDuplicate) {
  * `indexName` selects the lane: `editions-index.json` (JS-host) or
  * `standalone-editions-index.json` (#4362, host-free). The two lanes are
  * separate FILES rather than two series in one entry because they are produced
- * by different runs at different times — the host editions file is regenerated
- * in promote-baseline, the standalone one alongside it from the standalone
- * baseline JSONL — and interleaving them in a single index would make the
+ * by different runs at different times, and interleaving them in a single index would make the
  * duplicate-suppression check compare a host snapshot against a standalone one
  * and never dedupe.
  */

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { buildCompiledAdapterImports, type BuildImportsOptions } from "../runtime.js";
+import { sameBytes } from "./same-bytes.js";
 import { requiredPreparedFinalArtifactObservation } from "./test262-prepared-entry.js";
 import type { CompileResult } from "../index.js";
 
@@ -35,12 +36,6 @@ interface ExecutionRecord {
 }
 
 const executions = new WeakMap<object, ExecutionRecord>();
-
-function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.byteLength !== right.byteLength) return false;
-  for (let i = 0; i < left.byteLength; i++) if (left[i] !== right[i]) return false;
-  return true;
-}
 
 function ownData(object: object, key: string): PropertyDescriptor {
   const descriptor = Object.getOwnPropertyDescriptor(object, key);
@@ -141,7 +136,7 @@ export function instantiatePreparedArtifact(
   // Refuse the demand before binding a provider. A synthetic EvalError thrown
   // during a test could otherwise incorrectly satisfy a runtime-negative case.
   refuseDynamicDescendants(module);
-  const adapter = buildCompiledAdapterImports(artifact.adapterManifest, deps, { ...options, dynamicCode: "deny" });
+  const adapter = buildCompiledAdapterImports(artifact.adapterManifest, deps, options);
   // Adapter construction may execute caller hooks. Authenticate again before
   // supplying any bytes to the engine, preserving their exact association.
   const current = requiredPreparedFinalArtifactObservation(result);
@@ -155,7 +150,7 @@ export function instantiatePreparedArtifact(
   // Retain the genuine lifecycle binder privately. Returning it would let a
   // caller rebind import closures to a foreign instance without changing any
   // engine import descriptor.
-  adapter.setInstance?.(instance);
+  adapter.setInstance(instance);
   const record: ExecutionRecord = {
     result,
     artifact,

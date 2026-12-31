@@ -2,14 +2,8 @@
  * Test262 DYNAMIC chunk — index/total supplied via TEST262_CHUNK_INDEX /
  * TEST262_CHUNK_TOTAL env vars instead of being baked into the filename.
  *
- * Used ONLY by the merge_group-consolidated shard matrix (#3431,
- * scripts/gen-test262-mg-matrix.mjs) to run fewer, bigger shards without
- * touching the static 57-way tests/test262-chunkN.test.ts set that
- * pull_request/push/workflow_dispatch keep using unchanged. The underlying
- * partition logic (assignBalancedChunk in test262-shared.ts) is a pure
- * function of (chunkIndex, totalChunks) — it does not read the calling
- * filename — so this file is a drop-in equivalent to the static
- * test262-chunkN.test.ts files, just parameterized at runtime.
+ * The one entry of the CI shard matrix (scripts/test262-run-shard.sh); the
+ * partition logic is `assignBalancedChunk` in test262-shared.ts.
  *
  * NO-OP OUTSIDE ITS MATRIX CONTEXT (#3431): when this file is picked up by
  * any plain vitest invocation that does NOT set the chunk env vars — e.g. the

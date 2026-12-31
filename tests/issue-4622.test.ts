@@ -26,6 +26,7 @@
 // the defect threw. The sloppy half (`false` instead of `true`) is covered by
 // the test262 rows themselves; `language/arguments-object/S10.6_A5_T3` runs in
 // both goals and flipped FAIL → PASS with this change.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -48,8 +49,8 @@ async function runModule(src: string): Promise<number | string> {
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number | string }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number | string }).test();
 }
 
 /**

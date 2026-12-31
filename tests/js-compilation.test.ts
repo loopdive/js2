@@ -132,18 +132,6 @@ describe("JS file compilation", () => {
     expect(await run(jsSource, "abs", [3], { fileName: "input.js" })).toBe(3);
   });
 
-  it("warns when JS has untyped parameters (no JSDoc)", async () => {
-    const jsSource = `
-      export function mystery(a, b) { return a + b; }
-    `;
-    const result = await compile(jsSource, { fileName: "input.js" });
-    // Should still compile (any → externref) but produce warnings
-    const warnings = result.errors.filter((e) => e.severity === "warning");
-    expect(warnings.length).toBeGreaterThan(0);
-    expect(warnings.some((w) => w.message.includes("implicit 'any'"))).toBe(true);
-    expect(warnings.some((w) => w.message.includes("JSDoc"))).toBe(true);
-  });
-
   it("warns about implicit return type in JS", async () => {
     const jsSource = `
       /** @param {number} x */
@@ -153,15 +141,5 @@ describe("JS file compilation", () => {
     // Parameter is typed, but return type is inferred — no warning for return
     // since TS can infer number from x / 2
     expect(result.success).toBe(true);
-  });
-
-  it("provides helpful error message suggesting JSDoc", async () => {
-    const jsSource = `
-      export function foo(x) { return x * 2; }
-    `;
-    const result = await compile(jsSource, { fileName: "input.js" });
-    const warnings = result.errors.filter((e) => e.severity === "warning");
-    // Should suggest adding @param annotation
-    expect(warnings.some((w) => w.message.includes("@param"))).toBe(true);
   });
 });

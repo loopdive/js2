@@ -10,7 +10,6 @@
 // missing type 0" (test262 `language/expressions/await/await-in-function.js`,
 // a pass on main). An orphaned slot now takes a real signature.
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
@@ -30,11 +29,9 @@ describe("#7106 — a cascade-withdrawn <module-init> leaves no untyped closure 
       allowJs: true,
       target: "standalone",
       skipSemanticDiagnostics: true,
-      trackIrOutcomes: true,
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect((result.irPostClaimErrors ?? []).map((error) => error.func)).toContain("<module-init>");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
   }, 60_000);

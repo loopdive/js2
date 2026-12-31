@@ -6,7 +6,7 @@ import { compileMulti, wrapExports } from "../src/index.js";
 
 describe("#1058 multi-file generic callback registration", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps an inline arrow on the Wasm closure path for a compiled interface method", async () => {
+  it("keeps an inline arrow on the Wasm closure path for a compiled interface method", async () => {
     const result = await compileMulti(
       {
         "./scanner.ts": `
@@ -80,7 +80,7 @@ export function test(host: any): number {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("registers later-source named callbacks for an earlier generic dispatcher", async () => {
+  it("registers later-source named callbacks for an earlier generic dispatcher", async () => {
     const result = await compileMulti(
       {
         "./scanner.ts": `
@@ -228,7 +228,7 @@ export function test(): number { return run(false); }
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves both callbacks through a generic object-table handler", async () => {
+  it("preserves both callbacks through a generic object-table handler", async () => {
     const result = await compileMulti(
       {
         "./visitor.ts": `
@@ -326,7 +326,7 @@ export function test(): number { return visitTest(); }
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("registers a later source file's concrete callback return ABI", async () => {
+  it("registers a later source file's concrete callback return ABI", async () => {
     const result = await compileMulti(
       {
         "./warm.ts": `
@@ -448,7 +448,7 @@ export function test(): number {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("registers a later captured callback with an optional externref parameter", async () => {
+  it("registers a later captured callback with an optional externref parameter", async () => {
     const result = await compileMulti(
       {
         "./dispatcher.ts": `
@@ -564,7 +564,7 @@ export function test(): number {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("declines an unsafe undefined-to-nullable-reference generic callback bridge", async () => {
+  it("declines an unsafe undefined-to-nullable-reference generic callback bridge", async () => {
     const result = await compileMulti(
       {
         "./types.ts": `

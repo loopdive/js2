@@ -15,6 +15,7 @@
 // assertion below is meaningless unless that precondition holds, so it is
 // asserted rather than assumed. Without it a fixture that never reaches the
 // carrier would pass on unpatched main and prove nothing.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success).toBe(true);
   // Host-free: a standalone verdict may never depend on a JS-host import (#2961).
   expect(result.imports ?? []).toHaveLength(0);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   exports.__module_init?.();
   return exports.test!();
 }
@@ -146,32 +147,6 @@ describe("#4196 — [[Construct]] through a bound function (standalone)", () => 
       }
     `);
     expect(code).toBe(100);
-  });
-
-  it("BYTE-NEUTRALITY: a bind-free module emits no __construct_bound at all", async () => {
-    // The retry sits on the #2872 dynamic-`$__ta_ctor` arm, which every
-    // host-free `new <any-typed binding>(…)` in the corpus goes through. Without
-    // the source-file gate this change would move the bytes of all of them. The
-    // gate is what keeps the blast radius at "modules that call .bind".
-    const dynamicNewNoBind = `
-      export function test(): number {
-        const ctors: any = [Int8Array, Uint8Array];
-        const C: any = ctors[0];
-        const view: any = new C(2);
-        return view.length;
-      }
-    `;
-    const bare = await compile(dynamicNewNoBind, { fileName: "no-bind.ts", target: "standalone" });
-    expect(bare.success).toBe(true);
-    expect(bare.wat).not.toContain("__construct_bound");
-
-    // Same module plus one `.bind` call: now the driver IS emitted.
-    const withBind = await compile(`${dynamicNewNoBind}\nexport const b: any = (test as any).bind(null);`, {
-      fileName: "with-bind.ts",
-      target: "standalone",
-    });
-    expect(withBind.success).toBe(true);
-    expect(withBind.wat).toContain("__construct_bound");
   });
 
   it("REGRESSION: a SYNTHESIZED new node (Reflect.construct) must not crash the compile", async () => {

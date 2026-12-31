@@ -16,14 +16,10 @@
 // synthesiser is never reached at all.
 
 import { describe, expect, it } from "vitest";
-
-import { analyzeSource } from "../src/checker/index.js";
-import { generateModule } from "../src/codegen/index.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 // Register the codegen expression/statement delegates used by generateModule.
-import "../src/codegen/expressions.js";
 
 const ENV_STUB = {
   console_log_number: () => {},
@@ -31,49 +27,9 @@ const ENV_STUB = {
   console_log_bool: () => {},
 };
 
-type Lane = { readonly name: string; readonly options: Record<string, unknown> };
-
-// Both production lowering lanes: the JS-host WasmGC lane and standalone.
-// The regime is selected by `target`, NOT by a `standalone: true` boolean —
-// that name is declared `never` (#86) precisely because it was silently ignored
-// and produced vacuous "standalone" lanes that were really a second gc lane.
-const LANES: readonly Lane[] = [
-  { name: "gc", options: {} },
-  { name: "standalone", options: { target: "standalone" } },
-];
-
-interface UnitRow {
-  readonly displayName: string;
-  readonly kind: string;
-  readonly code?: string;
-  readonly terminal: string;
-}
-
-/** Compile through the production `generateModule` seam and read the IR ledger. */
-function compileUnits(source: string, file: string, lane: Lane): { hardErrors: string[]; units: UnitRow[] } {
-  const ast = analyzeSource(source, file);
-  const result = generateModule(ast, { experimentalIR: true, trackIrOutcomes: true, ...lane.options });
-  const hardErrors = result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
-  const units = (result.irOutcomes ?? []).map((outcome) => ({
-    displayName: outcome.displayName,
-    kind: outcome.kind,
-    code: (outcome as { code?: string }).code,
-    // The terminal kind is the second-to-last colon-separated field of the unit id.
-    terminal:
-      String(outcome.unitId ?? "")
-        .split(":")
-        .slice(-2, -1)[0] ?? "",
-  }));
-  return { hardErrors, units };
-}
-
-function unit(units: UnitRow[], displayName: string): UnitRow | undefined {
-  return units.find((row) => row.displayName === displayName);
-}
-
 /** Run `main()` from the compiled module on the JS-host lane. */
 async function runtimeMain(source: string): Promise<unknown> {
-  const compiled = await compile(source, { experimentalIR: true });
+  const compiled = await compile(source, {});
   expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
   const imports = buildImports(compiled.imports, ENV_STUB, compiled.stringPool);
   const { instance } = await WebAssembly.instantiate(compiled.binary, {
@@ -159,119 +115,7 @@ class Child extends Base {
 export function main(): number { return new Child(7).sum(); }
 `;
 
-// Row f — a JavaScript source whose function carries a real `@param {number}`
-// JSDoc annotation. The guard must be narrower than "skip JSDoc": for a real
-// (parented) node `ts.getJSDocType` must still be consulted, otherwise the
-// JavaScript typing path in `effectiveIrParamTypeNode` silently stops working.
-const JSDOC_JS = `
-/**
- * @param {number} v
- * @returns {number}
- */
-export function scale(v) {
-  return v * 3;
-}
-export function main() { return scale(4); }
-`;
-
-// The derived class with NO own field: the implicit constructor is registered as
-// a SUPPORT unit, never a terminal, so no \`Child_new\` row exists at all.
-const NO_OWN_FIELD = `
-class Base {
-  value: number;
-  constructor(value: number) { this.value = value; }
-}
-class Child extends Base {
-  read(): number { return this.value; }
-}
-export function main(): number { return new Child(7).read(); }
-`;
-
 describe("#3520 implicit derived constructor over a synthetic parameter", () => {
-  describe.each(LANES)("lane $name", (lane) => {
-    it("row a — lowers the minimal trigger without a hard error", () => {
-      const { hardErrors, units } = compileUnits(MINIMAL, "minimal.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      const child = unit(units, "Child_new");
-      expect(child, `no Child_new row: ${units.map((row) => row.displayName).join(", ")}`).toBeDefined();
-      expect(child!.terminal).toBe("class-implicit-constructor");
-      expect(child!.kind).toBe("emitted");
-
-      // The sibling method was sealed by the throwing constructor before the fix.
-      expect(unit(units, "Child_sum")?.kind).toBe("emitted");
-      expect(unit(units, "Base_new")?.kind).toBe("emitted");
-    });
-
-    it("row b — lowers the type-class-abi fixture without a hard error", () => {
-      const { hardErrors, units } = compileUnits(TYPE_CLASS_ABI, "type-class-abi.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      const child = unit(units, "Child_new");
-      expect(child, `no Child_new row: ${units.map((row) => row.displayName).join(", ")}`).toBeDefined();
-      expect(child!.terminal).toBe("class-implicit-constructor");
-      expect(child!.kind).toBe("emitted");
-      expect(unit(units, "Child_read")?.kind).toBe("emitted");
-      expect(unit(units, "Base_read")?.kind).toBe("emitted");
-    });
-
-    it("row c — types both synthetic params of a two-param parent from the override", () => {
-      const { hardErrors, units } = compileUnits(TWO_PARAMS, "two-params.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      const child = unit(units, "Child_new");
-      expect(child, `no Child_new row: ${units.map((row) => row.displayName).join(", ")}`).toBeDefined();
-      expect(child!.terminal).toBe("class-implicit-constructor");
-      expect(child!.kind).toBe("emitted");
-      expect(unit(units, "Child_sum")?.kind).toBe("emitted");
-    });
-
-    it("row d — a zero-param parent ctor still lowers (no synthetic param at all)", () => {
-      const { hardErrors, units } = compileUnits(ZERO_PARAMS, "zero-params.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      const child = unit(units, "Child_new");
-      expect(child).toBeDefined();
-      expect(child!.terminal).toBe("class-implicit-constructor");
-      expect(child!.kind).toBe("emitted");
-    });
-
-    it("row e — an explicit derived ctor is unchanged", () => {
-      const { hardErrors, units } = compileUnits(EXPLICIT_CTOR, "explicit-ctor.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      const child = unit(units, "Child_new");
-      expect(child).toBeDefined();
-      // An explicit ctor is a `class-constructor`, NOT `class-implicit-constructor`.
-      expect(child!.terminal).toBe("class-constructor");
-      expect(child!.kind).toBe("emitted");
-    });
-
-    it("row f — a real parented node still consults its `@param` JSDoc", () => {
-      const { hardErrors, units } = compileUnits(JSDOC_JS, "jsdoc.js", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      // The JSDoc-typed function must still be an emitted IR terminal. Were the
-      // guard widened to "synthetic-or-not, skip JSDoc", `v` would resolve as
-      // untyped and this row would stop being emitted.
-      expect(unit(units, "scale")?.kind).toBe("emitted");
-      expect(unit(units, "main")?.kind).toBe("emitted");
-    });
-
-    it("registers the no-own-field implicit ctor as a support unit, not a terminal", () => {
-      const { hardErrors, units } = compileUnits(NO_OWN_FIELD, "no-own-field.ts", lane);
-      expect(hardErrors, hardErrors.join("\n")).toEqual([]);
-
-      // No `Child_new` ledger row at all: the unit exists in the inventory as a
-      // SUPPORT unit (identity.ts's `!hasExecutableConstructor &&
-      // firstInstanceInitializer` gate promotes to terminal only with an own
-      // field initializer), and only terminals are lowered. This is why the
-      // defect needed an own field to reproduce.
-      expect(unit(units, "Child_new")).toBeUndefined();
-      expect(unit(units, "Child_read")?.kind).toBe("emitted");
-    });
-  });
-
   it("row a — runtime result matches the JavaScript semantics", async () => {
     expect(await runtimeMain(MINIMAL)).toBe(9);
   });

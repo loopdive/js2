@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { type CompileResult } from "../../src/index.js";
 import { compile } from "./standalone-helpers.js";
-import { wrapTest } from "../test262-runner.js";
-import { readFileSync } from "node:fs";
 
 function tryInstantiate(result: CompileResult): string | null {
   if (!result.binary || result.binary.byteLength === 0) {
@@ -26,25 +24,13 @@ describe("new on non-constructor builtins (#432)", () => {
 
       export function test(): number {
         assert_throws(() => {
-          new Math.ceil();
+          new (Math.ceil as any)();
         });
         return 0;
       }
     `,
       { fileName: "test.ts" },
     );
-    const err = tryInstantiate(result);
-    expect(err).toBeNull();
-  });
-
-  it("not-a-constructor test262 pattern compiles without stack underflow", async () => {
-    // This is the exact pattern from test/built-ins/Math/*/not-a-constructor.js
-    // The bug was that the __module_init guard preamble shared instruction objects
-    // between exported functions, causing double-remapping during dead import
-    // elimination when there were many preamble functions.
-    const source = readFileSync("/workspace/test262/test/built-ins/Math/ceil/not-a-constructor.js", "utf-8");
-    const wrapped = wrapTest(source);
-    const result = await compile(wrapped, { fileName: "test.ts" });
     const err = tryInstantiate(result);
     expect(err).toBeNull();
   });
@@ -63,12 +49,12 @@ function f4(value: number): void { if (!value) { __fail = 1; } }
 function f5(fn: () => void): void { try { fn(); } catch (e) { return; } }
 function f6(actual: boolean, expected: boolean): void { if (actual !== expected) { __fail = 1; } }
 function f7(actual: boolean, expected: boolean): void { if (actual === expected) { __fail = 1; } }
-function isConstructor(f: number): number { return 0; }
+function isConstructor(f: unknown): boolean { return false; }
 
 export function test(): number {
   try {
     f6(isConstructor(Math.ceil), false);
-    f5(() => { new Math.ceil(); });
+    f5(() => { new (Math.ceil as any)(); });
   } catch (e) {
     __fail = 1;
   }

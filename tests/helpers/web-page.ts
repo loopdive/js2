@@ -22,12 +22,22 @@ export const load = async (source: string, target: Target) => run(await build(so
 export function run(result: CompileResult, pageGlobals: PageGlobals = {}, page?: JSDOM) {
   const { window } = page ?? new JSDOM("<main><p id=outside>out</p><section></section></main>");
   const root = window.document.querySelector("section")!;
-  const imports = buildCompiledImports(result, {}, { domRoot: page ? window.document : root, pageGlobals });
+  const imports = buildCompiledImports(
+    result,
+    { dateNow: Date.now },
+    // These Web API conformance fixtures exercise the complete browser bridge.
+    { pageAccess: "trusted", domRoot: page ? window.document : root, pageGlobals },
+  );
   const instance = new WebAssembly.Instance(
     new WebAssembly.Module(result.binary as BufferSource),
     imports as unknown as WebAssembly.Imports,
   );
   imports.setInstance!(instance);
   (instance.exports.__module_init as (() => void) | undefined)?.();
-  return { root, window, api: wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => any> };
+  return {
+    root,
+    window,
+    instance,
+    api: wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => any>,
+  };
 }

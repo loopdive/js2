@@ -16,6 +16,7 @@
 import type { UndefinedRead } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import type { IrBinop } from "../core/nodes.js";
 import { isPrimitiveLiteral } from "../objects/descriptor-literal.js";
 
 /**
@@ -65,8 +66,56 @@ export type OperandFamily =
   | "other"
   | "unknown";
 
-/** The checker's number / string / boolean proof of a value (from-ast's `classifyPrimitiveProof`). */
+/** The checker's number / string / boolean proof of a value ({@link classifyPrimitiveProof}). */
 export type PrimitiveProof = "number" | "string" | "boolean" | "unprovable";
+
+/** The flags of a type whose every value is a string. */
+export const STRING_PROOF_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
+
+/**
+ * #2781 (hybrid Row 7) — TS-type-keyed primitive classifier. The reusable
+ * operand-type proof shared by the binary fast paths and the legacy pipeline's
+ * unboxed locals (`src/legacy/ir-bridge/scalar-local-proof.ts`).
+ *
+ * Returns the provable primitive class of a TS type for the purpose of
+ * discharging a fast-path safety predicate `P`:
+ *   - `"number"`  — provably a pure number: `NumberLike` (`Number |
+ *     NumberLiteral`, incl. numeric enum literals), or a union whose EVERY
+ *     constituent is provably number.
+ *   - `"string"`  — provably a pure string: `StringLike` (`String |
+ *     StringLiteral`), template-literal / string-mapping types (always strings
+ *     at runtime), or an all-string union.
+ *   - `"boolean"` — provably a pure boolean: `BooleanLike`, or an all-boolean
+ *     union (the intrinsic `boolean` is `true | false`).
+ *   - `"unprovable"` — `any` / `unknown` / `object` / `bigint` / `symbol` /
+ *     `null` / `undefined` / a MIXED union / intersections / anything else.
+ *     Only the SAFE dynamic lowering is correct.
+ *
+ * CRITICAL (the Row-7 trap that parked two prior attempts): this keys on the TS
+ * *type*, NEVER the lowered Wasm kind. `number`, `boolean` and `symbol` all
+ * collapse to `i32` / `f64` at the Wasm level, so the kind cannot distinguish a
+ * numeric-add operand from a boolean / `any` one.
+ */
+export function classifyPrimitiveProof(t: ts.Type): PrimitiveProof {
+  // Union (incl. the intrinsic `boolean`, which is internally `true | false`):
+  // every constituent must share the SAME provable class. Any unprovable
+  // constituent, a mixed union, or an empty (`never`) union → unprovable.
+  if (t.isUnion()) {
+    let acc: PrimitiveProof | null = null;
+    for (const c of t.types) {
+      const cc = classifyPrimitiveProof(c);
+      if (cc === "unprovable") return "unprovable";
+      if (acc === null) acc = cc;
+      else if (acc !== cc) return "unprovable";
+    }
+    return acc ?? "unprovable";
+  }
+  const f = t.flags;
+  if (f & ts.TypeFlags.NumberLike) return "number";
+  if (f & STRING_PROOF_FLAGS) return "string";
+  if (f & ts.TypeFlags.BooleanLike) return "boolean";
+  return "unprovable";
+}
 
 /**
  * The `+` operand proof (#2781): the checker's primitive proof, or the operand
@@ -254,11 +303,6 @@ export function isCarrierAddition(e: ts.Expression, addsAsCarrier: (operand: ts.
   );
 }
 
-/** The family `&&` / `||` produce: a boolean over two booleans, nothing a selector can name otherwise. */
-export function logicalResultFamily(left: OperandFamily, right: OperandFamily): OperandFamily {
-  return left === "boolean" && right === "boolean" ? "boolean" : "unknown";
-}
-
 /** The operators whose result is a boolean (the comparisons, `instanceof`, `in`). */
 export function isComparisonResultOperator(op: ts.SyntaxKind): boolean {
   return (
@@ -311,15 +355,23 @@ export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
   return isRelationalOperator(op) || isNumericArithmeticOperator(op) || isBitwiseOperator(op);
 }
 
+/** The `js.bit*` IrBinop of each bitwise operator token. */
+export const JS_BITWISE_BINOPS = {
+  [ts.SyntaxKind.AmpersandToken]: "js.bitand",
+  [ts.SyntaxKind.BarToken]: "js.bitor",
+  [ts.SyntaxKind.CaretToken]: "js.bitxor",
+  [ts.SyntaxKind.LessThanLessThanToken]: "js.shl",
+  [ts.SyntaxKind.GreaterThanGreaterThanToken]: "js.shr_s",
+  [ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken]: "js.shr_u",
+} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
+
+/** The `js.bit*` IrBinop for a bitwise operator token, or null. */
+export function jsBitwiseBinop(k: ts.SyntaxKind): IrBinop | null {
+  return JS_BITWISE_BINOPS[k as keyof typeof JS_BITWISE_BINOPS] ?? null;
+}
+
 export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
-  return (
-    op === ts.SyntaxKind.AmpersandToken ||
-    op === ts.SyntaxKind.BarToken ||
-    op === ts.SyntaxKind.CaretToken ||
-    op === ts.SyntaxKind.LessThanLessThanToken ||
-    op === ts.SyntaxKind.GreaterThanGreaterThanToken ||
-    op === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken
-  );
+  return jsBitwiseBinop(op) !== null;
 }
 
 /**
@@ -335,14 +387,6 @@ export function isTypedBinaryOperator(op: ts.SyntaxKind): boolean {
     isRelationalOperator(op) ||
     isEqualityOperator(op)
   );
-}
-
-/**
- * (#7525) The typed binary operators whose dynamic-operand lowering cannot take a BigInt: all but strict equality
- * run ToNumber, a Number addition or Number loose equality on the carrier (#7526).
- */
-export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
-  return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
 }
 
 /**
@@ -383,17 +427,6 @@ export function booleanReadAsNumber(op: ts.SyntaxKind, left: OperandFamily, righ
   const partnerIsNumeric = (family: OperandFamily) =>
     numberIfNullOrUndefined(family) === "number" || (family === "dynamic" && !adds);
   return (left === "boolean" && partnerIsNumeric(right)) || (right === "boolean" && partnerIsNumeric(left));
-}
-
-/**
- * (#7282) A numeric reader ToNumbers a boolean beside an operand that lowers to
- * the carrier: `undefined`, a dynamic, or one the selector cannot type (an
- * `any` module binding), which from-ast lowers as the carrier.
- */
-export function booleanReadBesideCarrier(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
-  if (!isNumericReaderOperator(op)) return false;
-  const carrier = (family: OperandFamily) => family === "undefined" || family === "dynamic" || family === "unknown";
-  return (left === "boolean" && carrier(right)) || (right === "boolean" && carrier(left));
 }
 
 function isI32Carrier(family: OperandFamily): boolean {
@@ -480,55 +513,6 @@ function typedOperandsAdmissible(op: ts.SyntaxKind, left: OperandFamily, right: 
     return (left === "number" && right === "number") || (isI32Carrier(left) && isI32Carrier(right));
   }
   return false;
-}
-
-/**
- * (#7066) from-ast's two typing gates for `expr` over the operand families a
- * selector proved before lowering: for `+`, the `+` rule over the proofs those
- * families carry ({@link additiveOperandsProvable}); then
- * {@link binaryOperandsAdmissible}.
- */
-export function provenBinaryOperandsAdmissible(
-  expr: ts.BinaryExpression,
-  left: OperandFamily,
-  right: OperandFamily,
-  lane: AdditiveLane,
-): boolean {
-  const op = expr.operatorToken.kind;
-  if (
-    op === ts.SyntaxKind.PlusToken &&
-    !additiveOperandsProvable(expr, additiveProofOf(left), additiveProofOf(right), lane)
-  ) {
-    return false;
-  }
-  return binaryOperandsAdmissible(op, left, right);
-}
-
-/**
- * (#7136) The selector's {@link binaryOperandsAdmissible} for an operator with
- * a native-i32 class-field operand (`v: i32`, #323). That field is an i32
- * slot, an `int32` operand rather than the `number` its checker type says, so
- * an operator `lowerBinary` cannot lower (`c.v + 1`) is refused before claim.
- */
-export function nativeI32OperandsAdmissible(
-  expr: ts.BinaryExpression,
-  evidence:
-    | {
-        readonly isNativeI32SlotRead?: (operand: ts.Expression) => boolean;
-        readonly classifyPrimitiveExpression?: (operand: ts.Expression) => string | undefined;
-      }
-    | undefined,
-): boolean {
-  const op = expr.operatorToken.kind;
-  const isNativeI32 = evidence?.isNativeI32SlotRead;
-  if (!isNativeI32 || !isTypedBinaryOperator(op) || (!isNativeI32(expr.left) && !isNativeI32(expr.right))) return true;
-  const family = (operand: ts.Expression): OperandFamily =>
-    isNativeI32(operand)
-      ? "int32"
-      : evidence.classifyPrimitiveExpression?.(operand) === "number"
-        ? "number"
-        : "unknown";
-  return binaryOperandsAdmissible(op, family(expr.left), family(expr.right));
 }
 
 /** The effect-free nullish operands whose values are known before lowering. */
@@ -717,6 +701,19 @@ export function isToNumericPrefixOperator(op: ts.PrefixUnaryOperator): boolean {
   return op !== ts.SyntaxKind.ExclamationToken && op !== ts.SyntaxKind.PlusToken;
 }
 
+/** `a & b`, also as the assignment `a &= b`: an operator that answers a Number or a BigInt, whatever its operands are. */
+export const isToNumericBinary = (node: ts.Expression): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && isToNumericOperator(appliedOperator(node.operatorToken.kind));
+
+/** The operators that answer the numeric type of their operands, a Number or a BigInt, also as an assignment. */
+export function isToNumericOperation(node: ts.Expression): boolean {
+  return (
+    isToNumericBinary(node) ||
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) && isToNumericPrefixOperator(node.operator))
+  );
+}
+
 /**
  * (#7106) A comparison with a fresh primitive wrapper that observes the
  * wrapper's identity, not its ToPrimitive: strict equality, or loose equality
@@ -736,6 +733,15 @@ export const appliedOperator = (op: ts.SyntaxKind): ts.SyntaxKind => numberCompo
 
 export function isNumberCompoundAssignOperator(op: ts.SyntaxKind): boolean {
   return numberCompoundBinaryOperator(op) !== undefined;
+}
+
+/** `v++`, `--v`. */
+export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
+  return (
+    ts.isPostfixUnaryExpression(node) ||
+    (ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
+  );
 }
 
 /** The binary operator a member compound applies: `op=`'s own, and `+` / `-` for `++` / `--` (a step of 1). */
@@ -825,104 +831,6 @@ export function throwOperandAdmissible(family: OperandFamily): boolean {
   return (
     family !== "number" && family !== "boolean" && family !== "int32" && family !== "undefined" && family !== "unknown"
   );
-}
-
-/**
- * (#7113, #7193) `in` on a carrier receiver calls dynamic-runtime helpers a
- * prepared component (a planned member closure inside `<module-init>`) must
- * bind by Program ABI identity; a lane without `prepared-dynamic-helper-abi`
- * withdraws it after the claim, so the selector refuses it there instead.
- */
-export function carrierInReceiver(receiver: OperandFamily): boolean {
-  return receiver === "dynamic";
-}
-
-/**
- * (#7113, #7193) A loose `==` / `!=` with a carrier operand (an `undefined` /
- * `null` operand has its own fold). The carrier helpers miscompile an object
- * operand, so a lane without `native-dynamic-loose-equality` refuses it.
- */
-export function carrierLooseOperator(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
-  const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  return loose && (left === "dynamic" || right === "dynamic");
-}
-
-/**
- * (#7113, #7177) A member READ on the boxed-any carrier (`r.length`, `r[i]`,
- * `r.x`; `property` is `null` for an element read). An element read never
- * throws on a `null` / `undefined` receiver (`m[k]` with `m === null` answers
- * a value), and WASI's dynamic read has no string or vec receiver arm, so its
- * `.length` / `[i]` answer `undefined`. A named OWN property other than
- * `length` reads correctly on every lane; an inherited one (`r.push`,
- * `r.charAt`, `r.constructor`) answers `undefined` on every lane — the same
- * wrong value legacy gives, so it is not refused here (#7177).
- * `nativeMemberRead` is the lane's `native-dynamic-member-read` capability.
- */
-export function carrierMemberReadAdmissible(
-  receiver: OperandFamily,
-  property: string | null,
-  nativeMemberRead: boolean,
-): boolean {
-  if (receiver !== "dynamic") return true;
-  if (property === null) return false;
-  return nativeMemberRead || property !== "length";
-}
-
-/**
- * (#7113, #7178) A loose `==` / `!=` with a carrier operand, on a lane that
- * admits one at all: the carrier helper ToPrimitives an object / array by an
- * illegal cast and traps (`r == 1` with `r = [1, 2]`); only a string other
- * side takes the string arm.
- */
-export function carrierLooseEqualityAdmissible(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
-  if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return true;
-  if (left !== "dynamic" && right !== "dynamic") return true;
-  return (left === "dynamic" ? right : left) === "string";
-}
-
-/**
- * (#7113, #7177) A method call `v.m(…)` on the boxed-any carrier: the IR's
- * generic dynamic method call answers a value when `v` is `null` / `undefined`
- * or has no callable `m`, where JS throws a TypeError (`m.g()` on `null` or on
- * an array, standalone and WASI alike). A call `wrapped` by the #7119
- * brand-dispatch wrapper performs the [[Get]] and throws that TypeError itself.
- */
-export function carrierMethodCallAdmissible(receiver: OperandFamily, wrapped: boolean): boolean {
-  return wrapped || receiver !== "dynamic";
-}
-
-/**
- * (#7113) `String(v)` over the carrier calls a dynamic-runtime helper that a
- * prepared component binds by Program ABI identity, like
- * {@link carrierInReceiver} (`prepared-dynamic-helper-abi`): a lane
- * without it withdraws at preparation (`late-preparation-unsupported`).
- */
-export function carrierHelperCall(callee: string, argument: OperandFamily): boolean {
-  return callee === "String" && argument === "dynamic";
-}
-
-/**
- * (#7113) A property or element store `recv.p = v` / `recv[i] = v`: from-ast
- * has no store on the boxed-any carrier (`lowerPropertyAssignment` ends in
- * "property assignment on dynamic is not in slice 4", `lowerElementStore`
- * demotes every non-vec receiver), and an element store into a `vec<f64>`
- * takes only a value that coerces to f64 (an f64, an i32) — a string, the
- * carrier or a reference is `element-store-unsupported`. Stores into other
- * receivers keep their own lowerings and are not judged here.
- */
-export function storeAdmissible(receiver: OperandFamily, value: OperandFamily, element: boolean): boolean {
-  if (receiver === "dynamic") return false;
-  if (!element || receiver !== "vec<number>") return true;
-  return value === "number" || value === "int32";
-}
-
-/**
- * (#7113) `lowerSwitch` needs an f64 / i32 discriminant (or a string one it
- * dispatches by index): the boxed-any carrier is "switch disc must lower to
- * i32/f64". Other discriminants keep their own checks.
- */
-export function switchDiscriminantAdmissible(discriminant: OperandFamily): boolean {
-  return discriminant !== "dynamic";
 }
 
 /**

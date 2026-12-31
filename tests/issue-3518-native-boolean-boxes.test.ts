@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boxBooleanBody } from "../src/codegen/interned-boolean-boxes.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -77,32 +75,6 @@ function execute(mode: "interned" | "allocating") {
 }
 
 describe("native Boolean BOX", () => {
-  for (const mode of ["interned", "allocating"] as const)
-    for (const imported of [0, 7])
-      for (const defined of [0, 3])
-        it(`${mode}: appends the box globals after ${defined} preceding globals with ${imported} imports`, () => {
-          vi.stubEnv("JS2WASM_INTERNED_BOOL_BOXES", mode === "allocating" ? "0" : "1");
-          const context = () =>
-            ({
-              numImportGlobals: imported,
-              mod: {
-                globals: Array.from({ length: defined }, (_, index) => ({
-                  name: "prior" + index,
-                  type: { kind: "i32" },
-                  mutable: false,
-                  init: [{ op: "i32.const", value: index }],
-                })),
-              },
-            }) as unknown as CodegenContext;
-          const after = context();
-          boxBooleanBody(after, 17);
-          expect(after.mod.globals.slice(0, defined).map((x) => x.name)).toEqual(
-            Array.from({ length: defined }, (_, index) => "prior" + index),
-          );
-          expect(after.mod.globals.slice(defined).map((x) => x.name)).toEqual(
-            mode === "interned" ? ["__box_boolean_true", "__box_boolean_false"] : [],
-          );
-        });
   for (const mode of ["interned", "allocating"] as const) {
     it(`${mode}: executes canonical values, carrier identity and noncanonical i32 behavior`, () => {
       const { s, exports: x } = execute(mode);
@@ -122,7 +94,6 @@ describe("native Boolean BOX", () => {
     });
   }
   it("native explicit mode ignores the legacy ambient switch", () => {
-    vi.stubEnv("JS2WASM_INTERNED_BOOL_BOXES", "0");
     expect(execute("interned").s.pack.globals).toHaveLength(2);
   });
   it("freezes the public reservation pack and global list", () => {
@@ -205,8 +176,7 @@ describe("native Boolean BOX", () => {
     expect(Object.isFrozen(s.pack.boxBoolean.object.body)).toBe(true);
   });
   for (const part of ["init", "mutable", "type"] as const)
-    // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-    it.fails(`rejects altered completed ${part} of Boolean singleton`, () => {
+    it(`rejects altered completed ${part} of Boolean singleton`, () => {
       const s = fill();
       complete(s);
       const g = s.pack.globals[0]!.object;

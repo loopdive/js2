@@ -26,22 +26,8 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-
-// Compile + instantiate + run `test()`. `test()` returns 1 on pass, a
-// fail-assert index (>1) on assertion failure, or -1 on a caught exception
-// (mirrors the test262 wrap-and-run harness contract).
-async function runWasi(src: string): Promise<number> {
-  const res: any = await compile(src, { target: "wasi", skipSemanticDiagnostics: true });
-  expect(res.success).toBe(true);
-  expect(res.binary.length).toBeGreaterThan(0);
-  // Must produce a *valid* binary — the bug emitted a structurally-valid
-  // CompileResult whose binary V8 rejected at WebAssembly.compile().
-  await WebAssembly.compile(res.binary);
-  const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-  const { instance } = await WebAssembly.instantiate(res.binary, importObj);
-  if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
-  return (instance.exports as any).test() as number;
-}
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compilesWasi(src: string): Promise<void> {
   const res: any = await compile(src, { target: "wasi", skipSemanticDiagnostics: true });
@@ -68,43 +54,6 @@ describe("#2174 — async closure returned then called via value-call dispatch",
         return 1;
       }
     `);
-  });
-
-  // Capturing the outer `arguments` object into the returned async closure —
-  // the exact test262 fixture shape — plus the full assert continuation.
-  it("captured arguments + async inner fn, asserted false (test262 fixture shape)", async () => {
-    const ret = await runWasi(`
-      let __fail: number = 0;
-      function isSameValue(a: any, b: any): number {
-        if (a === b) { return 1; }
-        if (a !== a && b !== b) { return 1; }
-        return 0;
-      }
-      function assert_sameValue_bool(actual: any, expected: boolean): void {
-        if (actual !== expected) { if (!__fail) __fail = 1; }
-      }
-      function assert_sameValue(actual: any, expected: any): void {
-        if (!isSameValue(actual, expected)) { if (!__fail) __fail = 2; }
-      }
-      export function test(): number {
-        let count = 0;
-        async function asyncFn(x) {
-          let a = arguments;
-          return async function() { return a === arguments; };
-        }
-        asyncFn(1).then(retFn => {
-          count++;
-          return retFn();
-        }).then(result => {
-          assert_sameValue_bool(result, false);
-          assert_sameValue(count, 1);
-        });
-        if (__fail) { return __fail; }
-        return 1;
-      }
-    `);
-    // 1 = the async chain ran, `result === false` and `count === 1` both held.
-    expect(ret).toBe(1);
   });
 
   // Async ARROW variant (the `returns-async-arrow-...-from-parent-function`
@@ -153,7 +102,7 @@ describe("#2174 — async closure returned then called via value-call dispatch",
     expect(res.success).toBe(true);
     await WebAssembly.compile(res.binary);
     const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-    const { instance } = await WebAssembly.instantiate(res.binary, importObj);
+    const { instance } = await instantiateOnWasi(res.binary);
     if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
     expect((instance.exports as any).test()).toBe(1);
   });
@@ -172,7 +121,7 @@ describe("#2174 — async closure returned then called via value-call dispatch",
     expect(res.success).toBe(true);
     await WebAssembly.compile(res.binary);
     const importObj: any = buildImports(res.imports, undefined, res.stringPool);
-    const { instance } = await WebAssembly.instantiate(res.binary, importObj);
+    const { instance } = await instantiateOnWasi(res.binary);
     if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
     return (instance.exports as any).test() as number;
   }
@@ -219,4 +168,41 @@ describe("#2174 — async closure returned then called via value-call dispatch",
       `),
     ).toBe(3);
   });
+});
+
+describe("#2174 async closure returned then called via value-call dispatch", () => {
+  itAnswersAsNode([
+    [
+      "captured arguments + async inner fn, asserted false (test262 fixture shape)",
+      `let __fail: number = 0;
+function isSameValue(a: any, b: any): number {
+  if (a === b) { return 1; }
+  if (a !== a && b !== b) { return 1; }
+  return 0;
+}
+function assert_sameValue_bool(actual: any, expected: boolean): void {
+  if (actual !== expected) { if (!__fail) __fail = 1; }
+}
+function assert_sameValue(actual: any, expected: any): void {
+  if (!isSameValue(actual, expected)) { if (!__fail) __fail = 2; }
+}
+export function test(): number {
+  let count = 0;
+  async function asyncFn(x) {
+    let a = arguments;
+    return async function() { return a === arguments; };
+  }
+  asyncFn(1).then(retFn => {
+    count++;
+    return retFn();
+  }).then(result => {
+    assert_sameValue_bool(result, false);
+    assert_sameValue(count, 1);
+  });
+  if (__fail) { return __fail; }
+  return 1;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

@@ -9,12 +9,13 @@ import {
   walkInstructionDag,
   walkInstructions,
 } from "../../../wasm/model/instruction-walk.js";
+import { escaped } from "../../../wasm/model/branch-targets.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { accesses, escaped } from "./outline-cursor-slice-miss.js";
+import { accesses } from "./outline-cursor-slice-miss.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 
 const minimum = 80;

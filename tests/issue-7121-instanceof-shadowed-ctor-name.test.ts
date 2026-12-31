@@ -12,16 +12,15 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 const LANES = [
-  { target: "standalone", experimentalIR: false },
-  { target: "standalone", experimentalIR: true },
-  { target: undefined, experimentalIR: false },
-  { target: undefined, experimentalIR: true },
+  { target: "standalone" },
+  { target: "standalone" },
+  { target: undefined },
+  { target: undefined },
 ] as const;
 
 async function runLane(source: string, lane: (typeof LANES)[number]): Promise<number> {
   const result = await compile(source, {
     target: lane.target,
-    experimentalIR: lane.experimentalIR,
     fileName: "issue-7121.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -86,7 +85,7 @@ describe("#7121 — instanceof on a binding that shadows a constructor name", ()
     it(name, async () => {
       const expected = runNode(source);
       for (const lane of LANES) {
-        expect(await runLane(source, lane), `${lane.target ?? "gc"} ir=${lane.experimentalIR}`).toBe(expected);
+        expect(await runLane(source, lane), `${lane.target ?? "gc"}`).toBe(expected);
       }
     });
   }

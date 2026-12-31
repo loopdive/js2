@@ -23,12 +23,10 @@ show("identity", tls.checkServerIdentity("a.example", { subject: { CN: "b" }, su
 `;
 
 const OTHERS = `
-import cp from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import * as dnsPromises from "node:dns/promises";
 import v8 from "node:v8";
-import vm from "node:vm";
 import wt from "node:worker_threads";
 const show = (name, value) => console.log(name + ": " + value);
 const failing = (name, run) => {
@@ -38,13 +36,9 @@ const names = (modules) => {
   for (const [name, module] of Object.entries(modules))
     show(name, Object.keys(module).filter((key) => key !== "default").sort().join());
 };
-names({ cp, dgram, dns, dnsPromises, v8, vm, wt });
+names({ dgram, dns, dnsPromises, v8, wt });
 show("main", [wt.isMainThread, wt.parentPort, wt.workerData, wt.threadId].join());
 show("env", String(wt.SHARE_ENV));
-show("context", vm.isContext({}));
-failing("isContext", () => vm.isContext(1));
-failing("exec", () => cp.exec(1));
-failing("spawn", () => cp.spawn(""));
 failing("worker", () => new wt.Worker(1));
 failing("lookup", () => dns.lookup("x", 1));
 failing("order", () => dns.setDefaultResultOrder("x"));
@@ -55,7 +49,7 @@ show("dns", dns.NOTFOUND);
 
 it.each([
   ["https and tls", SECURE],
-  ["child_process, dgram, dns, v8, vm and worker_threads", OTHERS],
+  ["dgram, dns, v8 and worker_threads", OTHERS],
 ])("#9717 a WASI command can load %s", { timeout: 1_800_000 }, async (_names, program) => {
   const { wasi, node } = await runOnWasiAndNode(program);
   expect(node.lines.length).toBeGreaterThan(4);

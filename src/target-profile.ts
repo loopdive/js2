@@ -23,7 +23,6 @@ export type CapabilityPolicy = "ambient-js" | "explicit-only" | "backend-defined
 export type SemanticProviderSelection = "native-first";
 /** `backend-defined` is the linear backend's own provider choice. */
 export type SemanticProviderPolicy = "native-first" | "backend-defined";
-export type HostValueInteropPolicy = "required" | "enabled" | "off";
 export type AmbientPlatform = "node" | "deno";
 
 /**
@@ -79,16 +78,6 @@ export function preparedBackendTarget(target: CompileTarget): "standalone" | "ho
   return target === "gc" ? "host" : "standalone";
 }
 
-/**
- * (#6978) Named host accelerators for the native semantic regime. Each family
- * keeps its native provider as the default; selecting one swaps in the JS
- * host's implementation for that family only. The 2026-09-07 stakeholder
- * constraint names exactly these four (`wasm:js-string` strings, host RegExp,
- * Date and Intl); everything else host-semantic retires in S7 (#5385).
- */
-export const HOST_ACCELERATOR_FAMILIES = ["js-string", "regexp", "date", "intl"] as const;
-export type HostAcceleratorFamily = (typeof HOST_ACCELERATOR_FAMILIES)[number];
-
 export function ambientPlatformOf(input: {
   platform?: "web" | "node" | "deno";
   emulateNode?: boolean;
@@ -120,7 +109,6 @@ export interface TargetProfileInput {
    * profile (#6979), and for an explicit native-first request.
    */
   readonly nativeStrings?: boolean;
-  readonly hostBridge?: "auto" | "always" | "off";
   /** (#6978) Named host accelerators: any request is a compile error since the JS host mode left main (#8110). */
   readonly hostAccelerators?: readonly string[];
 }
@@ -129,10 +117,8 @@ export interface TargetProfileInput {
  * Immutable policy facts derived from the current compatibility options.
  *
  * `strictEnvImportGate` deliberately records the existing low-level gate; it
- * is not treated as a synonym for `semanticProviders` or `hostValueInterop`.
- * In particular, standalone currently has its own no-host enforcement while
- * the legacy strict-env gate remains false, and a strict GC build still keeps
- * its JS value bridge by default.
+ * is not treated as a synonym for `semanticProviders`: standalone has its own
+ * no-host enforcement while the legacy strict-env gate remains false.
  */
 export interface CompileTargetProfile {
   readonly target: CompileTarget;
@@ -140,23 +126,16 @@ export interface CompileTargetProfile {
   readonly environment: CompileEnvironment;
   readonly capabilityPolicy: CapabilityPolicy;
   readonly semanticProviders: SemanticProviderPolicy;
-  readonly hostValueInterop: HostValueInteropPolicy;
   readonly strictEnvImportGate: boolean;
   readonly nativeStringsRequiredByPolicy: boolean;
   /**
    * (#5385) Whether codegen lowers with the native semantic REGIME — the single
    * regime truth since #6979 S7-c removed codegen's flag. True for every WasmGC target —
    * standalone, gc and wasi (#6979 S7-c). This answers "which ECMAScript
-   * implementation runs?"; `environment` / `hostValueInterop` still answer
-   * "who instantiates it and does it keep the JS value bridge?".
+   * implementation runs?"; `environment` answers "who instantiates it?".
    */
   readonly nativeRegime: boolean;
   readonly ambientPlatform?: AmbientPlatform;
-  /**
-   * (#6978) Selected host accelerators. Never set on main since the JS host mode
-   * left it (#8110); the field and its readers go with the host code (#8057 slice 4).
-   */
-  readonly accelerators?: readonly HostAcceleratorFamily[];
 }
 
 /**
@@ -222,9 +201,6 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
 
   rejectHostAccelerators(input.hostAccelerators);
 
-  const hostBridge = input.hostBridge ?? "auto";
-  const hostValueInterop: HostValueInteropPolicy = hostBridge === "always" ? "enabled" : "off";
-
   // (#5385 S5, #6708 S6, #6979 S7) The regime is the only semantic
   // implementation on WasmGC: standalone, the JavaScript environment with or
   // without ambient host imports (S7-b moved strict gc onto it), and WASI
@@ -239,7 +215,6 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     environment,
     capabilityPolicy,
     semanticProviders,
-    hostValueInterop,
     strictEnvImportGate,
     nativeRegime,
     nativeStringsRequiredByPolicy: strictEnvImportGate || semanticProviders === "native-first",
@@ -250,6 +225,12 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
 /** Whether the options ask for a program that a WASI host starts. */
 export const isWasiCommand = (options: TargetProfileInput | undefined): boolean =>
   resolveCompileTargetProfile(options).environment === "wasi";
+
+/** (#9668) What makes `options` those of the same program for linear memory. */
+export const linearMemoryOf = (options: TargetProfileInput) => ({
+  target: "linear" as const,
+  ...(isWasiCommand(options) ? { environment: "wasi" as const } : {}),
+});
 
 /** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
 export const defersTopLevelInit = (options: TargetProfileInput & { readonly deferTopLevelInit?: boolean }): boolean =>

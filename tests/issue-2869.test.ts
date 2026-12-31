@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
-import { instantiateWasm } from "../src/runtime-instantiate.ts";
+import { instantiateWasm } from "../src/runtime.js";
 
 // #2869 — destructuring with a member-expression assignment target
 // (`[x.y] = vals`, `{ k: x.y } = src`, `for ([x.y] of …)`). Before this fix the

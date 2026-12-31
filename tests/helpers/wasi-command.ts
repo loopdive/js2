@@ -13,6 +13,8 @@ type Exports = Record<string, Function>;
 interface CommandHost extends Pick<WASIOptions, "args" | "env" | "preopens"> {
   readonly stdin?: string | Uint8Array;
   readonly compile?: CompileOptions;
+  /** What the host has beside WASI. */
+  readonly imports?: WebAssembly.Imports;
   /** Has the exports in place of the start. */
   readonly use?: (exports: Exports) => void;
 }
@@ -29,7 +31,7 @@ export async function runWasiCommand(source: string, { compile: how, ...host }: 
 /** {@link runWasiCommand} of a compiled command. */
 export async function runWasiModule(
   binary: Uint8Array,
-  { stdin = "", use, ...options }: Omit<CommandHost, "compile"> = {},
+  { stdin = "", use, imports, ...options }: Omit<CommandHost, "compile"> = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "js2-wasi-"));
   try {
@@ -38,10 +40,10 @@ export async function runWasiModule(
     const open = [openSync(input!, "r"), ...outputs.map((file) => openSync(file, "w"))];
     const [descriptor, stdout, stderr] = open;
     const wasi = new WASI({ version: "preview1", returnOnExit: true, stdin: descriptor, stdout, stderr, ...options });
-    const instance = await WebAssembly.instantiate(
-      new WebAssembly.Module(binary as BufferSource),
-      wasi.getImportObject() as WebAssembly.Imports,
-    );
+    const instance = await WebAssembly.instantiate(new WebAssembly.Module(binary as BufferSource), {
+      ...(wasi.getImportObject() as WebAssembly.Imports),
+      ...imports,
+    });
     if (use) wasi.finalizeBindings(instance);
     const status = use ? use(instance.exports as Exports) : wasi.start(instance);
     open.forEach((file) => closeSync(file));

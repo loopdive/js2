@@ -1,57 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7108 — `Array.prototype.indexOf` / `includes` / `join` on a number or
-// string vec lower through the IR instead of rejecting the unit with
-// `select:array-method-unsupported`. Every case runs the same source under
-// node and compares, on the host-free standalone lane and the WasmGC host lane.
+// string array. Every program answers as in Node.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-
-type Target = "standalone" | "gc";
-const TARGETS: readonly Target[] = ["standalone"];
-
-async function compileFor(source: string, target: Target, js = false) {
-  const result = await compile(source, {
-    target,
-    skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    fileName: js ? "issue-7108.js" : "issue-7108.ts",
-    ...(js ? { allowJs: true } : {}),
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  return result;
-}
-
-/** Evaluate every exported zero-argument function under node. */
-function nodeExports(source: string): Record<string, () => unknown> {
-  const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
-  const exportsObject: Record<string, () => unknown> = {};
-  new Function("exports", js)(exportsObject);
-  return exportsObject;
-}
-
-async function expectMatchesNode(source: string, target: Target, irUnits: readonly string[], js = false) {
-  const result = await compileFor(source, target, js);
-  for (const unit of irUnits) {
-    expect(result.irCompiledFuncs ?? [], `${unit} should be IR-emitted on ${target}`).toContain(unit);
+/** Every exported function without parameters answers as in Node. */
+async function expectMatchesNode(source: string): Promise<void> {
+  const answers = await js2Exports(source, { skipSemanticDiagnostics: true });
+  for (const [name, inNode] of Object.entries(await nodeExports(source))) {
+    expect((answers[name] as () => unknown)(), name).toBe((inNode as () => unknown)());
   }
-  const { instance } = await WebAssembly.instantiate(
-    result.binary,
-    target === "standalone" ? {} : (result.importObject as WebAssembly.Imports),
-  );
-  const expected = nodeExports(source);
-  for (const [name, fn] of Object.entries(expected)) {
-    const exported = instance.exports[name] as () => unknown;
-    expect(exported(), `${name} on ${target}`).toBe(fn());
-  }
-}
-
-function unitOutcome(result: Awaited<ReturnType<typeof compile>>, name: string) {
-  return (result.irOutcomes ?? []).find((outcome) => outcome.displayName === name);
 }
 
 const NUMBER_SEARCH = `
@@ -103,7 +63,7 @@ export function joinNumbers(): number {
 
 // The caller is legacy-owned (array-literal elisions), so the IR scan sees
 // legacy's f64 \`undefined\` / absence markers.
-const LEGACY_HOLES = `
+const HOLES = `
 function has(xs: number[], v: number): boolean { return xs.includes(v); }
 function idx(xs: number[], v: number): number { return xs.indexOf(v); }
 function jn(xs: number[]): string { return xs.join("-"); }
@@ -120,8 +80,6 @@ export function holes(): number {
 }
 `;
 
-// An empty literal whose element type is closed by pushes: the read-only
-// methods must not count as an escape of the inferred vector.
 const INFERRED_EMPTY = `
 export function counted() {
   const xs = [];
@@ -134,8 +92,8 @@ export function counted() {
 }
 `;
 
-// An int32-narrowed vector (#3734) is searched in the f64 domain, so a
-// fractional or out-of-range needle never matches a truncated element.
+// Whole numbers (#3734): a fractional or out-of-range
+// needle never matches a truncated element.
 const NARROWED = `
 export function narrowed(): number {
   const values: number[] = [];
@@ -150,51 +108,28 @@ export function narrowed(): number {
 }
 `;
 
-describe("#7108 — IR indexOf / includes / join on number and string vecs", () => {
-  for (const target of TARGETS) {
-    it(`an int32-narrowed vec is searched in the f64 domain (${target})`, async () => {
-      await expectMatchesNode(NARROWED, target, ["narrowed"]);
-    });
+describe("#7108 — indexOf / includes / join on number and string arrays", () => {
+  it(`an array of small whole numbers finds no fraction`, async () => {
+    await expectMatchesNode(NARROWED);
+  });
 
-    it(`number indexOf / includes match node (${target})`, async () => {
-      await expectMatchesNode(NUMBER_SEARCH, target, ["idx", "has", "searchNumbers"]);
-    });
+  it(`number indexOf / includes match node`, async () => {
+    await expectMatchesNode(NUMBER_SEARCH);
+  });
 
-    it(`string-literal search and join match node (${target})`, async () => {
-      await expectMatchesNode(STRING_SEARCH_JOIN, target, ["strings"]);
-    });
+  it(`string-literal search and join match node`, async () => {
+    await expectMatchesNode(STRING_SEARCH_JOIN);
+  });
 
-    it(`number join renders -0, NaN, exponents and empty arrays like node (${target})`, async () => {
-      await expectMatchesNode(NUMBER_JOIN, target, ["jn", "joinNumbers"]);
-    });
+  it(`number join renders -0, NaN, exponents and empty arrays like node`, async () => {
+    await expectMatchesNode(NUMBER_JOIN);
+  });
 
-    it(`legacy undefined / hole markers keep node semantics (${target})`, async () => {
-      await expectMatchesNode(LEGACY_HOLES, target, ["has", "idx", "jn"]);
-    });
+  it(`holes and undefined elements answer like node`, async () => {
+    await expectMatchesNode(HOLES);
+  });
 
-    it(`an inferred empty number array stays claimable (${target})`, async () => {
-      await expectMatchesNode(INFERRED_EMPTY, target, ["counted"], true);
-    });
-  }
-
-  it("refuses shapes outside the lowering before claiming them", async () => {
-    const result = await compileFor(
-      `
-      function sparam(xs: string[], v: string): number { return xs.indexOf(v); }
-      // (#7313) a number fromIndex is claimed now; a string one is not.
-      function from(xs: number[], k: string): number { return xs.indexOf(1, k as any); }
-      function anyArr(xs: any[]): string { return xs.join(); }
-      export function run(): number {
-        return sparam(["a"], "a") + from([1, 1], "1") + anyArr([1]).length;
-      }
-      `,
-      "standalone",
-    );
-    for (const name of ["sparam", "from", "anyArr"]) {
-      const outcome = unitOutcome(result, name);
-      expect(outcome?.kind, name).toBe("unsupported");
-      expect(outcome && "stage" in outcome ? outcome.stage : undefined, name).toBe("select");
-      expect(outcome && "code" in outcome ? outcome.code : undefined, name).toBe("array-method-unsupported");
-    }
+  it(`an inferred empty number array answers like node`, async () => {
+    await expectMatchesNode(INFERRED_EMPTY);
   });
 });

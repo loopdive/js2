@@ -36,6 +36,7 @@ export function declareNativeRegExpVmResources(
   stringDataKey: string,
   borrowedWordsKey?: string,
   searchKey = key + ":search",
+  mode: "direct" | "linear" | "vm" = "vm",
 ): NativeResourceRecipe {
   const wordKey = borrowedWordsKey ?? key + ":words";
   const frameKey = key + ":frame";
@@ -59,14 +60,16 @@ export function declareNativeRegExpVmResources(
         ] satisfies NativeStringValueDeclaration[])),
     { key: frameKey, role: ["regexp-vm", "frame"], space: "type", shape: declareRegExpFrameType(wordKey) },
     { key: framesKey, role: ["regexp-vm", "frames"], space: "type", shape: declareRegExpFrameArrayType(frameKey) },
-    {
-      key: key + ":stack",
-      role: ["regexp-vm", "stack"],
-      space: "global",
-      name: "__re_stack_pool",
-      valueType: framesRef,
-      mutable: true,
-    },
+    ...["stack", "spare"].map(
+      (slot): NativeStringValueDeclaration => ({
+        key: key + ":" + slot,
+        role: ["regexp-vm", slot],
+        space: "global",
+        name: slot === "stack" ? "__re_stack_pool" : "__re_stack_spare",
+        valueType: framesRef,
+        mutable: true,
+      }),
+    ),
     {
       key: key + ":empty-captures",
       role: ["regexp-vm", "empty-captures"],
@@ -91,9 +94,14 @@ export function declareNativeRegExpVmResources(
       signature: search,
     },
   ];
+  const resources = declarations.filter(({ role: [, part] }) => {
+    if (part === "stack" || part === "spare" || part === "run") return mode === "vm";
+    if (part === "frame" || part === "frames" || part === "class-match") return mode !== "direct";
+    return true;
+  });
   return freezeNativeResourceRecipe({
-    declarations,
-    reservationSteps: declarations.map(({ key: resourceKey }) => ({
+    declarations: resources,
+    reservationSteps: resources.map(({ key: resourceKey }) => ({
       phase: "resources",
       kind: "reserve",
       resourceKey,
@@ -106,7 +114,7 @@ const regExpSearchKey = (key: string, literals: readonly NativeRegExpLiteralProg
   literals.some(directPatternSteps) ? `${key}:search:${JSON.stringify(literals.map(literalPattern))}` : `${key}:search`;
 
 /**
- * Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception.
+ * Reserve the search resources. A closed table of direct matchers omits the backtracking VM.
  * (#9140) With `linearSearch`, a search that exhausts its step budget goes on with the linear search.
  */
 export function reserveNativeStaticRegExpVm(
@@ -116,78 +124,105 @@ export function reserveNativeStaticRegExpVm(
   borrowedWords?: TypeReservation,
   literals: readonly NativeRegExpLiteralProgram[] = [],
   linearSearch = false,
+  closedLiterals = false,
 ) {
   tx.assertTypeReservation(stringData);
   const { object: data } = stringData;
   if (data.kind !== "array" || data.element.kind !== "i16" || !data.mutable) {
     throw new Error("native RegExp VM requires the mutable UTF-16 array type");
   }
-  const searchKey = regExpSearchKey(key, literals);
-  const recipe = declareNativeRegExpVmResources(key, stringData.key, borrowedWords?.key, searchKey);
+  const closed = closedLiterals && literals.length > 0 && literals.every(directPatternSteps);
+  const mode = closed ? (linearSearch ? "linear" : "direct") : "vm";
+  const searchKey = regExpSearchKey(key, literals) + (closed ? ":closed" : "");
+  const recipe = declareNativeRegExpVmResources(key, stringData.key, borrowedWords?.key, searchKey, mode);
   const types = new Map([[stringData.key, stringData]]);
   if (borrowedWords) types.set(borrowedWords.key, borrowedWords);
   const records = executeNativeResourceRecipe(tx, recipe, types);
   const words = borrowedWords ?? requireNativeDeclaredReservation(records, key + ":words", "type");
-  const frame = requireNativeDeclaredReservation(records, key + ":frame", "type");
-  const frames = requireNativeDeclaredReservation(records, key + ":frames", "type");
-  const stack = requireNativeDeclaredReservation(records, key + ":stack", "global");
   const emptyCaptures = requireNativeDeclaredReservation(records, key + ":empty-captures", "global");
-  const classMatch = requireNativeDeclaredReservation(records, key + ":class-match", "function");
-  const run = requireNativeDeclaredReservation(records, key + ":run", "function");
   const search = requireNativeDeclaredReservation(records, searchKey, "function");
-  const linear = linearSearch
-    ? reserveNativeRegExpLinearSearch(tx, key + ":linear", { words, stringData, frames })
-    : undefined;
+  const withFrames =
+    mode === "direct"
+      ? undefined
+      : {
+          frame: requireNativeDeclaredReservation(records, key + ":frame", "type"),
+          frames: requireNativeDeclaredReservation(records, key + ":frames", "type"),
+          classMatch: requireNativeDeclaredReservation(records, key + ":class-match", "function"),
+        };
+  const vm = closed
+    ? undefined
+    : {
+        stack: requireNativeDeclaredReservation(records, key + ":stack", "global"),
+        spare: requireNativeDeclaredReservation(records, key + ":spare", "global"),
+        run: requireNativeDeclaredReservation(records, key + ":run", "function"),
+      };
+  const linear =
+    linearSearch && withFrames
+      ? reserveNativeRegExpLinearSearch(tx, key + ":linear", { words, stringData, frames: withFrames.frames })
+      : undefined;
   const direct = reserveDirectRegExpMatchers(tx, key + ":direct", { words, stringData }, literals, linear?.search);
 
-  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false, indexedTest?: FuncHandle): void {
+  function fill(stepCapThrow: readonly NeutralInstr[], dynamicPatterns = false, indexedTest?: FuncHandle): void {
     const i32ArrayTypeIdx = words.typeIndex;
     const strDataTypeIdx = stringData.typeIndex;
-    const stackPoolGlobalIdx = tx.physicalIndex(stack);
-    const capsDummyGlobalIdx = tx.physicalIndex(emptyCaptures);
-    tx.fillGlobal(stack, [{ op: "object.null", type: frames.typeIndex }]);
     tx.fillGlobal(emptyCaptures, [
       { op: "i32.const", value: 0 },
       { op: "sequence.new_default", type: i32ArrayTypeIdx },
     ]);
-    tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx }));
-    const shared = {
-      i32ArrayTypeIdx,
-      strDataTypeIdx,
-      frameTypeIdx: frame.typeIndex,
-      frameArrayTypeIdx: frames.typeIndex,
-      classMatchFuncIdx: classMatch.handle,
-    };
-    linear?.fill(shared);
-    tx.fillFunction(
-      run,
-      buildRegExpRunBody({
-        ...shared,
-        runFuncIdx: run.handle,
-        stackPoolGlobalIdx,
-        capsDummyGlobalIdx,
-        reuseFrames: true,
-        typedLocalJoins: true,
-        linearSafeFuncIdx: linear?.safe.handle,
-        stepCapThrow,
-      }),
-    );
-    const indexed = indexedWords
+    if (withFrames) {
+      const { frame, frames, classMatch } = withFrames;
+      tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx, dynamicPatterns }));
+      const shared = {
+        i32ArrayTypeIdx,
+        strDataTypeIdx,
+        frameTypeIdx: frame.typeIndex,
+        frameArrayTypeIdx: frames.typeIndex,
+        classMatchFuncIdx: classMatch.handle,
+      };
+      linear?.fill({ ...shared, rangeFrames: true });
+      if (vm) {
+        for (const slot of [vm.stack, vm.spare]) tx.fillGlobal(slot, [{ op: "object.null", type: frames.typeIndex }]);
+        tx.fillFunction(
+          vm.run,
+          buildRegExpRunBody({
+            ...shared,
+            runFuncIdx: vm.run.handle,
+            stackPoolGlobalIdx: tx.physicalIndex(vm.stack),
+            spareStackGlobalIdx: tx.physicalIndex(vm.spare),
+            capsDummyGlobalIdx: tx.physicalIndex(emptyCaptures),
+            reuseFrames: true,
+            typedLocalJoins: true,
+            linearSafeFuncIdx: linear?.safe.handle,
+            stepCapThrow,
+          }),
+        );
+      }
+    }
+    direct?.fill(stepCapThrow);
+    if (!vm) {
+      // Only a linear retry uses the dispatcher's result local.
+      tx.fillFunction(search, {
+        locals: linear ? [{ name: "result", type: { kind: "i32" } }] : [],
+        body: [...direct!.dispatch, { op: "unreachable" }],
+      });
+      return;
+    }
+    const indexed = dynamicPatterns
       ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true, indexedTest)
       : { locals: [], body: [] };
     tx.fillFunction(
       search,
       buildRegExpSearchBody({
+        filterAlternatives: true,
         i32ArrayTypeIdx,
         strDataTypeIdx,
-        runFuncIdx: run.handle,
+        runFuncIdx: vm.run.handle,
         linearSearchFuncIdx: linear?.search.handle,
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
         head: { locals: indexed.locals, body: [...(direct?.dispatch ?? []), ...indexed.body] },
       }),
     );
-    direct?.fill(stepCapThrow);
   }
 
   return Object.freeze({
@@ -195,8 +230,17 @@ export function reserveNativeStaticRegExpVm(
     search,
     emptyCaptures,
     fill,
-    types: Object.freeze([...(borrowedWords ? [] : [words]), frame, frames]),
-    globals: Object.freeze([stack, emptyCaptures, ...(direct?.globals ?? [])]),
-    functions: Object.freeze([classMatch, run, search, ...(linear?.functions ?? []), ...(direct?.functions ?? [])]),
+    types: Object.freeze([
+      ...(borrowedWords ? [] : [words]),
+      ...(withFrames ? [withFrames.frame, withFrames.frames] : []),
+    ]),
+    globals: Object.freeze([...(vm ? [vm.stack, vm.spare] : []), emptyCaptures, ...(direct?.globals ?? [])]),
+    functions: Object.freeze([
+      ...(withFrames ? [withFrames.classMatch] : []),
+      ...(vm ? [vm.run] : []),
+      search,
+      ...(linear?.functions ?? []),
+      ...(direct?.functions ?? []),
+    ]),
   });
 }

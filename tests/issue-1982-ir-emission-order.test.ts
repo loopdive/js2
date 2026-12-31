@@ -16,10 +16,10 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
-async function runOne(source: string, experimentalIR: boolean, args: number[]): Promise<unknown> {
-  const result = await compile(source, { nativeStrings: true, experimentalIR });
+async function runOne(source: string, args: number[]): Promise<unknown> {
+  const result = await compile(source, { nativeStrings: true });
   if (!result.success) {
-    throw new Error(`compile failed (ir=${experimentalIR}):\n${result.errors.map((e) => e.message).join("\n")}`);
+    throw new Error(`compile failed:\n${result.errors.map((e) => e.message).join("\n")}`);
   }
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await instantiateWasm(result.binary, imports.env);
@@ -27,8 +27,7 @@ async function runOne(source: string, experimentalIR: boolean, args: number[]): 
 }
 
 async function expectBoth(source: string, args: number[], expected: unknown): Promise<void> {
-  expect(await runOne(source, false, args), "legacy").toBe(expected);
-  expect(await runOne(source, true, args), "ir").toBe(expected);
+  expect(await runOne(source, args), "ir").toBe(expected);
 }
 
 describe("#1982 — IR emission scheduling preserves read/write order", () => {

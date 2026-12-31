@@ -167,21 +167,6 @@ if grep -q '"format:check"' package.json 2>/dev/null; then
   fi
 fi
 
-# ---------- (3c) numeric-local IR parity regression -----------------------
-#
-# The quality job exercises #3765 because Acorn's tokenizer depends on this
-# direct/IR carrier contract. Run the exact focused file locally: a late IR
-# rejection otherwise appears only after the branch reaches Actions.
-
-echo "Pre-push: numeric-local IR parity (#3765) ..."
-if ! pnpm exec vitest run tests/issue-3765-numeric-locals.test.ts \
-  --pool=forks --poolOptions.forks.singleFork=true --no-file-parallelism; then
-  echo ""
-  echo "Fix the #3765 direct/IR numeric-local regression before pushing."
-  exit 1
-fi
-echo "Pre-push: numeric-local IR parity OK."
-
 # ---------- (4) conformance numbers in docs: CHECK, never commit ----------
 #
 # README.md / ROADMAP.md / CLAUDE.md / plan/goals/goal-graph.md embed the

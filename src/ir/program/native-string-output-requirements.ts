@@ -2,6 +2,7 @@
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -16,11 +17,15 @@ import {
 } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import {
+  NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITIES,
+  type RuntimeProviderDefinition,
+} from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   occurrenceAt,
-  occurrenceRows,
+  occurrencesOfKind,
   occurrenceBuffer,
   borrowsSameObjects,
   collectNativeStringValueDemands,
@@ -159,6 +164,11 @@ function exactReference(actual: IrFuncRef, expected: IrFuncRef): boolean {
 const batchContract = (call: IrInstrCall): IrRuntimeCallableDeclaration | undefined =>
   exactReference(call.target, batchDeclaration.ref) ? batchDeclaration : irStringConcatManyDeclaration(call.target);
 
+/** What may need an output resource: a call, and whatever works on strings (see `selectUse`). */
+const OUTPUT_KINDS = INSTRUCTION_KINDS.filter(
+  (kind) => kind === "call" || kind === "forof.string" || kind.startsWith("string."),
+);
+
 function selectUse(
   demands: NativeStringValueDemands,
   occurrence: number,
@@ -282,7 +292,7 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const index = indexNativeStringValueOwners(demands);
-  for (const { occurrence, bufferIndex } of occurrenceRows(demands)) {
+  for (const { occurrence, bufferIndex } of occurrencesOfKind(demands, OUTPUT_KINDS)) {
     const buffer = demands.buffers[bufferIndex]!;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
@@ -295,12 +305,16 @@ function calculate(
     const buffer = occurrenceBuffer(demands, use.occurrence);
     return buffer.view === "projection" && buffer.root.kind !== "async-plan";
   });
-  const batchArities = [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
+  // A library holds them all, since it cannot know which ones the programs on it use.
+  const wholeRuntime = demands.program.wholeRuntime === true;
+  const batchArities = wholeRuntime
+    ? STRING_CONCAT_MANY_NATIVE_ARITIES
+    : [...new Set(uses.flatMap((use) => (use.kind === "batched-concat" ? [use.arity] : [])))];
   return Object.freeze({
     demands,
     options: Object.freeze({ ...options }),
     uses: Object.freeze(uses),
-    binaryConcat: uses.length > 0,
+    binaryConcat: wholeRuntime || uses.length > 0,
     batchArities: Object.freeze(batchArities),
     stdout: uses.some((use) => use.kind === "stdout-append"),
   });

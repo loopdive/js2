@@ -3,7 +3,8 @@
  * (#7739) %RegExp.prototype%'s getters (§22.2.6), each `__realm_regexp_<name>(this)`: the algorithms their kernel
  * entries call (`NativeBuiltinFunctionDependencies.algorithms`). `source` and the flag getters read a realm RegExp's
  * matcher: its source (EscapeRegExpPattern's text, for a literal and a constructed RegExp alike) or one bit of its
- * flags. `flags` reads the flag getters through the kernel's [[Get]], with the realm's ToBoolean.
+ * flags. `flags` reads a RegExp of the realm's own protocol the same way, and the flag getters of any other object
+ * through the kernel's [[Get]], with the realm's ToBoolean.
  */
 import {
   REGEXP_ACCESSORS,
@@ -14,6 +15,7 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { RE_FLAGS } from "../../../runtime/contracts/regexp-bytecode.js";
 import { builtinFailure, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { recordGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { BuiltinFunctionPropertyOperands } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import { RE_FIELD_FLAGS, RE_FIELD_SOURCE } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import {
@@ -64,6 +66,12 @@ export function reserveNativeRealmRegExpAccessors(
     },
   ): void {
     const { regexp } = d;
+    const prototype = kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID)!;
+    /** Reads field `fieldIdx` of the matcher of the realm RegExp on the stack. */
+    const matcherField = (held: NonNullable<typeof regexp>, fieldIdx: number): NeutralInstr[] => [
+      recordGet(held.carrier.typeIndex, held.matcherField),
+      recordGet(held.matcher.typeIndex, fieldIdx),
+    ];
     /**
      * The getter that answers, for a realm RegExp, the field `fieldIdx` of its matcher as `answer` leaves it, and
      * `prototypeAnswer` for %RegExp.prototype%.
@@ -73,14 +81,10 @@ export function reserveNativeRealmRegExpAccessors(
         ...(regexp && {
           regexp: {
             carrierTypeIdx: regexp.carrier.typeIndex,
-            read: [
-              { op: "record.get", type: regexp.carrier.typeIndex, field: regexp.matcherField },
-              { op: "record.get", type: regexp.matcher.typeIndex, field: fieldIdx },
-              ...answer,
-            ],
+            read: [...matcherField(regexp, fieldIdx), ...answer],
           },
         }),
-        prototype: kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID)!.global,
+        prototype: prototype.global,
         sameValue: kernel.sameValue,
         prototypeAnswer,
         incompatible: builtinFailure(kernel),
@@ -105,7 +109,16 @@ export function reserveNativeRealmRegExpAccessors(
           get: d.get,
           toBoolean: d.toBoolean ?? missingToBoolean(),
           text: kernel.text,
-          flags: RE_FLAGS.map(([getter, flag]) => [getter, flag.charCodeAt(0)] as const),
+          flags: RE_FLAGS.map(([getter, flag, bit]) => [getter, flag.charCodeAt(0), bit] as const),
+          ...(regexp && {
+            own: {
+              state: kernel.state,
+              objectTypeIdx: kernel.objectTypeIdx,
+              regexpType: regexp.carrier.typeIndex,
+              regexpPrototype: prototype.global,
+              word: matcherField(regexp, RE_FIELD_FLAGS),
+            },
+          }),
           flatStringTypeIdx: d.layout.nativeStrTypeIdx,
           stringDataTypeIdx: d.layout.nativeStrDataTypeIdx,
           incompatible: builtinFailure(kernel),

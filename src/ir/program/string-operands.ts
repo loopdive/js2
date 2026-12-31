@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7931) The string operands of the built-in String and RegExp methods: ToString of an argument (one the call does
- * not pass is "undefined"), as a native string or as the carrier the realm's string callables take, and whether a
- * string holds a literal or (#8903) which literal it is.
+ * not pass is "undefined"), as a native string or as the carrier most of the realm's string callables take, and whether
+ * a string holds a literal or (#8903) which literal it is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -86,7 +86,7 @@ export function substringText(
   ];
 }
 
-/** Append the read of the code unit of the string carrier `text` at the i32 `at` to `body`: an i32, 0 past the end. */
+/** Append the read of the code unit of the native string `text` at the i32 `at` to `body`: an i32, 0 past the end. */
 export function codeUnitAt(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
@@ -103,7 +103,7 @@ export function codeUnitAt(
 export const [LEADING_SURROGATE, TRAILING_SURROGATE, SURROGATE_COUNT, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
 
 /**
- * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: the code units there and after
+ * Append CodePointAt (§11.1.4) of the native string `text` at the i32 `at` to `body`: the code units there and after
  * it (`next`), and `choose`, which answers `pair` where they are a leading and a trailing surrogate, else `single`.
  */
 function surrogatesAt(
@@ -123,7 +123,7 @@ function surrogatesAt(
   return { unit, next, choose };
 }
 
-/** Append how many code units the code point of `text` at the i32 `at` spans to `body`: an i32, two for a pair. */
+/** Append how many units the code point of the native string `text` at the i32 `at` spans to `body`: an i32, 2 for a pair. */
 export function codePointWidth(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
@@ -135,7 +135,7 @@ export function codePointWidth(
   return surrogatesAt(b, body, text, at, one).choose(two, one);
 }
 
-/** Append the code point of `text` at the i32 `at`, an index of it, to `body`: an i32. */
+/** Append the code point of the native string `text` at the i32 `at`, an index of it, to `body`: an i32. */
 export function codePointValue(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],

@@ -42,19 +42,14 @@ const ALLOWED = Object.freeze([
     reason: "benchmark-refresh.yml force-adds it next to latest.json",
   },
   {
-    path: "benchmarks/results/eval-interpreter-lane-floor.json",
-    since: "2026-10-02",
-    reason: "floor read by eval-interpreter-lane.yml and tests/issue-4242-eval-engine-parity.test.ts",
-  },
-  {
     path: "benchmarks/results/test262-current.json",
     since: "2026-10-02",
-    reason: "canonical promoted host summary; test262-sharded.yml promote-baseline force-adds it",
+    reason: "last host summary of the removed compiler, read by the site and the conformance line in the docs",
   },
   {
     path: "benchmarks/results/test262-standalone-current.json",
     since: "2026-10-02",
-    reason: "canonical promoted standalone summary; promote-baseline force-adds it",
+    reason: "last standalone summary of the removed compiler, read by the site",
   },
   {
     path: "benchmarks/results/runs/editions-index.json",

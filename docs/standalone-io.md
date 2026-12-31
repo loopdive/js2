@@ -1,13 +1,14 @@
 # Standalone I/O (STDIN / STDOUT / STDERR)
 
-When you compile with `--target wasi` (or `--standalone` with WASI imports),
+By default, when you compile with `--target wasi`,
 the output is a pure-Wasm module with no JavaScript host. It talks to the
 outside world through WASI Preview 1 file descriptors. This page shows the
 idiomatic patterns for reading STDIN and writing STDOUT/STDERR, plus the command
 to run the result.
 
 All examples assume a WASI-capable runtime (Wasmtime 44+; from 47 on the `-W` flags are not needed).
-For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). Compile with:
+For other engines and known gaps see [Running compiled programs outside Node](running-outside-node.md). For code you do not trust see
+[Running code you do not trust](untrusted-code.md). Compile with:
 
 ```bash
 js2wasm program.ts --target wasi -O2
@@ -119,7 +120,8 @@ The IR path, the default, has these members itself. A program that takes more of
 - Texts are read and written as UTF-8, Latin-1 or `hex`. Bytes arrive as a `Uint8Array` whose
   `toString()` decodes them, without the other methods of Node's `Buffer`.
 - Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
-- `readSync` and `writeSync` go on from where the file is: they take no `position`.
+- `readSync` and `writeSync` take a `position`. Without one they go on from where the file is, and `readSync` may
+  then answer fewer bytes than the buffer holds before the end of the file.
 - `process.stdin` has `on`, `once`, `off` and their long names, `read`, `pause`, `resume`,
   `isPaused`, `destroy`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
@@ -132,6 +134,32 @@ Only with `--target wasi`. `import { readdirSync } from "node:fs"` compiles Node
 directories, links, streams, callbacks and promises. The program is larger and takes longer to compile than
 one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
 owner and mode of a file.
+
+### Starting the same WASI command again in Node
+
+The Node runner can grant a command permission to start a fresh copy of its own Wasm
+bytes. Both names below are absolute paths in the guest. The runner never reads a
+program from either path.
+
+```js
+import { runCommand } from "@loopdive/js2/threads";
+
+process.exitCode = runCommand(binary, {
+  args: ["/app.js"],
+  selfSpawn: "/bin/js2",
+});
+```
+
+With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
+`/bin/js2`. When the build includes Node's `child_process`, the synchronous binding
+accepts `spawnSync(process.execPath, [process.argv[1], ...args])` with three pipes
+and no input. This grant does not add modules to a build.
+
+The child receives its own arguments and guest environment, empty stdin, no
+preopened directories and no permission to start another copy. The runner limits
+each call to 30 seconds and 1 MiB of captured output. It reserves descriptor
+2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
+this exchange over WASI. Omit `selfSpawn` to leave the descriptor unavailable.
 
 ## Running the output across runtimes
 
@@ -150,35 +178,27 @@ tail calls, and exception handling**. The flags differ per runtime:
 
 ### As a component of WASI 0.3
 
-`--target wasi` writes a module for WASI 0.1. To run it on a host of the Component Model,
-turn it into a component of WASI 0.3, in a checkout of this repository:
+Use [`--wasi-version`](cli.md#--wasi-version) to build the component directly.
+Wasmtime 46 or later supports the 0.3.0 interfaces. For a newer patch, use a host that provides it.
 
 ```bash
-node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm
-wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . program.p3.wasm
+npm install --save-dev @bytecodealliance/jco@1.17.6
+js2wasm program.ts --target wasi --wasi-version 0.3 --wit
+wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . program.wasm
 ```
 
-It asks the host only for the 0.3 interfaces the program can use, needs Wasmtime 46 or later
-and answers as the module does. How fast it is:
-[examples/native-messaging](../examples/native-messaging/README.md#wasi-03).
+The adapter uses native component streams and futures. It supports standard I/O,
+arguments, environment variables, clocks, timers, randomness, exit codes and basic
+file operations in preopened directories. It imports only the interfaces the program needs.
+A program that needs an unsupported call, such as `fd_readdir` or `sock_accept`,
+fails at build time with the name of the import.
 
-### The `node:fs` host variant (`--link node:fs`)
+To convert an existing Preview 1 module in a source checkout, run
+`node scripts/wasi-p3-component.mjs program.wasm -o program.p3.wasm`.
+For benchmarks see [native messaging](../examples/native-messaging/README.md#wasi-03).
 
-If you compiled a `node:fs` host module instead of a pure WASI command (i.e. the
-source uses `readSync`/`writeSync` from `node:fs`), there are two ways to run it:
-
-- **`--target wasi` alone** (no `--link`): the `node:fs` calls are lowered
-  **inline** to WASI `fd_read`/`fd_write`, so the module is a self-contained WASI
-  command — run it under any runtime in the table above.
-- **`--link node:fs`**: the module instead _imports_ a stable `node:fs`
-  interface and must be linked against a provider before it runs — the
-  [`node-fs.wat`](../examples/native-messaging/node-fs.wat) adapter (maps
-  `node:fs` → WASI `fd_read`/`fd_write`), a native WASI host, or the real
-  `node:fs` module under a JS host. Running a `--link node:fs` module under bare
-  `wasmtime` with no link step fails with `unknown import: node:fs::readSync`
-  (loopdive/js2wasm#389 bug 2) — link it first. See
-  [`examples/native-messaging/README.md`](../examples/native-messaging/README.md)
-  for the full recipe.
+Without a WASI runtime behind it, `--target wasi` also covers programs that use `readSync` and `writeSync` from
+`node:fs`: they are compiled to `fd_read` and `fd_write`.
 
 ## Summary
 

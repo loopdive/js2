@@ -4,7 +4,7 @@
 import { expect, it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { stringLane } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { stringLane } from "../src/ir/dynamic/string-lane.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 

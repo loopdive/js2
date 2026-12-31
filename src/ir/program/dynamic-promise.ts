@@ -11,6 +11,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { withContext } from "./dynamic-async-context.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { pendingPromise } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   capabilityExecutor,
@@ -62,7 +63,7 @@ export function dynamicPromiseConstruction(
     const [promise, absent] = [b.fresh(), b.fresh()];
     const resolving = createResolvingFunctions(b, instr, promise);
     return [
-      ...allocate((made) => [realmCall("js.object.create-promise", [], made)])(promise),
+      ...allocate((made) => pendingPromise(b, instr, made))(promise),
       ...resolving.instrs,
       b.intrinsic(instr, "js.value.undefined", [], absent),
       attempt(
@@ -155,9 +156,9 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
  * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
  * derived promise's `capability`: PerformPromiseThen's reaction ({@link reactTo}).
  */
-function performThen(
+export function performThen(
   b: ObjectStaticBuilders,
-  { instr, receiver: promise, args }: BuiltinCall,
+  { instr, receiver: promise, args }: Pick<BuiltinCall, "instr" | "receiver" | "args">,
   state: IrValueId,
   capability: IrValueId,
   result: IrValueId,
@@ -175,7 +176,7 @@ function performThen(
     ...reject.instrs,
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
-    ...withContext(b, instr, [resolve.value, reject.value, fulfilled, rejected], reaction),
+    ...withContext(b, instr, [resolve.value, reject.value, fulfilled, rejected], reaction, derived.value),
     ...reactTo(b, instr, promise, state, reaction),
     carried(derived.value, result),
   ];
@@ -187,7 +188,7 @@ function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): Ir
   const [state, valid, ctor, capability] = Array.from({ length: 4 }, b.fresh);
   const perform: Arm = (r) => [
     ...speciesConstructor(b, instr, receiver, ctor),
-    ...newPromiseCapability(b, instr, ctor, capability),
+    ...newPromiseCapability(b, instr, ctor, capability, receiver),
     ...performThen(b, call, state, capability, r),
   ];
   return [

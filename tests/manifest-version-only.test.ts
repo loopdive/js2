@@ -17,9 +17,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
-
 import { classifyManifestChange, differingKeyPaths, RELEASE_MOVED_KEYS } from "../scripts/manifest-version-only.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -155,8 +153,7 @@ describe("wiring in test262-sharded.yml", () => {
 
   it("filters the diff and feeds the FILTERED list to the matcher", () => {
     expect(detect).toContain("node scripts/manifest-version-only.mjs --base");
-    expect(detect).toMatch(/\$FILTERED[\s\S]*test262-paths-match\.sh --target host/);
-    expect(detect).toMatch(/\$FILTERED[\s\S]*test262-paths-match\.sh --target standalone/);
+    expect(detect).toMatch(/\$FILTERED[\s\S]*test262-paths-match\.sh/);
   });
 
   it("runs AFTER the empty-diff fail-safe, never before it", () => {
@@ -175,7 +172,7 @@ describe("wiring in test262-sharded.yml", () => {
     // validated by exactly what it might skip — same rule as the matcher.
     expect(wf).toContain('- "scripts/manifest-version-only.mjs"');
     expect(readFileSync(resolve(ROOT, "scripts/test262-paths-match.sh"), "utf8")).toContain(
-      "scripts/manifest-version-only.mjs) echo both ;;",
+      "scripts/manifest-version-only.mjs)",
     );
   });
 });

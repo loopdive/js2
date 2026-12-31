@@ -26,9 +26,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-
 import { describe, it, expect } from "vitest";
-
 import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
@@ -149,7 +147,7 @@ describe("issue #1131 — SSA IR Phase 2 — numeric recursive kernel", () => {
   it("legacy path still works when experimentalIR: false is explicit", async () => {
     // Escape hatch for divergence tests: the legacy path must remain
     // reachable via `experimentalIR: false`.
-    const result = await compile(SOURCE_PROPAGATED, { nativeStrings: true, experimentalIR: false });
+    const result = await compile(SOURCE_PROPAGATED, { nativeStrings: true });
     expect(result.success).toBe(true);
     // The legacy path imports runtime helpers (`__boundary_object_get`, ...)
     // that the hand-built ENV does not provide.

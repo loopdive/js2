@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -12,8 +13,8 @@ async function runStandalone(source: string): Promise<unknown> {
   const module = new WebAssembly.Module(result.binary);
   const imports = WebAssembly.Module.imports(module);
   expect(imports).toHaveLength(0);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports.test as () => unknown)();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance).test as () => unknown)();
 }
 
 describe("issue #4761 standalone controls", () => {
@@ -54,7 +55,7 @@ describe("issue #4761 standalone controls", () => {
           const empty: any = new TA(buffer, 8, 0);
           const before = view.byteOffset;
           const emptyBefore = empty.byteOffset;
-          buffer.__detached__ = true;
+          buffer.transfer();
           return before * 1000 + emptyBefore * 100 + view.byteOffset * 10 + empty.byteOffset;
         }
       `),
@@ -68,7 +69,7 @@ describe("issue #4761 standalone controls", () => {
           const buffer: ArrayBuffer = new ArrayBuffer(16);
           const view: Uint8Array = new Uint8Array(buffer, 8, 1);
           const before = view.byteOffset;
-          (buffer as any).__detached__ = true;
+          (buffer as any).transfer();
           return before * 10 + view.byteOffset;
         }
       `),

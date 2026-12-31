@@ -13,8 +13,10 @@
 // `function f(): number { return <literal>; }`. The union is open —
 // Phase 2 & 3 widen the Instr and Terminator sets.
 
-import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
+import type { IrCallEffects } from "./call-effects.js";
+import type { IrSiteId } from "./site-id.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import type { MachineBinop, MachineUnop } from "./machine-operators.js";
 import type { MemoryAccess, MemoryAlias } from "./memory-access.js";
@@ -110,7 +112,7 @@ export {
 } from "./types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { IrDomCallbackAuthority } from "./capability-provenance.js";
-import type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
+import type { IrFuncRef, IrGlobalRef } from "./value-references.js";
 export type { IrDomCallbackAuthority } from "./capability-provenance.js";
 export type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
 
@@ -205,31 +207,9 @@ export type IrConst =
   | { readonly kind: "null"; readonly ty: IrType }
   | { readonly kind: "undefined" };
 
-// ---------------------------------------------------------------------------
-// Instructions (pure, side-effecting, and memory ops)
-// ---------------------------------------------------------------------------
-//
-// An IrInstr defines zero or one SSA values (`result`). Multi-result support
-// (for destructuring / tuple returns) is deferred to Phase 2.
-//
-// `site` carries source-location info for diagnostics and source maps: the
-// file, the line from 1 and the column from 0. It is optional so Phase 1
-// builders can omit it without the verifier complaining.
+// Each instruction defines at most one SSA value.
 
-export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
-  | {
-      readonly line: number;
-      readonly column: number;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
-    }
-  | {
-      readonly line?: never;
-      readonly column?: never;
-      readonly file?: never;
-      readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
-    };
+export type { IrSiteId } from "./site-id.js";
 
 export interface IrInstrBase {
   /** SSA def produced by this instr. `null` for void instrs. */
@@ -256,10 +236,14 @@ export interface IrInstrConst extends IrInstrBase {
 
 /** Call a function by symbolic reference. Return value (if any) is `result`. */
 export interface IrInstrCall extends IrInstrBase {
+  /** The shared fallback takes receiver and callee before this many source arguments. */
+  readonly sharedMethodArity?: number;
   readonly prototypeMethod?: string;
   readonly kind: "call";
   readonly target: IrFuncRef;
   readonly args: readonly IrValueId[];
+  /** (#9857) What the call does, if it is known. Whoever gives the call another target drops it. */
+  readonly effects?: IrCallEffects;
 }
 
 /** Backend primitive choices available to the first semantic-intrinsic family. */
@@ -320,6 +304,8 @@ export type IrBinop =
   | "f64.mul"
   | "f64.div"
   | "f64.copysign"
+  // (#8495) The same on two numbers side by side, a `v128`. Only a backend that has them asks for them (`widen-loops.ts`).
+  | `f64x2.${"add" | "sub" | "mul" | "div"}`
   // f64 comparison → i32 (bool)
   | "f64.eq"
   | "f64.ne"
@@ -335,7 +321,7 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
-  // The i64 beside an index variable (#9313).
+  // The i64 beside an index variable (#9313), and integers past int32, as long as f64 holds them exactly (#8964).
   | "i64.add"
   | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
@@ -359,7 +345,7 @@ export type IrBinop =
   | "i32.add"
   | "i32.sub"
   | "i32.mul"
-  // Only by a constant of at least 2, so it never traps.
+  // Only by a number that is known to be positive, so they never trap where they stand (#9224).
   | "i32.div_s"
   // Guarded JS Number remainder fast path. The AST-to-IR lowerer emits this
   // only after proving or checking that both f64 operands are exact signed-i64
@@ -381,10 +367,8 @@ export type IrBinop =
   | "i32.ge_u"
   // Slice 11 (#1169n) — JS bitwise ops on f64 operands.
   // Each lowers to: ToInt32(lhs); ToInt32(rhs); i32.<op>; convert back to f64.
-  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; the
-  // lowerer's `case "binary"` arm dispatches on this prefix to emit the
-  // ToInt32 / convert dance using a per-function shared scratch local.
-  // Result type is f64 for all.
+  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; `word`
+  // in number-operators.ts names the i32 op.
   //
   // #1126 Stage 3 — when BOTH operands' IrTypes are already i32-shaped,
   // the lowerer emits the native `i32.*` op directly and skips the
@@ -397,6 +381,8 @@ export type IrBinop =
   | "js.shl"
   | "js.shr_s"
   | "js.shr_u"
+  // (#9569) `Math.imul`, as `math-operators.ts` writes it.
+  | "js.imul"
   // (#9151) Whether two references to structs are the same one, or both null.
   | "ref.eq"
   // Of languages whose numbers have a width.
@@ -414,6 +400,8 @@ export type IrBinop =
  */
 export type IrUnop =
   | "f64.neg"
+  // (#8495) One number as both of a `v128`.
+  | "f64x2.splat"
   // (#3214 A) Bit-exact caller-side sNaN sentinel for expression defaults.
   | "f64.reinterpret_i64"
   // Reverse bit-cast used by a lifted closure to recognize that sentinel.
@@ -424,9 +412,7 @@ export type IrUnop =
   | "i64.trunc_f64_s"
   // (#3168) boolean → f64 ToNumber for unary `+`/`-` (§7.1.4: false/true →
   // 0/1). Same pass-through footprint as the #1371 Math family below: the
-  // WasmGC/linear emitters push the op tag verbatim (a valid `Instr` op); the
-  // bytecode backend's `unopToOpcode` throws loudly for it (not in the #1584
-  // production subset), exactly like `f64.abs` et al.
+  // emitters push the op tag verbatim (a valid `Instr` op).
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
   | "i32.wrap_i64"
@@ -775,6 +761,15 @@ export interface IrInstrObjectSet extends IrInstrBase {
   readonly newValue: IrValueId;
 }
 
+/**
+ * (#9568) Nothing reaches the object that `value` is any more when the function that runs this ends, so a backend that
+ * manages memory itself can use its block again. It need not be an object. Void result.
+ */
+export interface IrInstrObjectTemporary extends IrInstrBase {
+  readonly kind: "object.temporary";
+  readonly value: IrValueId;
+}
+
 // ---------------------------------------------------------------------------
 // Closure + ref-cell operations (#1169c — IR Phase 4 Slice 3)
 // ---------------------------------------------------------------------------
@@ -920,6 +915,8 @@ export interface IrInstrRefCellSet extends IrInstrBase {
 export interface IrInstrClassNew extends IrInstrBase {
   readonly kind: "class.new";
   readonly shape: IrClassShape;
+  /** (#9205) Nothing reaches the instance any more when the function that runs this ends. */
+  readonly isTemporary?: true;
   readonly target?: IrFuncRef;
   readonly args: readonly IrValueId[];
 }
@@ -1148,6 +1145,8 @@ export const IN_BOUNDS: IrVecAccess = Object.freeze({ inBounds: true });
  * against the vec struct's data array's element type).
  *
  * Lowering: `<emit vec>; struct.get $vec data; <emit index>; array.get $arr`.
+ *
+ * (#8495) With a `v128` as its result it reads two numbers, at `index` and behind it. `vec.set` of a `v128` stores two.
  */
 export interface IrInstrVecGet extends IrInstrBase, IrVecAccess {
   readonly kind: "vec.get";
@@ -1178,12 +1177,48 @@ export interface IrInstrBufferGet extends IrInstrBase {
   readonly index: IrValueId;
 }
 
+/**
+ * (#9110) How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`, up to
+ * `MATCHED_ELEMENTS`: the one at `index`, and the ones behind it, or before it for the `direction` -1. All of them lie
+ * in the buffer.
+ */
+export interface IrInstrBufferMatches extends IrInstrBase {
+  readonly kind: "buffer.matches";
+  readonly relation: OrderRelation;
+  readonly direction: 1 | -1;
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly value: IrValueId;
+}
+
 /** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
 export interface IrInstrBufferSet extends IrInstrBase {
   readonly kind: "buffer.set";
   readonly buffer: IrNumberBuffer;
   readonly index: IrValueId;
   readonly newValue: IrValueId;
+}
+
+/** (#10016) Store `value`, as `buffer.set` does, into `count` (i32) elements from `index` on. All of them lie in the buffer. */
+export interface IrInstrBufferFill extends IrInstrBase {
+  readonly kind: "buffer.fill";
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly value: IrValueId;
+  readonly count: IrValueId;
+}
+
+/**
+ * (#10016) Store what `count` (i32) elements of `source` from `sourceIndex` on hold into the ones of `buffer` from
+ * `index` on. All of them lie in their buffer, both buffers have the same storage, and the two ranges may overlap.
+ */
+export interface IrInstrBufferCopy extends IrInstrBase {
+  readonly kind: "buffer.copy";
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly source: IrNumberBuffer;
+  readonly sourceIndex: IrValueId;
+  readonly count: IrValueId;
 }
 
 /**
@@ -1366,6 +1401,8 @@ export interface IrInstrForOfVec extends IrInstrBase {
 export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly kind: "coerce.to_externref";
   readonly value: IrValueId;
+  /** (#9173) `value` is a function of the result's signature: every one that can reach here was made with it. */
+  readonly isKnownCallable?: true;
   /**
    * (#8348) The result is the view a native frame holds of a reference (`frame-forms.ts`), read only by
    * {@link IrInstrCoerceFromExternref}: it is no value of the language, so no carrier kind has to admit it.
@@ -1580,10 +1617,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
 /**
  * Slice 12 (#1280) — `for (init; cond; update) body` loop.
  *
- * The init clause is emitted by the from-ast layer as ordinary IR
- * statements BEFORE the `for.loop` instr (init is just a let-decl or
- * an assignment expression statement, no special encoding needed).
  * The instr carries cond, body, update.
+ * Initialization is ordinary IR before the loop. Each continue runs the update before the next test.
  *
  * Lowering pattern:
  *   block
@@ -1601,6 +1636,8 @@ export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
  * Result: void (`result: null`).
  */
 export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
+  /** Before legalization this loop only joined truthy property names with this constant separator. */
+  readonly joinsTruthyKeys?: string;
   readonly kind: "for.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
@@ -1881,6 +1918,7 @@ export type IrInstr =
   | IrInstrObjectNew
   | IrInstrObjectGet
   | IrInstrObjectSet
+  | IrInstrObjectTemporary
   | IrInstrClosureNew
   | IrInstrClosureCap
   | IrInstrClosureCall
@@ -1905,6 +1943,9 @@ export type IrInstr =
   | IrInstrBufferGet
   | IrInstrBufferValue
   | IrInstrBufferSet
+  | IrInstrBufferFill
+  | IrInstrBufferCopy
+  | IrInstrBufferMatches
   | IrInstrMemoryLoad
   | IrInstrMemoryStore
   | IrInstrMemoryBulk
@@ -2063,6 +2104,8 @@ export interface IrParam {
 }
 
 export interface IrFunction extends IrFunctionIdentity {
+  /** For closed data literals only, this body counts truthy fields or tests an own enumerable name. */
+  readonly literalFieldQuery?: "count" | "owns";
   readonly params: readonly IrParam[];
   readonly resultTypes: readonly IrType[];
   /** Entry block is always `blocks[0]`. */
@@ -2070,14 +2113,7 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly exported: boolean;
   /** Highest IrValueId allocated + 1 (useful for re-entering the builder). */
   readonly valueCount: number;
-  /**
-   * Slice 3 (#1169c): for closure-lifted bodies only, identifies the
-   * subtype struct that captures live on. Set by `liftClosureBody` in
-   * `from-ast.ts`. The lowerer reads this when emitting `closure.cap`
-   * to compute the correct ref.cast target. Absent for nested function
-   * declarations (which don't take a __self param) and for outer
-   * functions.
-   */
+  /** (#1169c) The closure shape used by closure.cap to read a capture. Absent for functions without a lifted body. */
   readonly closureSubtype?: {
     readonly signature: IrClosureSignature;
     readonly captureFieldTypes: readonly IrType[];
@@ -2088,6 +2124,8 @@ export interface IrFunction extends IrFunctionIdentity {
       readonly publicLength: number;
     };
     readonly hostOneShot?: boolean;
+    /** (#9173) Every call of it is a `closure.call` of its signature: the dispatcher need not find it. */
+    readonly isOnlyCalledDirectly?: true;
     readonly domCallbackAuthority?: IrDomCallbackAuthority;
   };
   /**
@@ -2133,6 +2171,8 @@ export interface IrFunction extends IrFunctionIdentity {
   readonly properTail?: true;
   /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
   readonly realmOfParameter?: number;
+  /** (#10001) It asks for a rare case at many places: copies of it cost more than its calls (`passes/inline-small.ts`). */
+  readonly isForRareCase?: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2187,7 +2227,7 @@ export interface IrModule extends IrModuleDeclarations {
 // that let `while.loop`/`for.loop` body buffers go unwalked by DCE (#1922), so
 // the most ordinary loop shape silently demoted off the IR path. Consumers now
 // route their structural traversal through `forEachNestedBuffer`; what a kind
-// carries is one row of `IR_INSTR_FIELDS`, which the compiler checks for gaps.
+// carries is one row of `instruction-fields.ts`, which the compiler checks for gaps.
 // ---------------------------------------------------------------------------
 
 type FieldsOf<T> = { readonly [name: string]: T };
@@ -2203,7 +2243,7 @@ const NO_BUFFERS: readonly InstrBuffer[] = [];
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+export function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
   const names = bufferFields(instr.kind);
   // Most instructions hold no buffer, and every pass walks this way.
   if (names.length === 0) return NO_BUFFERS;
@@ -2234,8 +2274,8 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
-export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  const mapped = values.map((value) => map(value));
+export function mapArray<T>(values: readonly T[], map: (value: T, index: number) => T): readonly T[] {
+  const mapped = values.map((value, index) => map(value, index));
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
@@ -2269,20 +2309,24 @@ export function mapNestedBuffers(
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
  * level, NOT including operands buried in nested buffers (`collectUses` with
- * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
- * use-counter's intentional double-count for Wasm-local materialisation stays
- * local to `lowering/buffer-walks.ts`.
+ * `{ deep: true }` surfaces those). Each operand is listed once, also the
+ * closure of a call, which the emission reads twice (`analysis/value-places.ts`).
  *
  * Three kinds list operands that their own buffers define, their {@link regionResults}.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
+  forEachDirectUse(instr, (value) => uses.push(value));
+  return uses;
+}
+
+/** Visit each operand in field order, including repeated uses, without materializing a list. */
+export function forEachDirectUse(instr: IrInstr, visit: (value: IrValueId) => void): void {
   for (const name of operandFields(instr.kind)) {
     const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
-    if (typeof operand === "number") uses.push(operand);
-    else if (operand) for (const use of operand) uses.push(use);
+    if (typeof operand === "number") visit(operand);
+    else if (operand) for (const use of operand) visit(use);
   }
-  return uses;
 }
 
 /** The operands of `instr` that it reads at the end of one of its own buffers. */
@@ -2355,20 +2399,14 @@ export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => I
 /**
  * Collect the SSA-value uses of `instr`. Shallow by default (== `directUses`);
  * with `{ deep: true }` it also walks every nested buffer via
- * `forEachNestedBuffer`, surfacing buffer-interior uses too. The deep form is
- * what DCE needs so values referenced only inside a loop/if/for-of/try buffer
- * survive liveness — the exact bug (#1922) the per-kind ad-hoc walkers caused
- * for `while.loop`/`for.loop`.
+ * `forEachInstrDeep`, surfacing buffer-interior uses too: who asks what an
+ * instruction needs from outside must not miss a value that only a buffer reads
+ * (#1922).
  */
 export function collectUses(instr: IrInstr, opts?: { readonly deep?: boolean }): readonly IrValueId[] {
   if (!opts?.deep) return directUses(instr);
   const out: IrValueId[] = [];
-  const visit = (i: IrInstr): void => {
-    for (const u of directUses(i)) out.push(u);
-    forEachNestedBuffer(i, (buffer) => {
-      for (const sub of buffer) visit(sub);
-    });
-  };
-  visit(instr);
+  const add = (value: IrValueId) => out.push(value);
+  forEachInstrDeep(instr, (instruction) => forEachDirectUse(instruction, add));
   return out;
 }

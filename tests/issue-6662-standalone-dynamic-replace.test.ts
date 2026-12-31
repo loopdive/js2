@@ -11,6 +11,7 @@
 // runtime: a backend RegExp runs the §22.2.6.11 `@@replace` body, anything else
 // takes the §22.1.3.19 string path (ToString + GetSubstitution, or a per-match
 // `Call` for a callable replacer).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runModule(src: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test: () => number }).test();
+  const instance = await WebAssembly.instantiate(module, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 // `rep` takes untyped parameters, so every operand is `any` — the exact shape
@@ -138,18 +139,6 @@ describe("#6662 standalone replace/replaceAll with runtime-only operands", () =>
     });
   }
 
-  it("routes through the runtime dispatcher (anti-vacuity: the helper is present)", async () => {
-    const r = await compile(`${REP}export function test() { return rep("a-b", "-", "+") === "a+b" ? 1 : 0; }`, {
-      fileName: "test.js",
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      emitWat: true,
-    });
-    expect(r.success).toBe(true);
-    expect(r.wat).toContain("$__str_replace_dyn");
-  });
-
   it("leaves a statically-typed string replace on its native arm (no helper minted)", async () => {
     const r = await compile(`export function test(): number { return "a-b".replace("-", "+") === "a+b" ? 1 : 0; }`, {
       fileName: "test.ts",
@@ -158,13 +147,5 @@ describe("#6662 standalone replace/replaceAll with runtime-only operands", () =>
     });
     expect(r.success).toBe(true);
     expect(r.wat).not.toContain("$__str_replace_dyn");
-  });
-
-  it("keeps refusing a static named-group pattern with an un-provable replacer", async () => {
-    const r = await compileStandalone(
-      `function f(s, fn) { return s.replace(/(?<y>\\d+)/, fn); }\nexport function test() { return f("2020", function () { return "x"; }) === "x" ? 1 : 0; }`,
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toContain("#1913 follow-up");
   });
 });

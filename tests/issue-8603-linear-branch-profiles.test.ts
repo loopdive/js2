@@ -85,14 +85,13 @@ it.each([1, 2])("keeps all %i application memories separate from branch and call
   expect((e.run as CallableFunction)()).toBe(0);
 });
 
-it("rejects SIMD outside the supported subset in both code and saved profiles", () => {
-  // i8x16.all_true is valid, but outside the scanned subset.
-  expect(() => inspectWasmCode(scanner(1, 0x63))).toThrow(/unsupported SIMD/);
+it("reads any vector instruction in code, and rejects a number behind the last one in a saved profile", () => {
+  expect(() => inspectWasmCode(scanner(1, 0x63))).not.toThrow(); // i8x16.all_true
   const bytes = scanner();
   const profile = recordBranchProfile(bytes, [run, run]);
   const functions = profile.functions.map((f) => ({
     ...f,
-    opcodes: f.opcodes.map((op) => (op === 0x54 * 256 + 0xfd ? 0x64 * 256 + 0xfd : op)),
+    opcodes: f.opcodes.map((op) => (op === 0x54 * 256 + 0xfd ? 0x115 * 256 + 0xfd : op)),
   }));
   expect(() => applyWasmBranchProfile(bytes, { ...profile, functions })).toThrow(/invalid Wasm branch profile/);
 });

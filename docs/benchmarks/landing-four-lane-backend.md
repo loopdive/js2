@@ -1,5 +1,8 @@
 # Landing four-lane backend evidence
 
+> The commands and tests named here left the repository with the older compiler (2026-12-26, #8896). The text stays as
+> the record of the measurement.
+
 Issue #3498 defines a correctness and support matrix for the exact JavaScript
 shown by the landing-page competitive benchmark. It does not create benchmark
 fixtures or rewrite the four programs. The only accepted sources are:

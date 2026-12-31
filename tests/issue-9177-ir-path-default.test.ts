@@ -2,17 +2,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile, compileFiles, compileMulti, compileProject, type CompileOptions } from "../src/index.js";
 
 const PROGRAM = "export function f(a: number): number { return a + 1; }";
-
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 
 const bytes = async (source: string, options?: CompileOptions): Promise<string> => {
   const result = await compile(source, options);
@@ -22,13 +15,7 @@ const bytes = async (source: string, options?: CompileOptions): Promise<string> 
 
 describe("#9177 the IR path is the default", () => {
   it("compiles a request that names no path as `ir: true` does", async () => {
-    const [left, ir, direct] = [
-      await bytes(PROGRAM),
-      await bytes(PROGRAM, { ir: true }),
-      await bytes(PROGRAM, { ir: false }),
-    ];
-    expect(left).toBe(ir);
-    expect(left).not.toBe(direct);
+    expect(await bytes(PROGRAM)).toBe(await bytes(PROGRAM, { ir: true }));
   });
 
   it("serves compileMulti, compileFiles and compileProject alike", async () => {
@@ -57,6 +44,12 @@ describe("#9177 the IR path is the default", () => {
     }
   });
 
+  it("describes public exports in WIT without changing the core module", async () => {
+    const result = await compile(PROGRAM, { wit: true });
+    expect(result.wit).toContain("export f: func(a: f64) -> f64;");
+    expect(Buffer.from(result.binary).toString("base64")).toBe(await bytes(PROGRAM));
+  });
+
   it("makes a source map (#9194)", async () => {
     const result = await compile(PROGRAM, { sourceMap: true });
     expect(result.sourceMap).toBe((await compile(PROGRAM, { sourceMap: true, ir: true })).sourceMap);
@@ -64,14 +57,14 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each<[string, CompileOptions, string]>([
-    ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],
-  ])("refuses an option the IR path lacks and names the legacy compiler: %s", async (_name, options, lack) => {
+  ])("refuses an option the IR path lacks and names the last release that has it: %s", async (_name, options, lack) => {
     const { success, binary, errors } = await compile(PROGRAM, options);
     expect({ success, size: binary.length }).toEqual({ success: false, size: 0 });
-    expect(errors.map(({ message }) => message)).toEqual([expect.stringContaining(`does not support ${lack} yet. `)]);
-    expect((await compile(PROGRAM, { ...options, ir: false })).success).toBe(true);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain(`does not support ${lack}. `);
+    expect(errors[0]!.message).toContain("js2 0.71 is the last release");
   });
 
   it("compiles for linear memory", async () => {
@@ -101,15 +94,11 @@ describe("#9177 the IR path is the default", () => {
       `export { x } from "elsewhere"; export function f(): number { return 1; }`,
       `the module "elsewhere"`,
     ],
-    [
-      "a property of globalThis",
-      "export function f(): number { return globalThis.structuredClone ? 1 : 2; }",
-      "'structuredClone'",
-    ],
+    ["a property of globalThis", "export function f(): number { return globalThis.Deno.pid; }", "'Deno'"],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
-      "'structuredClone'",
+      "const has = typeof Deno; export function f(): string { Deno(1); return has; }",
+      "'Deno'",
     ],
     [
       "a declared function",
@@ -136,11 +125,7 @@ describe("#9177 the IR path is the default", () => {
       "export const f = (cb: () => number): number => cb();",
       "the export 'f', which takes or returns more than data,",
     ],
-    [
-      "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).structuredClone(1); }",
-      "'structuredClone'",
-    ],
+    ["a property of a cast globalThis", "export function f(): void { (globalThis as any).Deno(1); }", "'Deno'"],
     [
       "a module of import()",
       `export async function f(): Promise<number> { await import("elsewhere"); return 1; }`,
@@ -156,24 +141,19 @@ describe("#9177 the IR path is the default", () => {
       "declare global { function log(a: number): void; } export function f(): void { log(1); }",
       "'log'",
     ],
-    [
-      "a class of the page the program adds to",
-      "declare global { interface WebSocket { own: number; } } export function f(): number { return new WebSocket('x').own; }",
-      "'WebSocket'",
-    ],
-    ["a global of Node", "export function f(): number { return Buffer.from('x').length; }", "'Buffer'"],
+    ["a global of Deno", "export function f(): number { return Deno.args.length; }", "'Deno'"],
   ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {
     const { success, errors } = await compile(source);
     expect(success).toBe(false);
     expect(errors.map(({ message }) => message)).toEqual([
-      `The IR path does not support ${lack} yet. Use 'ir: false' (--no-ir) for the legacy compiler, or 'ir: true' (--ir) to compile the program without it.`,
+      expect.stringContaining(`js2 does not support ${lack} yet. `),
     ]);
   });
 
   it("names the place of each need, in its own file and once", async () => {
     const files = {
-      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
-      "./later.ts": "export const later = (): void => {\n  structuredClone(1);\n  structuredClone(2);\n};",
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Bun.gc();\n}`,
+      "./later.ts": "export const later = (): void => {\n  Deno(1);\n  Deno(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
@@ -183,14 +163,14 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("names a file above the entry's directory as the caller did", async () => {
-    const files = { "../b.ts": "export const g = (): unknown => Buffer;", "./a.ts": `export { g } from "../b";` };
+    const files = { "../b.ts": "export const g = (): unknown => Bun;", "./a.ts": `export { g } from "../b";` };
     expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 33 }]);
   });
 
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
-    for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
-      expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
+    for (const source of ["export const f = (): unknown => Bun;", "export const f = (): number => 'x';"])
+      expect((await compile(source, { fileName: at, checkTypes: true })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 
   it("compiles the rest of such a program for who names the path", async () => {
@@ -225,7 +205,7 @@ describe("#9177 the IR path is the default", () => {
     ],
     ["a constant enum", "declare const enum E { A = 3 } export function f(): number { return E.A; }"],
     ["a script's own name", `var name = "x"; console.log(name);`],
-    ["a date, whose clock starts at 0 on both paths", "export function f(): number { return new Date().getTime(); }"],
+    ["a date, whose clock starts at 0", "export function f(): number { return new Date().getTime(); }"],
     [
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",
@@ -239,14 +219,15 @@ describe("#9177 the IR path is the default", () => {
       "export function f(): string { return localStorage.getItem('k') + new URL('/a').href; }",
     ],
     ["the page's document (#9168)", "export function f(): void { document.title = 'x'; }"],
-  ])("keeps a program on the IR path that needs nothing it lacks: %s", async (_name, source) => {
+  ])("compiles a program that needs nothing the IR path lacks: %s", async (_name, source) => {
     const result = await compile(source);
     expect(result.errors.filter(({ message }) => message.includes("IR path"))).toEqual([]);
     expect(result.success).toBe(true);
   });
 
   it("reports an error in the program as one", async () => {
-    const result = await compile(`export function f(): number { const a: number = "x"; return a; }`);
+    const source = `export function f(): number { const a: number = "x"; return a; }`;
+    const result = await compile(source, { checkTypes: true });
     expect(result.success).toBe(false);
     expect(result.errors[0]!.message).toContain("not assignable");
   });

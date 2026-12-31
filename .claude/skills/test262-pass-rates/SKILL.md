@@ -1,48 +1,35 @@
 ---
 name: test262-pass-rates
-description: Show current test262 pass rates for both the js-host (gc) and standalone targets side by side, from committed baseline summaries — no network fetch, no compile. Use for a quick conformance status check.
+description: Show the current test262 pass rate of the standalone target from the committed high-water mark, and of linear memory from CI's newest measurement. No compile. Use for a quick conformance status check.
 ---
 
-# Test262 Pass Rates (js-host vs standalone)
+# Test262 pass rates
 
-Prints the current committed test262 conformance numbers for both compile targets side by side. Reads two committed, CI-refreshed summary files directly — no test run, no network fetch, near-instant.
+## Standalone (WasmGC), from the repository
 
-## Data sources
-
-- **js-host (gc target)**: `benchmarks/results/test262-current.json` — refreshed by the `promote-baseline` job in `test262-sharded.yml` on every push to main. Use `.summary` (or `.official_summary` if present) for `pass`/`total`, and `.summary.host_free_pass` for the narrower "passes with zero host imports" count (not the same as a standalone-target run — see below).
-- **standalone target**: `benchmarks/results/test262-standalone-highwater.json` — refreshed alongside the js-host baseline (same `sha`/`generated_at`). Use `.official_pass` / `.official_total` for the genuine standalone-target compile+run pass rate.
-
-Both files are committed to the repo (small, ~KB-scale) and always reflect the last successful push-to-main run — check `.timestamp`/`.generated_at` and `.sha` against `git -C /workspace log -1 --format=%H` to confirm freshness; if the sha doesn't match current main, note that the numbers are as-of the last CI run, not live.
-
-## Steps
-
-1. Read both files:
+`benchmarks/results/test262-standalone-highwater.json` holds the best full measurement of main. `baseline-summary-sync.yml`
+raises it. Print it from the root of the checkout:
 
 ```bash
-node -e "
-const host = require('/workspace/benchmarks/results/test262-current.json');
-const sa = require('/workspace/benchmarks/results/test262-standalone-highwater.json');
-const h = host.official_summary ?? host.summary;
-const hostPct = (100 * h.pass / h.total).toFixed(1);
-const saPct = (100 * sa.official_pass / sa.official_total).toFixed(1);
-const gap = h.pass - sa.official_pass;
-console.log('js-host (gc):   ' + h.pass + ' / ' + h.total + '  (' + hostPct + '%)');
-console.log('standalone:     ' + sa.official_pass + ' / ' + sa.official_total + '  (' + saPct + '%)');
-console.log('honest gap:     ' + gap + ' tests pass under js-host but not standalone');
-console.log('baseline sha:   ' + host.baseline_sha);
-console.log('generated at:   ' + host.timestamp);
-"
+node -p "const m = JSON.parse(require('fs').readFileSync('benchmarks/results/test262-standalone-highwater.json', 'utf8'));
+\`standalone: \${m.official_pass} / \${m.official_total} (\${(100 * m.official_pass / m.official_total).toFixed(1)} %), \${m.sha.slice(0, 10)}, \${m.generated_at}\`"
 ```
 
-2. Report the three lines (js-host, standalone, gap) plus the baseline sha/timestamp so the user knows how fresh the numbers are.
-3. If the user wants a live/fresh recompute instead of the committed baseline (e.g. mid-session after several merges), note that `pnpm run test:262` produces a new `test262-current.json` locally, and the standalone-highwater file is only refreshed by CI's `promote-baseline` job — a local standalone re-run needs `--target standalone`/`--target wasi` on the relevant runner, which is a much heavier operation than this quick check.
+It is a floor, so main can be better. Always name the commit and the date with the number.
 
-## Output format
+## The newest measurement, both backends
 
+`test262-sharded.yml` measures the full corpus on main about every two hours. Its artifacts are
+`test262-ir-standalone-measurement` and `test262-ir-linear-measurement`:
+
+```bash
+for artifact in test262-ir-standalone-measurement test262-ir-linear-measurement; do
+  run=$(gh api "repos/loopdive/js2/actions/artifacts?name=$artifact&per_page=100" --jq \
+    '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | max_by(.created_at).workflow_run.id')
+  gh run download "$run" --repo loopdive/js2 --name "$artifact" --dir ".tmp/$artifact"
+  node -p "const r = JSON.parse(require('fs').readFileSync('.tmp/$artifact/test262-standalone-ir-report.json', 'utf8'));
+  const s = r.official_summary ?? r.summary; [r.mode.target, s.pass, s.total, r.baseline_sha, r.timestamp].join(' ')"
+done
 ```
-js-host (gc):   31874 / 43106  (73.9%)
-standalone:     18415 / 43106  (42.7%)
-honest gap:     13459 tests pass under js-host but not standalone
-baseline sha:   b71bea94d97021c21cb61ef2e0b553ad78916da9
-generated at:   2026-07-03T07:31:22.294Z
-```
+
+The report has the same file name in both artifacts; `mode.target` says which backend it is. Never add the two up.

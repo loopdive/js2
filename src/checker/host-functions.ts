@@ -10,6 +10,7 @@ import { namesValue } from "../shared/module-requests.js";
 import { ts } from "../ts-api.js";
 import { adoptNode, parsedStatement, replaceNodes } from "./js-variable-split.js";
 import type { SourceEdits } from "./source-edits.js";
+import { writtenTypes } from "./written-types.js";
 
 /** An entry for the host. */
 export interface HostEntry {
@@ -114,24 +115,39 @@ function importOf(from: ts.ExportDeclaration, name: string, local: string): Pick
   return { local, imported: `import { ${JSON.stringify(name)} as ${local} } from ${module};` };
 }
 
-/** What an entry makes of a value of the type, by its text. */
-const CONVERSIONS: Readonly<Record<string, string>> = { number: "+", boolean: "!!", void: "" };
+/** What an entry makes of a value of the type. */
+const CONVERSIONS = { number: "+", boolean: "!!", void: "" } as const;
+type HostType = keyof typeof CONVERSIONS;
 
 interface HostTypes {
-  readonly parameters: readonly string[];
-  readonly result: string;
+  readonly parameters: readonly HostType[];
+  readonly result: HostType;
 }
 
 /** The types of the entry for `fn`, or `undefined` where a host cannot pass such values. */
 function hostTypes(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): HostTypes | undefined {
+  if (!fn.body || fn.asteriskToken) return undefined;
+  const read = writtenTypes(checker);
+  const written = (annotation: ts.TypeNode): HostType | undefined => {
+    const [kind, ...others] = read(annotation) ?? [];
+    return others.length === 0 ? hostTypeOf(kind) : undefined;
+  };
+  const taken = ({ name, type, initializer, questionToken, dotDotDotToken }: ts.ParameterDeclaration) => {
+    const isPlain = ts.isIdentifier(name) && name.text !== "this" && !initializer && !questionToken && !dotDotDotToken;
+    return isPlain && type ? written(type) : undefined;
+  };
+  const parameters = fn.parameters.map(taken).filter((type) => type !== undefined);
+  if (parameters.length < fn.parameters.length) return undefined;
+  const result = fn.type ? written(fn.type) : inferredResult(checker, fn);
+  return result && { parameters, result };
+}
+
+const hostTypeOf = (name: string | undefined): HostType | undefined =>
+  name !== undefined && name in CONVERSIONS ? (name as HostType) : undefined;
+
+function inferredResult(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): HostType | undefined {
   const signature = checker.getSignatureFromDeclaration(fn);
-  if (!signature || !fn.body || fn.asteriskToken) return undefined;
-  const isPlain = ({ name, type, initializer, questionToken, dotDotDotToken }: ts.ParameterDeclaration): boolean =>
-    ts.isIdentifier(name) && name.text !== "this" && !!type && !initializer && !questionToken && !dotDotDotToken;
-  if (!fn.parameters.every(isPlain)) return undefined;
-  const parameters = fn.parameters.map((parameter) => checker.typeToString(checker.getTypeAtLocation(parameter)));
-  const result = checker.typeToString(checker.getReturnTypeOfSignature(signature));
-  return [result, ...parameters].every((type) => type in CONVERSIONS) ? { parameters, result } : undefined;
+  return signature && hostTypeOf(checker.typeToString(checker.getReturnTypeOfSignature(signature)));
 }
 
 /** The function `host` for the function `inner`. No name in the file begins with `prefix`. */

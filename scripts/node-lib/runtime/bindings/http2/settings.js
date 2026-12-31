@@ -18,13 +18,14 @@ const MORE = MORE_COUNT + 1;
 const MOST_MORE = 10;
 const settingsBuffer = new Uint32Array(MORE + 2 * MOST_MORE);
 
-/** What the program has set there: pairs of a setting's number and its value. */
+/** What the program has set there: pairs of a setting's number and its value, those of HTTP/2 by their numbers. */
 function takeSettings() {
   const settings = [];
   NAMES.forEach((name, index) => {
     if (settingsBuffer[FLAGS] & (1 << index))
       settings.push([constants[`NGHTTP2_SETTINGS_${name}`], settingsBuffer[index]]);
   });
+  settings.sort(([one], [other]) => one - other);
   for (let at = MORE; at < MORE + 2 * settingsBuffer[MORE_COUNT]; at += 2)
     settings.push([settingsBuffer[at], settingsBuffer[at + 1]]);
   return settings;

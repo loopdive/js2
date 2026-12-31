@@ -325,7 +325,7 @@ describe("#4376 — Deno primordials standalone runtime substrate", () => {
     expect(result.calls).toEqual([]);
   });
 
-  it("stores the eval intrinsic without executing the runtime-eval provider", async () => {
+  it("stores eval without calling it", async () => {
     const result = await runStandaloneJs(`
       const indirectEval = eval;
       export function test() { return typeof indirectEval === "function" ? 42 : 0; }
@@ -333,12 +333,9 @@ describe("#4376 — Deno primordials standalone runtime substrate", () => {
 
     expect(result.value).toBe(42);
     expect(result.calls).toEqual([]);
-    expect(result.imports.map(({ module, name }) => `${module}::${name}`)).toContain(
-      "js2wasm:runtime-eval::__runtime_indirect_eval",
-    );
   });
 
-  it("reuses one eval intrinsic value without executing the runtime-eval provider", async () => {
+  it("reads one eval each time", async () => {
     const result = await runStandaloneJs(`
       const firstEval = eval;
       const secondEval = eval;

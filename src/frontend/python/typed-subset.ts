@@ -3,25 +3,36 @@
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
 
-/** The variable that `target` is. */
-export const nameOf = (target: Expression): string =>
-  target.kind === "name" ? target.name : refuse("only a name is supported here", target);
-
-export function requireTypedFunction(definition: FunctionDefinition): void {
+/** `takesObjects`: a parameter without a type takes any object. */
+export function requireTypedFunction(definition: FunctionDefinition, takesObjects: boolean): void {
   refuseDecorators(definition);
   for (const { rest, standard, annotation, name, position } of definition.parameters) {
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
-    if (!annotation) refuse(`the parameter '${name}' needs a type`, { position });
+    if (!annotation && !takesObjects) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
-      refuse("a default has to be a number, a string, a truth value or None", standard);
+      refuse("a default has to be a number, a string, bytes, a truth value or None", standard);
   }
 }
 
 export function requireTypedClass(definition: ClassDefinition): void {
   refuseDecorators(definition);
+  for (const { name, value } of definition.classKeywords ?? [])
+    refuse(name === "metaclass" ? "a metaclass is not supported" : "class keywords are not supported", value);
   const [base] = definition.bases ?? [];
   if (base) refuse("a class that extends another one is not supported", base);
   for (const statement of definition.body ?? []) requireMember(statement);
+}
+
+/** A class without code of its own, whose base is an exception. */
+export function requireExceptionClass(definition: ClassDefinition): void {
+  refuseDecorators(definition);
+  const [, second] = definition.bases ?? [];
+  if (second) refuse("a class that extends two others is not supported", second);
+  const isEmpty = (statement: Statement): boolean =>
+    statement.kind === "pass" ||
+    (statement.kind === "expression" && ["str", "ellipsis"].includes(statement.value.kind));
+  const code = definition.body?.find((statement) => !isEmpty(statement));
+  if (code) refuse("an exception with code of its own is not supported", code);
 }
 
 function requireMember(statement: Statement): void {
@@ -40,5 +51,5 @@ function refuseDecorators({ decorators }: { readonly decorators?: readonly Node[
 
 function isConstant(value: Expression): boolean {
   if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
-  return ["int", "float", "bool", "str", "none"].includes(value.kind);
+  return ["int", "float", "bool", "str", "bytes", "none"].includes(value.kind);
 }

@@ -2,40 +2,9 @@
 // (#1004) Counted-append string-loop aggregation: `for (let i=0;i<N;i++) s = s + FRAG`
 // lowers to `s += FRAG.repeat(N)`. These tests pin byte-identical semantics for
 // the optimizable cases and confirm the guard declines unsafe shapes.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { compileAndInstantiate } from "../src/runtime.js";
-
-const BUILDER_SWITCH = "JS2WASM_IR_STRING_BUILDER";
-const DIRECT_POISON = "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY";
-const PREPARED_SEAL_FAILURE = "JS2WASM_TEST_INJECT_IR_PREPARED_SEAL_FAILURE";
-
-function watFunctionBody(wat: string, name: string): string {
-  const starts = [...wat.matchAll(/^ {2}\(func \$([^\s(]+)/gm)].map((match) => ({
-    name: match[1]!,
-    index: match.index,
-  }));
-  const matches = starts.flatMap((entry, position) =>
-    entry.name === name ? [wat.slice(entry.index, starts[position + 1]?.index ?? wat.length)] : [],
-  );
-  expect(matches, `unique WAT function $${name}`).toHaveLength(1);
-  return matches[0]!;
-}
-
-/** Resolve numeric calls against the same full WAT module; raw indices are not stable evidence. */
-function watCallTargets(wat: string, body: string): string[] {
-  const imports = [...wat.matchAll(/^\s*\(import .+ \(func(?: \$([^\s(]+))?/gm)].map(
-    (match) => match[1] ?? "<anonymous-import>",
-  );
-  const definitions = [...wat.matchAll(/^\s*\(func \$([^\s(]+)/gm)].map((match) => match[1]!);
-  const names = [...imports, ...definitions];
-  if (new Set(names).size !== names.length) throw new Error("WAT callable names are not unique");
-  return [...body.matchAll(/\b(?:return_)?call (\d+)/g)].map((match) => {
-    const target = names[Number(match[1])];
-    if (!target) throw new Error(`WAT call ${match[1]} has no exact callable target`);
-    return target;
-  });
-}
 
 /**
  * A standalone string is an opaque WasmGC value to JavaScript, so read the
@@ -57,10 +26,6 @@ async function runNum(src: string): Promise<number> {
   return exports.test();
 }
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
-
 describe("#1004 counted string-append aggregation", () => {
   it("aggregates the canonical benchmark loop (length)", async () => {
     expect(
@@ -73,133 +38,8 @@ describe("#1004 counted string-append aggregation", () => {
     ).toBe(5000);
   });
 
-  it("routes the counted aggregate through Prepared IR without entering the direct body", async () => {
-    vi.stubEnv(DIRECT_POISON, "test");
-    const result = await compile(
-      `
-      export function test(): number {
-        let str = "";
-        for (let i = 0; i < 1000; i++) str = str + "abcde";
-        return str.length;
-      }
-      `,
-      {
-        target: "standalone",
-        trackIrOutcomes: true,
-        emitWat: true,
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toContain("test");
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "test")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
-    expect(result.irBodyRouteAudit?.legacyEntries.filter((row) => row.bodyName === "test")).toEqual([]);
-    const testBody = watFunctionBody(result.wat, "test");
-    expect(testBody).not.toContain("i32.lt_s");
-    const targets = watCallTargets(result.wat, testBody);
-    // The final optimizer inlines the validated f64 adapter into `test`; the
-    // remaining repeat call is the exact-rope self-hosted native kernel.
-    expect(
-      targets.filter((target) => target === "__sh_str_repeat"),
-      `test call targets: ${JSON.stringify(targets)}`,
-    ).toHaveLength(1);
-    expect(targets.filter((target) => /^__str_concat(?:_owned)?$/.test(target))).toHaveLength(1);
-    const { instance } = await WebAssembly.instantiate(new Uint8Array(result.binary));
-    expect((instance.exports.test as () => number)()).toBe(5000);
-  });
-
-  it("preserves non-ASCII code units through the Prepared native provider", async () => {
-    vi.stubEnv(DIRECT_POISON, "test");
-    const result = await compile(
-      `
-        export function test(): number {
-          let value = "";
-          for (let index = 0; index < 3; index++) value = value + "é";
-          return value.length;
-        }
-      `,
-      {
-        target: "standalone",
-        trackIrOutcomes: true,
-        emitWat: true,
-      },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "test")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    const targets = watCallTargets(result.wat, watFunctionBody(result.wat, "test"));
-    expect(
-      targets.filter((target) => target === "__sh_str_repeat"),
-      `test call targets: ${JSON.stringify(targets)}`,
-    ).toHaveLength(1);
-    const { instance } = await WebAssembly.instantiate(new Uint8Array(result.binary));
-    expect((instance.exports.test as () => number)()).toBe(3);
-  });
-
   // (#6979 S7-a) The "host repeat adapter" row selected the removed `host-assisted`
   // profile; the native `__sh_str_repeat` row above is the only repeat lowering.
-
-  it("restores the exact direct artifact when the string-builder rollback is disabled", async () => {
-    vi.stubEnv(BUILDER_SWITCH, "0");
-    vi.stubEnv(DIRECT_POISON, "test");
-    const result = await compile(
-      `
-        export function test(): number {
-          let str = "";
-          for (let i = 0; i < 1000; i++) str = str + "abcde";
-          return str.length;
-        }
-      `,
-      { target: "standalone", trackIrOutcomes: true },
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "injected direct function-body poison: test",
-    );
-    expect(
-      result.irBodyRouteAudit?.legacyEntries.filter((row) => row.bodyName === "test").map((row) => row.entryPoint),
-    ).toContain("compileFunctionBody");
-  });
-
-  it("fails closed instead of retrying direct after a retained proof hits typed preparation failure", async () => {
-    vi.stubEnv(PREPARED_SEAL_FAILURE, "1");
-    vi.stubEnv(DIRECT_POISON, "test");
-    const result = await compile(
-      `
-        export function test(): number {
-          let value = "";
-          for (let index = 0; index < 3; index++) value = value + "abc";
-          return value.length;
-        }
-      `,
-      { target: "standalone", trackIrOutcomes: true },
-    );
-    expect(result.success).toBe(false);
-    const diagnostics = result.errors.map((error) => error.message).join("\n");
-    expect(diagnostics).toContain("failed after its exact proof was retained and cannot retry direct");
-    expect(diagnostics).not.toContain("injected direct function-body poison: test");
-    expect(result.irPostClaimErrors?.filter((error) => error.func === "test")).toEqual([
-      {
-        kind: "build",
-        func: "test",
-        message: expect.stringContaining("dependency-complete component"),
-      },
-    ]);
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "test")).toMatchObject({
-      kind: "invariant",
-      code: "selection-preparation-mismatch",
-      legacyBodyEmitted: false,
-      irBodyEmitted: false,
-    });
-    expect(result.irBodyRouteAudit?.legacyEntries.filter((row) => row.bodyName === "test")).toEqual([]);
-  });
 
   it("produces the byte-identical string", async () => {
     expect(

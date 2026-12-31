@@ -21,21 +21,6 @@ export function toUint16Body(scratch: number): NeutralInstr[] {
   ];
 }
 
-/** Create a flat string from the low 16 bits of an i32 parameter. Lone surrogate code units are preserved. */
-export function stringFromCharCodeBody(
-  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">,
-): NeutralInstr[] {
-  return [
-    { op: "i32.const", value: 1 },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: 0 },
-    { op: "i32.const", value: 0xffff },
-    { op: "i32.and" },
-    { op: "sequence.new_fixed", type: layout.nativeStrDataTypeIdx, length: 1 },
-    { op: "record.new", type: layout.nativeStrTypeIdx },
-  ];
-}
-
 type FlatStringLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
 
 /** Allocate the unpublished flat string at its final length. It keeps its hash, as it may become a property's name. */

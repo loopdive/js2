@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunction, IrInstr, AllocSiteId } from "../core/nodes.js";
-import type { IrFuncRef } from "../core/value-references.js";
 import type { IrUnitId, IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
-import { preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import {
   collectNativeStringValueDemands,
@@ -163,53 +161,3 @@ export type CarrierEvidence =
   | { readonly kind: "allocation"; readonly slot: AllocSiteId }
   | { readonly kind: "abi"; readonly bindingId: IrBindingId }
   | { readonly kind: "recipe"; readonly producer: number; readonly declaration: number };
-export interface PromiseLookupFacts {
-  readonly methods: readonly {
-    readonly carrier: string;
-    readonly target: IrFuncRef;
-    readonly evidence: CarrierEvidence;
-  }[];
-  readonly accessors: readonly {
-    readonly carrier: string;
-    readonly getterGlobalKey: string;
-    readonly evidence: CarrierEvidence;
-  }[];
-  readonly fields: readonly {
-    readonly carrier: string;
-    readonly fieldIndex: number;
-    readonly evidence: CarrierEvidence;
-  }[];
-  readonly callableRoots: readonly {
-    readonly carrier: string;
-    readonly registrations: readonly { readonly producer: number; readonly requestId: string }[];
-  }[];
-}
-/** Keep underlying field evidence; only the executable projection shadows it. */
-export function nativePromiseUnshadowedFields(facts: PromiseLookupFacts): PromiseLookupFacts["fields"] {
-  return facts.fields.filter((field) => !facts.methods.some((method) => method.carrier === field.carrier));
-}
-
-/** Ordered descriptive invocation join only; callers still need the real invocation owner. */
-export function compareNativePromiseMethodCoverage(
-  facts: PromiseLookupFacts,
-  coverage: readonly { readonly carrier: string; readonly target: IrFuncRef }[],
-): void {
-  dense(coverage);
-  if (
-    preparedIrDataMismatch(
-      facts.methods.map(({ carrier, target }) => ({ carrier, target })),
-      coverage,
-    ) !== undefined
-  )
-    invalid("missing or reordered invocation coverage");
-}
-
-export type ConstructionOp = "struct.new" | "array.new" | "array.new_fixed" | "array.new_default";
-export interface ConstructionRoot {
-  readonly space: "function" | "global";
-  readonly key: string;
-}
-export interface ConstructionExpectation {
-  readonly root: ConstructionRoot;
-  readonly allocations: readonly { readonly op: ConstructionOp; readonly carrier: string }[];
-}

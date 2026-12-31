@@ -5,7 +5,6 @@ import type {
   GlobalReservation,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringOutputPhysicalPlan } from "../program/native-string-output.js";
 import {
   assertNativeStringOutputRequirementsCurrent,
@@ -29,6 +28,7 @@ import {
   nativeStringTypeKeys,
   nativeStringLiteralReservationInventory,
   requireNativeStringLiteral,
+  nativeStringLiteralInstrs,
   requireCompletedNativeStringLiterals,
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
@@ -47,6 +47,7 @@ import {
   buildStdoutPrepareDefinition,
   buildStdoutCharDefinition,
 } from "../../../runtime/wasmgc/values/stdout-bodies.js";
+import type { CopyingConcatSlots } from "../../../wasm/model/module-records.js";
 
 function fail(detail: string): never {
   throw new Error("native string output: " + detail);
@@ -299,13 +300,6 @@ export function reserveNativeStringOutputResources(
   });
   return pack;
 }
-export function requireNativeStringOutputReservations(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-): NativeStringOutputReservations {
-  ownerFor(tx, pack);
-  return pack;
-}
 export function nativeStringOutputReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,
@@ -316,52 +310,85 @@ export function nativeStringOutputReservationInventory(
   return owner.rows;
 }
 
-export function fillNativeStringOutputResources(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringOutputReservations,
-  /** Whether texts grow in shared data. The string layout of linear memory has no such texts. */
-  growsInPlace = true,
-): void {
-  const owner = ownerFor(tx, pack);
-  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
-  const { strings, flatten } = owner.dependencies;
+/** What the bodies of `pack` are built from, in a transaction whose text literals and flattening are complete. */
+function outputInputs(tx: PhysicalModuleReservations, { strings, flatten }: NativeStringOutputDependencies) {
   requireCompletedNativeStringLiterals(tx, strings);
   requireCompletedNativeStringFlatten(tx, flatten, strings);
   const l = strings.layout;
-  const layout = {
-    strTypeIdx: l.nativeStrTypeIdx,
-    strDataTypeIdx: l.nativeStrDataTypeIdx,
-    anyStrTypeIdx: l.anyStrTypeIdx,
-    consStrTypeIdx: l.consStrTypeIdx,
-    hashedStrTypeIdx: l.hashedStrTypeIdx,
-    ...(growsInPlace && { growing: { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex } }),
+  return {
+    strings,
+    layout: {
+      strTypeIdx: l.nativeStrTypeIdx,
+      strDataTypeIdx: l.nativeStrDataTypeIdx,
+      anyStrTypeIdx: l.anyStrTypeIdx,
+      consStrTypeIdx: l.consStrTypeIdx,
+      hashedStrTypeIdx: l.hashedStrTypeIdx,
+    },
+    flattenIdx: flatten.flatten.handle,
   };
-  const literal = (): NeutralInstr[] => {
-    const binding = requireNativeStringLiteral(tx, strings, "undefined");
-    return binding.kind === "global"
-      ? [{ op: "global.get", index: tx.physicalIndex(binding.global) }]
-      : [{ op: "call", funcIdx: binding.function.handle }];
+}
+
+function batchBody(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+  { strings, layout, flattenIdx }: ReturnType<typeof outputInputs>,
+  arity: number,
+  linear: boolean,
+) {
+  return buildStringBatchedConcatDefinition(layout, arity, {
+    linear,
+    flattenIdx,
+    concatIdx: pack.concat.handle,
+    undefinedLiterals: Array.from({ length: arity }, () => nativeStringLiteralInstrs(tx, strings, "undefined")),
+  });
+}
+
+/** The concatenation for a string layout without texts that grow in shared data, as in linear memory. */
+export function copyingConcatSlots(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): CopyingConcatSlots {
+  const { dependencies, plan } = ownerFor(tx, pack);
+  const inputs = outputInputs(tx, dependencies);
+  const { layout, flattenIdx } = inputs;
+  const { emptyIdentity } = plan.options;
+  const { strTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
+  return {
+    batches: pack.batches.map((batch) => ({
+      handle: batch.function.handle,
+      ...batchBody(tx, pack, inputs, batch.arity, true),
+    })),
+    concat: pack.concat.handle,
+    strTypeIdx,
+    anyStrTypeIdx,
+    consStrTypeIdx,
+    ...buildStringConcatDefinition(layout, { linear: true, flattenIdx, emptyIdentity }),
   };
+}
+
+export function fillNativeStringOutputResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringOutputReservations,
+): void {
+  const owner = ownerFor(tx, pack);
+  if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
+  const inputs = outputInputs(tx, owner.dependencies);
+  const { strings, layout, flattenIdx } = inputs;
+  const l = strings.layout;
+  const growing = { tail: pack.tail.typeIndex, roomy: pack.roomy.typeIndex };
   if (pack.stdout) {
     tx.fillGlobal(pack.stdout.accumulator, [{ op: "object.null", type: l.anyStrTypeIdx }]);
     tx.fillGlobal(pack.stdout.flat, [{ op: "object.null", type: l.nativeStrTypeIdx }]);
   }
   tx.fillOwnedFunction(
     pack.concat,
-    buildStringConcatDefinition(layout, {
-      flattenIdx: flatten.flatten.handle,
-      emptyIdentity: owner.plan.options.emptyIdentity,
-    }),
+    buildStringConcatDefinition(
+      { ...layout, growing },
+      { flattenIdx, emptyIdentity: owner.plan.options.emptyIdentity },
+    ),
   );
   for (const batch of pack.batches)
-    tx.fillOwnedFunction(
-      batch.function,
-      buildStringBatchedConcatDefinition(layout, batch.arity, {
-        flattenIdx: flatten.flatten.handle,
-        concatIdx: pack.concat.handle,
-        undefinedLiterals: Array.from({ length: batch.arity }, literal),
-      }),
-    );
+    tx.fillOwnedFunction(batch.function, batchBody(tx, pack, inputs, batch.arity, false));
   if (pack.stdout) {
     const accGlobalIdx = tx.physicalIndex(pack.stdout.accumulator),
       flatGlobalIdx = tx.physicalIndex(pack.stdout.flat);
@@ -375,7 +402,7 @@ export function fillNativeStringOutputResources(
         accGlobalIdx,
         flatGlobalIdx,
         flatTypeIdx: l.nativeStrTypeIdx,
-        flattenIdx: flatten.flatten.handle,
+        flattenIdx,
       }),
     );
     tx.fillOwnedFunction(

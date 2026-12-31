@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 const SOURCE = `
 export function irRead(receiver) {
@@ -45,19 +44,7 @@ export function exactArityControl() {
 
 describe("#4392 standalone property accessor under-application", () => {
   it("pads omitted accessor formals while preserving the real arguments.length", async () => {
-    const result = await compile(SOURCE, {
-      fileName: "issue-4392-accessor-underapplication.js",
-      target: "standalone",
-      skipSemanticDiagnostics: true,
-      trackIrOutcomes: true,
-    });
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("irRead");
-
-    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-    const exports = instance.exports as Record<string, () => number>;
+    const exports = await js2Exports(SOURCE, { fileName: "accessors.js", skipSemanticDiagnostics: true });
     expect(exports.getterProof!()).toBe(42);
     expect(exports.setterProof!()).toBe(1);
     expect(exports.exactArityControl!()).toBe(19);

@@ -6,14 +6,20 @@ const files = requireBuiltin.library.internalBinding("fs/files");
 const nodes = requireBuiltin.library.internalBinding("fs/nodes");
 const { FSReqCallback, kUsePromises, systemError, answer, encoded, listDirectory } =
   requireBuiltin.library.internalBinding("fs/answers");
-const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE } =
-  requireBuiltin.library.internalBinding("constants").fs;
+const { copyFile } = requireBuiltin.library.internalBinding("fs/copy-file");
+const copier = () => requireBuiltin.library.internalBinding("fs/copy");
 const binding = module.exports;
 const STATS_FIELDS = 18;
 const STATFS_FIELDS = 8;
 const { BLOCK_SIZE } = nodes;
 
-Object.assign(binding, { FSReqCallback, kUsePromises });
+Object.assign(binding, {
+  FSReqCallback,
+  kUsePromises,
+  cpSyncCheckPaths: (...args) => copier().checkPaths(...args),
+  cpSyncCopyDir: (...args) => copier().copyDir(...args),
+  cpSyncOverrideFile: (...args) => copier().overrideFile(...args),
+});
 // Most programs watch no file and open none with promises.
 Object.defineProperty(binding, "StatWatcher", {
   get: () => requireBuiltin.library.internalBinding("fs/watching").StatWatcher,
@@ -28,30 +34,6 @@ Object.defineProperty(binding, "FileHandle", {
 function define(pathCount, operations, syscalls = {}) {
   for (const [name, work] of Object.entries(operations))
     binding[name] = (...args) => answer(args, syscalls[name] ?? name, args.slice(0, pathCount), () => work(...args));
-}
-
-function refuseDirectory(node) {
-  if (nodes.isDirectory(node)) nodes.refuse("EISDIR");
-  return node;
-}
-
-function withDescriptor(descriptor, work) {
-  try {
-    return work(descriptor);
-  } finally {
-    files.close(descriptor);
-  }
-}
-
-const COPY_SIZE = 1 << 16;
-/** Makes the file `copy` what `source` is, unless they are the same one. */
-function copyBytes(source, copy) {
-  const [from, to] = [files.statOf(source), files.statOf(copy)];
-  if (from.number === to.number && from.device === to.device) return;
-  files.truncate(copy, 0);
-  const part = new Uint8Array(COPY_SIZE);
-  for (let size = files.read(source, part); size > 0; size = files.read(source, part))
-    files.write(copy, part.subarray(0, size));
 }
 
 /** What `work` answers, or `undefined` where the path it is about leads nowhere. */
@@ -109,14 +91,7 @@ define(
     rename: files.rename,
     link: files.link,
     symlink: files.symlink,
-    copyFile(path, dest, mode) {
-      const { mode: permissions } = refuseDirectory(files.stat(path));
-      if (mode & COPYFILE_FICLONE_FORCE) nodes.refuse("ENOTSUP");
-      const isNew = mode & COPYFILE_EXCL ? O_EXCL : 0;
-      withDescriptor(files.open(path, O_RDONLY), (source) =>
-        withDescriptor(files.open(dest, O_WRONLY | O_CREAT | isNew, permissions), (copy) => copyBytes(source, copy)),
-      );
-    },
+    copyFile,
   },
   { copyFile: "copyfile" },
 );
@@ -247,10 +222,4 @@ binding.statValues = new Float64Array(2 * STATS_FIELDS);
 binding.bigintStatValues = new BigInt64Array(2 * STATS_FIELDS);
 binding.statFsValues = new Float64Array(STATFS_FIELDS);
 binding.bigintStatFsValues = new BigInt64Array(STATFS_FIELDS);
-absent(binding, [
-  "cpSyncCheckPaths",
-  "cpSyncCopyDir",
-  "cpSyncOverrideFile",
-  "getFormatOfExtensionlessFile",
-  "legacyMainResolve",
-]);
+absent(binding, ["getFormatOfExtensionlessFile", "legacyMainResolve"]);

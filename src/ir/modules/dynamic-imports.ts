@@ -13,17 +13,19 @@
 import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { providedSpecifier, SOURCE_BINDING } from "../../shared/contracts/module-source.js";
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { packageDirectory } from "../../shared/package-directory.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { suspendsAtAwait } from "../async/generator-selection.js";
 import { type AsyncModuleGraph, asyncModuleGraph, evaluatedRequests, type GraphRequest } from "./async-module-graph.js";
-import { evaluationOrder } from "./module-evaluation-order.js";
+import { evaluationOrder, isMadeAtLoad } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
 
@@ -41,13 +43,14 @@ export const isImportCall = (node: ts.Node): node is ImportCall =>
 export interface ImportTarget {
   readonly module: ts.SourceFile;
   readonly specifiers: readonly string[];
+  readonly sourceBinding?: ts.VariableDeclaration;
 }
 
 /** The `import()` calls of one source in one phase. */
 export interface ImportSites {
   /** The modules they answer the namespace of. */
   readonly targets: readonly ImportTarget[];
-  /** The modules they may name and cannot load: (#9089) `foreignModules`, (#9323) for `import.source()` all of them. */
+  /** The modules they may name and cannot load: (#9089) `foreignModules`, or a module without a source provider. */
   readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
@@ -82,11 +85,13 @@ export const NO_DYNAMIC_IMPORTS: DynamicImports = Object.freeze({
 });
 
 /** The program an analysis reads: its literal dynamic-code sources are no modules. */
-interface ProgramSources {
+export interface ProgramSources {
   readonly checker: ts.TypeChecker;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
   readonly entrySourceGoal?: "script" | "module";
+  /** (#8894) The sources that only an `import()` may load. Startup does not run them. */
+  readonly importableModules?: readonly ts.SourceFile[];
 }
 
 export function programDynamicImports({
@@ -94,6 +99,7 @@ export function programDynamicImports({
   sourceFiles,
   entrySource,
   entrySourceGoal,
+  importableModules = [],
 }: ProgramSources): DynamicImports {
   const calls = new Map(sourceFiles.map((source) => [source, importCalls(source)]));
   const modules = sourceFiles.filter(
@@ -106,7 +112,8 @@ export function programDynamicImports({
   const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
   const ordersAtRunTime =
     evaluator !== undefined || modules.some((source) => source !== entrySource && suspendsAtAwait(source));
-  if (!ordersAtRunTime && [...calls.values()].every((held) => held.length === 0)) return NO_DYNAMIC_IMPORTS;
+  const mayDefer = importableModules.length > 0 || [...calls.values()].some((held) => held.length > 0);
+  if (!ordersAtRunTime && !mayDefer) return NO_DYNAMIC_IMPORTS;
   const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
@@ -146,13 +153,26 @@ export function programDynamicImports({
       const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
       return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
     });
-    add("source", (held) => ({
-      targets: [],
-      unloadable: targetsOf(spelledModules(checker, source, held, nameable, moduleOf)),
-    }));
+    add("source", (held) => {
+      const targets: ImportTarget[] = [];
+      const unloadable = spelledModules(checker, source, held, nameable, moduleOf);
+      for (const module of nameable) {
+        const name = providedSpecifier(module.fileName);
+        if (!name) continue;
+        const sourceBinding = exportedVariable(module, SOURCE_BINDING);
+        if (!sourceBinding) continue;
+        targets.push({ module, specifiers: [name], sourceBinding });
+        imported.add(module);
+        unloadable.delete(module);
+      }
+      return { targets, unloadable: targetsOf(unloadable) };
+    });
     sitesOf.set(source, phases);
   }
 
+  // A module that `import defer` names runs at the first use of its namespace, whatever it is.
+  const usedLater = new Set(evaluated.values());
+  const atLoad = new Set(modules.filter((module) => isMadeAtLoad(module) && !usedLater.has(module)));
   const requests = moduleRequests(checker);
   const deferredByName = new Map(
     [...evaluated.values()].map((module, index) => [deferredNamespaceName(index), module]),
@@ -160,15 +180,24 @@ export function programDynamicImports({
   const requestsOf = (source: ts.SourceFile): readonly GraphRequest<ts.SourceFile>[] =>
     source.statements.flatMap((statement) => {
       const module = importedModule(moduleOf, requests, statement);
-      if (!module) return [];
+      if (!module || atLoad.has(module)) return [];
       const deferred = module === evaluator ? importedNames(statement).map((name) => deferredByName.get(name)!) : [];
       return [{ module, deferred: false }, ...deferred.map((other) => ({ module: other, deferred: true }))];
     });
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
     evaluatedRequests(source, requestsOf, suspendsAtAwait);
   const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
-  const asyncGraph = ordersAtRunTime ? asyncModuleGraph(roots, requestsOf, suspendsAtAwait) : undefined;
-  const startup = new Set(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested));
+  const asyncGraph = ordersAtRunTime
+    ? asyncModuleGraph(
+        [...roots].filter((root) => !atLoad.has(root)),
+        requestsOf,
+        suspendsAtAwait,
+      )
+    : undefined;
+  const startup = new Set([
+    ...atLoad,
+    ...(ordersAtRunTime ? [entrySource] : evaluationOrder([entrySource], requested)),
+  ]);
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
     evaluationOrder(roots, requested).filter((source) => imported.has(source) || deferred.has(source)),
@@ -235,6 +264,7 @@ const importedNames = (statement: ts.Statement): readonly string[] => {
 const exportedVariable = (source: ts.SourceFile, name: string): ts.VariableDeclaration | undefined =>
   source.statements
     .filter(ts.isVariableStatement)
+    .filter((statement) => statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
     .flatMap(({ declarationList }) => declarationList.declarations)
     .find((variable) => ts.isIdentifier(variable.name) && variable.name.text === name);
 
@@ -276,8 +306,8 @@ const NAMES_FILE = /^(?:\.{0,2}\/|file:)/;
  * a host's module (`const workers = "cloudflare:workers"`), which nobody has linked.
  */
 const isComputed = (checker: ts.TypeChecker, { arguments: [specifier] }: ImportCall): boolean => {
-  if (!specifier) return true;
-  if (ts.isStringLiteralLike(specifier)) return false;
+  // An absent specifier is an early error and cannot request a module.
+  if (!specifier || ts.isStringLiteralLike(specifier)) return false;
   const text = constantStringValue(specifier, (expression) => constantText(checker, expression));
   return text === undefined || NAMES_FILE.test(text);
 };
@@ -357,6 +387,3 @@ function spelledModules(
 
 const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>
   relativeSpecifier(source.fileName, moduleFile(module.fileName));
-
-/** The directory of the installed package that holds `file`; empty for the program's own files. */
-const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";

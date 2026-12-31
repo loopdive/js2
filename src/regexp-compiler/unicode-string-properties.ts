@@ -9,9 +9,12 @@
  * gain a second string-set engine.
  */
 import { RegexUnsupportedError } from "./bytecode.js";
+import { foldClassRangesUnicode, leastOfFold } from "./casefold.js";
 import { UNICODE_STRING_PROPERTY_DATA } from "./unicode-string-data.generated.js";
+import { complementRanges } from "../shared/contracts/regexp-unicode-ranges.js";
 import { enumerateClassRanges, parseStringDisjunction, type CpRanges } from "./unicode.js";
 
+const MAX_CODE_POINT = 0x10ffff;
 const PROPERTY_NAMES = [
   "Basic_Emoji",
   "Emoji_Keycap_Sequence",
@@ -153,19 +156,9 @@ export function unicodeStringProperty(name: UnicodeStringPropertyName): UnicodeS
   return value;
 }
 
-/** Whether source contains a finite-string operand which the code-point-only
- * host enumerator cannot fully represent. */
-export function hasUnicodeStringSetSyntax(source: string): boolean {
-  if (source.includes("\\q{")) return true;
-  for (const name of PROPERTY_NAMES) {
-    if (source.includes(`\\p{${name}}`)) return true;
-  }
-  return false;
-}
-
 /** Resolve an exact positive property escape, or null for a code-point
  * property. Negative properties of strings are host SyntaxErrors. */
-export function unicodeStringPropertyEscape(source: string): UnicodeStringSet | null {
+function unicodeStringPropertyEscape(source: string): UnicodeStringSet | null {
   const match = /^\\p\{([^}]+)\}$/.exec(source);
   if (match === null || !isUnicodeStringPropertyName(match[1]!)) return null;
   return unicodeStringProperty(match[1]!);
@@ -236,74 +229,88 @@ function splitTopLevel(source: string, operator: "&&" | "--"): string[] | null {
   return parts;
 }
 
-function evalUnionBody(source: string, flagStr: string): UnicodeStringSet {
-  let result: UnicodeStringSet = { ranges: [], strings: new Map() };
+const codePointsOnly = (ranges: CpRanges): UnicodeStringSet => ({ ranges, strings: new Map() });
+
+/**
+ * MaybeSimpleCaseFolding (§22.2.2.8): under `i` a set stands for all that folds as a member does. The ranges hold every
+ * such character, a string the least one for each of its characters, so the operators compare foldings.
+ */
+function caseFolded(set: UnicodeStringSet, ignoreCase: boolean): UnicodeStringSet {
+  if (!ignoreCase) return set;
+  const { strings } = fromSequences([...set.strings.values()].map((sequence) => sequence.map(leastOfFold)));
+  return { ranges: foldClassRangesUnicode(set.ranges), strings };
+}
+
+/** An escape for a set of characters: a property, or one of `\d`, `\s` and `\w`; a capital letter for its complement. */
+const SET_ESCAPE = /\\(?:[dswDSW]|[pP]\{[^}]*\})/y;
+
+/** The set of an escape. Its complement is that of the folded set, which the host gets wrong for `P`. */
+function escapedSet(source: string, ignoreCase: boolean): UnicodeStringSet {
+  const letter = source[1]!;
+  const positive = `\\${letter.toLowerCase()}${source.slice(2)}`;
+  const set = caseFolded(
+    unicodeStringPropertyEscape(source) ?? codePointsOnly(enumerateClassRanges(positive, "v")),
+    ignoreCase,
+  );
+  return letter === positive[1] ? set : codePointsOnly(complementRanges(set.ranges, MAX_CODE_POINT));
+}
+
+function evalUnionBody(source: string, ignoreCase: boolean): UnicodeStringSet {
+  const parts: UnicodeStringSet[] = [];
   let ordinary = "";
   const flushOrdinary = (): void => {
-    if (ordinary === "") return;
-    result = union(result, { ranges: enumerateClassRanges(`[${ordinary}]`, flagStr), strings: new Map() });
+    if (ordinary !== "") parts.push(caseFolded(codePointsOnly(enumerateClassRanges(`[${ordinary}]`, "v")), ignoreCase));
     ordinary = "";
+  };
+  const operand = (end: number, set: UnicodeStringSet): number => {
+    flushOrdinary();
+    parts.push(set);
+    return end;
   };
 
   for (let index = 0; index < source.length; ) {
+    SET_ESCAPE.lastIndex = index;
+    const setEscape = SET_ESCAPE.exec(source)?.[0];
     if (source[index] === "[") {
-      flushOrdinary();
-      const end = findClosingClass(source, index);
-      result = union(result, evaluateUnicodeStringClass(source.slice(index, end + 1), flagStr));
-      index = end + 1;
-      continue;
-    }
-    if (source.startsWith("\\q{", index)) {
-      flushOrdinary();
+      const end = findClosingClass(source, index) + 1;
+      index = operand(end, evaluateClassSet(source.slice(index, end), ignoreCase));
+    } else if (source.startsWith("\\q{", index)) {
       const end = findClosingBrace(source, index + 3);
-      result = union(result, fromSequences(parseStringDisjunction(source.slice(index + 3, end))));
-      index = end + 1;
-      continue;
+      const strings = fromSequences(parseStringDisjunction(source.slice(index + 3, end)));
+      index = operand(end + 1, caseFolded(strings, ignoreCase));
+    } else if (setEscape !== undefined) {
+      index = operand(index + setEscape.length, escapedSet(setEscape, ignoreCase));
+    } else {
+      const length = source[index] === "\\" || source.codePointAt(index)! > 0xffff ? 2 : 1;
+      ordinary += source.slice(index, index + length);
+      index += length;
     }
-    if ((source.startsWith("\\p{", index) || source.startsWith("\\P{", index)) && source.indexOf("}", index + 3) >= 0) {
-      const end = source.indexOf("}", index + 3);
-      const propertySource = source.slice(index, end + 1);
-      const property = unicodeStringPropertyEscape(propertySource);
-      if (property !== null) {
-        flushOrdinary();
-        result = union(result, property);
-      } else {
-        ordinary += propertySource;
-      }
-      index = end + 1;
-      continue;
-    }
-    if (source[index] === "\\") {
-      ordinary += source.slice(index, index + 2);
-      index += 2;
-      continue;
-    }
-    const cp = source.codePointAt(index)!;
-    ordinary += String.fromCodePoint(cp);
-    index += cp > 0xffff ? 2 : 1;
   }
   flushOrdinary();
-  return result;
+  return parts.reduce(union, codePointsOnly([]));
 }
 
-/** Evaluate a full `[…]` v-mode class which contains at least one finite
- * string operand. Operators are found only at the current nesting level;
- * nested classes are recursively evaluated. */
-export function evaluateUnicodeStringClass(source: string, flagStr: string): UnicodeStringSet {
-  if (!source.startsWith("[") || !source.endsWith("]")) {
+/**
+ * Evaluate a full `[…]` v-mode class, or a set escape alone (§22.2.2.9 CompileToCharSet). Operators are found only at
+ * the current nesting level; nested classes are recursively evaluated.
+ */
+export function evaluateClassSet(source: string, ignoreCase: boolean): UnicodeStringSet {
+  if (!source.startsWith("[")) return escapedSet(source, ignoreCase);
+  if (!source.endsWith("]")) {
     throw new RegexUnsupportedError(`expected a complete v-mode class, got ${JSON.stringify(source)}`);
   }
-  const body = source.slice(1, -1);
-  if (body.startsWith("^")) {
-    throw new RegexUnsupportedError("negated v-mode class may not contain strings");
-  }
+  const negated = source[1] === "^";
+  const body = source.slice(negated ? 2 : 1, -1);
+  const operands = (parts: string[]): UnicodeStringSet[] => parts.map((part) => evalUnionBody(part, ignoreCase));
   const intersections = splitTopLevel(body, "&&");
-  if (intersections !== null) {
-    return intersections.map((part) => evalUnionBody(part, flagStr)).reduce(intersect);
-  }
-  const differences = splitTopLevel(body, "--");
-  if (differences !== null) {
-    return differences.map((part) => evalUnionBody(part, flagStr)).reduce(subtract);
-  }
-  return evalUnionBody(body, flagStr);
+  const differences = intersections === null ? splitTopLevel(body, "--") : null;
+  const set =
+    intersections !== null
+      ? operands(intersections).reduce(intersect)
+      : differences !== null
+        ? operands(differences).reduce(subtract)
+        : evalUnionBody(body, ignoreCase);
+  if (!negated) return set;
+  if (set.strings.size > 0) throw new RegexUnsupportedError("negated v-mode class may not contain strings");
+  return codePointsOnly(complementRanges(set.ranges, MAX_CODE_POINT));
 }

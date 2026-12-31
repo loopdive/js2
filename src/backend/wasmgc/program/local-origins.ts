@@ -5,7 +5,7 @@
  */
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
+import { LOCAL_WRITES, rowsOf, siteAt } from "../../../wasm/physical/code-columns.js";
 
 /** An instruction by its list and its place in it. */
 export type Site = readonly [NeutralInstr[], number];
@@ -17,17 +17,14 @@ export const resolve = (site: Site | null | undefined): NeutralInstr | undefined
 
 export type LocalOrigins = ReturnType<typeof localOrigins>;
 
-/** Visits each instruction of `fn` once, then answers what its locals hold. */
-export function localOrigins(
-  fn: WasmFunction<NeutralInstr>,
-  visit: (ops: NeutralInstr[], i: number, op: NeutralInstr) => void,
-) {
+/** Reads the writes to the locals of `fn`, then answers what they hold. */
+export function localOrigins(fn: WasmFunction<NeutralInstr>) {
   const definitions = new Map<number, Site | null>();
-  inspectReceiverSites(fn, (ops, i, op) => {
+  for (const row of rowsOf(fn.body, LOCAL_WRITES)) {
+    const { ops, i, op } = siteAt(row);
     if (op.op === "local.set" || op.op === "local.tee")
       definitions.set(op.index, definitions.has(op.index) ? null : [ops, i - 1]);
-    visit(ops, i, op);
-  });
+  }
   /** Where the only assignment of the local `op` reads gets its value: `null` for several, `undefined` for none. */
   const definition = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
   /**

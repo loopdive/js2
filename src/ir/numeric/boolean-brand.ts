@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrFunctionBuilder } from "../builder.js";
-import type { IrType, IrValueId } from "../nodes.js";
+import { irBoolean, type IrType, type IrValueId } from "../nodes.js";
 
 /**
  * (#4503) The IR's BOOLEAN BRAND — a JS `boolean` on the shared `i32` carrier.
@@ -35,9 +35,7 @@ import type { IrType, IrValueId } from "../nodes.js";
  * ABSENT ⇒ unknown — a consumer that needs the distinction must fail CLOSED
  * (demote), never assume "not branded therefore number".
  */
-export function irBool(): IrType {
-  return { kind: "val", val: { kind: "i32", boolean: true } };
-}
+export const irBool = (): IrType => irBoolean;
 
 /**
  * (#4503) §7.1.17 ToString(Boolean) — the spelling is the literal `"true"` /

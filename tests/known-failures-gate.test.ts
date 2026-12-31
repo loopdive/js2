@@ -123,14 +123,14 @@ function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   return { ...env, ...extra };
 }
 
-function runCli(root: string, partials: object[], args: string[] = []) {
+function runCli(root: string, partials: object[], args: string[] = [], env: Record<string, string> = {}) {
   const dir = join(root, "partials");
   mkdirSync(dir, { recursive: true });
   partials.forEach((p, i) => writeFileSync(join(dir, `p${i}.json`), JSON.stringify(p)));
   const r = spawnSync(process.execPath, [GATE, "--suite", "issue-tests", ...args], {
     cwd: root,
     encoding: "utf8",
-    env: cleanEnv({ KNOWN_FAILURES_ROOT: root, MERGE_PARTIALS_DIR: dir }),
+    env: cleanEnv({ KNOWN_FAILURES_ROOT: root, MERGE_PARTIALS_DIR: dir, ...env }),
   });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -151,6 +151,11 @@ describe("#6783 known-failures gate — seed mode", () => {
     expect(r.out).toContain(`${B} — test failed: b broken`);
     expect(r.out).toContain(`${D} — no tests collected: Cannot find module './gone.js'`);
     expect(existsSync(baselinePath(root)), "seed mode must not write without --seed-if-missing").toBe(false);
+  });
+
+  it("on GitHub, names the red files in an annotation (#8896)", () => {
+    const { out } = runCli(fakeRepo(), mainShards(), [], { GITHUB_ACTIONS: "true" });
+    expect(out).toContain(`::notice title=Red files, merged::${B} — test failed: b broken%0A${D} — no tests collected`);
   });
 
   it("--update-on-decrease alone does not seed; --seed-if-missing writes the red list measured at the run's commit", () => {

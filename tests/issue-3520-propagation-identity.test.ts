@@ -2,18 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import {
-  buildIrPlanningIdentityContext,
-  IrPlanningIdentityInvariantError,
-  type IrPlanningIdentityContext,
-} from "../src/ir/planning-identity.js";
-import {
-  buildIrUnitTypeMap,
-  projectIrUnitTypeMapToLegacy,
-  type IrUnitTypeMap,
-  type TypeMapEntry,
-} from "../src/ir/propagate.js";
-import { buildIrRecursiveTypeEvidence } from "../src/legacy/ir-bridge/type-evidence.js";
+import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../src/ir/planning-identity.js";
+import { buildIrUnitTypeMap, type IrUnitTypeMap, type TypeMapEntry } from "../src/ir/propagate.js";
 import { ts } from "../src/ts-api.js";
 
 const A_SOURCE = `
@@ -184,67 +174,6 @@ describe("#3520 identity-keyed propagation and recursive evidence", () => {
     expect(forwardMap.get(cSame)).toEqual({ params: [{ kind: "bool" }], returnType: { kind: "bool" } });
     expect(forwardMap.get(cOwner)).toEqual({ params: [], returnType: { kind: "bool" } });
     expect(stableRows(reversedMap)).toEqual(stableRows(forwardMap));
-  });
-
-  it("keeps two same-named recursive SCC decisions distinct from a nonrecursive peer", () => {
-    const forward = fixture();
-    const reversed = fixture(true);
-    const { a, b, c, checker, context } = forward;
-    const propagated = buildIrUnitTypeMap([c, b, a], checker, context);
-    const evidence = buildIrRecursiveTypeEvidence([a, b, c], checker, propagated, context);
-    const reversedPropagated = buildIrUnitTypeMap(
-      [reversed.a, reversed.c, reversed.b],
-      reversed.checker,
-      reversed.context,
-    );
-    const reversedEvidence = buildIrRecursiveTypeEvidence(
-      [reversed.c, reversed.a, reversed.b],
-      reversed.checker,
-      reversedPropagated,
-      reversed.context,
-    );
-    const numericRecursiveSame = functionId(context, a, "same");
-    const stringRecursiveSame = functionId(context, b, "same");
-    const nonrecursiveSame = functionId(context, c, "same");
-
-    expect(evidence.decisions.get(numericRecursiveSame)).toEqual({
-      accepted: true,
-      component: [numericRecursiveSame],
-    });
-    expect(evidence.decisions.get(stringRecursiveSame)).toEqual({
-      accepted: true,
-      component: [stringRecursiveSame],
-    });
-    expect(evidence.typeMap.get(numericRecursiveSame)).toEqual(propagated.get(numericRecursiveSame));
-    expect(evidence.typeMap.get(stringRecursiveSame)).toEqual(propagated.get(stringRecursiveSame));
-    expect(evidence.decisions.has(nonrecursiveSame)).toBe(false);
-    expect(evidence.typeMap.has(nonrecursiveSame)).toBe(false);
-    expect([...reversedEvidence.decisions]).toEqual([...evidence.decisions]);
-    expect(stableRows(reversedEvidence.typeMap)).toEqual(stableRows(evidence.typeMap));
-  });
-
-  it("uses unique checker-free fallback and conservatively demotes legacy collisions", () => {
-    const { a, b, c, checker, context } = fixture();
-    const aSame = functionId(context, a, "same");
-    const checkerFreeUnique = buildIrUnitTypeMap([a], undefined, context);
-    const checkerFreeAmbiguous = buildIrUnitTypeMap([c, b, a], undefined, context);
-    const checkerBacked = buildIrUnitTypeMap([a, b, c], checker, context);
-
-    expect(checkerFreeUnique.get(aSame)?.params).toEqual([{ kind: "f64" }]);
-    expect(checkerFreeAmbiguous.get(aSame)?.params).toEqual([{ kind: "unknown" }]);
-
-    // Both active sources contain `same` and `owner`. The legacy seam cannot
-    // represent either pair, so the explicit projection demotes both labels
-    // instead of selecting one ID by insertion order.
-    expect(projectIrUnitTypeMapToLegacy([a, b, c], checkerBacked, context)).toEqual(new Map());
-    expect(projectIrUnitTypeMapToLegacy([a], checkerBacked, context).size).toBe(2);
-    expect(projectIrUnitTypeMapToLegacy([b], checkerBacked, context).size).toBe(2);
-    expect(projectIrUnitTypeMapToLegacy([c], checkerBacked, context).size).toBe(2);
-
-    const foreign = ts.createSourceFile("/repo/foreign.ts", "function f() {}", ts.ScriptTarget.Latest, true);
-    expect(() => buildIrUnitTypeMap([foreign], checker, context)).toThrowError(
-      expect.objectContaining<IrPlanningIdentityInvariantError>({ code: "source-record-mismatch" }),
-    );
   });
 
   it("resolves default and renamed imports exactly without capturing a shadowed same-name call", () => {

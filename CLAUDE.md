@@ -19,8 +19,7 @@ lane's PR. The coordination PR stays open as a draft.
 targets only:
 
 - **`--target standalone`**: pure WasmGC, no JS host.
-- **The Linear/WASI native backend**: `src/codegen-linear/` and the IR Linear
-  backend.
+- **The Linear/WASI native backend**: `src/backend/linear/`.
 
 Consequences:
 
@@ -34,12 +33,11 @@ Consequences:
   same Wasm-native core. (The JS environment's value adapter and host
   accelerators left main with #8057; branch `js-host-mode` keeps them.)
   No new feature may depend on a host semantic import.
-- The old direct-AST path is frozen: new language features and semantic fixes
-  go in the IR or the shared runtime
-  ([plan/method/ir-only-development-freeze.md](plan/method/ir-only-development-freeze.md)).
-- Two axes, not competitors: backend (`src/codegen/` WasmGC vs
-  `src/codegen-linear/`, both stay) and front-end (legacy AST→Wasm vs `src/ir/`,
-  the IR replaces the legacy hacks). See
+- **There is one compiler: the IR path** (`src/ir/`), with two backends that
+  both stay, `src/backend/wasmgc/` and `src/backend/linear/`. The old
+  direct-AST compiler was removed (#8896); branch `direct-codegen` keeps its
+  last version, 0.71 is the last release with it. What the IR path lacks is an
+  error that names it, never a silent fallback. See
   [docs/architecture/codegen-axes.md](docs/architecture/codegen-axes.md).
 
 ## ⚠ Every PR refactors the code it touches (project-lead rule, 2026-12-23)
@@ -61,10 +59,9 @@ regression in functionality or performance.
 
 ## ⚠ IR path: code quality comes first (project-lead rule, 2026-10-22)
 
-**Applies to every change under `src/ir/` and to the codegen seams the IR
-calls.** Quality outranks coverage: never take a claim faster at the cost of
-messier code, because the IR is meant to replace the legacy hacks, not
-reproduce them.
+**Applies to every change under `src/ir/` and `src/backend/`.** Quality
+outranks coverage: never support a construct sooner at the cost of messier
+code.
 
 What "clean" means here:
 
@@ -104,36 +101,17 @@ How it is enforced:
 3. **Leave it better.** The rule above (every PR refactors the code it touches)
    applies: fold a duplicate you touch into the shared helper in the same PR.
 
-## ⚠ IR migration: foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
+## ⚠ Foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
 
-**Applies to every session and agent working on the IR migration.**
-
-**The goal is measured on the Prepared whole-program path.** "IR-only" means a
-test passes under `TEST262_COMPILER_PATH=ir` (front door
-`wholeProgram: { kind: "prepared-program-required" }`). The merge queue gates
-on that figure for ES5 through ES2015 (`scripts/test262-current-edition.json`:
-a pass → not-pass of those editions parks the PR), and CI measures it daily
-for the whole corpus. That path shares only `lowerFunctionAstToIr` with the
-ordinary pipeline, not the selector or the codegen-backed resolver, so a file
-with zero legacy units in the ordinary pipeline does not count. Current plan:
-`plan/issues/7354-prepared-path-harness-prelude-milestone.md`. New mechanisms
-are built as pure, backend-independent code that both pipelines ask.
-
-- **Build the mechanisms many files need, before narrow slices.** In order of
-  measured size: function values and closures, object literals as open
-  dynamic objects, built-in globals as values, `eval`. A slice for one refusal
-  label is taken only when a compile run shows its yield.
+- **Build the mechanisms many files need, before narrow slices.** A slice for
+  one error message is taken only when a compile run shows its yield.
 - **Measure before planning.** A yield number in a plan comes from a run on
   current main, with its date and head. An estimate is labelled as one.
-- **Do not over-orient on the legacy compiler.** Where it speeds the migration
-  or gives a better result, the IR chooses its own representation instead of
-  mirroring legacy's slot types, closure ABI or per-site special cases: for
-  example by owning a whole file, or by changing what standalone legacy stores
-  so the IR can share it. A legacy behaviour that is wrong is not preserved.
-- **What still holds:** standalone only; the IR code-quality rule above; no
-  regression in test verdicts or in a completed edition; JS-environment output
-  byte-identical while that lane exists; refuse at select, never claim a unit
-  and then withdraw it.
+- The merge queue gates on test262 under `TEST262_COMPILER_PATH=ir` for every
+  numbered edition, including the draft (#10335). A confirmed regression
+  parks the PR. CI measures the whole corpus daily.
+- **What still holds:** standalone only; the code-quality rule above; no
+  regression in test verdicts or in a completed edition.
 
 ## Answering style
 
@@ -147,8 +125,8 @@ Be concise. Lead with the answer, then only the context needed to act on it.
   fact that makes it actionable.
 - **Introduce terminology with a quick example.** The first time a term of art
   appears (demote, claim, merge-queue park, …), attach a one-line concrete
-  example — e.g. "the selector _demotes_ the function (a `**` operator makes it
-  fall back to the legacy compiler instead of erroring)".
+  example — e.g. "the queue _parks_ the PR (it gets a `hold` label because a
+  test that passed before fails on the merged state)".
 - Brevity is about redundancy, not omission. A real failure, an unverified
   assumption or work deliberately left out is still stated plainly, once.
 - **Plain language to the stakeholder.** No jargon, no empty phrases, gist
@@ -221,9 +199,9 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   Otherwise, and for every before/after measurement, copy files, and take the
   base copy at the first edit:
   ```bash
-  git show HEAD:src/codegen/peephole.ts > .tmp/base.ts   # at the FIRST edit
-  cp src/codegen/peephole.ts .tmp/new.ts; cp .tmp/base.ts src/codegen/peephole.ts  # measure base
-  cp .tmp/new.ts src/codegen/peephole.ts                 # restore
+  git show HEAD:src/ir/lower.ts > .tmp/base.ts   # at the FIRST edit
+  cp src/ir/lower.ts .tmp/new.ts; cp .tmp/base.ts src/ir/lower.ts  # measure base
+  cp .tmp/new.ts src/ir/lower.ts                 # restore
   ```
 - When merging main: for conflicts in `plan/` and generated artifacts take
   main's side and regenerate; a conflict in `src/**/*.ts` becomes a
@@ -300,8 +278,8 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   the merged state. Read the cited run and name the failing gate before you
   touch the label; fix on the branch. It is not your own manual `hold`. A held
   PR is never picked up again automatically.
-- The queue's test262 gate is the IR path on every edition through ES2015
-  (`gatedThrough` in `scripts/test262-current-edition.json`), per test,
+- The queue's test262 gate is the IR path on every numbered edition
+  (`gatedThrough: "all"` in `scripts/test262-current-edition.json`), per test,
   against the base commit. Every other test that was ever green is measured
   after the merge (`test262-protected.yml`, #8864): a loss labels the PR
   `post-merge-regression`. To move a test out of the edition on purpose, list
@@ -364,7 +342,6 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   - `language/import/import-defer/`, off the IR path only
   - anything `classifyTestScope` calls a **proposal**, unless
     `TEST262_INCLUDE_PROPOSALS=1`
-  - one feature: `IsHTMLDDA`
 
   Everything else runs and counts: `eval`, `with`, top-level await, Proxy,
   SharedArrayBuffer, Temporal, WeakRef, FinalizationRegistry, dynamic
@@ -393,24 +370,15 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 
 ## Codegen patterns
 
-- **New codegen that needs type info uses `ctx.oracle` (`src/checker/oracle.ts`),
+- **New code that needs type info uses the oracle (`src/checker/oracle.ts`),
   not the raw TS checker.** Raw `checker.getTypeAtLocation` calls trip the
   oracle-ratchet gate; grant `oracle-ratchet-allow:` only when the query needs
   raw `ts.Type` identity the oracle cannot express.
-- `VOID_RESULT` (`src/codegen/shared.ts`):
-  `InnerResult = ValType | null | typeof VOID_RESULT`.
 - Add a new opcode to the `Instr` union instead of casting: the emitter's
   `default` case is a `never` exhaustiveness check.
-- `FunctionContext` literals carry `labelMap: new Map()` and `body: []` (never
-  a shared `func.body` reference).
-- A late import shifts function indices: `addUnionImports`
-  (`src/codegen/registry/imports.ts`) must also shift `ctx.currentFunc.body`.
-- Coercion lives in `src/codegen/type-coercion.ts`: ref → externref is
-  `extern.convert_any`; null/undefined in an f64 context is `f64.const 0` /
-  `f64.const NaN` directly.
-- IR fallback budget: `pnpm run check:ir-fallbacks` fails when an unintended
-  rejection bucket grows (`scripts/ir-fallback-baseline.json`; `-- --update`
-  when a PR retires a bypass on purpose). Detail: handbook.
+- JavaScript's conversions (ToString, ToNumber, ToPrimitive, …) have one
+  implementation each, in the runtime. Use the IR's instruction or runtime
+  operation; `check:coercion-sites` counts new mentions of their functions.
 
 ## CLI Flags
 
@@ -418,14 +386,13 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 - `--target wasi` — emit WASI Preview 1 imports (fd_write, proc_exit) instead of JS host
 - `--standalone` — shorthand for `--target standalone` (the default): pure WasmGC, no JS host, no WASI
 - `--optimize` / `-O` — run Binaryen wasm-opt on compiled binary
-- `--wit` — generate WIT interface file for Component Model
-- `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in; implies the IR path (#9190)
-- `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs; implies the IR path (#9262)
-- `--utf8-storage` — dual i8/i16 string storage; implies `nativeStrings` on the WasmGC backend
+- `--optimizer llvm` — with `--target linear`: LLVM (clang 18 or newer) optimizes the module before wasm-opt (#10170)
+- `--guard-keys` — `object[key]` finds only what the program stored, never a prototype or a built-in (#9190)
+- `--freeze-built-ins` — freeze `Array.prototype`, `Object.prototype`, `Math` and all other built-ins before the program runs (#9262)
+- `--reach`, `--accept-reach <file>`, `--check-reach <file>` — list what each npm package can reach, write that list, or refuse a build where it grew (#9859, `docs/package-reach.md`)
+- `--omit-function-source` — leave the source texts of functions out; `toString` then answers `function () { [native code] }` (#9894)
+- `--no-quickjs` — never link QuickJS, which otherwise runs the `eval` and `Function` texts that only run time knows; they throw then (#10218, `docs/run-time-code.md`)
 
-`nativeStrings` (WasmGC i16 arrays instead of `wasm:js-string`) is a compile
-option, not a CLI flag: `--standalone` and `--target standalone`/`wasi` turn it
-on, and `--utf8-storage` implies it.
 `src/cli.ts` (`--help`) is the authority for the flag list;
 `scripts/check-claude-md-paths.mjs` fails when a flag named here is not parsed
 there.

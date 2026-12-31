@@ -21,19 +21,14 @@ import {
   asBlockId,
   asValueId,
   irVal,
-  verifyIrFunction,
   type IrBlock,
   type IrFunction,
   type IrInstr,
   type IrType,
   type IrValueId,
-} from "../src/ir/index.js";
-import {
-  irBindingKey,
-  irModuleDeclarations,
-  type IrDeclaredSignature,
-  type IrModuleDeclarations,
-} from "../src/ir/declared-types.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
+import { irBindingKey } from "../src/ir/declared-types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-4605");
@@ -71,7 +66,7 @@ function voidFn(name: string, instrs: IrInstr[]): IrFunction {
 }
 
 /** Messages only — the assertions are about which rule fired, not order. */
-function verify(func: IrFunction, declarations?: IrModuleDeclarations): string[] {
+function verify(func: IrFunction, declarations?: any): string[] {
   return verifyIrFunction(func, undefined, declarations).map((e) => e.message);
 }
 
@@ -116,7 +111,7 @@ const globalSet = (name: string, bindingId: string, value: number): IrInstr => (
 });
 
 /** Declarations for one runtime callable, keyed the way the verifier keys it. */
-function signatures(entries: readonly (readonly [string, IrDeclaredSignature])[]): IrModuleDeclarations {
+function signatures(entries: readonly (readonly [string, any])[]): any {
   return {
     declaredSignatures: new Map(
       entries.map(([symbol, signature]) => [irBindingKey({ kind: "runtime", symbol })!, signature]),
@@ -125,7 +120,7 @@ function signatures(entries: readonly (readonly [string, IrDeclaredSignature])[]
 }
 
 /** Declarations for one support global, keyed the way the verifier keys it. */
-function globals(entries: readonly (readonly [string, IrType])[]): IrModuleDeclarations {
+function globals(entries: readonly (readonly [string, IrType])[]): any {
   return {
     declaredGlobals: new Map(
       entries.map(([bindingId, type]) => [
@@ -234,102 +229,5 @@ describe("#4605 global.get / global.set — matched against the declared IrType"
     expect(verify(fn, declared)).toEqual([
       "global.set h carrier i32 disagrees with f64 used by global.get elsewhere in this function",
     ]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// irModuleDeclarations — the producer side
-// ---------------------------------------------------------------------------
-
-describe("#4605 irModuleDeclarations — every function declares its own unit binding", () => {
-  const sigFn = (name: string, params: IrType[], resultTypes: IrType[], extra?: Partial<IrFunction>): IrFunction => ({
-    ...irIdentities.next(name),
-    params: params.map((type, i) => ({ value: asValueId(i), type, name: `p${i}` })),
-    resultTypes,
-    blocks: [block(0, [])],
-    exported: false,
-    valueCount: 64,
-    ...extra,
-  });
-
-  it("derives params and the first result type, keyed by the unit binding", () => {
-    const fn = sigFn("add", [F64, F64], [F64]);
-    const declarations = irModuleDeclarations({ functions: [fn] });
-    const entry = declarations.declaredSignatures?.get(irBindingKey({ kind: "unit", unitId: fn.unitId })!);
-    expect(entry).toEqual({ params: [F64, F64], result: F64 });
-  });
-
-  it("declares a void function's result as null", () => {
-    const fn = sigFn("sideEffect", [I32], []);
-    const declarations = irModuleDeclarations({ functions: [fn] });
-    expect(declarations.declaredSignatures?.get(irBindingKey({ kind: "unit", unitId: fn.unitId })!)).toEqual({
-      params: [I32],
-      result: null,
-    });
-  });
-
-  it("declares NO result for async and generator bodies, but still declares arity", () => {
-    // Measured constraint, not caution: an async callee's `resultTypes` is the
-    // AWAITED carrier (Promise<T> unwrapped), while a non-awaiting call site
-    // legitimately receives the Promise as externref. Both are correct for the
-    // same callee, so no single result carrier is declarable. Wiring this in
-    // without the guard demoted three functions in
-    // `website/playground/examples/js/async.ts`.
-    for (const funcKind of ["async", "generator"] as const) {
-      const fn = sigFn(`${funcKind}Body`, [F64], [F64], { funcKind });
-      const entry = irModuleDeclarations({ functions: [fn] }).declaredSignatures?.get(
-        irBindingKey({ kind: "unit", unitId: fn.unitId })!,
-      );
-      expect(entry, funcKind).toEqual({ params: [F64], result: null });
-    }
-  });
-
-  it("lets an explicit table on the module win over the derived entry", () => {
-    const fn = sigFn("overridden", [F64], [F64]);
-    const key = irBindingKey({ kind: "unit", unitId: fn.unitId })!;
-    const explicit: IrDeclaredSignature = { params: [I32, I32], result: I32 };
-    const declarations = irModuleDeclarations({
-      functions: [fn],
-      declaredSignatures: new Map([[key, explicit]]),
-    });
-    expect(declarations.declaredSignatures?.get(key)).toEqual(explicit);
-  });
-
-  it("passes declaredGlobals through untouched — no function declares a global", () => {
-    const table = globals([["b1", F64]]).declaredGlobals!;
-    expect(irModuleDeclarations({ functions: [], declaredGlobals: table }).declaredGlobals).toBe(table);
-    expect(irModuleDeclarations({ functions: [] }).declaredGlobals).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// End to end: a module's own functions catch a bad call to one of them
-// ---------------------------------------------------------------------------
-
-describe("#4605 end to end — a call to a sibling unit is checked against that unit", () => {
-  it("flags an arity contradiction against the callee's own declaration", () => {
-    const callee: IrFunction = {
-      ...irIdentities.next("callee"),
-      params: [{ value: asValueId(0), type: F64, name: "x" }],
-      resultTypes: [F64],
-      blocks: [block(0, [])],
-      exported: false,
-      valueCount: 8,
-    };
-    const unitCall = (args: number[]): IrInstr =>
-      ({
-        kind: "call",
-        target: { kind: "func", name: "callee", binding: { kind: "unit", unitId: callee.unitId } },
-        args: args.map(asValueId),
-        result: asValueId(9),
-        resultType: F64,
-      }) as IrInstr;
-    const caller = voidFn("caller", [constF64(1), unitCall([1, 1])]);
-    const declarations = irModuleDeclarations({ functions: [callee, caller] });
-
-    expect(verify(caller, declarations)).toContain(
-      "call callee passes 2 argument(s) but the module declares 1 parameter(s)",
-    );
-    expect(verify(caller)).toEqual([]);
   });
 });

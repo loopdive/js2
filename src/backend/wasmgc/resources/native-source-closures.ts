@@ -466,14 +466,6 @@ export function requireCompletedNativeSourceClosureState(
   if (owner.realmState) requireCompletedNativeRealmObjectLayouts(tx, owner.realmState);
 }
 
-/** The exact retained state owner, never a structural guess. */
-export function nativeSourceClosureRealmState(
-  tx: PhysicalModuleReservations,
-  pack: NativeSourceClosureTypes,
-): NativeRealmObjectLayoutReservations | undefined {
-  return reservedOwner(tx, pack).realmState;
-}
-
 export function resolveNativeSourceClosureShape(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureTypes,
@@ -485,13 +477,14 @@ export function resolveNativeSourceClosureShape(
     ?.shapes.find((row) => preparedIrDataMismatch(row.captures, captures) === undefined)?.shape;
 }
 
-/** (#7354 L0c) The issued cell types of the mutable captures, re-checked as `resolveNativeRefCell` does. */
-export function nativeSourceRefCellTypes(
+/** (#7354 L0c) The completed slots of the cell types, re-checked as `resolveNativeRefCell` does. */
+export function nativeRefCellTypeIndices(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureTypes,
-): readonly TypeReservation[] {
+): readonly number[] {
   const cells = reservedOwner(tx, pack).refCells;
-  return cells ? requireNativeRefCells(tx, cells, cells.requirements).types.map((row) => row.type) : [];
+  const rows = cells ? requireNativeRefCells(tx, cells, cells.requirements).types : [];
+  return Object.freeze(rows.map(({ type }) => tx.physicalIndex(type)));
 }
 
 /** The cell resolver is backed by the same issued carrier pack used for capture fields. */

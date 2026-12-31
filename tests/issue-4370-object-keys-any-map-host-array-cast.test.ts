@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "gc" | "standalone";
 
@@ -18,13 +18,13 @@ async function run(source: string, target: Target): Promise<number> {
   let instance: WebAssembly.Instance;
   if (target === "standalone") {
     expect(result.imports).toEqual([]);
-    instance = await WebAssembly.instantiate(module, {});
+    instance = await WebAssembly.instantiate(module, result.importObject);
   } else {
     const imports = buildImports(result.imports, undefined, result.stringPool);
-    instance = await WebAssembly.instantiate(module, imports);
+    instance = await WebAssembly.instantiate(module, result.importObject);
     imports.setInstance?.(instance);
   }
-  return (instance.exports.runCase as () => number)();
+  return (wrapCompiledExports(result, instance).runCase as () => number)();
 }
 
 describe.each<Target>(["standalone"])("#4370 Object.keys(any).map [%s]", (target) => {

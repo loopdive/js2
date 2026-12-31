@@ -37,15 +37,16 @@ import {
   annexBDeclaringRange,
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   hasDynamicScope,
   identifierWritesOf,
+  type IdentifierWrite,
   occurrenceIsWriteTarget,
   isDeleteOperand,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { outermostTransparent } from "../../shared/transparent-expressions.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
@@ -54,11 +55,6 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
-
-/** Collect every identifier a binding pattern binds, at any depth, into `names`. */
-export function collectBindingPatternNames(pattern: ts.BindingPattern, names: Set<string>): void {
-  for (const name of collectPatternBindingNames(pattern)) names.add(name);
-}
 
 /**
  * #1452 — Walk a binding pattern (array / object / nested / rest) and yield
@@ -112,13 +108,17 @@ export function collectFunctionOwnLocals(
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
-  // Body var/function/class decls. Concise arrow bodies are expressions — no decls.
-  const body = (decl as { body?: ts.Node | undefined }).body;
-  if (body && ts.isBlock(body)) {
-    for (const stmt of body.statements) {
-      collectVarAndTopLevelDecls(stmt, out, /*atTopLevel=*/ true, stopsAt);
-    }
-  }
+  collectBodyLocals(funcLike, out, stopsAt);
+}
+
+/** The `var`, function and class declarations of its body alone. A concise arrow body is an expression: it has none. */
+export function collectBodyLocals(
+  { body }: VarScope,
+  out: Set<string>,
+  stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
+): void {
+  if (body && ts.isBlock(body))
+    for (const statement of body.statements) collectVarAndTopLevelDecls(statement, out, true, stopsAt);
 }
 
 // (#2103) Back the shared binding-info oracle with the own-locals collector
@@ -311,6 +311,20 @@ function storedBindingOf(identifier: ts.Identifier): StoredBinding | undefined {
   return answers.get(text);
 }
 
+/** (#9843) All possible stores to an ordinary local var, including namesakes and nested writers.
+ * A parameter initializer can read the outer name, before the body's variables exist. */
+export function localVarStores(key: ts.Identifier): readonly ScopeStore[] | undefined {
+  const scope = bindingScope(key);
+  if (!scope || !isFunctionScopeBoundary(scope) || !scope.body) return;
+  const { text } = key;
+  if (text === "arguments" || headBinds(scope, text) || hasDynamicScope(scope)) return;
+  if (!ts.findAncestor(key, (ancestor) => ancestor === scope.body)) return;
+  const { variables, stores } = storesOf(scope);
+  const declaration = variables.get(text);
+  // A nested static block owns its vars, even inside a function that mentions the same name.
+  if (declaration?.parent.parent.parent === scope.body) return stores.get(text);
+}
+
 /** The `let`, `const`, parameter or function `var` `identifier` names. */
 export function bindingOf(identifier: ts.Identifier): ts.Node | undefined {
   return storedBindingOf(identifier)?.binding;
@@ -326,23 +340,14 @@ export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefin
 }
 
 /**
- * The same, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
- * only in the function that has both the binding and `region`: another function, or a call of the same one that shares
- * the binding, could run in between.
+ * (#9360) Whether nothing stores into the function that a declaration at the top of the function body `body` binds to
+ * `name`: no write, no `var` and no other function declaration of the name. One below another function has a binding of
+ * its own.
  */
-export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.Node | undefined {
-  const found = storedBindingOf(identifier);
-  if (!found?.stores) return undefined;
-  const { scope, binding, stores } = found;
-  const isInScopeItself = (node: ts.Node): boolean => {
-    let at = node;
-    while (at && at !== scope && at !== region && !isFunctionScopeBoundary(at) && !ts.isClassLike(at)) at = at.parent;
-    return at === scope;
-  };
-  // A generator that `region` resumes may run the declaration of its `var` once more.
-  const declaresOnce = !(scope as Partial<ts.FunctionLikeDeclaration>).asteriskToken || !isVarDeclarator(binding);
-  if (stores.length === 0 && declaresOnce) return binding;
-  return isInScopeItself(region.parent) && stores.every(isInScopeItself) ? binding : undefined;
+export function isUnwrittenFunction(name: ts.Identifier, body: ts.Node): boolean {
+  const isOther = (node: ts.Node): boolean =>
+    ts.isFunctionDeclaration(node) && ts.findAncestor(node.parent, opensVarScope) !== body.parent;
+  return storesInto(body, name.text, name.parent)?.every((node) => node === name.parent || isOther(node)) === true;
 }
 
 const identifiersByName = new WeakMap<ts.Node, ReadonlyMap<string, readonly ts.Identifier[]>>();
@@ -390,15 +395,17 @@ function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
   if (!isFunctionScopeBoundary(scope)) return undefined;
   const isNamed = (binding: ts.BindingName): boolean => ts.isIdentifier(binding) && binding.text === name;
   const { parameters } = scope as ts.SignatureDeclaration;
-  return (
-    parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ??
-    storesOf(scope).variables.get(name)
-  );
+  const parameter = parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name));
+  if (parameter) return parameter;
+  const variable = storesOf(scope).variables.get(name);
+  return variable?.initializer ? variable : undefined;
 }
 
-/** By name: every store in a scope, with the name it writes to, and the first `var` declarator with a value. */
+type ScopeStore = { readonly node: ts.Node; readonly write?: IdentifierWrite };
+
+/** By name: every store in a scope, with the name it writes to, and a `var` declarator, preferring the first with a value. */
 interface ScopeStores {
-  readonly stores: ReadonlyMap<string, readonly { readonly node: ts.Node; readonly target?: ts.Identifier }[]>;
+  readonly stores: ReadonlyMap<string, readonly ScopeStore[]>;
   readonly variables: ReadonlyMap<string, ts.VariableDeclaration>;
 }
 
@@ -408,18 +415,19 @@ const scopeStores = new WeakMap<ts.Node, ScopeStores>();
 function storesOf(scope: ts.Node): ScopeStores {
   const known = scopeStores.get(scope);
   if (known) return known;
-  const stores = new Map<string, { node: ts.Node; target?: ts.Identifier }[]>();
+  const stores = new Map<string, ScopeStore[]>();
   const variables = new Map<string, ts.VariableDeclaration>();
-  const add = (name: string, node: ts.Node, target?: ts.Identifier): void => {
+  const add = (name: string, node: ts.Node, write?: IdentifierWrite): void => {
     const found = stores.get(name);
-    if (found) found.push({ node, target });
-    else stores.set(name, [{ node, target }]);
+    if (found) found.push({ node, write });
+    else stores.set(name, [{ node, write }]);
   };
   const visit = (node: ts.Node, nested: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node !== scope && node.name) add(node.name.text, node);
-    for (const { target } of identifierWritesOf(node)) add(target.text, node, target);
-    if (!nested && ts.isVariableDeclaration(node) && node.initializer && isVarDeclarator(node)) {
-      if (ts.isIdentifier(node.name) && !variables.has(node.name.text)) variables.set(node.name.text, node);
+    for (const write of identifierWritesOf(node)) add(write.target.text, node, write);
+    if (!nested && ts.isVariableDeclaration(node) && isVarDeclarator(node)) {
+      if (ts.isIdentifier(node.name) && !variables.get(node.name.text)?.initializer)
+        variables.set(node.name.text, node);
     }
     const isNested = nested || (node !== scope && isFunctionScopeBoundary(node));
     forEachChild(node, (child) => visit(child, isNested));
@@ -437,7 +445,7 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
     return undefined;
   const found = storesOf(scope).stores.get(name) ?? [];
   return found
-    .filter(({ node, target }) => !target || (node !== declaration && !bindsBelow(target, scope)))
+    .filter(({ node, write }) => !write || (node !== declaration && !bindsBelow(write.target, scope)))
     .map(({ node }) => node);
 }
 
@@ -448,13 +456,32 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
 export const bindsBelow = (identifier: ts.Identifier, boundary: ts.Node): boolean =>
   nameBoundBelow(identifier, identifier.text, boundary);
 
-/** {@link bindsBelow} of a name that code at `node` would use. */
-export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node): boolean {
-  for (let scope = node.parent; scope !== boundary; scope = scope.parent) if (scopeNames(scope).has(name)) return true;
+/** {@link bindsBelow} of a name that code at `node` would use; without a `boundary`, one of the file counts too. */
+export function nameBoundBelow(node: ts.Node, name: string, boundary: ts.Node | undefined): boolean {
+  for (let child = node, scope = child.parent; scope !== boundary; child = scope, scope = child.parent)
+    if (ts.isParameter(child) ? headBinds(child.parent, name) : scopeNames(scope).has(name)) return true;
   return false;
 }
 
-/** Names that could bind a reference between this call site and the shared script environment. */
+/**
+ * Whether code at `node` reaches no `name` of the variable environment of `owner` past a scope in between. The block of
+ * a function's body is none for the functions at its top: they are of that environment (§10.2.11).
+ */
+export function isHiddenBelow(node: ts.Node, name: string, owner: ts.Node): boolean {
+  const body = opensVarScope(owner) && owner.body && ts.isBlock(owner.body) ? owner.body : undefined;
+  return nameBoundBelow(node, name, body && ts.findAncestor(node, (around) => around === body) ? body : owner);
+}
+
+/** Whether `name` in a parameter of `fn` is one of its parameters or its own name: a default sees no body (§10.2.11). */
+const headBinds = (fn: ts.SignatureDeclaration, name: string): boolean =>
+  (ts.isFunctionExpression(fn) && fn.name?.text === name) ||
+  fn.parameters.some((parameter) => [...collectPatternBindingNames(parameter.name)].includes(name));
+
+/** Names that could bind a reference between this call site and the global environment; a module's own are among them. */
+export const namesBeforeGlobal = (site: ts.Node, file = site.getSourceFile()): ReadonlySet<string> =>
+  ts.isExternalModule(file) ? new Set([...namesBeforeScript(site), ...scopeNames(file)]) : namesBeforeScript(site);
+
+/** Names that could bind a reference between this call site and the top level of its file. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
   const names = new Set<string>();
   for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
@@ -481,15 +508,20 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
 /**
  * (#7980) Whether `identifier` names a binding a scope below its script declares: a block's, switch's, loop head's,
  * catch's or static block's own declaration, the implicit block of an `if` clause's function (B.3.4), or an enclosing
- * function's variable environment ({@link functionBodyBinds}; a parameter initializer does not see body declarations)
- * or its arguments object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
+ * function's variable environment ({@link functionBodyBinds}; a parameter sees only {@link headBinds}) or its arguments
+ * object. Unlike {@link resolvesToSourceBinding} it never over-approximates, so a store it rejects may
  * reach the script's binding or the global object.
  */
-export function resolvesBelowScript(identifier: ts.Identifier): boolean {
+export const resolvesBelowScript = (identifier: ts.Identifier): boolean =>
+  resolvesBelow(identifier, identifier.getSourceFile());
+
+/** {@link resolvesBelowScript}, for a scope below `top`, which has `identifier` in it. */
+export function resolvesBelow(identifier: ts.Identifier, top: ts.Node): boolean {
   const { text } = identifier;
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
-    if (ts.isSourceFile(scope)) return false;
+    if (scope === top) return false;
     if (functionBodyBinds(scope, child, text) || bindsArgumentsObject(scope, child, text)) return true;
+    if (ts.isParameter(child) && headBinds(child.parent, text)) return true;
     if (ifClauseFunctionName(scope) === text) return true;
     // The `scopeNames` of a function or static block over-approximate its variable environment.
     if (!opensVarScope(scope) && scopeNames(scope).has(text)) return true;
@@ -559,7 +591,7 @@ export function argumentsObjectOwner(reference: ts.Identifier): ts.SignatureDecl
  * The nearest scope around `identifier` that binds its name, or `undefined` for none. Every non-arrow function binds
  * `arguments` itself (§10.2.11): the walk for that name ends there.
  */
-function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
+export function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
     if (bindsArgumentsObject(scope, child, identifier.text) || scopeNames(scope).has(identifier.text)) return scope;
   return undefined;
@@ -657,6 +689,8 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
+  /** A nested declaration only reads its length and positions known to be present. */
+  boundedReads: boolean;
   /** (#8269) A `var` declarator, a plain `=` or a pattern names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
@@ -682,8 +716,8 @@ export const hasClassArgumentsFrame = (fn: ts.Node): boolean => hasArgumentsFram
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, (#8900) one in an
- * arrow, which captures the object, or for a declaration nested in a function or a block (lifted as a closure, which
- * builds no frame) any use.
+ * arrow, which captures the object, or for a declaration nested in a function or block any use. Its closure entry
+ * can replace the object with a frame once strictness and the entry bindings are known (#9874).
  */
 export function needsArgumentsObject(fn: ts.SignatureDeclaration): boolean {
   const { use, inArrow } = argumentsUsePlan(fn);
@@ -701,9 +735,6 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
  */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (!hasArgumentsFrame(fn) || !fn.body || !needsArgumentsObject(fn)) return false;
-  const { inArrow, rebinds } = argumentsUsePlan(fn);
-  // An arrow captures the object, not a binding that is written.
-  if (inArrow && rebinds) return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
   // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22), and none in class code.
@@ -779,6 +810,56 @@ export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObj
   return argumentsUsePlan(fn).use;
 }
 
+/** If a conjunction is true, each conjunct is true. Only a count of the same invocation proves presence. */
+function provesPosition(condition: ts.Expression, fn: ts.SignatureDeclaration, index: number): boolean {
+  const test = skipOuterExpressions(condition);
+  if (!ts.isBinaryExpression(test)) return false;
+  const { left, operatorToken, right } = test;
+  if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return provesPosition(left, fn, index) || provesPosition(right, fn, index);
+  const greater = operatorToken.kind === ts.SyntaxKind.GreaterThanToken;
+  if (!greater && operatorToken.kind !== ts.SyntaxKind.LessThanToken) return false;
+  const bound = skipOuterExpressions(greater ? right : left);
+  if (!ts.isNumericLiteral(bound) || !(Number(bound.text) >= index)) return false;
+  const receiver = argumentsLengthReceiver(skipOuterExpressions(greater ? left : right));
+  return receiver !== undefined && argumentsObjectOwner(receiver) === fn;
+}
+
+function usesArgumentsReceiver(target: ts.Expression): boolean {
+  const parent = target.parent;
+  return (
+    (ts.isCallExpression(parent) && parent.expression === target) ||
+    (ts.isTaggedTemplateExpression(parent) && parent.tag === target)
+  );
+}
+
+/** Optional chains need the base object. Type wrappers can conceal a call or assignment. */
+function plainArgumentRead(access: ts.Node): boolean {
+  if (!(ts.isElementAccessExpression(access) || ts.isPropertyAccessExpression(access)) || access.questionDotToken)
+    return false;
+  const target = outermostParenthesized(access);
+  return outermostTransparent(target) === target && !usesArgumentsReceiver(target);
+}
+
+/** Missing positions can have inherited getters which receive and can retain the real arguments object. */
+function guardedPosition(access: ts.Node, fn: ts.SignatureDeclaration, index: number): boolean {
+  for (let child = access; child !== fn; child = child.parent) {
+    const parent = child.parent;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.right === child &&
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      provesPosition(parent.left, fn, index)
+    )
+      return true;
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === child && provesPosition(parent.condition, fn, index))
+      return true;
+    if (ts.isIfStatement(parent) && parent.thenStatement === child && provesPosition(parent.expression, fn, index))
+      return true;
+  }
+  return false;
+}
+
 /**
  * (#7562) Classify uses of the implicit arguments object in the parameters, body and nested arrows. A length
  * read can use the entry count only if no initializer or write may replace the binding or change its length.
@@ -789,6 +870,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
   let computedReads = false;
+  let bounded = fn.parent !== undefined && isNestedDeclaration(fn);
   let rebinds = false;
   let inArrow = false;
   const writes = new Set<number>();
@@ -823,9 +905,12 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
           (deleted ? deletes : writes).add(index);
           use = "indexed";
         } else if (occurrenceIsWriteTarget(access, false)) use = "other";
-        else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
-        else if (index !== undefined || (key === "computed" && !deleted)) {
+        else if (argumentsLengthReceiver(access) === node) {
+          bounded &&= plainArgumentRead(access);
+          use = use === "none" ? "length" : use;
+        } else if (index !== undefined || (key === "computed" && !deleted)) {
           computedReads ||= key === "computed";
+          bounded &&= index !== undefined && plainArgumentRead(access) && guardedPosition(access, fn, index);
           use = "indexed";
         } else use = "other";
       }
@@ -835,10 +920,13 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
       );
   };
   forEachChild(fn, (child) => visit(child, false));
+  // (#10096) `{ function arguments() {} }` assigns the function to the entry's binding (B.3.3.1).
+  if (annexBBlockFunctions(fn).some((entry) => entry.writesVar && entry.declaration.name.text === "arguments"))
+    rebinds = initializesArguments = true;
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
   // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
-  // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
-  // "indexed" as before #7717 (a caller's over-arity call is planned, the read aborts its body); a computed read keeps
+  // can use the entry frame only for bounded reads (#9874). Its literal reads stay "indexed" so the caller plans
+  // for over-arity calls. A computed read keeps
   // the "other" it had before, the caller-side refusal and abort reason. Either symmetric rule would change existing
   // Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
@@ -850,7 +938,17 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   // (#8900) Such a body runs in a frame, which carries its entry's values, not its slots.
   if ((isAsyncFunction(fn) || isGeneratorFunction(fn)) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow };
+  const boundedReads =
+    bounded &&
+    use !== "none" &&
+    use !== "other" &&
+    !mutates &&
+    !rebinds &&
+    !inArrow &&
+    !isAsyncFunction(fn) &&
+    !isGeneratorFunction(fn) &&
+    isSimpleParameterList(fn.parameters);
+  const plan = { use, writes, deletes, extras, computedReads, rebinds, inArrow, boundedReads };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
@@ -891,19 +989,16 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
     access.expression.text !== "arguments"
   )
     return undefined;
-  const target = outermostParenthesized(access);
-  const user = target.parent;
-  if (
-    (ts.isCallExpression(user) && user.expression === target) ||
-    (ts.isTaggedTemplateExpression(user) && user.tag === target)
-  )
-    return undefined;
+  if (usesArgumentsReceiver(outermostParenthesized(access))) return undefined;
   for (let parent = access.parent; parent !== fn; parent = parent.parent)
     if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
   if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken)) return undefined;
   const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
   if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
+  // `arguments[Symbol.iterator]` is no position; the object answers it, and any other value a shadowed `Symbol` gives.
+  if (ts.isPropertyAccessExpression(key) && ts.isIdentifier(key.expression) && key.expression.text === "Symbol")
+    return undefined;
   if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (
@@ -940,15 +1035,6 @@ export function argumentsLengthReceiver(access: ts.Node): ts.Identifier | undefi
   if (ts.isPropertyAccessExpression(access)) return access.name.text === "length" ? receiver : undefined;
   const key = access.argumentExpression;
   return ts.isStringLiteralLike(key) && key.text === "length" ? receiver : undefined;
-}
-
-/** A literal length read that selection can supply from this function's entry count. */
-export function readsArgumentsEntryLength(access: ts.Expression, owner: ts.SignatureDeclaration | null): boolean {
-  if (owner === null || (ts.isElementAccessExpression(access) && access.questionDotToken)) return false;
-  const receiver = argumentsLengthReceiver(access);
-  return (
-    receiver !== undefined && argumentsObjectOwner(receiver) === owner && ownArgumentsObjectUse(owner) === "length"
-  );
 }
 
 /** Whether a `with` statement of `fn` holds `node`, so that its object may bind the name first. */

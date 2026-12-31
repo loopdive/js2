@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8903) §21.4.4.45 Date.prototype[@@toPrimitive], which a program that reads the key by name holds
- * (`SPELLED_SYMBOL_KEYED_VALUES`).
+ * (#8903) §21.4.4.45 Date.prototype[@@toPrimitive], which a program that reads the key holds
+ * (`ProgramObjects.symbolKeys`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";

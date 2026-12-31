@@ -53,6 +53,17 @@ export function forEachOwnScopeUse<T>(
   return undefined;
 }
 
+/** Whether code in the scope `roots` belong to reads how its function was called: its receiver, arguments or `new.target`. */
+export const readsOwnCall = (roots: readonly ts.Node[]): boolean =>
+  forEachOwnScopeUse(roots, isOfTheCall, () => true) === true;
+
+/** Whether `node` asks how its function was called: `this`, `super`, `new.target` or `arguments`. */
+export const isOfTheCall = (node: ts.Node): boolean =>
+  ts.isMetaProperty(node) ||
+  node.kind === ts.SyntaxKind.ThisKeyword ||
+  node.kind === ts.SyntaxKind.SuperKeyword ||
+  (ts.isIdentifier(node) && node.text === "arguments");
+
 const isThisUse = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || isDirectEvalCall(node);
 
 /**
@@ -87,15 +98,6 @@ export function ownThisBinder(
     path.add(node);
   }
   return undefined;
-}
-
-/**
- * Return one `this` node belonging to the scanned lexical function body. The node is used when codegen must
- * materialize a lexical receiver so source-sensitive sloppy-IIFE rules see the original AST position rather than a
- * detached synthetic node.
- */
-export function findOwnThisReference(node: ts.Node): ts.Expression | undefined {
-  return forEachOwnThis(node, (use) => (use.kind === ts.SyntaxKind.ThisKeyword ? use : undefined));
 }
 
 /**

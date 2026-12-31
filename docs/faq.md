@@ -2,9 +2,9 @@
 
 ## Why is a language superset or subset insufficient?
 
-**js2** is in the direct ahead-of-time compilation category. It compiles
-JavaScript and TypeScript source to WebAssembly GC without embedding a
-JavaScript interpreter or a full JavaScript engine in the output module.
+**js2** compiles JavaScript and TypeScript ahead of time. The `js2` command
+defaults to a native executable with linear memory. The `js2wasm` command and
+the library API default to WasmGC. Both backends aim to preserve ECMAScript behaviour.
 
 - **Bundled interpreters** package a JavaScript interpreter into the Wasm module
   and run the user's program inside it. That can provide broad compatibility,
@@ -25,32 +25,28 @@ treated as proof that JavaScript runtime behavior has changed.
 
 ## What about the dynamic parts of JavaScript?
 
-Yes. `js2` is still an active compiler effort, so compatibility is incomplete
-today, but the project is driven by ECMAScript semantics and Test262
-conformance rather than by defining a permanent JavaScript-like subset.
+The compiler uses checks and dynamic representations when it cannot prove the
+type or layout of a value. The [compiler tour](compiler.md#how-values-reach-memory)
+uses one property read to illustrate why a known field position does not
+guarantee a known field value.
 
-Some dynamic features require guards, boxed representations, host fallbacks, or
-separately compiled units. The goal is to isolate those costs to the regions
-that need them instead of forcing all code through a bundled runtime.
+js2 compiles `eval` and `new Function` ahead of time where it can work out the
+string, including [sets of possible strings](../tests/issue-9378-texts-passed-to-eval.test.ts).
+A string that only run time knows brings QuickJS into the module, which
+interprets it ([limits](run-time-code.md)). A successful build can still
+contain operations that throw when reached.
 
 ## Does js2 trust TypeScript types?
 
-No. TypeScript annotations can help seed analysis, but they are not ground truth.
-JavaScript semantics still win.
+On the default IR path the checker reads the TypeScript source before
+[conversion to JavaScript](../src/ir-option/javascript-program.ts). A type
+annotation alone cannot justify changing an internal operation. For example,
+when `f(x: number)` returns `x + 1`, the internal call `f("5" as any)` should
+produce `"51"`. Export signatures also describe the calling convention, so a
+host invoking a raw numeric export can see different conversions. Use the
+[loader](getting-started.md#pass-strings-arrays-and-objects) for data values.
 
-`js2` specializes only where whole-program analysis proves useful invariants.
-At dynamic or untyped boundaries, the compiler inserts guards, normalizes
-values, falls back to dynamic representations, or delegates to host imports when
-needed.
-
-The new compiler path (the IR) goes further: there a declared type is only a
-hint. A program whose types are wrong at run time does what its JavaScript does,
-with no error and no conversion. For example, `f("5" as any)` with
-`function f(x: number) { return x + 1; }` answers `"51"`. What the compiler relies
-on for speed is what it proves from the values. Only the functions the entry
-module exports keep their types, because the host calls them by those.
-
-### The one opt-in exception: `type i32 = number`
+### Opting into numeric conversions with `type i32 = number`
 
 Declaring `type i32 = number` and annotating a binding, parameter, field or
 return type with `i32` asks for a Wasm `i32` slot instead of an `f64`. That
@@ -64,10 +60,10 @@ follows (ECMAScript ToInt32):
 | `NaN`, `Infinity`, `-Infinity` | `0` (so an `i32` division by zero is `0`) |
 | `-0` | `+0` |
 
-On the current default path, arithmetic between two `i32` operands stays in i32 and wraps on overflow. Plain
+On the legacy direct path, arithmetic between two `i32` operands stays in i32 and wraps on overflow. Plain
 `number` bindings keep full IEEE-754 semantics.
 
-The new compiler path (the IR) takes `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+The default IR path takes `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
 `f32` and `f64` as aliases of `number`, and `i64` and `u64` as aliases of
 `bigint`. There a value is converted when it is stored, and arithmetic stays
 JavaScript's until then: `a * b` of two `i32` is a `number`, and `const c: i32 =
@@ -77,15 +73,13 @@ such as an optional parameter or a destructuring assignment into an `i32`, is a
 compile error. A store that names no field is not converted: through a computed
 key (`p[k] = v`), a value of type `any` or `Object.assign`.
 
-## Why do you not implement your own GC in linear memory?
+## How does linear memory differ from WasmGC?
 
-Without WasmGC, a JavaScript compiler usually needs a custom object heap in
-linear memory or a bundled runtime that manages its own objects. WasmGC gives
-the compiler host-managed structs, arrays, references, and function references
-that can represent many JavaScript object shapes more directly.
-
-That makes `js2` a WasmGC-native compiler, not just a JavaScript engine packaged
-for Wasm.
+With WasmGC, the engine manages structs, arrays and references. With linear
+memory, the compiler implements object layout and access through addresses.
+The [same neutral field read](architecture/neutral-object-operations.md)
+can become a `struct.get` instruction or a memory load. Both backends are
+available on the [default compiler path](compiler.md#output-and-execution).
 
 ## Does "no bundled runtime" mean no helper code at all?
 

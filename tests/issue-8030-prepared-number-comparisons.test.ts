@@ -8,6 +8,7 @@ import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { codeOf, lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -15,8 +16,8 @@ const script = `
   function note(value) { out += "|" + value; }
   function atLeast(o) { return o.amount >= 11; }
   function below(o) { return o.amount < 0; }
-  function upper(o) { return o.amount <= 2147483647; }
-  function lower(o) { return o.amount > -2147483648; }
+  function upper(o) { return o.amount <= 1073741823; }
+  function lower(o) { return o.amount > -1073741823; }
   function difference(o) { return o.amount - 11; }
   function fractional(o) { return o.amount < 1.5; }
   function beyond(o) { return o.amount >= 2147483648; }
@@ -43,13 +44,18 @@ const script = `
   catch (e) { note(e); }
 `;
 
-function conversion(mod: WasmModule, name: string) {
-  const fn = mod.functions.find((item) => item.name === name);
+function conversions(mod: WasmModule, name: string) {
+  const fn = codeOf(mod, name);
   if (!fn) throw new Error("Missing " + name);
   const arms: Extract<Instr, { op: "if" }>[] = [];
   walkInstructionDag(fn.body, (op) => {
     if (op.op === "if" && op.then.some((item) => item.op === "i31.get_s")) arms.push(op);
   });
+  return arms;
+}
+
+function conversion(mod: WasmModule, name: string) {
+  const arms = conversions(mod, name);
   expect(arms, name).toHaveLength(1);
   return arms[0]!;
 }
@@ -69,7 +75,7 @@ it("compares signed i31 properties directly and preserves coercions and exceptio
     expect(WebAssembly.Module.imports(wasm)).toEqual([]);
     (new WebAssembly.Instance(wasm).exports.__module_init as () => void)();
 
-    const mod = structuredClone(emission.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(emission)!);
     const guard = conversion(mod, "atLeast");
     expect(guard.then.slice(-3)).toMatchObject([
       { op: "i31.get_s" },
@@ -80,9 +86,8 @@ it("compares signed i31 properties directly and preserves coercions and exceptio
     expect(conversion(mod, "below").then.at(-1)?.op).toBe("i32.lt_s");
     expect(conversion(mod, "upper").then.at(-1)?.op).toBe("i32.le_s");
     expect(conversion(mod, "lower").then.at(-1)?.op).toBe("i32.gt_s");
-    for (const name of ["difference", "fractional", "beyond"]) {
-      expect(conversion(mod, name).then.at(-1)?.op).toBe("f64.convert_i32_s");
-    }
+    // Constants that no small integer equals, and arithmetic, take the number of the value.
+    for (const name of ["difference", "fractional", "beyond"]) expect(conversions(mod, name), name).toEqual([]);
 
     // Record runtime activation independently from the uninstrumented agreement check.
     guard.then.unshift(...counter(mod, "signed"));

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — a small operating system</title>
+    <meta
+      name="description"
+      content="A terminal in your browser whose programs are WebAssembly modules. Edit one while it runs: js2 compiles that file alone, links it, and optimizes the whole program in the background."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../shared/demo.css" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>A small operating system</h1>
+      <p>
+        Its programs are TypeScript, JavaScript and Python files, and js2 compiles each file to a WebAssembly module of
+        its own, here in your browser. Change one while it runs: only that file is compiled again and linked with the
+        rest. Meanwhile js2 optimizes the whole program as one module and swaps it in.
+      </p>
+    </header>
+
+    <main>
+      <div id="tries" class="actions">
+        <button type="button" disabled>donut</button>
+        <button type="button" disabled>prices</button>
+        <button type="button" disabled>cat home/notes.txt | words</button>
+        <button type="button" disabled>echo 3 4 8 | average</button>
+        <button type="button" disabled>ship donut</button>
+        <button type="button" disabled data-file="lib/shade.ts" data-from='".,-~:;=!*#$@"' data-to='" ░▒▓█"'>
+          Edit: other shades
+        </button>
+        <button
+          type="button"
+          disabled
+          data-file="lib/shade.ts"
+          data-from="export function shade(light: number): string {"
+          data-to='import { read } from "system";
+
+export function shade(light: number): string {
+  read("home/notes.txt");'
+        >
+          Edit: a module that reads your notes
+        </button>
+      </div>
+      <div class="desk">
+        <div id="terminal" class="terminal"></div>
+        <div id="files" class="files"></div>
+      </div>
+      <div id="windows" class="windows"></div>
+
+      <section>
+        <h2>What the system did</h2>
+        <ul id="notes" class="notes" role="log"></ul>
+      </section>
+
+      <section>
+        <h2>How it works</h2>
+        <ul>
+          <li>
+            <strong>Linked first.</strong>
+            Every file is compiled alone, so an edit costs one file. At the start of a program the page connects its
+            modules. A call from one to another goes through the page, which is slow but needs no compiling.
+          </li>
+          <li>
+            <strong>Optimized behind it.</strong>
+            A second worker compiles the program with all its files as one module, where such a call can disappear. The
+            page swaps it in, also into a program that runs. Both forms copy what crosses between two files, so they
+            give the same results.
+          </li>
+          <li>
+            <strong>Kept.</strong>
+            Your browser stores each module under a digest of its sources. The next start of the program compiles
+            nothing, and
+            <code>ship</code>
+            puts the optimized module into one HTML file that runs without js2.
+          </li>
+          <li>
+            <strong>Permissions for each file.</strong>
+            Code can only compute until you allow its file more. A module does not get the permissions of the program
+            that uses it, in neither form.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>What is isolated, and what is not</h2>
+        <ul>
+          <li>
+            While modules are linked, each has its own objects and built-ins, and the WebAssembly engine keeps them
+            apart. The only way out is one function of this page.
+          </li>
+          <li>
+            In the optimized form the files of a program share one module. What keeps them apart there is js2: no file
+            gets a reference to an object of another, the built-in objects are frozen, and
+            <code>eval</code>
+            and
+            <code>globalThis</code>
+            are refused. This is not proven, and nobody outside the project has reviewed it.
+          </li>
+          <li>
+            Permissions are coarse: a file that may read can read all files, and one that may write can change all in
+            <code>home/</code>
+            . Without any, code can still print and use random numbers. A program can also run forever. It is in a
+            worker of its own, so you can end it with Ctrl+C or Close.
+          </li>
+          <li>
+            The terminal, the permissions and the linker are JavaScript of this page. It is no operating system for a
+            computer: there are no drivers, and the files are in your browser's storage. If this page is open twice, the
+            last change wins.
+          </li>
+          <li>
+            Files import functions by their names. Only data crosses between them, no functions or class instances.
+            Python files can be imported but cannot import other files yet.
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The page is
+        <code>website/demos/operating-system</code>
+        in the js2 repository. The
+        <a href="../module-sandbox/">module sandbox</a>
+        shows what walls between modules cost.
+      </p>
+    </footer>
+
+    <script type="module" src="../../components/site-nav.js"></script>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>

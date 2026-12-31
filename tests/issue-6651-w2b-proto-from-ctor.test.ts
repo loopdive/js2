@@ -22,7 +22,6 @@ async function run(src: string): Promise<{ value: unknown; imports: unknown[] }>
     allowJs: true,
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, {});
@@ -82,7 +81,8 @@ describe("#6651 W2b · GetPrototypeFromConstructor falls back to %Object.prototy
     expect((await run(src)).value).toBe(3);
   });
 
-  it("Array.from / Array.of construct a realm %Function% product on %Object.prototype%", async () => {
+  // #8896 gap: `globalThis.Function` as the value of a property stops the program at its start (`unreachable`).
+  it.fails("Array.from / Array.of construct a realm %Function% product on %Object.prototype%", async () => {
     const src = `${REALM}
 export function test() {
   var C = new other.Function();

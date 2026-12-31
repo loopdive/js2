@@ -7,28 +7,6 @@ import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { FrameKind } from "./generator-closures.js";
 
-/**
- * (#7857) Generator selector evidence. A lane with no IR lowering for a sync generator (#7850) sets it, so its
- * selector refuses the declaration instead of claiming it and failing at build. Generator methods are refused on every
- * lane until the class enabler lands (#7838).
- */
-export interface IrGeneratorSelectionOptions {
-  readonly refusesGeneratorFunctions?: true;
-}
-
-/**
- * Why the selector refuses a sync generator function, or undefined when it may claim it. (Async generators are
- * refused earlier, with the async functions.) A generator method needs the class enabler (#1370 Phase D, #7838); a
- * sync `function*` is refused where `refusesGeneratorFunctions` is set.
- */
-export function generatorSelectionRefusal(
-  isMethod: boolean,
-  options: IrGeneratorSelectionOptions | undefined,
-): "deferred-feature" | "generator-function" | undefined {
-  if (isMethod) return "deferred-feature";
-  return options?.refusesGeneratorFunctions ? "generator-function" : undefined;
-}
-
 /** (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set. */
 export interface IrGeneratorLoweringOptions {
   readonly lowersGeneratorFunctions?: true;

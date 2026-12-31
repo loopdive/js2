@@ -20,6 +20,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /** Every WASI preview1 function as a no-op returning errno 0. */
 const WASI_STUB = { wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }) } as WebAssembly.Imports;
@@ -64,23 +65,6 @@ describe("#1536 Phase 2 — native Error `$name` materialization (standalone)", 
     expect(test()).toBe(42);
   });
 
-  it("all standard Error subclasses construct with their name string (valid Wasm)", async () => {
-    // Each constructor must emit valid Wasm with its own name materialized.
-    const names = ["Error", "TypeError", "RangeError", "SyntaxError", "URIError", "EvalError", "ReferenceError"];
-    for (const n of names) {
-      const src = `
-        export function test(): number {
-          try { throw new ${n}("x"); } catch (e) { return (e as any).name === "${n}" ? 1 : 0; }
-        }
-      `;
-      const r = await compile(src, { target: "wasi" });
-      expect(r.success, `${n} compiles`).toBe(true);
-      expect(r.wat ?? "", `${n} ctor present`).toContain(`(func $__new_${n}`);
-      const { instance } = await WebAssembly.instantiate(r.binary, WASI_STUB);
-      expect((instance.exports.test as () => number)(), `${n} name materialized`).toBe(1);
-    }
-  });
-
   it("the `--target standalone` path also materializes the name", async () => {
     const src = `
       export function test(): number {
@@ -115,28 +99,6 @@ describe("#1536 Gap #1 — native Error `.stack` field (standalone)", () => {
     expect((instance.exports.test as () => number)()).toBe(1);
   });
 
-  it("reading `error.stack` standalone compiles, validates, and does not trap", async () => {
-    // `.stack` is non-standard and initialized to null (≈ undefined). The read
-    // must lower to the `$Error_struct` fast path (struct.get fieldIdx 3), NOT
-    // the host `__extern_get` import, and must not trap at runtime.
-    const src = `
-      export function test(): number {
-        const e = new Error("boom");
-        const s = e.stack;
-        // Touch the value in a way that doesn't deref it: a null/undefined
-        // .stack is falsy, so this returns 5 without trapping.
-        return s ? 9 : 5;
-      }
-    `;
-    const r = await compile(src, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const envImports = r.imports.filter((i) => i.module === "env").map((i) => i.name);
-    expect(envImports).not.toContain("__extern_get");
-    expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(5);
-  });
-
   it("`.message` and `.name` field indices are unchanged by the new `.stack` field", async () => {
     // Regression guard: adding $stack at fieldIdx 3 must keep message=1/name=2.
     // The construct+throw+catch path (which reads no fields) still runs, and
@@ -153,4 +115,69 @@ describe("#1536 Gap #1 — native Error `.stack` field (standalone)", () => {
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports.test as () => number)()).toBe(3);
   });
+});
+
+describe("#1536 Phase 2 — native Error `$name` materialization (standalone)", () => {
+  itAnswersAsNode([
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm)",
+      `export function test(): number {
+  try { throw new Error("x"); } catch (e) { return (e as any).name === "Error" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (2)",
+      `export function test(): number {
+  try { throw new TypeError("x"); } catch (e) { return (e as any).name === "TypeError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (3)",
+      `export function test(): number {
+  try { throw new RangeError("x"); } catch (e) { return (e as any).name === "RangeError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (4)",
+      `export function test(): number {
+  try { throw new SyntaxError("x"); } catch (e) { return (e as any).name === "SyntaxError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (5)",
+      `export function test(): number {
+  try { throw new URIError("x"); } catch (e) { return (e as any).name === "URIError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (6)",
+      `export function test(): number {
+  try { throw new EvalError("x"); } catch (e) { return (e as any).name === "EvalError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "all standard Error subclasses construct with their name string (valid Wasm) (7)",
+      `export function test(): number {
+  try { throw new ReferenceError("x"); } catch (e) { return (e as any).name === "ReferenceError" ? 1 : 0; }
+}`,
+      { test: [] },
+    ],
+    [
+      "reading `error.stack` standalone compiles, validates, and does not trap",
+      `export function test(): number {
+  const e = new Error("boom");
+  const s = e.stack;
+  // Touch the value in a way that doesn't deref it: a null/undefined
+  // .stack is falsy, so this returns 5 without trapping.
+  return s ? 9 : 5;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

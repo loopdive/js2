@@ -10,7 +10,7 @@
  * then answers ToString of that primitive. A call tests them in turn ({@link builtinMethodChain}), so an override of
  * any of them is a source function the dispatcher calls.
  */
-import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { BRANDS_BELOW_PROXY, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
@@ -40,6 +40,7 @@ import {
   MEMBER_ACCESS_ARM,
   holdsFamily,
   isOrdinaryObject,
+  madeObjectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -51,7 +52,7 @@ import { arrayToString } from "./dynamic-array-join.js";
 import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
-import { bigintMethodAnswer } from "./dynamic-bigint.js";
+import { bigintMethodAnswer, bigintToLocaleString } from "./dynamic-bigint.js";
 import { symbolMethodAnswer } from "./dynamic-symbol.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { dateMethodAnswer } from "./dynamic-date.js";
@@ -81,6 +82,18 @@ export type BuiltinMethodBuilders = ObjectStaticBuilders;
 
 const PRIMITIVES = Object.keys(WRAPPER_OF_PRIMITIVE) as CarrierKind[];
 
+/** Whether `method` is the realm's function object `id` (SameValue). */
+export function isRealmFunction(
+  b: ChainBuilders,
+  instr: IrInstr,
+  id: string,
+  method: IrValueId,
+): Omit<BuiltinMethodTest, "answer"> {
+  const [builtin, cond] = [b.fresh(), b.fresh()];
+  const equals = b.intrinsic(instr, "js.value.strict_eq", [method, builtin], cond);
+  return { instrs: [...b.realmIntrinsic(id, builtin), equals], cond };
+}
+
 /**
  * Whether `method` is the realm's function object `id` (SameValue), or (#8157) any of the function objects `id`,
  * answering `answer`.
@@ -92,12 +105,9 @@ export function identityTest(
   method: IrValueId,
   answer: Arm,
 ): BuiltinMethodTest {
-  const instrs: IrInstr[] = [];
-  const conds = (typeof id === "string" ? [id] : id).map((each) => {
-    const [builtin, cond] = [b.fresh(), b.fresh()];
-    instrs.push(...b.realmIntrinsic(each, builtin), b.intrinsic(instr, "js.value.strict_eq", [method, builtin], cond));
-    return cond;
-  });
+  const tests = (typeof id === "string" ? [id] : id).map((each) => isRealmFunction(b, instr, each, method));
+  const instrs = tests.flatMap((test) => test.instrs);
+  const conds = tests.map((test) => test.cond);
   const cond = conds.reduce((any, next) => {
     const either = b.fresh();
     instrs.push({ kind: "binary", op: "i32.or", lhs: any, rhs: next, result: either, resultType: BOOLEAN });
@@ -132,6 +142,15 @@ export const numberMethodRung = (name: Parameters<typeof numberDecimalFormat>[2]
  */
 export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] => [
   ...(program.objects.wrappers.has("Number") ? [numberMethodRung(BUILTIN_RUNG_NAMES.localeString)] : []),
+  ...(holdsFamily(program, "bigint")
+    ? [
+        identityRung(
+          realmMethodId(primitivePrototypeName("bigint"), BUILTIN_RUNG_NAMES.localeString),
+          (b, call, r) => bigintToLocaleString(b, call, receiverKinds(b, call.receiver, call.detached), r),
+          { name: BUILTIN_RUNG_NAMES.localeString },
+        ),
+      ]
+    : []),
   ...(holdsFamily(program, "object")
     ? [
         identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
@@ -142,7 +161,7 @@ export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] =
 ];
 
 /**
- * The kinds the `this` of a built-in's call may hold: any for a `detached` call (the built-in caller's); else never
+ * The kinds the `this` of a built-in's call may hold: any for a `detached` call (one through a value); else never
  * `undefined` or `null`, since the [[Get]] that read the callee of a method call threw for them and ToPrimitive
  * converts an object.
  */
@@ -179,12 +198,36 @@ export const whereBranded =
       type,
     );
 
+/** The builders of a brand test, which asks the program whether an ordinary object may be of the proxy kind. */
+export type BrandBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "program">;
+
+/**
+ * {@link branded} of a `value` of the proxy kind: an object made ordinary, whose prototypes end at a proxy, keeps its slots;
+ * a proxy has none.
+ */
+export const brandedRecord = (
+  b: BrandBuilders,
+  value: IrValueId,
+  brand: RealmBrand,
+  then: Arm,
+  otherwise: Arm,
+): Arm => {
+  if (!madeObjectKinds(b.program).includes("proxy")) return otherwise;
+  return (r) => {
+    const own = b.fresh();
+    return [
+      realmCall("js.object.is-ordinary-carrier", [value], own),
+      b.branch(own, branded(b, value, brand, then, otherwise), otherwise, r, CARRIER),
+    ];
+  };
+};
+
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
  * (§10.1.15), into `result`.
  */
 export function requireBrand(
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   value: IrValueId,
   kinds: readonly CarrierKind[],
@@ -198,7 +241,11 @@ export function requireBrand(
     instr,
     value,
     result,
-    (kind, r) => (isOrdinaryObject(kind) ? branded(b, value, brand, whole, mismatch)(r) : mismatch(r)),
+    (kind, r) => {
+      if (isOrdinaryObject(kind)) return branded(b, value, brand, whole, mismatch)(r);
+      const mayBrand = kind === "proxy" && BRANDS_BELOW_PROXY.includes(brand);
+      return (mayBrand ? brandedRecord(b, value, brand, whole, mismatch) : mismatch)(r);
+    },
     kinds,
     CARRIER,
   );
@@ -209,7 +256,7 @@ export function requireBrand(
  * TypeError: RequireInternalSlot, and (#8070) ValidateTypedArray's first step (its bounds: `requireInBounds`).
  */
 export function requireReceiverBrand(
-  b: ChainBuilders,
+  b: BrandBuilders,
   { instr, receiver, detached }: Pick<BuiltinCall, "receiver" | "detached"> & { readonly instr: IrInstr },
   brand: RealmBrand,
   prototype: string,
@@ -377,7 +424,7 @@ function objectPrototypeMethodTest(
 
 /**
  * A call of a conversion method read as `method`: its `this`, the argument Number.prototype.toString reads as its
- * radix, and (#7557) whether `this` may be any value (`detached`: the built-in caller's).
+ * radix, and (#7557) whether `this` may be any value (`detached`: the call is through a value).
  */
 export interface ConversionCall {
   readonly instr: IrInstr;

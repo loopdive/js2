@@ -16,9 +16,7 @@
  * identically, which is why the fix resolves the alias through the checker
  * rather than adding more names to the text switch.
  *
- * The linear lane represents every JS number as `f64`. `type i32 = number` is,
- * to TypeScript, exactly `number`, so it lowers as `number` here: valid and
- * numerically correct, just without the GC lane's native-i32 *optimisation*.
+ * (#8930) An alias named after a width converts what is stored in it, on every target.
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -77,23 +75,20 @@ export function seven(): i32 { return 7; }
     expect(exports.seven()).toBe(7);
   });
 
-  it("keeps fractional values — the alias does not silently truncate", async () => {
-    // The linear lane holds numbers as f64. `type i32 = number` is a hint the
-    // backend is free to ignore; what it must never do is emit invalid bytes
-    // or quietly change the arithmetic to something the source did not ask for.
+  it("converts to the width that the alias names (#8930)", async () => {
     const exports = await linearExports(`
 type i32 = number;
 export function half(a: i32): i32 { return a / 2; }
 `);
-    expect(exports.half(7)).toBe(3.5);
+    expect(exports.half(7)).toBe(3);
   });
 
-  it("is not i32-specific: a domain alias of number behaves the same", async () => {
+  it("is not i32-specific, and an alias that names no width keeps fractions", async () => {
     const exports = await linearExports(`
 type Meters = number;
-export function grow(a: Meters): Meters { return a + 1; }
+export function half(a: Meters): Meters { return a / 2; }
 `);
-    expect(exports.grow(41)).toBe(42);
+    expect(exports.half(7)).toBe(3.5);
   });
 
   it("handles the other native-width aliases", async () => {

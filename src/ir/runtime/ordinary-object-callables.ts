@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { perArrayLiteral } from "../../shared/contracts/array-literals.js";
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { perSystemContract } from "../../shared/contracts/system-calls.js";
+import { perSystemContract, systemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -29,6 +30,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 const EXTERNAL: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 const FLAGS: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+const STRING: IrType = Object.freeze({ kind: "string" });
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 function declaration(
@@ -77,6 +79,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7934) The realm's interned well-known Symbol of an id (`WELL_KNOWN_SYMBOL_IDS`).
   "js.object.well-known-symbol": declaration("js.object.well-known-symbol", [I32], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // Diagnostic lookup. Never invokes a getter or proxy trap.
+  "js.object.data-property": declaration("js.object.data-property", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8552) Get, HasProperty, Set, CreateDataProperty and Delete of ToString(index), the object being the receiver. The
   // index is an integral Number from 0 to 2^53 - 1; -0 is the key "0".
   "js.object.get-index": declaration("js.object.get-index", [EXTERNAL, FLAGS], [EXTERNAL]),
@@ -87,11 +91,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#10025) Whether the elements of one dense array went behind the last element of another at once.
+  "js.object.try-append-range": declaration(
+    "js.object.try-append-range",
+    [EXTERNAL, FLAGS, EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
   // place of such elements, NaN where there is none.
   "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
   "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
+  "js.object.dense-unit": declaration("js.object.dense-unit", [EXTERNAL, I32], [I32]),
   "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
+  // (#9598) The element of a dense array at an index, null for a hole, an index past the end and any other value.
+  "js.object.dense-element": declaration("js.object.dense-element", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -120,7 +133,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
+  // 1 for an own property of a plain object or array, 0 for none, 2 where `js.object.has-own` has to answer.
+  "js.object.try-array-has-own": declaration("js.object.try-array-has-own", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-fixed-data": declaration("js.object.try-read-fixed-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-array-test": declaration("js.object.try-read-array-test", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
   "js.object.try-write-own-data": declaration(
     "js.object.try-write-own-data",
@@ -272,13 +290,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
-  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
-  // resizable one answers a resizable one.
-  "js.object.transfer-array-buffer": declaration(
-    "js.object.transfer-array-buffer",
-    [EXTERNAL, FLAGS, BOOLEAN],
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), and what it answers
+  // (`BUFFER_TRANSFER_MODE`).
+  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
+  // (#9725) An immutable copy of an ArrayBuffer's bytes: from an index, their count, and the end that it must still
+  // reach; and whether a buffer, or the one that a view is on, is immutable.
+  "js.object.buffer-slice-immutable": declaration(
+    "js.object.buffer-slice-immutable",
+    [EXTERNAL, FLAGS, FLAGS, FLAGS],
     [EXTERNAL],
   ),
+  "js.object.buffer-is-immutable": declaration("js.object.buffer-is-immutable", [EXTERNAL], [BOOLEAN]),
   // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
   // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
   "js.object.create-resizable-array-buffer": declaration(
@@ -297,6 +319,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.grow-shared-array-buffer": declaration("js.object.grow-shared-array-buffer", [EXTERNAL, FLAGS], []),
+  // (#10122) Shared buffers in a memory with other programs: a buffer's name in all of them and another buffer by its name;
+  // the write of a converted value where the element holds the bits of another; a waiter for such an element (0 where it is
+  // another value), the number of waiters woken, whether one is, and whether it was when it left; and what tells this
+  // program that one of its waiters is woken, with the wait for that, in milliseconds.
+  "js.object.shared-buffer-name": declaration("js.object.shared-buffer-name", [EXTERNAL], [FLAGS]),
+  "js.object.shared-buffer-named": declaration("js.object.shared-buffer-named", [FLAGS], [EXTERNAL]),
+  "js.object.shared-element-replace": declaration(
+    "js.object.shared-element-replace",
+    [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.shared-element-wait": declaration("js.object.shared-element-wait", [EXTERNAL, FLAGS, EXTERNAL], [FLAGS]),
+  "js.object.shared-element-notify": declaration("js.object.shared-element-notify", [EXTERNAL, FLAGS, FLAGS], [FLAGS]),
+  "js.object.shared-waiter-woken": declaration("js.object.shared-waiter-woken", [FLAGS], [BOOLEAN]),
+  "js.object.shared-waiter-leave": declaration("js.object.shared-waiter-leave", [FLAGS], [BOOLEAN]),
+  "js.object.shared-mail": declaration("js.object.shared-mail", [], [FLAGS]),
+  "js.object.shared-mail-wait": declaration("js.object.shared-mail-wait", [FLAGS, FLAGS], []),
+  // (#10123) A question to the host of the threads (`thread-host.ts`).
+  "js.object.ask-threads": declaration("js.object.ask-threads", [FLAGS, FLAGS, FLAGS], [FLAGS]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
   // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
@@ -368,6 +409,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
   "js.object.create-linked": declaration("js.object.create-linked", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-link": declaration("js.object.proxy-link", [EXTERNAL], [EXTERNAL]),
+  "js.object.closes-cycle": declaration("js.object.closes-cycle", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.link-proxy": declaration("js.object.link-proxy", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.proxy-revoke": declaration("js.object.proxy-revoke", [EXTERNAL, EXTERNAL], []),
   "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
   // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
@@ -405,6 +448,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // already converted `message`, or none for null; and the text of an error with a
   // converted `name` and `message` (§20.5.3.4 steps 7 to 9).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
+  // (#10075) The error that JavaScript sees where another language raised `name` with `message`.
+  "js.object.create-raised-error": declaration("js.object.create-raised-error", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,
   // `name` (a native string) and, for a constructor ((#7840) its `FUNCTION_CONSTRUCTOR_KIND`), `prototype`
@@ -450,6 +495,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9968) A fresh realm array of a plain object's own values, null where reading them could run code.
+  "js.object.try-own-values": declaration("js.object.try-own-values", [EXTERNAL], [EXTERNAL]),
+  // (#10006) The same of its entries, each a new array of key and value.
+  "js.object.try-own-entries": declaration("js.object.try-own-entries", [EXTERNAL], [EXTERNAL]),
+  // (#10000) Copies a plain object's own properties onto the object of a literal or a rest element, but those whose
+  // keys the argument vector or null after it holds; false where that could run code.
+  "js.object.try-copy-own": declaration("js.object.try-copy-own", [EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#10006) One source of `Object.assign` and its target; false where that could run code.
+  "js.object.try-assign-own": declaration("js.object.try-assign-own", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#9545) Makes a string what `RegExp.input` answers until the next match.
@@ -601,13 +655,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
   "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
+  "js.object.built-in-name": declaration("js.object.built-in-name", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
     [],
   ),
-  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
+  "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [STRING, I32], [FLAGS]),
+  // (#9133) What the read consists of (`read-flat-strings.ts`): is the string flat, the flat one with its characters,
+  // and the unit of a flat string at one of its indices.
+  "js.object.string-is-flat": declaration("js.object.string-is-flat", [STRING], [BOOLEAN]),
+  "js.object.string-flatten": declaration("js.object.string-flatten", [STRING], [STRING]),
+  "js.object.flat-string-unit": declaration("js.object.flat-string-unit", [STRING, I32], [I32]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
+  "js.object.string-index-of-unit": declaration("js.object.string-index-of-unit", [STRING, I32], [I32]),
   "js.object.string-primitive-index": declaration("js.object.string-primitive-index", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.string-split": declaration("js.object.string-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
@@ -641,8 +702,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.for-in-keys": declaration("js.object.for-in-keys", [EXTERNAL], [EXTERNAL]),
   "js.object.key-list-create": declaration("js.object.key-list-create", [], [EXTERNAL]),
   "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
+  // A sum misses with NaN, a count with a negative integer. Both resume the original loop.
+  "js.object.try-sum-integers": declaration("js.object.try-sum-integers", [EXTERNAL], [FLAGS]),
+  "js.object.try-count-truthy": declaration("js.object.try-count-truthy", [EXTERNAL], [I32]),
+  "js.object.try-joined-key-length": declaration("js.object.try-joined-key-length", [EXTERNAL, I32], [I32]),
+  "js.object.try-joined-keys": declaration("js.object.try-joined-keys", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
+  ...perArrayLiteral((name, length) =>
+    declaration(
+      name,
+      Array.from({ length }, () => EXTERNAL),
+      [EXTERNAL],
+    ),
+  ),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
@@ -653,6 +726,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8423) The first RegExp takes the second's matcher, with its source and flags: RegExpInitialize of an object that
   // exists. It answers the first.
   "js.object.regexp-adopt-matcher": declaration("js.object.regexp-adopt-matcher", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.regexp-recompiles": declaration("js.object.regexp-recompiles", [EXTERNAL], [BOOLEAN]),
+  "js.object.regexp-disown": declaration("js.object.regexp-disown", [EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),
@@ -687,8 +762,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
-  // (#8903) Whether every code unit of a string is below a limit.
-  "js.object.string-normalized-below": declaration("js.object.string-normalized-below", [EXTERNAL, I32], [BOOLEAN]),
+  // (#9723) A string in the normalization form of a number (`NORMALIZATION_FORMS`).
+  "js.object.string-normalize": declaration("js.object.string-normalize", [EXTERNAL, I32], [EXTERNAL]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
   // (#8920) The environment's time (`host-time.ts`).
@@ -697,7 +772,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.intl": declaration("js.object.intl", [FLAGS, FLAGS], [FLAGS]),
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#10218) What it exchanges with the QuickJS in it (`engine-abi.ts`).
+  "js.object.engine": declaration("js.object.engine", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.component-invoke": declaration("js.object.component-invoke", [FLAGS, FLAGS], [FLAGS]),
   /** (#9387) `() -> bits`: 32 random bits of the host. */
   "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
@@ -709,19 +788,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract((contract, arity) =>
-    declaration(
-      contract,
-      Array.from({ length: arity }, () => FLAGS),
-      [FLAGS],
-    ),
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+    declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri-component": declaration("js.object.decode-uri-component", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
-  // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
+  // StringIntegerLiteral) and of an integral f64; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
@@ -744,6 +819,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
   "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
   "js.object.join-leave": declaration("js.object.join-leave", [], []),
+  // (#10062) Whether iterating the value is a walk over the indices of an array. No says nothing.
+  "js.object.iterates-by-indices": declaration("js.object.iterates-by-indices", [EXTERNAL], [BOOLEAN]),
+  // (#10084) Whether a new array is iterated by the realm's own functions. No says nothing.
+  "js.object.keeps-array-iterator": declaration("js.object.keeps-array-iterator", [], [BOOLEAN]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

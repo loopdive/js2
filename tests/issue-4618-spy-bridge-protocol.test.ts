@@ -55,7 +55,7 @@ describe("#4618 spy stored on a host object keeps its mock protocol", () => {
         (console as any).log.mockRestore();
         return String(n) + "|" + String(same) + "|" + restoreType;
       }`,
-      { testRuntime: true, fileName: "issue-4618-spy-bridge.ts", skipSemanticDiagnostics: true },
+      { fileName: "issue-4618-spy-bridge.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
     const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};

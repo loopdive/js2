@@ -1,0 +1,16 @@
+/* The colours that highlight.js gives source texts. */
+.code-comment {
+  color: #8b949e;
+}
+.code-text {
+  color: #a5d6ff;
+}
+.code-number {
+  color: #ffa657;
+}
+.code-keyword {
+  color: #ff8fa3;
+}
+.code-call {
+  color: #d2a8ff;
+}

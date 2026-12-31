@@ -84,6 +84,10 @@ export function whileLoopInstrs<I extends LoweredInstr>(body: I[]): BlockLoop<I 
 }
 
 /** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
+/** `while (local) body`, where `body` counts it down. */
+export const whileAbove0 = (local: number, body: NeutralInstr[]): NeutralInstr[] =>
+  whileLoopInstrs<NeutralInstr>([localGet(local), { op: "i32.eqz" }, { op: "br_if", depth: 1 }, ...body]);
+
 export const localGet = (index: number): PlainInstr => ({ op: "local.get", index });
 export const localSet = (index: number): PlainInstr => ({ op: "local.set", index });
 export const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
@@ -137,6 +141,13 @@ export function i32If(then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralI
 
 /** (#8332) An i32 local's definition. */
 export const i32Local = (name: string): LocalDef => ({ name, type: { kind: "i32" } });
+const chosenBy =
+  (compare: "i32.lt_s" | "i32.gt_s") =>
+  (a: NeutralInstr[], b: NeutralInstr[]): NeutralInstr[] => [...a, ...b, ...a, ...b, { op: compare }, { op: "select" }];
+/** min(a, b) of two i32 values pushed by `a` and `b`, which run twice. */
+export const minimum = chosenBy("i32.lt_s");
+/** max(a, b), likewise. */
+export const maximum = chosenBy("i32.gt_s");
 /** `local += by`. */
 export const increment = (local: number, by = 1): PlainInstr[] => [
   localGet(local),
@@ -196,3 +207,10 @@ export function localSlotTable<K extends string>(
   });
   return { at, locals: keys.map((key) => table[key]) };
 }
+
+/** The code in one block: a `br 0` in it, such as {@link miss}, leaves it. */
+export const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+export const miss = { op: "br_if", depth: 0 } as const;
+export const eqz = { op: "i32.eqz" } as const;
+/** Leaves the block unless the two objects on the stack are the same. */
+export const unlessSame: readonly NeutralInstr[] = [{ op: "object.same" }, eqz, miss];

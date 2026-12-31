@@ -6,13 +6,7 @@ import { resolvesBelowGlobal, resolvesBelowScript } from "../src/ir/analysis/ast
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  preparedOptions,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -114,12 +108,10 @@ describe("#8806: a name the program rebinds is not the built-in", () => {
   ] as const)
     row(how, `function local(Map) { return Map; } ${write} var out = local(1) + typeof Map;`);
 
-  it("a script's function", async () => {
-    const source = `function local(Map) { return Map; } function Map() { return 1; } Map(); var out = local(1) + typeof Map;`;
-    const { success } = await compileAfterRpc(source, runnerOptions());
-    // The Prepared path has no store for a built-in replaced this way: it may refuse or abort, but not answer "function".
-    if (success) await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut);
-  }, 180000);
+  row(
+    "a script's function",
+    `function local(Map) { return Map; } function Map() { return 1; } var out = local(1) + typeof Map + Map();`,
+  );
 
   // (#8762) The global object stores a built-in the program writes as its member.
   row(

@@ -9,10 +9,12 @@ export type Token = { readonly position: PythonPosition } & (
       readonly value: number;
       readonly text: string;
     }
+  | { readonly kind: "bytes"; readonly value: string; readonly text: string }
   | { readonly kind: "str"; readonly value: string; readonly text: string }
-  /** `source` is the text between the quotes, with its escapes. */
+  /** `source` is the text between the quotes, with its escapes, which starts at `inside`. */
   | {
       readonly kind: "format";
+      readonly inside: PythonPosition;
       readonly source: string;
       readonly raw: boolean;
       readonly text: string;
@@ -43,13 +45,32 @@ const ESCAPES: Readonly<Record<string, string>> = {
   v: "\v",
 };
 
-/** The text that a string literal's `source` stands for. */
-export function unescaped(source: string, position: PythonPosition): string {
+/** Python's message for a text in triple quotes that has no end yet. */
+export const UNTERMINATED_TEXT = "unterminated triple-quoted string literal";
+
+/** Two characters in Python, but one in the UTF-16 of the tree. */
+const ESCAPED_PAIR = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F]/;
+
+/** The position after `text`, which starts at `position`. */
+export function behind({ line, column }: PythonPosition, text: string): PythonPosition {
+  const lines = text.split("\n");
+  const { length } = lines.at(-1)!;
+  return lines.length > 1 ? { line: line + lines.length - 1, column: length + 1 } : { line, column: column + length };
+}
+
+/** In a bytes literal each code unit holds one byte. Unicode escapes remain literal. */
+export function unescaped(source: string, position: PythonPosition, bytes = false): string {
+  if (!bytes && ESCAPED_PAIR.test(source))
+    refuse("the two halves of a surrogate pair as escapes are not supported", { position });
   return source.replace(
     /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3})|([\s\S]))/g,
     (all, hex, unit, octal, single) => {
+      if (bytes && (unit || single === "u" || single === "N" || single === "U")) return all;
       if (hex ?? unit) return String.fromCharCode(Number.parseInt(hex ?? unit, 16));
-      if (octal) return String.fromCharCode(Number.parseInt(octal, 8));
+      if (octal) {
+        const value = Number.parseInt(octal, 8);
+        return String.fromCharCode(bytes ? value & 255 : value);
+      }
       if (single === "N" || single === "U" || single === "x" || single === "u")
         refuse(`the escape '${all}' is not supported`, { position });
       return ESCAPES[single] ?? all;
@@ -174,23 +195,26 @@ class Lexer {
 
   private string(prefix: string, quote: string): void {
     const { position } = this;
-    if (prefix.includes("b")) refuse("bytes are not supported", this);
+    const bytes = prefix.includes("b");
+    if (bytes && !["b", "br", "rb"].includes(prefix)) refuse("invalid bytes literal prefix", this);
     const start = this.offset + prefix.length + quote.length;
     let end = start;
     while (!this.source.startsWith(quote, end)) {
       if (end >= this.source.length || (quote.length === 1 && this.source[end] === "\n"))
-        refuse("unterminated string literal", this);
+        refuse(quote.length === 3 ? UNTERMINATED_TEXT : "unterminated string literal", this);
       end += this.source[end] === "\\" ? 2 : 1;
     }
     const source = this.source.slice(start, end);
     const text = this.source.slice(this.offset, end + quote.length);
     const raw = prefix.includes("r");
+    if (bytes && source.includes("\0")) refuse("source code cannot contain null bytes", this);
+    if (bytes && /\P{ASCII}/u.test(source)) refuse("bytes can only contain ASCII literal characters", this);
     this.take(
       prefix.includes("f")
-        ? { kind: "format", source, raw, text }
+        ? { kind: "format", inside: behind(position, this.source.slice(this.offset, start)), source, raw, text }
         : {
-            kind: "str",
-            value: raw ? source : unescaped(source, position),
+            kind: bytes ? "bytes" : "str",
+            value: raw ? source : unescaped(source, position, bytes),
             text,
           },
     );

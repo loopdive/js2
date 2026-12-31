@@ -10,6 +10,7 @@ import {
   realmConstructorId,
 } from "../program/builtin-prototype-keys.js";
 import type { ProgramObjects } from "../program/dynamic-value-kinds.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isNameOrText, memberKeyOf } from "./key-values.js";
 import { literalFieldName } from "./literal-field-name.js";
 
@@ -23,7 +24,9 @@ function reflectConstructArguments(node: ts.Node): readonly ts.Expression[] | un
   return isReflect && literalFieldName(callee) === "construct" ? node.arguments : undefined;
 }
 
-const reflectConstructTarget = (node: ts.Node): ts.Expression | undefined => reflectConstructArguments(node)?.[0];
+/** What `node` constructs over a list of arguments: that target, or the callee of `new C(...list)`. */
+const listConstructTarget = (node: ts.Node): ts.Expression | undefined =>
+  ts.isNewExpression(node) && hasSpreadArgument(node) ? node.expression : reflectConstructArguments(node)?.[0];
 
 /** (#9567) Whether `node` is a `Reflect.construct` whose newTarget may be a built-in. */
 export function mayReflectNewTarget(node: ts.Node): boolean {
@@ -31,9 +34,9 @@ export function mayReflectNewTarget(node: ts.Node): boolean {
   return newTarget !== undefined && mayBeBuiltin(newTarget);
 }
 
-/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
+/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) a list's. */
 export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
-  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
+  ts.isClassLike(node) ? classHeritage(node) : listConstructTarget(node);
 
 /**
  * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
@@ -103,12 +106,12 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const listElements = new Set<string>();
   const heritageNames = new Set<string>();
   let anyHeritage = false;
-  let anyReflected = false;
+  let anyOverList = false;
   let anyProxied = false;
-  /** Each constructor that a parameter, a list's variable or the target of a `Reflect.construct` may hold. */
+  /** Each constructor that a parameter, a list's variable or a {@link listConstructTarget} may hold. */
   const unnamed = (): readonly NamedConstructor[] => {
     const extended = anyHeritage || [...heritageNames].some((name) => listElements.has(name));
-    return extended || anyReflected ? [...values] : [];
+    return extended || anyOverList ? [...values] : [];
   };
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
@@ -122,8 +125,8 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
       }
       const element = listElementName(node);
       if (element !== undefined) listElements.add(element);
-      const reflected = target === undefined ? reflectConstructTarget(node) : undefined;
-      anyReflected ||= reflected !== undefined && mayBeBuiltin(reflected);
+      const overList = target === undefined ? listConstructTarget(node) : undefined;
+      anyOverList ||= overList !== undefined && mayBeBuiltin(overList);
       anyProxied ||= global?.family === "proxy" && mayProxyBuiltin(node);
       if (global === undefined) return;
       read.add(global);

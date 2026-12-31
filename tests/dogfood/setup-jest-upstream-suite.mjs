@@ -520,7 +520,9 @@ export function setupJestUpstreamSuite(options = {}) {
   );
   writeFileSync(
     join(gracefulFsRoot, "index.ts"),
-    'import * as nodeFs from "node:fs";\nexport const realpathSync = nodeFs.realpathSync;\nexport default nodeFs;\n',
+    // The file system is read by the call, so that the tests that only import jest-util run without one.
+    'import * as nodeFs from "node:fs";\n' +
+      "export const realpathSync = { native: (path: string): string => nodeFs.realpathSync.native(path) };\n",
   );
 
   // jest-diff and jest-config import chalk by its published package name.

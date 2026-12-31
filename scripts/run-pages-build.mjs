@@ -118,6 +118,7 @@ try {
   console.warn(`[run-pages-build] standalone edition generation skipped: ${error?.message ?? error}`);
 }
 
+run(process.execPath, ["scripts/node-compat-history.mjs"]);
 run("pnpm", ["run", "build:playground"]);
 run("pnpm", ["run", "build:compiler-bundle"]);
 // Experimental Wasm flags required by generate-size-benchmarks (Node 25):

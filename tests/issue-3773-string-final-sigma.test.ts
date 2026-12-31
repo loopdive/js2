@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function run(target: "standalone" | "wasi"): Promise<Record<string, number>> {
   const result = await compile(
@@ -21,7 +22,7 @@ async function run(target: "standalone" | "wasi"): Promise<Record<string, number
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   const exports = instance.exports as Record<string, WebAssembly.ExportValue>;
   const names = [
     "lone",

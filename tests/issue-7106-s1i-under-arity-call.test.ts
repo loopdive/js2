@@ -9,30 +9,15 @@
 // verdict is checked against node running the same source.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  allowJs: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, allowJs: true, target: "standalone" } as const;
 
 type Compiled = Awaited<ReturnType<typeof compile>>;
 
 async function call(binary: Uint8Array, name: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(binary, {});
   return (instance.exports[name] as () => number)();
-}
-
-function irBodies(result: Compiled): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
-function outcome(result: Compiled, name: string): { code?: string; detail?: string } | undefined {
-  return (result.irOutcomes ?? []).find((o) => o.displayName === name) as { code?: string } | undefined;
 }
 
 /** The same program under node: strip `export`, return the named function's value. */
@@ -43,7 +28,6 @@ function node(source: string, name: string): number {
 async function compileOk(source: string, fileName: string): Promise<Compiled> {
   const result = await compile(source, { ...OPTIONS, fileName });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   return result;
 }
 
@@ -61,9 +45,6 @@ describe("#7106 S1i — under-arity direct calls", () => {
       export function ok() { return two({}, "x") * 1000 + three({}, "x", {}); }
     `;
     const result = await compileOk(source, "issue-7106-s1i-argc.js");
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining(["isWritableLike", "two", "three"]),
-    );
     expect(node(source, "ok")).toBe(25031);
     expect(await call(result.binary, "ok")).toBe(25031);
   });
@@ -79,17 +60,14 @@ describe("#7106 S1i — under-arity direct calls", () => {
       export function ok() { return chain({}); }
     `;
     const result = await compileOk(source, "issue-7106-s1i-pad.js");
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining(["pad", "count", "chain"]),
-    );
     expect(node(source, "ok")).toBe(12);
     expect(await call(result.binary, "ok")).toBe(12);
   });
 
-  // Spread and over-arity calls stay legacy. (#7448) `add`'s `@param {number} b`
-  // is no concrete formal: `add(x)` omits it, so legacy widens the slot and
-  // `add(3)` is NaN, as in node, where it used to read the `0` pad as 3.
-  it("keeps spread and over-arity calls on legacy, and an omitted JSDoc number is undefined", async () => {
+  // (#7448) `add`'s `@param {number} b`
+  // is no concrete formal: `add(x)` omits it, so
+  // `add(3)` is NaN.
+  it("answers spread and over-arity calls, and an omitted JSDoc number is undefined", async () => {
     const source = `
       /** @param {number} a @param {number} b */
       function add(a, b) { return a + b; }
@@ -104,10 +82,7 @@ describe("#7106 S1i — under-arity direct calls", () => {
       export function ok() { return 10 * spread({}) + 100 * over({}); }
       export function keep() { return concrete(3); }
     `;
-    const result = await compileOk(source, "issue-7106-s1i-legacy.js");
-    for (const name of ["spread", "over"]) {
-      expect(outcome(result, name)?.code, name).toBe("call-arity-unsupported");
-    }
+    const result = await compileOk(source, "issue-7106-s1i-spread.js");
     expect(node(source, "ok")).toBe(310);
     expect(await call(result.binary, "ok")).toBe(310);
     expect(node(source, "keep")).toBeNaN();

@@ -6,8 +6,8 @@ const { constants } = library.internalBinding("http2/constants");
 const { callbacks } = library.internalBinding("http2/callbacks");
 const { isFurther } = library.internalBinding("http2/settings");
 const { Http2Stream } = library.internalBinding("http2/stream");
-const { ERROR, FRAME, SETTING } = library.internalBinding("http2-protocol/protocol");
-const { NGHTTP2_FLAG_ACK, NGHTTP2_FLAG_END_STREAM, MAX_MAX_FRAME_SIZE } = constants;
+const { ERROR, FRAME } = library.internalBinding("http2-protocol/protocol");
+const { NGHTTP2_FLAG_ACK, NGHTTP2_FLAG_END_STREAM } = constants;
 
 /** The bytes of a session's `fields`; the bits are of the first. The two limits have four bytes each. */
 const FIELD = {
@@ -101,8 +101,7 @@ module.exports.Incoming = class Incoming {
     const session = this.#session;
     const stream = session.streams.get(streamId);
     if (stream === undefined) return false;
-    const mostBytes = Math.min(session.protocol.localSettings[SETTING.MAX_HEADER_LIST_SIZE], MAX_MAX_FRAME_SIZE);
-    if (stream.isDestroyed || stream.addHeader(name, value, isSensitive, session.mostHeaders, mostBytes)) return true;
+    if (stream.isDestroyed || stream.addHeader(name, value, isSensitive)) return true;
     stream.rstStream(constants.NGHTTP2_ENHANCE_YOUR_CALM);
     return false;
   }

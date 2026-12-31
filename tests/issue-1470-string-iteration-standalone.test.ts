@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1470 residual sweep — string iteration + comparison must be pure Wasm and
@@ -30,7 +31,7 @@ async function instantiate(source: string, target: "standalone" | "wasi" = "stan
     envLeaks.map((i) => `${i.module}::${i.name}`),
     "JS-host imports leaked",
   ).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, (...args: number[]) => number>;
 }
 

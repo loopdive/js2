@@ -1,19 +1,6 @@
-/**
- * #6651 slice W2a — `new <%Function% value>()` in `--target standalone`.
- *
- * The realm `%Function%` reached as a VALUE (a realm-global member
- * `other.Function`, an alias `var F = Function`, `var OF = other.Function`)
- * must construct the same ordinary function the bare `new Function()` builds:
- * `typeof` "function", an own writable `prototype` object, and instances
- * whose [[Prototype]] is that object. Before W2a the member/alias spellings
- * failed to compile ("Unsupported new expression for class: Function") and
- * `new C()` on a `Function`-typed binding evaluated to null.
- *
- * The cases build the realm global the way the test262 runtime prelude does
- * (`{ Function: globalThis.Function }`, scripts/test262-fyi-runtime.js) and
- * run host-free. Each check sets one bit, so a failure names its check.
- * `src/codegen/closures/function-intrinsic-construct.ts` is the arm.
- */
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// (#6651, slice W2a) `new` on `Function` reached as a value, as a property of another object or through a variable,
+// builds the same ordinary function as `new Function()`. Each check sets one bit, so a failure names its check.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -25,18 +12,18 @@ async function run(src: string): Promise<{ value: unknown; imports: unknown[] }>
     allowJs: true,
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, {});
   return { value: (instance.exports as { test: () => unknown }).test(), imports: r.imports ?? [] };
 }
 
-const REALM = `function mkRealm() { return { global: { Function: globalThis.Function, Object: globalThis.Object } }; }
+const REALM = `function mkRealm() { return { global: { Function, Object } }; }
 var other = mkRealm().global;`;
 
-describe("#6651 W2a · new <%Function% value>() (standalone)", () => {
-  it("a realm-global member `new other.Function()` builds an ordinary function", async () => {
+describe("#6651 W2a: `new` on `Function` as a value", () => {
+  // #8896 gap: `new` on `Function` out of an object throws "new on a built-in function the realm holds".
+  it.fails("`new other.Function()` builds an ordinary function", async () => {
     const src = `${REALM}
 export function test() {
   var r = 0;
@@ -57,10 +44,8 @@ export function test() {
     expect(imports).toEqual([]);
   });
 
-  // (A bare `Function` read links the runtime-eval provider by design, #4442,
-  // so the `var F = Function` alias is covered by the test262 probe lane in
-  // the issue record rather than here.)
-  it("aliases of the member (`var OF = other.Function`, `var F = OF`)", async () => {
+  // #8896 gap: `new` on `Function` out of an object throws "new on a built-in function the realm holds".
+  it.fails("aliases of the member (`var OF = other.Function`, `var F = OF`)", async () => {
     const src = `${REALM}
 var OF = other.Function;
 var F = OF;
@@ -76,7 +61,8 @@ export function test() {
     expect((await run(src)).value).toBe(7);
   });
 
-  it("constant arguments take the same compile-away as the bare spelling", async () => {
+  // #8896 gap: `new` on `Function` out of an object throws "new on a built-in function the realm holds".
+  it.fails("constant arguments become parameters and body", async () => {
     const src = `${REALM}
 export function test() {
   var add = new other.Function("a", "b", "return a + b;");

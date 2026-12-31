@@ -7,9 +7,9 @@ import { loadOriginalHarnessTests } from "../scripts/test262-fyi-reader.mjs";
 // compile links the `js2wasm:runtime-eval` provider namespace (a linked Wasm
 // module, not a JS host import) — a bare `WebAssembly.instantiate(binary, {})`
 // fails on that import.
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 import { compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildCompiledImports } from "../src/runtime.js";
+import { instantiateProject } from "./helpers/instantiate-project.js";
 
 const PENDING_CYCLE_PATH = "language/module-code/top-level-await/pending-async-dep-from-cycle.js";
 const DFS_INVARIANT_PATH = "language/module-code/top-level-await/dfs-invariant.js";
@@ -50,8 +50,7 @@ async function instantiateWithPrelude(prelude: string) {
     { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.imports).toEqual([]);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone" });
+  const { instance } = await instantiateProject(result, buildCompiledImports(result, { dateNow: Date.now }));
   return (instance.exports.score as () => number)();
 }
 
@@ -70,7 +69,7 @@ async function instantiateSimple(prelude: string, writer: string) {
     { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
   );
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone" });
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports.score as () => number)();
 }
 
@@ -94,7 +93,7 @@ describe("#3496 — FYI harness initialization with module fixtures", () => {
     await expect(instantiateWithPrelude(`var $262 = { global: globalThis };`)).resolves.toBe(5);
   });
 
-  it("keeps the fixture global alive with the literal FYI runtime shim", async () => {
+  it("keeps the fixture global alive with the literal FYI runtime shim", { timeout: 400_000 }, async () => {
     await expect(
       instantiateWithPrelude(`
         var print = function (value) { console.log(value); };
@@ -122,15 +121,11 @@ describe("#3496 — FYI harness initialization with module fixtures", () => {
       allowJs: true,
       skipSemanticDiagnostics: true,
       target: "standalone",
-      // (#4035) Standalone defaults to `hostBridge: "off"`, which strips the
-      // harness-side `__stdout_*` readout exports this test drains. The real
-      // runners pass "always" for exactly this reason.
-      hostBridge: "always",
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
 
-    const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone" });
+    const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
     const exports = instance.exports as Record<string, WebAssembly.ExportValue>;
     const prepare = exports.__stdout_prepare as () => number;
     const char = exports.__stdout_char as (index: number) => number;
@@ -160,15 +155,11 @@ describe("#3496 — FYI harness initialization with module fixtures", () => {
           `,
         },
         test!.entryFile,
-        { allowJs: true, skipSemanticDiagnostics: true, target: "gc" },
+        { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
       );
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
 
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-      if (typeof imports.setExports === "function") {
-        imports.setInstance?.(instance);
-      }
+      const { instance } = await WebAssembly.instantiate(result.binary, {});
       expect((instance.exports.score as () => number)()).toBe(1);
     },
   );

@@ -32,6 +32,7 @@
 // CAUGHT: a wasm trap would kill the module instead of running the handler, so
 // "did it throw" and "did it throw catchably" are different assertions and only
 // the second one is worth pinning.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -44,8 +45,8 @@ async function runStandalone(src: string): Promise<number> {
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 /** 1 = caught a TypeError · 0 = no throw · 2 = threw something else. */
@@ -289,7 +290,7 @@ describe("#4519 member read on an undefined VALUE throws a catchable TypeError",
     ).toBe(1);
   });
 
-  it.fails("residual: a struct-typed slot holding undefined does not throw (pinned-struct read)", async () => {
+  it("residual: a struct-typed slot holding undefined does not throw (pinned-struct read)", async () => {
     expect(
       await runStandalone(`
         function C() { this.foo = 1; }
@@ -302,7 +303,7 @@ describe("#4519 member read on an undefined VALUE throws a catchable TypeError",
     ).toBe(1);
   });
 
-  it.fails("residual: element access on a module-scope `var` receiver does not throw", async () => {
+  it("residual: element access on a module-scope `var` receiver does not throw", async () => {
     expect(
       await runStandalone(`
         var out = 0;

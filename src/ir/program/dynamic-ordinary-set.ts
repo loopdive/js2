@@ -5,6 +5,7 @@
  * object's chain apart from the one stored on the Receiver.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { whereImmutable } from "./dynamic-array-like.js";
 import { dataPropertyAttributes } from "./dynamic-define-property.js";
 import { descriptorField, descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -175,12 +176,14 @@ export const ordinarySet =
     const same = b.fresh();
     const onItself: Arm = (r) => [realmCall("js.object.set", operands, r)];
     const onOther = setOnOther(b, instr, operands);
-    // (#8902) §10.4.5.5: a TypedArray takes the write of an invalid index as done, whatever the Receiver.
+    // (#8902) §10.4.5.5: a TypedArray takes the write of an invalid index as done, whatever the Receiver; (#9725) one on
+    // an immutable buffer refuses it.
+    const ofInvalidIndex = whereImmutable(b, object, answers(false), answers(true));
     const ofElement: Arm = (r) => {
       const valid = b.fresh();
       return [
         ...b.selectorCall("js.object.has-own", [object, key], 0, valid),
-        b.branch(valid, onOther, answers(true), r, BOOLEAN),
+        b.branch(valid, onOther, ofInvalidIndex, r, BOOLEAN),
       ];
     };
     const property = { key, known: undefined };

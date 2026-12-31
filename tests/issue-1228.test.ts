@@ -16,79 +16,20 @@
 //     and ExpressionStatement tails, synthesizing the implicit empty-values
 //     terminator.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {} as const;
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {
-  const r = await compile(source, { experimentalIR: true });
+  const r = await compile(source, {});
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "unknown"}`);
   }
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, {
-    env: built.env,
-    string_constants: built.string_constants,
-  });
-  if (built.setExports) built.setExports(instance.exports as Record<string, Function>);
-  return instance.exports as Record<string, Function>;
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, instance) as Record<string, Function>;
 }
 
 describe("#1228 — IR selector widening: void / any", () => {
-  describe("selector accepts new shapes", () => {
-    it("any-param function is claimed", () => {
-      const claimed = selectionFor(`
-        export function takesAny(x: any): number { return 1; }
-      `);
-      expect(claimed.has("takesAny")).toBe(true);
-    });
-
-    it("void-return function is claimed (tail = ExpressionStatement)", () => {
-      const claimed = selectionFor(`
-        export function returnsVoid(x: number): void { x + 1; }
-      `);
-      expect(claimed.has("returnsVoid")).toBe(true);
-    });
-
-    it("void-return function is claimed (tail = bare return)", () => {
-      const claimed = selectionFor(`
-        export function earlyReturn(x: number): void { if (x < 0) { return; } x + 1; }
-      `);
-      expect(claimed.has("earlyReturn")).toBe(true);
-    });
-
-    it("any-param + void-return function is claimed", () => {
-      // Body must use Phase-1 statement shapes; bare identifier ExpressionStatements
-      // are not Phase-1 (only CallExpression / property-assignment are).
-      const claimed = selectionFor(`
-        function noop(x: any): number { return 1; }
-        export function helper(x: any, y: any): void { noop(x); noop(y); }
-      `);
-      expect(claimed.has("helper")).toBe(true);
-      expect(claimed.has("noop")).toBe(true);
-    });
-
-    it("call-graph closure keeps a typed kernel + void wrapper together", () => {
-      const claimed = selectionFor(`
-        function noop(x: number): number { return x; }
-        export function callsNoop(x: number): void { noop(x); }
-      `);
-      expect(claimed.has("noop")).toBe(true);
-      expect(claimed.has("callsNoop")).toBe(true);
-    });
-  });
-
   describe("end-to-end execution through IR", () => {
     it("void function with mutable closure-over-global works", async () => {
       const exports = await compileAndInstantiate(`

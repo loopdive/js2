@@ -31,7 +31,13 @@ const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
-function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primitive", temporary = scratch) {
+const forwarded = 5,
+  relay = 6;
+function fixture(
+  mode: "alias" | "late miss" | "late null" | "mutated" | "primitive" | "default" | "last",
+  temporary = scratch,
+  value = false,
+) {
   const mod = neutralModule();
   const fn = (name: string, typeIdx: number, body: NeutralInstr[], locals: ValType[] = []) => ({
     name,
@@ -62,13 +68,14 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
   }
   const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   const primitive: NeutralInstr[] = [n(7), { op: "integer.box" }];
+  const skipMiddle = mode === "late null" || mode === "default" || mode === "last";
   const payloads = [
     global(2),
-    mode === "late miss" ? nil : global(mode === "late null" ? 2 : 1),
-    global(mode === "late null" || mode === "late miss" ? 2 : 1),
+    mode === "late miss" ? nil : global(skipMiddle ? 2 : 1),
+    global(skipMiddle || mode === "late miss" ? 2 : 1),
     global(2),
     global(2),
-    mode === "late null" ? nil : global(2),
+    mode === "late null" ? nil : global(mode === "last" ? 1 : 2),
   ];
   const cells = payloads.flatMap((payload, i): NeutralInstr[] => [
     ...Array.from({ length: PROP_ENTRY_FIELD.value }, () => nil),
@@ -115,12 +122,17 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
         else: [get(temporary)],
       },
     ];
+    const last = slot === payloads.length - 1;
+    const pass = value && last ? [set(relay), get(relay)] : [];
     chain = [
       global(0),
       set(owner),
-      ...(slot === 0 ? [get(subject), ...read] : [...read, set(compared), get(subject), get(compared)]),
+      ...(slot === 0 ? [get(subject), ...read] : [...read, set(compared), get(subject), ...pass, get(compared)]),
       call(identity),
-      { op: "if", blockType: empty, then: [n(slot), set(selected)], ...(chain.length ? { else: chain } : {}) },
+      value
+        ? { op: "if", blockType: { kind: "val", type: i32 }, then: [n(slot)], else: last ? [n(-1)] : chain }
+        : { op: "if", blockType: empty, then: [n(slot), set(selected)], ...(chain.length ? { else: chain } : {}) },
+      ...(value && slot > 0 && !last ? [set(forwarded), get(forwarded)] : []),
     ];
   }
   mod.functions.push(
@@ -131,6 +143,7 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
         n(-1),
         set(selected),
         ...chain,
+        ...(value ? [set(selected)] : []),
         // Preserve the last successfully read scratch and the case number.
         get(selected),
         n(2),
@@ -139,7 +152,7 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
         { op: "object.is_null" },
         { op: "i32.add" },
       ],
-      [anyref, anyref, anyref, i32],
+      [anyref, anyref, anyref, i32, i32, anyref],
     ),
   );
   mod.functions.push(
@@ -171,32 +184,39 @@ function run(mod: ReturnType<typeof fixture>) {
   return [(exports.run as () => number)(), Number((exports.getterCalls as WebAssembly.Global).value)];
 }
 
-it.each([
+const modes = [
   ["alias", [2, 0]],
   ["late miss", [4, 1]],
   ["late null", [-1, 1]],
   ["mutated", [0, 0]],
   ["primitive", [6, 0]],
-] as const)("preserves ordered module field switch behavior for %s", (mode, expected) => {
-  const original = fixture(mode);
-  const optimized = specialize(original);
-  const choice = optimized.functions[main]!.body[2];
-  if (choice?.op !== "block" || choice.body[0]?.op !== "block") throw Error("No module switch fast path");
-  let comparisons = 0,
-    calls = 0;
-  walkInstructionDag(choice.body[0].body, (op) => {
-    if (op.op === "object.same") comparisons++;
-    if (op.op === "call") calls++;
+  ["default", [-2, 0]],
+  ["last", [10, 0]],
+] as const;
+for (const value of [false, true])
+  it.each(modes)(`preserves ordered module field switch behavior for %s (result ${value})`, (mode, expected) => {
+    const original = fixture(mode, scratch, value);
+    const optimized = specialize(original);
+    const choice = optimized.functions[main]!.body[2];
+    if (choice?.op !== "block" || choice.body[0]?.op !== "block") throw Error("No module switch fast path");
+    let comparisons = 0,
+      calls = 0,
+      receivers = 0,
+      live = 0;
+    walkInstructionDag(choice.body[0].body, (op) => {
+      if (op.op === "object.same") comparisons++;
+      if (op.op === "object.is" && op.type === COMPARABLE_OBJECT) live++;
+      if (op.op === "object.is" && op.type === object) receivers++;
+      if (op.op === "object.as") expect(op.nullable).toBe(true);
+      if (op.op === "call") calls++;
+    });
+    expect(receivers).toBe(1);
+    expect(live).toBe(6);
+    expect(comparisons).toBe(6);
+    expect(calls).toBe(0);
+    expect(run(original)).toEqual(expected);
+    expect(run(optimized)).toEqual(expected);
   });
-  const fast = choice.body[0].body;
-  expect(fast.filter((op) => op.op === "object.is" && op.type === object)).toHaveLength(1);
-  expect(fast.filter((op) => op.op === "object.is" && op.type === COMPARABLE_OBJECT)).toHaveLength(6);
-  expect(fast.some((op) => op.op === "object.as" && !op.nullable)).toBe(false);
-  expect(comparisons).toBe(6);
-  expect(calls).toBe(0);
-  expect(run(original)).toEqual(expected);
-  expect(run(optimized)).toEqual(expected);
-});
 
 it("leaves a chain unchanged when the module read can overwrite the subject", () => {
   const original = fixture("alias", subject);
@@ -243,3 +263,37 @@ it("rejects an otherwise identical switch with an unregistered comparator", () =
   });
   expect(specialize(input).functions[main]).toBe(input.functions[main]);
 });
+
+it("preserves live forwarded result and subject locals after a late match", () => {
+  const input = fixture("last", scratch, true);
+  input.functions[main]!.body.push(
+    get(forwarded),
+    { op: "i32.add" },
+    get(relay),
+    { op: "object.is_null" },
+    { op: "i32.add" },
+  );
+  expect(run(input)).toEqual([15, 0]);
+  expect(run(specialize(input))).toEqual([15, 0]);
+});
+
+it.each(["changed subject", "overwritten operand", "wrong result", "effect"] as const)(
+  "rejects an unsafe forwarded switch with %s",
+  (reason) => {
+    const input = fixture("last", scratch, true);
+    const fn = input.functions[main]!;
+    const outer = fn.body.find(
+      (op) => op.op === "if" && op.blockType.kind === "val" && op.blockType.type.kind === "i32",
+    );
+    if (outer?.op !== "if" || !outer.else) throw Error("missing chain");
+    const next = outer.else;
+    if (reason === "changed subject") next[10] = get(owner);
+    if (reason === "wrong result") next[next.length - 1] = get(selected);
+    if (reason === "effect") next.push(n(1), { op: "global.set", index: 4 });
+    if (reason === "overwritten operand")
+      walkInstructionDag(fn.body, (op) => {
+        if ((op.op === "local.get" || op.op === "local.set") && op.index === relay) op.index = compared;
+      });
+    expect(specialize(input).functions[main]).toBe(fn);
+  },
+);

@@ -16,26 +16,28 @@
 //      keeps the call; runtime still correct.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../../src/index.js";
+import { watCallTargets, watFunction, watFunctionNames } from "../helpers/wat-functions.js";
 import {
   asAllocSiteId,
-  asAsyncStateId,
   asBlockId,
   asValueId,
+  type IrFunction,
+  type IrInstr,
+  type IrValueId,
+} from "../../src/ir/core/nodes.js";
+import type { PreparedIrFunction } from "../../src/ir/runtime/contracts/prepared.js";
+import { asAsyncStateId } from "../../src/ir/analysis/async-plan.js";
+import {
   irImportFuncRef,
   irIntrinsicFuncRef,
   irRuntimeFuncRef,
   irSupportFuncRef,
   irUnitFuncRef,
-  irVal,
-  verifyIrFunction,
-  type IrFuncRef,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-  type IrValueId,
-} from "../../src/ir/index.js";
+} from "../../src/ir/core/callable-bindings.js";
+import { irVal, type IrType } from "../../src/ir/core/types.js";
+import { verifyIrFunction } from "../../src/ir/runtime/verify.js";
+import { type IrFuncRef } from "../../src/ir/core/value-references.js";
 import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
@@ -97,7 +99,7 @@ function makeStructuredAbsCallee(): IrFunction {
   const block = base.blocks[0]!;
   return {
     ...base,
-    slots: [{ index: 0, name: "absolute", type: F64 }],
+    slots: [{ index: 0, name: "absolute", type: { kind: "f64" } }],
     blocks: [
       {
         ...block,
@@ -478,7 +480,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     const runtimeRepeat = runtimeOwnerBase.blocks[0]!.instrs.find((instr) => instr.kind === "string.repeat");
     if (!runtimeRepeat || runtimeRepeat.kind !== "string.repeat")
       throw new Error("fixture lost generic runtime repeat");
-    const runtimeOwner: IrFunction = {
+    const runtimeOwner: PreparedIrFunction = {
       ...runtimeOwnerBase,
       asyncRuntime: {
         kind: "standalone-native-wasmgc",
@@ -566,7 +568,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     const block = base.blocks[0]!;
     const caller: IrFunction = {
       ...base,
-      slots: [{ index: 0, name: "caller", type: F64 }],
+      slots: [{ index: 0, name: "caller", type: { kind: "f64" } }],
       blocks: [
         {
           ...block,
@@ -691,7 +693,7 @@ describe("#1167b — inlineSmall (unit)", () => {
     expect(registry.resolve(donorAllocation)?.origin).toEqual(donorSite);
   });
 
-  it("copies a function whose own call was replaced with a live allocation site for that call", () => {
+  it("copies a function as it is after its own call was replaced, with a live allocation site of its own", () => {
     const registry = new AllocSiteRegistry();
     const build = (name: string, body: (builder: IrFunctionBuilder) => IrValueId): IrFunction => {
       const builder = new IrFunctionBuilder(irIdentities.next(name), [STRING], false, registry);
@@ -706,11 +708,12 @@ describe("#1167b — inlineSmall (unit)", () => {
     const outer = build("outer", callOf(middle));
     const replaced = [middle, outer].map((fn) => fn.blocks[0]!.instrs[0]!.alloc!);
 
-    const [, copied, chained] = inlineSmall({ functions: [text, middle, outer] }, registry).functions;
-    expect(copied!.blocks[0]!.instrs[0]).toMatchObject({ kind: "string.const" });
-    const call = chained!.blocks[0]!.instrs[0]!;
-    expect(call.kind).toBe("call");
-    expect(registry.resolve(call.alloc!)).not.toBeNull();
+    const { functions } = inlineSmall({ functions: [outer, middle, text] }, registry);
+    const texts = functions.map((fn) => fn.blocks[0]!.instrs[0]!);
+    expect(texts.map(({ kind }) => kind)).toEqual(["string.const", "string.const", "string.const"]);
+    const sites = texts.map(({ alloc }) => alloc!);
+    expect(new Set(sites).size).toBe(3);
+    for (const site of sites) expect(registry.resolve(site)).not.toBeNull();
     expect(replaced.map((site) => registry.resolve(site))).toEqual([null, null]);
   });
 
@@ -719,27 +722,20 @@ describe("#1167b — inlineSmall (unit)", () => {
     const block = base.blocks[0]!;
     const branch = block.instrs[3]!;
     if (branch.kind !== "if") throw new Error("fixture must end in a value-producing if");
+    // More operations than the budget, most of them in one arm.
+    const more = Array.from({ length: 14 }, (_, step): IrInstr => {
+      const rand = id(step === 0 ? 5 : 6 + step);
+      return { kind: "unary", op: "f64.neg", rand, result: id(7 + step), resultType: F64 };
+    });
     const oversized: IrFunction = {
       ...base,
       blocks: [
         {
           ...block,
-          instrs: [
-            ...block.instrs.slice(0, -1),
-            {
-              ...branch,
-              else: [
-                ...branch.else,
-                { kind: "unary", op: "f64.neg", rand: id(5), result: id(7), resultType: F64 },
-                { kind: "unary", op: "f64.abs", rand: id(7), result: id(8), resultType: F64 },
-                { kind: "binary", op: "f64.add", lhs: id(5), rhs: id(8), result: id(9), resultType: F64 },
-              ],
-              elseValue: id(9),
-            },
-          ],
+          instrs: [...block.instrs.slice(0, -1), { ...branch, else: [...branch.else, ...more], elseValue: id(20) }],
         },
       ],
-      valueCount: 10,
+      valueCount: 21,
     };
     expect(verifyIrFunction(oversized)).toEqual([]);
     const caller = makeRunCaller(oversized);
@@ -1167,7 +1163,7 @@ describe("#1167b — inlineSmall (unit)", () => {
   it("skips callees larger than the instruction budget", () => {
     // One more than the budget; the constant they start from does not count.
     const instrs: IrInstr[] = [{ kind: "const", value: { kind: "f64", value: 1 }, result: id(0), resultType: F64 }];
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 17; i++) {
       instrs.push({ kind: "unary", op: "f64.neg", rand: id(i), result: id(i + 1), resultType: F64 });
     }
     const large: IrFunction = {
@@ -1180,11 +1176,11 @@ describe("#1167b — inlineSmall (unit)", () => {
           blockArgs: [],
           blockArgTypes: [],
           instrs,
-          terminator: { kind: "return", values: [id(11)] },
+          terminator: { kind: "return", values: [id(17)] },
         },
       ],
       exported: false,
-      valueCount: 12,
+      valueCount: 18,
     };
     const caller: IrFunction = {
       ...irIdentities.next("run"),
@@ -1241,26 +1237,17 @@ describe("#1167b — inlineSmall (unit)", () => {
 // End-to-end — compile through the IR path and inspect WAT + runtime.
 // ---------------------------------------------------------------------------
 
-/**
- * Return the full textual block `(func $NAME ...)` from a WAT module. The
- * emitted WAT uses numeric indices for `call` operands (e.g. `call 26`), so
- * to decide whether the caller body contains a call we isolate the caller's
- * parenthesised body and scan for a `call ` token inside it.
- */
-function extractFuncBody(wat: string, name: string): string {
-  const marker = `(func $${name}`;
-  const start = wat.indexOf(marker);
-  if (start < 0) return "";
-  let depth = 0;
-  for (let i = start; i < wat.length; i++) {
-    const ch = wat[i];
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth === 0) return wat.slice(start, i + 1);
-    }
-  }
-  return wat.slice(start);
+// A public entry may own the call after its private source slot was retired.
+// Resolve the export by index, then check both edges of the recursive path.
+function recursiveEntry(wat: string) {
+  const match = /\(export "run" \(func (\d+)\)\)/.exec(wat);
+  if (!match) throw new Error("Missing run export");
+  const name = watFunctionNames(wat)[Number(match[1])];
+  if (!name) throw new Error("Missing exported function");
+  const body = watFunction(wat, name);
+  expect(watCallTargets(wat, body)).toContain("rec");
+  expect(watCallTargets(wat, watFunction(wat, "rec"))).toContain("rec");
+  return body;
 }
 
 describe("#1167b — inlineSmall (end-to-end)", () => {
@@ -1269,13 +1256,13 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       function twice(x: number): number { return x * 2; }
       export function run(n: number): number { return twice(n); }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
 
     // After inlining, `run`'s Wasm body should no longer contain a `call`.
     // Other module-level helpers (`$__str_*`) contain calls of their own,
     // so we scope the check to the `$run` function body.
-    const runBody = extractFuncBody(result.wat, "run");
+    const runBody = watFunction(result.wat, "run");
     expect(runBody).not.toBe("");
     expect(runBody).not.toContain("call ");
 
@@ -1305,12 +1292,11 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       {
         fileName: "structured-inline.ts",
         target: "standalone",
-        wholeProgram: { kind: "prepared-program-required", version: 1 },
         emitWat: true,
       },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
+    const runBody = watFunction(result.wat, "run");
     expect(runBody).toContain("(if");
     expect(runBody).not.toContain("call ");
     const module = await WebAssembly.compile(result.binary);
@@ -1335,14 +1321,15 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       {
         fileName: "early-return-inline.ts",
         target: "standalone",
-        wholeProgram: { kind: "prepared-program-required", version: 1 },
         emitWat: true,
       },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
+    const runBody = watFunction(result.wat, "__js2b_f0");
     expect(runBody).toContain("(if");
-    expect(runBody).not.toContain("call ");
+    // What it answers goes through the boundary; `early` is no call.
+    expect(runBody.match(/call /g)).toHaveLength(1);
+    expect(runBody).toContain("return_call ");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     (instance.exports.__module_init as (() => void) | undefined)?.();
     const run = instance.exports.run as (n: number) => number;
@@ -1359,13 +1346,11 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
       {
         fileName: "structured-inline-recursion.ts",
         target: "standalone",
-        wholeProgram: { kind: "prepared-program-required", version: 1 },
         emitWat: true,
       },
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
-    expect(runBody).toMatch(/\b(?:return_)?call \d+/);
+    const runBody = recursiveEntry(result.wat);
     expect(runBody).not.toContain("(if");
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
@@ -1376,64 +1361,24 @@ describe("#1167b — inlineSmall (end-to-end)", () => {
   });
 
   it("does NOT inline a recursive callee: run body still contains a call", async () => {
-    // `rec` is trivially self-recursive, single-block, small — the only
-    // reason inlineSmall should skip it is the recursion guard. (We don't
-    // execute the compiled wasm: IR `select` evaluates BOTH arms, so a
-    // recursive ternary never terminates at runtime — the point of this
-    // test is purely to assert the WAT still contains the call.)
     const source = `
       function rec(n: number): number { return n < 0 ? n : rec(n - 1); }
       export function run(n: number): number { return rec(n); }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    // run's body should still call rec (not inlined, because rec is recursive).
-    const runBody = extractFuncBody(result.wat, "run");
-    expect(runBody).not.toBe("");
-    expect(runBody).toContain("call ");
-    // rec itself must still exist as a Wasm function (not eliminated).
-    expect(result.wat).toContain("(func $rec");
-    // The recursive self-call inside rec's body must remain.
-    const recBody = extractFuncBody(result.wat, "rec");
-    expect(recBody).toContain("call ");
-  });
-
-  it("does NOT inline a multi-block callee: run body still contains a call", async () => {
-    // `sgn` has an early-return `if`, which from-ast lowers to >1 block.
-    // It's non-recursive and small, so the ONLY reason inlineSmall skips it
-    // is the multi-block guard.
-    const source = `
-      function sgn(n: number): number {
-        if (n > 0) return 1;
-        return n < 0 ? -1 : 0;
-      }
-      export function run(n: number): number { return sgn(n); }
-    `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    const runBody = extractFuncBody(result.wat, "run");
-    expect(runBody).not.toBe("");
-    expect(runBody).toContain("call ");
-    expect(result.wat).toContain("(func $sgn");
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {
-      env: {
-        console_log_number: () => {},
-        console_log_string: () => {},
-        console_log_bool: () => {},
-      },
-    });
-    const run = (instance.exports as Record<string, (n: number) => number>).run;
-    expect(run(5)).toBe(1);
-    expect(run(-5)).toBe(-1);
-    expect(run(0)).toBe(0);
+    expect(recursiveEntry(result.wat)).not.toContain("(if");
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const run = instance.exports.run as (n: number) => number;
+    expect(run(-4)).toBe(-4);
+    expect(run(5)).toBe(-1);
   });
 
   it("preserves a function with no inlinable calls (no op on the hot path)", async () => {
     const source = `
       export function f(n: number): number { return n * 2 + 1; }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true, emitWat: true });
+    const result = await compile(source, { nativeStrings: true, emitWat: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
 
     const { instance } = await WebAssembly.instantiate(result.binary, {

@@ -2,20 +2,22 @@
 /** Assignments. */
 import { refuse } from "../diagnostics.js";
 import type { Expression } from "../syntax.js";
-import { attributeOf, setAttribute } from "./attributes.js";
+import { attributeOf, deleteAttribute, setAttribute } from "./attributes.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
 import { keyName, missingKey } from "./dicts.js";
-import { itemOf, setItem } from "./items.js";
+import { indexOf, itemOf, position, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
-import { ListObject, type Value } from "./values.js";
+import { isNumber, ListObject, typeName, type Value } from "./values.js";
 
 export function assign(run: Evaluator, scope: Scope, target: Expression, value: Value): void {
   switch (target.kind) {
     case "tuple":
     case "list": {
       const { elements } = target;
+      if (isNumber(value) || value.kind === "none")
+        raise("TypeError", `cannot unpack non-iterable ${typeName(value)} object`, target);
       const items = run.iterate(value, target);
       const rest = elements.findIndex(({ kind }) => kind === "starred");
       const extra = items.length - elements.length;
@@ -79,14 +81,24 @@ export function remove(run: Evaluator, scope: Scope, target: Expression): void {
   }
   if (target.kind !== "attribute" && target.kind !== "index") refuse("'del' of this is not supported", target);
   const object = evaluate(run, scope, target.object);
-  if (target.kind === "attribute" && object.kind === "instance") {
-    if (!object.cells.has(target.name))
-      refuse("'del' of an attribute that the object has not is not supported", target);
-    run.heap.delete(object.cells, target.name);
-  } else if (target.kind === "index" && object.kind === "dict") {
-    const index = evaluate(run, scope, target.index);
-    const key = keyName(index, target);
-    if (!object.cells.has(key)) missingKey(run, index, target);
-    run.heap.delete(object.cells, key);
-  } else refuse("'del' of this is not supported", target);
+  if (target.kind === "attribute") {
+    deleteAttribute(run, object, target.name, target);
+    return;
+  }
+  const index = evaluate(run, scope, target.index);
+  if (object.kind === "list" && index.kind !== "slice") {
+    const key = indexOf(run, index, target);
+    if (!object.known || key.kind === "dynamic")
+      refuse("deleting an item of a list needs a known index and list", target);
+    const place = position(key, object.known.length, "list assignment", target);
+    run.heap.change(object, (items) => items.splice(place, 1));
+    return;
+  }
+  if (object.kind !== "dict") {
+    if (!run.special(object, "__delitem__", [index], target)) refuse("'del' of this is not supported", target);
+    return;
+  }
+  const key = keyName(index, target);
+  if (!object.cells.has(key)) missingKey(run, index, target);
+  run.heap.delete(object.cells, key);
 }

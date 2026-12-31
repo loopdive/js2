@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9435) The Octane series of the website: takes the node and ir rows of the last run (run.mjs) and writes
+// (#9435) The Octane series of the website: takes the node row and the js2 rows of the last run (run.mjs) and writes
 // `benchmarks/results/octane.json`, which benchmark-refresh.yml publishes from main. The runs published before stay in it
 // as `history`.
 //
@@ -13,19 +13,26 @@ import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const RESULTS = join(REPO_ROOT, "benchmarks", "results");
 
+/** What js2 compiled for in each lane, under the names of the test262 runs. */
+const TARGETS = { ir: "standalone", "ir-linear": "linear", native: "native" };
+
 /**
- * One program: times of one run in microseconds, for JavaScript in V8 and for the js2 module in V8. A program that
- * does not run has an `error` in place of the figures.
+ * One program for one target: times of one run in microseconds, for JavaScript in V8 and for the js2 build. A program
+ * that does not run has an `error` in place of the figures.
  */
-function program(bench, { rows }) {
-  const [node, js2] = ["node", "ir"].map((lane) => rows.find((row) => row.bench === bench && row.lane === lane));
+function program(bench, lane, { rows }) {
+  const target = TARGETS[lane];
+  const [node, js2] = ["node", lane].map((measured) =>
+    rows.find((row) => row.bench === bench && row.lane === measured),
+  );
   const name = MANIFEST.benchmarks[bench].suiteName;
   if (!js2?.minUsPerRun || !node?.minUsPerRun) {
-    return { bench, name, error: js2?.error ?? js2?.reason ?? js2?.status ?? "not measured" };
+    return { bench, name, target, error: js2?.error ?? js2?.reason ?? js2?.status ?? "not measured" };
   }
   return {
     bench,
     name,
+    target,
     wasmUs: js2.minUsPerRun,
     jsUs: node.minUsPerRun,
     ...(js2.coldUs ? { coldWasmUs: js2.coldUs, coldJsUs: node.coldUs } : { coldError: js2.coldError }),
@@ -38,14 +45,18 @@ function earlierRuns(previous, generatedAt) {
   const last = {
     generatedAt: previous.generatedAt,
     js2Commit,
-    programs: programs.filter(({ error }) => !error).map(({ name, wasmUs, jsUs }) => ({ name, wasmUs, jsUs })),
+    programs: programs
+      .filter(({ error }) => !error)
+      .map(({ name, target, wasmUs, jsUs }) => ({ name, target, wasmUs, jsUs })),
   };
   return [...history, last].filter((run) => run.programs.length > 0 && run.generatedAt < generatedAt);
 }
 
 /** The file of a run. `previous` is the file it replaces. */
 export function publishedOctane(report, previous) {
-  if (report.rows.length < Object.keys(MANIFEST.benchmarks).length * 2) {
+  const benches = Object.keys(MANIFEST.benchmarks);
+  const lanes = Object.keys(TARGETS);
+  if (report.rows.length < benches.length * (lanes.length + 1)) {
     throw new Error("the run left programs out; publish only a run of all of them");
   }
   return {
@@ -54,7 +65,7 @@ export function publishedOctane(report, previous) {
     octaneCommit: report.octaneCommit,
     node: report.machine.node,
     compilerPath: "prepared-ir",
-    programs: Object.keys(MANIFEST.benchmarks).map((bench) => program(bench, report)),
+    programs: benches.flatMap((bench) => lanes.map((lane) => program(bench, lane, report))),
     excluded: report.excluded,
     history: earlierRuns(previous, report.generatedAt),
   };

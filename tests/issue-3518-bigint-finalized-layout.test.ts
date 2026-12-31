@@ -1,13 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
-import { markLeafStructsFinal } from "../src/codegen/fixups.js";
-import { widenNonDefaultableTypes } from "../src/compiler/output.js";
-import {
-  buildOpenBigIntType,
-  buildBigIntLimbsType,
-  buildWideBigIntType,
-} from "../src/runtime/wasmgc/values/bigint-carrier-layouts.js";
 import {
   buildFinalizedWideBigIntType,
   declareFinalizedWideBigIntType,
@@ -30,19 +23,6 @@ function fixture() {
 }
 
 describe("canonical standalone BigInt emitted layout", () => {
-  it.each([0, 7])("matches both actual legacy finalization passes at offset %s", (offset) => {
-    const module = createEmptyModule();
-    for (let i = 0; i < offset; i++) module.types.push({ kind: "struct", name: "prefix" + i, fields: [] });
-    module.types.push(buildOpenBigIntType(), buildBigIntLimbsType(), buildWideBigIntType(offset, offset + 1));
-    expect(markLeafStructsFinal(module)).toEqual([offset + 2]);
-    widenNonDefaultableTypes(module);
-    expect(module.types[offset]).toStrictEqual(buildOpenBigIntType());
-    expect(module.types[offset + 1]).toStrictEqual(buildBigIntLimbsType());
-    expect(module.types[offset + 2]).toStrictEqual(buildFinalizedWideBigIntType(offset, offset + 1));
-    expect(buildWideBigIntType(offset, offset + 1).fields[2]!.type).toStrictEqual({ kind: "ref", typeIdx: offset + 1 });
-    expect(buildWideBigIntType(offset, offset + 1).final).toBeUndefined();
-  });
-
   it("binds finalized declaration fields to the exact issued base and magnitude array", () => {
     const f = fixture();
     expect(declareFinalizedWideBigIntType("bigint:type", "bigint:limbs")).toStrictEqual({
@@ -65,14 +45,6 @@ describe("canonical standalone BigInt emitted layout", () => {
     expect(Object.is(requireCompletedNativeBigInt(f.tx, f.pack, f.plan), f.pack)).toBe(true);
   });
 
-  it("does not equate the WASI skip-final policy with this standalone leaf ABI", () => {
-    const module = createEmptyModule();
-    module.types.push(buildOpenBigIntType(), buildBigIntLimbsType(), buildWideBigIntType(0, 1));
-    expect(markLeafStructsFinal(module, true)).toEqual([]);
-    widenNonDefaultableTypes(module);
-    expect(module.types[2]).not.toStrictEqual(buildFinalizedWideBigIntType(0, 1));
-  });
-
   it("rejects a future wide subtype instead of completing a contradictory leaf plan", () => {
     const f = fixture();
     requireNativeBigIntReservations(f.tx, f.pack, f.plan);
@@ -88,21 +60,6 @@ describe("canonical standalone BigInt emitted layout", () => {
     ).toThrow("final parent");
     expect(f.module).toStrictEqual(before);
     expect(() => requireCompletedNativeBigInt(f.tx, f.pack, f.plan)).toThrow();
-  });
-
-  it("uses actual subtype population in the legacy control", () => {
-    const module = createEmptyModule();
-    const wide = buildWideBigIntType(0, 1);
-    module.types.push(buildOpenBigIntType(), buildBigIntLimbsType(), wide, {
-      kind: "struct",
-      name: "FutureWide",
-      superTypeIdx: 2,
-      fields: structuredClone(wide.fields),
-    });
-    expect(markLeafStructsFinal(module)).toEqual([3]);
-    widenNonDefaultableTypes(module);
-    expect(wide.final).toBeUndefined();
-    expect(wide).not.toStrictEqual(buildFinalizedWideBigIntType(0, 1));
   });
 
   it.each(["finality", "nullability", "parent"] as const)(

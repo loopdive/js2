@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { WASI } from "node:wasi";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { compile as compileOrdinary } from "../src/index.js";
+
 import { compile } from "../src/test262/test262-prepared-entry.js";
 
 const BACKENDS = {
@@ -84,12 +84,6 @@ async function runOnPipe(module: WebAssembly.Module, most: number, errors: numbe
   return { taken, polls };
 }
 
-it("refuses the environment in the ordinary pipeline", async () => {
-  const { success, errors } = await compileOrdinary("export const a = 1;", { target: "linear", environment: "wasi" });
-  expect(success).toBe(false);
-  expect(errors.at(-1)?.message).toContain('environment: "wasi" needs the IR pipeline');
-});
-
 describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (backend) => {
   it("prints text of every UTF-8 length, more than one chunk of it, and a surrogate that is alone", async () => {
     const source = `
@@ -132,6 +126,12 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const { thrown } = await run(module, ({ add }) => expect(add!(2, 3)).toBe(5));
     expect(thrown).toBeUndefined();
+  });
+
+  it("draws other random numbers in every run", async () => {
+    const module = await build("console.log(Math.random());", backend, "program.js");
+    const [first, second] = [await run(module), await run(module)];
+    expect(first.bytes.toString()).not.toBe(second.bytes.toString());
   });
 
   it("waits and reads the time of the host, and hands over the text before it waits", async () => {
@@ -181,13 +181,23 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(await runOnPipe(module, 0)).toEqual({ taken: "", polls: 0 });
   });
 
-  it("names what it asks of the host in the import list", async () => {
-    const { hostImportInventory } = await compiled(`console.log(1);`, backend);
-    expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual([
-      ["fd_write", "platform-capability"],
-      ["poll_oneoff", "platform-capability"],
-      ["proc_exit", "platform-capability"],
-    ]);
+  it.each([
+    ["console.log(1);", ["fd_write", "poll_oneoff"], 0],
+    ['console.log(1); throw new Error("no");', ["fd_write", "poll_oneoff", "proc_exit"], 1],
+  ] as const)("names exactly the host calls for %s", async (source, names, expectedStatus) => {
+    // Direct numeric output needs no exception handler. An uncaught error still asks the host to exit.
+    const { binary, hostImportInventory } = await compiled(source, backend);
+    const module = new WebAssembly.Module(binary as BufferSource);
+    expect(WebAssembly.Module.imports(module).map(({ name }) => name)).toEqual(names);
+    expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual(
+      names.map((name) => [name, "platform-capability"]),
+    );
+    const { bytes, thrown, status } = await run(module);
+    expect({ text: bytes.toString(), thrown, status }).toEqual({
+      text: "1\n",
+      thrown: undefined,
+      status: expectedStatus,
+    });
   });
 
   it.each(["_start", "memory"])("refuses an export of the program named %s", async (name) => {

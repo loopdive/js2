@@ -47,7 +47,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { STRING, carried } from "./dynamic-value-types.js";
 import { heldPrototype, primitiveBase } from "./dynamic-member-reads.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 
@@ -288,7 +288,7 @@ function initialTag(
  * A Number, String or Boolean object's kind by its primitive data (`undefined` for no wrapper), else each realm brand a
  * value of the program may carry in turn, (#7352) "Array" and "Error", else "Object".
  */
-function builtinTag(
+export function builtinTag(
   b: ChainBuilders,
   program: LegalizationProgram,
   instr: IrInstr,

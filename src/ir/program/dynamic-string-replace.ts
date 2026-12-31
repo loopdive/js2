@@ -22,7 +22,7 @@ import {
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol } from "./dynamic-value-kinds.js";
 import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { callsReplacers, functionReplacement } from "./regexp-function-replace.js";
 import { regexpSymbolReplace, replaceMatches } from "./regexp-symbol-replace.js";
@@ -45,12 +45,12 @@ export function replaceAll(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 }
 
 /**
- * What replaces in `call` to `method`, a string search being `searchString`. A program that cannot reach
- * Symbol.replace has the realm's @@replace alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the
- * search and an heir of it are the abort; any other search value is a string search. (#8395) One that can reads the
- * method off the search value ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs
- * no lookup. A RegExp with another prototype runs the steps of the realm's @@replace in the first, where it inherits
- * them, and looks the method up in the second.
+ * What replaces in `call` to `method`, a string search being `searchString`. A program without a lookup of
+ * Symbol.replace ({@link reachesSymbol}) has the realm's @@replace alone: a realm RegExp's ({@link
+ * regexpReplace}); %RegExp.prototype% as the search and an heir of it are the abort; any other search value is a
+ * string search. (#8395) One with it reads the method off the search value ({@link bySymbolMethod}), but for a RegExp
+ * whose protocol is the realm's, which needs no lookup. A RegExp with another prototype runs the steps of the realm's
+ * @@replace in the first, where it inherits them, and looks the method up in the second.
  */
 function bySearchValue(
   b: ObjectStaticBuilders,
@@ -68,7 +68,7 @@ function bySearchValue(
   const byString: Arm = (r) => searchString(b, call, method, r);
   if (search === undefined) return byString(result);
   const symbolic: Arm = (r) => bySymbolMethod(b, instr, "replace", search, [receiver, replacement], byString, r);
-  const replaceable = mayReplaceSymbolMethod(b.program.objects, "replace");
+  const replaceable = reachesSymbol(b.program.objects, "replace");
   if (!holdsFamily(b.program, "regexp")) return (replaceable ? symbolic : byString)(result);
   const inherited: Arm = (r) => {
     const object = b.holds(instr, search, ["object"]);

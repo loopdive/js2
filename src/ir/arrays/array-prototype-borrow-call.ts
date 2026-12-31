@@ -15,11 +15,7 @@
  * re-spells the AST walk.
  */
 import { ts } from "../../ts-api.js";
-import {
-  irWrapperSymbol,
-  irWrapperSymbolIsNameable,
-  parseIrWrapperSymbol,
-} from "../dynamic/dynamic-method-call-names.js";
+import { irWrapperSymbol, irWrapperSymbolIsNameable } from "../dynamic/dynamic-method-call-names.js";
 import { isStringSurfaceMethod } from "../strings/string-method-surface.js";
 
 const IR_ARRAY_BORROW_PREFIX = "__ir_arr_borrow_";
@@ -102,11 +98,4 @@ export function matchArrayPrototypeBorrowCall(expr: ts.CallExpression): Prototyp
 
 export function irArrayPrototypeBorrowHelperName(method: string, arity: number): string {
   return irWrapperSymbol(IR_ARRAY_BORROW_PREFIX, method, arity);
-}
-
-/** Inverse of {@link irArrayPrototypeBorrowHelperName}; undefined for any other symbol. */
-export function parseIrArrayPrototypeBorrowHelperName(
-  symbol: string,
-): { readonly method: string; readonly arity: number } | undefined {
-  return parseIrWrapperSymbol(IR_ARRAY_BORROW_PREFIX, symbol);
 }

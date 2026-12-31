@@ -7,7 +7,8 @@
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { CallOperands } from "./call-operands.js";
-import { localOrigins, type Site } from "./local-origins.js";
+import { localOrigins } from "./local-origins.js";
+import { rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 
 /** The global that each direct call of a function of `shared` passes first, `undefined` where that is no global. */
 export function constructorsPassedTo(
@@ -17,16 +18,15 @@ export function constructorsPassedTo(
 ): ReadonlyMap<number, readonly (number | undefined)[]> {
   const passed = new Map<number, (number | undefined)[]>();
   if (shared.size === 0) return passed;
+  const sought = seek([], mod, { calls: shared });
   for (const fn of mod.functions) {
-    const calls: { readonly site: Site; readonly callee: number }[] = [];
-    const { origin } = localOrigins(fn, (ops, i, op) => {
+    const calls = rowsOf(fn.body, sought);
+    if (!calls.length) continue;
+    const { origin } = localOrigins(fn);
+    for (const row of calls) {
+      const { ops, i, op } = siteAt(row);
       const callee = target(op);
-      if (callee !== undefined && shared.has(callee)) calls.push({ site: [ops, i], callee });
-    });
-    for (const {
-      site: [ops, i],
-      callee,
-    } of calls) {
+      if (callee === undefined) continue;
       const passedConstructor = origin(ops, firstOperand(ops, i));
       const bindings = passed.get(callee) ?? [];
       bindings.push(passedConstructor?.op === "global.get" ? passedConstructor.index : undefined);

@@ -3,38 +3,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { truncatedNumber, nonNegative } from "./dynamic-number-steps.js";
+import { checkedIndex } from "./dynamic-number-steps.js";
 import { bigintArithmetic } from "./dynamic-numeric-operators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
-
-/**
- * ToIndex (§7.1.22) of the argument `bits` into the f64 `result`, with V8's RangeError. Not the realm's row
- * (`js.object.to-index`), which would bring the whole buffer family into the program.
- */
-function bitCount(b: ObjectStaticBuilders, instr: IrInstr, bits: IrValueId | undefined, result: IrValueId): IrInstr[] {
-  if (bits === undefined) return [numberConst(0, result)];
-  const [whole, zero, max, below, above, outside] = Array.from({ length: 6 }, b.fresh);
-  return [
-    ...truncatedNumber(b, instr, bits, whole),
-    numberConst(0, zero),
-    numberConst(Number.MAX_SAFE_INTEGER, max),
-    booleanOf("f64.lt", whole, zero, below),
-    booleanOf("f64.lt", max, whole, above),
-    booleanOf("i32.or", below, above, outside),
-    b.branch(
-      outside,
-      (r) => [
-        ...rangeErrorAnswer(b, instr, "Invalid value: not (convertible to) a safe integer", b.fresh()),
-        numberConst(NaN, r),
-      ],
-      (r) => nonNegative(b, whole, r),
-      result,
-      F64,
-    ),
-  ];
-}
+import { realmCall } from "./dynamic-realm-calls.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 
 /** `value` divided by 2^`bits`, rounded to the nearest, a half up: `((value >> (bits - 1)) + 1) >> 1`. */
 function nearestQuotient(
@@ -66,7 +39,7 @@ export const bigintAsWidth =
     const [count, value, bits, quotient, multiple] = Array.from({ length: 5 }, b.fresh);
     b.kinds.learn(result, ["bigint"]);
     return [
-      ...bitCount(b, instr, args[0], count),
+      ...checkedIndex(b, instr, args[0], count, "Invalid value: not (convertible to) a safe integer"),
       ...bigintOf(b, instr, args[1], value, "reject"),
       realmCall("js.object.bigint-from-number", [count], bits),
       ...(signed

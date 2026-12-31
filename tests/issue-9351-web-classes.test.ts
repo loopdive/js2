@@ -2,45 +2,11 @@
 //
 // (#9351) The classes of the web platform on the IR path. Each program also runs in Node, whose answers are the
 // reference; none of them asks for a message, which Node changes between versions.
-import { describe, expect, it, vi } from "vitest";
-import { answerOf } from "./helpers/child-compile.js";
+import { describe, it, vi } from "vitest";
+import { answersAsNode } from "./helpers/cases-as-node.js";
 
 // A program with Request and Response takes about a minute and a half to compile.
 vi.setConfig({ testTimeout: 400_000 });
-
-/** Function bodies by what they show. */
-type Cases = Record<string, string>;
-
-const program = (cases: Cases): string => `
-let answers = "";
-let isDone = false;
-const errorOf = async (run) => { try { await run(); return "no error"; } catch (error) { return error.name; } };
-async function all() {
-  ${Object.entries(cases)
-    .map(
-      ([name, body]) => `try {
-    answers += ${JSON.stringify(name)} + ": " + JSON.stringify(await (async () => { ${body} })()) + "\\n";
-  } catch (error) { answers += ${JSON.stringify(name)} + " throws " + error.name + "\\n"; }`,
-    )
-    .join("\n  ")}
-  isDone = true;
-}
-export function start() { all(); return 0; }
-export function answer() { return isDone ? answers : ""; }
-`;
-
-async function inNode(source: string): Promise<string> {
-  const { start, answer } = new Function(`${source.replace(/^export /gm, "")}; return { start, answer };`)();
-  start();
-  return vi.waitUntil(answer as () => string, { timeout: 20_000, interval: 5 });
-}
-
-async function answersAsNode(cases: Cases): Promise<void> {
-  const source = program(cases);
-  const expected = await inNode(source);
-  expect(expected).not.toContain(" throws ");
-  expect((await answerOf(source)).split("\n")).toEqual(expected.split("\n"));
-}
 
 describe("#9351 the web platform's classes", () => {
   it("URL and URLSearchParams", () =>

@@ -10,9 +10,9 @@ import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-run
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
-/** The inspection options of `scripts/test262-worker.mjs`, read from it: one added there is covered here. */
+/** The inspection options of `scripts/test262-row.mjs`, read from it: one added there is covered here. */
 function workerInspection(): object {
-  const worker = readFileSync(new URL("../scripts/test262-worker.mjs", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../scripts/test262-row.mjs", import.meta.url), "utf8");
   const literal = /^const HARNESS_INSPECTION = (\{.*\});$/m.exec(worker)?.[1];
   expect(literal).toBeDefined();
   return new Function(`return ${literal};`)() as object;

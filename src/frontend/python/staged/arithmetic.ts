@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's arithmetic on two numbers that are known. */
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, Node } from "../syntax.js";
+import { isBitOperator, isShift, type ArithmeticOperator, type BitOperator, type Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import { type Constant, float, int } from "./values.js";
 
@@ -27,6 +27,7 @@ export function calculatedNow(
 ): Constant {
   const left = Number(one.value);
   const right = Number(two.value);
+  if (isBitOperator(operator)) return combined(operator, one, two, at);
   const isFloat = one.kind === "float" || two.kind === "float";
   const number = (value: number): Constant => (isFloat ? float(value) : exact(value, at));
   switch (operator) {
@@ -51,6 +52,29 @@ export function calculatedNow(
   return float(quotient !== 0 ? Math.round(quotient) : withSign(0, left / right));
 }
 
+/** `1 << 53`, which CPython's library uses. */
+const MOST = 2n ** 53n;
+
+function combined(operator: BitOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
+  if (one.kind === "float" || two.kind === "float")
+    return raise("TypeError", `unsupported operand type(s) for ${operator}: '${one.kind}' and '${two.kind}'`, at);
+  const [left, right] = [BigInt(one.value), BigInt(two.value)];
+  const shift = isShift(operator);
+  if (shift && right < 0n) return raise("ValueError", "negative shift count", at);
+  if (operator === "<<" && right > 64n) return left ? exact(Infinity, at) : int(0);
+  const value = {
+    "|": () => left | right,
+    "^": () => left ^ right,
+    "&": () => left & right,
+    "<<": () => left << right,
+    ">>": () => left >> right,
+  }[operator]();
+  const isTruth = !shift && one.kind === "bool" && two.kind === "bool";
+  if (isTruth) return { kind: "bool", value: value !== 0n };
+  // Unlike a sum, it surely is no rounded one.
+  return value === MOST ? int(Number(MOST)) : exact(Number(value), at);
+}
+
 /** As the prelude raises them: for floats, and for integers. */
 const BY_ZERO = {
   "/": ["float division by zero", "division by zero"],
@@ -72,7 +96,7 @@ const MAX_EXPONENT = 5000;
 function power(base: number, exponent: number, at: Node): number {
   if (exponent === 0 || base === 1) return 1;
   if (Number.isNaN(base) || Number.isNaN(exponent)) return NaN;
-  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
+  if (base === 0 && exponent < 0) return raise("ZeroDivisionError", "0.0 cannot be raised to a negative power", at);
   if (base === -1 && !Number.isFinite(exponent)) return 1;
   if (base === 0 || !Number.isFinite(base) || !Number.isFinite(exponent)) return base ** exponent;
   if (base < 0 && !Number.isInteger(exponent)) return refuse("a complex number is not supported", at);

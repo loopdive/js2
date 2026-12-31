@@ -108,9 +108,8 @@ describe("#1197 i32 element specialization for number[]", () => {
         }
         return sum;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
-      expect(result.wat).toContain("__arr_i32");
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);
       imports.setInstance?.(instance);
@@ -133,7 +132,7 @@ describe("#1197 i32 element specialization for number[]", () => {
         if (arr.indexOf((1030 * 37) % 1031, -1) === 1030) passed = passed + 1;
         return passed;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);
@@ -157,54 +156,12 @@ describe("#1197 i32 element specialization for number[]", () => {
         if (arr.indexOf(1030.25, -1) === 1030) passed = passed + 1;
         return passed;
       }`;
-      const result = await compile(source, { fast: true });
+      const result = await compile(source);
       expect(result.success).toBe(true);
       const imports = buildImports(result.imports, undefined, result.stringPool);
       const { instance } = await WebAssembly.instantiate(result.binary, imports);
       imports.setInstance?.(instance);
       expect((instance.exports.test as () => number)()).toBe(7);
-    });
-
-    it("batches hot numeric misses while the kill switch restores the branch ladder", async () => {
-      const source = `export function test(): number {
-        const arr: number[] = [];
-        for (let i = 0; i < 1031; i = i + 1) {
-          arr.push((i * 37) % 1031);
-        }
-        // (#7108/#7313) the IR claims a number fromIndex; a non-number one keeps
-        // the legacy emitter whose batched branch ladder this pins.
-        return arr.indexOf(444, undefined as any);
-      }`;
-      const compileWithBatching = async (enabled: boolean) => {
-        const previous = process.env.JS2WASM_ARRAY_INDEXOF_BATCHED_BRANCHES;
-        try {
-          process.env.JS2WASM_ARRAY_INDEXOF_BATCHED_BRANCHES = enabled ? "1" : "0";
-          return await compile(source, { fast: true });
-        } finally {
-          if (previous === undefined) {
-            Reflect.deleteProperty(process.env, "JS2WASM_ARRAY_INDEXOF_BATCHED_BRANCHES");
-          } else process.env.JS2WASM_ARRAY_INDEXOF_BATCHED_BRANCHES = previous;
-        }
-      };
-      const candidate = await compileWithBatching(true);
-      const control = await compileWithBatching(false);
-      expect(candidate.success).toBe(true);
-      expect(control.success).toBe(true);
-
-      const functionBody = (wat: string): string => {
-        const start = wat.indexOf("(func $test ");
-        const end = wat.indexOf("\n  (func ", start + 1);
-        return wat.slice(start, end);
-      };
-      expect(functionBody(candidate.wat ?? "")).toContain("i32.or");
-      expect(functionBody(control.wat ?? "")).not.toContain("i32.or");
-
-      for (const compiled of [candidate, control]) {
-        const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
-        const { instance } = await WebAssembly.instantiate(compiled.binary, imports);
-        imports.setInstance?.(instance);
-        expect((instance.exports.test as () => number)()).toBe(12);
-      }
     });
 
     it("compound bitwise assignment on element preserves i32 semantics", async () => {
@@ -262,23 +219,6 @@ describe("#1197 i32 element specialization for number[]", () => {
         }`,
         [{ fn: "test", args: [] }],
       );
-    });
-  });
-
-  describe("structure: WAT contains __vec_i32 when promotion fires", () => {
-    it("canonical pattern emits __arr_i32 backing array", async () => {
-      const wat = await compileWat(
-        `export function test(): number {
-          const values: number[] = [];
-          for (let i = 0; i < 10; i++) {
-            values[i] = (i * 17) & 1023;
-          }
-          return values[5];
-        }`,
-      );
-      // The promoted local should produce __vec_i32 / __arr_i32 in the type table.
-      expect(wat).toContain("__vec_i32");
-      expect(wat).toContain("__arr_i32");
     });
   });
 

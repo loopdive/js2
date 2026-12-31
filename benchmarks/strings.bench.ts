@@ -16,20 +16,13 @@ export function run(): number {
 `;
 
 describe("concat-short", async () => {
-  const hostExports = await tryCompileAndRun(concatSource, { fast: false });
-  const gcExports = await tryCompileAndRun(concatSource, { fast: true });
+  const gcExports = await tryCompileAndRun(concatSource);
 
   bench("js", () => {
     let s = "";
     for (let i = 0; i < 100; i++) s += "ab";
     void s.length;
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {
@@ -59,8 +52,7 @@ export function run(): number {
 `;
 
 describe("string-indexOf", async () => {
-  const hostExports = await tryCompileAndRun(indexOfSource, { fast: false });
-  const gcExports = await tryCompileAndRun(indexOfSource, { fast: true });
+  const gcExports = await tryCompileAndRun(indexOfSource);
 
   bench("js", () => {
     let s = "";
@@ -70,12 +62,6 @@ describe("string-indexOf", async () => {
       if (s.indexOf("fgh") >= 0) found++;
     }
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {
@@ -104,8 +90,7 @@ export function run(): number {
 `;
 
 describe("substring", async () => {
-  const hostExports = await tryCompileAndRun(substringSource, { fast: false });
-  const gcExports = await tryCompileAndRun(substringSource, { fast: true });
+  const gcExports = await tryCompileAndRun(substringSource);
 
   bench("js", () => {
     let s = "";
@@ -116,12 +101,6 @@ describe("substring", async () => {
       totalLen += sub.length;
     }
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {

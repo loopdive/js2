@@ -12,7 +12,7 @@ import { bundleTest262Worker, PACKAGE_SCRIPT } from "./lib/test262-worker-bundle
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = resolve(ROOT, "dist");
 
-for (const packageEntry of ["index.js", "runtime.js"]) {
+for (const packageEntry of ["index.js", "test262-compiler.js"]) {
   if (!fs.existsSync(resolve(DIST, packageEntry))) {
     throw new Error(`Missing dist/${packageEntry}; build the package library before the Test262 CLI`);
   }

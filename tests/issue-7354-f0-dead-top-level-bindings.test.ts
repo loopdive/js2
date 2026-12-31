@@ -10,8 +10,6 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
 import { elideDeadTopLevelBindings } from "../src/deadcode-elide.js";
-import { compile as ordinaryCompile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
 import { ts } from "../src/ts-api.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
@@ -30,11 +28,11 @@ const compile = (source: string, options: Test262CompileOptions, elide?: Paramet
   preparedCompile(source, options, elide, "refuse");
 
 // The runner's options for a Script test (scripts/test262-worker.mjs): semantic diagnostics skipped, goal stated.
-const options = (target: "standalone" = "standalone"): Test262CompileOptions =>
+const options = (): Test262CompileOptions =>
   ({
     wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
     backend: "wasmgc",
-    target,
+    target: "standalone",
     sourceMap: false,
     optimize: false,
     emitWat: false,
@@ -72,22 +70,17 @@ function node(source: string): "returned" | "threw" {
   }
 }
 
-async function refusal(source: string, target: "standalone" = "standalone"): Promise<string> {
+async function refusal(source: string): Promise<string> {
   await yieldToRpc();
-  const result = await compile(source, options(target));
+  const result = await compile(source, options());
   expect(result.success).toBe(false);
   return messages(result).join("\n");
 }
 
-// A dead binding whose initializer refuses when it is kept: the closure's body is a `debugger` statement ((#7354 C2) it
-// read `this`, which binds now; then `new.target`, which lowers now). (#7354 F1) A function expression is a value now,
-// so the closure's body, not its shape, is what refuses.
 const DEAD = "var o = { m: function () { debugger; } };";
-const CLOSURE = "unsupported tail statement LastStatement";
 const SHIM = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
 
-// Programs beside a dropped binding; `@` is the asserted value (1 right, 2 wrong). (#7354 F1) Each dropped closure
-// holds a `debugger` statement, so the unelided program (the verdict test below) still refuses fast instead of lowering a realm.
+// Programs beside a dropped binding; `@` is the asserted value (1 right, 2 wrong).
 const RUNS = [
   ["an unused object with a function-valued property", `${DEAD} var r = 1; if (r !== @) throw 1;`],
   ["an unused function expression", "var g = function (v) { debugger; }; var r = 1; if (r !== @) throw 1;"],
@@ -112,34 +105,29 @@ const RUNS = [
   ],
 ] as const;
 
-// Programs whose dead-looking binding is kept, so it reaches the refusal its initializer causes.
+// Programs whose dead-looking binding is kept: its name comes last.
 const KEPT = [
-  ["it is used", `${DEAD} if (o.m() !== 1) throw 1;`, CLOSURE],
-  ["it is read by `typeof`", `${DEAD} if (typeof o !== "object") throw 1;`, CLOSURE],
-  ["a parameter of the same name shadows it", `${DEAD} function f(o) { return o; } var r = f(1);`, CLOSURE],
-  ["a local of the same name shadows it", `${DEAD} function f() { var o = 1; return o; } var r = f();`, CLOSURE],
-  ["only a nested closure names it", `${DEAD} function f() { return function () { return o; }; } var r = 1;`, CLOSURE],
-  [
-    "only an unused function names it",
-    `${DEAD} function unused() { return o.m(); } var r = 1;`,
-    CLOSURE, // (#7354 F2) the method call lowers; the kept closure refuses at `debugger`
-  ],
+  ["it is used", `${DEAD} if (o.m() !== 1) throw 1;`, "o"],
+  ["it is read by `typeof`", `${DEAD} if (typeof o !== "object") throw 1;`, "o"],
+  ["a parameter of the same name shadows it", `${DEAD} function f(o) { return o; } var r = f(1);`, "o"],
+  ["a local of the same name shadows it", `${DEAD} function f() { var o = 1; return o; } var r = f();`, "o"],
+  ["only a nested closure names it", `${DEAD} function f() { return function () { return o; }; } var r = 1;`, "o"],
+  ["only an unused function names it", `${DEAD} function unused() { return o.m(); } var r = 1;`, "o"],
   [
     "a sibling declarator has an effect (`var a = …, b = f();`)",
     "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { debugger; } }, b = boom(1);",
-    CLOSURE,
+    "a",
   ],
-  // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
-  // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
-  ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
-  ["literal eval source names it", `${DEAD} eval("o");`, CLOSURE],
-  ['a string literal spells it (`globalThis["o"]`)', `${DEAD} var s = "o"; if (s !== "o") throw 1;`, CLOSURE],
+  ["literal eval source names it", `${DEAD} eval("o");`, "o"],
+  ['a string literal spells it (`globalThis["o"]`)', `${DEAD} var s = "o"; if (s !== "o") throw 1;`, "o"],
   [
     "a property name spells it",
     "var m = { f: function () { debugger; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
-    CLOSURE,
+    "m",
   ],
 ] as const;
+// (#7689) A literal that the in-module engine does not compile reaches the named refusal.
+const KEPT_REGEXP = `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`;
 
 // Kept bindings whose initializer lowers now (`-` of an object or a function value, #7663): the program runs as node's.
 // `-{ valueOf }` calls valueOf, so dropping the binding would leave `n` at 0, or return where node throws.
@@ -155,10 +143,10 @@ const KEPT_RUNS = [
 const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
 
 const COERCE_GLOBAL = "var x = +globalThis; var r = 1;";
-// An unknown global property can observe the Script var, so its original closure reaches its named refusal.
+// An unknown global property can observe the Script var.
 const REFLECTS = [
-  ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, CLOSURE],
-  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, CLOSURE],
+  ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`],
+  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`],
 ] as const;
 // (#7609) Script-level `this` is the realm's sealed global object: enumerating it ends at the run-time abort.
 const REFLECT_ABORT = `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`;
@@ -221,17 +209,13 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     }
   });
 
-  // The gc target stops later, at its number boundary, not at the dropped closure.
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails("drops the binding on the gc target too (the same gate as the ordinary compile)", async () => {
-    const message = await refusal(`${DEAD} var r = 1; if (r !== 1) throw 1;`, "standalone");
-    expect(message).toContain("js.number.box is unavailable");
-    expect(message).not.toContain(CLOSURE);
+  it.each(KEPT)("keeps a binding when %s", async (_name, source, name) => {
+    expect(elideDeadTopLevelBindings(source, ts.ScriptKind.JS).elided).not.toContain(name);
+    expect(await run(source)).toBe(node(source));
   });
 
-  // Each row keeps the dead-looking binding, so it still reaches the refusal its initializer causes.
-  it.each(KEPT)("keeps a binding when %s", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  it("keeps a binding when its `+` converts a RegExp", async () => {
+    expect(await refusal(KEPT_REGEXP)).toContain("RegExp literal has no provider");
   });
 
   // (#7709) The shim's `print` calls the realm's `console.log`: had the binding been dropped, the call would refuse.
@@ -297,9 +281,9 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     }
   });
 
-  // Even a lookup which misses can coexist with an unsupported retained initializer.
-  it.each(REFLECTS)("refuses %s", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  it.each(REFLECTS)("keeps a binding beside %s", async (_name, source) => {
+    expect(elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true).elided).not.toContain("o");
+    expect(await run(source)).toBe(node(source));
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
@@ -363,37 +347,16 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
 });
 
 // test262 `language/global-code/decl-lex-restricted-global.js` is `negative: phase: runtime`: `let undefined;`
-// throws its SyntaxError when the Script starts, so it is not an early error. With the runner's Script goal the
-// ordinary compile must still compile it and throw at run time (review round 2: a detector rule made it a
-// compile error, which scores compile_error).
-it("#7354 F0 leaves `let undefined;` a run-time SyntaxError of the ordinary compile", async () => {
-  const result = await ordinaryCompile("let undefined;", {
-    allowJs: true,
-    fileName: "test.js",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-    scriptGoal: true,
-  });
-  expect(messages(result).filter((message) => message.includes("undefined"))).toEqual([]);
-  expect(result.success).toBe(true);
-  // Without `deferTopLevelInit` the top-level code is the start function, so instantiation throws.
-  await expect(instantiateWithRuntime(result)).rejects.toThrow();
-});
-
-// A caller that does not state the goal: `import.meta` is an early error only in a Script, so the statement is
-// kept rather than bet on the Module reading (it then refuses where the binding lowers). (#7742) `g` has a home now,
-// so the kept closure lowers and refuses at `import.meta` itself; a dropped statement would compile.
-it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", async () => {
-  const { inferModuleStrictArguments: _m, scriptGoal: _s, ...unstated } = options() as Record<string, unknown>;
-  const result = await compile("var g = function () { return import.meta; };", unstated as Test262CompileOptions);
-  expect(result.success).toBe(false);
-  expect(messages(result).join("\n")).toContain("unsupported expression kind MetaProperty in <module-init>__closure_0");
+// throws its SyntaxError when the Script starts, so it is not an early error.
+it("#7354 F0 leaves `let undefined;` a SyntaxError of the start of the Script", async () => {
+  expect(node("let undefined;")).toBe("threw");
+  expect(await run("let undefined;")).toBe("threw");
 });
 
 // Review round 3: the early errors that pin a dead binding are walked under the Script and the Module goal
 // whatever the options state. Each program's only statement is a dead binding: the legal one is dropped and
-// compiles; an illegal one is kept (and refused where it lowers) in every option set whose goal could be the one
-// that rejects it. `await 0` in a plain function is rejected under both goals.
+// compiles; an illegal one is refused where the options state the goal that rejects it. `await 0` in a plain function
+// is rejected under both goals.
 const SCRIPT_ONLY = "var g = function () { return import.meta; };";
 // (#7763) A trailing `var` lowers now, so the kept body also holds `debugger`, which refuses as LEGAL's would.
 const MODULE_ONLY = "var g = function () { var await; debugger; };";
@@ -416,28 +379,13 @@ describe("#7354 F0 — goal-dependent early errors inside a dead binding", () =>
 
   it.each(combinations)("scriptGoal=%s inferModuleStrictArguments=%s", async (scriptGoal, inferModule) => {
     const compileWith = (source: string) => compile(source, goalOptions(scriptGoal, inferModule));
-    // A Script is possible unless only the Module goal is stated; a Module unless the Script goal is.
-    const scriptPossible = !(inferModule === true && scriptGoal !== true);
-    const modulePossible = scriptGoal !== true;
     expect(node(SCRIPT_ONLY)).toBe("threw");
-    if (scriptPossible) expect((await compileWith(SCRIPT_ONLY)).success).toBe(false);
-    if (modulePossible) expect((await compileWith(MODULE_ONLY)).success).toBe(false);
+    // Where the options state no goal, a program that either goal takes compiles.
+    expect((await compileWith(SCRIPT_ONLY)).success).toBe(scriptGoal !== true);
+    expect((await compileWith(MODULE_ONLY)).success).toBe(inferModule !== true);
     expect((await compileWith(BOTH)).success).toBe(false);
     expect(messages(await compileWith(LEGAL))).toEqual([]);
   });
-
-  // The reviewer's program: `inferModuleStrictArguments: false` alone marks only a Script top level, and the
-  // Script-only rules key on `scriptGoal`, so a walk under the given options alone dropped it.
-  it.each([true, false])(
-    "keeps import.meta under inferModuleStrictArguments:false alone (skipSemantic %s)",
-    async (skip) => {
-      const result = await compile(SCRIPT_ONLY, {
-        ...goalOptions(undefined, false),
-        skipSemanticDiagnostics: skip,
-      } as Test262CompileOptions);
-      expect(result.success).toBe(false);
-    },
-  );
 });
 
 // Review round 4: the elision's detector walks once ran on the real gate's SourceFile, and a Script walk left
@@ -464,11 +412,12 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
 
   // For every program of this file and every option set, the gate's verdict with the elision equals its verdict
   // without it (the identity in the entry's test seam), except in the intended case: a program the backend refused
-  // only because it lowered a dead binding. A frontend verdict (a syntax or early error, or a TypeScript error the
+  // only because it lowered a dead binding, or messages about the dropped statement that go with it. A frontend verdict (a syntax or early error, or a TypeScript error the
   // presentation refuses) and a success must never change.
   const PROGRAMS = [
     ...RUNS.map(([, template]) => template.replace("@", "1")),
     ...KEPT.map(([, source]) => source),
+    KEPT_REGEXP,
     ...KEPT_RUNS.map(([, template]) => template.replace("@", "1")),
     `${SHIM}print("x");`,
     KEPT_THROW,
@@ -508,7 +457,9 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
         const same =
           elided.success === bypassed.success && messages(elided).join("\n") === messages(bypassed).join("\n");
         if (same) continue;
-        const intended = !bypassed.success && !frontendRefused(bypassed) && !frontendRefused(elided);
+        const intended = bypassed.success
+          ? elided.success && messages(elided).every((message) => messages(bypassed).includes(message))
+          : !frontendRefused(bypassed) && !frontendRefused(elided);
         expect({ source, elided: messages(elided), bypassed: messages(bypassed), intended }).toMatchObject({
           intended: true,
         });

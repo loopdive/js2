@@ -24,12 +24,11 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function runStandalone(source: string, undefinedSingleton: boolean): Promise<number | string> {
+async function runStandalone(source: string): Promise<number | string> {
   const result = await compile(source, {
     fileName: "test.ts",
     target: "standalone",
     skipSemanticDiagnostics: true,
-    undefinedSingleton,
   });
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message ?? "unknown"}`);
   expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -61,27 +60,21 @@ const VAR_MATCH_ELEM = `export function test(): number { var e = /(\\w)/.exec("h
 
 describe("#2106 S1 PR-2 — hoisted var RegExp-match undefined-init retype", () => {
   it("var e = exec(); e.length — flag ON (no illegal-cast trap)", async () => {
-    expect(await runStandalone(VAR_EXEC, true)).toBe(1);
+    expect(await runStandalone(VAR_EXEC)).toBe(1);
   });
 
   it("try-wrapped hoisted var (test262 harness shape) — flag ON", async () => {
-    expect(await runStandalone(TRY_WRAPPED, true)).toBe(0);
+    expect(await runStandalone(TRY_WRAPPED)).toBe(0);
   });
 
   it("no-match hoisted var stays null — flag ON", async () => {
-    expect(await runStandalone(NO_MATCH, true)).toBe(42);
+    expect(await runStandalone(NO_MATCH)).toBe(42);
   });
 
   it("element read off hoisted match var — flag ON", async () => {
-    expect(await runStandalone(VAR_MATCH_ELEM, true)).toBe(7);
+    expect(await runStandalone(VAR_MATCH_ELEM)).toBe(7);
   });
 
   // Flag-OFF control: identical behaviour (byte-inertness is proven separately by
   // a SHA A/B; here we assert the legacy path still produces correct results).
-  it("flag OFF legacy path unchanged", async () => {
-    expect(await runStandalone(VAR_EXEC, false)).toBe(1);
-    expect(await runStandalone(TRY_WRAPPED, false)).toBe(0);
-    expect(await runStandalone(NO_MATCH, false)).toBe(42);
-    expect(await runStandalone(VAR_MATCH_ELEM, false)).toBe(7);
-  });
 });

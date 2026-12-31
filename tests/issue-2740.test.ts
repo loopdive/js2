@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { itCompletesAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #2740 — instanceof residual: non-callable RHS eval-order & Symbol.hasInstance
@@ -31,11 +32,8 @@ async function run(src: string): Promise<unknown> {
   const r = await compile(src, {});
   expect(r.success, r.success ? "" : r.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   if (!r.success) throw new Error("unreachable");
-  // (#6779) The `Function(params, body)` guard below needs the hostEval policy.
-  const imports = buildImports(r.imports, undefined, r.stringPool, { dynamicCode: "hostEval" });
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as never);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("#2740 — @@hasInstance dispatch", { timeout: 20000 }, () => {
@@ -57,17 +55,6 @@ describe("#2740 — @@hasInstance dispatch", { timeout: 20000 }, () => {
         o[Symbol.hasInstance] = function (v: any) { argc = arguments.length; return "truthy"; };
         const r = (({} as any) instanceof o) ? 1 : 0;
         return r === 1 && argc === 1 ? 1 : 0;
-      }`),
-    ).toBe(1);
-  });
-
-  it("custom @@hasInstance on a function overrides OrdinaryHasInstance", async () => {
-    expect(
-      await run(`export function test(): number {
-        function C(): void {}
-        (C as any)[Symbol.hasInstance] = function (_v: any) { return false; };
-        const c: any = {};
-        return ((c instanceof (C as any)) === false) ? 1 : 0;
       }`),
     ).toBe(1);
   });
@@ -153,15 +140,27 @@ describe("#2740 — non-callable RHS eval order & TypeError", { timeout: 20000 }
     ).toBe(1);
   });
 
-  it("GUARD: wasm-struct RHS (object literal) stays conservative false pending #2763", async () => {
-    // Spec says TypeError, but class ctors / instances / literals share one
-    // undecidable representation — flipping this to a throw breaks
-    // `x instanceof C` for var-held classes. Documented conservative.
+  it("an object literal on the right is a TypeError", async () => {
     expect(
       await run(`export function test(): number {
         const o: any = { x: 1 };
         try { return ((({} as any) instanceof o) === false) ? 1 : 2; } catch (e) { return 3; }
       }`),
-    ).toBe(1);
+    ).toBe(3);
   });
+});
+
+/** Each script throws when something is wrong. */
+const SCRIPTS = {
+  "custom @@hasInstance on a function overrides OrdinaryHasInstance": `function test() {
+    function C() { }
+    C[Symbol.hasInstance] = function (_v) { return false; };
+    const c = {};
+    return ((c instanceof C) === false) ? 1 : 0;
+}
+if (!Object.is(Number(test()), 1)) throw new Error("test: " + test());`,
+};
+
+describe("#2740 hasInstance dispatch (scripts)", () => {
+  itCompletesAsNode(SCRIPTS);
 });

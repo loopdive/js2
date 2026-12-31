@@ -2,8 +2,11 @@
 /**
  * (#9239) The property names of a JSON text. Most texts repeat a few names, so one parse keeps the strings it made, each
  * in the place its hash gives, and a name it finds again costs no new string and no second hash.
+ *
+ * (#9623) A parse starts with the program's own literals in these places. An object's key is then the very string by
+ * which the program reads it, so the read compares two references instead of two texts and uses the key's place in the table.
  */
-import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
+import { NAME_HASH, nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -36,18 +39,42 @@ const KEPT_NAMES = 64;
 const QUOTE = 34;
 const BACKSLASH = 92;
 
-export const createJsonNamesType = (hashedStrTypeIdx: TypeHandle): TypeDef => ({
+/** Hashed strings all, but the type of a literal's global says only that it is a flat one. */
+export const createJsonNamesType = (nativeStrTypeIdx: TypeHandle): TypeDef => ({
   kind: "array",
   name: "$JsonNames",
-  element: nullableRef(hashedStrTypeIdx),
+  element: nullableRef(nativeStrTypeIdx),
   mutable: true,
 });
+
+/** The global whose names a parse starts with; `literals` are the program's texts with their global, the first ones first. */
+export function programNames(
+  strings: Pick<NativeStringLayout, "nativeStrTypeIdx">,
+  names: TypeHandle,
+  literals: Iterable<readonly [text: string, global: number]>,
+): NeutralInstr[] {
+  const places = new Map<number, number>();
+  for (const [text, global] of literals) {
+    const place = nativeStringLiteralHash(text) & (KEPT_NAMES - 1);
+    if (!places.has(place)) places.set(place, global);
+  }
+  return [
+    ...Array.from({ length: KEPT_NAMES }, (_, place): NeutralInstr => {
+      const global = places.get(place);
+      return global === undefined
+        ? { op: "object.null", type: strings.nativeStrTypeIdx }
+        : { op: "global.get", index: global };
+    }),
+    { op: "sequence.new_fixed", type: names, length: KEPT_NAMES },
+  ];
+}
 
 /** `(cursor) -> string`: the name at the cursor, which goes behind it. `string` reads a name with an escape or an error. */
 export function buildJsonParseKey(d: {
   readonly cursor: TypeHandle;
   readonly namesField: number;
   readonly names: TypeHandle;
+  readonly programNames: number;
   readonly strings: Pick<NativeStringLayout, "hashedStrTypeIdx" | "nativeStrDataTypeIdx">;
   readonly string: FuncHandle;
 }): { locals: LocalDef[]; body: NeutralInstr[] } {
@@ -143,6 +170,7 @@ export function buildJsonParseKey(d: {
     body: [
       ...place,
       { op: "sequence.get", type: d.names },
+      { op: "object.as", type: hashed, nullable: true },
       tee(at.known),
       { op: "object.is_null" },
       { op: "br_if", depth: 0 },
@@ -221,6 +249,12 @@ export function buildJsonParseKey(d: {
             { op: "sequence.new_default", type: d.names },
             tee(at.names),
             recordSet(d.cursor, d.namesField),
+            get(at.names),
+            n(0),
+            { op: "global.get", index: d.programNames },
+            n(0),
+            n(KEPT_NAMES),
+            { op: "sequence.copy", to: d.names, from: d.names },
           ]),
           kept,
           ...made,

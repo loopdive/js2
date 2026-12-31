@@ -367,3 +367,352 @@ print(1 // 0)
 -->
 !ZeroDivisionError: integer division or modulo by zero
 ====
+def f(a, /, b, *, c, d=4): return (a, b, c, d)
+print(f(1, 2, c=3), f(1, b=2, c=3, d=5))
+g = lambda x, *, y=2: x + y
+print(g(1), g(1, y=5))
+def h(*args, sep="-", **rest): return (args, sep, rest)
+print(h(1, 2, sep="+", z=3))
+-->
+(1, 2, 3, 4) (1, 2, 3, 5)
+3 6
+((1, 2), '+', {'z': 3})
+
+====
+def f(a, /, b): pass
+f(a=1, b=2)
+-->
+!TypeError: f() got some positional-only arguments passed as keyword arguments: 'a'
+====
+def f(a, *, b, c): pass
+f(1)
+-->
+!TypeError: f() missing 2 required keyword-only arguments: 'b' and 'c'
+====
+def f(a, *, b=1): pass
+f(1, 2)
+-->
+!TypeError: f() takes 1 positional argument but 2 were given
+====
+print(5 | 2, 5 & 4, 5 ^ 1, 1 << 10, 1025 >> 3, ~5, -7 >> 1, True | False, True & 1, True ^ True, +True, +2.5)
+x = 6
+x |= 1
+x <<= 2
+x &= 24
+x ^= 3
+x >>= 1
+print(x, 1 | 2 == 3, 1 + 1 << 2, 7 & 3 | 8)
+-->
+7 4 4 1024 128 -6 -4 True 1 False 1 2.5
+13 True 8 11
+
+====
+class Flags:
+    def __init__(self, bits): self.bits = bits
+    def __or__(self, other): return Flags(self.bits | other.bits)
+    def __rand__(self, other): return other & self.bits
+    def __invert__(self): return Flags(~self.bits & 255)
+    def __pos__(self): return self
+    def __abs__(self): return self.bits
+    def __int__(self): return self.bits
+    def __float__(self): return self.bits / 2
+f = Flags(1) | Flags(4)
+f |= Flags(8)
+print(f.bits, 12 & f, (~f).bits, (+f).bits, abs(f), int(f), float(f))
+-->
+13 12 242 13 13 13 6.5
+
+====
+def f(n):
+    try:
+        if n == 0: return "zero"
+        if n == 1: raise ValueError("one")
+        if n == 2: [][5]
+        if n == 3: raise KeyError("three")
+        if n == 4: {}[(1, "k")]
+    except ValueError as e:
+        return f"value {e} {e.args} {e!r}"
+    except (IndexError, KeyError) as e:
+        return "lookup " + str(e) + " " + type(e).__name__
+    else:
+        return "else"
+    finally:
+        print("finally", n)
+for n in range(6): print(f(n))
+-->
+finally 0
+zero
+finally 1
+value one ('one',) ValueError('one')
+finally 2
+lookup list index out of range IndexError
+finally 3
+lookup 'three' KeyError
+finally 4
+lookup (1, 'k') KeyError
+finally 5
+else
+
+====
+class Mine(ValueError):
+    def __init__(self, code):
+        super().__init__(f"code {code}")
+        self.code = code
+class Other(Exception): pass
+try:
+    try:
+        raise Mine(3)
+    except TypeError:
+        print("no")
+except Exception as e:
+    print(e.code, e, isinstance(e, ValueError), isinstance(e, LookupError))
+try:
+    raise Other
+except Other as e:
+    print(repr(e), str(e) == "", e.args)
+try:
+    raise Other(1, "a")
+except Other as e:
+    print(repr(e), e)
+raise Mine(4)
+-->
+3 code 3 True False
+Other() True ()
+Other(1, 'a') (1, 'a')
+!Mine: code 4
+====
+try:
+    int("x")
+except ValueError as error:
+    print("again", error)
+    raise
+-->
+again invalid literal for int() with base 10: 'x'
+!ValueError: invalid literal for int() with base 10: 'x'
+====
+def f():
+    try:
+        1 / 0
+    except ZeroDivisionError as e:
+        raise RuntimeError("wrapped") from e
+try:
+    f()
+except RuntimeError as e:
+    print(e)
+try:
+    print(e)
+except NameError as e:
+    print(e)
+-->
+wrapped
+name 'e' is not defined
+
+====
+raise
+-->
+!RuntimeError: No active exception to reraise
+====
+def f():
+    for i in range(5):
+        try:
+            if i == 1: continue
+            if i == 3: break
+            print(i)
+        finally:
+            print("after", i)
+    try:
+        raise ValueError("x")
+    finally:
+        return i
+print(f())
+-->
+0
+after 0
+after 1
+2
+after 2
+after 3
+3
+
+====
+from typing import Optional, Callable
+def f(x: Optional[int], y: dict[str, list[int]] = None, z: "a b" = 1) -> tuple[int, ...]:
+    a: Callable[[int], int] = lambda v: v
+    return (x, a(2))
+print(f(1))
+-->
+(1, 2)
+
+====
+class E(Exception):
+    def __str__(self): return "own text"
+try:
+    raise E("other")
+except E as e:
+    print(e, e.args)
+raise E("other")
+
+-->
+own text ('other',)
+!E: own text
+====
+def counter():
+    n = 0
+    def up(by=1):
+        nonlocal n
+        n += by
+        return n
+    return up
+up = counter()
+up(); up(3)
+print(up())
+if (m := 5) > 3 and (k := m + 1): print(m, k)
+print([y for x in range(5) if (y := x * x) > 3], y)
+def f(v):
+    while (v := v - 1) > 0: print(v, end=" ")
+    return [last := i for i in range(3)], last
+print(f(4), (lambda: (q := 3) + q)())
+def a():
+    x = 1
+    def b():
+        def c():
+            nonlocal x
+            x = 9
+        c()
+    b()
+    return x
+print(a())
+-->
+5
+5 6
+[4, 9, 16] 16
+3 2 1 ([0, 1, 2], 2) 6
+9
+
+====
+def g(n):
+    print("start")
+    for i in range(n):
+        if i == 2: continue
+        print("make", i)
+        got = yield i
+        print("got", got)
+    yield from "ab"
+    yield
+    return 5
+it = g(4)
+print(next(it))
+for v in it: print(v)
+print(list(it))
+def forever():
+    n = 0
+    while True:
+        yield n, n * n
+        n += 1
+for a, b in forever():
+    if a > 3: break
+    print(a, b)
+class Tree:
+    def __init__(self, *kids): self.kids = kids
+    def __iter__(self):
+        yield self
+        for k in self.kids: yield from k
+print(len(list(Tree(Tree(), Tree(Tree())))))
+def bad():
+    yield 1
+    raise ValueError("later")
+b = bad()
+print(next(b))
+try: next(b)
+except ValueError as e: print(e)
+print(list(b), sum(x for x in range(2) if x), [*g(1)])
+print(next(g(0), "none"))
+try:
+    next(iter([]))
+except StopIteration as e: print("end", e.args)
+-->
+start
+make 0
+0
+got None
+make 1
+1
+got None
+make 3
+3
+got None
+a
+b
+None
+[]
+0 0
+1 1
+2 4
+3 9
+4
+1
+later
+start
+make 0
+got None
+[] 1 [0, 'a', 'b', None]
+start
+a
+end ()
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+def g(k):
+    for i in range(k): yield i
+total = 0
+for i in range(n):
+    for k in g(2): total += i
+print(total)
+-->
+6
+
+====
+print("a-b-c".rsplit("-", 1), "hello".find("l"), "x".zfill(3), "hello world".title(), "abcdef"[::2])
+print({3, 1, 2}, range(3), {"a": 1}.items())
+x = [3, 1, 2]
+x.sort(reverse=True)
+x.remove(1)
+print(x, x.count(3))
+try:
+    "a" + 1
+except TypeError as e:
+    print(e)
+-->
+['a-b', 'c'] 2 00x Hello World ace
+{1, 2, 3} range(0, 3) dict_items([('a', 1)])
+[3, 2] 1
+can only concatenate str (not "int") to str
+
+====
+import time
+n = int(time.time() * 0) + 3
+if n > 2: print("12".isdigit())
+print("13".isdigit())
+for i in range(n): print("a=b".partition("=")[0], i)
+print("a=b".rpartition("="))
+while n > 0:
+    n -= 1
+    print("xax".strip("x"))
+s = {9}
+s.add(1)
+print(sorted([3, 1, 2], reverse=True), [1, 2].index(2), range(10)[2:5])
+-->
+True
+True
+a 0
+a 1
+a 2
+('a', '=', 'b')
+a
+a
+a
+[3, 2, 1] 1 range(2, 5)
+
+====

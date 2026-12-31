@@ -23,6 +23,7 @@
  * (`globalThis.BigInt(t.toString(10))`), so a rounded `String(bigint)`
  * corrupts values that never left i64 range.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -73,7 +74,6 @@ async function runProbes(): Promise<Record<string, string>> {
 
   const result = (await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     allowJs: true,
     skipSemanticDiagnostics: true,
   } as never)) as unknown as { success: boolean; errors: { message: string }[]; binary: Uint8Array };
@@ -84,8 +84,8 @@ async function runProbes(): Promise<Record<string, string>> {
   for (const imported of WebAssembly.Module.imports(module)) {
     (imports[imported.module] ??= {})[imported.name] = () => null;
   }
-  const instance = await WebAssembly.instantiate(module, imports);
-  const exports = instance.exports as unknown as Record<string, (index?: number) => number>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as unknown as Record<string, (index?: number) => number>;
 
   const answers: Record<string, string> = {};
   for (let i = 0; i < CASES.length; i++) {

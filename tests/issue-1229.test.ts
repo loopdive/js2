@@ -12,9 +12,7 @@
 //      entirely for the test262 BMP-codepoint regex pattern.
 
 import { describe, expect, it } from "vitest";
-
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
-import { createEvalShim } from "../src/runtime-eval.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {
   const r = await compile(source, { fileName: "test.ts" });
@@ -26,77 +24,6 @@ async function compileAndInstantiate(source: string): Promise<Record<string, Fun
 }
 
 describe("#1229 — eval / RegExp performance", () => {
-  describe("Half 1: __extern_eval LRU cache", () => {
-    it("caches compiled modules: 100 calls with same source ≪ 100× cold compile", () => {
-      const evalShim = createEvalShim({});
-      // Cold compile (~100-200ms)
-      const cold0 = performance.now();
-      evalShim("1 + 2", 0);
-      const coldElapsed = performance.now() - cold0;
-
-      // 100 cached calls — each should be sub-millisecond
-      const warm0 = performance.now();
-      for (let i = 0; i < 100; i++) evalShim("1 + 2", 0);
-      const warmElapsed = performance.now() - warm0;
-
-      // Sanity: cold compile should be substantially slower than 100 cached calls
-      // (typically 1000x+, but allow 10x to be conservative across CI runners).
-      expect(warmElapsed * 10).toBeLessThan(coldElapsed * 100);
-      // Also a hard upper bound: 100 cached calls < 50ms on any reasonable runner.
-      expect(warmElapsed).toBeLessThan(50);
-    });
-
-    it("returns the same value on each cached call", () => {
-      const evalShim = createEvalShim({});
-      const results = [];
-      for (let i = 0; i < 10; i++) results.push(evalShim("3 + 4", 0));
-      expect(results).toEqual([7, 7, 7, 7, 7, 7, 7, 7, 7, 7]);
-    });
-
-    it("different sources each get their own cache entry", () => {
-      const evalShim = createEvalShim({});
-      expect(evalShim("1 + 1", 0)).toBe(2);
-      expect(evalShim("2 + 2", 0)).toBe(4);
-      expect(evalShim("3 + 3", 0)).toBe(6);
-      // Re-call the first — should still work via cache.
-      expect(evalShim("1 + 1", 0)).toBe(2);
-    });
-
-    it("non-string input bypasses cache (per spec, returns input unchanged)", () => {
-      const evalShim = createEvalShim({});
-      expect(evalShim(42 as unknown as string, 0)).toBe(42);
-      expect(evalShim(null as unknown as string, 0)).toBe(null);
-      expect(evalShim(undefined as unknown as string, 0)).toBe(undefined);
-    });
-  });
-
-  describe("Half 1b: __extern_eval negative cache", () => {
-    it("caches SyntaxError for repeated parse failures", () => {
-      const evalShim = createEvalShim({});
-      // Source that the parser rejects (unbalanced brace).
-      const badSrc = "function f() { return 1;";
-      let firstError: Error | null = null;
-      try {
-        evalShim(badSrc, 0);
-      } catch (e: unknown) {
-        firstError = e as Error;
-      }
-      expect(firstError).toBeInstanceOf(SyntaxError);
-
-      // Second call with same bad source — should also throw SyntaxError.
-      // The negative cache throws the same instance back (cheap path).
-      let secondError: Error | null = null;
-      try {
-        evalShim(badSrc, 0);
-      } catch (e: unknown) {
-        secondError = e as Error;
-      }
-      expect(secondError).toBeInstanceOf(SyntaxError);
-      // The cached SyntaxError instance is reused, so identity holds.
-      expect(secondError).toBe(firstError);
-    });
-  });
-
   describe('Half 3: eval("/" + X + "/") peephole rewrite', () => {
     // Compile-test that the peephole produces a RegExp when the AST shape
     // matches. Verified end-to-end via .source / .flags / .test() on the

@@ -1,0 +1,19 @@
+torch.Size([240, 2]) torch.Size([240])
+Classifier(
+  (layers): Sequential(
+    (0): Linear(in_features=2, out_features=32, bias=True)
+    (1): Tanh()
+    (2): Linear(in_features=32, out_features=32, bias=True)
+    (3): Tanh()
+    (4): Linear(in_features=32, out_features=3, bias=True)
+  )
+)
+1251 parameters on cpu
+step   0  loss 1.1188
+step 100  loss 0.0517
+step 200  loss 0.0082
+step 300  loss 0.0039
+step 400  loss 0.0024
+step 500  loss 0.0017
+step 600  loss 0.0013
+100.0 % of the points are on the right side

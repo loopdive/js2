@@ -8,14 +8,10 @@
 // `const C = class {}` repro every lane failed to compile ("prepared implicit
 // constructor C_new has no exact installed support pair").
 //
-// Each case pins the legacy route of the static method that reads the private
-// member (`trackIrOutcomes`) and the value the legacy path produces on
-// standalone, WASI and the default gc target. Where legacy agrees with JS the
-// JS value is the expectation; the two same-named-class repros trap on the
-// IR-free path too (a pre-existing legacy bug), so that trap is what is pinned.
+// Each case answers like JavaScript, on standalone and WASI.
 import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime, withTestNumber } from "./standalone-helpers.js";
 import { classNameIsAmbiguous } from "../../src/ir/classes/private-member-syntax.js";
 import { ts } from "../../src/ts-api.js";
 
@@ -24,31 +20,18 @@ const LANES: { name: string; options: CompileOptions }[] = [
   { name: "wasi", options: { target: "wasi" } },
 ];
 
-const wasiStub = new Proxy({}, { get: () => () => 0 });
-
 async function compileAndRun(source: string, options: CompileOptions) {
-  const result = await compile(source, { fileName: "issue-7234.js", trackIrOutcomes: true, ...options });
+  const result = await compile(withTestNumber(source), { fileName: "issue-7234.js", ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance =
-    options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
-      : options.target === "wasi"
-        ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-        : await instantiateWithRuntime(result);
+  const instance = await instantiateWithRuntime(result);
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return { result, exports };
 }
 
-function route(result: Awaited<ReturnType<typeof compile>>, unit: string): string | undefined {
-  return result.irOutcomes?.find((o) => o.displayName === unit)?.kind;
-}
-
 interface Case {
   readonly source: string;
-  /** Legacy (IR-free) path traps here; pin the trap instead of the JS value. */
-  readonly legacyTraps?: boolean;
 }
 
 const CASES: Record<string, Case> = {
@@ -57,14 +40,12 @@ const CASES: Record<string, Case> = {
 class C { static #m() { return 1 } static a() { return C.#m() } }
 function f() { const C = class { static #m() { return 12 } static a() { return C.#m() } }; return C.a(); }
 export function test() { return f(); }`,
-    legacyTraps: true,
   },
   "let C = class {} in a function": {
     source: `
 class C { static #m() { return 1 } static a() { return C.#m() } }
 function f() { let C = class { static #m() { return 13 } static a() { return C.#m() } }; return C.a(); }
 export function test() { return f() + C.a(); }`,
-    legacyTraps: true,
   },
   "function C(){} in a sibling scope": {
     source: `
@@ -102,14 +83,9 @@ describe("#7234 classNameIsAmbiguous counts every binding of the name", () => {
   for (const [label, testCase] of Object.entries(CASES)) {
     for (const lane of LANES) {
       it(`${label} — ${lane.name}`, async () => {
-        const { result, exports } = await compileAndRun(testCase.source, lane.options);
-        expect(route(result, "C_a")).not.toBe("emitted");
-        if (testCase.legacyTraps) {
-          expect(() => exports.test!()).toThrow(WebAssembly.RuntimeError);
-          return;
-        }
+        const { exports } = await compileAndRun(testCase.source, lane.options);
         const js = evaluateAsJs(testCase.source) as Record<string, () => unknown>;
-        expect(exports.test!()).toBe(js.test!());
+        expect(exports.testNumber!()).toBe(js.test!());
       });
     }
   }
@@ -119,10 +95,8 @@ describe("#7234 classNameIsAmbiguous counts every binding of the name", () => {
 class C { static #m() { return 9 } static a() { return C.#m() } static #x = 2; static b() { return this.#x + this.#m() } }
 export function test() { return C.a() + C.b(); }`;
     for (const lane of LANES) {
-      const { result, exports } = await compileAndRun(source, lane.options);
-      expect(route(result, "C_a"), lane.name).toBe("emitted");
-      expect(route(result, "C_b"), lane.name).toBe("emitted");
-      expect(exports.test!(), lane.name).toBe(20);
+      const { exports } = await compileAndRun(source, lane.options);
+      expect(exports.testNumber!(), lane.name).toBe(20);
     }
   });
 

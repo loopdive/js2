@@ -4,10 +4,8 @@
 # manifest whose `path` points at that runner (absolute, as Chrome requires).
 #
 # The runner is the executable Chrome invokes per the host manifest. This script
-# supports the two runners the acceptance criteria require — a `wasmtime`
-# shebang script and a `bun -b` shebang script — plus an optional `--preload`
-# for `--link node:fs` modules. (`deno compile` produces a self-contained
-# binary directly; see examples/native-messaging/README.md for that path.)
+# supports two runners, a `wasmtime` shebang script and a `bun -b` shebang
+# script, plus an optional `--preload` for a module with another import provider.
 #
 # Usage:
 #   ./make-nm-host.sh --wasm out/host.wasm --name com.example.host \
@@ -20,9 +18,8 @@
 #   --origin ORIGIN    An allowed extension origin, e.g.
 #                      chrome-extension://<EXTENSION_ID>/  (repeatable).
 #   --runner R         wasmtime | bun   (default: wasmtime).
-#   --preload NS=FILE  Register a runtime import provider (e.g.
-#                      node:fs=node-fs.wasm) for a `--link node:fs` module.
-#                      Repeatable. wasmtime only; ignored with a warning for bun.
+#   --preload NS=FILE  Register a runtime import provider (NS is
+#                      the import module's name). Repeatable. wasmtime only; ignored with a warning for bun.
 #   --outdir DIR       Where to write the runner + manifest (default: alongside
 #                      the .wasm).
 #   -h, --help         Show this help.
@@ -99,7 +96,7 @@ EOF
 else
   if [ "${#PRELOADS[@]}" -gt 0 ]; then
     echo "make-nm-host: warning: --preload is wasmtime-only; ignoring for bun." >&2
-    echo "  (bun -b runs a self-contained module; link node:fs at compile time or use wasmtime.)" >&2
+    echo "  (bun -b runs a self-contained module; use wasmtime.)" >&2
   fi
   cat > "$RUNNER_PATH" <<EOF
 #!/usr/bin/env bash

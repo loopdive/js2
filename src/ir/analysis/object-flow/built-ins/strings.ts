@@ -1,33 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of strings and regular expressions give and call.
-import { From, join, type Known, NUMBER, objectsOf, only, open, ownObjects, STRING, UNDEFINED } from "../known.js";
+import { RE_FLAGS } from "../../../../runtime/contracts/regexp-bytecode.js";
+import { From, join, type Known, NUMBER, only, open, STRING, UNDEFINED } from "../known.js";
 import { argument, argumentsFrom, SYMBOL } from "../objects.js";
-import { type Call, first, type Row } from "./calls.js";
+import { type Call, callAdded, first, type Row } from "./calls.js";
 
-/** What the method of a string gives, unless its argument brings a method of its own for it. */
+/** What the method of a string gives, unless its argument finds a method of the file for it. */
 const unlessDelegated =
   (row: (call: Call) => Known): Row =>
   (call) => {
-    const { self, args, at } = call;
-    const { machine } = call.in;
-    const delegates = objectsOf(first(call)).map((object) => {
-      const method = machine.read(only(object), SYMBOL, at);
-      const own = object.name === "RegExp" ? only(...ownObjects(method)) : method;
-      const exec = only(...ownObjects(machine.stored(only(object), "exec", at)));
-      return join(
-        machine.call(own, only(object), { listed: [self, ...args.listed.slice(1)], more: args.more }, at),
-        machine.call(exec, only(object), { listed: [STRING] }, at),
-      );
-    });
-    return join(row(call), ...delegates);
+    const { self, args } = call;
+    const pattern = first(call);
+    return join(
+      row(call),
+      callAdded(call, pattern, SYMBOL, { listed: [self, ...args.listed.slice(1)], more: args.more }),
+      callAdded(call, pattern, "exec", { listed: [STRING] }),
+    );
   };
 
 const matches = ({ at, in: builtIns }: Call): Known => join(builtIns.match(at), only("null"));
 
+/** (§22.2.6.4) Each flag is an ordinary read on the receiver, even when the getter came from a descriptor. */
+export function regExpFlags({ self, at, in: { machine } }: Call): Known {
+  for (const [name] of RE_FLAGS) machine.read(self, name, at);
+  return STRING;
+}
+
 const replace = ({ args, at, in: { machine } }: Call): Known => {
   const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));
-  machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
+  machine.convert(machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at), "part of a text", at);
   return STRING;
 };
 

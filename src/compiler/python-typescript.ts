@@ -13,6 +13,21 @@ import { type Described, has, Signatures } from "./python-typescript-signatures.
 const TYPESCRIPT = /\.[cm]?tsx?$/;
 const moduleKey = (file: string): string => stripMultiFileExtension(normalizeMultiFileName(file));
 
+/** The TypeScript file that `module` means in the Python file `importer`. */
+export function typeScriptFile(
+  { module }: Pick<ImportedNames, "module">,
+  importer: string,
+  { files, resolutions }: ProgramFiles,
+): string | undefined {
+  const specifier = specifierOf({ module });
+  if (specifier.endsWith("/")) return undefined;
+  const wanted = ["", "/index"].map((end) => moduleKey(`${normalizeMultiFileName(importer)}/../${specifier}${end}`));
+  const target =
+    resolutions?.[importer]?.[specifier] ??
+    Object.keys(files).find((file) => TYPESCRIPT.test(file) && wanted.includes(moduleKey(file)));
+  return target !== undefined && TYPESCRIPT.test(target) ? target : undefined;
+}
+
 /** What `statement` in the Python file `importer` imports. */
 export function importedFile(
   statement: ImportedNames,
@@ -21,11 +36,8 @@ export function importedFile(
 ): ImportedFile {
   const specifier = specifierOf(statement);
   const place = normalizeMultiFileName(importer);
-  const wanted = ["", "/index"].map((end) => moduleKey(`${place}/../${specifier}${end}`));
   const target =
-    resolutions?.[importer]?.[specifier] ??
-    Object.keys(files).find((file) => TYPESCRIPT.test(file) && wanted.includes(moduleKey(file)));
-  if (specifier.endsWith("/") || target === undefined || !TYPESCRIPT.test(target))
+    typeScriptFile(statement, importer, { files, resolutions }) ??
     refuse(`the module '${statement.module}' is not supported: there is no TypeScript file for it`, statement);
   const source = ts.createSourceFile(target, files[target]!, ts.ScriptTarget.Latest, true);
   const file = new TypeScriptExports(source, (from) => normalizeMultiFileName(`${target}/../${from}`) === place);

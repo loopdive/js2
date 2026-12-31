@@ -13,7 +13,7 @@ const SLOW = 300_000;
 // 128 written names give a strict program receiver layouts, and constructors chosen at run time make wide records.
 const names = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
 const PROGRAM = `"use strict";
-(function (o) { ${names} })({});
+(function (o) { ${names} delete o.wide0; })({});
 var out = "", log = 0;
 function put(v) { out += String(v) + ";"; }
 function held(f) { return f; }
@@ -92,10 +92,12 @@ describe("#9525 assignments of literal keys by shape", () => {
         const calls = [...watFunction(result.wat!, "AB").matchAll(/call (\d+)/g)].map(
           ([, index]) => functions[+index!],
         );
-        return calls.filter((name) => name === "__write_wide_key" || name?.endsWith("js.object.set"));
+        return calls.filter((name) => name?.startsWith("__write_") || name?.endsWith("js.object.set"));
       };
-      expect(await writesOf(PROGRAM)).toEqual(["__write_wide_key", "__write_wide_key"]);
-      expect(await writesOf(PROGRAM.replace(names, ""))).not.toContain("__write_wide_key");
+      // The keys that a program names most have a field of their own (#9685), whose writer goes on in `__write_wide_key`.
+      const writer = expect.stringMatching(/^__write_(wide_key|fixed_field_\d+)$/);
+      expect(await writesOf(PROGRAM)).toEqual([writer, writer]);
+      expect(await writesOf(PROGRAM.replace(names, ""))).not.toContainEqual(writer);
     },
     SLOW,
   );

@@ -1,4 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+interface Question<K> {
+  readonly key: K;
+  pending: boolean;
+  reader?: Question<K>;
+  others?: Set<Question<K>>;
+}
+
 /**
  * The least fixpoint of a yes/no question whose answers rest on each other (`a` holds the dynamic value if `b` does,
  * and the other way round). A key asked for while another is being answered counts as "no" until it is answered itself;
@@ -10,46 +17,54 @@
  * rest on each other share one instance; an instance another one's `answer` asks must not ask back.
  */
 export function leastFixpoint<K>(answer: (key: K) => boolean): (key: K) => boolean {
-  const settled = new Map<K, boolean>();
-  // While a key asked from outside is being solved: the keys met, each with the keys that read it as "no", the keys
-  // still to be answered, and the one being answered.
-  const readers = new Map<K, Set<K>>();
-  const pending = new Set<K>();
-  let answering: { readonly key: K } | undefined;
-  const meet = (key: K): Set<K> => {
-    const met = readers.get(key);
-    if (met !== undefined) return met;
-    const reading = new Set<K>();
-    readers.set(key, reading);
-    pending.add(key);
-    return reading;
-  };
-  const solve = (key: K): void => {
-    meet(key);
+  // A settled answer retains neither its dependencies nor its readers.
+  const answers = new Map<K, boolean | Question<K>>();
+  const queue: Question<K>[] = [];
+  let answering: Question<K> | undefined;
+  function schedule(question: Question<K>) {
+    if (question.pending || answers.get(question.key) === true) return;
+    question.pending = true;
+    queue.push(question);
+  }
+  function solve() {
+    let complete = false;
     try {
-      for (const next of pending) {
-        pending.delete(next);
-        answering = { key: next };
-        if (!answer(next)) continue;
-        settled.set(next, true);
-        for (const reader of meet(next)) if (!settled.has(reader)) pending.add(reader);
+      // A question can be scheduled again after it has left the front of the queue.
+      for (const next of queue) {
+        next.pending = false;
+        answering = next;
+        if (!answer(next.key)) continue;
+        answers.set(next.key, true);
+        if (next.reader) schedule(next.reader);
+        if (next.others) for (const reader of next.others) schedule(reader);
       }
-      for (const met of readers.keys()) if (!settled.has(met)) settled.set(met, false);
+      complete = true;
     } finally {
       answering = undefined;
-      readers.clear();
-      pending.clear();
+      for (const { key } of queue) {
+        if (answers.get(key) === true) continue;
+        if (complete) answers.set(key, false);
+        else answers.delete(key);
+      }
+      queue.length = 0;
     }
-  };
+  }
   return (key) => {
-    const known = settled.get(key);
-    if (known !== undefined) return known;
-    if (answering !== undefined) {
-      meet(key).add(answering.key);
+    let question = answers.get(key);
+    if (typeof question === "boolean") return question;
+    if (!question) {
+      question = { key, pending: true };
+      answers.set(key, question);
+      queue.push(question);
+    }
+    if (answering) {
+      // Along a call chain almost every question has only one reader.
+      if (!question.reader) question.reader = answering;
+      else if (question.reader !== answering) (question.others ??= new Set()).add(answering);
       return false;
     }
-    solve(key);
-    return settled.get(key)!;
+    solve();
+    return answers.get(key) === true;
   };
 }
 

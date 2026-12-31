@@ -6,6 +6,7 @@
 // answered differently on the parent commit; every `control` line answered the
 // same on the parent and must keep doing so (the anti-vacuity half: the probe
 // itself is wired correctly, only the defect moved).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,9 +37,9 @@ async function runStandalone(files: Record<string, string>): Promise<Exports> {
   expect(result.success).toBe(true);
   const module = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as unknown as Exports;
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as unknown as Exports;
 }
 
 describe("#7059 builtin callback over reference elements", () => {

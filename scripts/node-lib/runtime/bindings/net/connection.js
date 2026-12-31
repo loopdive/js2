@@ -75,7 +75,7 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
       const outcome = this.#outcome;
       this.#outcome = undefined;
       this.readStop();
-      this.report(outcome);
+      this.give(outcome);
       return;
     }
     const bytes = this.#take(Math.min(this.#receivedSize, this.#userBuffer?.byteLength ?? LONGEST_READ));
@@ -83,11 +83,11 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
     this.#peer?.flush();
     // The program can stop reading while it looks at these.
     this.#pump();
-    if (this.#userBuffer === undefined) this.report(bytes.length, bytes);
+    if (this.#userBuffer === undefined) this.give(bytes.length, bytes);
     else {
       const { buffer, byteOffset } = this.#userBuffer;
       new Uint8Array(buffer, byteOffset, bytes.length).set(bytes);
-      this.#userBuffer = this.report(bytes.length) ?? this.#userBuffer;
+      this.#userBuffer = this.give(bytes.length) ?? this.#userBuffer;
     }
   }
   #take(size) {

@@ -15,139 +15,56 @@
 // wrappers in the emitted WAT. Merging them keeps the lowerer's shape
 // assumptions intact.
 //
-// A single pass performs one merge per block (the first eligible one it
-// finds). The caller (`integration.ts`) loops CF → DCE → simplifyCFG
-// until none of them make progress — so chained merges (A → B → C)
-// converge in a few iterations.
+// A single pass performs one merge, the first eligible one it finds. The
+// caller (`clean-up.ts`) repeats its round while blocks go away, so chained
+// merges (A → B → C) take a round each.
 
-import { asBlockId, type IrBlock, type IrBranch, type IrFunction, type IrTerminator } from "../nodes.js";
-import { rawPredecessorCounts } from "../analysis/dominance.js";
+import { edgesInto } from "../analysis/dominance.js";
+import type { IrFunction } from "../nodes.js";
+import { join, keepBlocks } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+
+/** `fn` with two trivially linked blocks as one. The same reference when there are none. */
+export const simplifyCFG = (fn: IrFunction): IrFunction => onPacked(fn, joinBlocks);
 
 /**
- * Merge trivially-linked blocks. Returns the same reference when no
- * changes are made.
+ * Joins the first two trivially linked blocks, and answers whether there were any.
  *
  * Pre-conditions (enforced upstream by the CF + DCE pipeline):
  *   - `func.blocks[i].id === i` (enforced by verify.ts:41-45).
  *   - Unreachable blocks have already been removed by DCE.
  *
  * Merge rule: a block A whose terminator is `br(B)` may absorb B if:
- *   (a) B has exactly one predecessor (A itself);
+ *   (a) B has exactly one predecessor (A itself), over all blocks, and a
+ *       `br_if` with both arms on B counts twice;
  *   (b) A != B (no self-loop);
  *   (c) B is not the entry block (blocks[0] must stay at index 0);
  *   (d) B has no block args (merging would require arg substitution,
  *       which Phase 3a leaves to a future pass — from-ast.ts and CF
  *       never introduce block args, so this is a safety guard rather
  *       than a real restriction).
+ *
+ * It only moves whole blocks and never creates, fuses or deletes a value-creating instruction, so it owes the
+ * allocation registry nothing (#1586).
  */
-export function simplifyCFG(fn: IrFunction): IrFunction {
-  // #1586 alloc-site discipline: this pass only moves/merges whole blocks and
-  // rewrites terminator targets — it never creates, fuses, or deletes a
-  // value-creating instr. Therefore it needs no AllocSiteRegistry interaction
-  // (no preserve/alias/retire). If a future edit makes this pass drop or fuse
-  // instrs, it must thread the registry and follow the three rules.
-  // #4418 — the raw predecessor-edge multiset is the shared helper in
-  // analysis/dominance.ts now (it, not the deduped dominance pred lists, is
-  // what the single-predecessor merge rule is defined over).
-  const predCount = rawPredecessorCounts(fn);
-
-  // Find the first eligible merge.
-  for (let i = 0; i < fn.blocks.length; i++) {
-    const block = fn.blocks[i]!;
-    const t = block.terminator;
-    if (t.kind !== "br") continue;
-    const targetId = t.branch.target as number;
-    if (targetId === i) continue; // self-loop — don't merge into self
-    if (targetId === 0) continue; // entry must stay at index 0
-    if (predCount[targetId] !== 1) continue;
-    const target = fn.blocks[targetId];
-    if (!target) continue;
-    if (target.blockArgs.length > 0) continue; // see header
-    if (t.branch.args.length > 0) continue; // paired with above — defensive
-
-    return mergeAt(fn, i, targetId);
+export function joinBlocks(packed: PackedFunction): boolean {
+  const predecessors = edgesInto(packed.successors());
+  for (let block = 0; block < packed.blockCount; block++) {
+    const target = packed.targetsOf(block)[0];
+    if (packed.terminators[block]!.kind !== "br" || !target || target === block || predecessors[target] !== 1) continue;
+    if (packed.blockSources[target]!.blockArgs.length > 0 || packed.blockUseCount[block]! > 0) continue;
+    packed.blockFirst[block] = join(packed, packed.blockFirst[block]!, packed.blockFirst[target]!);
+    endAs(packed, block, target);
+    keepBlocks(packed, (other) => other !== target);
+    return true;
   }
-
-  return fn;
+  return false;
 }
 
-// ---------------------------------------------------------------------------
-// Merge execution
-// ---------------------------------------------------------------------------
-
-/**
- * Merge `blocks[targetId]` into `blocks[sourceId]`. The merged block takes
- * `sourceId`'s id, keeps `sourceId`'s instrs followed by `targetId`'s
- * instrs, and adopts `targetId`'s terminator. The resulting blocks array
- * drops `targetId` and renumbers everything after it.
- */
-function mergeAt(fn: IrFunction, sourceId: number, targetId: number): IrFunction {
-  const source = fn.blocks[sourceId]!;
-  const target = fn.blocks[targetId]!;
-
-  const mergedInstrs = [...source.instrs, ...target.instrs];
-  const mergedSource: IrBlock = {
-    id: source.id,
-    blockArgs: source.blockArgs,
-    blockArgTypes: source.blockArgTypes,
-    instrs: mergedInstrs,
-    terminator: target.terminator,
-  };
-
-  // Build old→new block-index map (skipping targetId).
-  const oldToNew = new Map<number, number>();
-  let newIdx = 0;
-  for (let j = 0; j < fn.blocks.length; j++) {
-    if (j === targetId) continue;
-    oldToNew.set(j, newIdx++);
-  }
-
-  const newBlocks: IrBlock[] = [];
-  for (let j = 0; j < fn.blocks.length; j++) {
-    if (j === targetId) continue;
-    const block = j === sourceId ? mergedSource : fn.blocks[j]!;
-    const rewriteId = oldToNew.get(j)!;
-    newBlocks.push({
-      id: asBlockId(rewriteId),
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: block.instrs,
-      terminator: rewriteTerminatorTargets(block.terminator, oldToNew, fn.name),
-    });
-  }
-
-  return {
-    ...fn,
-    blocks: newBlocks,
-  };
-}
-
-function rewriteTerminatorTargets(
-  t: IrTerminator,
-  oldToNew: ReadonlyMap<number, number>,
-  funcName: string,
-): IrTerminator {
-  switch (t.kind) {
-    case "return":
-    case "unreachable":
-      return t;
-    case "br":
-      return { kind: "br", branch: rewriteBranch(t.branch, oldToNew, funcName), site: t.site };
-    case "br_if":
-      return {
-        kind: "br_if",
-        condition: t.condition,
-        ifTrue: rewriteBranch(t.ifTrue, oldToNew, funcName),
-        ifFalse: rewriteBranch(t.ifFalse, oldToNew, funcName),
-        site: t.site,
-      };
-  }
-}
-
-function rewriteBranch(br: IrBranch, oldToNew: ReadonlyMap<number, number>, funcName: string): IrBranch {
-  const next = oldToNew.get(br.target as number);
-  if (next === undefined) {
-    throw new Error(`ir/passes/simplify-cfg: branch to missing block ${br.target as number} in ${funcName}`);
-  }
-  return { target: asBlockId(next), args: br.args };
+/** `block` goes on as `other` does. */
+function endAs(packed: PackedFunction, block: number, other: number): void {
+  for (const column of [packed.blockUses, packed.blockUseCount, packed.blockTargets, packed.blockTargetCount])
+    column[block] = column[other]!;
+  packed.terminators[block] = packed.terminators[other]!;
 }

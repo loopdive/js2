@@ -9,6 +9,7 @@
       "**/node_modules/**",
       "**/dist/**",
       "**/vendor/**",
+      "src/frontend/typescript-syntax/**",
       "test262/**",
       "tests/fixtures/closed-issue-repros/**",
       "tests/dogfood/.acorn/**",
@@ -21,8 +22,7 @@
       "tests/dogfood/.eslint-upstream-suite/**",
       "tests/dogfood/.prettier/**",
       "tests/dogfood/.react/**",
-      "tests/dogfood/.react-dom-upstream-suite-impl/**",
-      "tests/dogfood/.react-dom-upstream-suite-project/**",
+      "tests/dogfood/.react-upstream-packages/**",
       "tests/dogfood/.react-upstream-suite/**",
       "tests/dogfood/.lit-upstream-suite/**",
       "tests/dogfood/.hono-upstream-suite/**",
@@ -70,6 +70,10 @@
     {
       "include": ["src/stdlib/web/**"],
       "linter": { "rules": { "style": { "noArguments": "off" } } }
+    },
+    {
+      "include": ["src/stdlib/intl/locale.ts", "src/stdlib/intl/segmenter.ts"],
+      "linter": { "rules": { "correctness": { "noConstructorReturn": "off", "noUnreachableSuper": "off" } } }
     }
   ],
   "formatter": {

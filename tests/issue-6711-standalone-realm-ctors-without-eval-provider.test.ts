@@ -9,6 +9,7 @@
  * no carriers. lodash's `runInContext` then threw at
  * `var Function = context.Function; Function.prototype` during module init.
  */
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -43,23 +44,21 @@ export function run() {
 }
 `;
 
-async function runStandalone(source: string, options: Record<string, unknown>): Promise<number> {
+async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
     target: "standalone",
     allowJs: true,
     fileName: "lodash-context.js",
     emitWat: false,
-    ...options,
   } as Parameters<typeof compile>[1]);
   expect(result.success).toBe(true);
   const module = new WebAssembly.Module(result.binary!);
-  expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  return (instance.exports.run as () => number)();
+  const instance = new WebAssembly.Instance(module, buildCompiledImports(result, { dateNow: Date.now }));
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 describe("#6711 standalone realm constructors without a runtime-eval provider", () => {
   it("seeds Function/TypeError/Date/RegExp/String/Error on the realm object in a runtime-eval module", async () => {
-    expect(await runStandalone(LODASH_CONTEXT_IDIOM, { runtimeEvalProvider: false })).toBe(511);
+    expect(await runStandalone(LODASH_CONTEXT_IDIOM)).toBe(511);
   });
 });

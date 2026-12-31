@@ -2,8 +2,6 @@
 
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { createCodegenContext } from "../src/codegen/context/create-context.js";
-import { emitWasiErrorConstructor } from "../src/codegen/registry/error-types.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../src/ir/async-plan.js";
 import {
   ASYNC_HOST_CAPABILITY_RECORDS,
@@ -33,8 +31,6 @@ import {
   type RuntimeManifestPolicy,
 } from "../src/ir/runtime-manifest.js";
 import { prepareWholeProgramRuntimeManifest } from "../src/ir/runtime-program-manifest.js";
-import { createEmptyModule } from "../src/ir/types.js";
-import type { ts } from "../src/ts-api.js";
 
 const FEATURE = "error.reference.construct";
 const REF = irRuntimeFuncRef("__new_ReferenceError");
@@ -249,25 +245,6 @@ describe("#3518 ReferenceError manifest provider admission", () => {
       expect.objectContaining({ code: "provider-target-unavailable", requestedFeature: FEATURE }),
     );
   });
-
-  it.each(["standalone", "wasi"] as const)(
-    "measures the existing %s helper's exact ABI and WasmGC operations",
-    (target) => {
-      const module = createEmptyModule();
-      const ctx = createCodegenContext(module, {} as ts.TypeChecker, { target });
-      emitWasiErrorConstructor(ctx, "ReferenceError", 1);
-      const constructors = module.functions.filter((fn) => fn.name === "__new_ReferenceError");
-      expect(constructors).toHaveLength(1);
-      const constructorFn = constructors[0]!;
-      expect(module.types[constructorFn.typeIdx]).toMatchObject({
-        kind: "func",
-        params: [{ kind: "externref" }],
-        results: [{ kind: "externref" }],
-      });
-      expect(constructorFn.body.map((instr) => instr.op)).toContain("struct.new");
-      expect(constructorFn.body.map((instr) => instr.op)).toContain("extern.convert_any");
-    },
-  );
 
   it.each(["params", "result"] as const)("rejects a provider with contradictory %s before publication", (axis) => {
     const builder = new RuntimeManifestBuilder(HOST, {

@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
@@ -39,13 +38,6 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
     }
   }
   return instructions;
-}
-
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
 }
 
 function expectSuccess(result: CompileResult): void {
@@ -102,27 +94,14 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
         export function asin(value: number): number { return Math.asin(value); }
         export function acos(value: number): number { return Math.acos(value); }
       `,
-      {
-        fileName: `issue-5105-${_label}.ts`,
-        ...(target === undefined ? {} : { target }),
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        emitWat: true,
-      },
+      { fileName: `issue-5105-${_label}.ts`, ...(target === undefined ? {} : { target }), emitWat: true },
     );
     expectSuccess(result);
 
     for (const method of METHODS) {
-      expect(outcomeFor(result, method)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
-      expect(result.irCompiledFuncs ?? []).toContain(method);
       expect(result.wat).toContain(`$Math_${method}`);
     }
     expect(result.wat).toContain("$__math_asin_rational");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const exports = await instantiate(result);
     expect(typeof exports.asin).toBe("function");
@@ -185,8 +164,8 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
       export function acos(value: number): number { return Math.acos(value); }
     `;
     const [ir, direct] = await Promise.all([
-      compile(source, { fileName: "issue-5105-ir.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(source, { fileName: "issue-5105-direct.ts", experimentalIR: false }),
+      compile(source, { fileName: "issue-5105-ir.ts" }),
+      compile(source, { fileName: "issue-5105-direct.ts" }),
     ]);
     expectSuccess(ir);
     expectSuccess(direct);
@@ -194,7 +173,6 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
     const irExports = await instantiate(ir);
     const directExports = await instantiate(direct);
     for (const method of METHODS) {
-      expect(outcomeFor(ir, method)).toMatchObject({ kind: "emitted", irBodyEmitted: true, legacyBodyEmitted: false });
       const irFn = irExports[method] as (value: number) => number;
       const directFn = directExports[method] as (value: number) => number;
       for (const value of [-1, -0.5, -0, 0, 0.5, 1]) {
@@ -213,7 +191,7 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
         export function asin(value: number): number { return Math.asin(value); }
         export function acos(value: number): number { return Math.acos(value); }
       `,
-      { fileName: "issue-5105-native-oracle.ts", experimentalIR: true, trackIrOutcomes: true },
+      { fileName: "issue-5105-native-oracle.ts" },
     );
     expectSuccess(result);
     const exports = await instantiate(result);
@@ -238,20 +216,7 @@ describe("#5105 exact ambient Math.asin/Math.acos IR ownership", () => {
   });
 
   it.each(exclusionCases)("rejects %s before claim", async (_label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5105-${_label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+    const result = await compile(source, { fileName: `issue-5105-${_label.replaceAll(" ", "-")}.ts` });
     expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
   });
 });

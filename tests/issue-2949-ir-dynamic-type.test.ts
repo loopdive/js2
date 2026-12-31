@@ -6,7 +6,6 @@
 // same way tests/ir/phase3c.test.ts does.
 
 import { describe, expect, it } from "vitest";
-
 import {
   asBlockId,
   asValueId,
@@ -14,18 +13,17 @@ import {
   irTypeEquals,
   irVal,
   isDynamic,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
   type IrFunction,
-  type IrLowerResolver,
   type IrType,
   type IrValueId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { JsTag, jsTagUnboxKind } from "../src/ir/js-tag.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
-import { JsTag as JsTagReexport } from "../src/codegen/value-tags.js";
+import { JsTag as JsTagReexport } from "../src/ir/js-tag.js";
 import type { FuncTypeDef, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -321,7 +319,7 @@ describe("#2949 verifier rules for dynamic", () => {
       2,
     );
     const errors = verifyIrFunction(f);
-    expect(errors.some((e) => /operand is dynamic — requires an explicit unbox/.test(e.message))).toBe(true);
+    expect(errors.some((e) => /operand is dynamic — scalar ops require an explicit unbox/.test(e.message))).toBe(true);
   });
 });
 

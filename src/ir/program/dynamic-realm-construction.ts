@@ -22,7 +22,6 @@ import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 import { dynamicSymbolConstruction } from "./dynamic-symbol.js";
 import { dynamicTypedArrayConstruction } from "./dynamic-typed-array.js";
 import { dynamicWeakHolderConstruction } from "./dynamic-weak-holders.js";
-import { gap } from "./dynamic-value-gap.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
 
 /**
@@ -50,9 +49,9 @@ export function dynamicRealmConstruction(
       return dynamicArrayConstruction(b, instr, args);
     case "object":
       return dynamicObjectConstruction(b, instr, args);
-    // (#7557) CreateDynamicFunction parses source text: the eval lane's.
+    // (#7557) CreateDynamicFunction parses source text: the eval lane's. (#10097) A host may refuse it, where it runs.
     case "function":
-      return gap("Function(…) (dynamic code)");
+      return b.abort(instr, "Function(…) (dynamic code)", instr.result!);
     case "bigint":
       return dynamicBigIntConstruction(b, instr, args);
     case "symbol":

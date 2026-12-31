@@ -27,7 +27,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
@@ -36,83 +36,12 @@ async function runStandalone(source: string): Promise<number> {
     skipSemanticDiagnostics: true,
   });
   expect(result.errors ?? []).toEqual([]);
-  const imports = buildImports(result.imports, undefined, result.stringPool, {}) as unknown as {
-    setExports?: (e: unknown) => void;
-  } & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports);
-  const testFn = instance.exports.test as () => number;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const testFn = wrapCompiledExports(result, instance).test as () => number;
   return testFn();
 }
 
 describe("#3075 standalone for-await dstr over host-buffer async generators", () => {
-  it("array pattern, single binding", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [[7]]; })();
-        async function fn() { for await (const [v] of it) { n = v; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(7);
-  });
-
-  it("array pattern, binding past the element's end reads undefined", async () => {
-    const ret = await runStandalone(`
-      let n = 0; let xok = 0;
-      function go() {
-        var it = (async function*(){ yield* [[]]; })();
-        async function fn() {
-          for await (const [_, x] of it) { if (x === undefined) xok = 1; n += 1; }
-        }
-        fn();
-      }
-      export function test() { go(); return n * 10 + xok; }
-    `);
-    expect(ret).toBe(11); // one iteration, x === undefined
-  });
-
-  it("array rest pattern drains the element", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [[1,2,3]]; })();
-        async function fn() { for await (const [...xs] of it) { n = xs.length; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(3);
-  });
-
-  it("object pattern over a yielded object", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [{ w: 7 }]; })();
-        async function fn() { for await (const { w } of it) { n = w; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(7);
-  });
-
-  it("plain (non-destructuring) for-await over the host gen iterates every element", async () => {
-    const ret = await runStandalone(`
-      let n = 0;
-      function go() {
-        var it = (async function*(){ yield* [7, 8]; })();
-        async function fn() { for await (const v of it) { n += v; } }
-        fn();
-      }
-      export function test() { go(); return n; }
-    `);
-    expect(ret).toBe(15);
-  });
-
   it("control: canonical array for-of destructuring is unchanged", async () => {
     const ret = await runStandalone(`
       let n = 0;

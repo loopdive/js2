@@ -40,12 +40,8 @@ const options = {
 const EVAL_LITERAL = "ir/from-ast: eval literal:";
 const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider";
 /** The caller holds the text (`inline-eval-text.ts`). */
-const LOWERS = "";
 /** A qualifying site that is never lowered: the program compiles. */
 const DEAD_SITE = 'do { break; eval("throw 1;"); } while (false);';
-
-/** A site whose text stays a source: the write may replace `eval`. */
-const UNINLINED = 'eval("1");\neval = 0;';
 
 const errorsOf = (result: Awaited<ReturnType<typeof compile>>) =>
   result.errors.filter((error) => error.severity === "error").map((error) => error.message);
@@ -108,35 +104,35 @@ describe("#7363 A2 — a qualifying site adds a called source and refuses by nam
 
   it("refuses a supplied file that takes an eval source's name", async () => {
     await expect(
-      compileMulti({ "test.js": UNINLINED, [literalEvalFileName(0)]: "1" }, "test.js", options),
+      compileMulti({ "test.js": 'eval?.("1"); eval = 0;', [literalEvalFileName(0)]: "1" }, "test.js", options),
     ).rejects.toThrow(/reserved for a literal eval source/);
   });
 });
 
-describe("#7363 A2 — an excluded site adds no source, and its caller runs the text (#8958) or refuses it", () => {
+describe("#7363 A2 — an excluded site adds no source, and its caller runs the text (#8958) or throws its SyntaxError", () => {
   it.each([
-    ["inside catch (e)", 'try { throw 1; } catch (e) { eval("1"); }', LOWERS],
-    ["inside a block with let", '{ let y = 1; eval("1"); }', LOWERS],
-    ["inside a loop with a let head", 'for (let i = 0; i < 1; i++) eval("1");', LOWERS],
-    ["inside a function", 'function f() { eval("1"); }\nf();', LOWERS],
-    ["in a strict file", '"use strict";\neval("1");', LOWERS],
-    ["a text that declares a var", 'eval("var x = 1");', LOWERS],
-    ["a text that declares a function", 'eval("function g() {}");', LOWERS],
-    ["a text that declares a let", 'eval("let x = 1");', LOWERS],
-    ["a text with a var in a nested function", 'eval("(function () { var x; })");', LOWERS],
-    ["a text with a nested eval", "eval(\"eval('1')\");", LOWERS],
-    ["a static SyntaxError text", 'eval("break;");', NO_PROVIDER],
-    ["a parse failure", 'eval("1 +");', NO_PROVIDER],
+    ["inside catch (e)", 'try { throw 1; } catch (e) { eval("1"); }'],
+    ["inside a block with let", '{ let y = 1; eval("1"); }'],
+    ["inside a loop with a let head", 'for (let i = 0; i < 1; i++) eval("1");'],
+    ["inside a function", 'function f() { eval("1"); }\nf();'],
+    ["in a strict file", '"use strict";\neval("1");'],
+    ["a text that declares a var", 'eval("var x = 1");'],
+    ["a text that declares a function", 'eval("function g() {}");'],
+    ["a text that declares a let", 'eval("let x = 1");'],
+    ["a text with a var in a nested function", 'eval("(function () { var x; })");'],
+    ["a text with a nested eval", "eval(\"eval('1')\");"],
+    ["a static SyntaxError text", 'eval("break;");'],
+    ["a parse failure", 'eval("1 +");'],
     // language/eval-code/direct/parse-failure-5.js
-    ["a top-level return", 'eval("return;");', NO_PROVIDER],
-    ["a return in a class static block", 'eval("(class { static { return; } })");', NO_PROVIDER],
-    ["a text with export", 'eval("export default 1;");', NO_PROVIDER],
-    ["a text with import.meta", 'eval("import.meta;");', NO_PROVIDER],
-    ["a text that lowers in two chunks", `eval(${JSON.stringify("1;".repeat(17))});`, LOWERS],
-    ["a call with two arguments", 'eval("1", 2);', LOWERS],
-  ])("%s", async (_label, source, gap) => {
+    ["a top-level return", 'eval("return;");'],
+    ["a return in a class static block", 'eval("(class { static { return; } })");'],
+    ["a text with export", 'eval("export default 1;");'],
+    ["a text with import.meta", 'eval("import.meta;");'],
+    ["a text that lowers in two chunks", `eval(${JSON.stringify("1;".repeat(17))});`],
+    ["a call with two arguments", 'eval("1", 2);'],
+  ])("%s", async (_label, source) => {
     expect(literalEvalTexts("test.js", source)).toEqual([]);
-    expect(await gaps(source)).toEqual(gap === LOWERS ? [] : [`${gap} in <module-init>`]);
+    expect(await gaps(source)).toEqual([]);
   });
 
   // These stop at an earlier gap of their own; what matters is that the site adds no source.

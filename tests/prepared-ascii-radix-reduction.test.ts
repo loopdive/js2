@@ -12,6 +12,7 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const source = `
 var Reader = function(text) { this.index = 0; this.text = text; this.cfg = { revision: 15 }; this.trace = 0; };
@@ -99,7 +100,7 @@ it("selects a radix reduction while preserving prefix effects, loop misses and t
     if (!result.success) throw new Error(JSON.stringify(result.errors));
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing compiler emission");
     const instrumented = structuredClone(captured);
     const helpers = instrumented.functions.filter(

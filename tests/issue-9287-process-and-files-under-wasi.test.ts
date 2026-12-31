@@ -5,7 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { type CompileOptions, compile } from "../src/index.js";
 import { runWasiCommand } from "./helpers/wasi-command.js";
 
@@ -13,13 +13,7 @@ import { runWasiCommand } from "./helpers/wasi-command.js";
 vi.setConfig({ testTimeout: 120_000 });
 
 const folder = mkdtempSync(join(tmpdir(), "js2-9287-"));
-beforeAll(() => {
-  vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-  rmSync(folder, { recursive: true, force: true });
-});
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 const INPUT = "first line\nzweite Zeile: é€😀\n";
 const run = (source: string, stdin: string | Uint8Array = "", options: CompileOptions = {}) =>
@@ -44,6 +38,11 @@ describe("#9287 process under WASI", () => {
       err: "err wasi/\n",
       status: 3,
     });
+  });
+
+  it("exposes a signed exit code and passes its low byte to WASI", async () => {
+    const source = `process.exitCode = 4294967295; console.log(process.exitCode);`;
+    expect(await run(source)).toEqual({ out: "-1\n", err: "", status: 255 });
   });
 
   it("ends at process.exit, whatever still waits", async () => {
@@ -71,8 +70,8 @@ describe("#9287 process under WASI", () => {
       console.log(String(size), String(sum)); export {};`;
     const bytes = Uint8Array.from({ length: 100_000 }, (_, index) => index % 251);
     const { out } = await run(source, bytes);
-    // The chunks hold 0x8000 bytes, and the last one the rest.
-    expect(out).toBe(`100000 ${[0x7fff, 0xffff, 0x17fff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
+    // A chunk holds 0x10000 bytes, and the last one the rest.
+    expect(out).toBe(`100000 ${[0xffff, 99_999].reduce((all, at) => all + bytes[at]!, 0)}\n`);
   });
 
   it("has the members beside an assignment in JavaScript, which the checker takes for the declaration", async () => {
@@ -154,13 +153,13 @@ describe("#9287 the library on linear memory", () => {
 
 async function lacks(source: string, target?: "wasi"): Promise<string[]> {
   const { errors } = await compile(source, { target });
-  return errors.map(({ message }) => /^The IR path does not support (.*?) yet\./.exec(message)?.[1] ?? message);
+  return errors.map(({ message }) => /^js2 does not support (.*?) yet\./.exec(message)?.[1] ?? message);
 }
 
 describe("#9287 what a command does not have", () => {
-  it("refuses the program and names it", async () => {
+  it("names the unsupported vm method", async () => {
     const source = `import { runInThisContext } from "node:vm"; runInThisContext("");`;
-    expect(await lacks(source, "wasi")).toEqual([`the module "node:vm"`]);
+    expect(await lacks(source, "wasi")).toEqual(["vm.runInThisContext"]);
   });
 
   it("is nothing of what it uses here", async () => {

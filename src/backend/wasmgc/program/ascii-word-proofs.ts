@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import {
+  ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_BITMAP_WORDS,
   ASCII_TOKEN_REGION_PARAMETERS,
   ASCII_TOKEN_REGION_PUNCTUATION,
   ASCII_TOKEN_REGION_WORD,
+  type AsciiTokenRegionField,
   asciiTokenRegionOperand,
 } from "../../../shared/contracts/ascii-token-region.js";
 import {
+  ASCII_WORD_ENTRY_BITMAP,
   ASCII_WORD_ENTRY_METHOD_PROOF,
   ASCII_WORD_ENTRY_METHODS_PROVED,
   ASCII_WORD_ENTRY_OPTIONS,
@@ -22,10 +26,11 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 export interface AsciiWordProofLayout {
   readonly dispatch: number;
+  readonly dispatchWrites?: ReadonlySet<number>;
   readonly wordEntry: number;
   readonly propMap: number;
   readonly propEntry: number;
@@ -38,7 +43,11 @@ type Bridge = { entry: number; receiver: number; call: number };
 /** This chain has the same receiver, input and cursor keys on both native sides. */
 export interface AsciiWordValueSite {
   readonly caller: number;
+  /** A returning dispatch with stable prototype links and object flags. */
+  readonly realm?: { dispatch: number; writes: ReadonlySet<number> };
   readonly chain: readonly number[];
+  /** The dispatch whose live word edge also certifies the first consumed unit. */
+  readonly firstUnitFrom?: number;
 }
 
 const i32 = { kind: "i32" } as const;
@@ -79,6 +88,75 @@ export function nullableSuccessPrefix(fn: WasmFunction<NeutralInstr>, sig: FuncT
   return { head: fn.body.slice(0, nativeCall + 6), tail, saved: save.index };
 }
 type NullableSuccess = NonNullable<ReturnType<typeof nullableSuccessPrefix>>;
+
+/** A route may include one unit that enters the word reader but needs its
+ * general path. More exceptions would require a larger test on every word. */
+function firstWordUnit(dispatch: readonly NeutralInstr[], leaf: readonly NeutralInstr[]) {
+  let exception: number | undefined;
+  let shared = false;
+  for (let i = 0; i < ASCII_TOKEN_REGION_BITMAP_WORDS; i++) {
+    const route = integer(dispatch[ASCII_TOKEN_REGION_BITMAP + i]);
+    const consume = integer(leaf[ASCII_WORD_ENTRY_BITMAP + i]);
+    if (route === undefined || consume === undefined) return;
+    shared ||= (route & consume) !== 0;
+    const excluded = route & ~consume;
+    if (!excluded) continue;
+    if (exception !== undefined || (excluded & (excluded - 1)) !== 0) return;
+    exception = 32 * i + 31 - Math.clz32(excluded);
+  }
+  return shared ? { exception } : undefined;
+}
+
+/** The enclosing route has already tested result >= WORD and authenticated
+ * the receiver and both bridges. Only live data hits carry the proof.
+ * A binding on a miss may have invoked a getter. */
+export function wordEdgeProof(
+  dispatch: readonly NeutralInstr[],
+  leaf: readonly NeutralInstr[],
+  edge: { cached: number; result: number; methods: readonly [number, number] },
+  literal: (op: NeutralInstr | undefined) => number | undefined,
+  hash: (key: number) => number | undefined,
+) {
+  const keys = ["position", "input", "forward", "forwardSource", "reader", "readerSource"] as const;
+  const key = (name: AsciiTokenRegionField) => literal(dispatch[asciiTokenRegionOperand(name)]);
+  const same = (name: AsciiTokenRegionField, param: number) => {
+    const id = key(name);
+    return id !== undefined && id === literal(leaf[param]);
+  };
+  if (!keys.every((name, i) => same(name, i + 1))) return;
+  const start = key("start"),
+    position = key("position");
+  if (start === undefined || position === undefined) return;
+  const writes = [hash(start), hash(position)];
+  if (writes.includes(undefined) || writes[0] === writes[1]) return;
+  const unchanged = (id: number | undefined) => {
+    const value = id === undefined ? undefined : hash(id);
+    return value !== undefined && !writes.includes(value);
+  };
+  if (![key("input"), key("forward"), key("reader"), ...edge.methods].every(unchanged)) return;
+
+  // Options may alias the receiver. Recheck them when either store could
+  // have changed the value, without losing the independent cursor proof.
+  const options =
+    same("options", ASCII_WORD_ENTRY_OPTIONS) &&
+    unchanged(key("options")) &&
+    same("version", ASCII_WORD_ENTRY_VERSION) &&
+    unchanged(key("version"));
+  const firstUnit = firstWordUnit(dispatch, leaf);
+  const body: NeutralInstr[] = [
+    get(edge.cached),
+    { op: "object.is_null" },
+    { op: "i32.eqz" },
+    get(edge.result),
+    n(ASCII_TOKEN_REGION_PUNCTUATION),
+    { op: "i32.lt_u" },
+    { op: "i32.and" },
+  ];
+  if (firstUnit?.exception !== undefined)
+    body.push(get(edge.result), n(ASCII_TOKEN_REGION_WORD | firstUnit.exception), { op: "i32.ne" }, { op: "i32.and" });
+  if (options) body.push(n(ASCII_WORD_ENTRY_METHODS_PROVED | ASCII_WORD_ENTRY_OPTIONS_PROVED), { op: "i32.mul" });
+  return { firstUnit, body };
+}
 
 /**
  * The dispatch word edge certifies the two cursor methods. A guarded method
@@ -225,8 +303,9 @@ export function forwardAsciiWordProofs(
       (ops, proof) => {
         const block = ops[0];
         if (block?.op !== "block") throw new Error("Missing guarded word bridge");
-        block.body.splice(matched.bridge.call, 1, get(proof), call(entry));
-        return ops;
+        const { call: at } = matched.bridge;
+        const body = [...block.body.slice(0, at), get(proof), call(entry), ...block.body.slice(at + 1)];
+        return [{ ...block, body }, ...ops.slice(1)];
       },
       false,
     );
@@ -287,44 +366,14 @@ export function forwardAsciiWordProofs(
       integer(leaf.body[ASCII_WORD_ENTRY_METHOD_PROOF]) !== 0
     )
       continue;
-    const keys = ["position", "input", "forward", "forwardSource", "reader", "readerSource"] as const;
-    if (
-      keys.some((key, i) => {
-        const identity = literal(args[asciiTokenRegionOperand(key)]);
-        return identity === undefined || identity !== literal(leaf.body[i + 1]);
-      })
-    )
-      continue;
-    const start = literal(args[asciiTokenRegionOperand("start")]);
-    const pos = literal(args[asciiTokenRegionOperand("position")])!;
-    if (start === undefined) continue;
-    const writes = [hash(start), hash(pos)];
-    if (writes.includes(undefined) || writes[0] === writes[1]) continue;
-    if (
-      [
-        ...keys
-          .slice(1)
-          .filter((key) => key !== "forwardSource" && key !== "readerSource")
-          .map((key) => literal(args[asciiTokenRegionOperand(key)])!),
-        first.key,
-        second.key,
-      ].some((key) => hash(key) === undefined || writes.includes(hash(key)))
-    )
-      continue;
-
-    const options = [
-      ["options", ASCII_WORD_ENTRY_OPTIONS],
-      ["version", ASCII_WORD_ENTRY_VERSION],
-    ] as const;
-    // The options object can alias the receiver. Neither a cursor store nor
-    // publishing the token start may invalidate either data read.
-    const optionsProved = options.every(([field, param]) => {
-      const key = literal(args[asciiTokenRegionOperand(field)]);
-      if (key === undefined || key !== literal(leaf.body[param])) return false;
-      const identity = hash(key);
-      return identity !== undefined && !writes.includes(identity);
-    });
-    const proofBits = ASCII_WORD_ENTRY_METHODS_PROVED | (optionsProved ? ASCII_WORD_ENTRY_OPTIONS_PROVED : 0);
+    const proof = wordEdgeProof(
+      args,
+      leaf.body,
+      { cached: first.cached, result: result.index, methods: [first.key, second.key] },
+      literal,
+      hash,
+    );
+    if (!proof) continue;
 
     const leafProof = append(
       second.bridge.entry,
@@ -358,27 +407,18 @@ export function forwardAsciiWordProofs(
     );
     const firstProof = adaptWrapper(first, middleProof);
     const then = [...route.then];
-    then.splice(
-      9,
-      1,
-      get(first.cached),
-      { op: "object.is_null" },
-      { op: "i32.eqz" },
-      get(result.index),
-      { op: "i32.const", value: ASCII_TOKEN_REGION_PUNCTUATION },
-      { op: "i32.lt_u" },
-      { op: "i32.and" },
-      ...(proofBits === ASCII_WORD_ENTRY_METHODS_PROVED
-        ? []
-        : ([{ op: "i32.const", value: proofBits }, { op: "i32.mul" }] satisfies NeutralInstr[])),
-      { ...first.invoke, funcIdx: firstProof },
-    );
+    then.splice(9, 1, ...proof.body, { ...first.invoke, funcIdx: firstProof });
     const upper = [...admitted.then];
     upper[offset + 3] = { ...route, then };
     const body = [...ops];
     body[at + 5] = { ...admitted, then: upper };
     functions[index] = { ...fn, body };
-    valueSites.push({ caller: index, chain: [firstProof, middleProof, secondProof, leafProof, wordEntry] });
+    valueSites.push({
+      caller: index,
+      ...(d.dispatchWrites && { realm: { dispatch, writes: d.dispatchWrites } }),
+      firstUnitFrom: proof.firstUnit ? dispatch : undefined,
+      chain: [firstProof, middleProof, secondProof, leafProof, wordEntry],
+    });
   }
   return valueSites;
 }

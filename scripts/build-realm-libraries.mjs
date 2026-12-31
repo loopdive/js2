@@ -2,27 +2,44 @@
 //
 // (#7172) Writes the realm libraries that the compiler ships as JavaScript texts, `src/stdlib/generated/`: the modules of
 // the folders in `LIBRARIES` without types, imports, exports and comments. `--check` only says whether the files are current.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { writeGenerated } from "./lib/generated-library.mjs";
+import { linkedModule, SHARED_MODULES, TEMPORAL_MODULES } from "./lib/temporal-library.mjs";
 
 const STDLIB = fileURLToPath(new URL("../src/stdlib/", import.meta.url));
 
-/** The JavaScript of one module, its top-level names now names of the joined library. */
-function linkedModule(name) {
-  const compilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: true };
-  return ts
-    .transpileModule(readFileSync(join(STDLIB, `${name}.ts`), "utf8"), { compilerOptions })
-    .outputText.replace(/^import [^;]*;\n/gm, "")
-    .replace(/^export \{\};\n/gm, "")
-    .replace(/^export /gm, "");
+const declaredNames = (statement) =>
+  ts.isVariableStatement(statement)
+    ? statement.declarationList.declarations.map(({ name }) => name.text)
+    : ts.isFunctionDeclaration(statement)
+      ? [statement.name.text]
+      : [undefined];
+
+/** (#9628) What `own` uses of the text `shared`, whose functions and constants serve several libraries. */
+function usedBy(own, shared) {
+  const names = (shared + own).match(/[\w$]+/g) ?? [];
+  const isUsed = (name) => name === undefined || names.indexOf(name) !== names.lastIndexOf(name);
+  const { statements } = ts.createSourceFile("shared.js", shared, ts.ScriptTarget.ESNext, false);
+  const used = statements.filter((statement) => declaredNames(statement).some(isUsed));
+  if (used.length === statements.length) return shared;
+  return usedBy(own, used.map(({ pos, end }) => `${shared.slice(pos, end).trimStart()}\n`).join(""));
+}
+
+/** The text of `modules`, of which those of `shared/` come first. */
+function linkedPart(library, modules) {
+  const isShared = (module) => module.startsWith("../shared/");
+  const textOf = (names) => names.map((module) => linkedModule(`${library}/${module}`)).join("");
+  const own = textOf(modules.filter((module) => !isShared(module)));
+  return usedBy(own, textOf(modules.filter(isShared))) + own;
 }
 
 /** Each library: its modules by the constant that holds their text, a module after those it uses while it starts. */
 const LIBRARIES = {
   console: {
+    CONSOLE_TASKS: ["tasks"],
+    CONSOLE_ASSERT: ["assert"],
     CONSOLE_INSPECTION: [
       ...[
         "text",
@@ -37,17 +54,25 @@ const LIBRARIES = {
       ],
       ...["error-kind", "opaque-kinds"],
     ],
+    CONSOLE_CUSTOM_TEXTS: ["custom-text"],
     CONSOLE_COLLECTIONS: ["collection-kinds"],
     CONSOLE_DATES: ["date-kind"],
     CONSOLE_REGEXPS: ["regexp-kind"],
     CONSOLE_BINARIES: ["binary-kinds"],
     CONSOLE_WRAPPERS: ["wrapper-kinds"],
     CONSOLE_OUTPUT: ["writes-itself", "format", "index"],
-    // The ordinary pipeline has the modules of `ordinary/` in place of those that need more reflection than it has.
-    ORDINARY_CONSOLE: [
-      ...["text", "layout", "ordinary/built-ins", "ordinary/class-name", "class-prefix", "printer", "primitive"],
-      ...["ordinary/function-text", "inspect", "error-kind", "ordinary/kinds", "ordinary/writes-itself", "format"],
-    ],
+  },
+  iterator: {
+    JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],
+  },
+  "run-time-code": {
+    RUN_TIME_CODE: ["wire", "membrane", "host", "globals"],
+    RUN_TIME_CODE_REFUSED: ["refused", "globals"],
+    // The engine runs it, not the program.
+    GUEST: ["wire", "membrane", "guest"],
+  },
+  "shadow-realm": {
+    SHADOW_REALM: [...SHARED_MODULES.map((module) => `../${module}`), "index"],
   },
   timers: {
     TIMERS: ["index"],
@@ -66,9 +91,12 @@ const LIBRARIES = {
     WEB_HEADERS: ["headers"],
     WEB_EXCEPTION: ["dom-exception"],
     WEB_BASE64: ["base64"],
+    WEB_CLONE: ["cloneable", "structured-clone"],
     WEB_EVENTS: ["events"],
     WEB_ABORT: ["abort"],
+    WEB_STREAM_QUEUE: ["stream-queue"],
     WEB_STREAMS: ["streams"],
+    WEB_WRITABLE_STREAMS: ["writable-streams"],
     WEB_BLOBS: ["blob"],
     WEB_FORMS: ["form-data"],
     WEB_CRYPTO: [
@@ -79,6 +107,12 @@ const LIBRARIES = {
     ],
     WEB_MESSAGES: ["body", "request", "response"],
   },
+  "worker-threads": {
+    WORKER_THREADS: [
+      ...["../web/values", "../web/cloneable"],
+      ...["message-bytes", "message-values", "channel", "emitter", "index"],
+    ],
+  },
   lockdown: { LOCKDOWN: ["realm", "harden", "options", "tame", "index"] },
   system: {
     MEMORY: ["memory"],
@@ -87,9 +121,14 @@ const LIBRARIES = {
     PLACES: ["places"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
+    EXIT_COMMAND: ["exit-command"],
     ENDING: ["ending"],
     OUTPUT: ["output"],
     INPUT: ["input"],
+  },
+  temporal: { TEMPORAL: TEMPORAL_MODULES.map((name) => `../${name}`) },
+  webgpu: {
+    WEBGPU: ["request", "values", "errors", "buffer", "pipelines", "commands", "device"],
   },
 };
 
@@ -102,7 +141,7 @@ const checkable = (text) =>
 
 function generatedFile(library, parts) {
   const constants = Object.entries(parts).map(([name, modules]) => {
-    const linked = modules.map((module) => linkedModule(`${library}/${module}`)).join("");
+    const linked = linkedPart(library, modules);
     return `export const ${name} = ${JSON.stringify(name.startsWith("ORDINARY_") ? checkable(linked) : linked)};\n`;
   });
   const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.

@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #4157 — Acorn constructs its keyword predicates at runtime as
-// `^(?:word|word|...)$`. Keep that optimization generic: index every dynamic,
-// no-flags, fully anchored literal alternation, and preserve the byte-for-byte
-// legacy path behind a same-tree kill switch.
-import { afterEach, describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-
-const SWITCH = "JS2WASM_REGEX_ANCHORED_ALT_HASH";
-const savedSwitch = process.env[SWITCH];
+// `^(?:word|word|...)$`: words, an empty word, words outside ASCII, words whose hashes collide, and alternations
+// that are no plain words.
+import { describe, expect, it } from "vitest";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 function fnv16(value: string): number {
   let hash = 0x811c9dc5 | 0;
@@ -17,11 +13,6 @@ function fnv16(value: string): number {
   }
   return hash;
 }
-
-afterEach(() => {
-  if (savedSwitch === undefined) delete process.env[SWITCH];
-  else process.env[SWITCH] = savedSwitch;
-});
 
 const source = String.raw`
 function dynamic(value: string): any { return value; }
@@ -66,36 +57,9 @@ export function run(): number {
 }
 `;
 
-async function build(indexed: boolean): Promise<Uint8Array> {
-  if (indexed) delete process.env[SWITCH];
-  else process.env[SWITCH] = "0";
-  const result = await compile(source, {
-    fileName: "issue-4157-anchored-alt-index.ts",
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    experimentalIR: false,
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(WebAssembly.validate(result.binary)).toBe(true);
-  return result.binary;
-}
-
-async function run(binary: Uint8Array): Promise<number> {
-  const module = await WebAssembly.compile(binary);
-  expect(WebAssembly.Module.imports(module).filter((entry) => entry.kind === "function")).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { run(): number }).run();
-}
-
-describe("#4157 indexed dynamic anchored literal alternatives", () => {
-  it("preserves exact and fallback semantics with the same-tree switch on and off", async () => {
+describe("#4157 dynamic anchored alternations of words", () => {
+  it("match exactly their words", async () => {
     expect(fnv16("uwxqzevt")).toBe(fnv16("rlttrteo"));
-    const indexed = await build(true);
-    const legacy = await build(false);
-
-    expect(await run(indexed)).toBe(16);
-    expect(await run(legacy)).toBe(16);
-    expect(Buffer.from(indexed).equals(Buffer.from(legacy))).toBe(false);
-    expect(indexed.byteLength).toBeGreaterThan(legacy.byteLength);
+    expect(await bothAnswers(source, "run")).toEqual({ js2: 16, node: 16 });
   }, 30_000);
 });

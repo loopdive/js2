@@ -22,7 +22,7 @@ export const CHECKS = {
   "ci.yml": { context: "queue check: CI", inputs: { queue_check: "true" } },
   "test262-sharded.yml": {
     context: "queue check: test262",
-    inputs: { queue_check: "true", compiler_path_measurement: "true" },
+    inputs: { queue_check: "true" },
   },
 };
 

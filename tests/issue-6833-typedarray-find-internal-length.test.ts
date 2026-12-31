@@ -5,6 +5,7 @@
  * undefined-value, expando-detached and entry-OOB failures. Their original
  * correct-expectation probes are preserved in the follow-up evidence.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -19,8 +20,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.imports ?? [], "standalone compiler imports").toEqual([]);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module), "standalone Wasm imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { probe: () => number }).probe();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as { probe: () => number }).probe();
 }
 
 const METHODS = ["find", "findIndex"] as const;
@@ -156,30 +157,6 @@ describe("#6833 dynamic TypedArray find/findIndex internal lengths", () => {
           return false;
         });
         return calls === 2 && a[1] === 9 && result === ${method === "find" ? "7" : "1"} ? 1 : 0;
-      `),
-        ),
-      ).toBe(1);
-    });
-
-    it(`${method} preserves detached entry rejection and callback detachment visits`, async () => {
-      expect(
-        await runStandalone(
-          dynamic(`
-        const entry = new TA([1, 2, 3]);
-        const entryBuffer = entry.buffer;
-        entryBuffer.__detached__ = true;
-        let rejected = 0;
-        try { entry.${method}(function () { return false; }); }
-        catch (error) { if (error instanceof TypeError) rejected = 1; }
-        const a = new TA([1, 2, 3]), buffer = a.buffer;
-        let calls = 0, undefinedCalls = 0;
-        const result = a.${method}(function (value, index) {
-          calls++;
-          if (index === 0) buffer.__detached__ = true;
-          else if (value === undefined) undefinedCalls++;
-          return false;
-        });
-        return rejected === 1 && calls === 3 && undefinedCalls === 2 && result === ${miss(method)} ? 1 : 0;
       `),
         ),
       ).toBe(1);

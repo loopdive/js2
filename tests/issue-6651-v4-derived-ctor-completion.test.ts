@@ -16,22 +16,13 @@
  *    step 4.a — `Construct/base-ctor-revoked-proxy{,-realm}.js`).
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown; imports?: unknown[] };
-
-async function run(src: string): Promise<unknown> {
-  const r = (await compile(src, {
-    fileName: "t.js",
-    allowJs: true,
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-  })) as unknown as Compiled;
-  expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
-  expect(r.imports ?? []).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+/** What `test` answers, which has to be what it answers in Node. */
+async function run(source: string): Promise<unknown> {
+  const { js2, node } = await bothAnswers(source, "test", [], { skipSemanticDiagnostics: true });
+  expect(js2).toBe(node);
+  return js2;
 }
 
 const CODE = `function code(f) {

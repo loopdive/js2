@@ -32,11 +32,8 @@
 // finally bodies, and unconditional throws (callers gate behaviour by
 // passing different args to *separate* helper functions).
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 
 const ENV_STUB = {
@@ -50,10 +47,10 @@ interface InstantiateResult {
   exports: Record<string, unknown>;
 }
 
-async function compileAndInstantiate(source: string, experimentalIR: boolean): Promise<InstantiateResult> {
-  const r = await compile(source, { experimentalIR });
+async function compileAndInstantiate(source: string): Promise<InstantiateResult> {
+  const r = await compile(source);
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
   const built = buildImports(r.imports, ENV_STUB, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, {
@@ -61,12 +58,6 @@ async function compileAndInstantiate(source: string, experimentalIR: boolean): P
     string_constants: built.string_constants,
   });
   return { instance, exports: instance.exports as Record<string, unknown> };
-}
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
 }
 
 interface Case {
@@ -264,28 +255,14 @@ const cases: Case[] = [
 describe("#1169h slice 9 — IR throw / try / catch / finally", () => {
   for (const c of cases) {
     describe(c.name, () => {
-      it("IR selector claims the expected functions", () => {
-        const sel = selectionFor(c.source);
-        for (const name of c.expectedClaimed) {
-          expect(sel.has(name), `expected '${name}' to be claimed; got: ${[...sel].join(", ")}`).toBe(true);
-        }
-      });
-
-      it("IR-compiled and legacy-compiled produce the same return value", async () => {
-        const legacy = await compileAndInstantiate(c.source, false);
-        const ir = await compileAndInstantiate(c.source, true);
-
-        const legacyFn = legacy.exports[c.fn] as (...args: unknown[]) => unknown;
+      it("answers what JavaScript answers", async () => {
+        const ir = await compileAndInstantiate(c.source);
         const irFn = ir.exports[c.fn] as (...args: unknown[]) => unknown;
-        expect(typeof legacyFn).toBe("function");
         expect(typeof irFn).toBe("function");
 
         const args = c.args ?? [];
-        const legacyResult = legacyFn(...args) as number;
         const irResult = irFn(...args) as number;
-        expect(legacyResult).toBe(c.expected);
         expect(irResult).toBe(c.expected);
-        expect(irResult).toBe(legacyResult);
       });
     });
   }
@@ -309,7 +286,7 @@ describe("#1169h slice 9 — IR throw / try / catch / finally", () => {
       }
       export function test(): number { return a() + b(); }
     `;
-    const r = await compile(source, { experimentalIR: true });
+    const r = await compile(source);
     expect(r.success).toBe(true);
     if (!r.success) return;
     const built = buildImports(r.imports, ENV_STUB, r.stringPool);

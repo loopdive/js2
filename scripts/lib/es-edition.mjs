@@ -28,7 +28,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 
-import { ts } from "../../src/frontend/typescript.ts";
+// Plain Node runs the merger before build. Only the parser is needed here.
+import * as ts from "../../src/frontend/typescript-syntax/syntax.js";
 
 /** The edition every script is allowed to assume; nothing below this is evidence. */
 export const BASELINE_EDITION = 5;

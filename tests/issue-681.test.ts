@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const ITER_HOST_IMPORT_RE = /__(?:async_)?iterator|__array_(?:entries|keys|values)/;
 
@@ -13,7 +14,7 @@ async function runF(src: string, target: "standalone" | "wasi" = "standalone"): 
   const result = await compile(src, { target });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expectNoIteratorHostImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as { f: () => number }).f();
 }
 

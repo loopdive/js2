@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The declared names of an eval Script (§19.2.1.3), shared by the legacy fold and the IR's literal eval. */
-import { annexBBlockFunctions } from "./annexb-block-functions.js";
+import { addsVar, annexBBlockFunctions } from "./annexb-block-functions.js";
+import { isDeclaredGlobally } from "./script-global-names.js";
 import { ts } from "../ts-api.js";
 
 export function addFoldedEvalBindingNames(name: ts.BindingName, names: Set<string>): void {
@@ -91,13 +92,14 @@ export function scriptGlobalDeclarations(sourceFile: ts.SourceFile): ScriptGloba
     ),
   ];
   const functions = statements.flatMap((statement) =>
-    ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [],
+    ts.isFunctionDeclaration(statement) && statement.name && isDeclaredGlobally(sourceFile, statement.name.text)
+      ? [statement.name.text]
+      : [],
   );
-  const annexB = blockFunctions.flatMap(({ declaration, writesVar, varExists }) =>
-    writesVar && !varExists ? [declaration.name.text] : [],
-  );
+  const annexB = blockFunctions.filter(addsVar).map(({ declaration }) => declaration.name.text);
+  const names = [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames, ...unmodelled])];
   return {
-    names: [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames, ...unmodelled])],
+    names: names.filter((name) => isDeclaredGlobally(sourceFile, name)),
     functions: new Set(functions),
     exact: unmodelled.length === 0,
   };

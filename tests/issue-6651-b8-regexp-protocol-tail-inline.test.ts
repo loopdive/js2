@@ -4,6 +4,7 @@
  * test262 rows live in `issue-6651-b8-regexp-protocol-tail.test.ts`.
  * JS sources: the `var r; r = /./g;` receiver must be `any` to the checker.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -17,8 +18,8 @@ async function runJs(source: string, fileName: string, target?: "standalone"): P
   } as never);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   if (target === "standalone") expect(result.imports).toHaveLength(0);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 describe("#6651 B8 — inline", () => {

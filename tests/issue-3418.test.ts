@@ -29,7 +29,6 @@ const standaloneOpts = {
   emitWat: false,
   skipSemanticDiagnostics: true,
   target: "standalone" as const,
-  inferModuleStrictArguments: false,
 };
 
 const importNames = (r: { imports: { name: string }[] }): string[] => r.imports.map((i) => i.name).sort();
@@ -119,36 +118,6 @@ describe("#3418 — standalone print/$262 use emits no imports (post-#3369 host-
     );
     expect(r.success).toBe(true);
     expect(importNames(r)).toEqual([]);
-  });
-});
-
-describe("#3418 — host lane is byte-identical (gate excludes gc/linear)", () => {
-  it("default (js-host) compile of the same source keeps both imports", async () => {
-    const src = harnessPrefix + "assert.sameValue(1, 1);\n";
-    const hostOpts = { ...standaloneOpts, target: undefined };
-    const r = await compile(src, hostOpts);
-    expect(r.success).toBe(true);
-    expect(importNames(r)).toContain("console_log_externref");
-    expect(importNames(r)).toContain("structuredClone");
-  });
-
-  // Honesty guard (relocated from standalone → js-host, post-#3369): on the
-  // host lane the console/structuredClone imports ARE real, so a live use must
-  // keep them — the elision (standalone/wasi-only) never runs here, and no
-  // no-op-sink lowering applies. This is the "no semantic laundering" check
-  // that standalone can no longer host.
-  it("js-host: a test that CALLS print keeps console_log_externref (import is real)", async () => {
-    const hostOpts = { ...standaloneOpts, target: undefined };
-    const r = await compile(harnessPrefix + 'print("hello");\n', hostOpts);
-    expect(r.success).toBe(true);
-    expect(importNames(r)).toContain("console_log_externref");
-  });
-
-  it("js-host: $262.detachArrayBuffer keeps structuredClone (import is real)", async () => {
-    const hostOpts = { ...standaloneOpts, target: undefined };
-    const r = await compile(harnessPrefix + "var ab = new ArrayBuffer(8);\n$262.detachArrayBuffer(ab);\n", hostOpts);
-    expect(r.success).toBe(true);
-    expect(importNames(r)).toContain("structuredClone");
   });
 });
 

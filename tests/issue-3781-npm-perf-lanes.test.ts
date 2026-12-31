@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { performance } from "node:perf_hooks";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   failedPerfLane,
@@ -98,7 +99,7 @@ describe("#3781 npm performance harness placement", () => {
     });
   });
 
-  it("keeps the linear-memory lane apart from the standalone lanes (#9175)", () => {
+  it("keeps native, linear memory and standalone results separate in the chart and history", () => {
     const lane = (placement: string, ratio: number) => ({
       status: "measured",
       placement,
@@ -110,16 +111,49 @@ describe("#3781 npm performance harness placement", () => {
     const perf = packagePerfRecord("op", {
       standaloneDynamic: lane("standalone", 0.4),
       linearDynamic: lane("linear", 0.5),
+      nativeDynamic: lane("native", 0.75),
     });
     const packages = [{ name: "pkg", entryFile: "index.js", perf }];
 
     expect(npmPerfRows(packages).map((row) => [row.name, row.harnessPlacement])).toEqual([
       ["pkg · standalone · runtime dynamic", "standalone"],
       ["pkg · linear memory · runtime dynamic", "linear"],
+      ["pkg · native · runtime dynamic", "native"],
     ]);
     expect(npmPerfHistoryPoint(packages, "2026-12-25T00:00:00.000Z").packages).toEqual({
-      pkg: { jsHost: {}, standalone: { dynamic: 0.4 }, linear: { dynamic: 0.5 } },
+      pkg: { jsHost: {}, standalone: { dynamic: 0.4 }, linear: { dynamic: 0.5 }, native: { dynamic: 0.75 } },
     });
+  });
+
+  it("uses the native clock and rejects a different timed checksum", () => {
+    const timed = (checksum: (n: number) => number) =>
+      measureStandalonePerf(
+        "op",
+        (n: number) => n,
+        (n: number) => n,
+        {
+          ...FAST_TIMING,
+          placement: "native",
+          nativeBatch: (n: number) => ({ us: n === 1 ? 0 : 5, checksum: checksum(n) }),
+        },
+      );
+    // The smaller calibration wins. Give Node a deterministic 1 µs clock
+    // so that the native 5 µs measurement sets the 400-iteration limit.
+    let ticks = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => ++ticks / 1000);
+    try {
+      expect(timed((n) => n)).toMatchObject({ status: "measured", placement: "native", wasmUs: 5, iters: 400 });
+      expect(timed((n) => n + 1)).toMatchObject({
+        status: "result-mismatch",
+        placement: "native",
+        diagnostic: expect.stringContaining("checksum mismatch: Native"),
+      });
+      const failed = { name: "pkg", perf: { lanes: { nativeDynamic: timed(() => NaN) } } };
+      expect(npmPerfRows([failed])).toEqual([]);
+      expect(npmPerfHistoryPoint([failed], "2026-12-28T00:00:00Z").packages).toEqual({});
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("does not claim optimization without a verified compiler receipt", () => {

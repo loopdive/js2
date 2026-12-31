@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -9,11 +8,7 @@ import { buildImports, instantiateWasm } from "../src/runtime.js";
 // general-path imports are gone. The UTF-16 behaviour check stays.
 
 async function compileRun(source: string): Promise<() => number> {
-  const result = await compile(source, {
-    fileName: "host-string-prefix-suffix.ts",
-    experimentalIR: false,
-    optimize: 4,
-  });
+  const result = await compile(source, { fileName: "host-string-prefix-suffix.ts", optimize: 4 });
   expect(result.success, result.success ? "" : result.errors.map((error) => error.message).join("; ")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);

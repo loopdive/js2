@@ -1,26 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { spawnSync } from "node:child_process";
-import { createContext, runInContext } from "node:vm";
-import { inspect, types as utilTypes } from "node:util";
+
+import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
+import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import * as producer from "../src/ir/async/async-prepare-ir.js";
 import * as presentation from "../src/compiler/ir-program-presentation.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emittedPhysicalSetupPlan, emittedProgramBindingIndex } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { ts } from "../src/ts-api.js";
 
 const SOURCE = "export async function reject(value:number):Promise<number>{if(value<0)throw null;return value+1;}";
-const DIGEST = "94b33355141949ce931730767308505fb55744cd3fc79c5b68724b94101db9c5";
-const CASES = [-1, -Infinity, -0, 0, 2, NaN, Infinity];
 type Input = Parameters<typeof runPreparedIrPipelinePresentation>[0];
 type Artifact = Extract<ReturnType<typeof runPreparedIrPipelinePresentation>, { kind: "artifacts" }>;
 const snapshot = (value: unknown) => inspect(value, { depth: null, maxArrayLength: null, maxStringLength: null });
@@ -58,146 +47,8 @@ function artifacts(): Artifact {
   expect(WebAssembly.validate(new Uint8Array(result.artifacts.binary))).toBe(true);
   return result;
 }
-function encode(value: number): number | string {
-  return Number.isNaN(value)
-    ? "NaN"
-    : Object.is(value, -0)
-      ? "-0"
-      : value === Infinity
-        ? "Infinity"
-        : value === -Infinity
-          ? "-Infinity"
-          : value;
-}
-// Identical observation protocol runs native source and each ORIGINAL generated helper.
-async function observe(reject: (value: number) => unknown, isPromise: (value: unknown) => value is Promise<unknown>) {
-  const rows = [];
-  for (const value of [-1, -Infinity, -0, 0, 2, NaN, Infinity, -1, 2]) {
-    const events = ["before-call"];
-    let returned: unknown;
-    let syncThrow = false;
-    try {
-      returned = reject(value);
-    } catch {
-      syncThrow = true;
-    }
-    if (syncThrow) throw Error("synchronous throw");
-    if (!isPromise(returned)) throw Error("not a real Promise");
-    let reactions = 0;
-    const reactionCount = () => reactions;
-    const settled = returned.then(
-      (result) => {
-        reactions++;
-        events.push("fulfilled");
-        return { kind: "fulfilled" as const, value: result };
-      },
-      (reason) => {
-        reactions++;
-        events.push("rejected");
-        return { kind: "rejected" as const, reason };
-      },
-    );
-    events.push("after-call");
-    if (reactions !== 0) throw Error("synchronous reaction");
-    const result = await settled;
-    await Promise.resolve();
-    if (reactionCount() !== 1) throw Error("reaction not once");
-    if (value < 0) {
-      if (result.kind !== "rejected" || !Object.is(result.reason, null)) throw Error("reason is not exact null");
-    } else if (result.kind !== "fulfilled" || typeof result.value !== "number" || !Object.is(result.value, value + 1))
-      throw Error("wrong fulfillment");
-    rows.push({
-      input: encode(value),
-      kind: result.kind,
-      value: result.kind === "fulfilled" && typeof result.value === "number" ? encode(result.value) : null,
-      events,
-      reactions,
-    });
-  }
-  const order: string[] = [];
-  let evaluated = 0;
-  const argument = (value: number) => {
-    evaluated++;
-    return value;
-  };
-  const negative = reject(argument(-1));
-  const positive = reject(argument(2));
-  if (!isPromise(negative) || !isPromise(positive)) throw Error("caller not a Promise");
-  const a = negative.then(
-    () => {
-      throw Error("negative fulfilled");
-    },
-    (reason) => {
-      if (reason !== null) throw Error("negative reason");
-      order.push("negative");
-    },
-  );
-  const b = positive.then((value) => {
-    if (!Object.is(value, 3)) throw Error("positive value");
-    order.push("positive");
-  });
-  order.push("caller");
-  if (evaluated !== 2) throw Error("caller argument count");
-  await Promise.all([a, b]);
-  if (evaluated !== 2 || order.join(",") !== "caller,negative,positive") throw Error("caller order/count");
-  return { rows, order, evaluated };
-}
-function native() {
-  const context = createContext({});
-  const module = { exports: {} as { reject: (value: number) => unknown } };
-  const js = ts.transpileModule(SOURCE, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  runInContext(`(function(exports,module){${js}\n})`, context)(module.exports, module);
-  return module.exports.reject;
-}
-async function helper(artifact: Pick<Artifact["artifacts"], "binary" | "importsHelper">) {
-  const dir = mkdtempSync(join(tmpdir(), "zero-suspension-helper-"));
-  try {
-    const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const adapted = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
-    expect(adapted).not.toBe(artifact.importsHelper);
-    writeFileSync(join(dir, "module.imports.mjs"), adapted);
-    writeFileSync(join(dir, "module.wasm"), artifact.binary);
-    writeFileSync(
-      join(dir, "run.mjs"),
-      `import {readFileSync} from 'node:fs';import {types as utilTypes} from 'node:util';import {instantiateBytes} from './module.imports.mjs';const instance=await instantiateBytes(readFileSync(new URL('./module.wasm',import.meta.url)));const encode=${encode.toString()};const observe=${observe.toString()};console.log(JSON.stringify(await observe(instance.exports.reject,utilTypes.isPromise)));`,
-    );
-    const child = spawnSync(process.execPath, ["--import", "tsx", join(dir, "run.mjs")], {
-      cwd: join(import.meta.dirname, ".."),
-      encoding: "utf8",
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
-    expect(child.status, child.stdout + child.stderr).toBe(0);
-    expect(child.stderr).toBe("");
-    return JSON.parse(child.stdout.trim()) as Awaited<ReturnType<typeof observe>>;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 afterEach(() => vi.restoreAllMocks());
 describe("#3525 genuine zero-suspension conditional null rejection", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails(
-    "executes unchanged97 through native and prepared ORIGINAL helpers and checks legacy artifact metadata",
-    async () => {
-      expect(Buffer.byteLength(SOURCE)).toBe(97);
-      expect(createHash("sha256").update(SOURCE).digest("hex")).toBe(DIGEST);
-      const oracle = await observe(native(), utilTypes.isPromise);
-      const current = artifacts();
-      expect(await helper(current.artifacts)).toEqual(oracle);
-      const legacy = await compileMultiSource({ "./entry.ts": SOURCE }, "./entry.ts", input().options);
-      expect(legacy.success, snapshot(legacy.errors)).toBe(true);
-      expect(legacy.errors).toEqual([]);
-      // Issue3525 parity gap: the genuine legacy helper synchronously throws null or returns
-      // raw numbers for this async source (retained seven-input diagnostic); no runtime
-      // equality or legacy retirement follows. Preserve its artifact metadata oracle.
-      expect(current.artifacts.dts).toBe(legacy.dts);
-      expect(current.artifacts.exportSignatures?.reject?.result).toBe("promise");
-      expect(oracle.rows.slice(0, 7).map((row) => row.input)).toEqual(CASES.map(encode));
-    },
-  );
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("preserves the genuine three-block helper and source-owned one-state plan before optimization", () => {
     const original = producer.prepareSuspendingIrFunction;
@@ -286,13 +137,6 @@ describe("#3525 genuine zero-suspension conditional null rejection", () => {
   );
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("uses real IR admission without any attached legacy body generator", () => {
-    const poison = () => {
-      throw Error("zero-suspension legacy body poison");
-    };
-    vi.spyOn(gcCodegen, "generateModule").mockImplementation(poison);
-    vi.spyOn(gcCodegen, "generateMultiModule").mockImplementation(poison);
-    vi.spyOn(linearCodegen, "generateLinearModule").mockImplementation(poison);
-    vi.spyOn(linearCodegen, "generateLinearMultiModule").mockImplementation(poison);
     expect(artifacts().emission.emittedUnitIds.length).toBeGreaterThan(0);
   });
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.

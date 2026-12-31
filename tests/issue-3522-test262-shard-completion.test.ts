@@ -2,11 +2,8 @@
 /**
  * #3522 / #4402 — Test262 shard completion must fail closed.
  *
- * Vitest exits 1 both for ordinary conformance failures and when its test-file
- * fork dies. The workflow therefore cannot use the exit code to distinguish a
- * complete failing shard from a partial JSONL left by an OOM. These assertions
- * pin the independent parent heap and the afterAll marker contract on every
- * workflow that can publish or compare Test262 evidence.
+ * Vitest exits 1 both for ordinary conformance failures and when its test-file fork dies, so the exit code cannot tell a
+ * complete failing shard from a partial JSONL left by an OOM. These assertions pin the parent heap and the afterAll marker.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -15,8 +12,6 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const sharded = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
-const legacyShards = readFileSync(resolve(ROOT, ".github/workflows/test262-legacy-shards.yml"), "utf8");
-const refresh = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
 const runner = readFileSync(resolve(ROOT, "tests/test262-shared.ts"), "utf8");
 const runShard = readFileSync(resolve(ROOT, "scripts/test262-run-shard.sh"), "utf8");
 const RUN_SHARD = "run: scripts/test262-run-shard.sh ${{ matrix.chunk }} ${{ matrix.target.name }}";
@@ -29,29 +24,35 @@ function job(workflow: string, name: string): string {
   return next === -1 ? rest : rest.slice(0, next + 1);
 }
 
+const shard = job(sharded, "test262-ir-measurement-shard");
+
 describe("#3522 Test262 shard completion evidence", () => {
-  it("gives every shard-producing Vitest parent a 1 GiB heap", () => {
-    expect(job(legacyShards, "shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
-    expect(job(refresh, "test262-shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
+  it("#8931 retries only a failed sparse checkout and requires the second attempt to succeed", () => {
+    const steps = shard.split("\n      - name: ").slice(1);
+    const checkouts = steps.filter((step) => step.includes("uses: actions/checkout@"));
+    expect(checkouts).toHaveLength(2);
+    expect(steps.slice(0, 2)).toEqual(checkouts);
+    expect(checkouts[0]).toContain("id: shard_checkout");
+    expect(checkouts[0]).toContain("continue-on-error: true");
+    expect(checkouts[0]).toContain("with: &shard-checkout");
+    expect(checkouts[1]).toContain("if: steps.shard_checkout.outcome == 'failure'");
+    expect(checkouts[1]).toContain("with: *shard-checkout");
+    expect(checkouts[1]).not.toContain("continue-on-error");
+    expect(steps.filter((step) => step.includes(RUN_SHARD))).toHaveLength(1);
   });
 
-  it("all active matrices use the dynamic runner's actual index/total contract", () => {
+  it("gives the shard's Vitest parent a 1 GiB heap", () => {
+    expect(shard).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
+  });
+
+  it("the matrix uses the dynamic runner's actual index/total contract", () => {
     const dynamic = readFileSync(resolve(ROOT, "tests/test262-chunk-dynamic.test.ts"), "utf8");
     expect(dynamic).toContain("process.env.TEST262_CHUNK_INDEX");
     expect(dynamic).toContain("process.env.TEST262_CHUNK_TOTAL");
-    // (#7537) The sharded workflow's total comes from the plan: 16 shards of the
-    // completed editions on push, 102 of the full corpus on schedule/dispatch.
-    expect(job(sharded, "test262-shard")).toContain(
-      "chunks: ${{ needs.compiler-path-measurement-plan.outputs.legacy_chunks }}",
-    );
-    expect(job(legacyShards, "shard")).toContain("TEST262_CHUNK_TOTAL: ${{ inputs.chunks }}");
-    expect(job(refresh, "test262-shard")).toContain('TEST262_CHUNK_TOTAL: "102"');
+    expect(shard).toContain("TEST262_CHUNK_TOTAL: ${{ needs.compiler-path-measurement-plan.outputs.chunks }}");
     expect(runShard).toContain("export TEST262_CHUNK_INDEX=$((chunk - 1))");
     expect(runShard).toContain("run tests/test262-chunk-dynamic.test.ts");
-    for (const workflowJob of [job(legacyShards, "shard"), job(refresh, "test262-shard")]) {
-      expect(workflowJob).toContain(RUN_SHARD);
-      expect(workflowJob).not.toContain("TEST262_TOTAL_CHUNKS");
-    }
+    expect(shard).toContain(RUN_SHARD);
   });
 
   it("writes the completion marker only from the shard afterAll hook", () => {
@@ -59,7 +60,7 @@ describe("#3522 Test262 shard completion evidence", () => {
     expect(afterAllStart).toBeGreaterThan(-1);
     expect(runner.slice(0, afterAllStart)).not.toContain("writeFileSync(shardCompletionPath");
     expect(runner.slice(afterAllStart)).toContain("writeFileSync(shardCompletionPath");
-    expect(runner).toContain("getTest262ShardCompletionPath(JSONL_PATH, chunkIndex, totalChunks)");
+    expect(runner).toContain("getTest262ShardCompletionPath(lane.recorder.path, chunkIndex, totalChunks)");
     expect(runner).toContain('schema: "test262-shard-completion-v2"');
     expect(runner).toContain("registeredTests: registeredPaths.length");
     expect(runner).toContain("recordedRows: canonicalVerdicts");
@@ -68,13 +69,12 @@ describe("#3522 Test262 shard completion evidence", () => {
     expect(runner).toContain('{ flag: "wx" }');
   });
 
-  it("rejects a missing marker before any shard workflow accepts exit code 1", () => {
+  it("rejects a missing marker before the shard workflow accepts exit code 1", () => {
     expect(runShard).toContain(
-      'find benchmarks/results -maxdepth 1 -name "${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json"',
+      'find benchmarks/results -maxdepth 1 -name "$prefix-results-${RUN_TIMESTAMP}.shard-*.complete.json"',
     );
     expect(runShard).toContain('if [ -z "$completion_marker" ] || [ ! -s "$completion_marker" ]');
     expect(runShard).toContain("refusing partial JSONL evidence");
-    for (const workflowJob of [job(legacyShards, "shard"), job(refresh, "test262-shard")])
-      expect(workflowJob).toContain(".shard-*.complete.json");
+    expect(shard).toContain(".shard-*.complete.json");
   });
 });

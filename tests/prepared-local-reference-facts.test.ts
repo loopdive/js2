@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { carryLocalReferenceFacts } from "../src/backend/wasmgc/program/local-reference-facts.js";
+import { carryLocalReferenceFacts as carryPacked } from "../src/backend/wasmgc/program/local-reference-facts.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 import type { WasmFunction } from "../src/wasm/model/module-records.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
@@ -23,6 +25,9 @@ const isNull: NeutralInstr = { op: "object.is_null" };
 const objectTest: NeutralInstr = { op: "object.is", type: 0 };
 const field: NeutralInstr = { op: "record.get", type: 0, field: 0 };
 const record: NeutralInstr[] = [n(9), { op: "record.new", type: 0 }];
+
+const carryLocalReferenceFacts = (mod: NeutralModule): NeutralModule =>
+  unpackModule<NeutralModule>(carryPacked(packModule(mod, false, "neutral")));
 
 function module(body: NeutralInstr[], locals: ValType[] = [ref]): NeutralModule {
   const mod = neutralModule();
@@ -443,6 +448,35 @@ function cells(mutable: boolean, type: ValType = any, locals: ValType[] = [owner
   return mod;
 }
 
+it.each(["call", "tail", "shared"])("joins indirect exits and forgets mutable fields (%s)", (mode) => {
+  const mod = cells(true, any, [owner, any, ref]);
+  const write = add(mod, "write", [owner], [ref], [get(0), nil, clear, ...record]);
+  mod.tables.push({ elementType: "funcref", min: 1 });
+  mod.elements.push({ tableIdx: 0, offset: [n(0)], funcIndices: [write] });
+  const target = { typeIdx: mod.functions[write]!.typeIdx, tableIdx: 0 };
+  const invoke: NeutralInstr[] = [get(0), n(0)];
+  if (mode === "call") invoke.push({ op: "call_indirect", ...target }, { op: "return" });
+  else invoke.push({ op: "return_call_indirect", ...target });
+  const branch = (value: number): NeutralInstr[] => [
+    get(1),
+    n(value),
+    { op: "i32.eq" },
+    { op: "if", blockType: empty, then: invoke },
+  ];
+  const body = mode === "shared" ? [...branch(1), ...branch(2), nil] : [...branch(1), nil];
+  const bridge = add(mod, "bridge", [owner, i32], [ref], body);
+
+  // The indirect exit returns a record and clears the previously read field.
+  const save = [...record, box, tee(1), load, set(2)];
+  const returned = [get(1), get(0), call(bridge), tee(3), isNull];
+  mod.functions[0]!.body = [...save, ...returned, get(1), load, isNull, { op: "i32.sub" }];
+  const before = runner(mod);
+  const after = runner(carryLocalReferenceFacts(mod));
+  const expected = mode === "shared" ? [1, -1, -1] : [1, -1, 1];
+  expect([before(0), before(1), before(2)]).toEqual(expected);
+  expect([after(0), after(1), after(2)]).toEqual(expected);
+});
+
 it("keeps a trapping struct.get when its declared non-null field makes the result test constant", () => {
   const mod = cells(false, { kind: "ref", typeIdx: 0 });
   mod.functions[0]!.body = [
@@ -707,6 +741,7 @@ it("folds a same-global result across a branch and keeps its effectful producer 
   const branch = before.functions[choose]!.body.at(-1)!;
   if (branch.op !== "if") throw new Error("missing result branch");
   branch.else = [global(1)];
+  forgetCode();
   const mixed = carryLocalReferenceFacts(before);
   expect(comparisons(mixed, 0)).toBe(1);
   expect(runner(mixed)(0)).toBe(12);
@@ -1286,109 +1321,6 @@ it("keeps all multi-result slots aligned without assigning an earlier witness to
   expect(runner(after)(1)).toBe(0);
 });
 
-it("shares a private context variant across proven direct and tail calls while keeping unknown sites generic", () => {
-  const mod = module([]);
-  const use = add(mod, "consume", [ref], [i32], [get(0), isNull]);
-  const ordinaryCall = call(use);
-  mod.functions[0]!.body = [
-    get(0),
-    n(1),
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: result,
-      then: [...record, ordinaryCall],
-      else: [
-        get(0),
-        n(2),
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: result,
-          then: [...record, tail(use)],
-          // Reuse the same instruction object at another physical occurrence.
-          else: [...branchValue(), ordinaryCall],
-        },
-      ],
-    },
-  ];
-  const normal = carryLocalReferenceFacts(mod);
-  const specialized = carryLocalReferenceFacts(mod, true);
-  expect(normal.functions).toHaveLength(2);
-  expect(specialized.functions).toHaveLength(3);
-  expect(specialized.functions[2]!.typeIdx).toBe(mod.functions[use]!.typeIdx);
-  expect(specialized.functions[2]!.exported).toBe(false);
-  expect(countIn(specialized, use)).toBe(1);
-  expect(countIn(specialized, 2)).toBe(0);
-  const sites: NeutralInstr[] = [];
-  walkInstructionDag(specialized.functions[0]!.body, (op) => {
-    if (op.op === "call" || op.op === "return_call") sites.push(op);
-  });
-  expect(sites).toEqual([call(2), tail(2), call(use)]);
-  for (const [mode, expected] of [1, 0, 0, 0].entries()) {
-    expect(runner(specialized)(mode)).toBe(expected);
-    expect(runner(normal)(mode)).toBe(expected);
-  }
-
-  mod.declaredFuncRefs.push(use);
-  expect(carryLocalReferenceFacts(mod, true).functions).toHaveLength(2);
-});
-
-it("keeps calls from a context variant on the generic recursive and tail-call ABI", () => {
-  const mod = module([]);
-  const use = add(mod, "recursive", [i32, ref], [i32], []);
-  mod.functions[use]!.body = [
-    get(0),
-    { op: "if", blockType: result, then: [n(0), nil, tail(use)], else: [get(1), isNull] },
-  ];
-  mod.functions[0]!.body = [
-    get(0),
-    { op: "if", blockType: result, then: [n(1), ...record, call(use)], else: [n(0), nil, call(use)] },
-  ];
-  const after = carryLocalReferenceFacts(mod, true);
-  expect(after.functions.length).toBeGreaterThan(2);
-  for (const fn of after.functions.slice(2)) {
-    const calls: NeutralInstr[] = [];
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "return_call") calls.push(op);
-    });
-    expect(calls).toEqual([tail(use)]);
-  }
-  for (const mode of [0, 1]) expect(runner(after)(mode)).toBe(runner(mod)(mode));
-});
-
-it("merges different proof contexts by their exact emitted body, including distinct operands", () => {
-  const mod = module([]);
-  const use = add(mod, "consume", [ref], [i32], [get(0), isNull]);
-  mod.globals.push(
-    { name: "first", type: ref, mutable: false, init: [...record] },
-    { name: "second", type: ref, mutable: false, init: [n(10), { op: "record.new", type: 0 }] },
-  );
-  mod.functions[0]!.body = [
-    ...[global(0), global(1), nil].flatMap((arg, index): NeutralInstr[] => [
-      get(0),
-      n(index + 1),
-      { op: "i32.eq" },
-      { op: "if", blockType: empty, then: [arg, tail(use)] },
-    ]),
-    ...branchValue(),
-    call(use),
-  ];
-  const after = carryLocalReferenceFacts(mod, true);
-  expect(after.functions).toHaveLength(4);
-  expect(after.functions[2]!.body).toEqual([n(0)]);
-  expect(after.functions[3]!.body).toEqual([n(1)]);
-  const targets: number[] = [];
-  walkInstructionDag(after.functions[0]!.body, (op) => {
-    if (op.op === "call" || op.op === "return_call") targets.push(op.funcIdx);
-  });
-  expect(targets).toEqual([2, 2, 3, use]);
-  for (const [mode, expected] of [1, 0, 0, 1, 0].entries()) {
-    expect(runner(after)(mode)).toBe(expected);
-    expect(runner(mod)(mode)).toBe(expected);
-  }
-});
-
 it("retains a same-offset reference across direct or transitive writes to a disjoint struct", () => {
   for (const transitive of [false, true]) {
     const mod = cells(true, any, [owner, any, { kind: "ref_null", typeIdx: 4 }]);
@@ -1558,4 +1490,77 @@ it("caches the first actual read of an unsaved stored result only on dominated p
       expect(runner(after)(mode)).toBe(runner(mod)(mode));
     }
   }
+});
+
+it("keeps a test that is known in one function in the other function with the same list", () => {
+  const mod = module([]);
+  const shared: NeutralInstr[] = [get(0), isNull];
+  const knows = add(
+    mod,
+    "knows",
+    [ref],
+    [i32],
+    [get(0), { op: "object.non_null" }, { op: "drop" }, { op: "block", blockType: result, body: shared }],
+  );
+  const asks = add(mod, "asks", [ref], [i32], [{ op: "block", blockType: result, body: shared }]);
+  for (const name of ["knows", "asks"])
+    mod.exports.push({ name, desc: { kind: "func", index: name === "asks" ? asks : knows } });
+  mod.functions[0]!.body = [get(0)];
+  const after = carryLocalReferenceFacts(mod);
+  expect(countIn(after, knows)).toBe(0);
+  expect(countIn(after, asks)).toBe(1);
+});
+
+it("reads a condition as the 32 bits that the program gets", () => {
+  const before = module([
+    nil,
+    set(1),
+    n(2 ** 32),
+    { op: "if", blockType: empty, then: [...record, set(1)] },
+    get(1),
+    isNull,
+  ]);
+  expect(runner(before)(0)).toBe(1);
+  expect(runner(carryLocalReferenceFacts(before))(0)).toBe(1);
+});
+
+it("keeps the declared type where a store on one way and a cast on the other prove less than it", () => {
+  const [base, derived, box] = [3, 4, 5];
+  const before = module(
+    [
+      ...[n(1), n(2)],
+      { op: "record.new", type: derived },
+      { op: "record.new", type: box },
+      { op: "record.get", type: box, field: 0 },
+      set(1),
+      get(0),
+      {
+        op: "if",
+        blockType: empty,
+        then: [get(1), n(3), { op: "record.set", type: base, field: 0 }],
+        else: [get(1), { op: "object.as", type: derived }, { op: "drop" }],
+      },
+      get(1),
+      { op: "object.is", type: base },
+    ],
+    [{ kind: "ref_null", typeIdx: base }],
+  );
+  const number = { name: "number", type: i32, mutable: true };
+  before.types.push(
+    { kind: "sub", superType: null, final: false, type: { kind: "struct", name: "Base", fields: [number] } },
+    {
+      kind: "sub",
+      superType: base,
+      final: false,
+      type: { kind: "struct", name: "Derived", fields: [number, { ...number, name: "more" }] },
+    },
+    {
+      kind: "struct",
+      name: "Box",
+      fields: [{ name: "held", type: { kind: "ref", typeIdx: base }, mutable: false }],
+    },
+  );
+  const after = carryLocalReferenceFacts(before);
+  expect(count(after)).toBe(0);
+  for (const mode of [0, 1]) expect([runner(before)(mode), runner(after)(mode)]).toEqual([1, 1]);
 });

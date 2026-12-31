@@ -38,8 +38,8 @@ export class FunctionSymbols {
 }
 
 /**
- * The fields that shift with the program. The identities are those of `src/ir/identity.ts`, and the source place that
- * names a method on a prototype. Known by name: a string of the program may look like one.
+ * The fields that shift with the program. The identities are those of `src/ir/identity.ts`, and the id of a method on
+ * a prototype, which holds its file. Known by name: a string of the program may look like one.
  */
 const NUMBERED: ReadonlyMap<string, "identity" | "alloc" | "label" | "place"> = new Map([
   ["unitId", "identity"],
@@ -97,7 +97,12 @@ export function relocatableBytes(data: unknown, fn: IrFunction, symbols: Functio
 
 /** What `bytes` say in the program `symbols` is of. Undefined for damaged bytes. */
 export function relocated(bytes: Uint8Array, { identities, sites, places }: FunctionSymbols): unknown {
-  const placeAt = places.values.map((place) => JSON.parse(place, (_, part: unknown) => Object.freeze(part)) as unknown);
-  const tables = [identities.values, sites.values, placeAt];
-  return flatData(bytes, FIELDS, (number) => tables[number % 3]![Math.floor(number / 3)]);
+  // A stage that kept the function has no source locations to restore.
+  const restored: unknown[] = [];
+  return flatData(bytes, FIELDS, (number) => {
+    const index = Math.floor(number / 3);
+    if (number % 3 === 0) return identities.values[index];
+    if (number % 3 === 1) return sites.values[index];
+    return (restored[index] ??= JSON.parse(places.values[index]!, (_, part: unknown) => Object.freeze(part)));
+  });
 }

@@ -41,11 +41,6 @@
       "broken_by": "pre-#3503 main (standalone lane)"
     },
     {
-      "path": "tests/issue-3551.test.ts",
-      "guards": "IR ABI-parity withdrawal cascades to committed IR callers \u2014 no partial commit of a calleeTypes cluster",
-      "broken_by": "#3503 partial-commit semantics"
-    },
-    {
       "path": "tests/issue-2906-gap3-tryfinally.test.ts",
       "guards": "wasi async try/finally runs on every completion path AND the module stays JS-host-free (no env.* imports; wasi_snapshot_preview1 system imports allowed per #2968)",
       "broken_by": "#2968/PR #2533 (2026-07-04) invalidated the bare-{} instantiation silently \u2014 red 19 days, found+reconciled by #3558"
@@ -54,11 +49,6 @@
       "path": "tests/issue-2980-carrier-fallback.test.ts",
       "guards": "standalone Promise carrier lane split: all-drivable async-gen modules import-free (native $Promise), non-drivable ones host-consistent (legacy __gen_* buffer, no mixing)",
       "broken_by": "#3132 PR-2/PR #3013 (2026-07-13) superseded the blanket #2980 fallback silently \u2014 red 10 days, found+reconciled by #3558"
-    },
-    {
-      "path": "tests/issue-2961.test.ts",
-      "guards": "standalone host-import leak scan (warning severity): a non-allowlisted leak (user extern class \u2192 env::Widget_*) WARNS + still emits (floor-neutral); an allowlisted import (Math_random) is silent; console.log is host-free (native strings+console); the wasi strict path stays a hard error",
-      "broken_by": "native strings + native console retired the __str_from_mem string bridge, so the old console.log leak example went host-free and the 4 console.log assertions silently rotted \u2014 a #3558-class invisible stale guard; refreshed to the durable extern-class example + folded into the required gate by #3561"
     },
     {
       "path": "tests/issue-680.test.ts",
@@ -79,11 +69,6 @@
       "path": "tests/issue-1539-standalone-regex-replace.test.ts",
       "guards": "standalone/WASI RegExp function replacers fail cleanly at compile time instead of losing their #1539 refusal to speculative rollback; supported standalone string-replacement and $-substitution behavior remains correct, and the default host target still accepts function replacers",
       "broken_by": "#1919 transactional expression rollback treated the RegExp lowering's null refusal result as a speculative miss, erased its fatal diagnostic, and silently emitted a broken fallback binary; found by the #3565 bounded guard audit and fixed by #3567"
-    },
-    {
-      "path": "tests/issue-3565.test.ts",
-      "guards": "four DESIGNED demote-to-legacy sites compile (fall back to legacy) instead of hard-erroring \u2014 TypedArray element STORE (lowerElementStore), slice-12 element ACCESS on an extern receiver (lowerElementAccess), the verify.ts #1798 return-value gate, and compound-assign with a non-f64 RHS (the issue-2079 generator for-of `s += v` shape, runs =3) \u2014 AND a GENERIC invariant (block-id/type desync, injected build throw) STILL hard-fails (no masking of real invalid-Wasm)",
-      "broken_by": "#3341/#3519 (PR #3249, 2026-07-17) made outcome.kind==='invariant' a hard compile error, silently promoting these 4 documented 'clean throw \u2192 legacy' demotes; #680 exempted only the generator+method-call cases, leaving these 4 hard for ~7 days (invisible outside required checks, #3008); found+fixed by #3565"
     },
     {
       "path": "tests/issue-3164.test.ts",
@@ -121,14 +106,9 @@
       "broken_by": "#4796 (the per-package split made a single header timestamp wrong; react-dom showed 3-day-old numbers under a current one)"
     },
     {
-      "path": "tests/issue-4780-devirtualization-routes.test.ts",
-      "guards": "all THREE devirtualization admission routes into tryEmitDirectTwinCall, pinned separately: (a) this.m() in a typed twin reaches the UNGUARDED __dc_*, (b) this.m() in a generic lifted body reaches the guarded one, (c) recv.m() on a proven non-this receiver devirtualizes instead of falling to compileCallablePropertyCall's __fsd_/__extern_method_call ladder \u2014 plus every trampoline reaching a typed twin (not a silent legacy degradation), an unprovable two-class receiver still DECLINING, and both lanes at shipped-default and IR_INLINE=0 flags. 8 cases, ~5s of test time",
-      "broken_by": "ad543a660e (2026-08-24, an npm-compat package-suite commit) gave struct-receiver resolution a wasm-carrier fallback that claimed every standalone fnctor local, so route (c) stopped devirtualizing entirely \u2014 28.5x on the cross-engine `method` axis, red on main for 3 days behind six green required checks, fixed in #4775/PR #5076. Criterion 1 applies through the FILE-OTHER-THAN-ITSELF gap twice over: the breaking edit was ~1400 lines away in src/codegen/expressions/call-receiver-method.ts and touched no test, so test:changed-root never selected the one suite that did go red (tests/issue-3754-numeric-return-twin.test.ts, in no gating lane); and the acorn dogfood corpus is structurally BLIND to route (c) \u2014 its sites are all this.m(), so its census is byte-identical with and without the regression (#4780)"
-    },
-    {
-      "path": "tests/issue-3754-numeric-return-twin.test.ts",
-      "guards": "the numeric-return twin ABI: a definitely-numeric prototype method's twin is declared results:[f64] with no exit box, the __dc_* trampoline's result FOLLOWS the twin's (else every devirtualized site silently degrades to the legacy dispatcher), the call site consumes the f64 without __to_primitive/__unbox_number, and five negative cases (mixed returns, bare `return;`, fall-off-the-end, string return, a same-named non-numeric method elsewhere) keep the boxed ABI",
-      "broken_by": "ad543a660e \u2014 9 of its 10 tests were red on main 2026-08-24 to 2026-08-27 and nobody saw it, because this file is in no gating lane (it lives under tests/, not tests/equivalence/, so equivalence-gate does not run it). Not one assertion was wrong: with the offending lowering disabled it was 10/10 unmodified. Listing it here is the half of #4780 that #4775 asked for \u2014 promoting the shape suite that DID catch the regression into a lane where a red run is visible"
+      "path": "tests/issue-9504-python-import.test.ts",
+      "guards": "TypeScript calls into an imported Python file: values, exceptions, instances and start order on both backends, and the type errors of a wrong call with `checkTypes`",
+      "broken_by": "#9870 made type errors optional, and this file, which no pull request touched, was red on main until #10026. About 45 s (2026-12-27, 4 cores)"
     },
     {
       "path": "tests/issue-6789-trampoline-null-this.test.ts",
@@ -144,6 +124,11 @@
       "path": "tests/issue-9559-test262-worker-bundle.test.ts",
       "guards": "the npm package builds: the test262 worker bundles and holds no copy of the compiler",
       "broken_by": "#9316 made scripts/test262-native-drain.mjs read src/shared/contracts/native-output.ts, and `pnpm run build`, which the publish workflow runs, stopped with an error for a day without a red check. Under 1 s"
+    },
+    {
+      "path": "tests/issue-10108-browser-bundle.test.ts",
+      "guards": "the compiler bundles for browsers with the website's stand-ins for Node's modules",
+      "broken_by": "#8896 (PR 9719) imported `createHash` by name from node:crypto, and the website was not deployed until #10108. Under 2 s"
     }
   ]
 }

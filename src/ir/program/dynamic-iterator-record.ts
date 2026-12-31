@@ -20,6 +20,9 @@
  *
  * A built-in that consumes an iterable holds its whole loop (`overIterable`, `dynamic-iterated-values.ts`), over the same record.
  */
+import { arrayOfValues } from "./dynamic-array-constructors.js";
+import { IR_DYN_ITERATOR_OPEN_SINGLE } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -38,11 +41,12 @@ import {
   type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
+import { isRuntimeCall, realmCall } from "./dynamic-realm-calls.js";
 import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
 import { I32, byCode, i32Const, type Arm, type CodeTest } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { crossesRealms, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { sharedCall } from "./shared-function-family.js";
 
@@ -64,8 +68,8 @@ export interface IterationSlots extends RecordSlots {
 }
 
 /**
- * The family slot's code of each family, (#8401) of an async iterator and (#8415) of a value without an iterator, which
- * is no iteration (`dynamic-async-iterator-record.ts`).
+ * The family slot's code of each family, (#8401) of an async iterator, (#8415) of a value without an iterator, which
+ * is no iteration (`dynamic-async-iterator-record.ts`), and (#10084) of one value in place of the array that holds it.
  */
 export const FAMILY_CODES = {
   iterator: 0,
@@ -73,7 +77,8 @@ export const FAMILY_CODES = {
   typedArray: 2,
   async: 3,
   arrayLike: 4,
-} as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
+  single: 5,
+} as const satisfies Readonly<Record<StepFamily | "async" | "arrayLike", number>>;
 
 export const recordSlots = (b: ObjectStaticBuilders, what: string): RecordSlots => ({
   family: b.slot(`${what} iterator family`, { kind: "i32" }),
@@ -122,11 +127,46 @@ export const writeDone = (b: ObjectStaticBuilders, slots: IterationSlots, done: 
 export const dynamicIteratorOpen = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => openRecord(b, instr, iterable, WHAT, opened, instr.result!));
 
+/**
+ * (#10084) `IR_DYN_ITERATOR_OPEN_SINGLE(value, single)`: GetIterator of `[value]` where `single` holds, else of `value`. The
+ * array is made only where the program changed how arrays are iterated.
+ */
+export function dynamicIteratorOpenSingle(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [value, single] = instr.args as readonly [IrValueId, IrValueId];
+  const [steps, iterable] = [b.fresh(), b.fresh()];
+  const slots = slotsOf(b, instr.result!);
+  return openIteration(b, instr, (_, opened) => [
+    b.branch(
+      single,
+      (known) => [realmCall("js.object.keeps-array-iterator", [], known)],
+      (no) => [booleanConst(false, no)],
+      steps,
+      BOOLEAN,
+    ),
+    b.branch(
+      steps,
+      opened("single"),
+      (r) => [
+        b.branch(
+          single,
+          (made) => arrayOfValues(b, [value], made),
+          (same) => [carried(value, same)],
+          iterable,
+          CARRIER,
+        ),
+        ...openRecord(b, instr, iterable, WHAT, writeRecord(b, slots, iterable), r),
+      ],
+      instr.result!,
+      CARRIER,
+    ),
+  ]);
+}
+
 /** The iteration `open` begins with `opened`, which leaves the record of a sync iterator in the iteration's slots. */
 export function openIteration(
   b: ObjectStaticBuilders,
   instr: Call,
-  open: (iterable: IrValueId, opened: Iterated) => IrInstr[],
+  open: (iterable: IrValueId, opened: ReturnType<typeof writeRecord>) => IrInstr[],
 ): IrInstr[] {
   const iterable = instr.args[0]!;
   const slots = slotsOf(b, instr.result!);
@@ -137,10 +177,13 @@ export function openIteration(
   ];
 }
 
+/** What the front end's steps iterate: the values of an iterator, or (#10084) one value. */
+type StepFamily = IteratedFamily | "single";
+
 /** The arm of GetIterator that writes its record of `iterable` to `slots`, also of an async iterator. */
 export const writeRecord =
   (b: ObjectStaticBuilders, slots: RecordSlots, iterable: IrValueId) =>
-  (family: IteratedFamily | "async", record?: () => RecordRead): Arm =>
+  (family: StepFamily | "async", record?: () => RecordRead): Arm =>
   (r) => {
     const read = record?.();
     return [
@@ -162,12 +205,35 @@ export function openRecord(
   result: IrValueId,
 ): IrInstr[] {
   // Written out, the loop over a short array literal is an eighth faster, for 3.5 KB more at the site.
-  if (!sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1)
-    return getIterator(b, instr, iterable, what, opened, result);
-  const answer = b.fresh();
-  return [
-    sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
-    ...openedAs(b, instr, answer, opened)(result),
+  const specified: Arm =
+    !sharesProtocol(b) || b.kinds.kindsOf(iterable).length === 1
+      ? (r) => getIterator(b, instr, iterable, what, opened, r)
+      : (r) => {
+          const answer = b.fresh();
+          return [
+            sharedCall(instr, SHARED_ITERATION.helperOf("open"), [iterable], answer, CARRIER),
+            ...openedAs(b, instr, answer, opened)(r),
+          ];
+        };
+  return unlessByIndices(b, iterable, opened("array"), specified)(result);
+}
+
+/**
+ * (#10062) Whether the realm of `program` can tell at once that arrays are iterated by its own functions. (#8781) The
+ * copies of a function for further realms would share what the test keeps.
+ */
+export const walksArraysAtOnce = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "array") && !crossesRealms(program) && !forcesMiss();
+
+/** (#10062) `byIndices` where the realm knows at once that iterating `iterable` walks an array, else `specified`. */
+function unlessByIndices(b: ObjectStaticBuilders, iterable: IrValueId, byIndices: Arm, specified: Arm): Arm {
+  if (!walksArraysAtOnce(b.program) || !b.kinds.kindsOf(iterable).includes("object")) return specified;
+  // (#9598) Where the program leaves the iteration of arrays alone, their brand tells the same for less.
+  if (b.program.arrayIterationIsRealms) return specified;
+  const known = b.fresh();
+  return (r) => [
+    realmCall("js.object.iterates-by-indices", [iterable], known),
+    b.branch(known, byIndices, specified, r, CARRIER),
   ];
 }
 
@@ -207,17 +273,24 @@ export const familyTest =
   };
 
 /** `arm` of the family the slot holds, one of `families`. */
-export const byFamily = (
+export const byFamilyOf = <F extends keyof typeof FAMILY_CODES>(
   b: ObjectStaticBuilders,
   slots: RecordSlots,
-  arm: (family: IteratedFamily) => IrInstr[],
-  families = familiesOf(b),
+  families: readonly F[],
+  arm: (family: F) => IrInstr[],
 ): IrInstr[] =>
   byCode(
     families.map((family) => [family, FAMILY_CODES[family]] as const),
     familyTest(b, slots),
     arm,
   );
+
+/** {@link byFamilyOf} for any iterator of the program. */
+export const byFamily = (
+  b: ObjectStaticBuilders,
+  slots: RecordSlots,
+  arm: (family: IteratedFamily) => IrInstr[],
+): IrInstr[] => byFamilyOf(b, slots, familiesOf(b), arm);
 
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
@@ -231,34 +304,71 @@ function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationS
   ];
 }
 
-/** One step of a default iterator's walk: below the length, the value at the index, and the index advanced. */
+/**
+ * One step of a default iterator's walk: below the length, the value at the index and [[Done]] cleared. The index is
+ * advanced at the end too, where no step follows. (#9598) An element of a dense array is there below the length, and
+ * reading it runs no code.
+ */
 function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots, family: IndexedFamily): IrInstr[] {
-  const [object, index, end, below, value, following] = Array.from({ length: 6 }, b.fresh);
+  const [object, index, end, below, value, element, missed, following] = Array.from({ length: 8 }, b.fresh);
+  const came = (yielded: IrValueId) => [writeSlot(slots.value, yielded), ...writeDone(b, slots, false)];
+  const specified = [
+    ...iteratedLength(b, instr, family)(object, end),
+    booleanOf("f64.lt", index, end, below),
+    statementIf(below, [...getIndex(b, object, index, value), ...came(value)]),
+  ];
   return [
     readSlot(slots.iterator, object, CARRIER),
     readSlot(slots.index, index),
-    ...iteratedLength(b, instr, family)(object, end),
-    booleanOf("f64.lt", index, end, below),
-    statementIf(below, [
-      ...getIndex(b, object, index, value),
+    ...(family === "array" && !forcesMiss()
+      ? [
+          realmCall("js.object.dense-element", [object, index], element),
+          { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN } as const,
+          statementIf(missed, specified, came(element)),
+        ]
+      : specified),
+    ...successor(b, index, following),
+    writeSlot(slots.index, following),
+  ];
+}
+
+/** One step of an iteration over one value: the value slot has it, and the index says that it came. */
+function singleStep(b: ObjectStaticBuilders, slots: IterationSlots): IrInstr[] {
+  const [index, none, first, value] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    readSlot(slots.index, index),
+    numberConst(0, none),
+    booleanOf("f64.eq", index, none, first),
+    statementIf(first, [
+      readSlot(slots.iterator, value, CARRIER),
       writeSlot(slots.value, value),
-      ...successor(b, index, following),
-      writeSlot(slots.index, following),
+      ...writeConst(b, slots.index, (r) => numberConst(1, r)),
       ...writeDone(b, slots, false),
     ]),
   ];
+}
+
+/** The families of the iteration that `instr`, a step or a close, names. Where it may be one value, most others are lists. */
+function familiesAt(b: ObjectStaticBuilders, { args }: Call): readonly StepFamily[] {
+  const families = familiesOf(b);
+  return isRuntimeCall(b.definitions.get(args[0]!), IR_DYN_ITERATOR_OPEN_SINGLE)
+    ? ["array", "single", ...families.filter((family) => family !== "array")]
+    : families;
 }
 
 /**
  * `IR_DYN_ITERATOR_STEP(iteration)`: where [[Done]] is false, [[Done]] is set, then the family's step clears it where a
  * value comes; the answer is whether [[Done]] is false after it.
  */
-export function dynamicIteratorStep(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+export function dynamicIteratorStep(b: ObjectStaticBuilders, instr: Call, multiple = false): IrInstr[] {
   const slots = slotsOf(b, instr.args[0]!);
   const [done, after] = [b.fresh(), b.fresh()];
-  const step = byFamily(b, slots, (family) =>
-    family === "iterator" ? protocolStep(b, instr, slots) : indexedStep(b, instr, slots, family),
-  );
+  const stepOf = (family: StepFamily): IrInstr[] => {
+    if (family === "single") return singleStep(b, slots);
+    return family === "iterator" ? protocolStep(b, instr, slots) : indexedStep(b, instr, slots, family);
+  };
+  const families = multiple ? familiesOf(b) : familiesAt(b, instr);
+  const step = byFamilyOf(b, slots, families, stepOf);
   return [
     readSlot(slots.done, done, BOOLEAN),
     statementIf(done, [], [...writeDone(b, slots, true), ...step]),
@@ -279,11 +389,12 @@ export const dynamicIteratorValue = (b: ObjectStaticBuilders, instr: Call): IrIn
 function close(b: ObjectStaticBuilders, instr: Call, completion: CloseCompletion): IrInstr[] {
   const slots = slotsOf(b, instr.args[0]!);
   const done = b.fresh();
-  const closing = byFamily(b, slots, (family) => {
+  const closeOf = (family: StepFamily): IrInstr[] => {
     if (family !== "iterator") return closeDefaultIterator(b, instr, WHAT) ?? [];
     const iterator = b.fresh();
     return [readSlot(slots.iterator, iterator, CARRIER), ...closeIterator(b, instr, WHAT, iterator, completion)];
-  });
+  };
+  const closing = byFamilyOf(b, slots, familiesAt(b, instr), closeOf);
   return [readSlot(slots.done, done, BOOLEAN), statementIf(done, [], [...writeDone(b, slots, true), ...closing])];
 }
 

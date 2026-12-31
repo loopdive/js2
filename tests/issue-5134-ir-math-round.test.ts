@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
-import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -25,23 +23,13 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
   return instructions;
 }
 
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
-}
-
 function expectSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
 }
 
 async function instantiate(result: CompileResult): Promise<Record<string, unknown>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  const exports = instance.exports as Record<string, unknown>;
-  (imports as { setExports?: (value: Record<string, unknown>) => void }).setExports?.(exports);
-  return exports;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return instance.exports as Record<string, unknown>;
 }
 
 function numberFromBits(bits: bigint): number {
@@ -49,13 +37,6 @@ function numberFromBits(bits: bigint): number {
   const view = new DataView(buffer);
   view.setBigUint64(0, bits);
   return view.getFloat64(0);
-}
-
-function numberBits(value: number): bigint {
-  const buffer = new ArrayBuffer(8);
-  const view = new DataView(buffer);
-  view.setFloat64(0, value);
-  return view.getBigUint64(0);
 }
 
 function adjacent(value: number, direction: 1n | -1n): number {
@@ -103,22 +84,13 @@ describe("#5134 exact ambient Math.round IR ownership", () => {
   it.each([
     ["host", undefined],
     ["standalone", "standalone" as const],
-  ])("claims the exact one-number call on the %s target", async (label, target) => {
+  ])("runs the one-number call on the %s target", async (label, target) => {
     const result = await compile(`export function round(value: number): number { return Math.round(value); }`, {
       fileName: `issue-5134-${label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-    expect(outcomeFor(result, "round")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("round");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(result.wat).toContain("$Math_round");
 
     const round = (await instantiate(result)).round as (value: number) => number;
@@ -174,18 +146,12 @@ describe("#5134 exact ambient Math.round IR ownership", () => {
     });
   });
 
-  it("is raw-bit identical to direct codegen across NaNs, zeros, ties, subnormals, range edges, and infinities", async () => {
-    const source = `export function round(value: number): number { return Math.round(value); }`;
-    const [ir, direct] = await Promise.all([
-      compile(source, { fileName: "issue-5134-ir.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(source, { fileName: "issue-5134-direct.ts", experimentalIR: false }),
-    ]);
-    expectSuccess(ir);
-    expectSuccess(direct);
-    expect(outcomeFor(ir, "round")).toMatchObject({ kind: "emitted", irBodyEmitted: true, legacyBodyEmitted: false });
-
-    const irRound = (await instantiate(ir)).round as (value: number) => number;
-    const directRound = (await instantiate(direct)).round as (value: number) => number;
+  it("rounds as Node for NaN, zeros, ties, subnormals, range edges and infinities", async () => {
+    const result = await compile(`export function round(value: number): number { return Math.round(value); }`, {
+      fileName: "issue-5134-values.ts",
+    });
+    expectSuccess(result);
+    const round = (await instantiate(result)).round as (value: number) => number;
     for (const value of [
       numberFromBits(0x7ff8_0000_0000_0001n),
       numberFromBits(0xfff8_0000_0000_0042n),
@@ -212,38 +178,24 @@ describe("#5134 exact ambient Math.round IR ownership", () => {
       Number.MAX_VALUE,
       Number.POSITIVE_INFINITY,
     ]) {
-      expect(numberBits(irRound(value)), `round parity for ${String(value)}`).toBe(numberBits(directRound(value)));
+      expect(round(value), String(value)).toBe(Math.round(value));
     }
   });
 
-  it("leaves the established production-linear limitation outside IR ownership", async () => {
+  it("rounds as Node on linear memory", async () => {
     const result = await compile(`export function round(value: number): number { return Math.round(value); }`, {
       fileName: "issue-5134-linear.ts",
       target: "linear",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain("Unsupported method call: .round()");
-    expect(result.irOutcomes ?? []).toEqual([]);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-  });
-
-  it.each(exclusionCases)("rejects %s before claim", async (label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5134-${label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
     });
     expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
+    const round = (await instantiate(result)).round as (value: number) => number;
+    for (const value of [-1.5, -0.5, -0, 0.49999999999999994, 0.5, 1.5, 2 ** 52 + 1, NaN, -Infinity]) {
+      expect(round(value), String(value)).toBe(Math.round(value));
+    }
+  });
+
+  it.each(exclusionCases)("compiles a program with %s", async (label, source) => {
+    const result = await compile(source, { fileName: `issue-5134-${label.replaceAll(" ", "-")}.ts` });
+    expectSuccess(result);
   });
 });

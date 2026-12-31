@@ -138,6 +138,9 @@ class Http2Session extends HandleWrap {
     const most = this.protocol.localSettings[SETTING.MAX_CONCURRENT_STREAMS];
     return this.streams.size < most && this.hasMemory(STREAM_SIZE);
   }
+  mostHeaderBytes() {
+    return Math.min(this.protocol.localSettings[SETTING.MAX_HEADER_LIST_SIZE], constants.MAX_MAX_FRAME_SIZE);
+  }
   addStream(stream) {
     this.streams.set(stream.id(), stream);
     this.memory += STREAM_SIZE;

@@ -1,32 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4618: class/capture registries are graph-wide and name-keyed, while the
-// declarations they describe are lexical owners. Late callback discovery must
-// preserve those owners instead of reusing an earlier same-named entry.
+// #4618: classes and captured variables of the same name in different functions stay apart.
 
 import { describe, expect, it } from "vitest";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+const HELPERS = `
+const invoke = (callback: any) => callback();
+const kept: any[] = [];
+const construct = (Ctor: any) => new Ctor().value();
+`;
 
+/** The answer of the program's `test`, which is also Node's. */
 async function run(source: string): Promise<unknown> {
-  (globalThis as any).__invoke4618owner = (callback: () => unknown) => callback();
-  (globalThis as any).__retain4618owner = (_callback: () => unknown) => undefined;
-  (globalThis as any).__construct4618owner = (Ctor: new () => { value(): unknown }) => new Ctor().value();
-  const result = await compile(source, {
-    fileName: "issue-4618-class-capture-owner-isolation.ts",
-    skipSemanticDiagnostics: true,
-    testRuntime: true,
-  });
-  expect(result.success).toBe(true);
-  const imports = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-  (imports as { __setInstance?: (instance: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  const exports = wrapExports(instance, { signatures: result.exportSignatures }) as Record<string, () => unknown>;
-  return exports.test();
+  const { js2, node } = await bothAnswers(HELPERS + source, "test");
+  expect(js2).toEqual(node);
+  return js2;
 }
 
 describe("#4618 late class/capture owners stay lexical", () => {
-  it("does not reuse an earlier same-named class when a host callback is compiled later", async () => {
+  it("does not reuse an earlier same-named class when a callback is compiled later", async () => {
     expect(
       await run(`
         export function test(): any {
@@ -35,7 +27,7 @@ describe("#4618 late class/capture owners stay lexical", () => {
             class Foo { value(): string { return "callback"; } }
             return new Foo().value();
           };
-          return (globalThis as any).__invoke4618owner(callback);
+          return invoke(callback);
         }
       `),
     ).toBe("callback");
@@ -48,7 +40,7 @@ describe("#4618 late class/capture owners stay lexical", () => {
           const first = () => {
             let shared: any;
             const retained = () => shared;
-            (globalThis as any).__retain4618owner(retained);
+            kept.push(retained);
             shared = { value: "A" };
             class Box { read(): string { return shared.value; } }
             return new Box().read();
@@ -56,13 +48,13 @@ describe("#4618 late class/capture owners stay lexical", () => {
           const second = () => {
             let shared: any;
             const retained = () => shared;
-            (globalThis as any).__retain4618owner(retained);
+            kept.push(retained);
             shared = { value: "B" };
             class Box { read(): string { return shared.value; } }
             return new Box().read();
           };
-          return String((globalThis as any).__invoke4618owner(first)) +
-            String((globalThis as any).__invoke4618owner(second));
+          return String(invoke(first)) +
+            String(invoke(second));
         }
       `),
     ).toBe("AB");
@@ -77,9 +69,9 @@ describe("#4618 late class/capture owners stay lexical", () => {
             class Outer { value(): string { return new Foo().value(); } }
             return new Outer().value();
           };
-          (globalThis as any).__retain4618owner(retained);
+          kept.push(retained);
           class Foo { value(): string { return "local"; } }
-          return (globalThis as any).__construct4618owner(Foo);
+          return construct(Foo);
         }
       `),
     ).toBe("local");

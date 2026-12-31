@@ -1,11 +1,11 @@
 ---
 id: 9717
-title: "Load `https`, `tls`, `dns`, `child_process`, `worker_threads`, `vm`, `v8` and `dgram` in WASI commands"
+title: "Load `https`, `tls`, `dns`, `worker_threads`, `v8` and `dgram` in WASI commands"
 status: done
 sprint: current
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: s
 feasibility: easy
@@ -24,12 +24,12 @@ loc-budget-allow:
 
 ## Problem
 
-Many packages load `https`, `child_process` or `worker_threads` at their top and use them only in some of their
+Many packages load `https`, `dns` or `worker_threads` at their top and use them only in some of their
 functions. js2 refused the whole program for the import.
 
 ## Implementation Plan
 
-- The eight modules and `dns/promises` join `SHIPPED_MODULES`: Node's own files, cut to what a program takes. Those that
+- The six modules and `dns/promises` join `SHIPPED_MODULES`: Node's own files, cut to what a program takes. Those that
   stand on files or connections are there only in a program with a system.
 - Bindings for what they ask of C++: `tls_wrap`, `js_stream`, `contextify`, `v8`, `heap_utils`, `internal_only_v8` and
   `serdes`. js2 has nothing behind them yet, so each member throws `js2 does not provide <name>` when it is called.
@@ -43,5 +43,5 @@ functions. js2 refused the whole program for the import.
 
 ## Left open
 
-- Behind the names: TLS, processes, workers, contexts and scripts of `vm`, V8's format for values.
-- `http2`, `module`, `cluster`, `domain`, `inspector` and `repl` are still refused at the import.
+- Behind the names: TLS, workers, V8's format for values.
+- `module`, `inspector` and `repl` are still refused at the import. `http2` is #10683, `vm` #10475, `child_process` #10434.

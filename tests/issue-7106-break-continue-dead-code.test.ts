@@ -11,17 +11,12 @@
 // the same shapes failed on main inside ordinary function bodies.
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
 
 type Lane = "standalone" | undefined;
 type Result = Awaited<ReturnType<typeof compile>>;
-
-function irRow(result: Result, unit: string) {
-  return (result.irOutcomes ?? []).find((outcome) => outcome.displayName === unit);
-}
 
 async function instantiate(result: Result, lane: Lane): Promise<Record<string, (() => unknown) | undefined>> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -82,10 +77,7 @@ async function runChecked(body: string, [c, i, fin]: number[]) {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "always",
-    trackIrOutcomes: true,
   } as Parameters<typeof compile>[1]);
-  expect(irRow(result, "<module-init>")?.irBodyEmitted, JSON.stringify(irRow(result, "<module-init>"))).toBe(true);
   const exports = await instantiate(result, "standalone");
   exports.__module_init?.();
   exports.test?.();
@@ -133,11 +125,7 @@ describe("#7106 — function bodies with dead code after break/continue", () => 
   for (const lane of ["standalone", undefined] as const) {
     for (const [name, loop] of Object.entries(FUNCTION_SHAPES)) {
       it(`${name} (${lane ?? "host"})`, async () => {
-        const result = await compile(functionSource(loop), {
-          trackIrOutcomes: true,
-          ...(lane ? { target: lane } : {}),
-        });
-        expect(irRow(result, "run")?.irBodyEmitted, JSON.stringify(irRow(result, "run"))).toBe(true);
+        const result = await compile(functionSource(loop), { ...(lane ? { target: lane } : {}) });
         const exports = await instantiate(result, lane);
         expect(exports.run!()).toBe(nodeRun(loop));
       }, 30_000);

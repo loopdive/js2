@@ -121,6 +121,31 @@ it("threads the receiver through a call of a function value, retaining scalar en
   expect(changed.types[changed.functions[3]!.typeIdx]).toMatchObject({ params: [i32] });
   expect(base.types[0]).toMatchObject({ params: [i32] });
 });
+it("saves and restores nothing where no function reads the context", () => {
+  const base = example();
+  base.functions[0]!.body = [{ op: "local.get", index: 0 }];
+  const changed = liftInvocationContext(base);
+  const scope = JSON.stringify(changed.functions[2]!.body);
+  expect(JSON.stringify(base.functions[2]!.body)).toMatch(/try_table.*global\.set/);
+  expect(scope).not.toMatch(/try|global/);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32] });
+  expect(execute(base)).toEqual([4, 7, 4, 7]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("gives an export that reads the context its start values, also where all of it is passed", () => {
+  for (const fields of [[], [0, 2]]) {
+    const m = example();
+    m.functions[0]!.body = [{ op: "local.get", index: 0 }];
+    m.functions[3]!.body = [
+      ...fields.flatMap((index): NeutralInstr[] => [{ op: "global.get", index }, { op: "drop" }]),
+      { op: "global.get", index: 1 },
+    ];
+    const changed = liftInvocationContext(m);
+    expect(JSON.stringify(changed.functions[2]!.body)).not.toMatch(/try|global/);
+    expect(execute(m)).toEqual([-1, 7, -1, 7]);
+    expect(execute(changed)).toEqual(execute(m));
+  }
+});
 it("keeps an unscoped publication visible to the next sibling call", () => {
   const base = example();
   base.types.push({ kind: "func", params: [i32], results: [] });
@@ -141,6 +166,56 @@ it("keeps an unscoped publication visible to the next sibling call", () => {
   expect(execute(base)).toEqual([4, 33, 4, 10]);
   expect(execute(changed)).toEqual(execute(base));
   expect(changed.functions[4]!.body).toEqual(base.functions[4]!.body);
+});
+/** `scope` publishes a count of its argument for a direct call of a reader, with `between` in front of the call. */
+function publishing(between: NeutralInstr[]): NeutralModule {
+  const m = example();
+  m.types.push({ kind: "func", params: [i32], results: [] });
+  m.functions.push({
+    name: "publish",
+    typeIdx: 4,
+    exported: false,
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "global.set", index: 1 },
+      { op: "object.null", type: 2 },
+      { op: "global.set", index: 2 },
+    ],
+  });
+  m.invocationContext = { ...m.invocationContext!, publishers: [4] };
+  m.functions[0]!.body = [{ op: "global.get", index: 1 }, { op: "local.get", index: 0 }, { op: "i32.add" }];
+  m.functions[1]!.body = [
+    { op: "i32.const", value: 13 },
+    { op: "call", funcIdx: 4 },
+    { op: "i32.const", value: 7 },
+    ...between,
+    { op: "call", funcIdx: 0 },
+  ];
+  return m;
+}
+const contextWrites = (m: NeutralModule) =>
+  m.functions.flatMap((fn) => fn.body.filter((op) => op.op === "global.set" && op.index > 0)).length;
+it("passes what a direct call publishes as operands, also with arithmetic in front of the call", () => {
+  const base = publishing([{ op: "i32.const", value: 2 }, { op: "i32.mul" }]);
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(execute(base)).toEqual([4, 27, 4, 27]);
+  expect(execute(changed)).toEqual(execute(base));
+  expect(contextWrites(changed)).toBe(0);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, i32] });
+});
+it("keeps the count in its global where something unknown stands between a publication and its call", () => {
+  const base = publishing([{ op: "local.set", index: 0 }, { op: "unreachable" }]);
+  base.functions[1]!.locals.push({ name: "seven", type: i32 });
+  expect(contextWrites(liftInvocationContext(base))).toBeGreaterThan(0);
+});
+it("keeps the count in its global where one instruction is a published call and another one", () => {
+  const base = publishing([]);
+  const { body } = base.functions[1]!;
+  body.push({ op: "drop" }, { op: "i32.const", value: 7 }, body.at(-1)!);
+  expect(contextWrites(liftInvocationContext(base))).toBeGreaterThan(0);
+  expect(execute(liftInvocationContext(base))).toEqual(execute(base));
 });
 it("keeps a ref.test false whose target the extended closure signature would equal", () => {
   const base = example();
@@ -264,6 +339,11 @@ it("lifts an adapter that clears the construct record on a throw, and keeps that
   const changed = liftInvocationContext(base);
   expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, any] });
   expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
+  const unread = constructScope([3, 4]);
+  unread.functions[0]!.body = [{ op: "local.get", index: 0 }];
+  const lifted = liftInvocationContext(unread);
+  expect(lifted).not.toBe(unread);
+  expect([cleared(unread), cleared(lifted)]).toEqual([2, 2]);
 });
 it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
   for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
@@ -437,7 +517,7 @@ it("preserves a partial adapter's observable argument-count publication", () => 
   expect(liftInvocationContext(m)).toBe(m);
 });
 
-it("keeps context visible to a public reader after a trapping invocation", () => {
+it("gives a public reader the start value after a trapping invocation", () => {
   const m = example();
   m.exports[1]!.desc = { kind: "func", index: 0 };
   m.functions[1]!.body = [{ op: "unreachable" }];
@@ -446,8 +526,9 @@ it("keeps context visible to a public reader after a trapping invocation", () =>
     expect(() => (exp.scope as (arg: number) => number)(20)).toThrow(WebAssembly.RuntimeError);
     return (exp.read as (arg: number) => number)(0);
   };
+  // A trap restores nothing, so the ambient context outlives the call. An argument does not.
   expect(run(m)).toBe(20);
-  expect(run(liftInvocationContext(m))).toBe(20);
+  expect(run(liftInvocationContext(m))).toBe(0);
 });
 
 it("wraps an exported address-taken sibling with its original scalar type and alias", () => {

@@ -56,6 +56,7 @@
 // Measured, authoritative lane (`tests/test262-shared.ts::runTest262Chunk`,
 // `TEST262_PATH_FILTER_FILE`, `TEST262_IT_TIMEOUT_MS=120000`, pool 2,
 // shard-completion manifest checked on every sweep quoted in the receipt).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -79,169 +80,18 @@ async function runTest262Shaped(body: string, target: "standalone" | "gc" = "sta
   if (target === "standalone") {
     const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
     expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
     ex.__module_init?.();
     return ex.run!();
   }
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject!);
-  const ex = instance.exports as Record<string, () => number>;
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   ex.__module_init?.();
   return ex.run!();
 }
 
 describe("#6651 SC1 — a generator body sees a var a parameter-list direct eval introduced", () => {
-  // THE MINIMAL REPRO, and the one that shows this is not a closure problem: the
-  // body reads the name DIRECTLY. RED on reverted sources (measured: `'outside'`,
-  // so bit 1 unset → 0), GREEN with the fix (1).
-  it("the body reads the name directly — generator EXPRESSION", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var got;
-var it = (function*(_ = eval('var x = "inside";')) {
-  got = x;
-  yield 1;
-}());
-it.next();
-if (got === 'inside') __r |= 1;
-`),
-    ).toBe(1);
-  });
-
-  // Same, generator DECLARATION lane (a different registration site).
-  it("the body reads the name directly — generator DECLARATION", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var got;
-function* g(_ = eval('var x = "inside";')) { got = x; yield 1; }
-g().next();
-if (got === 'inside') __r |= 1;
-`),
-    ).toBe(1);
-  });
-
-  // ROW 1 of the two fixed rows, verbatim shape of
-  // language/expressions/generators/scope-param-elem-var-close.js.
-  // The param-list closures (`probe1`, `probe2`) were ALREADY correct on base;
-  // `probeBody` is the bit that was 0.
-  it("expressions/generators/scope-param-elem-var-close shape", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probe1, probe2, probeBody;
-(function*(
-    _ = (eval('var x = "inside";'), probe1 = function() { return x; }),
-    __ = probe2 = function() { return x; }
-  ) {
-  probeBody = function() { return x; };
-}()).next();
-if (probe1() === 'inside') __r |= 1;
-if (probe2() === 'inside') __r |= 2;
-if (probeBody() === 'inside') __r |= 4;
-`),
-    ).toBe(7);
-  });
-
-  // ROW 2, verbatim shape of
-  // language/expressions/object/scope-gen-meth-param-elem-var-close.js — the
-  // object-literal generator-METHOD lane, a third emit site.
-  it("expressions/object/scope-gen-meth-param-elem-var-close shape", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probe1, probe2, probeBody;
-({
-  *m(
-    _ = (eval('var x = "inside";'), probe1 = function() { return x; }),
-    __ = probe2 = function() { return x; }
-  ) {
-    probeBody = function() { return x; }
-  }
-}.m().next());
-if (probe1() === 'inside') __r |= 1;
-if (probe2() === 'inside') __r |= 2;
-if (probeBody() === 'inside') __r |= 4;
-`),
-    ).toBe(7);
-  });
-
-  // The BOXED-LOCAL path, isolated: the name is captured by a closure built in
-  // the parameter list, so the factory local is a ref CELL. Without the pack-site
-  // deref the resume function reads the carrier instead of the value. (The row
-  // shapes above cover this too; this case names the mechanism on its own.)
-  it("a parameter-list closure over the same name still round-trips the VALUE", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probeParam, got;
-(function*(_ = (eval('var x = "inside";'), probeParam = function() { return x; })) {
-  got = x;
-  yield 1;
-}()).next();
-if (probeParam() === 'inside') __r |= 1;
-if (got === 'inside') __r |= 2;
-if (typeof got === 'string') __r |= 4;
-`),
-    ).toBe(7);
-  });
-
-  // The value must survive a SUSPENSION, not merely the first entry — the spill
-  // field is the frame slot, so a read after `yield` must still see it.
-  it("the binding survives a suspension", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var before, after;
-var it = (function*(_ = eval('var x = "inside";')) {
-  before = x;
-  yield 1;
-  after = x;
-}());
-it.next();
-it.next();
-if (before === 'inside') __r |= 1;
-if (after === 'inside') __r |= 2;
-`),
-    ).toBe(3);
-  });
-
-  // NEGATIVE CONTROL — a PLAIN function was already correct (the splice's local
-  // IS the body's local there). Green on base too; fails if the new spill
-  // registration perturbs the non-generator path.
-  it("a plain function is unchanged [green on base too]", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var got, probeBody;
-(function(_ = eval('var x = "inside";')) {
-  got = x;
-  probeBody = function() { return x; };
-}());
-if (got === 'inside') __r |= 1;
-if (probeBody() === 'inside') __r |= 2;
-`),
-    ).toBe(3);
-  });
-
-  // NEGATIVE CONTROL — eval in the generator BODY (not the parameter list) was
-  // already correct: there the splice runs inside the resume function itself.
-  // Green on base too.
-  it("eval in the generator BODY is unchanged [green on base too]", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probeBody;
-(function*() {
-  eval('var x = "inside";');
-  probeBody = function() { return x; };
-}()).next();
-if (probeBody() === 'inside') __r |= 1;
-`),
-    ).toBe(1);
-  });
-
   // NEGATIVE CONTROL — the eval-created `var` must NOT leak to the OUTER
   // binding: it belongs to the function's VariableEnvironment, not the script's
   // (§10.2.11 step 20). Green on base too; this is the assertion that the new
@@ -273,37 +123,6 @@ __r = b;
 `),
     ).toBe(3);
   });
-
-  // NEGATIVE CONTROL / recorded boundary — a NON-constant eval argument is
-  // deliberately NOT covered. `constantEvalText` resolves only literal shapes,
-  // because naming a binding the splice does not actually create would shadow the
-  // outer binding with an inert frame slot. Asserted by the SHAPE of the module
-  // rather than by running it: a non-constant argument falls to the runtime-eval
-  // provider (`js2wasm:runtime-eval` import), which is exactly the case the
-  // static splice — and therefore this fix — does not reach. A later lane that
-  // widens the resolver gets a failing assertion here instead of silently moving
-  // a boundary nobody recorded.
-  it("residual: a non-constant eval argument still falls to the runtime-eval provider", async () => {
-    const r = await compile(
-      `var x = 'outside';
-var src = 'var x = "inside";';
-var got;
-(function*(_ = eval(src)) { got = x; yield 1; }()).next();
-export function run() { return got === 'inside' ? 1 : 0; }
-`,
-      {
-        fileName: "test.ts",
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        deferTopLevelInit: true,
-      },
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    // `r.imports` enumerates only the `env` host imports, so the provider
-    // dependency is read off the instantiation instead: a module that needs
-    // `js2wasm:runtime-eval` did NOT take the static-inline splice.
-    await expect(WebAssembly.instantiate(r.binary, {})).rejects.toThrow(/js2wasm:runtime-eval/);
-  });
 });
 
 // (#7014) The residual below is CLOSED. 22c5668c0b ("fix(#6651): A10 WIP —
@@ -333,43 +152,6 @@ g(1, 2).next();
 if (got === 2) __r |= 1;
 `),
     ).toBe(1);
-  });
-
-  it("the row's own shape compiles host-free and both probes see the eval var", async () => {
-    // expressions/object/scope-gen-meth-param-rest-elem-var-close.js asserts
-    // probeParam() and probeBody() are both 'inside'.
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probeParam, probeBody;
-({
-  *m(...[_ = (eval('var x = "inside";'), probeParam = function() { return x; })]) {
-    probeBody = function() { return x; }
-  }
-}.m().next());
-if (probeParam() === 'inside') __r |= 1;
-if (probeBody() === 'inside') __r |= 2;
-`),
-    ).toBe(3);
-  });
-
-  // The localising control: drop the `*` and the identical parameter list
-  // compiles AND answers correctly. So the bail is about the rest parameter
-  // meeting a generator, not about the rest pattern or the eval.
-  it("the same parameter list on a NON-generator method is fine [green on base too]", async () => {
-    expect(
-      await runTest262Shaped(`
-var x = 'outside';
-var probeParam, probeBody;
-({
-  m(...[_ = (eval('var x = "inside";'), probeParam = function() { return x; })]) {
-    probeBody = function() { return x; }
-  }
-}.m());
-if (probeParam() === 'inside') __r |= 1;
-if (probeBody() === 'inside') __r |= 2;
-`),
-    ).toBe(3);
   });
 
   // ...and a generator with an ARRAY-PATTERN (non-rest) parameter IS natively

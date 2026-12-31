@@ -169,7 +169,7 @@
   "var hoisting": ["language/statements/variable", "language/statements/var"],
   "arguments.callee": ["language/arguments-object/callee"],
   "__proto__ accessor": ["annexB/language/expressions/object/__proto__"],
-  "String.prototype.substr": ["annexB/built-ins/String/prototype/substr"],
+  "String.prototype.substr": ["built-ins/String/prototype/substr"],
   "Octal literals (0777)": ["annexB/language/literals/numeric"],
   "escape() / unescape()": ["annexB/built-ins/escape", "annexB/built-ins/unescape"],
   "Function.prototype.caller": ["annexB/built-ins/Function/prototype/caller"],

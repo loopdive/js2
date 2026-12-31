@@ -18,13 +18,14 @@ describe("#1592 — array pattern iterator step count", () => {
   it("single elision [,] consumes exactly one step", async () => {
     expect(
       await runWasm(`
-        function* g(){ yield 1; yield 2; }
+        let steps = 0;
+        function* g(){ steps++; yield 1; steps++; yield 2; }
         export function test(): number {
           const it = g();
           const [,] = it;
-          return it.next().value as number; // 2 if only one step consumed
+          return it.next().done && steps === 1 ? 1 : 0; // the pattern closes the generator
         }`),
-    ).toBe(2);
+    ).toBe(1);
   });
 
   it("gap [a,,b] reads positions 0 and 2", async () => {
@@ -65,13 +66,14 @@ describe("#1592 — array pattern iterator step count", () => {
     // advanced past element index 1 even though nothing is bound there.
     expect(
       await runWasm(`
-        function* g(){ yield 5; yield 6; yield 7; }
+        let steps = 0;
+        function* g(){ steps++; yield 5; steps++; yield 6; steps++; yield 7; }
         export function test(): number {
           const it = g();
           const [a,,] = it;
-          return (a as number) * 100 + (it.next().value as number); // 5*100 + 7 = 507
+          return (a as number) * 100 + steps; // 5*100 + 2
         }`),
-    ).toBe(507);
+    ).toBe(502);
   });
 
   it("array assignment pattern [a,,b] = gen() consumes exactly 3 steps", async () => {
@@ -82,9 +84,9 @@ describe("#1592 — array pattern iterator step count", () => {
           let a = 0, b = 0;
           const it = g();
           [a,,b] = it;
-          return a * 1000 + b * 10 + (it.next().value as number); // 1000 + 30 + 4 = 1034
+          return a * 1000 + b * 10 + (it.next().done ? 1 : 0); // 1000 + 30 + 1 = 1031
         }`),
-    ).toBe(1034);
+    ).toBe(1031);
   });
 
   it("closes the iterator when a no-rest pattern ends before done (§8.5.3)", async () => {

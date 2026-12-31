@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { censusRows } from "./helpers/census-occurrences.js";
+import { kindNumber } from "../src/ir/core/instruction-fields.js";
+import type { IrInstr } from "../src/ir/core/nodes.js";
 import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -122,10 +124,14 @@ describe("(#8682) the value resources a program selects", () => {
   const nothing = { numbers: false, equality: false, lengths: false, calls: false, generatorFrames: false };
   const callable = (symbol: string) => ({ kind: "callable", target: { binding: { kind: "runtime", symbol } } });
   /** Demands of the one instruction in `view`, in a program with `owner` as its function and `table` as its literals. */
-  const demandsOf = (instruction: object, view = "projection", owner: object = {}, table?: object) =>
+  const demandsOf = (instruction: { readonly kind: string }, view = "projection", owner: object = {}, table?: object) =>
     ({
       program: { runtimeSupport: table },
-      occurrences: { bufferIndices: [0], instructionIndices: [0] },
+      occurrences: {
+        bufferIndices: [0],
+        instructionIndices: [0],
+        kinds: [kindNumber(instruction.kind as IrInstr["kind"])],
+      },
       buffers: [{ view, ownerUnitId: "unit", instructions: [instruction] }],
       owners: [{ unitId: "unit", projectedFunction: owner }],
     }) as unknown as NativeStringValueDemands;

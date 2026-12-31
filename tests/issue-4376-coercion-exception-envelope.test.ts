@@ -18,7 +18,7 @@ for (const expression of ["+value", "value.valueOf()", "throw thrown;"]) {
       return result[0] === false && result[1] === thrown ? 73 : 0;
     }
   `,
-      { target: "standalone", platform: "deno", hostBridge: "always", deferTopLevelInit: true },
+      { target: "standalone", platform: "deno", deferTopLevelInit: true },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const imports = result.importObject ?? {};

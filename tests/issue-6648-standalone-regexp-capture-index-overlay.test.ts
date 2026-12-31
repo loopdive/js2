@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -8,13 +9,11 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const imports = result.importObject ?? {};
-  const instance = new WebAssembly.Instance(module, imports);
-  (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-  return (instance.exports as unknown as { run: () => number }).run();
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as unknown as { run: () => number }).run();
 }
 
-type Control = { name: string; source: string; expected: number; expectedFailure?: true };
+type Control = { name: string; source: string; expected: number };
 
 // Keep each source independent: the descriptor/prototype companion state is
 // module-local, and a failed control must not suppress the later precedence
@@ -96,10 +95,6 @@ const CONTROLS: readonly Control[] = [
       }
     `,
     expected: 111,
-    // Matched clean and candidate behavior still returns undefined here. Keep
-    // the raw A/B receipts in #6648; this pin prevents that pre-existing
-    // prototype-overlay defect from being counted as a semantic pass.
-    expectedFailure: true,
   },
   {
     name: "keeps an inherited canonical index above the signed capture parser domain",
@@ -161,7 +156,7 @@ describe("#6648 standalone RegExp capture indexed-read overlay precedence", () =
     const run = async () => {
       expect(await runStandalone(control.source)).toBe(control.expected);
     };
-    control.expectedFailure ? it.fails(control.name, run) : it(control.name, run);
+    it(control.name, run);
   }
 });
 

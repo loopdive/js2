@@ -22,13 +22,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
+import type { IrFromAstResolver } from "../from-ast.js";
 import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
 import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
-import { BOOLEAN } from "../program/dynamic-value-types.js";
 import type { CaptureCellContext, LaneContext } from "../functions/closure-captures.js";
 import { bindUninitialized, initializeCell, initializeEntryLexical } from "../functions/entry-lexical-cells.js";
-import { namesItselfEarly } from "./class-binding-reads.js";
+import { keepsInnerName, namesItselfEarly } from "./class-binding-reads.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
 import { functionObjectContract } from "../functions/arguments-object.js";
 import {
@@ -38,9 +38,8 @@ import {
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+import { type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
@@ -55,18 +54,26 @@ import {
   classRecordName,
   holdsClassRecord,
   keepClassOfRecord,
+  keepDecoratedClass,
   keepPrototypeOfRecord,
   readsHome,
   takesClassRecord,
 } from "./class-record.js";
+import { accessorFunctions, isAccessorStorage } from "./auto-accessor-text.js";
 import {
+  decorateAccessor,
   decorateField,
   decorateValue,
   defineInDecorationOrder,
   evaluateDecorators,
+  initializerList,
+  makeInitializerList,
   type DecoratorHost,
   type ElementDefinition,
+  type EvaluatedDecorator,
 } from "./class-decorators.js";
+import { defineMetadata, emitMetadata, type Decorated, type NamedElement } from "./decorator-context.js";
+import { emitInitializerList, runInitializerList } from "./extra-initializers.js";
 import { derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
@@ -74,6 +81,8 @@ import {
   evaluatedFieldKey,
   evaluatedKey,
   findConstructorImplementation,
+  hasDecoratedMethod,
+  hasDecorators,
   isClassConstructor,
   isDecorated,
   isDerivedConstructor,
@@ -81,7 +90,9 @@ import {
   isPrivateMethod,
   isStaticElement,
   isTopLevelClass,
+  placementOf,
   runsInitializer,
+  type PrivateFieldDeclaration,
 } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -157,7 +168,8 @@ export interface ClassValueHost
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver &
-    Pick<ModuleInitResolver, "declarationHome">;
+    Pick<ModuleInitResolver, "declarationHome"> &
+    Pick<IrFromAstResolver, "siteHome">;
 }
 
 /**
@@ -241,7 +253,8 @@ function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, nam
  *
  * (#9161) A class with decorators (`class-decorators.ts`) evaluates them with the class and its elements, and calls them
  * once every element is evaluated. Its elements are defined then too, since a decorator may replace one, and the name
- * binding and the answer are the value the class's own decorators leave, which gets the static fields and is the `this` of the static blocks.
+ * binding and the answer are the value the class's own decorators leave, which gets the static fields and is the `this` of
+ * the static blocks and (#10131) of the initializers those decorators added, which run last.
  */
 function defineClass(
   cx: ClassValueHost,
@@ -274,31 +287,51 @@ function defineClass(
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   const keys = record === undefined ? cx : recordScope(cx, node, record);
-  const evaluation: ElementEvaluation = { cx, keys, homes, record };
+  const metadata = hasDecorators(node) ? emitMetadata(b, heritage) : undefined;
+  for (const placement of ["instance", "static"] as const)
+    if (hasDecoratedMethod(node, placement)) makeInitializerList(b, record!, placement);
+  const evaluation: ElementEvaluation = { cx, keys, homes, record, metadata };
   const pending: ElementDefinition[] = [];
   const decorated = node.members.some(isDecorated);
+  const evaluatedWithStorage = new Set<ts.ClassElement>(
+    node.members.filter(isAccessorStorage).filter(isDecorated).flatMap(accessorFunctions),
+  );
   for (const element of node.members) {
+    if (evaluatedWithStorage.has(element)) continue;
     const define = evaluateElement(evaluation, element);
     if (define && decorated) pending.push({ element, define });
     else define?.();
   }
   defineInDecorationOrder(pending);
+  const added = className === undefined ? undefined : emitInitializerList(b);
   const answer =
-    className === undefined
+    added === undefined
       ? classValue
-      : decorateValue(b, classDecorators, classValue, { kind: "class", name: className });
+      : decorateValue(cx, classDecorators, classValue, {
+          kind: "class",
+          name: className!,
+          metadata: metadata!,
+          initializers: added,
+        });
+  if (record !== undefined) keepDecoratedClass(b, node, record, answer);
+  if (metadata !== undefined) defineMetadata(b, metadata, answer);
   initializeBinding?.(answer);
   const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });
   if (initializer !== undefined) runInitializer(b, initializer, answer, record);
+  if (added !== undefined) runInitializerList(b, added, answer);
   return answer;
 }
 
-/** What the elements of one evaluation of a class are made from; `keys` is where their decorators and keys evaluate. */
+/**
+ * What the elements of one evaluation of a class are made from; `keys` is where their decorators and keys evaluate, and
+ * `metadata` is what their decorators get, in a class that has some.
+ */
 interface ElementEvaluation {
   readonly cx: ClassValueHost;
   readonly keys: ClassValueHost;
   readonly homes: { readonly constructor?: IrValueId; readonly prototype?: IrValueId };
   readonly record: IrValueId | undefined;
+  readonly metadata: IrValueId | undefined;
 }
 
 /**
@@ -306,7 +339,7 @@ interface ElementEvaluation {
  * and defines a method or accessor, or keeps what a field's decorators answer; none for an element with neither.
  */
 function evaluateElement(evaluation: ElementEvaluation, member: ts.ClassElement): (() => void) | undefined {
-  const { cx, keys, homes, record } = evaluation;
+  const { cx, keys, record } = evaluation;
   const b = cx.builder;
   const decorators = evaluateDecorators(keys, member);
   const fieldKey = record !== undefined && evaluatedFieldKey(member);
@@ -317,25 +350,97 @@ function evaluateElement(evaluation: ElementEvaluation, member: ts.ClassElement)
       fieldKeySlot(member.parent as ts.ClassLikeDeclaration, member),
       emitPropertyKey(keys, fieldKey),
     );
-  if (decorators.length > 0 && ts.isPropertyDeclaration(member) && !isErasedField(member))
-    return () => decorateField(b, decorators, member, fieldName(b, member, record!), record!);
+  if (ts.isPropertyDeclaration(member)) {
+    if (decorators.length === 0 || isErasedField(member)) return undefined;
+    if (isAccessorStorage(member)) return evaluateAccessor(evaluation, member, decorators);
+    return () => {
+      const initializers = makeInitializerList(b, record!, member);
+      const decorated = decoratedElement(evaluation, member, "field", fieldName(b, member, record!), initializers);
+      decorateField(cx, decorators, member, decorated);
+    };
+  }
   if (!isClassElement(member)) return undefined;
+  const { value, name, define } = evaluateFunction(evaluation, member);
+  if (decorators.length === 0) return () => define(value);
+  return () => {
+    const initializers = initializerList(b, record!, placementOf(member));
+    const decorated = decoratedElement(
+      evaluation,
+      member,
+      DECORATED_KIND[descriptorField(member)],
+      name(),
+      initializers,
+    );
+    define(decorateValue(cx, decorators, value, decorated));
+  };
+}
+
+/** (#10131) The decorated auto-accessor whose value `storage` holds: its getter and setter are evaluated and defined here. */
+function evaluateAccessor(
+  evaluation: ElementEvaluation,
+  storage: PrivateFieldDeclaration,
+  decorators: readonly EvaluatedDecorator[],
+): () => void {
+  const { cx, record } = evaluation;
+  const [getter, setter] = accessorFunctions(storage);
+  const [get, set] = [getter, setter].map((member) => evaluateFunction(evaluation, member));
+  return () => {
+    const initializers = makeInitializerList(cx.builder, record!, storage);
+    const decorated = decoratedElement(evaluation, getter, "accessor", get!.name(), initializers);
+    const pair = decorateAccessor(cx, decorators, storage, { get: get!.value, set: set!.value }, decorated);
+    get!.define(pair.get);
+    set!.define(pair.set);
+  };
+}
+
+const decoratedElement = (
+  { record, metadata }: ElementEvaluation,
+  member: ts.ClassElement,
+  kind: Decorated["kind"],
+  name: IrValueId,
+  initializers: IrValueId,
+): Decorated => ({
+  kind,
+  name,
+  element: { node: member as NamedElement, record: record! },
+  metadata: metadata!,
+  initializers,
+});
+
+/** The function object of a method or an accessor, the name its decorators get, and what defines it or its replacement. */
+interface EvaluatedFunction {
+  readonly value: IrValueId;
+  readonly name: () => IrValueId;
+  readonly define: (value: IrValueId) => void;
+}
+
+function evaluateFunction(
+  { cx, keys, homes, record }: ElementEvaluation,
+  member: ClassMemberDeclaration,
+): EvaluatedFunction {
+  const b = cx.builder;
   const functionObject = (functionName?: IrValueId) => {
     const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
     return emitSourceCallableObject(cx, element.callable, functionName, element.captures);
   };
-  const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-  const decorated = (value: IrValueId, name: IrValueId) =>
-    decorateValue(b, decorators, value, { kind: DECORATED_KIND[field], name, element: member });
-  if (record !== undefined && isPrivateMethod(member)) {
-    const callable = functionObject();
-    return () => setRecordSlot(b, record, privateMethodSlot(member), decorated(callable, text(b, member.name.text)));
-  }
+  if (record !== undefined && isPrivateMethod(member))
+    return {
+      value: functionObject(),
+      name: () => text(b, member.name.text),
+      define: (value) => setRecordSlot(b, record, privateMethodSlot(member), value),
+    };
   const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
   const key = elementKey(keys, member);
-  const callable = functionObject(key.functionName);
-  return () => defineElement(b, home, key.value, { field, value: decorated(callable, key.value), enumerable: false });
+  const field = descriptorField(member);
+  return {
+    value: functionObject(key.functionName),
+    name: () => key.value,
+    define: (value) => defineElement(b, home, key.value, { field, value, enumerable: false }),
+  };
 }
+
+const descriptorField = (member: ts.ClassElement) =>
+  ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
 
 const DECORATED_KIND = { get: "getter", set: "setter", value: "method" } as const;
 
@@ -428,22 +533,29 @@ export function defineElement(
  * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
  * initialization of its binding. Off the lane the ordinary pipeline's class arms keep the statement.
  *
- * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#8825) The
+ * - A top-level statement's binding is its home, where a read of it has one (`declarationsReadAsValues`). (#9735) Its
+ *   inner name is another where the program writes the binding (`site-homes.ts`). (#8825) The
  *   home's TDZ slot, which reads outside the class test, ends after the definition (`readsInnerClassName`).
  * - (#8925) A nested statement's is the one its block's entry made for code that names the class earlier; the class's
  *   inner name is then a binding of its own.
+ * - (#9735) So it is where the program writes the binding (`keepsInnerName`).
  * - (#8329) Any other nested statement's is made here and (#8336) is the class's inner name too, so it is initialized
  *   before a static field's initializer runs; a definition that such an initializer aborts leaves it initialized.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver)) return false;
   if (!ts.isSourceFile(statement.parent)) {
-    if (!initializeEntryLexical(statement, () => defineNamedClass(cx.classScope(), statement), cx))
-      defineNamedClass(cx, statement);
+    const definition = () => defineNamedClass(cx.classScope(), statement);
+    if (initializeEntryLexical(statement, definition, cx)) return true;
+    const { text } = statement.name!;
+    if (keepsInnerName(cx.checker!, statement))
+      initializeCell(text, bindUninitialized(text, false, cx), definition(), cx);
+    else defineNamedClass(cx, statement);
     return true;
   }
   const home = cx.resolver!.declarationHome?.(statement);
-  defineClass(cx, statement, undefined, (value) => home && cx.builder.emitGlobalSet(home.globalRef, value));
+  const homes = [home?.globalRef, cx.resolver!.siteHome?.(statement)].filter((each) => each !== undefined);
+  defineClass(cx, statement, undefined, (value) => homes.forEach((each) => cx.builder.emitGlobalSet(each, value)));
   if (home) endTdz(cx.builder, home);
   return true;
 }

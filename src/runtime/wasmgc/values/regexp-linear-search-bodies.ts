@@ -68,7 +68,7 @@ const LINEAR_OP_MASK = LINEAR_SAFE_OPS.reduce((mask, op) => mask | (1 << op), 0)
 export type RegExpLinearOperands = Pick<
   RegExpRunOperands,
   "i32ArrayTypeIdx" | "strDataTypeIdx" | "frameTypeIdx" | "frameArrayTypeIdx" | "classMatchFuncIdx"
->;
+> & { readonly rangeFrames?: boolean };
 type Operands = Readonly<RegExpLinearOperands>;
 
 /** The functions of the linear search, in the order the linking module defines them: a callee before its caller. */
@@ -253,6 +253,7 @@ function buildAdd(T: Operands, assertIdx: FuncHandle): RegExpVmBody {
         ...state,
         ...c(0),
         ...caps,
+        ...(T.rangeFrames ? c(0) : []),
         { op: "record.new", type: T.frameTypeIdx },
       ]),
       ...inc(TOP),

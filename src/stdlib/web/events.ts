@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9351) `Event`, `CustomEvent` and `EventTarget` (DOM Standard §2), for targets that are in no tree. */
-import { argumentCount, defineClass, isObject } from "./values.js";
+import { argumentCount, globalClass, isObject } from "./values.js";
 
 interface EventOptions {
   readonly bubbles?: boolean;
   readonly cancelable?: boolean;
   readonly composed?: boolean;
 }
+
+// (#9776) Taken while the library starts: the program may put its own in their place.
+const currentTime = performance.now;
+const runSoon = queueMicrotask;
 
 /** What only the dispatch may change of an event. */
 class Dispatch {
@@ -25,7 +29,7 @@ const dispatchOf = (event: Event): Dispatch => dispatches.get(event)!;
 class Event {
   readonly #type: string;
   readonly #options: EventOptions;
-  readonly #created = performance.now();
+  readonly #created = currentTime();
 
   constructor(type: string, options: EventOptions | null = {}) {
     argumentCount(arguments, 1, 'The "type" argument must be specified');
@@ -165,7 +169,7 @@ function callListener(target: EventTarget, { callback }: Listener, event: Event)
     else callback.handleEvent(event);
   } catch (error) {
     // The others are called all the same; the program ends as with any other uncaught error.
-    queueMicrotask(() => {
+    runSoon(() => {
       throw error;
     });
   }
@@ -239,8 +243,8 @@ for (const holder of [Event, Event.prototype])
   ["NONE", "CAPTURING_PHASE", "AT_TARGET", "BUBBLING_PHASE"].forEach((name, value) =>
     Object.defineProperty(holder, name, { value, enumerable: true }),
   );
-defineClass(Event);
-defineClass(CustomEvent);
-defineClass(EventTarget);
+Object.defineProperty(globalThis, "Event", globalClass(Event));
+Object.defineProperty(globalThis, "CustomEvent", globalClass(CustomEvent));
+Object.defineProperty(globalThis, "EventTarget", globalClass(EventTarget));
 
 export { Event, EventTarget };

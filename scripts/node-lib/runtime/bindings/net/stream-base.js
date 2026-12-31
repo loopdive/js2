@@ -30,7 +30,7 @@ module.exports.StreamBase = class StreamBase extends HandleWrap {
     if (this.#reader === reader) this.#reader = undefined;
   }
   /** For the classes below this one: gives on `count` bytes, or the end or an error, which is negative. */
-  report(count, bytes) {
+  give(count, bytes) {
     if (this.#reader !== undefined) this.#reader.onRead(count, bytes);
     else return this.tell(count, bytes);
   }

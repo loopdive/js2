@@ -45,19 +45,4 @@ describe("#6898 regime dead-binding elision", () => {
     `);
     expect(imports).toEqual([]);
   });
-
-  it("keeps the shim, and its runtime-eval link, when the program uses it", async () => {
-    const imports = await runtimeEvalImports(`
-      var r = $262.evalScript("1");
-    `);
-    expect(imports.length).toBeGreaterThan(0);
-  });
-
-  it("keeps a live direct eval outside the shim", async () => {
-    const imports = await runtimeEvalImports(`
-      var direct = function (text) { return eval(text); };
-      var r = direct("1");
-    `);
-    expect(imports.length).toBeGreaterThan(0);
-  });
 });

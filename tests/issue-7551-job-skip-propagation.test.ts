@@ -4,10 +4,8 @@
 // GitHub skips a job whose `needs` did not all succeed unless its `if:` holds a
 // status function (always(), !cancelled(), success(), failure()). It also
 // propagates a skipped ancestor THROUGH an always() job into its dependants
-// (the #3611 hazard, documented at `promote-baseline`). The #7551 routing
-// changes which events run which jobs — `changes` does not run on schedule, the
-// legacy matrix now runs on schedule — so a job that was fine per-merge could be
-// skipped, green, on the scheduled run. That is exactly how the scheduled full-corpus
+// (the #3611 hazard, documented in the workflow). `changes` does not run on schedule, so a job
+// that is fine per-merge can be skipped, green, on the scheduled run. That is exactly how the scheduled full-corpus
 // IR measurement would have stopped running.
 //
 // This models every event: each job's `if:` is evaluated three-valued (true /
@@ -35,15 +33,6 @@ type Event = (typeof EVENTS)[number];
 /** (#7917) A PR's head repository: this repository, or the team fork (a third of the open queue). */
 const HEAD_REPOS = ["loopdive/js2", "ttraenkler/js2"] as const;
 type HeadRepo = (typeof HEAD_REPOS)[number];
-
-/**
- * Jobs whose ancestors are skipped only together with the job itself, through
- * a correlated condition the three-valued model cannot see. Each needs a reason.
- */
-const CORRELATED: Record<string, string> = {
-  "test262-standalone-linked":
-    "dispatch-only and gated on inputs.standalone_linked, the same input that gates its only conditional ancestor (standalone-harness-provider); every other ancestor runs on dispatch",
-};
 
 interface Job {
   name: string;
@@ -229,7 +218,7 @@ function violations(jobs: Job[], event: Event): string[] {
   const states = runStates(jobs, event);
   const out: string[] = [];
   for (const job of jobs) {
-    if (states.get(job.name) === "skipped" || STATUS_FUNCTION.test(job.condition) || CORRELATED[job.name]) continue;
+    if (states.get(job.name) === "skipped" || STATUS_FUNCTION.test(job.condition)) continue;
     const skippable = [...ancestors(jobs, job.name)].filter((a) => states.get(a) !== "run");
     if (skippable.length > 0) out.push(`${job.name} (may-skip ancestors: ${skippable.join(", ")})`);
   }
@@ -251,6 +240,7 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(jobs.find((j) => j.name === "merge-ir-measurement")!.needs).toEqual([
       "compiler-path-measurement-plan",
       "test262-ir-measurement-shard",
+      "compile-realm-library",
     ]);
   });
 
@@ -260,10 +250,10 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     });
   }
 
-  it("the daily run reaches the full IR measurement and the legacy matrix", () => {
+  it("the daily run reaches the full IR measurement and its check", () => {
     const states = runStates(jobs, "schedule");
     expect(states.get("changes")).toBe("skipped");
-    for (const job of ["test262-ir-measurement-shard", "merge-ir-measurement", "test262-shard", "merge-report"])
+    for (const job of ["test262-ir-measurement-shard", "merge-ir-measurement", "check-full-measurement"])
       expect(states.get(job), job).not.toBe("skipped");
   });
 
@@ -271,10 +261,13 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
   });
 
-  it("the queue's IR shards do not wait for the Temporal library (#9413)", () => {
-    for (const event of ["merge_group", "push"] as const)
-      expect(runStates(jobs, event).get("compile-realm-library"), event).toBe("skipped");
-    expect(runStates(jobs, "schedule").get("compile-realm-library")).toBe("run");
+  it("queue and daily shards can use Temporal and still run if its build fails (#9413, #10335)", () => {
+    for (const event of ["merge_group", "push", "schedule"] as const) {
+      expect(runStates(jobs, event).get("compile-realm-library"), event).not.toBe("skipped");
+      const failed = runStates(jobs, event, new Set(["compile-realm-library"]));
+      expect(failed.get("test262-ir-measurement-shard"), event).not.toBe("skipped");
+      expect(failed.get("merge-ir-measurement"), event).not.toBe("skipped");
+    }
   });
 
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {
@@ -491,7 +484,9 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   });
 
   it("every gate step names a lane that exists, and every lane runs a gate", () => {
-    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed"]));
+    expect(new Set(lanes)).toEqual(
+      new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed", "npm", "library", "library-tests"]),
+    );
     // A step gated on a misspelt lane would never run anywhere, silently.
     for (const [, lane] of lanesJob.matchAll(/matrix\.lane [!=]= '([a-z-]+)'/g)) expect(lanes).toContain(lane);
     for (const lane of lanes) expect(lanesJob, lane).toContain(`matrix.lane == '${lane}'`);

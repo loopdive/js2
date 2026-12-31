@@ -23,6 +23,8 @@
 // Every case asserts `result.imports` is `[]` — standalone must stay host-free.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const VIEWS = [
   "Int8Array",
@@ -41,12 +43,12 @@ async function run(source: string, target: "standalone" | "wasi"): Promise<Recor
   expect(r.success, JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   // Host-free lane: a single leaked import makes the module unusable standalone.
   expect(r.imports ?? []).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, (...a: unknown[]) => unknown>;
+  const { instance } = await instantiateOnWasi(r.binary);
+  const ex = wrapCompiledExports(r, instance) as Record<string, (...a: unknown[]) => unknown>;
   if (typeof ex._start === "function") ex._start();
   const out: Record<string, unknown> = {};
   for (const [name, fn] of Object.entries(ex)) {
-    if (name === "_start" || typeof fn !== "function" || name.includes("\0")) continue;
+    if (name.startsWith("_") || typeof fn !== "function" || name.includes("\0")) continue;
     out[name] = fn();
   }
   return out;

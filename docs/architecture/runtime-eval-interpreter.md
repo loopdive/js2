@@ -1,5 +1,11 @@
 # Runtime code evaluation: `eval`, indirect `eval`, `new Function`
 
+> **Historical design and direct compiler.** The default IR path can compile
+> [known sets of source strings](../../tests/issue-9378-texts-passed-to-eval.test.ts).
+> Texts that only run time knows go to QuickJS, which js2 links into a program that needs it (#10218):
+> [docs/run-time-code.md](../run-time-code.md). The engine choices below do not configure that.
+> The interpreter of Part II was removed unused on 2026-12-27 (#10186).
+
 **Status:** architecture (this document) — decomposes the standing strategy
 proposal #1584 into a staged, landable roadmap and records the strategy
 decision with its trade-offs. **Part II (§12–§16, added 2026-07-04)** unifies

@@ -7,7 +7,6 @@
  * Usage: npx tsx benchmarks/react-scheduler-bench.ts
  */
 
-import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -304,7 +303,7 @@ async function main() {
   console.log("Compiling TypeScript to WasmGC...");
   const compileStart = performance.now();
   // #6776: `validate: false` keeps the compile time comparable with pre-validation runs.
-  const result = await compile(WASM_SOURCE, { fast: true, validate: false });
+  const result = await compile(WASM_SOURCE, { validate: false });
   const compileTime = performance.now() - compileStart;
 
   if (!result.success) {

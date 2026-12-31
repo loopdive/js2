@@ -14,7 +14,6 @@ async function run(source: string): Promise<number> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
   } as Parameters<typeof compile>[1]);
   expect(r.success).toBe(true);
   expect(r.imports.filter((i) => i.module !== "wasm:js-string")).toEqual([]);
@@ -71,7 +70,7 @@ obj = { ['__proto__']: null }; if (obj.__proto__ === null) bits |= 16;`,
     name: "a_arrow_iife_and_closure",
     step: "S4",
     expected: 7,
-    body: `var hits = 0; function F() { if ((_ => new.target)() !== undefined) hits++; this.af = _ => (new.target ? 1 : 2); } F(); var o = new F(); if (hits === 1) bits |= 1; if (o.af() === 1) bits |= 2; var gnt; var g = function () { gnt = new.target; }; new g(); if (sv(gnt, g)) { g(); if (sv(gnt, undefined)) bits |= 4; }`,
+    body: `var hits = 0; function F() { if ((_ => new.target)() !== undefined) hits++; this.af = _ => (new.target ? 1 : 2); } F.call({}); var o = new F(); if (hits === 1) bits |= 1; if (o.af() === 1) bits |= 2; var gnt; var g = function () { gnt = new.target; }; new g(); if (sv(gnt, g)) { g(); if (sv(gnt, undefined)) bits |= 4; }`,
   },
   {
     name: "c3_obj_eval_dot_elem",

@@ -12,7 +12,9 @@ import { ripemd160 } from "../src/stdlib/cryptography/ripemd160.js";
 import { sha1 } from "../src/stdlib/cryptography/sha1.js";
 import { sha224, sha256 } from "../src/stdlib/cryptography/sha256.js";
 import { sha384, sha512, sha512Cut224, sha512Cut256 } from "../src/stdlib/cryptography/sha512.js";
+import { shippedFiles } from "../src/node-library/library-text.js";
 import { outlineOf } from "../src/node-library/outline.js";
+import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
@@ -112,7 +114,7 @@ const signature = await subtle.sign("HMAC", key, Buffer.from("data"));
 say(Buffer.from(signature).toString("hex"), await subtle.verify("HMAC", key, signature, Buffer.from("data")));
 // The key alone, and nothing of the memory that small buffers share.
 say(new Uint8Array(await subtle.exportKey("raw", key)), createSecretKey(Buffer.from("k")).export().buffer.byteLength);
-const made = await subtle.generateKey({ ...algorithm, length: 12 }, false, ["sign"]);
+const made = await subtle.generateKey({ ...algorithm, length: 16 }, false, ["sign"]);
 say(made.constructor.name, made.type, made.extractable, (await subtle.sign("HMAC", made, signature)).byteLength);
 say(Buffer.from(await subtle.digest("SHA-512", Buffer.from("abc"))).toString("hex"));
 pbkdf2("a", "b", 2, 8, "sha1", (error, bytes) => say("later", error, bytes.toString("hex")));
@@ -126,6 +128,30 @@ say("last of the script");
 it("#9689 a WASI command has the `crypto` of Node", { timeout: 900_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
   expect(node.lines).toContain("last of the script");
-  expect(wasi.lines.sort()).toEqual(node.lines.sort());
+  // Node 26 adds a code to this OpenSSL error. The shipped Node 24 API leaves it undefined.
+  const expected = node.lines.map((line) => line.replace(/^Error,ERR_OSSL_BN_BITS_TOO_SMALL,/, "Error,,"));
+  expect(wasi.lines.sort()).toEqual(expected.sort());
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
+});
+
+describe("#9689 a program that takes one function of `crypto`", () => {
+  const holds = (member: string, ...words: string[]) => {
+    const uses = new Map([["crypto", new Set([member])]]);
+    const { files } = shippedFiles(SHIPPED_LIBRARY, uses, (name) => words.includes(name));
+    return files.filter(({ standIn }) => !standIn).map(({ id }) => id);
+  };
+
+  it("holds the files behind that function", () => {
+    const others = ["stream", "internal/crypto/webcrypto", "internal/crypto/cipher", "internal/crypto/keys"];
+    const held = holds("createHash", "getRandomValues");
+    expect(held).toContain("internal/crypto/hash");
+    expect(held.filter((id) => others.includes(id))).toEqual([]);
+    expect(holds("createHmac")).toContain("internal/crypto/keys");
+    expect(holds("webcrypto")).toContain("internal/crypto/webcrypto");
+  });
+
+  it("holds the streams where it uses a hash as one", () => {
+    expect(holds("createHash", "update", "digest")).not.toContain("stream");
+    expect(holds("createHash", "pipe")).toContain("stream");
+  });
 });

@@ -15,8 +15,9 @@ const unboundFree = (name: string, at: Node): never =>
   );
 
 export class Scope {
-  /** What `global` statements of the function name. */
+  /** What `global` and `nonlocal` statements of the function name. */
   readonly globals = new Set<string>();
+  readonly nonlocals = new Set<string>();
   constructor(
     readonly cells: Cells,
     /** Around a function: where its definition stands. */
@@ -43,7 +44,7 @@ export class Scope {
   }
 
   private isLocal(name: string): boolean {
-    return typeof this.running === "object" && this.running.callee.locals.has(name);
+    return typeof this.running === "object" && this.running.callee.facts.locals.has(name);
   }
 
   /** The name of a function or class that is defined here, as Python reports it. */
@@ -59,7 +60,19 @@ export class Scope {
 
   /** Where an assignment to `name` goes. */
   target(name: string): Cells {
-    return this.globals.has(name) ? this.module.cells : this.cells;
+    if (this.globals.has(name)) return this.module.cells;
+    return this.nonlocals.has(name) ? this.outer!.around(name)!.target(name) : this.cells;
+  }
+
+  /** The innermost function from here on that has a variable `name`. */
+  around(name: string): Scope | undefined {
+    const isHere = this.isLocal(name) || (this.function === this && this.cells.has(name));
+    return isHere ? this : this.outer?.around(name);
+  }
+
+  /** The function, class or module whose code this is, also inside of a comprehension. */
+  get function(): Scope {
+    return this.running || !this.file ? this : this.outer!.function;
   }
 
   /** The function that runs, also from inside of a comprehension or a lambda in it. */
@@ -74,6 +87,8 @@ export class FileScope extends Scope {
     readonly fileName: string,
     /** It belongs to the compiler: a message names the program's line that called it. */
     readonly isLibrary: boolean,
+    /** Where `from .` looks for a module. */
+    readonly packageName: string,
   ) {
     super(cells, undefined, undefined);
   }

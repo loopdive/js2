@@ -13,8 +13,9 @@
  * gate fails a module that emits any `env::*`, and the in-process path probe
  * used during development does NOT apply that check (#5272).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 
 type Lane = "host" | "standalone";
 
@@ -37,14 +38,14 @@ async function runControl(source: string, lane: Lane): Promise<number> {
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone") {
     expect(imports, "standalone TypedArray prototype-graph controls must emit zero imports").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return (instance.exports as { test: () => number }).test();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return (wrapCompiledExports(result, instance) as { test: () => number }).test();
   }
 
   const built = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return (instance.exports as { test: () => number }).test();
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 /**

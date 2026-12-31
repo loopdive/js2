@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions, by precedence climbing over the tokens. */
-import { type PythonPosition, refuse } from "./diagnostics.js";
+import { PythonCompileError, type PythonPosition, refuse } from "./diagnostics.js";
 import type {
   Annotation,
   ArithmeticOperator,
@@ -11,10 +11,17 @@ import type {
   ExpressionOf,
   Parameter,
 } from "./syntax.js";
-import { type Token, tokenize, unescaped } from "./tokens.js";
+import { behind, type Token, tokenize, unescaped } from "./tokens.js";
 
 /** The loosest first. `**` binds tighter than a sign on its left and is read by itself. */
-const ARITHMETIC: readonly ReadonlySet<string>[] = [new Set(["+", "-"]), new Set(["*", "/", "//", "%", "@"])];
+const ARITHMETIC: readonly ReadonlySet<string>[] = ["|", "^", "&", "<< >>", "+ -", "* / // % @"].map(
+  (operators) => new Set(operators.split(" ")),
+);
+const SIGNS = [
+  ["-", "negate"],
+  ["+", "plus"],
+  ["~", "invert"],
+] as const;
 const COMPARISONS: ReadonlySet<string> = new Set(["==", "!=", "<", "<=", ">", ">=", "is", "in", "not"]);
 const KEYWORDS: ReadonlySet<string> = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield True False None".split(
@@ -25,7 +32,10 @@ const KEYWORDS: ReadonlySet<string> = new Set(
 export class ExpressionParser {
   private index = 0;
 
-  constructor(private readonly tokens: readonly Token[]) {}
+  constructor(
+    private readonly tokens: readonly Token[],
+    protected privateClass?: string,
+  ) {}
 
   protected get token(): Token {
     return this.tokens[this.index]!;
@@ -34,6 +44,10 @@ export class ExpressionParser {
   /** The token taken last. */
   protected get last(): Token {
     return this.tokens[this.index - 1]!;
+  }
+
+  protected get following(): Token {
+    return this.tokens[this.index + 1]!;
   }
 
   protected atA(kind: Token["kind"]): boolean {
@@ -50,6 +64,9 @@ export class ExpressionParser {
     return (token.kind === "name" || token.kind === "operator") && token.text === text;
   }
 
+  /** How many `yield`s were read. */
+  protected yields = 0;
+
   protected accept(text: string): boolean {
     const found = this.at(text);
     if (found) this.index++;
@@ -60,12 +77,33 @@ export class ExpressionParser {
     if (!this.accept(text)) refuse(`expected '${text}' but found '${this.token.text}'`, this.token);
   }
 
-  protected name(): string {
+  /** What `first` reads, or if it cannot, what `second` reads in its place. */
+  protected either<T>(first: () => T, second: (detail: string) => T): T {
+    const start = this.index;
+    try {
+      return first();
+    } catch (error) {
+      if (!(error instanceof PythonCompileError)) throw error;
+      this.index = start;
+      return second(error.detail);
+    }
+  }
+
+  /** Spelling before lexical class name mangling, as used in keyword labels and dotted import paths. */
+  protected identifier(): string {
     const token = this.take();
     if (token.kind !== "name" || KEYWORDS.has(token.text)) refuse(`expected a name but found '${token.text}'`, token);
-    // Inside of a class such a name stands for another one.
-    if (/^__.*(?<!__)$/.test(token.text)) refuse("names with two underscores in front are not supported", token);
     return token.text;
+  }
+
+  protected mangle(name: string): string {
+    if (!this.privateClass || !name.startsWith("__") || name.endsWith("__") || name.includes(".")) return name;
+    const owner = this.privateClass.replace(/^_+/, "");
+    return owner ? `_${owner}${name}` : name;
+  }
+
+  protected name(): string {
+    return this.mangle(this.identifier());
   }
 
   /** Items with commas between them, up to and with `close`. */
@@ -81,8 +119,13 @@ export class ExpressionParser {
   expression(): Expression {
     const { position } = this.token;
     if (this.accept("lambda")) {
-      const parameters = this.listUntil(":", () => this.parameter(false));
+      const parameters = this.parameters(":", () => this.parameter(false));
       return { kind: "lambda", parameters, body: this.expression(), position };
+    }
+    if (this.accept("yield")) {
+      this.yields++;
+      const isFrom = this.accept("from");
+      return { kind: "yield", value: this.endsValues() ? undefined : this.values(), isFrom, position };
     }
     const whenTrue = this.disjunction();
     if (!this.accept("if")) return whenTrue;
@@ -95,6 +138,13 @@ export class ExpressionParser {
       whenFalse: this.expression(),
       position,
     };
+  }
+
+  /** An expression that `name :=` can stand in front of, which gives its value to a variable, too. */
+  protected named(read: () => Expression = () => this.expression()): Expression {
+    const target = read();
+    if (target.kind !== "name" || !this.accept(":=")) return target;
+    return { kind: "named", target, value: read(), position: target.position };
   }
 
   /** The expression that is all there is. */
@@ -132,14 +182,51 @@ export class ExpressionParser {
     return { name, annotation, standard, position, ...(rest && { rest }) };
   }
 
+  /** Those up to `close`, with the marks `*` and `/` between them. */
+  protected parameters(close: string, item: () => Parameter): readonly Parameter[] {
+    const parameters: Parameter[] = [];
+    let only: Parameter["only"];
+    this.listUntil(close, () => {
+      const { token } = this;
+      if (parameters.at(-1)?.rest === "**") refuse("arguments cannot follow var-keyword argument", token);
+      if (this.accept("/")) {
+        if (!parameters.length || only || parameters.some((each) => each.only))
+          refuse("'/' is not possible here", token);
+        for (const [index, parameter] of parameters.entries()) parameters[index] = { ...parameter, only: "position" };
+      } else if (this.at("*") && [",", close].includes(this.following.text)) {
+        this.take();
+        if (only || this.at(close) || this.following.text === close)
+          refuse("named arguments must follow bare *", token);
+        only = "keyword";
+      } else {
+        const parameter = item();
+        if (only && parameter.rest === "*") refuse("* argument may appear only once", token);
+        parameters.push(only && !parameter.rest ? { ...parameter, only } : parameter);
+        if (parameter.rest === "*") only = "keyword";
+      }
+    });
+    const repeated = parameters.find((one, index) => parameters.findIndex(({ name }) => name === one.name) < index);
+    if (repeated) refuse(`duplicate argument '${repeated.name}' in function definition`, repeated);
+    const required = parameters.find(
+      ({ standard, rest, only }, index) => !standard && !rest && only !== "keyword" && parameters[index - 1]?.standard,
+    );
+    if (required) refuse("a parameter without a default follows one with a default", required);
+    return parameters;
+  }
+
   protected annotation(): Annotation {
     return refuse("a type is not supported here", this.token);
   }
 
   /** A value, or `*values` where several can stand. */
-  private element(): Expression {
+  private element(single: () => Expression = () => this.expression()): Expression {
     const { position } = this.token;
-    return this.accept("*") ? { kind: "starred", value: this.arithmetic(0), position } : this.expression();
+    return this.accept("*") ? { kind: "starred", value: this.arithmetic(0), position } : single();
+  }
+
+  /** One inside of brackets. */
+  private enclosedElement(): Expression {
+    return this.element(() => this.named());
   }
 
   private disjunction(): Expression {
@@ -191,7 +278,7 @@ export class ExpressionParser {
 
   private sign(): Expression {
     const { position } = this.token;
-    if (this.accept("-")) return { kind: "negate", operand: this.sign(), position };
+    for (const [sign, kind] of SIGNS) if (this.accept(sign)) return { kind, operand: this.sign(), position };
     const base = this.postfix();
     // The exponent takes a sign of its own, and `**` groups to the right.
     return this.accept("**")
@@ -237,11 +324,12 @@ export class ExpressionParser {
         keywords.push({ name: undefined, value: this.expression() });
         return;
       }
-      const value = this.element();
+      const first = this.token;
+      const value = this.enclosedElement();
       if (this.at("for")) args.push(this.comprehension("generator", value));
-      else if (value.kind === "name" && this.accept("=")) {
-        if (keywords.some(({ name }) => name === value.name)) refuse(`keyword argument repeated: ${value.name}`, value);
-        keywords.push({ name: value.name, value: this.expression() });
+      else if (value.kind === "name" && first.kind === "name" && this.accept("=")) {
+        if (keywords.some(({ name }) => name === first.text)) refuse(`keyword argument repeated: ${first.text}`, value);
+        keywords.push({ name: first.text, value: this.expression() });
       } else if (keywords.length) refuse("positional argument follows keyword argument", value);
       else args.push(value);
     });
@@ -253,8 +341,10 @@ export class ExpressionParser {
     const { position } = token;
     switch (token.kind) {
       case "int":
+        return { kind: "int", value: token.value, text: token.text.replaceAll("_", ""), position };
       case "float":
-        return { kind: token.kind, value: token.value, position };
+        return { kind: "float", value: token.value, position };
+      case "bytes":
       case "str":
       case "format":
         return this.text(token);
@@ -278,7 +368,7 @@ export class ExpressionParser {
 
   private enclosed(position: PythonPosition): Expression {
     if (this.accept(")")) return { kind: "tuple", elements: [], position };
-    const inner = this.values();
+    const inner = this.values(() => this.enclosedElement());
     const value = this.at("for") ? this.comprehension("generator", inner) : inner;
     this.expect(")");
     return value;
@@ -286,14 +376,14 @@ export class ExpressionParser {
 
   private collection(kind: "list" | "set", close: string, position: PythonPosition): Expression {
     if (this.accept(close)) return { kind, elements: [], position };
-    const first = this.element();
+    const first = this.enclosedElement();
     if (this.at("for")) {
       const all = this.comprehension(kind, first);
       this.expect(close);
       return { ...all, position };
     }
     if (!this.at(close)) this.expect(",");
-    return { kind, elements: [first, ...this.listUntil(close, () => this.element())], position };
+    return { kind, elements: [first, ...this.listUntil(close, () => this.enclosedElement())], position };
   }
 
   /** A dict or a set, behind the brace. */
@@ -335,20 +425,31 @@ export class ExpressionParser {
       this.expect("in");
       const iterable = this.disjunction();
       const conditions: Expression[] = [];
-      while (this.accept("if")) conditions.push(this.disjunction());
+      while (this.accept("if")) conditions.push(this.named(() => this.disjunction()));
       clauses.push({ target, iterable, conditions });
     }
     return { kind: "comprehension", result, key, element, clauses, position: element.position };
   }
 
   /** A string literal with those that follow it directly. */
-  private text(first: Extract<Token, { kind: "str" | "format" }>): Expression {
+  private text(first: Extract<Token, { kind: "bytes" | "str" | "format" }>): Expression {
     const { position } = first;
-    const parts: Expression[] = partsOf(first);
+    const mixed = "cannot mix bytes and nonbytes literals";
+    if (first.kind === "bytes") {
+      let { value } = first;
+      while (this.token.kind === "bytes") {
+        value += this.token.value;
+        this.take();
+      }
+      if (this.atA("str") || this.atA("format")) refuse(mixed, this.token);
+      return { kind: "bytes", value, position };
+    }
+    const parts: Expression[] = partsOf(first, this.privateClass);
     for (let { token } = this; token.kind === "str" || token.kind === "format"; { token } = this) {
-      parts.push(...partsOf(token));
+      parts.push(...partsOf(token, this.privateClass));
       this.take();
     }
+    if (this.atA("bytes")) refuse(mixed, this.token);
     return parts.every((part) => part.kind === "str")
       ? {
           kind: "str",
@@ -359,18 +460,24 @@ export class ExpressionParser {
   }
 }
 
-function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[] {
+function partsOf(token: Extract<Token, { kind: "str" | "format" }>, privateClass?: string): Expression[] {
   const { position } = token;
   return token.kind === "str"
     ? [{ kind: "str", value: token.value, position }]
-    : formatParts(token.source, token.raw, position);
+    : formatParts(token.source, token.raw, token.inside, (field, at) => parsed(field, at, privateClass));
 }
 
-/** The texts and values of an f-string or of a format inside of one. */
-function formatParts(source: string, raw: boolean, position: PythonPosition): Expression[] {
+/** The texts and values of an f-string or of a format inside of one; `valueIn`: what the text between braces stands for. */
+export function formatParts(
+  source: string,
+  raw: boolean,
+  position: PythonPosition,
+  valueIn: (field: string, position: PythonPosition) => Expression = parsed,
+): Expression[] {
   const parts: Expression[] = [];
   const text = (value: string): unknown =>
     value && parts.push({ kind: "str", value: raw ? value : unescaped(value, position), position });
+  const positionOf = (at: number): PythonPosition => behind(position, source.slice(0, at));
   let start = 0;
   for (let at = 0; at < source.length; at++) {
     const char = source[at]!;
@@ -385,16 +492,19 @@ function formatParts(source: string, raw: boolean, position: PythonPosition): Ex
     const value = endOf(source, at + 1, position, "!:}");
     const colon = source[value] === "!" ? endOf(source, value + 1, position, ":}") : value;
     const end = source[colon] === ":" ? endOf(source, colon + 1, position, "}") : colon;
-    const conversion = colon > value ? source.slice(value + 1, colon) : undefined;
-    const inside = parsed(source.slice(at + 1, value), position);
     const spec = source.slice(colon + 1, end);
+    // `{x=}` writes the code of the value too.
+    const [, shown, code] = /^((.*[^=!<>])=\s*)$/s.exec(source.slice(at + 1, value)) ?? [];
+    if (shown) text(shown);
+    const conversion = colon > value ? source.slice(value + 1, colon) : shown && !spec ? "r" : undefined;
+    const inside = valueIn(code ?? source.slice(at + 1, value), positionOf(at + 1));
     parts.push(
       conversion || spec
         ? {
             kind: "formatted",
             value: inside,
             conversion,
-            spec: { kind: "format", parts: formatParts(spec, raw, position), position },
+            spec: { kind: "format", parts: formatParts(spec, raw, positionOf(colon + 1), valueIn), position },
             position,
           }
         : inside,
@@ -422,7 +532,11 @@ function endOf(source: string, from: number, position: PythonPosition, ends: str
   return refuse("f-string: expecting '}'", { position });
 }
 
-/** The value between the braces of an f-string, at the position of the string. */
-function parsed(source: string, position: PythonPosition): Expression {
-  return new ExpressionParser(tokenize(source.trim()).map((token) => ({ ...token, position }))).whole();
+/** The value between the braces of an f-string, whose text starts at `position`. */
+function parsed(source: string, position: PythonPosition, privateClass?: string): Expression {
+  const start = behind(position, /^\s*/.exec(source)![0]);
+  const moved = ({ line, column }: PythonPosition): PythonPosition =>
+    line > 1 ? { line: start.line + line - 1, column } : { line: start.line, column: start.column + column - 1 };
+  const tokens = tokenize(source.trim()).map((token) => ({ ...token, position: moved(token.position) }));
+  return new ExpressionParser(tokens, privateClass).whole();
 }

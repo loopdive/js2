@@ -11,18 +11,19 @@ import type {
 } from "../syntax.js";
 import { branched } from "./branches.js";
 import { classOf } from "./classes.js";
-import { Ended, Raised } from "./errors.js";
+import { type Completion, joinCompletions, resumed } from "./completions.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
-import { runFor, runWhile } from "./loops.js";
-import { operated } from "./operators.js";
+import { contained, exceptionOf, runRaise, runTry } from "./exceptions.js";
+import { Raised } from "./errors.js";
+import { attributeOf } from "./attributes.js";
+import { runFrom, runImport } from "./imports.js";
+import { runLoop } from "./loops.js";
+import { isKnownTrue, operated, SPECIAL } from "./operators.js";
 import type { Scope } from "./scope.js";
 import { assign, reference, remove } from "./targets.js";
-import { reprOf, textOf } from "./text.js";
-import { type ListObject, NONE, str, tuple, type Value } from "./values.js";
-
-/** How control leaves a block before its end. */
-export type Completion = { readonly kind: "return"; readonly value: Value } | "break" | "continue" | undefined;
+import { textOf } from "./text.js";
+import { type ListObject, NONE, str, type Value } from "./values.js";
 
 type Run<K extends Statement["kind"], Result> = (run: Evaluator, scope: Scope, statement: StatementOf<K>) => Result;
 
@@ -35,71 +36,40 @@ const CONTROL = {
       () => runStatements(run, scope, at.then),
       () => runStatements(run, scope, at.otherwise),
       at,
-      (_, left, right) =>
-        left || right
-          ? refuse("'return', 'break' and 'continue' under a condition known only at run time are not supported", at)
-          : undefined,
+      (joiner, left, right) => joinCompletions(joiner, left, right, at),
     ),
-  while: runWhile,
-  for: runFor,
-  with: (run, scope, at) => {
-    const contexts = at.items.map(({ context, target }) => {
-      const value = evaluate(run, scope, context);
-      const entered = run.callMethod(value, "__enter__", [], context);
-      if (target) assign(run, scope, target, entered);
-      return value;
-    });
-    const end = guarded(run, scope, at, contexts);
-    for (const context of contexts.reverse()) run.callMethod(context, "__exit__", [NONE, NONE, NONE], at);
-    return end;
-  },
+  while: runLoop,
+  for: runLoop,
+  with: (run, scope, at) => guarded(run, scope, at, 0),
   return: (run, scope, { value }) => ({ kind: "return", value: value ? evaluate(run, scope, value) : NONE }),
-  raise: (run, scope, at) => {
-    const { error } = at;
-    const [callee, args] = error.kind === "call" ? [error.callee, error.args] : [error, []];
-    if (callee.kind !== "name" || args.length > 1) return refuse("only a built-in exception can be raised", at);
-    const textFor = callee.name === "KeyError" ? reprOf : textOf;
-    const text = args[0] ? textFor(run, evaluate(run, scope, args[0]), at) : str("");
-    return run.raiseText(callee.name, text, at, true);
-  },
+  raise: runRaise,
+  try: runTry,
   break: () => "break",
   continue: () => "continue",
 } satisfies { readonly [K in Statement["kind"]]?: Run<K, Completion> };
 
-const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
-  "+": "__iadd__",
-  "-": "__isub__",
-  "*": "__imul__",
-  "/": "__itruediv__",
-  "//": "__ifloordiv__",
-  "%": "__imod__",
-  "**": "__ipow__",
-  "@": "__imatmul__",
-};
-
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
-  function: (run, scope, at) =>
-    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
+  function: (run, scope, at) => {
+    define(run, scope, at, () => functionOf(run, scope, at.declaredName ?? at.name, at.parameters, at.body, at));
+  },
   class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
-  from: (run, scope, at) => {
-    const module = run.importModule(at.module, at);
-    for (const { name, local, position } of at.names) {
-      const found = module.origin === "absent" ? undefined : module.cells.get(name);
-      bind(run, scope, local, found ?? run.importModule(`${at.module}.${name}`, { position }));
-    }
-  },
-  import: (run, scope, { module, local, ...at }) => {
-    const imported = run.importModule(module, at);
-    bind(run, scope, local ?? module.split(".")[0]!, local ? imported : run.importModule(module.split(".")[0]!, at));
-  },
+  from: runFrom,
+  import: runImport,
   global: (_, scope, { names }) => {
     for (const name of names) scope.globals.add(name);
+  },
+  nonlocal: (_, scope, at) => {
+    for (const name of at.names) {
+      if (!scope.outer?.around(name)?.running) refuse(`no binding for nonlocal '${name}' found`, at);
+      scope.nonlocals.add(name);
+    }
   },
   pass: () => {},
   future: () => {},
   declaration: () => {},
   expression: (run, scope, { value }) => {
-    evaluate(run, scope, value);
+    const given = evaluate(run, scope, value);
+    run.live?.show(scope, given, value);
   },
   assign: (run, scope, { target, also = [], value }) => {
     const given = evaluate(run, scope, value);
@@ -109,7 +79,9 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     const place = reference(run, scope, at.target);
     const old = place.read();
     const value = evaluate(run, scope, at.value);
-    place.write(changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at));
+    place.write(
+      changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at, `${at.operator}=`),
+    );
   },
   assert: (run, scope, at) => {
     const condition = truthOf(run, scope, at.condition);
@@ -129,7 +101,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
 };
 
 export function runStatements(run: Evaluator, scope: Scope, statements: readonly Statement[]): Completion {
-  for (const statement of statements) {
+  for (const [index, statement] of statements.entries()) {
     run.residual.position = run.lineOf(scope, statement);
     if (statement.kind in CONTROL) {
       const end = (CONTROL[statement.kind as keyof typeof CONTROL] as Run<Statement["kind"], Completion>)(
@@ -137,7 +109,7 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
         scope,
         statement,
       );
-      if (end) return end;
+      if (end) return resumed(run, end, "end", () => runStatements(run, scope, statements.slice(index + 1)), statement);
     } else (EFFECT[statement.kind as keyof typeof EFFECT] as Run<Statement["kind"], void>)(run, scope, statement);
   }
   return undefined;
@@ -169,28 +141,56 @@ function changedInPlace(
   value: Value,
   at: Node,
 ): Value | undefined {
-  if (old.kind !== "list") return run.special(old, IN_PLACE[operator] ?? "", [value], at);
+  if (old.kind === "bytearray" && (operator === "+" || operator === "*")) {
+    const result = operated(run, operator, old, value, at, `${operator}=`);
+    if (result.kind !== "bytearray") return result;
+    old.replace(run, result.value, at);
+    return old;
+  }
+  if (old.kind !== "list") return run.special(old, `__i${SPECIAL[operator]}__`, [value], at);
   if (operator === "+") run.callMethod(old, "extend", [value], at);
-  else run.heap.set(old.cells, "items", tuple((operated(run, operator, old, value, at) as ListObject).items));
+  else {
+    const { content } = operated(run, operator, old, value, at, `${operator}=`) as ListObject;
+    run.heap.set(old.cells, "items", content);
+  }
   return old;
 }
 
-/** The code of a `with`. Its contexts learn about no exception, so one that belongs to the program may not see any. */
-function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, contexts: readonly Value[]): Completion {
-  if (contexts.every((context) => context.kind === "instance" && context.type.isFromLibrary))
-    return runStatements(run, scope, at.body);
-  const unsupported = (): never => refuse("a 'with' whose code may raise an exception is not supported", at);
+/** Nested managers protect the assignment and all subsequent __enter__ calls. */
+function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, index: number): Completion {
+  const item = at.items[index];
+  if (!item) return runStatements(run, scope, at.body);
+  const { context, target } = item;
+  const value = evaluate(run, scope, context);
+  const exit = attributeOf(run, value, "__exit__", context);
+  const entered = run.callMethod(value, "__enter__", [], context);
+  const body = () => {
+    if (target) assign(run, scope, target, entered);
+    return guarded(run, scope, at, index + 1);
+  };
   let end: Completion;
-  const code = run.residual.inside(() => {
-    try {
-      end = runStatements(run, scope, at.body);
-    } catch (error) {
-      if (error instanceof Raised || error instanceof Ended) unsupported();
-      throw error;
+  try {
+    if (value.kind === "instance" && value.type.isFromLibrary) end = body();
+    else {
+      const result = contained(run, body, "a 'with' whose code may raise an exception is not supported", at);
+      if (result.raised) throw result.raised;
+      end = result.end;
     }
-  });
-  // Anything but a call that prints can fail.
-  if (code.some(({ kind }) => kind !== "expression")) unsupported();
-  run.residual.append(code);
+  } catch (error) {
+    if (!(error instanceof Raised)) throw error;
+    const exception = exceptionOf(run, error);
+    // Builtin failures start with just a name and a message. Reuse the
+    // materialized exception in outer managers, handlers and bare raises.
+    const active = error.value ? error : new Raised(error.exception, error.text, error.at, exception, error.args);
+    run.handled.push(active);
+    try {
+      const values: Value[] = [exception.type, exception, { kind: "traceback" }];
+      if (isKnownTrue(run, run.call(exit, { values, keywords: new Map() }, at), at)) return undefined;
+      throw active;
+    } finally {
+      run.handled.pop();
+    }
+  }
+  run.call(exit, { values: [NONE, NONE, NONE], keywords: new Map() }, at);
   return end;
 }

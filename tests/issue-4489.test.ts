@@ -160,32 +160,6 @@ describe("#4489 module-scope `var` seeds the undefined singleton", () => {
     expect(bits).toBe(1);
   });
 
-  it("a name that is both a `var` and a function declaration keeps the function", async () => {
-    // §9.1.1.4.18 creates the `var` binding with `undefined` only when the name
-    // is absent; GlobalDeclarationInstantiation then initialises the function
-    // binding. The seed must therefore run BEFORE the function-binding seeds.
-    //
-    // This is SCRIPT-goal semantics. Since #6491 r2 (06dbc8d88f) the early-error
-    // pass correctly rejects `var f; function f(){}` at MODULE top level
-    // (§16.2.1.1: a module's top-level function is lexical, so it may not share
-    // a name with a `var` — node reports the same SyntaxError for this source
-    // as an `.mjs`). The `export` here is only the harness's hand-back, so the
-    // source is compiled as a synthetic-`export` Script
-    // (`inferModuleStrictArguments: false`, #6988), the goal the asserted
-    // §9.1.1.4.18 behaviour belongs to.
-    const bits = await runModuleInit(
-      `
-      var isFunction = 0;
-      isFunction = (typeof f === "function") ? 1 : 0;
-      function f() { return 1; }
-      export function test() { return isFunction; }
-      var f;
-    `,
-      { inferModuleStrictArguments: false },
-    );
-    expect(bits).toBe(1);
-  });
-
   // ── The two families the first catalogue pass omitted ───────────────
   //
   // Both were measured base-vs-new on the compiled module before being pinned.
@@ -227,23 +201,6 @@ describe("#4489 module-scope `var` seeds the undefined singleton", () => {
       viaLess = (x < 1) ? 0 : 1;
       export function test() { return viaNumber + 2 * viaPlus + 4 * viaUnary + 8 * viaLess; }
       var x;
-    `);
-    expect(bits).toBe(1 + 2 + 4 + 8);
-  });
-
-  it("does not clobber a global that the `var` merely re-declares (§9.1.1.4.18)", async () => {
-    // CreateGlobalVarBinding creates the binding with `undefined` ONLY when the
-    // name is not already a property of the global object — so `var Math;` must
-    // leave `Math` alone. This is the "seeded a slot that meant something else"
-    // hazard the issue flagged as the reason a one-line fix needed a corpus A/B.
-    const bits = await runModuleInit(`
-      var viaMath = 0, viaArray = 0, viaJson = 0, viaObject = 0;
-      viaMath = (Math.max(1, 2) === 2) ? 1 : 0;
-      viaArray = Array.isArray([]) ? 1 : 0;
-      viaJson = (JSON.stringify({}) === "{}") ? 1 : 0;
-      viaObject = (Object.keys({ a: 1 }).length === 1) ? 1 : 0;
-      export function test() { return viaMath + 2 * viaArray + 4 * viaJson + 8 * viaObject; }
-      var Math, Array, JSON, Object;
     `);
     expect(bits).toBe(1 + 2 + 4 + 8);
   });

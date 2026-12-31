@@ -187,6 +187,7 @@ function recover(env, api, root) {
   const { run, jobs, state } = runReader(api, root);
   const commit = commitToResume(snapshot(api, env.GITHUB_REPOSITORY), {
     state,
+    live: (other) => (run(other)?.status ?? "completed") !== "completed",
     deferredAt: (deferred) => Date.parse(deferralOf(jobs(deferred)).completed_at),
     now: Date.now(),
   });

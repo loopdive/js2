@@ -1,15 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// The upstream ES5 row is intentionally pinned here because it exercises the
-// native realm object through the same concrete string-vector path used by the
-// standalone runner. The literal upstream harness currently has an unrelated
-// compiler-shape failure, so the runner's synthetic mode is the executable
-// permanent pin for this exact source row.
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { runSyntheticTest262File } from "./test262-runner.js";
+import { runTest262File } from "./test262-runner.js";
 
 const ROW = resolve("test262/test/built-ins/Object/getOwnPropertyNames/15.2.3.4-4-1.js");
 
@@ -23,9 +17,8 @@ async function runStandalone(source: string): Promise<Record<string, () => unkno
 
 describe("ES5 global Object.getOwnPropertyNames standalone row", () => {
   it("passes the exact upstream 15.2.3.4-4-1 source", async () => {
-    const result = await runSyntheticTest262File(ROW, "es5-global-gopn", 30_000, "standalone");
+    const result = await runTest262File(ROW, "es5-global-gopn", 30_000, "standalone");
     expect(result.status, result.reason ?? result.error).toBe("pass");
-    expect(result.wasm_sha).toBeTruthy();
   }, 40_000);
 
   it("keeps for-in string keys dynamic for concrete string vectors", async () => {

@@ -10,8 +10,9 @@
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts } from "../../../ts-api.js";
 import { numericLiteralValue } from "../i32-slots.js";
-import { isBitwiseOperator } from "../operand-admissibility.js";
+import { isBitwiseOperator, jsBitwiseBinop } from "../operand-admissibility.js";
 import type { IntegerRange } from "../integer-range.js";
+import { bitwiseRange } from "../operator-ranges.js";
 import { type Holds, holdsForSum, isWhole, type Linear, type Quantity, slackBefore, ZERO } from "./claims.js";
 import { type LinearValues, operatorOf, withoutOffset } from "./linear.js";
 import { isNotNegative, isPlaceAtMost } from "./tables.js";
@@ -101,7 +102,7 @@ export function valueClaims(
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
     const scale = scaleOf(node);
-    const most = bitwiseRange(node)?.max;
+    const most = rangeByLiterals(node)?.max;
     if (most !== undefined && holds({ kind: "order", least: ZERO, greatest, slack: slack - most })) return true;
     switch (operatorOf(node)) {
       case ts.SyntaxKind.PlusToken:
@@ -185,7 +186,7 @@ export function valueClaims(
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
     const scale = scaleOf(node);
-    const fewest = bitwiseRange(node)?.min;
+    const fewest = rangeByLiterals(node)?.min;
     if (fewest !== undefined && holds({ kind: "order", least, greatest: ZERO, slack: slack + fewest })) return true;
     switch (operatorOf(node)) {
       case ts.SyntaxKind.PlusToken:
@@ -219,9 +220,10 @@ export function valueClaims(
     const node = skipOuterExpressions(value);
     const literal = numericLiteralValue(node);
     if (literal !== undefined) return Number.isInteger(literal);
+    // First, because no claim is known of a variable that a loop gives the elements of an array.
+    if (rangeOf(node)) return true;
     const quantity = quantityOf(node);
     if (quantity) return holds({ kind: "integer", variable: quantity });
-    if (rangeOf(node)) return true;
     const isWhole = (part: ts.Expression): boolean => isInteger(part, holds);
     if (ts.isConditionalExpression(node)) return isWhole(node.whenTrue) && isWhole(node.whenFalse);
     if (ts.isPrefixUnaryExpression(node))
@@ -287,13 +289,11 @@ function isWholeOrPart(value: ts.Expression, isWhole: (part: ts.Expression) => b
   return Math.abs(numericLiteralValue(node.right) ?? 0) >= 1 && isWhole(node.left);
 }
 
-/** The values that a bitwise operator can answer, with a literal perhaps, whatever its other operand is. */
-function bitwiseRange(node: ts.BinaryExpression): IntegerRange | undefined {
-  const kind = operatorOf(node);
-  if (!isBitwiseOperator(kind)) return undefined;
-  const operand = numericLiteralValue(node.right);
-  const count = Number.isInteger(operand) ? operand! : undefined;
-  if (kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken) return { min: 0, max: -1 >>> (count ?? 0) };
-  const isMask = kind === ts.SyntaxKind.AmpersandToken && count !== undefined && count >= 0 && count < 2 ** 31;
-  return isMask ? { min: 0, max: count } : { min: -(2 ** 31), max: 2 ** 31 - 1 };
+/** The integers that a bitwise operator can answer, by those of its operands that are literals. */
+export function rangeByLiterals(node: ts.BinaryExpression): IntegerRange | undefined {
+  const [left, right] = [node.left, node.right].map((operand) => {
+    const value = numericLiteralValue(operand);
+    return Number.isInteger(value) ? { min: value!, max: value! } : undefined;
+  });
+  return bitwiseRange(jsBitwiseBinop(operatorOf(node)), left, right);
 }

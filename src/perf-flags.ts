@@ -70,33 +70,3 @@ export function tunedFlagEnabled(raw: string | undefined): boolean {
   if (raw === undefined) return true;
   return !OFF_TOKENS.has(raw.trim().toLowerCase());
 }
-
-/**
- * Did the operator actually ask for this flag, as opposed to inheriting the
- * tuned default?
- *
- * Used only to keep the per-pass "the mechanism fired" summary lines off a
- * DEFAULT build's stderr. Those lines exist because #4157 twice recorded a
- * confident null from a mechanism that was never enabled; that evidence is
- * worth printing when someone is deliberately experimenting with a flag and is
- * pure noise on every ordinary compile now that the passes run by default.
- */
-export function tunedFlagExplicit(raw: string | undefined): boolean {
-  return raw !== undefined && raw.trim() !== "";
-}
-
-/**
- * (#4405) The OPT-IN member of the same family: unset ⇒ **OFF**.
- *
- * The tuned eleven above inverted their default because they were measured and
- * flipped. A flag that has not been through that gate must not inherit the
- * inverted default — a new mechanism shipping ON-when-unset is exactly the
- * shape that makes "byte-identical when off" untestable, because there is no
- * "off" until someone sets a variable they do not know exists.
- *
- * The OFF tokens are the family's, so a flag can be turned off the same way
- * whichever default it carries; only the treatment of `undefined` differs.
- */
-export function optInFlagEnabled(raw: string | undefined): boolean {
-  return tunedFlagExplicit(raw) && tunedFlagEnabled(raw);
-}

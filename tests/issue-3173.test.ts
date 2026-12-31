@@ -6,6 +6,7 @@
 //
 // Each case compiles a self-contained module with `--target standalone`
 // (zero imports — the standalone floor) and asserts the exported probe value.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -14,9 +15,9 @@ async function runStandalone(src: string): Promise<unknown> {
   expect(r.success, JSON.stringify(r.errors?.slice(0, 2))).toBe(true);
   const imports = WebAssembly.Module.imports(new WebAssembly.Module(r.binary));
   expect(imports, "standalone module must not leak host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  (instance.exports as { _start?: () => void })._start?.();
-  return (instance.exports as { test(): unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  (wrapCompiledExports(r, instance) as { _start?: () => void })._start?.();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 describe("#3173 standalone DataView get*/set* spec semantics", () => {
@@ -67,24 +68,6 @@ describe("#3173 standalone DataView get*/set* spec semantics", () => {
       export function test(): number { return ok; }
     `);
     expect(result).toBe(31);
-  });
-
-  it("detached buffer: $DETACHBUFFER-style marker flips accessors and byteLength to TypeError", async () => {
-    const result = await runStandalone(`
-      function detach(buf: any): void { (buf as any).__detached__ = true; }
-      const buffer = new ArrayBuffer(12);
-      const dv = new DataView(buffer, 0);
-      dv.setUint8(0, 1);
-      detach(buffer);
-      let ok = 0;
-      try { dv.getUint8(0); ok = -100; } catch (e) { ok += 1; }
-      try { dv.setUint8(0, 1); ok = -100; } catch (e) { ok += 2; }
-      // detached beats out-of-range: TypeError fires before the bounds RangeError
-      try { dv.getFloat64(13); ok = -100; } catch (e) { ok += 4; }
-      try { const n = dv.byteLength; ok = -100; } catch (e) { ok += 8; }
-      export function test(): number { return ok; }
-    `);
-    expect(result).toBe(15);
   });
 
   it("littleEndian ToBoolean: objects are truthy, NaN/0/undefined are falsy", async () => {

@@ -5,8 +5,8 @@
 //
 // (#8427) A double is boxed without looking at it. That is sound because no NaN of a lowered program reads as a tagged
 // value: a constant's NaN has no payload, arithmetic yields the canonical NaN or passes an operand's payload on, the
-// instructions that make a NaN from foreign bits go through `canonicalNan`, and what a host passes to an exported
-// function goes through `hostNumber`.
+// instructions that make a NaN from foreign bits go through `canonicalNan` or `plainNan`, and what a host passes to an
+// exported function goes through `hostNumber`.
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
@@ -114,9 +114,9 @@ export function hasTag(first: number, last = first): Instr[] {
   return [...tag, i32(first), op("i32.sub"), i32(last - first), op("i32.le_u")];
 }
 
-/** The tags whose payload is an object's address. `undefined` has one, too, but its object is in the static data. */
+/** The tags whose payload is the address of an object that can move: that of `undefined` is in the static data. */
 const addressTags = ({ recordTags }: ValueEncoding): Interval[] => [
-  { first: JS_TAG.STRING, last: -1 },
+  { first: JS_TAG.STRING, last: JS_TAG.OBJECT },
   ...(recordTags ? [{ first: JS_TAG.FLOAT64, last: JS_TAG.FLOAT64 + recordTags - 1 }] : []),
 ];
 /** `[] -> [i32]`: whether the `JSValue` in `local` holds an address. */
@@ -126,10 +126,10 @@ export const isAddress = (encoding: ValueEncoding, local: number): Instr[] =>
     ...hasTag(first, last),
     ...(index ? [op("i32.or")] : []),
   ]);
-/** The same for a value that is known while compiling. */
+/** Whether a value that is known while compiling holds an address, which may be that of `undefined`. */
 export function holdsAddress(encoding: ValueEncoding, value: bigint): boolean {
   const tag = Number(value >> 32n);
-  return addressTags(encoding).some(({ first, last }) => first <= tag && tag <= last);
+  return tag === JS_TAG.UNDEFINED || addressTags(encoding).some(({ first, last }) => first <= tag && tag <= last);
 }
 
 /** For each value without a record: `[field] -> [jsvalue]`, `[jsvalue] -> [field]` and `[jsvalue] -> [i32]`. */
@@ -166,3 +166,16 @@ export function canonicalNan(encoding: ValueEncoding, scratch: number): Instr[] 
   const boxed = [i64(JS_FLOAT64_ADDEND), op("i64.sub")];
   return [...positive, ...quiet, ...boxed, ...isNumber(encoding), when([get(scratch)], [i64(CANONICAL_NAN)], I64)];
 }
+
+/**
+ * (#10028) `[f64] -> [f64]`: every NaN becomes the canonical one, also those that read as no tagged value. That takes a
+ * comparison and a `select` instead of the ten instructions that look at the bits, in each read of a float32.
+ */
+export const plainNan = (scratch: number): Instr[] => [
+  tee(scratch),
+  { op: "f64.const", value: NaN },
+  get(scratch),
+  get(scratch),
+  op("f64.eq"),
+  op("select"),
+];

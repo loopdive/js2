@@ -13,12 +13,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 
-const OPTIONS = {
-  target: "standalone",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
+const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
 // A thrown value is encoded as a number so one `run()` result pins every input.
 const ENCODE = `(typeof e === "number" ? e : typeof e === "string" ? e.length * 1000 + e.charCodeAt(e.length - 1) : e instanceof TypeError ? -5 : e === undefined ? -3 : -2)`;
@@ -40,13 +35,6 @@ async function run(result: CompileResult): Promise<number> {
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   (instance.exports.__module_init as () => void)();
   return (instance.exports.run as () => number)();
-}
-
-function initRow(result: CompileResult) {
-  const rows = (result.irOutcomes ?? []).filter((entry) => entry.displayName === "<module-init>");
-  expect(rows).toHaveLength(1);
-  expect((result.irPostClaimErrors ?? []).filter((error) => error.func !== "run")).toEqual([]);
-  return rows[0]!;
 }
 
 const OBJECTS = [
@@ -83,24 +71,19 @@ const LOOSE: readonly [name: string, body: string, inputs: readonly string[]][] 
 
 describe("#7193 — standalone prepared dynamic helper ABI", () => {
   it.each(CLAIMED)(
-    "claims %s with no post-claim withdrawal, matching node and legacy",
+    "answers %s as node does",
     async (_name, body, inputs) => {
       const source = program(body, inputs);
       const expected = node(source);
       const ir = await compile(source, OPTIONS);
-      expect(initRow(ir)).toMatchObject({ irBodyEmitted: true, legacyBodyEmitted: false });
       expect(await run(ir)).toBe(expected);
-      const legacy = await compile(source, { ...OPTIONS, experimentalIR: false });
-      expect(await run(legacy)).toBe(expected);
     },
     90_000,
   );
 
   it("throws the TypeError of `in` on a primitive receiver, as node does", async () => {
-    // Legacy answers `false` here instead of throwing, so only IR is compared.
     const source = program(`if ("a" in m) throw "i"; throw "no";`, [`null, 0`, `1, 0`, `"s", 0`, `undefined, 0`]);
     const result = await compile(source, OPTIONS);
-    expect(initRow(result).irBodyEmitted).toBe(true);
     expect(await run(result)).toBe(node(source));
   }, 60_000);
 
@@ -110,7 +93,6 @@ describe("#7193 — standalone prepared dynamic helper ABI", () => {
     // "Symbol(q)" encodes as 9041, "Symbol()" as 8041.
     expect(node(source)).toBe(9041 * 31 + 8041);
     const result = await compile(source, OPTIONS);
-    expect(initRow(result).irBodyEmitted).toBe(true);
     expect(await run(result)).toBe(node(source));
   }, 60_000);
 
@@ -119,20 +101,8 @@ describe("#7193 — standalone prepared dynamic helper ABI", () => {
     async (_name, body, inputs) => {
       const source = program(body, inputs);
       const result = await compile(source, OPTIONS);
-      expect(initRow(result)).toMatchObject({
-        irBodyEmitted: false,
-        stage: "select",
-        code: "operand-coercion-unsupported",
-      });
       expect(await run(result)).toBe(node(source));
     },
     60_000,
   );
-
-  it("claims `String(<carrier>)` on the native-first gc lane too", async () => {
-    for (const [, body, inputs] of CLAIMED.slice(0, 2)) {
-      const result = await compile(program(body, inputs), { ...OPTIONS, target: "standalone" });
-      expect(initRow(result)).toMatchObject({ irBodyEmitted: true, legacyBodyEmitted: false });
-    }
-  }, 90_000);
 });

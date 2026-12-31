@@ -63,6 +63,12 @@ f416c16a19), 11 or 12 fail for this alone, and many npm packages take a hash or 
 Node's own 247 tests of `crypto` and WebCrypto, run on js2's cut library in Node (2026-12-26, not compiled): 65 pass. Of
 the others most ask for key pairs, ciphers or certificates, and 50 fail in the plain Node here as well.
 
+A program holds of `crypto` only what the functions ask for that it takes (`BY_MEMBER` in
+`src/node-library/library-text.ts`), and Node's streams only where it uses a hash as one (`STREAM_WORDS`). The npm package
+`uuid` takes `createHash`: its part of the library went from 683,720 to 360,025 characters, its compile time from more
+than 180 s to about 115 s, on one machine. On main it is 18 s there, for a program whose `v5` stops with an error for want of
+`createHash`. So its row in `scripts/npm-corpus/guard.jsonl` has a new time, and `v5` as a call that works.
+
 ## Review
 
 A review with fresh context (2026-12-26) found four wrong answers, all fixed and in the tests: `exportKey` handed out the

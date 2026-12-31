@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9460) What the compiler knows of a branch (`rare`) is in the module it writes, and stays there in an optimized one. */
 import { describe, expect, it } from "vitest";
-import { emitBinary, emitBinaryWithSourceMap, emitRelocatableBinary } from "../src/emit/binary.js";
-import { BRANCH_HINT_SECTION, readBranchHints } from "../src/emit/branch-hint-section.js";
+import { emitBinary } from "../src/emit/binary.js";
+import { readBranchHints } from "../src/emit/branch-hint-section.js";
 import { applyStaticBranchHints } from "../src/emit/branch-hints.js";
 import type { Instr } from "../src/ir/types.js";
 import { type OptimizeOptions, optimizeBinaryAsync } from "../src/optimize.js";
@@ -32,14 +32,6 @@ describe("#9460 the hints of the compiler", () => {
     const shared = [get, known("else")];
     const twice = [...shared, get, when(shared, [...work, get, when(shared)])];
     expect(hintsOf(emitBinary(branchModule(twice)))).toEqual([[1, 1, 1, 1]]);
-  });
-
-  it("writes the same module with a source map, and no hints in a part of one", () => {
-    const module = branchModule([get, known("else")]);
-    expect(emitBinaryWithSourceMap(module).binary).toEqual(emitBinary(module));
-    expect(hintsOf(emitRelocatableBinary(module).binary)).toEqual([]);
-    const start = { types: 0, functions: 1, tags: 0, globals: 0, declaredFuncRefs: 0 };
-    expect(Buffer.from(emitBinary(module, start)).includes(BRANCH_HINT_SECTION)).toBe(false);
   });
 
   it("outranks every guess, and leaves the other branches to the guesses", () => {

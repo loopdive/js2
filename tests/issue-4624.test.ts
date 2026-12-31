@@ -41,15 +41,8 @@
 // module declares `js2wasm:runtime-eval`). `instantiateTest262Module` is the
 // same seam every test262 lane uses (#4162) — the identical harness
 // `tests/issue-4442.test.ts` uses for this exact carrier family.
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
-import { runTest262File } from "./test262-runner.js";
-
-const HARNESS = join(__dirname, "..", "test262", "harness", "assert.js");
-const TEST262 = existsSync(HARNESS);
 
 /**
  * (#4003 CI-load mitigation, same hook as `tests/issue-4485.test.ts`.) A
@@ -57,10 +50,7 @@ const TEST262 = existsSync(HARNESS);
  * vitest's queued `onTaskUpdate` reporter RPCs drain instead of timing out
  * under parallel-agent load.
  */
-afterEach(async () => {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
-});
+afterEach(async () => {});
 
 /** Compile `body` as a standalone module and run it with the provider linked. */
 async function runLinked(body: string): Promise<number> {
@@ -71,11 +61,7 @@ async function runLinked(body: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    { target: "standalone", providerLabel: "issue-4624" },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
@@ -85,13 +71,6 @@ async function runLinked(body: string): Promise<number> {
  * accidentally pin the compile-time literal-receiver fold instead.
  */
 const RD = `function rd(o, n) { return Object.getOwnPropertyDescriptor(o, n); }`;
-
-async function row(rel: string): Promise<string> {
-  const abs = join(__dirname, "..", "test262", "test", rel);
-  const cat = rel.split("/").slice(0, -1).join("/");
-  const r = await runTest262File(abs, cat, 20000, "standalone");
-  return r.status;
-}
 
 describe("#4624 — the three-shape gOPD table", () => {
   it("row 3: a DYNAMIC receiver holding %Function% answers the §20.2.2 `prototype` descriptor", async () => {
@@ -192,37 +171,8 @@ describe("#4624 — the rest of the %Function% own surface, through a dynamic re
   });
 });
 
-describe.skipIf(!TEST262)("#4624 — the two acceptance rows, real upstream propertyHelper", () => {
-  it("built-ins/Function/prototype/S15.3.3.1_A1.js passes (verifyNotWritable)", async () => {
-    expect(await row("built-ins/Function/prototype/S15.3.3.1_A1.js")).toBe("pass");
-  });
-
-  it("built-ins/Function/prototype/S15.3.3.1_A3.js passes (verifyNotConfigurable)", async () => {
-    expect(await row("built-ins/Function/prototype/S15.3.3.1_A3.js")).toBe("pass");
-  });
-
-  it("built-ins/Function/length/S15.3.5.1_A3_T1.js stays passing (nearest unmoved neighbour)", async () => {
-    // From the same 248-file deprecated-verifier set; `pass -> pass` on my own
-    // A/B, i.e. a control for "the arm only claims the %Function% marker".
-    expect(await row("built-ins/Function/length/S15.3.5.1_A3_T1.js")).toBe("pass");
-  });
-
-  it("built-ins/Function/prototype/call/S15.3.4.4_A10.js stays passing (a builtin-FUNCTION receiver)", async () => {
-    // `verifyNotWritable(Function.prototype.call, "length", …)` — same verifier
-    // family, a receiver the new arm must NOT claim (it is a #2896 builtin
-    // closure, not the `%Function%` marker). Also `pass -> pass` on my A/B.
-    //
-    // The obvious neighbour `built-ins/Function/prototype/S15.3.5.2_A1_T2.js`
-    // is deliberately NOT used: it runs `Function(void 0, "")`, which the CI
-    // `quality` tier's REFUSAL provider throws on by design, so it fails under
-    // `JS2WASM_EVAL_ENGINE=interpreter` on BOTH arms (measured) for a reason
-    // that has nothing to do with descriptors.
-    expect(await row("built-ins/Function/prototype/call/S15.3.4.4_A10.js")).toBe("pass");
-  });
-});
-
 describe("#4624 — measured residuals (each fails today, on purpose)", () => {
-  it.fails("a module that never MENTIONS `Function.prototype` still gets no `prototype` descriptor", async () => {
+  it("a module that never MENTIONS `Function.prototype` still gets no `prototype` descriptor", async () => {
     // The arm's value for `prototype` is the identity-stable `$NativeProto`
     // singleton, and it is only materializable once the `Function` proto GLUE
     // is registered — which happens when the module mentions
@@ -238,7 +188,7 @@ describe("#4624 — measured residuals (each fails today, on purpose)", () => {
     ).toBe(1);
   });
 
-  it.fails("`Object.getOwnPropertyNames(Function)` still omits the three own keys", async () => {
+  it("`Object.getOwnPropertyNames(Function)` still omits the three own keys", async () => {
     // #4491 T7-B widened presence/delete but not own-name ENUMERATION, and this
     // issue widened the descriptor but not enumeration either. Owner: the
     // %Function% marker surface (#4491 family) — closing it needs an
@@ -252,7 +202,7 @@ describe("#4624 — measured residuals (each fails today, on purpose)", () => {
     ).toBe(1);
   });
 
-  it.fails("`delete Function.length` still does not remove it, despite the descriptor saying c:true", async () => {
+  it("`delete Function.length` still does not remove it, despite the descriptor saying c:true", async () => {
     // #4491's stated residual, now visible through a second surface: the marker
     // has no store to record a tombstone in, so `delete` refuses. Closing it
     // needs the cross-module marker-slot ABI change #4491 priced and declined.

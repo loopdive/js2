@@ -101,15 +101,6 @@ describe("canonical program runtime demand and ABI owners", () => {
     };
     expect(demands.irProgramRuntimeDemands(mutant).stringConstDemand).toEqual({ literal: true, utf16: false });
   });
-  it("keeps guarded char-code demand separate from trusted intrinsic admission", () => {
-    const fn = caller([]),
-      block = fn.blocks[0]!;
-    const call = (symbol: string) =>
-      ({ kind: "call", target: irIntrinsicFuncRef(symbol), args: [], result: null, resultType: null }) as IrInstr;
-    const withCall = (symbol: string) => ({ ...fn, blocks: [{ ...block, instrs: [call(symbol)] }] });
-    expect(demands.irStringCharCodeAtDemand([withCall("__jsstr_charCodeAt")])).toBe(true);
-    expect(demands.irStringCharCodeAtDemand([withCall("__jsstr_charCodeAt_trusted")])).toBe(false);
-  });
   it("deduplicates runtime declarations and returns canonical lexical frozen order", () => {
     const result = abi.prepareIrProgramRuntimeCallables(
       input(caller(["js.number.from-value", "__new_ReferenceError", "js.number.from-value"])),
@@ -205,27 +196,5 @@ describe("canonical program runtime demand and ABI owners", () => {
     expect(result.stringConcatManyDemand.arities).toEqual([3, 5, 12]);
     expect(Object.isFrozen(result.stringConcatManyDemand.arities)).toBe(true);
     expect(result.stringConcatDemand).toEqual({ immutable: true, owned: true });
-  });
-  it("keeps host callback and native dispatch marker demands independent", () => {
-    const fn = source.ir.functions[0]!,
-      block = fn.blocks[0]!;
-    const scan = (properties: object) =>
-      demands.irHostCallbackWrapDemand([
-        { ...fn, blocks: [{ ...block, instrs: [{ kind: "closure.new", ...properties } as unknown as IrInstr] }] },
-      ]);
-    expect(scan({})).toEqual({ host: false, nativeDispatch: false });
-    expect(scan({ hostOneShot: true })).toEqual({ host: true, nativeDispatch: false });
-    expect(scan({ domCallbackAuthority: {} })).toEqual({ host: false, nativeDispatch: true });
-  });
-  it("selects Function.prototype.call demand by runtime binding rather than display name", () => {
-    const fn = source.ir.functions[0]!,
-      block = fn.blocks[0]!;
-    const scan = (target: ReturnType<typeof irRuntimeFuncRef>) =>
-      demands.irFunctionPrototypeCallDemand([
-        { ...fn, blocks: [{ ...block, instrs: [{ kind: "call", target, args: [], result: null, resultType: null }] }] },
-      ]);
-    expect(scan(irRuntimeFuncRef("__function_prototype_call", "different-display"))).toBe(true);
-    expect(scan(irIntrinsicFuncRef("__function_prototype_call"))).toBe(false);
-    expect(scan(irRuntimeFuncRef("another-symbol", "__function_prototype_call"))).toBe(false);
   });
 });

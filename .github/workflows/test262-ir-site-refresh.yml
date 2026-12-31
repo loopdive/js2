@@ -3,11 +3,13 @@ name: Test262 IR site refresh
 # (#8155, #8636, #9060) Keep the site's IR standalone test262 figures (headline, editions, ES5 and ES2015)
 # at most about four hours behind main. Each run takes one cheap step
 # (scripts/test262-ir-site-refresh.mjs): wait for an in-flight measurement, redeploy Pages after
-# one, or, two hours after the last one started and if a change can move a result, dispatch an IR-only full measurement of main
-# (Test262 Sharded, compiler_path_measurement, one full measurement at a time, never promotes a baseline).
+# one, or, two hours after the last one started and if a change can move a result, dispatch a full measurement of main
+# (Test262 Sharded, one full measurement at a time). It includes linear
+# memory (linear_memory) only when that backend changed since its last measurement, and otherwise once a night (#9811).
 on:
-  # A finished full measurement is the moment to deploy it. Every merge to main runs this workflow
-  # too, which makes it the clock for the next measurement (#9060).
+  # Every merge to main runs this workflow, which makes it the clock for the next measurement (#9060).
+  # The end of a full measurement that this workflow dispatched does NOT: GitHub starts no run for an
+  # event that GITHUB_TOKEN caused. That measurement dispatches this workflow with its last job (#9881).
   workflow_run:
     workflows: ["Test262 Sharded"]
     types: [completed]
@@ -16,6 +18,10 @@ on:
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch:
+    inputs:
+      ending_run:
+        description: "The Test262 Sharded run whose last job starts this one"
+        type: string
 
 permissions:
   contents: read
@@ -47,4 +53,5 @@ jobs:
       - name: Take the next refresh step
         env:
           GH_TOKEN: ${{ github.token }}
+          ENDING_RUN: ${{ inputs.ending_run }}
         run: node scripts/test262-ir-site-refresh.mjs

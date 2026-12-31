@@ -2,7 +2,7 @@
 
 import { LITERAL_HOME, superBindings } from "../objects/super-references.js";
 import { usesSuperProperty } from "../objects/super-syntax.js";
-import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
+import { bindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { isPropertyKeyName } from "../../shared/identifier-positions.js";
@@ -435,8 +435,13 @@ function codeCaptures(
 ): NestedCapture[] {
   const { referenced, written, symbols } = collectFreeBindings(roots, owner, host.checker);
   for (const name of inherited) referenced.add(name);
-  // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
-  for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
+  // (#8135, #9967) A `with` body binds each record at the next depth, outermost first. Closures carry the same
+  // sequence into their bodies. Look up only those names, even when thousands of other bindings surround the closure.
+  for (let depth = 0; ; depth++) {
+    const name = bindingObjectName(depth);
+    if (!host.scope.has(name)) break;
+    referenced.add(name);
+  }
 
   const { checker, resolver } = host;
   const writtenAround = outerWrites(

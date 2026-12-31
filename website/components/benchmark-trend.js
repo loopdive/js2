@@ -102,7 +102,7 @@ function months(from, to) {
 const WIDTH = 560;
 const HEIGHT = 200;
 const PAD = { left: 34, right: 8, top: 8, bottom: 24 };
-const LINES = ["line", "line second"];
+const LINES = ["line", "line second", "line third"];
 
 function scales(lanes) {
   const points = lanes.flatMap(({ trend }) => trend);

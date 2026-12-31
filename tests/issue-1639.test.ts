@@ -9,7 +9,7 @@
  *    `[Symbol.asyncIterator]`.
  */
 import { describe, it, expect } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 async function runReturningNumber(src: string): Promise<number> {
   const exports = await compileAndInstantiate(src);
@@ -58,20 +58,16 @@ describe("#1639 generator prototype receiver checks", () => {
   });
 
   it("walks asyncGen.prototype to %AsyncIteratorPrototype% with [Symbol.asyncIterator]", async () => {
-    // Inspect the chain object from the host side — the Wasm computed
-    // Symbol-read path is a separate, pre-existing gap (#1639 is about the
-    // prototype structure + brand checks).
-    const exports = await compileAndInstantiate(`export function test(): any {
+    const r = await runReturningNumber(`export function test(): number {
       async function* g(){}
-      return Object.getPrototypeOf(Object.getPrototypeOf(g.prototype));
+      const proto: any = Object.getPrototypeOf(Object.getPrototypeOf(g.prototype));
+      const fn: any = proto[Symbol.asyncIterator];
+      if (typeof fn !== "function") return 2;
+      if (fn.length !== 0) return 3;
+      if (fn.name !== "[Symbol.asyncIterator]") return 4;
+      return fn.call(proto) === proto ? 1 : 5;
     }`);
-    const asyncIterProto = (exports.test as () => any)();
-    const fn = asyncIterProto[Symbol.asyncIterator];
-    expect(typeof fn).toBe("function");
-    expect(fn.length).toBe(0);
-    expect(fn.name).toBe("[Symbol.asyncIterator]");
-    // [Symbol.asyncIterator]() returns this
-    expect(fn.call(asyncIterProto)).toBe(asyncIterProto);
+    expect(r).toBe(1);
   });
 
   it("does not regress generator iteration (for-of, manual next, yield*)", async () => {

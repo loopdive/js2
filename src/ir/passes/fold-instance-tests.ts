@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9936) Answers `class.instanceof` where the class of the object is known: a typed reference has its class or one
+ * below that, and what `class.new` makes has exactly its own.
+ */
+import { definitionsOf, type IrDefinitions } from "../analysis/value-ranges.js";
+import { irValueTypes } from "../analysis/value-types.js";
+import { isA, isView } from "../core/node-questions.js";
+import type { IrFunction, IrValueId } from "../core/nodes.js";
+import type { IrClassShape, IrType } from "../core/types.js";
+import { rewriteBlocks } from "./rewriting.js";
+
+/** The class of an object, or where it is not `exact` one that it extends or has. */
+export interface KnownClass {
+  readonly shape: IrClassShape;
+  readonly exact: boolean;
+}
+
+/** What is known of parameters whose type does not say it. */
+export type KnownParameters = ReadonlyMap<IrValueId, KnownClass>;
+
+/** The class of `value`, or of the reference that it carries. */
+export function knownClassOf(
+  value: IrValueId,
+  definitions: IrDefinitions,
+  types: ReadonlyMap<IrValueId, IrType>,
+  parameters?: KnownParameters,
+): KnownClass | undefined {
+  const made = definitions.get(value);
+  if (made?.kind === "class.new") return { shape: made.shape, exact: true };
+  const carried = isView(made) ? knownClassOf(made.value, definitions, types, parameters) : parameters?.get(value);
+  const type = types.get(value);
+  return carried ?? (type?.kind === "class" ? { shape: type.shape, exact: false } : undefined);
+}
+
+/** `fn` without the tests whose answer the classes tell; the same reference if there is none. */
+export function foldInstanceTests(fn: IrFunction, parameters?: KnownParameters): IrFunction {
+  const blocks = rewriteBlocks(fn, (instr, out) => {
+    if (instr.kind !== "class.instanceof") return void out.push(instr);
+    const known = knownClassOf(instr.value, definitionsOf(fn), irValueTypes(fn), parameters);
+    const value = isA(known?.shape, instr.targetShape.classId);
+    if (!value && !known?.exact) return void out.push(instr);
+    const { result, resultType, site } = instr;
+    out.push({ kind: "const", value: { kind: "bool", value }, result, resultType, site });
+  });
+  return blocks === fn.blocks ? fn : { ...fn, blocks };
+}

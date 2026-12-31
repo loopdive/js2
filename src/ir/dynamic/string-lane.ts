@@ -9,6 +9,18 @@ export const mayBeString = (type: ts.Type): boolean =>
   type.getSymbol()?.getName() === "String" ||
   (type.isUnion() && type.types.some(mayBeString));
 
+/** Whether `type` may be a string, a number or a Boolean, or an object of one. */
+const mayBePrimitive = (type: ts.Type): boolean =>
+  (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 ||
+  mayBeString(type) ||
+  (type.isUnion() && type.types.some(mayBePrimitive));
+
+/** Whether nothing is known of a value of `type`, so it may be a string. */
+const isUnknown = (type: ts.Type): boolean => (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+
+/** (#9343, #10181) Whether a for-in over a value of `type` may have to make an object of it. */
+export const mayWalkPrimitive = (type: ts.Type): boolean => isUnknown(type) || mayBePrimitive(type);
+
 /** What `programObjects` asks `checker` about strings (`ProgramLane`). */
 export const stringLane = (
   checker: ts.TypeChecker,
@@ -17,7 +29,7 @@ export const stringLane = (
   iteratesAsString(node) {
     if (ts.isArrayBindingPattern(node) && ofUntypedParameter(checker, node)) return true;
     const type = checker.getTypeAtLocation(node);
-    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mayBeString(type);
+    return isUnknown(type) || mayBeString(type);
   },
 });
 

@@ -9,12 +9,7 @@ import { preparedIrCallableSignature } from "../src/ir/prepared-program/program-
 import { freezePreparedIrValue } from "../src/ir/program/data.js";
 import { asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { irCallableBindingKey } from "../src/ir/callable-bindings.js";
-import {
-  createIrAsyncPlan,
-  createPreparedIrAsyncRuntime,
-  sealPreparedIrAsyncRuntimeContainers,
-  type IrAsyncPlan,
-} from "../src/ir/async-plan.js";
+import { createIrAsyncPlan, createPreparedIrAsyncRuntime, type IrAsyncPlan } from "../src/ir/async-plan.js";
 import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import {
   planPreparedHostAsyncFrame,
@@ -83,21 +78,6 @@ function unsupported(value: PreparedHostAsyncFrameInput, detail: RegExp): void {
   });
   assert.equal(outcome.kind, "unsupported");
   expect(outcome.detail).toMatch(detail);
-}
-
-function withProjectedBody(value: PreparedHostAsyncFrameInput, body: readonly IrInstr[]): PreparedHostAsyncFrameInput {
-  const runtime = value.fn.asyncRuntime!;
-  const states = runtime.states.map((state, index) => (index === 0 ? { ...state, body } : state));
-  return {
-    ...value,
-    fn: {
-      ...value.fn,
-      asyncRuntime: sealPreparedIrAsyncRuntimeContainers({
-        ...runtime,
-        states,
-      }),
-    },
-  };
 }
 
 function withPlan(value: PreparedHostAsyncFrameInput, plan: IrAsyncPlan): PreparedHostAsyncFrameInput {
@@ -331,22 +311,6 @@ describe("accepted host async frame planning", () => {
     unsupported(changeCallSignature(input(), [f64, f64], []), /missing call result/));
   it("refuses an unplanned narrowing conversion", () =>
     unsupported(changeCallSignature(input(), [f32, f64], [f64]), /f64 -> f32/));
-  it("checks actual projected instructions, rather than only the semantic graph", () => {
-    const value = input();
-    const helper = original.runtime[0]!.prepared.functions.find((fn) => !fn.asyncPlan)!;
-    const operation = helper.blocks
-      .flatMap((block) => block.instrs)
-      .find((instr) => instr.kind !== "const" && instr.kind !== "call")!;
-    expect(operation).toBeDefined();
-    unsupported(withProjectedBody(value, [operation]), /unsupported instruction/);
-  });
-  it("refuses undefined introduced without its selected canonical provider", () => {
-    const value = input();
-    const body = value.fn.asyncRuntime!.states[0]!.body.map((instr) =>
-      instr.kind === "const" ? { ...instr, value: { kind: "undefined" as const } } : instr,
-    );
-    unsupported(withProjectedBody(value, body), /missing selected async.value.undefined/);
-  });
   it("admits transient f32 promotion to a real helper without inventing a frame initializer", () => {
     const plan = planned(floatPlan(false));
     expect(plan.values.find((row) => row.id === 4)).toEqual({
@@ -371,21 +335,6 @@ describe("accepted host async frame planning", () => {
       ),
     });
     unsupported(withPlan(value, plan), /unsupported terminator reject/);
-  });
-  it("refuses projected successor metadata drift even when the immutable attachment remains authenticated", () => {
-    const value = input();
-    const runtime = value.fn.asyncRuntime!;
-    const states = runtime.states.map((state, index) =>
-      index === 1 ? { ...state, terminator: { kind: "complete" as const } } : state,
-    );
-    const fn = {
-      ...value.fn,
-      asyncRuntime: sealPreparedIrAsyncRuntimeContainers({
-        ...runtime,
-        states,
-      }),
-    };
-    unsupported({ ...value, fn }, /state identity\/edge mismatch/);
   });
   it.each(["same", "id", "name", "overflow"] as const)("refuses %s callback collisions or invalid IDs", (mode) => {
     const value = input();

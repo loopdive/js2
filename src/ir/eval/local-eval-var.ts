@@ -6,6 +6,7 @@ import { collectFunctionOwnLocals } from "../analysis/ast-scope.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
+import { isPrivateName } from "./written-names.js";
 
 export interface LocalEvalVar {
   readonly name: string;
@@ -34,7 +35,7 @@ export function localEvalVar(call: ts.CallExpression, script: ts.SourceFile): Lo
   if (
     isProvidedGlobalName(name) ||
     ["eval", "arguments", "enum", "let", "yield", "await"].includes(name) ||
-    name.startsWith("__js2wasm_")
+    isPrivateName(name)
   )
     return;
   const init = decl.initializer;

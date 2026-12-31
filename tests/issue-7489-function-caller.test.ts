@@ -2,8 +2,8 @@
 //
 // #7489 slice A — a function's `caller` on the Prepared path. The realm's Function.prototype holds the `caller` /
 // `arguments` accessors with %ThrowTypeError% as getter and setter (§10.2.4), and a sloppy plain function owns V8's
-// read-only `caller`, which is `undefined` here (#9217). Where V8 answers a sloppy caller this answers `undefined`: the
-// value is implementation-defined and §17.1 forbids only a strict function.
+// read-only `caller`, which is `undefined` here (#9217). A script that reads one by the name of a function gets V8's
+// answer (#9733, `issue-9733-callers-of-functions.test.ts`).
 import { FUNCTION_CONSTRUCTOR_KIND as KIND } from "../src/shared/contracts/function-constructor-kind.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitFunctionObjectInit } from "../src/ir/functions/function-object-lowering.js";
@@ -42,19 +42,19 @@ var out = ${caught("s()")};`,
 });
 
 // A sloppy function's `caller` is implementation-defined, and V8's answer has changed between node versions, so these
-// pin this model instead of the node that runs the test: an own, read-only `undefined` (#9217), which tells code that
-// asks whether callers are supported that they are not.
+// pin this model instead of the node that runs the test: an own, read-only `caller`, which is `null` where no sloppy
+// function called (#9733).
 const pinned = (body: string, expected: string) => agreesWithNode(body, true, runnerOptions(), () => expected);
 
 describe("#7489 A — the implementation-defined answer", () => {
   it(
-    "a sloppy declaration's and expression's own caller is undefined when not running",
+    "a sloppy declaration's and expression's own caller is null when not running",
     () =>
       pinned(
         `function g() {}
 var e = function () {};
 var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller")) + String(e.hasOwnProperty("caller"));`,
-        "undefinedundefinedtruetrue",
+        "nullnulltruetrue",
       ),
     SLOW,
   );
@@ -66,43 +66,41 @@ var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller"
         `function g() {}
 g.caller = 5;
 var out = String(g.caller) + (function () { "use strict"; return ${caught("g.caller = 1")}; })();`,
-        "undefinedTE",
+        "nullTE",
       ),
     SLOW,
   );
 
   it(
-    "a sloppy caller reads undefined while it runs (node 22 answers the calling function)",
+    "a sloppy caller is the calling function while it runs",
     async () => {
       const source = `function g() { return g.caller; }
 function h() { return g(); }
-if (h() !== undefined) throw new Error("caller");`;
+if (h() !== h) throw new Error("caller");`;
       expect(await runPrepared(source, runnerOptions())).toBe("returned");
     },
     SLOW,
   );
 
   it(
-    "code that calls its caller where callers are supported runs without it (#9217)",
+    "code that calls its caller where callers are supported does",
     () =>
       pinned(
         `var out = "";
 function outer(again) { if (again === true) out += "called"; else inner(); }
 function inner() { var c = arguments.callee.caller; if (c === undefined) out += "unsupported"; else c(true); }
 outer();`,
-        "unsupported",
+        "called",
       ),
     SLOW,
   );
 });
 
-describe("#7489 C.5 — a function's arguments: sloppy aborts, strict throws", () => {
-  // A sloppy plain function's own `arguments` is implementation-defined (V8: its live arguments object), so it takes the
-  // run-time abort; every other function's is Function.prototype's %ThrowTypeError% accessor, as in node.
+describe("#7489 C.5 — a function's arguments: a sloppy write aborts, strict throws", () => {
+  // A sloppy plain function's own `arguments` is implementation-defined. A read by its name has V8's answer (#9733), any
+  // other access the run-time abort; every other function's is Function.prototype's %ThrowTypeError% accessor, as in node.
   it.each([
-    ["a sloppy declaration's read", "function f(){} var a = f.arguments;"],
     ["a sloppy declaration's write", "function f(){} f.arguments = 1;"],
-    ["a sloppy expression's read", "var f = function(){}; var a = f.arguments;"],
     ["a sloppy expression's write", "var f = function(){}; f.arguments = 1;"],
     // A strict function the program gave an own `caller` reads as sloppy here: the conservative arm (the abort, which no
     // `catch` sees, where node throws its TypeError), never a value.

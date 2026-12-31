@@ -6,11 +6,11 @@
  *
  * This file imports nothing, so the test262 scripts load it as it stands.
  */
-export type ModuleType = "json" | "text";
+export type ModuleType = "json" | "text" | "bytes";
 
-export const MODULE_TYPES: readonly ModuleType[] = ["json", "text"];
+export const MODULE_TYPES: readonly ModuleType[] = ["json", "text", "bytes"];
 
-const SUFFIX = /\?(?:type=(json|text)|goal=module)\.js$/;
+const SUFFIX = /\?(?:type=(json|text|bytes)|goal=module)\.js$/;
 
 /**
  * (#9203) The name of the module `file` is where the program runs it as a Script too: an `import()` of the entry's own
@@ -36,11 +36,21 @@ export const moduleTypeOf = (name: string): ModuleType | undefined => SUFFIX.exe
 /** The file a module's name stands for. */
 export const moduleFile = (name: string): string => name.replace(SUFFIX, "");
 
+/** (#9725) How a file is read for {@link typedModuleSource}: a bytes module as one character for each byte. */
+export const typedModuleEncoding = (type: ModuleType | undefined): "utf8" | "latin1" =>
+  type === "bytes" ? "latin1" : "utf8";
+
 /**
- * The JavaScript of `file` under `type`, whose content is `text`. What is no JSON becomes a module that parses and cannot
- * be linked, a SyntaxError of the same phase (ParseJSONModule runs at the load): it re-exports a name it does not export.
+ * The JavaScript of `file` under `type`, whose content is `text` ({@link typedModuleEncoding}). (#9725) A bytes module is
+ * a Uint8Array on an immutable ArrayBuffer (CreateBytesModule), made when the module runs. What is no JSON becomes a
+ * module that parses and cannot be linked, a SyntaxError of the same phase (ParseJSONModule runs at the load): it
+ * re-exports a name it does not export.
  */
 export function typedModuleSource(file: string, text: string, type: ModuleType): string {
+  if (type === "bytes")
+    return moduleOf(
+      `new Uint8Array(Uint8Array.fromBase64(${JSON.stringify(btoa(text))}).buffer.transferToImmutable())`,
+    );
   const content = text.replace(/^\uFEFF/, "");
   if (type === "text") return moduleOf(JSON.stringify(content));
   let value: unknown;
@@ -59,11 +69,17 @@ const moduleOf = (value: string): string => `const value = ${value};\nexport { v
 function literal(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(literal).join(", ")}]`;
   if (typeof value === "object" && value !== null) return `({ ${Object.entries(value).map(property).join(", ")} })`;
+  return jsonPrimitive(value);
+}
+
+/** JavaScript spelling of a JSON primitive, shared with the CommonJS loader. */
+export function jsonPrimitive(value: unknown): string {
   if (typeof value !== "number") return JSON.stringify(value);
   // What `JSON.stringify` loses: -0, and a number too large, which reads as an infinity.
   return Object.is(value, -0) ? "-0" : String(value).replace("Infinity", "1e999");
 }
 
 /** A plain `"__proto__": value` would set the prototype. */
-const property = ([key, value]: [string, unknown]): string =>
-  `${key === "__proto__" ? `["__proto__"]` : JSON.stringify(key)}: ${literal(value)}`;
+export const jsonKey = (key: string): string => (key === "__proto__" ? `["__proto__"]` : JSON.stringify(key));
+
+const property = ([key, value]: [string, unknown]): string => `${jsonKey(key)}: ${literal(value)}`;

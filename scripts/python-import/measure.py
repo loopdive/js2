@@ -1,6 +1,6 @@
 # `measure` of main.ts in Python, appended to readings.py: no round crosses to JavaScript.
-def measure(rounds: int) -> float:
-    many: list[float] = []
+def measure(rounds):
+    many = []
     for i in range(1000):
         many.append(float(i * 7919 % 997))
     result = 0.0

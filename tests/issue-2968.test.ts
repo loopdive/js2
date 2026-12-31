@@ -78,14 +78,7 @@ describe("#2968 — WASI _start uncaught-exception printer", () => {
     expect(r.wat).toContain('(export "_start"');
   });
 
-  test("a NON-throwing wasi module is unaffected: no proc_exit import, still runs", async () => {
-    const r = await compile(`console.log("hi");`, { fileName: "test.ts", target: "wasi" });
-    expect(r.success).toBe(true);
-    const mod = new WebAssembly.Module(r.binary);
-    const importNames = WebAssembly.Module.imports(mod).map((i) => i.name);
-    // The uncaught-exception printer is what pulls in proc_exit; a module with no
-    // `throw` must not gain it (keeps non-throwing wasi output unchanged).
-    expect(importNames).not.toContain("proc_exit");
+  test("a NON-throwing wasi module runs and ends with 0", async () => {
     const { code, stdout } = await runWasi(`console.log("hi");`);
     expect(stdout).toContain("hi");
     expect(code).toBe(0);

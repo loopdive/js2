@@ -7,7 +7,8 @@
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
+import { handedOnOperands } from "../analysis/carrier-expression.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
@@ -15,6 +16,13 @@ export type InitializedLocal = ts.VariableDeclaration & {
   readonly name: ts.Identifier;
   readonly initializer: ts.Expression;
 };
+
+/** A `let` or `const` with an initializer: unlike a `var`, it holds no `undefined` before that. */
+export const isInitializedLexical = (variable: ts.VariableDeclaration): variable is InitializedLocal =>
+  ts.isIdentifier(variable.name) &&
+  variable.initializer !== undefined &&
+  ts.isVariableDeclarationList(variable.parent) &&
+  isLetOrConstDeclarationList(variable.parent);
 
 export interface NumberSources {
   readonly oracle: TypeOracle;
@@ -61,12 +69,12 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
   const computesNumber = (node: ts.Expression): boolean => {
-    if (!isNumberFact(oracle.typeFactOf(node))) return false;
+    // What `pop` answers, or an element that is not there, may be `undefined` in its type, whoever asks for it.
     if (readsNumber(node)) return true;
+    if (!isNumberFact(oracle.typeFactOf(node))) return false;
     if (isMemberRead(node)) return false;
-    if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
-    if (yieldsRight(node)) return isNumber(node.right);
-    if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);
+    const operands = handedOnOperands(node);
+    if (operands.length > 0) return operands.every(isNumber);
     const local = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return local && isInitializedLocal(local) ? onlyHoldsNumbers(local) : isTypedNumber(node);
   };

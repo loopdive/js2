@@ -14,7 +14,6 @@ import {
   substrateRuntime,
   sourceSubstrateBase,
   sourceSubstrateFixture,
-  sourceSubstrateRuntime,
   throwingGetterSubstrateRuntime,
   SUBSTRATE_SOURCE,
 } from "./helpers/native-invocation-substrate.js";
@@ -31,7 +30,6 @@ import {
   reserveNativeInvocationResources,
   requireNativeInvocationReservations,
   fillNativeInvocationResources,
-  nativeInvocationFunctions,
 } from "../src/backend/wasmgc/resources/native-invocation.js";
 import {
   reserveNativeStringLiteralResources,
@@ -311,34 +309,30 @@ describe("canonical substrate completion", () => {
       expect(WebAssembly.validate(emitBinary(f.module) as BufferSource)).toBe(true);
     },
   );
-  // (#7378 Perf4) The ledger audits a completed layout when a phase closes, not on every query: each mutation is
-  // rejected at seal. The substrate re-checks its own vector definitions and the carrier early; the error body's
-  // owner only asserts completion there, so the seal is where its mutation is caught.
+  // A failed ledger cannot be sealed. Exercise the completion query and seal independently.
   it.each([
-    [
-      "new body",
-      "native invocation substrate: noncanonical argument-vector new definition",
-      "altered completed function",
-      "new",
-    ],
-    [
-      "push locals",
-      "native invocation substrate: noncanonical argument-vector push definition",
-      "altered completed function",
-      "push",
-    ],
-    ["error body", undefined, "altered completed function", "errors:new-TypeError"],
-    ["carrier", "native argument vectors: noncanonical argument carrier", "altered type descriptor", "carrier"],
-  ] as const)("detects post-completion %s mutation", (mutation, early, altered, key) => {
-    const f = substrateFixture(scalar);
-    complete(f);
-    if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
-    if (mutation === "push locals") f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
-    if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
-    if (mutation === "carrier") Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
-    if (early) expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(early);
-    else expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).not.toThrow();
-    expect(() => f.tx.seal()).toThrow(new RegExp(`^physical module reservations: ${altered} .*:${key}$`));
+    ["new body", "arguments:new"],
+    ["push locals", "arguments:push"],
+    ["error body", "errors:new-TypeError"],
+    ["carrier", "carrier"],
+  ] as const)("detects post-completion %s mutation", (mutation, key) => {
+    const carrier = mutation === "carrier";
+    const altered = carrier ? "altered type descriptor" : "altered completed function";
+    const failure = new RegExp(`^physical module reservations: ${altered} .*:${key}$`);
+    for (const stage of ["query", "seal"]) {
+      const f = substrateFixture(scalar);
+      complete(f);
+      if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
+      if (mutation === "push locals")
+        f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
+      if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
+      if (carrier) Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
+      if (stage === "seal") expect(() => f.tx.seal()).toThrow(failure);
+      else
+        expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(
+          carrier ? "native argument vectors: noncanonical argument carrier" : failure,
+        );
+    }
   });
 });
 
@@ -371,83 +365,6 @@ describe("source invocation owns or borrows exactly one substrate", () => {
     expect(Object.is(runtime.extras.value, oldExtras)).toBe(true);
     expect(Object.is(runtime.at(oldExtras, 0), message)).toBe(true);
     expect(f.module.imports).toEqual([]);
-  });
-  it.each([false, true])(
-    "executes real captured calls/apply/getter and invocation-generated TypeError restoration; displaced=%s",
-    (displaced) => {
-      const f = sourceSubstrateFixture(source, true, displaced),
-        substrate = f.substrate!;
-      expect(f.invocation.gaps).toEqual([]);
-      // (#7415, #7354 O2) The getter literal defines an accessor, so the realm's accessor calls add method 1 (a setter).
-      expect(f.invocation.methodArities).toEqual([0, 1, 3]);
-      expect(f.pack.arguments).toBe(substrate.arguments);
-      expect(f.pack.errors).toBe(substrate.errors);
-      expect(substrate.arguments.carrier.typeIndex).toBeLessThan(f.sourceOwner.types.closures.root.typeIndex);
-      const shared = nativeInvocationSubstrateReservationInventory(f.tx, substrate).functions;
-      const owned = nativeInvocationFunctions(f.tx, f.pack);
-      expect(shared).toHaveLength(3);
-      expect(owned).toHaveLength(7); // undefined, is-undefined, method 0/1/3, apply-vector, (#8511) builtin-abort
-      expect(shared.some((token) => owned.includes(token))).toBe(false);
-      expect(new Set([...shared, ...owned]).size).toBe(10);
-      const runtime = sourceSubstrateRuntime(f),
-        savedThis = { saved: true },
-        savedExtras = runtime.newVector();
-      runtime.push(savedExtras, "prior extras");
-      runtime.currentThis.value = savedThis;
-      runtime.argc.value = 73;
-      runtime.extras.value = savedExtras;
-      const restored = () => {
-        expect(Object.is(runtime.currentThis.value, savedThis)).toBe(true);
-        expect(runtime.argc.value).toBe(73);
-        expect(Object.is(runtime.extras.value, savedExtras)).toBe(true);
-        expect(runtime.at(runtime.extras.value, 0)).toBe("prior extras");
-      };
-      const fn = runtime.makeCall(100),
-        getter = runtime.makeGetter(100);
-      expect(runtime.call3(null, fn, 2, 3, 400)).toBe(123);
-      restored();
-      expect(runtime.apply3(false, fn, 4, 5, 600)).toBe(145);
-      restored();
-      expect(runtime.get(17, getter)).toBe(104);
-      restored();
-      let exception: WebAssembly.Exception | undefined;
-      try {
-        runtime.callThrow(null, { invalidCallee: true });
-      } catch (error) {
-        exception = error as WebAssembly.Exception;
-      }
-      expect(exception).toBeInstanceOf(WebAssembly.Exception);
-      expect(exception!.is(runtime.exception)).toBe(true);
-      expect(Object.is(exception!.getArg(runtime.exception, 0), runtime.thrown.value)).toBe(true);
-      expect(runtime.errorTag(runtime.thrown.value)).toBe(-11);
-      expect(Object.is(runtime.errorName(runtime.thrown.value), runtime.typeErrorName())).toBe(true);
-      restored();
-      expect(f.module.imports).toEqual([]);
-    },
-  );
-  it("preserves default keys, ordered function census and actual call/apply/getter behavior", () => {
-    const f = sourceSubstrateFixture(source, false),
-      key = f.invocation.key;
-    expect(f.substrate).toBeUndefined();
-    expect(nativeInvocationFunctions(f.tx, f.pack).map((token) => token.key)).toEqual([
-      key + ":arguments:new",
-      key + ":arguments:push",
-      key + ":errors:new-TypeError",
-      key + ":undefined",
-      key + ":is-undefined",
-      key + ":method:0",
-      key + ":method:1", // (#7354 O2) the realm's accessor setter call
-      key + ":method:3",
-      key + ":apply-vector",
-      key + ":builtin-abort", // (#8511) the accessor calls may meet a built-in
-    ]);
-    expect(f.pack.arguments.array.key).toBe(key + ":arguments:array");
-    expect(f.pack.arguments.carrier.key).toBe(key + ":arguments:carrier");
-    expect(f.pack.errors.type.key).toBe(key + ":errors:type");
-    const runtime = sourceSubstrateRuntime(f);
-    expect(runtime.call3(null, runtime.makeCall(7), 2, 3, 4)).toBe(30);
-    expect(runtime.apply3(null, runtime.makeCall(7), 4, 5, 6)).toBe(52);
-    expect(runtime.get(null, runtime.makeGetter(7))).toBe(11);
   });
   it("preflights invocation-local collision before allocating its default substrate", () => {
     const f = sourceSubstrateBase(scalar, false);

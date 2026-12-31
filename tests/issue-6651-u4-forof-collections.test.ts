@@ -21,27 +21,13 @@
  *    `{Map,WeakMap}/iterator-item-{first,second}-entry-returns-abrupt.js`.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-type Compiled = {
-  success: boolean;
-  binary: Uint8Array;
-  errors?: unknown;
-  imports?: unknown[];
-};
-
-async function run(src: string, js = false): Promise<unknown> {
-  const r = (await compile(src, {
-    fileName: js ? "t.js" : "t.ts",
-    allowJs: js,
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-  })) as unknown as Compiled;
-  expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
-  expect(r.imports ?? []).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+/** What `test` answers, which has to be what it answers in Node. */
+async function run(source: string): Promise<unknown> {
+  const { js2, node } = await bothAnswers(source, "test", [], { skipSemanticDiagnostics: true });
+  expect(js2).toBe(node);
+  return js2;
 }
 
 describe("#6651 U4 · 1 · aliased module arrays share one element carrier", () => {
@@ -60,7 +46,7 @@ export function test() {
   if (second === third) r += 1000;
   return r;
 }`;
-    expect(await run(src, true)).toBe(1111);
+    expect(await run(src)).toBe(1111);
   });
 
   it("GUARD: same-domain aliasing keeps its numeric carrier", async () => {
@@ -68,7 +54,7 @@ export function test() {
 var b = [3, 4];
 a = b;
 export function test() { return a[0] * 10 + a[1] + (a === b ? 100 : 0); }`;
-    expect(await run(src, true)).toBe(134);
+    expect(await run(src)).toBe(134);
   });
 });
 

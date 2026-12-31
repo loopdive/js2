@@ -34,6 +34,7 @@
  *   the call-dispatch chain and must not have pulled any of them off their
  *   static fast paths.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -49,11 +50,10 @@ async function runStandalone(source: string): Promise<unknown> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     deferTopLevelInit: true,
-    hostBridge: "always",
   });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const exports = instance.exports as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const exports = wrapCompiledExports(r, instance) as Record<string, () => unknown>;
   exports.__module_init?.();
   return exports.test?.();
 }

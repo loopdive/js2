@@ -17,7 +17,7 @@ import { classHome, classRecordName } from "../classes/class-record.js";
 import { DERIVED_FRAME_NAMES, THIS_BINDINGS, type FrameScope } from "../classes/derived-constructors.js";
 import { instanceInitializerName } from "../classes/class-initializer-units.js";
 import type { GuardedKeyContext } from "../dynamic/guarded-keys.js";
-import { throwRealmError } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { boundThis } from "../functions/this-binding.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "../lowering/reference-forms.js";

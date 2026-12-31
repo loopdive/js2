@@ -19,6 +19,7 @@ import { preparedIrCallableSignature } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "../program-runtime-abi.js";
 import {
   PreparedIrProgramInvariantError,
+  type PreparedIrAbiEntry,
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
@@ -64,6 +65,7 @@ function contradictory(): PreparedIrProgramInvariantError {
 export function planF64Leaves(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
+  entries: ReadonlyMap<ProgramAbiPlanEntry["id"], PreparedIrAbiEntry>,
   supplemental: readonly ProgramAbiPlanEntry[],
 ): readonly PhysicalF64Leaf[] {
   const selecting = projection.prepared.manifest.providers.filter((provider) => f64LeafSymbol(provider) !== undefined);
@@ -71,10 +73,13 @@ export function planF64Leaves(
   const canonical = selecting.every((provider) => canonicalProvider(RUNTIME_PROVIDERS, provider));
   if (symbols.size !== selecting.length || !canonical) throw contradictory();
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row]));
   let order = 0;
-  for (const occupied of [...program.abi.entries.map((row) => row.plan), ...supplemental])
-    if (occupied.order.sourceOrder === anchor.order) order = Math.max(order, occupied.order.declarationOrder + 1);
+  if (symbols.size) {
+    for (const { plan } of program.abi.entries)
+      if (plan.order.sourceOrder === anchor.order) order = Math.max(order, plan.order.declarationOrder + 1);
+    for (const { order: position } of supplemental)
+      if (position.sourceOrder === anchor.order) order = Math.max(order, position.declarationOrder + 1);
+  }
   const leaves = f64LeafClosure(symbols).map(({ ref, arity }): PhysicalF64Leaf => {
     const id = preparedIrRuntimeCallableBindingId(program.inventory, ref);
     const existing = entries.get(id);

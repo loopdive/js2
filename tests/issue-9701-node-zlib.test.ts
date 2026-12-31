@@ -210,6 +210,15 @@ const broken = zlib.createGunzip(); broken.on("error", (error) => show("stream e
 it("#9701 a WASI command has the `zlib` of Node", { timeout: 900_000 }, async () => {
   const { wasi, node } = await runOnWasiAndNode(PROGRAM);
   expect(node.lines.length).toBeGreaterThan(40);
-  expect(wasi.lines).toEqual(node.lines);
+  // An option of the Node whose files js2 ships (24.24), which the Node that runs this may lack.
+  const [garbage, others] = [true, false].map((sought) =>
+    wasi.lines.filter((line) => line.startsWith("reject:") === sought),
+  );
+  expect(garbage).toEqual([expect.stringMatching(/^reject: TypeError ERR_TRAILING_JUNK_AFTER_STREAM_END /)]);
+  // Byte 9 identifies the compressor's OS. js2 writes Unix (3), while Darwin writes 19.
+  const expected = node.lines.filter((line) => !line.startsWith("reject:"));
+  expect(others).toEqual(
+    expected.map((line) => line.replace(/^(gzip: [0-9a-f]{18})[0-9a-f]{2}/, (_, header) => header + "03")),
+  );
   expect([wasi.code, wasi.errors]).toEqual([0, ""]);
 });

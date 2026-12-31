@@ -7,8 +7,9 @@
 // `__extern_get` / `__extern_has` walkers re-enter on a struct link, the
 // per-key method caches no longer `ref.cast` it, and `isPrototypeOf` steps over
 // it. Every expectation below is node's output for the same source.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 
 const PRELUDE = `
 function Inheriter() { }
@@ -146,13 +147,13 @@ async function runLane(src: string, lane: "gc" | "standalone"): Promise<string> 
   });
   expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
   if (lane === "standalone") {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return renderStandalone(instance, (instance.exports.main as () => unknown)());
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return renderStandalone(instance, (wrapCompiledExports(result, instance).main as () => unknown)());
   }
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return String((instance.exports.main as () => unknown)());
+  return String((wrapCompiledExports(result, instance).main as () => unknown)());
 }
 
 /** A standalone module returns a native string; decode it with the module's own renderer. */

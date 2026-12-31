@@ -1,42 +1,40 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#9058) The Number element of a TypedArray, read or written at the site of the access: one call that takes and gives
- * plain numbers, in front of the access as it is for every other object, key and value. Only a program that holds
- * TypedArrays has it.
- */
+/** (#9058, #10594) Share the numeric key across ordinary and typed element probes. */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { numberOrNaN, whereNumber } from "./dynamic-index-operations.js";
 import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
+import { probeRead } from "./dynamic-read-probes.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, F64, booleanConst, booleanOf } from "./dynamic-value-types.js";
+import { BOOLEAN, booleanConst, booleanOf } from "./dynamic-value-types.js";
 
-/**
- * Whether `site` may be an element read or a plain write of a Number. A receiver of its own (Reflect.get, Reflect.set)
- * and a write that answers whether it succeeded (Reflect.set) ask more than the element.
- */
-function mayBeElement(b: MemberAccessBuilders, { recv, key, mode }: MemberSite): boolean {
-  if (b.typedArrayWrite === undefined || mode.kind === "delete" || mode.receiver !== undefined) return false;
-  if (mode.kind === "write" && (mode.failure === "answer" || !b.kindsOf(mode.value).includes("number"))) return false;
-  return b.kindsOf(recv).includes("object") && b.kindsOf(key).includes("number");
+/** Read a numeric TypedArray element. NaN also denotes a miss, so let the full Get decide. */
+function typedRead(b: MemberAccessBuilders, { instr, recv }: MemberSite, index: IrValueId, other: Arm): Arm {
+  const [element, found] = [b.fresh(), b.fresh()];
+  return (result) => [
+    realmCall("js.object.typed-array-read-number", [recv, index], element),
+    booleanOf("f64.eq", element, element, found),
+    b.branch(found, (r) => [b.intrinsic(instr, "js.number.box", [element], r)], other, result, b.carrier),
+  ];
 }
 
-/** `site` into `result`: the Number element of a TypedArray where it is one, else `other`. */
 export function typedElementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
-  if (mode.kind === "delete" || !mayBeElement(b, site)) return other(result);
-  const [index, found] = [b.fresh(), b.fresh()];
-  const toIndex = numberOrNaN(b, instr, key, index);
+  if (mode.kind === "delete" || mode.receiver !== undefined) return other(result);
+  const keys = b.kindsOf(key);
+  if (!keys.includes("number") || !b.kindsOf(recv).includes("object")) return other(result);
   if (mode.kind === "read") {
-    const element = b.fresh();
-    return [
-      ...toIndex,
-      realmCall("js.object.typed-array-read-number", [recv, index], element),
-      // NaN is what no element gives.
-      booleanOf("f64.eq", element, element, found),
-      b.branch(found, (r) => [b.intrinsic(instr, "js.number.box", [element], r)], other, result, b.carrier),
-    ];
+    const dense = !mode.denseMiss && keys.length === 1 && b.objects.realmFamilies.has("array") && !forcesMiss();
+    if (!dense && !b.typedArrayWrite) return other(result);
+    const index = b.fresh();
+    const fallback = b.typedArrayWrite ? typedRead(b, site, index, other) : other;
+    const read = dense ? probeRead(b, "js.object.dense-element", recv, index, fallback) : fallback;
+    return [...numberOrNaN(b, instr, key, index), ...read(result)];
   }
+  if (!b.typedArrayWrite || mode.failure === "answer" || !b.kindsOf(mode.value).includes("number"))
+    return other(result);
+  const [index, found] = [b.fresh(), b.fresh()];
   const write: Arm = (r) => {
     const number = b.fresh();
     return [
@@ -45,7 +43,7 @@ export function typedElementOr(b: MemberAccessBuilders, site: MemberSite, other:
     ];
   };
   return [
-    ...toIndex,
+    ...numberOrNaN(b, instr, key, index),
     ...whereNumber(b, instr, mode.value, write, (r) => [booleanConst(false, r)], found, BOOLEAN),
     b.branch(found, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], other, result, b.carrier),
   ];

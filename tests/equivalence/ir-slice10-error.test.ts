@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
+import { compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
   it("(a) new Error('msg').message returns the message string", async () => {
@@ -25,10 +25,8 @@ describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
         return e.message;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe("oops");
-    expect(legacyResult).toBe("oops");
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe("oops");
   });
 
   it("(b) new TypeError('msg').message returns the message string", async () => {
@@ -38,10 +36,8 @@ describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
         return e.message;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe("bad type");
-    expect(legacyResult).toBe("bad type");
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe("bad type");
   });
 
   it("(c) new RangeError('msg').message returns the message string", async () => {
@@ -51,10 +47,8 @@ describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
         return e.message;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe("out of range");
-    expect(legacyResult).toBe("out of range");
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe("out of range");
   });
 
   it("(d) new Error() with no arg returns empty message", async () => {
@@ -64,10 +58,8 @@ describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
         return e.message;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe("");
-    expect(legacyResult).toBe("");
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe("");
   });
 
   it("(e) try { throw new Error('m') } catch (e) { return e.message } — composition with slice 9", async () => {
@@ -80,9 +72,7 @@ describe("IR slice 10 — Error classes through IR (#1169l, step D)", () => {
         }
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe("caught");
-    expect(legacyResult).toBe("caught");
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe("caught");
   });
 });

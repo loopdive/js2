@@ -25,9 +25,7 @@ const ENV_STUB = {
 
 async function compileNativeRuntime(source: string): Promise<Record<string, unknown>> {
   const result = await compile(source, {
-    fast: true,
     nativeStrings: true,
-    testRuntime: true,
     fileName: "issue-1105-at-oob.ts",
   });
   expect(result.success, result.errors.map((err) => err.message).join("\n")).toBe(true);

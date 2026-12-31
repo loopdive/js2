@@ -45,6 +45,7 @@ function dense<T>(values: readonly T[], label: string, visit: (value: T) => void
     visit(values[index]!);
   }
 }
+const PLAIN_FIELD = { enumerable: true, writable: true, configurable: true };
 function plainRecipeData(value: unknown, active = new Set<object>()): unknown {
   if (value === null || typeof value !== "object") {
     if (typeof value === "function" || typeof value === "symbol") fail("non-data recipe value");
@@ -60,8 +61,8 @@ function plainRecipeData(value: unknown, active = new Set<object>()): unknown {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (typeof key !== "string" || !("value" in descriptor)) fail("non-data recipe field");
     const copied = plainRecipeData(descriptor.value, active);
-    if (Array.isArray(result) && key === "length") result.length = copied as number;
-    else Object.defineProperty(result, key, { value: copied, enumerable: true, writable: true, configurable: true });
+    if (key === "__proto__") Object.defineProperty(result, key, { ...PLAIN_FIELD, value: copied });
+    else (result as Record<string, unknown>)[key] = copied;
   }
   active.delete(value);
   return result;
@@ -90,6 +91,7 @@ function extensibleSelfRoot(shape: Extract<NativeDeclaredType, { kind: "struct" 
   if (typeof shape.name !== "string" || (("parent" in shape || "final" in shape) && !extensible))
     fail("self fields require a plain final struct or explicit extensible root");
   const keys = extensible ? ["kind", "name", "fields", "parent", "final"] : ["kind", "name", "fields"];
+  if (shape.role === "js-object") keys.push("role");
   if (Object.keys(shape).some((key) => !keys.includes(key))) fail("unknown self struct descriptor field");
   return extensible;
 }
@@ -339,6 +341,7 @@ export function executeNativeResourceRecipeWithSignatures(
       if (hasSelfFields(row.shape, row.key)) {
         const definition: SelfReferentialStructDefinition = {
           name: row.shape.name as string,
+          ...(row.shape.role === "js-object" && { role: row.shape.role }),
           fields: row.shape.fields.map((field) => ({
             name: field.name,
             mutable: field.mutable,

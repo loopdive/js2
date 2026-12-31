@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compileToWasm } from "./standalone-helpers.js";
 
-describe("for-await-of (compiled as regular for-of)", () => {
+describe("for-await-of", () => {
   it("for await...of iterates an array of numbers", async () => {
     const src = `
       async function sumArray(arr: number[]): Promise<number> {
@@ -11,12 +11,12 @@ describe("for-await-of (compiled as regular for-of)", () => {
         }
         return total;
       }
-      export function main(): number {
-        return sumArray([1, 2, 3, 4]) as any as number;
+      export async function main(): Promise<number> {
+        return await sumArray([1, 2, 3, 4]);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(10);
+    expect(await exports.main()).toBe(10);
   });
 
   it("for await...of with let binding", async () => {
@@ -28,12 +28,12 @@ describe("for-await-of (compiled as regular for-of)", () => {
         }
         return count;
       }
-      export function main(): number {
-        return countItems([10, 20, 30]) as any as number;
+      export async function main(): Promise<number> {
+        return await countItems([10, 20, 30]);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(3);
+    expect(await exports.main()).toBe(3);
   });
 
   it("for await...of with string iteration", async () => {
@@ -45,12 +45,12 @@ describe("for-await-of (compiled as regular for-of)", () => {
         }
         return n;
       }
-      export function main(): number {
-        return countChars("hello") as any as number;
+      export async function main(): Promise<number> {
+        return await countChars("hello");
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(5);
+    expect(await exports.main()).toBe(5);
   });
 
   it("for await...of with accumulation", async () => {
@@ -62,11 +62,11 @@ describe("for-await-of (compiled as regular for-of)", () => {
         }
         return result;
       }
-      export function main(): number {
-        return product([2, 3, 5]) as any as number;
+      export async function main(): Promise<number> {
+        return await product([2, 3, 5]);
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(30);
+    expect(await exports.main()).toBe(30);
   });
 });

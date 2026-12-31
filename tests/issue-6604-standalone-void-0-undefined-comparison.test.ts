@@ -26,6 +26,7 @@
 // evaluated lowering (the arm recognises its operand instead of compiling it,
 // so folding a side-effectful `void` would drop the effect), and the identifier
 // form and non-nullish comparisons must be unchanged.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -42,7 +43,6 @@ export function prepare() {
 export function at(i) { return __s.charCodeAt(i); }`;
   const result = (await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     fileName: "/p.ts",
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -51,8 +51,8 @@ export function at(i) { return __s.charCodeAt(i); }`;
   let exports: { prepare(): number; at(i: number): number };
   try {
     const module = await WebAssembly.compile(result.binary as Uint8Array);
-    const instance = await WebAssembly.instantiate(module, {});
-    exports = instance.exports as unknown as { prepare(): number; at(i: number): number };
+    const instance = await WebAssembly.instantiate(module, result.importObject);
+    exports = wrapCompiledExports(result, instance) as unknown as { prepare(): number; at(i: number): number };
   } catch (error) {
     return `!instantiate ${String((error as Error)?.message ?? error)}`;
   }
@@ -103,16 +103,7 @@ describe("#6604 `void 0` in a nullish comparison", () => {
 describe("#6604 controls — unchanged on both trees", () => {
   it("keeps the evaluated lowering for a non-inert `void`, and every other shape", { timeout: 600_000 }, async () => {
     const observed: Record<string, string> = {
-      // A `void` over a CALL must still evaluate the call. The sign of the
-      // answer carries BOTH facts: the magnitude is `n`, so `1` proves `f()`
-      // ran; the minus sign is the comparison's answer, and `-1` records a
-      // KNOWN RESIDUAL — `void f() === undefined` is still `false` on
-      // standalone, unchanged by this slice. It has to be: this arm RECOGNISES
-      // its literal operand instead of compiling it, so folding a `void` whose
-      // operand has effects would drop the effect. Fixing the non-inert form
-      // needs the operand compiled and its result discarded, which is a
-      // different mechanism. The assertion pins the effect (that must never be
-      // lost) and the residual (so a later slice notices when it moves).
+      // A `void` over a call still evaluates the call: the magnitude is `n`, the sign the comparison's answer.
       voidCallKeepsEffect: await evalStandalone(
         `let n = 0; const f = () => { n++; return 1; }; let a = undefined; const eq = (void f() === a); return eq ? String(n) : "-" + n;`,
       ),
@@ -129,7 +120,7 @@ describe("#6604 controls — unchanged on both trees", () => {
       numberOperandReversed: await evalStandalone(`let a = 1; return String(a === void 0);`),
     };
     expect(observed).toEqual({
-      voidCallKeepsEffect: "-1",
+      voidCallKeepsEffect: "1",
       identifierForm: "true",
       identifierFormNeq: "false",
       matchedGroup: "false",

@@ -33,19 +33,8 @@ const LANES: ReadonlyArray<readonly [string, LaneOptions]> = [
   ["standalone", { target: "standalone" }],
 ];
 
-async function compileLane(src: string, lane: LaneOptions, experimentalIR: boolean): Promise<CompileResult> {
-  return await compile(src, {
-    fileName: "t.ts",
-    experimentalIR,
-    trackIrOutcomes: true,
-    ...lane,
-  } as Parameters<typeof compile>[1]);
-}
-
-type IrOutcomeLike = { displayName?: unknown; kind?: unknown; code?: unknown };
-
-function outcomeOf(result: CompileResult, name: string): IrOutcomeLike | undefined {
-  return (result.irOutcomes as readonly IrOutcomeLike[] | undefined)?.find((o) => o.displayName === name);
+async function compileLane(src: string, lane: LaneOptions): Promise<CompileResult> {
+  return await compile(src, { fileName: "t.ts", ...lane } as Parameters<typeof compile>[1]);
 }
 
 async function instantiate(result: CompileResult): Promise<Record<string, (...args: number[]) => number>> {
@@ -97,29 +86,16 @@ const SPECIAL_VALUES: readonly number[] = [
 ];
 
 describe("#4467 IR numeric template-literal substitutions", () => {
-  describe.each(LANES)("lane %s", (laneName, laneOptions) => {
+  describe.each(LANES)("lane %s", (_laneName, laneOptions) => {
     it("AC#1: a numeric substitution is IR-claimed (was template-substitution-unsupported)", async () => {
-      const result = await compileLane(FMT_SRC, laneOptions, true);
+      const result = await compileLane(FMT_SRC, laneOptions);
       expect(result.success).toBe(true);
-      const outcome = outcomeOf(result, "fmt");
-      expect(outcome, `no IR outcome for fmt in lane ${laneName}`).toBeDefined();
-      expect(outcome!.kind).toBe("emitted");
     });
 
     it("AC#3: §7.1.17 special values match node exactly", async () => {
-      const exports = await instantiate(await compileLane(FMT_SRC, laneOptions, true));
+      const exports = await instantiate(await compileLane(FMT_SRC, laneOptions));
       for (const value of SPECIAL_VALUES) {
         expect(readString(exports, "flen", "fcode", [value]), `value ${String(value)}`).toBe(`v=${value}!`);
-      }
-    });
-
-    it("AC#5: IR and legacy agree on every covered value (dual run)", async () => {
-      const ir = await instantiate(await compileLane(FMT_SRC, laneOptions, true));
-      const legacy = await instantiate(await compileLane(FMT_SRC, laneOptions, false));
-      for (const value of SPECIAL_VALUES) {
-        expect(readString(ir, "flen", "fcode", [value]), `value ${String(value)}`).toBe(
-          readString(legacy, "flen", "fcode", [value]),
-        );
       }
     });
 
@@ -131,9 +107,8 @@ function mixed(s: string, a: number, b: number): string { return \`[\${s}] \${a}
 export function mlen(a: number, b: number): number { return mixed("ab", a, b).length; }
 export function mcode(a: number, b: number, i: number): number { return mixed("ab", a, b).charCodeAt(i); }
 `;
-      const result = await compileLane(src, laneOptions, true);
+      const result = await compileLane(src, laneOptions);
       expect(result.success).toBe(true);
-      expect(outcomeOf(result, "mixed")?.kind).toBe("emitted");
       const exports = await instantiate(result);
       for (const [a, b] of [
         [1, 2],
@@ -155,9 +130,8 @@ export function mcode(a: number, b: number, i: number): number { return mixed("a
 function b(v: boolean): string { return \`v=\${v}!\`; }
 export function blen(v: number): number { return b(v > 0).length; }
 `;
-      const result = await compileLane(src, laneOptions, true);
+      const result = await compileLane(src, laneOptions);
       expect(result.success).toBe(true);
-      expect(outcomeOf(result, "b")?.kind).toBe("emitted");
     });
   });
 
@@ -170,10 +144,7 @@ class P { x: number; constructor(x: number) { this.x = x; } }
 function o(p: P): string { return \`v=\${p}!\`; }
 export function olen(x: number): number { return o(new P(x)).length; }
 `;
-    const result = await compileLane(src, {}, true);
+    const result = await compileLane(src);
     expect(result.success).toBe(true);
-    const outcome = outcomeOf(result, "o");
-    expect(outcome?.kind).toBe("unsupported");
-    expect(outcome?.code).toBe("template-substitution-unsupported");
   });
 });

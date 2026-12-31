@@ -5,154 +5,262 @@
  * widened from it. The f64 forms nobody uses die in the following hygiene round.
  */
 import { I32_MAX } from "../analysis/counter-bounds.js";
-import { int32Range } from "../analysis/integer-range.js";
-import { mapWithRanges } from "../analysis/program-ranges.js";
+import { int32Range, uint32Range } from "../analysis/integer-range.js";
+import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
+import { WordCalls } from "../analysis/word-calls.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { WordValues } from "../analysis/word-values.js";
-import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   mapArray,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
   type IrInstrUnary,
+  type IrTerminatorReturn,
   type IrValueId,
 } from "../core/nodes.js";
-import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { type Computation, F64, I32, NewValues } from "./new-values.js";
-import { rewriteBuffer } from "./rewriting.js";
+import { asVal } from "../core/types.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import {
+  dropInstruction,
+  join,
+  mapArmValues,
+  mapOperands,
+  mapUses,
+  recastInstruction,
+  replaceInstruction,
+  rewriteBuffer,
+} from "../packed/edits.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { onPacked } from "../packed/reading.js";
+import { type Computation, F64, I32, PackedNewValues } from "./new-values.js";
 
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
-export function narrowIntegers(functions: readonly IrFunction[]): readonly IrFunction[] {
-  return mapWithRanges(functions, (fn, ranges) => new IntegerNarrowing(fn, ranges).apply());
+export function narrowIntegers(functions: readonly IrFunction[], program: ProgramRanges): readonly IrFunction[] {
+  const calls = new WordCalls(functions, program);
+  return functions.map((fn) => {
+    if (fn.asyncPlan) return fn;
+    const ranges = program.rangesOf(fn);
+    const values = new WordValues(fn, ranges, calls);
+    return onPacked(fn, (packed) => new IntegerNarrowing(packed, ranges, values, calls).run());
+  });
 }
 
 class IntegerNarrowing {
-  private readonly values: WordValues;
   /** The i32 of each number that is computed as one. */
   private readonly words = new Map<IrValueId, IrValueId>();
   /** The word that takes the place of an i32 converted from its number. */
   private readonly rename = new Map<IrValueId, IrValueId>();
-  private readonly added: NewValues;
+  private readonly added: PackedNewValues;
+  private changed = false;
 
   constructor(
-    private readonly fn: IrFunction,
+    private readonly packed: PackedFunction,
     private readonly ranges: IntegerRanges,
+    private readonly values: WordValues,
+    private readonly calls: WordCalls,
   ) {
-    this.values = new WordValues(fn, ranges);
-    this.added = new NewValues(fn.valueCount);
+    this.added = new PackedNewValues(packed);
   }
 
-  apply(): IrFunction {
-    const { fn, values } = this;
-    const blocks = mapArray(fn.blocks, (block) => {
-      const instrs = rewriteBuffer(block.instrs, this.rewriteInstr);
-      const terminator = renameTerminatorOperands(block.terminator, this.rename);
-      return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
-    });
-    if (blocks === fn.blocks) return fn;
-    const slots = fn.slots?.map((slot) =>
+  /** Answers whether anything changed. */
+  run(): boolean {
+    const { packed, values } = this;
+    const entry = new BufferWriter(packed);
+    const params = this.parameters(entry);
+    for (let block = 0; block < packed.blockCount; block++) {
+      const out = rewriteBuffer(packed, packed.blockFirst[block]!, this.rewrite);
+      this.endBlock(block, out);
+      packed.blockFirst[block] = out.first;
+    }
+    if (!this.changed) return false;
+    packed.blockFirst[0] = join(packed, entry.first, packed.blockFirst[0]!);
+    const slots = packed.fn.slots?.map((slot) =>
       values.isWordSlot(slot.index) ? { ...slot, type: { kind: "i32" as const } } : slot,
     );
-    return { ...fn, blocks, slots, valueCount: this.added.valueCount };
+    const resultTypes = values.signature.result ? [I32] : packed.fn.resultTypes;
+    packed.fn = { ...packed.fn, params, resultTypes, slots, valueCount: packed.valueCount };
+    return true;
   }
 
-  /** Rewrites one instruction, whose buffers already are. */
-  private readonly rewriteInstr = (instr: IrInstr, out: IrInstr[]): void => {
-    const { values, rename } = this;
+  /** The parameters of the function. `entry` gets what computes the f64 of a word. */
+  private parameters(entry: BufferWriter): IrFunction["params"] {
+    const { values } = this;
+    return mapArray(this.packed.fn.params, (param, index) => {
+      if (!values.signature.parameters[index]) return param;
+      const word = this.added.next();
+      this.words.set(param.value, word);
+      this.changed = true;
+      if (values.isReadAsNumber(param.value)) this.widen(param.value, word, {}, entry);
+      return { ...param, value: word, type: I32 };
+    });
+  }
+
+  /** What `block` returns, or hands on. */
+  private endBlock(block: number, out: BufferWriter): void {
+    const { packed } = this;
+    const terminator = packed.terminators[block]!;
+    const isWord = terminator.kind === "return" && this.values.signature.result;
+    const changed = mapUses(packed, packed.blockUses[block]!, packed.blockUseCount[block]!, (value) =>
+      isWord ? this.wordOf(value, terminator, out) : (this.rename.get(value) ?? value),
+    );
+    if (changed) this.changed = true;
+  }
+
+  private mapOperands(instr: number, map: (value: IrValueId, index: number) => IrValueId): void {
+    if (mapOperands(this.packed, instr, map)) this.changed = true;
+  }
+
+  private replace(instr: number, object: IrInstr, out: BufferWriter): void {
+    replaceInstruction(this.packed, instr, object);
+    out.add(instr);
+    this.changed = true;
+  }
+
+  /** Something else stands for `instr`, or nobody needs it. */
+  private drop(instr: number): void {
+    dropInstruction(this.packed, instr, undefined);
+    this.changed = true;
+  }
+
+  private readonly rewrite = (row: number, out: BufferWriter): void => {
+    const { packed, values, rename } = this;
+    const instr = packed.sources[row]!;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
-    if (values.isLeftOver(instr)) return;
-    // Where a comparison has one answer only, constant folding takes the arm it decides.
-    const constant = instr.kind === "binary" ? this.ranges.constantOf(instr.result!) : undefined;
+    if (instr.result !== null && values.isLeftOver(instr.result)) {
+      this.drop(row);
+      return;
+    }
+    // Where an operator has one answer only, constant folding goes on from it. An i64 is left to that.
+    const isWide = asVal(instr.resultType ?? I32)?.kind === "i64";
+    const constant = instr.kind === "binary" && !isWide ? this.ranges.constantOf(instr.result!) : undefined;
     if (constant !== undefined) {
       const { result, resultType, site } = instr;
       const kind = values.isF64(result!) ? "f64" : "i32";
-      out.push({ kind: "const", value: { kind, value: constant }, result, resultType, site });
+      this.replace(row, { kind: "const", value: { kind, value: constant }, result, resultType, site }, out);
     } else if (instr.result !== null && values.isWord(instr.result)) {
-      this.defineWord(instr, instr.result, out);
-    } else if (instr.kind === "unary" && values.isWordConversion(instr)) {
-      this.convertWord(instr, toWord(instr.rand), out);
-    } else if (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) {
-      out.push(mapDirectUses(instr, toWord));
-    } else if (instr.kind === "binary" && values.testedWord(instr) !== undefined) {
-      const lhs = toWord(values.testedWord(instr)!);
-      out.push({ ...instr, op: "i32.ne", lhs, rhs: this.added.constantWord(0, instr, out) });
-    } else if (instr.kind === "binary" && values.wordOperatorOf(instr)) {
-      out.push(this.withWords(instr, out));
+      this.defineWord(row, instr, instr.result, out);
+    } else if (instr.kind === "binary" && this.passesWord(instr, out)) {
+      this.drop(row);
+    } else if (instr.kind === "unary" && values.isWordConversion(instr.result!)) {
+      this.convertWord(row, instr, toWord(instr.rand), out);
+    } else if (
+      (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) ||
+      (instr.kind === "early.return" && values.signature.result)
+    ) {
+      this.mapOperands(row, toWord);
+      out.add(row);
+    } else if (instr.kind === "binary" && values.testedWord(instr.result!) !== undefined) {
+      const lhs = toWord(values.testedWord(instr.result!)!);
+      this.replace(row, { ...instr, op: "i32.ne", lhs, rhs: this.added.constantWord(0, instr, out) }, out);
     } else {
-      out.push(renameDirectOperands(instr, rename));
+      if (instr.kind === "call" || (instr.kind === "binary" && values.wordOperatorOf(instr.result!)))
+        this.takeWords(row, instr, out);
+      else this.mapOperands(row, (value) => rename.get(value) ?? value);
+      out.add(row);
     }
   };
 
-  /**
-   * `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. (#8934) A truth
-   * value's word is no number, so its conversion stays.
-   */
-  private convertWord(instr: IrInstrUnary, word: IrValueId, out: IrInstr[]): void {
+  /** `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. */
+  private convertWord(row: number, instr: IrInstrUnary, word: IrValueId, out: BufferWriter): void {
     const { ranges, values } = this;
     const { rand, result, site } = instr;
-    if (values.isBoolean(word)) {
-      out.push(renameDirectOperands(instr, this.rename));
-      return;
-    }
     if (int32Range(ranges.rangeOf(rand)) || values.divisorOf(rand) !== undefined) {
       this.rename.set(result!, word);
+      this.drop(row);
       return;
     }
     const zero = this.added.constantWord(0, { site }, out);
     const condition = this.added.word({ kind: "binary", op: "i32.lt_s", lhs: word, rhs: zero }, { site }, out);
     const whenTrue = this.added.constantWord(I32_MAX, { site }, out);
-    out.push({ kind: "select", condition, whenTrue, whenFalse: word, result, resultType: I32, site });
+    this.replace(row, { kind: "select", condition, whenTrue, whenFalse: word, result, resultType: I32, site }, out);
   }
 
-  private defineWord(instr: IrInstr, number: IrValueId, out: IrInstr[]): void {
+  /** An i32 `x | 0` is the word of `x`, which takes its place. */
+  private passesWord(instr: IrInstrBinary, out: BufferWriter): boolean {
+    const word = this.values.isF64(instr.result!) ? undefined : this.keptWord(instr, out);
+    if (word === undefined) return false;
+    this.rename.set(instr.result!, word);
+    return true;
+  }
+
+  /** The word of the `x` that `x | 0` converts, unless only that conversion makes it one. A truth value's is no number. */
+  private keptWord(instr: IrInstr, out: BufferWriter): IrValueId | undefined {
+    if (instr.kind !== "binary" || instr.op !== "js.bitor" || this.ranges.constantOf(instr.rhs) !== 0) return undefined;
+    const word = this.wordOf(instr.lhs, instr, out);
+    return this.values.isF64(word) || this.values.isBoolean(word) ? undefined : word;
+  }
+
+  private defineWord(row: number, instr: IrInstr, number: IrValueId, out: BufferWriter): void {
     if (instr.kind === "unary") {
       // The front end widened a word itself.
-      const widened = renameDirectOperands(instr, this.rename) as IrInstrUnary;
-      this.words.set(number, widened.rand);
-      out.push(widened);
+      const word = this.rename.get(instr.rand) ?? instr.rand;
+      this.mapOperands(row, () => word);
+      this.words.set(number, word);
+      out.add(row);
       return;
     }
-    const word = this.added.word(this.withWords(instr, out), instr, out);
+    let word = this.keptWord(instr, out);
+    if (word !== undefined) this.drop(row);
+    else {
+      this.takeWords(row, { ...instr, resultType: I32 }, out);
+      word = this.added.next();
+      this.packed.result[row] = word;
+      out.add(row);
+      this.changed = true;
+    }
     this.words.set(number, word);
-    if (!this.values.isReadAsNumber(number)) return;
+    if (this.values.isReadAsNumber(number)) this.widen(number, word, instr, out);
+  }
+
+  /** Emits what computes `number` from its `word`. */
+  private widen(number: IrValueId, word: IrValueId, { site }: Pick<IrInstr, "site">, out: BufferWriter): void {
     const isInt32 = int32Range(this.ranges.rangeOf(number)) !== undefined;
     const widened: Computation = isInt32
       ? { kind: "unary", op: "f64.convert_i32_s", rand: word }
-      : { kind: "binary", op: "js.shr_u", lhs: word, rhs: this.added.constantWord(0, instr, out) };
-    out.push({ ...widened, result: number, resultType: F64, site: instr.site });
+      : { kind: "binary", op: "js.shr_u", lhs: word, rhs: this.added.constantWord(0, { site }, out) };
+    out.push({ ...widened, result: number, resultType: F64, site });
   }
 
-  /** `instr` on the words of its operands. */
-  private withWords(instr: IrInstr, out: IrInstr[]): IrInstr {
-    if (instr.kind === "if") {
-      const [then, otherwise] = [[...instr.then], [...instr.else]];
-      const thenValue = this.wordOf(instr.thenValue, instr, then);
-      const elseValue = this.wordOf(instr.elseValue, instr, otherwise);
-      return { ...instr, then, thenValue, else: otherwise, elseValue };
+  /** Gives `row` the words of its operands, and makes it say what `instr` does, with the operator for them. */
+  private takeWords(row: number, instr: IrInstr, out: BufferWriter): void {
+    const toWord = (value: IrValueId, buffer = out): IrValueId => this.wordOf(value, instr, buffer);
+    let taking = instr;
+    if (instr.kind === "if") mapArmValues(this.packed, row, toWord);
+    else if (instr.kind === "call") {
+      const { parameters } = this.calls.calledBy(instr);
+      this.mapOperands(row, (arg, index) => (parameters[index] ? toWord(arg) : (this.rename.get(arg) ?? arg)));
+    } else {
+      this.mapOperands(row, (value) => toWord(value));
+      const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr.result!) : undefined;
+      if (op) taking = { ...(instr as IrInstrBinary), op };
     }
-    const converted = mapDirectUses(instr, (value) => this.wordOf(value, instr, out));
-    const op = instr.kind === "binary" ? this.values.wordOperatorOf(instr) : undefined;
-    return op && op !== (instr as IrInstrBinary).op ? ({ ...converted, op } as IrInstrBinary) : converted;
+    recastInstruction(this.packed, row, taking);
   }
 
-  /** An operand of `user` as a word. A number that is not computed as one is converted here. */
-  private wordOf(value: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+  /**
+   * An operand of `user` as a word. A number that is not computed as one is converted here, and (#8934) one that is
+   * widened from a truth value, whose word is no number: only an operator takes it as it is.
+   */
+  private wordOf(value: IrValueId, user: IrInstr | IrTerminatorReturn, out: BufferWriter): IrValueId {
     if (!this.values.isF64(value)) return this.rename.get(value) ?? value;
     const word = this.words.get(value);
-    if (word !== undefined) return word;
+    if (word !== undefined && (user.kind === "binary" || !this.values.isBoolean(word))) return word;
     const def = this.ranges.defs.get(value);
     const known = def?.kind === "const" && def.value.kind === "f64" ? def.value.value : this.ranges.constantOf(value);
     if (known !== undefined) return this.added.constantWord(known | 0, user, out);
     const divisor = this.values.divisorOf(value);
     if (divisor !== undefined) {
       const lhs = this.wordOf((def as IrInstrBinary).lhs, user, out);
-      const rhs = this.added.constantWord(divisor, user, out);
+      const rhs = this.wordOf(divisor, user, out);
       return this.added.word({ kind: "binary", op: "i32.div_s", lhs, rhs }, user, out);
     }
-    if (int32Range(this.ranges.rangeOf(value)))
-      return this.added.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: value }, user, out);
+    // A slot can stay f64 even when this read is known to fit a word. Above INT32_MAX
+    // the signed conversion would saturate instead of preserving the high bit.
+    const range = this.ranges.rangeOf(value);
+    const op = int32Range(range) ? "i32.trunc_sat_f64_s" : uint32Range(range) ? "i32.trunc_sat_f64_u" : undefined;
+    if (op) return this.added.word({ kind: "unary", op, rand: value }, user, out);
     // A bitwise operator converts its operands itself.
     if (user.kind === "binary" && isWordOperator(user.op)) return value;
     return this.added.word(

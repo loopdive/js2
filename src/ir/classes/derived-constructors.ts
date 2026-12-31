@@ -35,7 +35,7 @@ import {
   IR_CLOSURE_EXTRAS_VECTOR,
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { throwRealmError } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";

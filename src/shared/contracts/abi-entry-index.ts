@@ -20,13 +20,23 @@ const indices = new WeakMap<readonly AbiEntry[], AbiEntryIndex<AbiEntry>>();
 export function abiEntryIndex<Entry extends AbiEntry>(entries: readonly Entry[]): AbiEntryIndex<Entry> {
   const known = indices.get(entries);
   if (known) return known as AbiEntryIndex<Entry>;
-  const index = {
-    byId: new Map(entries.map((entry) => [entry.plan.id, entry])),
-    callables: rowsByKey(entries, ({ plan, contract }) =>
+  const byId = new Map<IrBindingId, Entry>();
+  for (const entry of entries) byId.set(entry.plan.id, entry);
+  // Only frame planning needs all candidates of a structural key. On an open
+  // list both lookups must describe the same instant, even after a later edit.
+  const collect = () =>
+    rowsByKey(entries, ({ plan, contract }) =>
       contract.kind === "callable" ? plan.structuralReferenceKey : undefined,
-    ),
+    );
+  if (!Object.isFrozen(entries)) return { byId, callables: collect() };
+
+  let callables: AbiEntryIndex<Entry>["callables"] | undefined;
+  const index = {
+    byId,
+    get callables() {
+      return (callables ??= collect());
+    },
   };
-  // An open list can still change, and its planner must see that.
-  if (Object.isFrozen(entries)) indices.set(entries, index);
+  indices.set(entries, index);
   return index;
 }

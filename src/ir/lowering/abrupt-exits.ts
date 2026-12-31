@@ -53,7 +53,7 @@ export function createAbruptExitLowering<S>(
   const emitCleanupExit = (exit: CleanupExit, action: number, out: S): void => {
     const target = ctrlStack.findIndex((frame) => frame.kind === "plain" && frame.returnExit === exit);
     if (target < 0) throw new Error("Missing cleanup target");
-    emitter.emitScalarConst("i32", action, out);
+    emitter.emitI32Const(action, out);
     emitter.emitLocalSet(exit.slot, out);
     emitter.emitBr(ctrlStack.length - 1 - target, out);
   };
@@ -152,7 +152,7 @@ export function createAbruptExitLowering<S>(
       emit(body);
       ctrlStack.pop();
       emitter.emitLocalGet(exit.slot, out);
-      emitter.emitScalarConst("i32", action, out);
+      emitter.emitI32Const(action, out);
       emitter.emitBinary("i32.eq", out);
       emitter.emitIf({ kind: "empty" }, body, emitter.newSink(), out);
     };
@@ -233,7 +233,7 @@ export function createAbruptExitLowering<S>(
     emitter.emitTry({ kind: "empty" }, tryBody, catches, catchAll, protectedBody);
     if (returnExit) {
       ctrlStack.pop(); // return frame
-      emitter.emitScalarConst("i32", 0, out);
+      emitter.emitI32Const(0, out);
       emitter.emitLocalSet(returnExit.slot, out);
       emitter.emitBlock({ kind: "empty" }, protectedBody, out);
     }

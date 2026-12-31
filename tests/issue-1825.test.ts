@@ -3,7 +3,7 @@ import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 async function runFast(source: string, exportName = "test"): Promise<any> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) throw new Error(result.errors.map((e) => e.message).join("\n"));
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await instantiateWasm(result.binary, imports.env);

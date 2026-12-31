@@ -35,49 +35,10 @@ describe("website Test262 pass-rate freshness", () => {
     expect(servedStandalone.summary).toEqual(currentStandalone.summary);
   });
 
-  it("refreshes and stages the Vite-served report in every baseline promotion path", () => {
-    for (const workflowPath of [
-      ".github/workflows/test262-sharded.yml",
-      ".github/workflows/refresh-baseline.yml",
-      ".github/workflows/baseline-summary-sync.yml",
-    ]) {
-      const workflow = readRepo(workflowPath);
-      expect(workflow).toContain("website/public/benchmarks/results/test262-report.json");
-      expect(workflow).toContain("website/public/benchmarks/results/test262-standalone-report.json");
-    }
-  });
-
-  it("uses one shared mirror synchronizer for every report-producing workflow", () => {
+  it("mirrors the reports before a deploy", () => {
     const syncScript = readRepo("scripts/sync-test262-report-mirrors.mjs");
     expect(syncScript).toContain('"benchmarks/results/test262-current.json"');
     expect(syncScript).toContain('"benchmarks/results/test262-standalone-current.json"');
-
-    for (const workflowPath of [
-      ".github/workflows/test262-sharded.yml",
-      ".github/workflows/refresh-baseline.yml",
-      ".github/workflows/baseline-summary-sync.yml",
-      ".github/workflows/deploy-pages.yml",
-    ]) {
-      expect(readRepo(workflowPath)).toContain("node scripts/sync-test262-report-mirrors.mjs");
-    }
-  });
-
-  it("does not skip a promotion while a served mirror is stale", () => {
-    const sync = readRepo(".github/workflows/baseline-summary-sync.yml");
-    const sharded = readRepo(".github/workflows/test262-sharded.yml");
-
-    expect(sync).toContain("WEBSITE_HOST_UNCHANGED");
-    expect(sync).toContain("WEBSITE_STANDALONE_UNCHANGED");
-    expect(sharded).toContain("WEBSITE_HOST_REPORT_UNCHANGED");
-    expect(sharded).toContain("WEBSITE_STANDALONE_REPORT_UNCHANGED");
-  });
-
-  it("gives scheduled and sharded promotions permission to dispatch Pages", () => {
-    const sharded = readRepo(".github/workflows/test262-sharded.yml");
-    const promoteStart = sharded.indexOf("  promote-baseline:");
-    expect(promoteStart).toBeGreaterThanOrEqual(0);
-    // promote-baseline is the last job (the retired write-run-cache-bot was deleted, #8057).
-    expect(sharded.slice(promoteStart)).toContain("actions: write");
-    expect(readRepo(".github/workflows/refresh-baseline.yml")).toContain("actions: write");
+    expect(readRepo(".github/workflows/deploy-pages.yml")).toContain("node scripts/sync-test262-report-mirrors.mjs");
   });
 });

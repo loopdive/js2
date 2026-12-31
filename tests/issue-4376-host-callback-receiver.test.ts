@@ -36,7 +36,7 @@ for (const method of ["call", "apply"]) {
         return values[0].apply(globalThis,[values[1],values[2]]);
       }
     `,
-      { target: "standalone", platform: "deno", hostBridge: "always", deferTopLevelInit: true },
+      { target: "standalone", platform: "deno", deferTopLevelInit: true },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const imports = result.importObject ?? {};

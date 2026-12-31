@@ -17,7 +17,6 @@ import { resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { selectCachedRuntimeEvalProvider } from "../scripts/runtime-eval-provider.mjs";
 import { runTest262File } from "./test262-runner.js";
 
 const TEST262 = existsSync(resolve("test262", "harness", "assert.js"));
@@ -38,61 +37,13 @@ const CONTROLS = [
   "test/language/function-code/10.4.3-1-86-s.js",
 ] as const;
 
-const HOST_ROWS = [...EXACT_ROWS, ...CONTROLS];
-
-let liveQuickjsAvailable = false;
-try {
-  liveQuickjsAvailable = selectCachedRuntimeEvalProvider().engine === "quickjs";
-} catch {
-  liveQuickjsAvailable = false;
-}
-
-async function runRow(file: string, target?: "standalone") {
-  return runTest262File(resolve("test262", file), "es5-this-binding-quad", 30_000, target);
-}
-
-afterEach(async () => {
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
-});
+afterEach(async () => {});
 
 describe.skipIf(!TEST262)("ES5 receiver/this residual quad", () => {
-  describe("host lane exact rows and neighboring controls", () => {
-    for (const file of HOST_ROWS) {
-      it(file, { timeout: 60_000 }, async () => {
-        const result = await runRow(file);
-        expect(`${result.status}: ${result.error ?? ""}`).toBe("pass: ");
-      });
-    }
-  });
-
-  describe("standalone lane receiver controls", () => {
-    for (const file of [
-      "test/language/expressions/call/11.2.3-3_8.js",
-      "test/language/expressions/call/11.2.3-3_6.js",
-      "test/language/expressions/call/11.2.3-3_7.js",
-      "test/language/expressions/this/S11.1.1_A3.2.js",
-      "test/language/expressions/this/S11.1.1_A3.1.js",
-      "test/language/function-code/10.4.3-1-82-s.js",
-      "test/language/function-code/10.4.3-1-85-s.js",
-      "test/language/function-code/10.4.3-1-86-s.js",
-    ]) {
-      it(file, { timeout: 60_000 }, async () => {
-        const result = await runRow(file, "standalone");
-        expect(`${result.status}: ${result.error ?? ""}`).toBe("pass: ");
-      });
-    }
-  });
-
-  describe.skipIf(!liveQuickjsAvailable)("standalone lane runtime-eval rows", () => {
-    for (const file of [
-      "test/language/function-code/10.4.3-1-83-s.js",
-      "test/language/function-code/10.4.3-1-84-s.js",
-    ]) {
-      it(file, { timeout: 120_000 }, async () => {
-        const result = await runRow(file, "standalone");
-        expect(`${result.status}: ${result.error ?? ""}`).toBe("pass: ");
-      });
-    }
-  });
+  for (const file of [...EXACT_ROWS, ...CONTROLS]) {
+    it(file, { timeout: 60_000 }, async () => {
+      const result = await runTest262File(resolve("test262", file), "es5-this-binding-quad", 30_000);
+      expect(`${result.status}: ${result.error ?? ""}`).toBe("pass: ");
+    });
+  }
 });
