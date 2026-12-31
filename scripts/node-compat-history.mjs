@@ -8,13 +8,12 @@ const runs = "https://github.com/js-runtimes/js-runtimes.github.io/actions/runs/
 
 // Keep each JS² measurement once. Publishing a result for another runtime also
 // changes generatedAt, but it does not change this engine's measuredAt.
-export function measurement({ node, every, areas, engines }) {
+// The tests beside the engines are those of the newest run, which JS² may not have run yet. Its own entry says which it ran.
+export function measurement({ engines }) {
   if (!engines?.js2) return;
-  const { version, measuredAt, runUrl, areas: results } = engines.js2;
-  if (!runUrl.startsWith(runs) || Object.keys(areas).length !== Object.keys(results).length) return;
-  // Every area counts, with as many tests as the sample has of it.
-  if (!Object.entries(areas).every(([area, [, expected]]) => results[area]?.[1] === expected)) return;
-  const row = { node, every, measuredAt, version, run: runUrl.slice(runs.length), ...sum(results), areas: results };
+  const { node, every, version, measuredAt, runUrl, areas } = engines.js2;
+  if (!runUrl.startsWith(runs)) return;
+  const row = { node, every, measuredAt, version, run: runUrl.slice(runs.length), ...sum(areas), areas };
   return valid(row) ? row : undefined;
 }
 
