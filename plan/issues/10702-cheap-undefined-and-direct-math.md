@@ -53,11 +53,11 @@ Least CPU time per run, alternating with the base (PR 10452), 2026-12-31, Node 2
 
 | Program | Base | Now |
 | --- | --- | --- |
-| box2d | 7.83 | 5.80 |
-| raytrace | 0.885 | 0.743 |
-| splay | 2.67 | 2.38 |
-| earley-boyer | 105 | 97 |
-| crypto | 4.24 | 3.97 |
-| navier-stokes | 3.87 | 3.83 |
-| deltablue | 0.178 | 0.170 |
-| richards | 0.076 | 0.076 |
+| box2d | 8.33 | 6.08 |
+| raytrace | 0.839 | 0.656 |
+| crypto | 4.19 | 4.03 |
+| navier-stokes | 3.89 | 3.64 |
+| deltablue | 0.193 | 0.176 |
+| splay | 2.01 | 1.95 |
+| earley-boyer | 104 | 99 |
+| richards | 0.077 | 0.077 |
