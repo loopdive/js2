@@ -37,6 +37,7 @@ export interface CutLibrary {
 
 // runtime/loader.js calls these exports only when the corresponding module loads.
 const LOADER_INITIALIZERS = new Map([
+  ["internal/dns/utils", "initializeDns"],
   ["internal/util/debuglog", "initializeDebugEnv"],
   ["internal/url", "installObjectURLMethods"],
 ]);
