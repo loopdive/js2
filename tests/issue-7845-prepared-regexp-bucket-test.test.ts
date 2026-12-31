@@ -45,6 +45,8 @@ const cases = {
   longerSubject: "return +" + pattern(indexed(8)) + '.test("w0z💡");',
   flags: "return +" + pattern(indexed(8), "i") + '.test("W0Z");',
   exec: "var m = " + pattern(indexed(8)) + '.exec("w0z"); return (m[0] === "w0z" ? 100 : 0) + +m.index + +m.length;',
+  exact: "return " + pattern("(a)".repeat(15)) + '.exec("aaaaaaaaaaaaaaa").length;',
+  larger: "return " + pattern("(a)".repeat(16)) + '.exec("aaaaaaaaaaaaaaaa").length;',
   group: "var m = " + pattern("^(?:(w)|z)$") + '.exec("w"); return (m[1] === "w" ? 100 : 0) + +m.index + +m.length;',
   split: 'var result = "w0z".split(' + pattern(indexed(8)) + "); return +result.length;",
   replace: 'return +("w0z".replace(' + pattern(indexed(8)) + ', "x") === "x");',
@@ -80,7 +82,8 @@ function observeSearch(original: WasmModule): Uint8Array {
   const search = mod.functions.find((fn) => fn.name === "__regex_search");
   const indexed = mod.functions.find((fn) => fn.name === "__regexp_indexed_test");
   const empty = mod.globals.findIndex((g) => g.name === "__re_caps_dummy");
-  if (!search || !indexed || empty < 0) throw Error("Missing indexed RegExp resources");
+  const scratch = mod.globals.findIndex((g) => g.name === "__re_capture_scratch");
+  if (!search || !indexed || empty < 0 || scratch < 0) throw Error("Missing indexed RegExp resources");
   const types = indexPhysicalTypes(mod.types).entries;
   const matcher = types[indexed.typeIdx]!.definition;
   const signature = types[search.typeIdx]!.definition;
@@ -101,7 +104,16 @@ function observeSearch(original: WasmModule): Uint8Array {
   );
   expect(selection).toMatchObject({
     blockType: { kind: "val", type: signature.params[8] },
-    else: [{ op: "local.get" }, { op: "array.new_default", typeIdx: program.typeIdx }],
+    else: [
+      { op: "local.get" },
+      n(32),
+      { op: "i32.le_u" },
+      {
+        op: "if",
+        then: [{ op: "global.get", index: scratch }],
+        else: [{ op: "local.get" }, { op: "array.new_default", typeIdx: program.typeIdx }],
+      },
+    ],
   });
   const typeIdx = program.typeIdx;
   const word = (slot: number): Instr[] => [get(0), n(slot), { op: "array.get", typeIdx }];
@@ -122,6 +134,7 @@ function observeSearch(original: WasmModule): Uint8Array {
   };
   const captures = gauge("captureCount");
   const reused = gauge("reusedEmptyCaptures");
+  const shared = gauge("sharedBounds");
   const trailer = gauge("trailer");
   const clear = gauge("clearBuckets", 0);
   search.body.unshift(
@@ -132,6 +145,10 @@ function observeSearch(original: WasmModule): Uint8Array {
     { op: "global.get", index: empty },
     { op: "ref.eq" },
     { op: "global.set", index: reused },
+    get(8),
+    { op: "global.get", index: scratch },
+    { op: "ref.eq" },
+    { op: "global.set", index: shared },
   );
   indexed.body.unshift(
     ...counter(mod, "indexedVisits"),
@@ -164,7 +181,7 @@ function observeSearch(original: WasmModule): Uint8Array {
   return emitter.emitBinary(mod);
 }
 
-it("uses the bounded buckets and reuses captures only for the built-in indexed Boolean test", async ({
+it("reserves empty captures for indexed Boolean tests and shares bounded scratch for ordinary searches", async ({
   onTestFinished,
 }) => {
   const emission = vi.spyOn(emitter, "emitBinary");
@@ -216,6 +233,7 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
 
   for (const name of names) {
     global("captureCount").value = -1;
+    global("sharedBounds").value = -1;
     global("reusedEmptyCaptures").value = -1;
     global("indexedVisits").value = 0;
     const expected = Number(new Function(cases[name])());
@@ -226,7 +244,7 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
       expect(observation("indexedVisits"), name).toBe(0);
       continue;
     }
-    const fallback = name === "nonAscii" || name === "flags" || name === "group";
+    const fallback = ["nonAscii", "flags", "group", "exact", "larger"].includes(name);
     const usesCaptures = fallback || name === "exec" || name === "split" || name === "replace";
     expect(observation("indexedVisits"), name).toBe(fallback ? 0 : 1);
     if (!usesCaptures && observation("captureCount") === -1) {
@@ -234,8 +252,10 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
       continue;
     }
     expect(observation("reusedEmptyCaptures"), name).toBe(Number(!usesCaptures));
-    if (usesCaptures) expect(observation("captureCount"), name).toBeGreaterThanOrEqual(2);
-    else expect(observation("captureCount"), name).toBe(0);
+    const shares = usesCaptures && name !== "split" && name !== "larger";
+    expect(observation("sharedBounds"), name).toBe(Number(shares));
+    if (name === "split") expect(observation("captureCount"), name).toBeGreaterThanOrEqual(2);
+    else expect(observation("captureCount"), name).toBe(shares ? 32 : name === "larger" ? 34 : 0);
   }
   for (const [name, trailer] of [
     ["below", 0],

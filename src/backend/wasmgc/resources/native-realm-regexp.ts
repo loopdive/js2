@@ -22,7 +22,7 @@ import {
 import type { BuiltinFunctionPropertyOperands } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import {
   emitRegExpBuiltinExec,
-  indexedBooleanCaptureArray,
+  REGEXP_CAPTURE_WORDS,
   type RegExpBuiltinExecOperands,
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
@@ -500,6 +500,10 @@ export function reserveNativeRealmRegExpMatch(
           results: [I32],
         })
       : undefined;
+  const scratch =
+    uses.test || uses.exec || uses.replace
+      ? tx.reserveGlobal(key + ":scratch", "__re_capture_scratch", { kind: "ref", typeIdx: words.typeIndex }, false)
+      : undefined;
   const match = uses.test ? tx.reserveFunction(key + ":test", "__realm_regexp_match", matchSignature(I32)) : undefined;
   const exec = uses.exec ? tx.reserveFunction(key + ":exec", "__realm_regexp_exec", matchSignature(EXT)) : undefined;
   const { params } = matchSignature(EXT);
@@ -524,6 +528,11 @@ export function reserveNativeRealmRegExpMatch(
     const { kernel, arrays, stepCapThrow, longestString, indices } = dependencies;
     const indexedWords = regexp.construct !== undefined;
     vm.fill(stepCapThrow, indexedWords, indexed?.handle);
+    if (scratch)
+      tx.fillGlobal(scratch, [
+        { op: "i32.const", value: REGEXP_CAPTURE_WORDS },
+        { op: "sequence.new_default", type: words.typeIndex },
+      ]);
     if (indexed) tx.fillFunction(indexed, buildIndexedBooleanTest(words.typeIndex, layout.nativeStrDataTypeIdx));
     if (split) {
       if (!arrays) throw new Error("native RegExp split requires realm arrays");
@@ -664,30 +673,15 @@ export function reserveNativeRealmRegExpMatch(
       words: words.typeIndex,
       units: layout.nativeStrDataTypeIdx,
     };
+    if (!scratch) throw new Error("Missing built-in RegExp capture storage");
     const result = emitRegExpBuiltinExec(
       { ...operands, search: vm.search.handle },
       {
         prepare: (...instructions) => body.push(...instructions),
         emit: (...instructions) => core.push(...instructions),
         local: allocate,
-        acquireCaptures: (slots) => {
-          const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
-          // Each search initializes its own slots, including absent groups. A miss reads none.
-          const ordinary: NeutralInstr[] = [
-            { op: "local.get", index: slots },
-            { op: "sequence.new_default", type: words.typeIndex },
-          ];
-          const captureArray = allowEmptyIndexedCaptures
-            ? indexedBooleanCaptureArray(
-                operands,
-                allocate("indexedProgram", { kind: "ref", typeIdx: words.typeIndex }),
-                tx.physicalIndex(vm.emptyCaptures),
-                ordinary,
-              )
-            : ordinary;
-          body.push(...captureArray, { op: "local.set", index: captures });
-          return captures;
-        },
+        scratch: tx.physicalIndex(scratch),
+        ...(allowEmptyIndexedCaptures && { emptyCaptures: tx.physicalIndex(vm.emptyCaptures) }),
         ...(record && { matchedFrom: (start) => record({ matcher, subject, start }) }),
         lastIndex: lastIndexAccess(kernel, allocate),
       },
@@ -712,7 +706,7 @@ export function reserveNativeRealmRegExpMatch(
     replace,
     global,
     fill,
-    globals: vm.globals,
+    globals: scratch ? [...vm.globals, scratch] : vm.globals,
     types: vm.types,
     functions: Object.freeze([
       ...vm.functions,
