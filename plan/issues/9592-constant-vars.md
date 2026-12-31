@@ -52,3 +52,19 @@ on 2026-12-25 on the same kind of box:
 | matrices, WasmGC | 10.9 | 6.6 | 6.5 | 9.5 |
 | sieve, linear memory | 3.3 | 2.8 | 2.8 | 3.9 |
 | sieve, WasmGC | 3.8 | 3.1 | 3.1 | 3.9 |
+
+`check:speed` compiles the eight programs of the speed lane to the same code, and so does the program with `const`.
+
+## Review
+
+An agent with fresh context compared about 1,200 results with Node and main, and found one fault, fixed here: on an
+import cycle another module can call a function that reads a `var` of this one before it is set, and
+`isInitializedInModule` does not look there. It gets the module exports now, which know (`mayBeReadEarly`). After the
+fix the programs differ from main only in 14 results that are right now, all of a `const` read too early.
+
+It also asked to fold `isConst` into `isConstantDeclarationList` and to give the projected tables the same `ranges`, which
+is done. The two functions `keepsInitializer` stay apart: `proven-types.ts` answers before hoisting and the order of
+modules are known.
+
+Older and open: `if (c) var n = 5; else …n…` traps, because `bindingContainer` (`function-hoisting.ts`) takes the whole
+`if` for the place the `var` is bound in.

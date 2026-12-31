@@ -5,6 +5,7 @@ import {
   identifierWritesOf,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
@@ -88,7 +89,10 @@ const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AsteriskToken,
 ]);
 
-/** What declarations have been found to hold, for everyone who asks with the same facts. Some oracles outlive programs. */
+/**
+ * What declarations have been found to hold, for everyone who asks with the same facts: `keepsInitializer`, which is
+ * about the program of one oracle, or that oracle. Some oracles outlive programs.
+ */
 interface KnownRanges {
   readonly constants: WeakMap<ts.VariableDeclaration, StaticIntegerRange | undefined>;
   readonly loops: WeakMap<ts.VariableDeclaration, CountedLoop | undefined>;
@@ -208,14 +212,10 @@ function constIdentifierRange(
   }
   const { initializer } = declaration;
   return once(knownRangesOf(ctx).constants, declaration, () =>
-    isConst(declaration) || ctx.keepsInitializer?.(declaration)
+    isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList) || ctx.keepsInitializer?.(declaration)
       ? staticIntegerRangeInner(ctx, initializer, visiting)
       : undefined,
   );
-}
-
-function isConst({ parent }: ts.VariableDeclaration): boolean {
-  return ts.isVariableDeclarationList(parent) && (parent.flags & ts.NodeFlags.Const) !== 0;
 }
 
 /** `for (counter = start; counter < bound; counter += step)`, into whose counter nothing else stores while it runs. */

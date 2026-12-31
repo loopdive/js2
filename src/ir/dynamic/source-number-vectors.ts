@@ -149,6 +149,15 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   convertsArguments: () => false,
 };
 
+/** A function's own variable that no read sees before its initializer is stored. */
+const initializedLocals =
+  (isHoisted: NumberVectorProgram["isHoisted"]) =>
+  (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
+    declaration.initializer !== undefined &&
+    ts.isIdentifier(declaration.name) &&
+    enclosingFunctionBody(declaration) !== undefined &&
+    !isHoisted(declaration);
+
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
   if (program === undefined) return NO_NUMBER_VECTORS;
@@ -199,12 +208,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  /** A function's own variable that no read sees before its initializer is stored. */
-  const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
-    declaration.initializer !== undefined &&
-    ts.isIdentifier(declaration.name) &&
-    enclosingFunctionBody(declaration) !== undefined &&
-    !isHoisted(declaration);
+  const isInitializedLocal = initializedLocals(isHoisted);
+  /** The question of `proven-types.ts` with what is known by now of hoisting and of the order modules run in. */
   const keepsInitializer = (variable: ts.VariableDeclaration): boolean =>
     (isInitializedLocal(variable) || program.isInitializedInModule(variable)) &&
     otherWrites(variable.name as ts.Identifier)?.length === 0;
@@ -257,8 +262,9 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
-  const bufferIn = moduleNumberBuffers({ ...program, ranges });
-  const columnOf = projectedTables(program);
+  const variables = { ...program, ranges };
+  const bufferIn = moduleNumberBuffers(variables);
+  const columnOf = projectedTables(variables);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
@@ -432,7 +438,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     },
     buffers,
     columnOf,
-    ...projectedScans(program, isNumber, () => !mayInheritElements(sourceFiles)),
+    ...projectedScans(variables, isNumber, () => !mayInheritElements(sourceFiles)),
     equatesMissing: (operation) =>
       isEqualityOperator(operation.operatorToken.kind) &&
       [operation.left, operation.right].every((side) => isNumber(side) && mayBeMissing(side)) &&

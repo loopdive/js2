@@ -11,6 +11,7 @@ import {
   type NumberProgram as Program,
   numberProgramSource as sourceOf,
 } from "./helpers/number-programs.js";
+import { modulesPrintAsNode } from "./helpers/prepared-module-agreement.js";
 
 const FILL = `for (let i = 0; i < X.length; i++) X[i] = i * 3; let s = 0; for (let i = 0; i < X.length; i++) s += X[i];`;
 
@@ -77,6 +78,14 @@ const EARLY: Record<string, Program> = {
   ],
 };
 
+/** The module `other` calls `sum` before `N` is set, and again afterwards. */
+const ON_A_CYCLE: Record<string, string> = {
+  "the pushes of a loop": `const a = []; for (let i = 0; i < N; i++) a.push(7); const v = a[1]; return v === undefined ? 1 : 2;`,
+  "a store behind them": `const a = []; for (let i = 0; i < N; i++) a.push(i + 1); a[2] = 9; return a.length;`,
+  "an index that is an element": `const a = [1, 2, 3]; const b = [N - 1]; return a[b[0]] | 0;`,
+  "a length": `return new Float64Array(N).length;`,
+};
+
 async function runs(program: Program, backend: Backend) {
   const source = sourceOf(program);
   const { value, realm } = await build(source, backend);
@@ -93,5 +102,15 @@ describe.each<Backend>(["wasmgc", "linear"])("#9592 variables that stay as they 
   });
   it.each(Object.entries(EARLY))("is none for %s", async (_, program) => {
     await runs(program, backend);
+  });
+});
+
+describe("#9592 a `var` that another module reads too early", () => {
+  it.each(Object.entries(ON_A_CYCLE))("is no constant for %s", async (_, body) => {
+    await modulesPrintAsNode({
+      "main.mjs": `import { r } from "./other.mjs"; var N = 3; export function sum() { ${body} } export const all = () => [r, sum()].join();`,
+      "other.mjs": `import { sum } from "./main.mjs"; export const r = sum();`,
+      "entry.mjs": `import { all } from "./main.mjs"; console.log(all());`,
+    });
   });
 });
