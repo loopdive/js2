@@ -201,9 +201,8 @@ function sameValue(x: Operand, y: Operand, b: IrFunctionBuilder): IrValueId {
 /**
  * SameValue with a number operand, branch-free: `sameValueNumberOps` (equal
  * bits, or both NaN), or against a constant only what it needs (`NaN`: a NaN;
- * any other constant: its bits). A number is never `undefined` here, as main's
- * boxed `Object.is` path answers (it boxes legacy's f64 `undefined` marker as a
- * number). The marker cannot be told from a NaN, because IR f64 ops (`+x`,
+ * any other constant: its bits). A number is never `undefined` here: the marker
+ * of an `undefined` cannot be told from a NaN, because IR f64 ops (`+x`,
  * `Number(x)`, `Math.abs`) carry a NaN's payload through, so
  * `Object.is(+g(), undefined)` would read a marker that JS calls a number
  * (#7106 plan, follow-up 7).

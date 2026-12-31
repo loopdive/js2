@@ -6,7 +6,7 @@
  */
 const { library } = requireBuiltin;
 const { watchHandles, setImmediate, setInterval } = library.internalBinding("timers");
-const { calls, WORDS, BYTES, BYTES_SIZE, load, loadWord, storeNumber } = library.internalBinding("wasi");
+const { poll_oneoff, WORDS, BYTES, BYTES_SIZE, loadWord, storeNumber } = library.internalBinding("wasi");
 
 const KIND = { clock: 0, read: 1, write: 2 };
 const [SUBSCRIPTION_SIZE, EVENT_SIZE] = [48, 32];
@@ -63,7 +63,7 @@ function poll() {
   storeNumber(clock + 8, Math.ceil(Math.max(rest, 0) * NANOSECONDS), 8);
   storeNumber(clock + 16, 0, 8);
   storeNumber(clock + 24, 0, 8);
-  if (calls.poll_oneoff(BYTES, EVENTS, waits.length + 1, WORDS) !== 0)
+  if (poll_oneoff(BYTES, EVENTS, waits.length + 1, WORDS) !== 0)
     throw new Error("the host cannot wait for the sockets of the program");
   const ready = Array.from({ length: loadWord(WORDS) }, (_, index) => loadWord(EVENTS + index * EVENT_SIZE));
   for (const index of ready) {
@@ -83,7 +83,9 @@ class Watch {
   reads = false;
   writes = false;
   constructor(descriptor, onRead, onWrite) {
-    Object.assign(this, { descriptor, onRead, onWrite });
+    this.descriptor = descriptor;
+    this.onRead = onRead;
+    this.onWrite = onWrite;
   }
   /** Waits from now on until the socket has something to read, or takes something. */
   wait(reads, writes) {

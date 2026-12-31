@@ -2,16 +2,13 @@
 "use strict";
 /** `Hash` and `Hmac` of Node's C++ (`src/crypto/crypto_hash.cc`, `crypto_hmac.cc`). */
 const { digestNamed, requireDigest } = requireBuiltin.library.internalBinding("crypto/digests");
-const { bytesOf, encoded, failure, lacking } = requireBuiltin.library.internalBinding("crypto/bytes");
+const { bytesOf, encoded, lacking, opensslFailure } = requireBuiltin.library.internalBinding("crypto/bytes");
 const { Hmac: Code } = requireBuiltin.library.internalBinding("cryptography/hmac");
 
 const isLengthOf = ({ make, isExtendable }, length) => length === undefined || isExtendable || length === make().size;
 
-function invalidLength() {
-  const text = "error:030000B2:digital envelope routines::not XOF or invalid length";
-  const parts = { library: "digital envelope routines", reason: "not XOF or invalid length" };
-  return failure(Object.assign(new Error(text), parts), "ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH");
-}
+const invalidLength = () =>
+  opensslFailure("030000B2", "digital envelope routines", "not XOF or invalid length", "EVP_");
 
 /** What both have: a text or bytes go in, one hash comes out, however often it is asked for. */
 class Hashing {

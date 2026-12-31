@@ -37,14 +37,20 @@ export const onlyNamesElements = (pattern: ts.BindingPattern): boolean =>
       api.isOmittedExpression(part) || (!part.dotDotDotToken && !part.initializer && api.isIdentifier(part.name)),
   );
 
-/** The value that the pattern takes apart, or undefined where no declaration gives it, as in the head of a `for-of`. */
+/** The value that the pattern takes apart, or undefined where no expression gives it, as in the head of a `for-await`. */
 export function takenApart({ parent }: ts.BindingPattern, known: KnownTypes): Known | undefined {
   const { initializer } = parent;
   const given = (): Known => known.expression(initializer!);
-  if (api.isVariableDeclaration(parent)) return initializer && given();
+  if (api.isVariableDeclaration(parent)) return initializer ? given() : turnOf(parent.parent.parent, known);
   const value = api.isParameter(parent) ? passedAs(parent, known) : partOf(parent, known);
   return value && initializer ? orDefault(value, given) : value;
 }
+
+/** What each turn of a `for-of` gives its head. */
+const turnOf = (loop: ts.Node, known: KnownTypes): Known | undefined =>
+  api.isForOfStatement(loop) && !loop.awaitModifier
+    ? known.flow.iterate(known.expression(loop.expression), loop)
+    : undefined;
 
 /** What the calls give the parameter, before its default is taken. */
 export function passedAs(parameter: ts.ParameterDeclaration, { flow }: KnownTypes): Known {

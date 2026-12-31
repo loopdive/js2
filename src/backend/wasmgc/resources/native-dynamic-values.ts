@@ -37,7 +37,6 @@ import {
   nativeStringTypeKeys,
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
-import { UNDEF_F64_BITS } from "../../../shared/contracts/f64-value-markers.js";
 import {
   executeNativeResourceRecipe,
   freezeNativeResourceRecipe,
@@ -415,13 +414,8 @@ export function fillNativeDynamicValueResources(
     });
   if (pack.isUndefined)
     tx.fillFunction(pack.isUndefined, {
-      locals: [{ name: "any", type: { kind: "anyref" } }],
-      body: buildIsUndefinedBody(
-        values.types.anyValue.typeIndex,
-        values.types.boxedNumber.typeIndex,
-        1,
-        UNDEF_F64_BITS,
-      ),
+      locals: [],
+      body: buildIsUndefinedBody(tx.physicalIndex(values.globals.undefined)),
     });
   const anyStrTypeIdx = carrierStringPack(owner.dependencies).layout.anyStrTypeIdx;
   if (pack.isString) tx.fillFunction(pack.isString, { locals: [], body: buildExternRefTestBody(anyStrTypeIdx) });

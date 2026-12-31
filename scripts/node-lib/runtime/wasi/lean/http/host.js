@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // The servers and connections of the lean `http` in a WASI command, on the sockets of its host (`net/outside.js`).
-const { encode } = internalBinding("wasi");
+const { loadText, storeText } = internalBinding("wasi");
 const { listenOutside } = internalBinding("net/outside");
 const { setActive } = requireBuiltin("lean/http/timers");
-const { bytesOf } = requireBuiltin("lean/http/bytes");
 const { enter, later } = requireBuiltin("lean/http/jobs");
 
 /** What keeps the program going: servers that listen, and connections. */
@@ -18,7 +17,7 @@ function count(difference) {
 class End {
   #socket;
   #connection;
-  /** Bytes that the host has not taken yet. */
+  /** What the host has not taken yet, a byte text. */
   #waiting;
 
   constructor(server) {
@@ -36,7 +35,7 @@ class End {
     this.#socket = socket;
   }
   receive(bytes) {
-    enter(() => this.#connection.receive(bytesOf(bytes)));
+    enter(() => this.#connection.receive(bytes));
   }
   finish() {
     enter(() => this.#connection.receiveEnd());
@@ -49,7 +48,7 @@ class End {
     if (this.#waiting === undefined) {
       connection.isHostReady = true;
       const output = connection.take();
-      if (output !== "") this.#waiting = encode(output, "latin1");
+      if (output !== "") this.#waiting = output;
       this.#send();
     }
     connection.isHostReady = this.#waiting === undefined;
@@ -63,7 +62,7 @@ class End {
     if (this.#waiting === undefined) return;
     const taken = this.#socket.receive(this.#waiting);
     const isAllTaken = taken < 0 || taken === this.#waiting.length;
-    this.#waiting = isAllTaken ? undefined : this.#waiting.subarray(taken);
+    this.#waiting = isAllTaken ? undefined : this.#waiting.slice(taken);
     // The client is gone.
     if (taken < 0) this.#connection.destroy();
   }
@@ -85,7 +84,7 @@ function begin(server) {
   count(1);
   // What `net/outside.js` knows of it. An `End` has told the server already.
   server.outside = { isClosing: false, accept() {} };
-  listenOutside(server.outside, () => new End(server));
+  listenOutside(server.outside, () => new End(server), { load: loadText, store: storeText });
 }
 function end(server) {
   count(-1);
