@@ -1405,7 +1405,7 @@ export function requireCompletedNativeRuntimeSlots(
           assignOwn: intrinsicIndex("js.object.try-assign-own"),
           ...(k.arrays && {
             arrays: {
-              ...arrayReadSlots(tx, k.arrays, k.kernel.objects),
+              ...arrayReadSlots(tx, k.arrays, k.kernel.objects, set),
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
               dense: k.arrays.dense.types,
               tail: intrinsicIndex("js.object.try-array-tail-read"),

@@ -40,7 +40,7 @@ import {
   statementIf,
   sum,
 } from "./dynamic-value-types.js";
-import { i32Const, type Arm } from "./dynamic-value-chains.js";
+import { i32Const, objectFirst, type Arm } from "./dynamic-value-chains.js";
 
 /**
  * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
@@ -114,7 +114,8 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  return b.answeringProxies.kindChain(
+  return objectFirst(
+    b,
     instr,
     value,
     object,
@@ -127,7 +128,6 @@ export function arrayLikeObject(
       );
     },
     kinds,
-    CARRIER,
   );
 }
 
@@ -436,24 +436,23 @@ export function appendAt(
 }
 
 /**
- * What the realm answers at once for the usual `value`, or `null` before any change, where `ordinary` runs the specified
- * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values` and `Object.entries`.
+ * What the realm answers at once for the usual `operands`, or `null` before any change, where `ordinary` runs the
+ * specified steps: push, pop and (#8512) shift, (#9718) unshift by one element of a dense array without a hole, and
+ * (#9968) `Object.values` and `Object.entries`.
  */
 export function unlessAnsweredByRealm(
   b: ObjectStaticBuilders,
   attempt:
-    | "js.object.try-array-pop"
-    | "js.object.try-array-shift"
-    | "js.object.try-own-values"
-    | "js.object.try-own-entries",
-  value: IrValueId,
+    | `js.object.try-array-${"push-one" | "pop" | "shift" | "unshift-one"}`
+    | `js.object.try-own-${"values" | "entries"}`,
+  operands: readonly IrValueId[],
   ordinary: Arm,
 ): Arm {
   if (forcesMiss()) return ordinary;
   return (result) => {
     const [answer, missed] = [b.fresh(), b.fresh()];
     return [
-      realmCall(attempt, [value], answer),
+      realmCall(attempt, operands, answer),
       { kind: "unary", op: "ref.is_null", rand: answer, result: missed, resultType: BOOLEAN },
       b.branch(missed, ordinary, (r) => [carried(answer, r)], result, CARRIER),
     ];

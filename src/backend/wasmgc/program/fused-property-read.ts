@@ -37,6 +37,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-methods.js";
+import { keepUnchangedLengths } from "./array-length-writes.js";
 import { shareEmptyElements, specializeArrayReads } from "./array-reads.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -507,10 +508,11 @@ export function fusePropertyReads<
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
     const predicates =
       folded && identity !== undefined ? specializeLiteralArguments(inlined, folded, identity) : inlined;
-    const complete = specializeArrayReads(outlineBuiltinArms(predicates, builtinIdentity), layout, {
+    const arrays = specializeArrayReads(outlineBuiltinArms(predicates, builtinIdentity), layout, {
       get: slots.get,
       fused: helper,
     });
+    const complete = keepUnchangedLengths(arrays, layout);
     // Place keys after matching general operations. Populate every literal table
     // before changing the descriptor shape, including for the training fingerprint.
     const filled = fill(complete, recorded.placeKeys, numberProjection);

@@ -52,7 +52,7 @@ import {
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { objectFirst, type Arm } from "./dynamic-value-chains.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -105,7 +105,7 @@ export function byIterableKind(
       ? iterate(kind)(r)
       : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => objectFirst(b, instr, value, r, arm, b.kinds.kindsOf(value));
 }
 
 /**
