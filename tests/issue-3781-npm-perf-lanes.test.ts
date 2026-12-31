@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { performance } from "node:perf_hooks";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   failedPerfLane,
@@ -136,15 +137,23 @@ describe("#3781 npm performance harness placement", () => {
           nativeBatch: (n: number) => ({ us: n === 1 ? 0 : 5, checksum: checksum(n) }),
         },
       );
-    expect(timed((n) => n)).toMatchObject({ status: "measured", placement: "native", wasmUs: 5, iters: 400 });
-    expect(timed((n) => n + 1)).toMatchObject({
-      status: "result-mismatch",
-      placement: "native",
-      diagnostic: expect.stringContaining("checksum mismatch: Native"),
-    });
-    const failed = { name: "pkg", perf: { lanes: { nativeDynamic: timed(() => NaN) } } };
-    expect(npmPerfRows([failed])).toEqual([]);
-    expect(npmPerfHistoryPoint([failed], "2026-12-28T00:00:00Z").packages).toEqual({});
+    // The smaller calibration wins. Give Node a deterministic 1 µs clock
+    // so that the native 5 µs measurement sets the 400-iteration limit.
+    let ticks = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => ++ticks / 1000);
+    try {
+      expect(timed((n) => n)).toMatchObject({ status: "measured", placement: "native", wasmUs: 5, iters: 400 });
+      expect(timed((n) => n + 1)).toMatchObject({
+        status: "result-mismatch",
+        placement: "native",
+        diagnostic: expect.stringContaining("checksum mismatch: Native"),
+      });
+      const failed = { name: "pkg", perf: { lanes: { nativeDynamic: timed(() => NaN) } } };
+      expect(npmPerfRows([failed])).toEqual([]);
+      expect(npmPerfHistoryPoint([failed], "2026-12-28T00:00:00Z").packages).toEqual({});
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("does not claim optimization without a verified compiler receipt", () => {

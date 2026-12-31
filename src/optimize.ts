@@ -670,34 +670,20 @@ function optimizeWithBinaryenModule(
 const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 
 /**
- * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
- * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`shared/module-init-chunk-plan.ts`, whose
- * prefix this pattern mirrors), but each chunk has exactly one caller and
- * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
- * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
- * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque. Initializers run once, so the call boundary
- * costs nothing measurable. The same pattern keeps explicitly outlined
- * `__module_cold_chunk_*` tails out of hot frames.
- *
- * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
- * only compares strings. Inlined, it takes string equality past the 500 bytes
- * up to which V8 inlines a function, and most comparisons end before it.
- * (#10125) The write to an element that an array does not hold yet does the same
- * to every write by an index, most of which replace an element.
- * (#10382) Each shared built-in has one caller, the realm dispatcher. Folding
- * their algorithms back into it undoes #8455: even a bound call on Zod then
- * enters a 425 KB function with 1,558 locals. Keep the dispatcher eligible.
- *
- * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
- * passes, run in command order. A module without such a function matches nothing.
+ * Binaryen can fully inline a function with one caller regardless of size.
+ * Run one pass per pattern before `-O<level>` to preserve these boundaries.
  */
-const NO_FULL_INLINE = ["__module_*_chunk_*", "__same_bytes", "native-realm:arrays:dense:fill", "__realm_builtin:*"];
-const NO_FULL_INLINE_ARGS = NO_FULL_INLINE.flatMap((pattern) => [
-  "--no-full-inline",
-  `--pass-arg=no-full-inline@${pattern}`,
-]);
+const NO_FULL_INLINE_ARGS = [
+  // (#6985) Rejoining init chunks took 402 s instead of 72 s. Keep cold tails separate too.
+  "__module_*_chunk_*",
+  // (#8493, #10125) Keep common string comparisons and array updates small enough to inline.
+  "__same_bytes",
+  "native-realm:arrays:dense:fill",
+  // (#10382) Keep the shared built-ins out of their dispatcher, which remains eligible.
+  "__realm_builtin:*",
+  // (#10671) Until the first proxy link, the live flag and a tag test suffice.
+  "*:source-objects:helper:proxy-walk",
+].flatMap((pattern) => ["--no-full-inline", `--pass-arg=no-full-inline@${pattern}`]);
 
 /**
  * (#6732) Reduce a failed `wasm-opt` run to the lines a reader can act on.

@@ -247,6 +247,9 @@
   align-items: start;
   margin-top: 24px;
 }
+.test-results .diagram-title {
+  margin: 40px 0 12px;
+}
 #python-tests p {
   max-width: 960px;
   line-height: 1.65;

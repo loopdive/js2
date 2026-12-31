@@ -90,6 +90,24 @@ const cases = [
   `,
   },
   {
+    name: "well-known and fresh Symbols survive a deleted name, growth and reinsertion",
+    body: `
+    const tag = Symbol.toStringTag, other = Symbol("Symbol.toStringTag");
+    const o: any = {};
+    o.b = 1; o[tag] = 2; o[other] = 3;
+    delete o.b;
+    if (o[tag] !== 2 || o[other] !== 3) return -1;
+    for (let i = 0; i < 64; i++) o["field" + i] = i;
+    if (o[tag] !== 2 || o[other] !== 3) return -2;
+    delete o[tag]; o.b = 4;
+    if (tag in o) return -3;
+    o[tag] = 5;
+    const keys = Object.getOwnPropertySymbols(o);
+    if (keys.length !== 2 || keys[0] !== other || keys[1] !== tag) return -4;
+    return o[tag] * 100 + o[other] * 10 + o.b;
+  `,
+  },
+  {
     name: "effectful object key preserves a returned Symbol",
     body: `
     const s = Symbol("key"); const state = { calls: 0 }; const o: any = {};

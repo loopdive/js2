@@ -1,18 +1,18 @@
 {
   "version": "3.14.6",
   "date": "2026-12-30",
-  "commit": "fa9c52513",
+  "commit": "7c947d443",
   "timeoutSeconds": 300,
   "cases": {
-    "discovered": 35268,
-    "ran": 32223,
-    "passed": 28597,
-    "failures": 1,
-    "errors": 223,
-    "skipped": 3558,
+    "discovered": 35628,
+    "ran": 32584,
+    "passed": 29128,
+    "failures": 29,
+    "errors": 276,
+    "skipped": 3383,
     "expectedFailures": 5,
     "unexpectedSuccesses": 0,
-    "total": 50977
+    "total": 51007
   },
   "modules": [
     {
@@ -29,17 +29,15 @@
     },
     {
       "name": "test__interpchannels",
-      "status": "module-skip",
+      "status": "failed",
       "total": 73,
-      "passed": 0,
-      "reason": "No module named '_interpchannels'"
+      "passed": 60
     },
     {
       "name": "test__interpreters",
-      "status": "module-skip",
+      "status": "failed",
       "total": 69,
-      "passed": 0,
-      "reason": "No module named '_interpreters'"
+      "passed": 54
     },
     {
       "name": "test__locale",
@@ -456,8 +454,8 @@
     {
       "name": "test_builtin",
       "status": "incomplete",
-      "total": 133,
-      "passed": 118
+      "total": 147,
+      "passed": 132
     },
     {
       "name": "test_bytes",
@@ -777,15 +775,15 @@
     },
     {
       "name": "test_contextlib",
-      "status": "incomplete",
+      "status": "passed",
       "total": 91,
-      "passed": 83
+      "passed": 91
     },
     {
       "name": "test_contextlib_async",
-      "status": "incomplete",
+      "status": "passed",
       "total": 58,
-      "passed": 54
+      "passed": 58
     },
     {
       "name": "test_copy",
@@ -847,7 +845,7 @@
       "name": "test_dataclasses",
       "status": "incomplete",
       "total": 276,
-      "passed": 274
+      "passed": 275
     },
     {
       "name": "test_datetime",
@@ -890,8 +888,8 @@
     {
       "name": "test_decimal",
       "status": "incomplete",
-      "total": 721,
-      "passed": 709
+      "total": 732,
+      "passed": 722
     },
     {
       "name": "test_decorators",
@@ -962,9 +960,9 @@
     },
     {
       "name": "test_doctest",
-      "status": "failed",
-      "total": 72,
-      "passed": 71
+      "status": "incomplete",
+      "total": 73,
+      "passed": 72
     },
     {
       "name": "test_docxmlrpc",
@@ -1228,7 +1226,7 @@
       "name": "test_functools",
       "status": "incomplete",
       "total": 325,
-      "passed": 312
+      "passed": 316
     },
     {
       "name": "test_future_stmt.test_future",
@@ -1506,7 +1504,7 @@
       "name": "test_inspect.test_inspect",
       "status": "incomplete",
       "total": 362,
-      "passed": 299
+      "passed": 339
     },
     {
       "name": "test_int",
@@ -1522,9 +1520,9 @@
     },
     {
       "name": "test_interpreters",
-      "status": "incomplete",
+      "status": "failed",
       "total": 171,
-      "passed": 0
+      "passed": 123
     },
     {
       "name": "test_io",
@@ -1566,8 +1564,8 @@
     {
       "name": "test_itertools",
       "status": "incomplete",
-      "total": 136,
-      "passed": 124
+      "total": 137,
+      "passed": 125
     },
     {
       "name": "test_json",
@@ -1897,9 +1895,9 @@
     },
     {
       "name": "test_operator",
-      "status": "incomplete",
+      "status": "passed",
       "total": 110,
-      "passed": 104
+      "passed": 110
     },
     {
       "name": "test_optimizer",
@@ -1925,7 +1923,7 @@
       "name": "test_os",
       "status": "incomplete",
       "total": 375,
-      "passed": 149
+      "passed": 179
     },
     {
       "name": "test_osx_env",
@@ -2024,7 +2022,7 @@
       "name": "test_plistlib",
       "status": "incomplete",
       "total": 70,
-      "passed": 65
+      "passed": 68
     },
     {
       "name": "test_poll",
@@ -2056,7 +2054,7 @@
       "name": "test_posix",
       "status": "incomplete",
       "total": 179,
-      "passed": 51
+      "passed": 52
     },
     {
       "name": "test_posixpath",
@@ -2092,7 +2090,7 @@
       "name": "test_property",
       "status": "incomplete",
       "total": 31,
-      "passed": 28
+      "passed": 29
     },
     {
       "name": "test_pstats",
@@ -2137,7 +2135,7 @@
       "name": "test_pydoc.test_pydoc",
       "status": "incomplete",
       "total": 120,
-      "passed": 78
+      "passed": 105
     },
     {
       "name": "test_pyexpat",
@@ -2326,7 +2324,7 @@
       "name": "test_shutil",
       "status": "incomplete",
       "total": 224,
-      "passed": 109
+      "passed": 124
     },
     {
       "name": "test_signal",
@@ -2336,7 +2334,7 @@
     },
     {
       "name": "test_site",
-      "status": "failed",
+      "status": "incomplete",
       "total": 43,
       "passed": 18
     },
@@ -2396,7 +2394,7 @@
       "name": "test_ssl",
       "status": "failed",
       "total": 196,
-      "passed": 72
+      "passed": 89
     },
     {
       "name": "test_stable_abi_ctypes",
@@ -2468,7 +2466,7 @@
     },
     {
       "name": "test_struct",
-      "status": "incomplete",
+      "status": "failed",
       "total": 43,
       "passed": 39
     },
@@ -2525,7 +2523,7 @@
       "name": "test_sys",
       "status": "incomplete",
       "total": 97,
-      "passed": 41
+      "passed": 44
     },
     {
       "name": "test_sys_setprofile",
@@ -2774,13 +2772,13 @@
       "name": "test_types",
       "status": "incomplete",
       "total": 129,
-      "passed": 125
+      "passed": 127
     },
     {
       "name": "test_typing",
       "status": "incomplete",
-      "total": 709,
-      "passed": 707
+      "total": 712,
+      "passed": 711
     },
     {
       "name": "test_ucn",
@@ -2930,7 +2928,7 @@
       "name": "test_uuid",
       "status": "incomplete",
       "total": 120,
-      "passed": 47
+      "passed": 98
     },
     {
       "name": "test_venv",
@@ -3104,9 +3102,9 @@
     },
     {
       "name": "test_zipfile64",
-      "status": "failed",
+      "status": "passed",
       "total": 4,
-      "passed": 3
+      "passed": 4
     },
     {
       "name": "test_zipimport",
@@ -3128,9 +3126,9 @@
     },
     {
       "name": "test_zoneinfo",
-      "status": "incomplete",
+      "status": "failed",
       "total": 261,
-      "passed": 207
+      "passed": 254
     },
     {
       "name": "test_zstd",

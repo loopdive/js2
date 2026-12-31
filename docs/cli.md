@@ -965,6 +965,29 @@ is linked again.
 - It cannot be combined with `--target`, `--standalone`, `--wat`, `--emit-wat`, `--component`, `--wit` or `--host-bridge`.
 - A program that prints objects has about 1.7 MB and takes about a minute to build.
 
+### Profile-guided native builds
+
+Use a representative input to tell LLVM which functions and branches run often.
+Use the same clang, source and build settings for both builds. You need clang's
+profiling runtime and a matching `llvm-profdata`. The following example uses a program
+that reads from standard input on macOS or Linux.
+
+```bash
+js2wasm app.js --native --native-profile-generate
+LLVM_PROFILE_FILE=app.profraw ./app < training.txt
+llvm-profdata merge app.profraw -o app.profdata
+js2wasm app.js --native --native-profile-use app.profdata
+./app < test.txt
+```
+
+Only running the first executable collects counters. The second build replaces
+it. Recreate the profile when the program or toolchain changes. Compare the
+result on a separate input against the ordinary optimized build. LLVM can
+discard counters when the control flow changes. The CLI forwards clang's
+warnings during profile use even if the build succeeds. Code size
+and build time can increase. Both modes skip the native object cache and
+require optimization. Leave off `-O0` and `--prefer quick-build`.
+
 ### `--native-webgpu <dir>`
 
 Gives a native program the standard `navigator.gpu`, so that it calculates on the graphics processor:
