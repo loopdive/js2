@@ -281,7 +281,7 @@ export class Functions {
   }
 
   #plainPrototype(node: ts.Node, above = this.flow.builtIns.prototype("Object")): AbstractObject {
-    return this.flow.objectAt(node, "prototype", { name: OBJECT, prototype: above });
+    return this.flow.objectAt(node, "prototype", { name: OBJECT, prototype: above, isOfClass: true });
   }
 
   #givePrototype(node: ts.Node, object: AbstractObject, above?: Known): void {
@@ -306,8 +306,10 @@ export class Functions {
     const { current } = contexts;
     this.#constructed.add(made.maker);
     // A helper's own `function F() {}`, as in `F.prototype = p; new F()`, has no other purpose.
+    // (#9655) An audit that follows objects asks whose code makes each.
     const isHeir =
-      api.isNewExpression(at) && (isStoredAsPrototype(at) || (around !== undefined && doesNothing(made.start)));
+      this.flow.audit?.tracksObjects ||
+      (api.isNewExpression(at) && (isStoredAsPrototype(at) || (around !== undefined && doesNothing(made.start))));
     const objectOf = (shape: Shape): AbstractObject =>
       isHeir
         ? contexts.within(current, () => this.flow.objectAt(at, HEIR, shape))

@@ -157,6 +157,7 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  readonly isOfClass?: boolean;
   /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
   readonly isOneOfMany?: boolean;
   /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
@@ -243,6 +244,11 @@ export class AbstractObject {
 
   get code(): Code | undefined {
     return this.shape.code;
+  }
+
+  /** (#9655) The `prototype` that a function or a class of the program starts with. */
+  get isOfClass(): boolean {
+    return this.shape.isOfClass === true;
   }
 
   get isIterable(): boolean {

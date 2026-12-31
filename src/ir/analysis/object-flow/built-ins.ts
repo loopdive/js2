@@ -464,7 +464,7 @@ export class BuiltIns {
   #getter(path: string, name: string): Known {
     if (NUMERIC.has(name)) return NUMBER;
     // Without one to be on, a view makes its own.
-    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
+    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.machine.at)));
     // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.
     if (path === "Function.prototype" && !this.machine.audit) return only("null", "undefined");
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
@@ -517,7 +517,8 @@ export class BuiltIns {
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
     const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
-    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+    const isShared = isOneForAll && !this.machine.audit?.tracksObjects;
+    return this.machine.objectAt(isShared ? this.source : at, `new ${path}`, {
       name,
       prototype: this.prototype(path),
       isIterable,
@@ -649,8 +650,7 @@ export class BuiltIns {
       at,
       (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
     );
-    const result = open(`result of the built-in ${path}`, at, from);
-    return join(machine.audit ? made : NONE, result);
+    return join(machine.audit ? made : NONE, open(`result of the built-in ${path}`, at, from));
   }
 
   /** The constructors of the file that `path` makes its result with. */

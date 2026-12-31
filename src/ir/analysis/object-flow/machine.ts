@@ -54,6 +54,8 @@ export interface Machine {
   above(of: Known, at: ts.Node): Known;
   /** Every built-in that puts a value into an object in another way than `store` and `define` tells so. */
   keptIn(object: AbstractObject, value: Known): void;
+  /** The code that is walked. */
+  readonly at: ts.Node;
   readonly audit?: Audit;
   readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */

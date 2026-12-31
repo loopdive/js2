@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9655) Where the code of one box may change an object of another. A box is a group of files, such as a package. An
-// object belongs to the box that makes it and to those of its classes. A value without known objects, such as a typed
-// array, carries a bit for every box whose code had it, and all bits where nothing says whose it is. What the analysis
-// does not follow, and each function of the language that is not listed here as harmless, counts as a change.
+// object belongs to the box that makes it and to those of its classes. A value without known objects carries a bit for
+// every box whose code had it, and all bits where nothing says whose it is. What the analysis does not follow, and each
+// function of the language that is not listed here as harmless, counts as a change.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
 import { Audit, GLOBAL_OBJECT } from "./audit.js";
+import { isBuffer } from "./built-ins/buffers-and-views.js";
 import { isEngineMethod } from "./engine-properties.js";
 import { BOXES, FIRST_BOX, From, join, type Known, NONE, objectsOf, open } from "./known.js";
-import { type AbstractObject, ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
+import { type AbstractObject, ANY, argument, type Arguments, argumentsFrom, type Key } from "./objects.js";
 import { reachable } from "./provenance.js";
 
 /** What a box may change and did not make. */
@@ -40,6 +41,10 @@ const READING = words(`
   toLocaleTimeString toLocaleUpperCase toLowerCase toPrecision toReversed toSorted toSpliced toString toUpperCase
   toWellFormed trim trimEnd trimStart valueOf values with
 `);
+/** Those that an iterator has too, where they take its values. */
+const TAKING = words("every filter find flatMap forEach map reduce some");
+const isReading = (method: string, canBeIterator: boolean): boolean =>
+  READING.has(method) && !(canBeIterator && TAKING.has(method));
 /** Methods that change what they run on and only keep their arguments. */
 const FILLING = words("add clear copyWithin delete fill pop push reverse set shift sort splice unshift");
 /** The other functions that change nothing, and those whose tables in `built-ins/` store what they change. */
@@ -55,6 +60,10 @@ const HARMLESS = [
 ];
 /** A spread or a loop takes the values out of it. */
 export const isIterator = ({ name }: AbstractObject): boolean => /^(Async)?Generator$|^Iterator</.test(name);
+
+/** A class of one box for such an object does not make the memory behind it that of the box. */
+const showsMemory = (object: AbstractObject): boolean =>
+  object.isTypedArray || isBuffer(object) || object.inheritsFrom("DataView.prototype");
 
 export class BoxAudit extends Audit {
   override readonly tracksObjects = true;
@@ -85,15 +94,17 @@ export class BoxAudit extends Audit {
 
   /** The boxes that may change the object; none for one that no code of the program makes. */
   ownersOf(object: AbstractObject): number {
-    return object.madeBy ? this.bitOf(object.madeBy) | this.#classesOf(object) : 0;
+    if (!object.madeBy) return 0;
+    const ofMaker = this.bitOf(object.madeBy);
+    return object.isOfClass || showsMemory(object) ? ofMaker : ofMaker | this.#classesOf(object);
   }
 
   /** The boxes of its classes. A place can make objects of different classes: only a box that all have counts. */
   #classesOf({ prototypes }: AbstractObject, below = new Set<AbstractObject>()): number {
     if (prototypes.open || prototypes.types.size === 0) return 0;
     const ofClass = (each: string | AbstractObject): number => {
-      if (typeof each === "string" || !each.madeBy || below.has(each)) return 0;
-      return this.bitOf(each.madeBy) | this.#classesOf(each, new Set([...below, each]));
+      if (typeof each === "string" || !each.isOfClass || below.has(each)) return 0;
+      return this.bitOf(each.madeBy!) | this.#classesOf(each, new Set([...below, each]));
     };
     return [...prototypes.types].reduce((common, each) => common & ofClass(each), BOXES);
   }
@@ -165,8 +176,10 @@ export class BoxAudit extends Audit {
   override running(path: string, self: Known, args: Arguments, at: tsTypes.Node): void {
     if (path === "Promise.allSettled") this.#settling.add(at);
     const method = /\.prototype\.(\w+)$/.exec(path)?.[1] ?? "";
-    const isReading = READING.has(method) && !path.startsWith("Iterator.");
-    if (isReading || HARMLESS.some((harmless) => harmless.test(path))) return;
+    if (path === "Object.groupBy") this.iterating(argument(args, 0), at);
+    // Its second argument can take the memory of a buffer away.
+    if (path === "structuredClone") this.handOver(argumentsFrom(args, 1), at);
+    if (isReading(method, path.startsWith("Iterator.")) || HARMLESS.some((harmless) => harmless.test(path))) return;
     if (!path.startsWith("new ")) this.change(self, undefined, at);
     if (!FILLING.has(method)) this.handOver(argumentsFrom(args, 0), at);
   }
@@ -174,7 +187,7 @@ export class BoxAudit extends Audit {
   override reportMethod(self: Known, key: Key, at: tsTypes.Node): void {
     const isOfLanguage = typeof key === "string" && isEngineMethod(key) && !(self.open!.from & NOT_DATA);
     if (isOfLanguage) this.#methods.add(at);
-    if (!isOfLanguage || !READING.has(key)) this.change({ types: NONE.types, open: self.open }, key, at);
+    if (!isOfLanguage || !isReading(key, true)) this.change({ types: NONE.types, open: self.open }, key, at);
   }
 
   override iterating({ types, open }: Known, at: tsTypes.Node): void {
@@ -184,10 +197,10 @@ export class BoxAudit extends Audit {
     if (iterators.length > 0 || open) this.change({ types: new Set(iterators), open }, undefined, at);
   }
 
-  /** `buffer` gives another view of the memory of a typed array, and a key that is not spelled may be that. */
+  /** `buffer` gives the memory that a view shows, and a key that is not spelled may be that. */
   override reading({ types, open }: Known, key: Key, at: tsTypes.Node): void {
     if (key !== "buffer" && key !== ANY) return;
-    const views = objectsOf({ types }).filter(({ isTypedArray }) => isTypedArray);
+    const views = objectsOf({ types }).filter(showsMemory);
     if (views.length > 0 || open) this.change({ types: new Set(views), open }, key, at);
   }
 

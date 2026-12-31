@@ -106,8 +106,9 @@ An example, where `describe` of the package sets `order.price`: the app reads th
 
 The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`). An object
 belongs to the box that makes it and to the boxes of its classes: where a class of the app extends one of the package,
-the package may change its instances. A value without known objects, such as a typed array,
-belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
+the package may change its instances. The memory behind an `ArrayBuffer`, a typed array or a `DataView` belongs to its
+maker only, whatever its class, and reading `buffer` or making a view of a buffer counts as a change of it. A value
+without known objects belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
 function of the language counts as changing what it gets, unless a list says that it does not. So does storing an object of
 another box in a value that is not known, such as the result of `JSON.parse`. So what the analysis does
 not know leads to a copy or an error. After the copies are in, the analysis runs again: what is still changed by another
@@ -126,10 +127,12 @@ Limits:
   the copy is made. So are an object without a prototype, one with properties under symbols, and an array with holes or
   with properties besides its elements. A copy is another object: `===` and the keys of a WeakMap tell them apart.
 - An error where a box takes values from an iterator of another box, matches with its regular expression (which keeps
-  `lastIndex`), or changes a field of an instance whose class belongs to the other box only.
+  `lastIndex`), or makes a view of a buffer that the other box has handed over by itself.
 - An anonymous default export gets the name `js2$default`, which its property `name` shows.
 - An error where the analysis does not follow a value that a box changes: through a proxy, a reviver or replacer of JSON,
-  `yield*`, a function reached through a namespace (`import * as name`), or a function of the other box that is called by
+  a function reached through a namespace (`import * as name`), or a function of the other box that is called by
   one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.
 - The box that made an object may still change it, and those that read it see that.
+- A name on the global object is not an object of a box: where two boxes give `globalThis.n` a number, each changes that
+  of the other. An object there is guarded like any other.
 - At most 24 boxes.

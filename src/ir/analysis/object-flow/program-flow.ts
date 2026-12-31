@@ -289,7 +289,7 @@ export class ProgramFlow implements Machine {
       (getter) =>
         this.#runAccessor(getter, self ?? receiver, { listed: [] }, at);
     if (!isPrivate(key)) {
-      this.audit?.reading(of, key, at);
+      this.audit?.reading(self ?? of, key, at);
       found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
       if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
       if (of.open && this.audit?.tracksObjects)

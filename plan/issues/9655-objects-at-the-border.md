@@ -59,6 +59,13 @@ of unknown shape and takes out again by copying, inheriting or iterating; a plac
 classes; an iterator that another box advances; the error of a promise that both wait for. Handed-out generator
 functions counted as constructors, so what they give was never looked at, also without an audit.
 
+A third review (2026-12-31, about 4,850 programs) found six more ways, all closed: buffers and `DataView`s counted as the
+app's; `[,] = o` took values from an iterator unseen; so did `forEach` on an iterator that is not known, and
+`Object.groupBy`; `super.buffer` was not looked at; a view of the package's class made the app's memory the package's;
+and any object to inherit from counted as a class. With an audit that follows objects, each `new` now makes an object of
+its own, so a box may also change its own instances of another box's class. The same programs run after the fixes show
+only what the documentation lists as limits.
+
 ## Not done
 
 - No option on the command line: `compileIsolated` has none either.
