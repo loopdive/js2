@@ -82,6 +82,6 @@ export function reserveSourceObjectParts(
       fill: () => fillStatefulNumbers(tx, numbers),
     },
   ];
-  return { json, requested: parts.filter((part) => part !== undefined) };
+  return { json, plain, requested: parts.filter((part) => part !== undefined) };
 }
 type PartInput = [PhysicalModuleReservations, string, NativeSourceObjectDependencies];
