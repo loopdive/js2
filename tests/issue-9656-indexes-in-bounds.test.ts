@@ -6,7 +6,7 @@ import { engineAnswerOf, run, textOf } from "./helpers/sealed-programs.js";
 
 const program = (body: string, more = ""): string => `
 class M {
-  constructor() { this.e = [1, 2, 3, 4]; }
+  constructor() { this.e = [1.5, 2, 3, 4]; }
   first() { return this.e[0]; }
   last() { return this.lastAfter(1); }
   lastAfter(n) { return n > 0 ? this.lastAfter(n - 1) : this.e[3]; }
@@ -22,7 +22,7 @@ function test() { var m = new M(), log = []; function all() { log.push(m.first()
 async function agrees(source: string): Promise<void> {
   const { makers, met, wrong, thrown } = checkArrays(`${source}\ntest();`);
   expect({ wrong, thrown }).toEqual({ wrong: [], thrown: undefined });
-  expect(makers).toContain("[1, 2, 3, 4]");
+  expect(makers).toContain("[1.5, 2, 3, 4]");
   expect(met).toBeGreaterThan(0);
   const { answer, sealed } = await run(source);
   expect(answer).toBe(engineAnswerOf(source));
