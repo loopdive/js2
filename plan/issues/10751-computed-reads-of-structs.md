@@ -66,16 +66,16 @@ on linear memory.
 
 ## Result
 
-Measured 2026-12-31 against 599077588c on Linux x64 (native, clang 18, best of three runs in turn):
+Interpreter, native build with clang 18 on Linux x64, 2026-12-31, best of three runs in turn, both sides with #10737: 10.5 ms
+before, 7.0 ms after. The parser alone stays as it was (2.39 and 2.41 ms, measured before the merge with main).
 
-| Program | Before | After |
-| --- | --- | --- |
-| Interpreter | 10.7 ms | 7.6 ms |
-| Parser | 2.39 ms | 2.41 ms |
+The gain needs a program that keeps the result to itself. Where `interpret` is exported, or its result goes to `console.log`
+as it is, the scopes stay ordinary objects and the time does not change: the result can be a function of the interpreted
+program, which holds its scope, and whoever gets it can look inside. A text made of the result is fine.
 
 `tests/issue-10751-computed-reads-of-structs.test.ts` compares each case with Node. A key such as `["x", "y"][i]` on an
 instance keeps the struct now, so two cases of `tests/issue-10187-indexed-instances.test.ts` changed their expected
-structs, not their answers. 240 random programs and 38 written by hand gave the output of Node on both backends.
+structs, not their answers. 280 random programs and 38 written by hand gave the output of Node on both backends.
 
 Where the source tells all names that the key can be, #10719 answers the access; this issue covers the others.
 
@@ -90,6 +90,9 @@ version did not, and one cost:
 | `any(p, "hasOwnProperty").call(p, k)` threw | the read finds the methods of `Object.prototype` in the analysis |
 | `[p].map(...list)` with `isPrototypeOf` in the list threw | `general-uses.ts` looks into lists that are taken apart; this also fixes the same with a literal, which main gets wrong |
 | 60 reads of 25 classes compiled in 13.1 instead of 2.7 s | the limit counts the whole program: 2.8 s |
+
+A test of #9974 found one more: the analysis that may not follow unknown keys, which runs where the first one gives up,
+followed those of `Object.prototype` and gave up as well. `BuiltIns` answers that now in one place (`#follow`).
 
 Quality findings, all fixed: an import cycle at run time, the copies of `isAccess`, two meanings of `isOfElement`, the names
 collected in two places, an unclear comment, and `#readNamed` without its own step for `__proto__`.
