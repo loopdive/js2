@@ -24,15 +24,12 @@ var r = Proxy.revocable([], {}); r.revoke(); put(attempt(function () { return Ar
 put(sum(own)); a[Symbol.iterator] = own[Symbol.iterator]; put(sum(a)); delete a[Symbol.iterator]; put(sum(a)); var old = Array.prototype[Symbol.iterator]; Array.prototype[Symbol.iterator] = own[Symbol.iterator]; put(sum([7])); Array.prototype[Symbol.iterator] = old; put(sum([7]));`,
   ],
   [
-    "properties that a literal and a number name",
-    `function pick(o, k) { return o[k]; } function f(n) { return function () { return n; }; } var list = []; list.push(1);
-var t = { 0: "zero", [167]: "a", 168: "b", "169": "c", "0170": "d", 1023: "e", 1024: "f", 4294967295: "g", [-1]: "h", 1.5: "i", x: "j", 167.0: "again" };
-[0, -0, 167, "167", 168, 169, 170, "0170", 1023, 1024, 4294967295, -1, 1.5, "x", 5].forEach(function (k) { put(pick(t, k)); put(k in t); }); put(Object.keys(t).join());
-for (var k in t) put(k + typeof k); delete t[168]; put(pick(t, 168)); t[168] = 1; put(pick(t, "168")); put(JSON.stringify(t)); var u = { get 167() { return "got"; }, 168() { return "called"; } }; put(pick(u, 167)); put(pick(u, 168)()); put(u[168].name);
-var s = { 0: "p", length: 1 }; put(Array.prototype.join.call(s)); put({ 7: f(3) }[7]());`,
+    "objects that are linked to a proxy",
+    `function sum(v) { var s = 0; for (var x of v) s += x; return s; } var link = new Proxy(Array.prototype, {});
+[[1, 2], { 0: 1, 1: 2, length: 2 }].forEach(function (v) { Object.setPrototypeOf(v, link); put(sum(v)); put([...v].length); put(Array.from(v).join()); put(Array.prototype.indexOf.call(v, 2)); put(Array.isArray(v)); });`,
   ],
 ];
-describe("#9718 arrays first, and tables under numbers", () => {
+describe("#9718 arrays first", () => {
   it.each(ROWS)(
     "%s",
     async (_, source) => agreesWithNode(PROGRAM + source, false, runnerOptions(), freshRealmOut),

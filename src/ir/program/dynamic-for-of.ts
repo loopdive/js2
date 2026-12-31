@@ -32,7 +32,7 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import { byIndexedFamily, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
+import { byIndexedFamily, lengthOfArrayLike, objectFirst, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -52,7 +52,7 @@ import {
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { objectFirst, type Arm } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;

@@ -70,7 +70,6 @@ import {
   TYPEOF_NAME,
   holdsFamily,
   holdsRealmObject,
-  isOrdinaryObject,
   objectKinds,
   isSymbolKind,
   type CarrierKind,
@@ -562,33 +561,6 @@ export type ChainBuilders = ReturnType<typeof chainBuilders>;
 /** Whether the once-evaluated `value` is an object (`holds`, of the admitted object kinds). */
 export const holdsObject = (b: Pick<ChainBuilders, "holds" | "admitted">, instr: IrInstr, value: IrValueId) =>
   b.holds(instr, value, objectKinds(b.admitted));
-/**
- * (#9718) The per-kind chain of an operation that answers a proxy and mostly gets an ordinary object, for which it asks
- * first.
- */
-export function objectFirst(
-  { answeringProxies: { kindChain }, fresh, branch }: ChainBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  result: IrValueId,
-  arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
-  held: readonly CarrierKind[],
-): IrInstr[] {
-  const object = held.find(isOrdinaryObject);
-  const others = held.filter((kind) => !isOrdinaryObject(kind));
-  if (object === undefined || others.length < 2) return kindChain(instr, value, result, arm, held, CARRIER);
-  const ordinary = fresh();
-  return [
-    realmCall("js.object.is-ordinary-carrier", [value], ordinary),
-    branch(
-      ordinary,
-      (r) => arm(object, r),
-      (r) => kindChain(instr, value, r, arm, others, CARRIER),
-      result,
-      CARRIER,
-    ),
-  ];
-}
 /** A conversion of the once-evaluated `value` into `result`, over the kinds it may hold (`held`). */
 export type Conversion = (
   instr: IrInstr,

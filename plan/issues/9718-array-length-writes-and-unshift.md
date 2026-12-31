@@ -36,7 +36,8 @@ A profile of TypeScript's parser and binder on the Prepared path shows three ope
 - `one-step-access-bodies.ts`: `buildUnshift` is `buildPush` with a move of the elements; both are `buildInsert`.
 - `dynamic-array-push.ts`: `insertOne` is what push did, for unshift as well. It uses `unlessAnsweredByRealm`, which
   pop and shift use already, in place of its own copy of these steps.
-- `dynamic-value-chains.ts`: `objectFirst` asks for an ordinary object before the other kinds, for loops and array-likes.
+- `dynamic-array-like.ts`: `objectFirst` asks for an ordinary object before the other kinds, for loops and array-likes, with the
+  test of `ordinaryOr`: an object that is linked to a proxy is of the proxy kind and has the carrier of an ordinary one.
 
 Acceptance: both test files of this issue agree with node on lengths that cannot be written, subclasses, frozen arrays, holes,
 changed prototypes, proxies and iterators that the program defines. Code quality: no second copy of push, one way for the
@@ -45,7 +46,7 @@ operations that the realm answers at once.
 ## Result
 
 TypeScript 5.9.3, scan, parse and bind, Node 25.9, sum of the best round per input, 2026-12-31, main at c3ff185da4, processes
-of both builds in turns: 735 to 742 ms before, 706 to 722 ms after (four processes each). All answers are the same as Node's.
+of both builds in turns: 753 to 775 ms before, 724 to 734 ms after (four processes each). All answers are the same as Node's.
 
 Tried and left out, both under 1 % in TypeScript: number keys of literals that share the kept index keys, and a memory of
 prototypes that lack a key.

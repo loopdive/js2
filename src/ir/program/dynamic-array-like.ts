@@ -12,7 +12,13 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, IMMUTABLE_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind, holdsFamily, madeObjectKinds } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  type CarrierKind,
+  holdsFamily,
+  isOrdinaryObject,
+  madeObjectKinds,
+} from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -40,7 +46,8 @@ import {
   statementIf,
   sum,
 } from "./dynamic-value-types.js";
-import { i32Const, objectFirst, type Arm } from "./dynamic-value-chains.js";
+import { ordinaryOr } from "./dynamic-shared-named-access.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 
 /**
  * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
@@ -98,6 +105,25 @@ export function arrayLikeReceiver(
   if (onString === undefined || !b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
+}
+
+/** (#9718) The chain of `kinds` of an operation that mostly gets an ordinary object, for which it asks first. */
+export function objectFirst(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+  arm: (kind: CarrierKind, result: IrValueId) => IrInstr[],
+  kinds: readonly CarrierKind[],
+): IrInstr[] {
+  const chain =
+    (of: readonly CarrierKind[]): Arm =>
+    (r) =>
+      b.answeringProxies.kindChain(instr, value, r, arm, of, CARRIER);
+  const object = kinds.find(isOrdinaryObject);
+  const others = kinds.filter((kind) => !isOrdinaryObject(kind));
+  if (object === undefined || others.length < 2) return chain(kinds)(result);
+  return ordinaryOr(b.memberAccess, { recv: value }, (r) => arm(object, r), chain(others), result);
 }
 
 /**
