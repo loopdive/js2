@@ -1,6 +1,15 @@
 // The app. Each function below lets the package do something and answers with what the app sees afterwards.
 import { accountAt, count, pay } from "./payments.js";
-import { describe, findNetwork, loopForever, readSettings, replacePush, total, wrongTotal } from "./report.js";
+import {
+  describe,
+  findNetwork,
+  hugeTotal,
+  loopForever,
+  readSettings,
+  replacePush,
+  total,
+  wrongTotal,
+} from "./report.js";
 
 const PAYMENTS = 1000;
 for (let amount = 1; amount <= PAYMENTS; amount++) pay(7, amount);
@@ -45,9 +54,19 @@ export function reachesNetwork() {
   return findNetwork() ? 1 : 0;
 }
 
-/** The sum of the payments as the package reports it. It is 500500. */
+/** The sum that the package reports, or -1 if it breaks its contract. The sum is 500500. */
+function reported(sum) {
+  try {
+    return sum();
+  } catch {
+    return -1;
+  }
+}
+export function reportedHugeTotal() {
+  return reported(hugeTotal);
+}
 export function reportedTotal() {
-  return wrongTotal();
+  return reported(wrongTotal);
 }
 
 /** Never answers. */
