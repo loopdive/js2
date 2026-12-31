@@ -7,7 +7,7 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { type FieldType, holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
 import { onlyStored } from "../analysis/object-flow/steady.js";
 
 const { SyntaxKind } = api;
@@ -35,8 +35,8 @@ export function constantReads(
 ): (read: ConstantRead) => number | undefined {
   const values = new Map<ts.Expression, number | undefined>();
   const constantOf = (read: ConstantRead): number | undefined => {
-    const { kind, nullable } = typeOf(read);
-    if (nullable !== "never" || (kind !== "int32" && kind !== "number")) return undefined;
+    const type = typeOf(read);
+    if (type.nullable !== "never" || !holdsNumber(type)) return undefined;
     const stored = api.isIdentifier(read) ? known.onlyValue(read) : onlyStored(read, known);
     if (!stored) return undefined;
     if (!values.has(stored)) {

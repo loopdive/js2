@@ -124,6 +124,30 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   return join(likeArrays(self), indexes);
 }
 
+/**
+ * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
+ * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
+ */
+const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
+  "Function.prototype.call",
+  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
+    `Object.${name}`,
+    `Reflect.${name}`,
+  ]),
+  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
+    (name) => `Object.${name}`,
+  ),
+  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
+]);
+
+/** (#9674) What the built-in function at `path` can read or write the properties of, whose accessors run then. */
+export function accessedBy(path: string, self: Known, args: Arguments): Known {
+  if (RUNS_NO_ACCESSOR.has(path)) return NONE;
+  // It reads the list; the function and its `this` stay as they are.
+  if (path === "Function.prototype.apply") return argumentsFrom(args, 1);
+  return path === "Array.prototype.push" ? self : join(self, argumentsFrom(args, 0));
+}
+
 /** The conversion methods of these answer a text of their own, whatever the object holds. */
 const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Function.prototype"]);
 

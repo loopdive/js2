@@ -77,6 +77,19 @@ export const isOneOfSeveral = (call: TailCall): boolean =>
     );
   }) !== undefined;
 
+/** Whether a function returns the value of `expr` as it is, and that can be the result of a call. */
+export const returnsCallOf = (expr: ts.Expression): boolean => isReturned(expr) && lastCallsOf(expr).length > 0;
+
+function isReturned(expr: ts.Expression): boolean {
+  const { parent } = expr;
+  if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === expr)) return true;
+  if (ts.isConditionalExpression(parent)) return parent.condition !== expr && isReturned(parent);
+  const isPassed = ts.isBinaryExpression(parent)
+    ? parent.right === expr && PASSES_RIGHT.has(parent.operatorToken.kind)
+    : skipOuterExpressions(parent as ts.Expression) === skipOuterExpressions(expr);
+  return isPassed && isReturned(parent as ts.Expression);
+}
+
 /** Only an unconditional exit of this list. Nested control flow owns its own continuation. */
 export const directFunctionExit = (statement: ts.Statement): boolean =>
   ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
