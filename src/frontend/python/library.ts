@@ -3,6 +3,7 @@
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { DATACLASSES } from "./dataclass-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { HEAPS } from "./heap-code.js";
@@ -48,6 +49,8 @@ export const RANDOM_MODULE = "<random>";
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
+export const DATACLASSES_MODULE = "dataclasses";
+
 interface OwnModule {
   readonly code: string;
   /** The numbers that it gives a name. */
@@ -71,6 +74,7 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [HEAPS_MODULE, { code: HEAPS, usesIterators: true, hasGenerators: true }],
   [FORMATS_MODULE, { code: FORMATS }],
   [TEXTS_MODULE, { code: TEXTS }],
+  [DATACLASSES_MODULE, { code: DATACLASSES }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
   ["json", { code: JSON_MODULE }],
   ["textwrap", { code: TEXTWRAP_MODULE }],

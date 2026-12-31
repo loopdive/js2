@@ -7,12 +7,15 @@ import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { EXTERNREF, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+import { EXTERNREF, hasHash, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+
+/** They take the instance and another one. */
+const COMPARISONS: readonly string[] = ["__eq__", "__lt__", "__le__", "__gt__", "__ge__"];
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 export const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__init__", "None"],
-  ["__lt__", "bool"],
+  ...COMPARISONS.map((name) => [name, "bool"] as const),
   ["__str__", "str"],
   ["__repr__", "str"],
   ...NUMBER_METHODS,
@@ -62,6 +65,21 @@ export class InstanceType extends ReferenceType {
     return this.definition.isForeign === true;
   }
 
+  /** Its fields are not all known yet, or one of them is asked for its hash: an instance in itself says nothing new. */
+  private isOpen = true;
+
+  /** Whether its class and all fields that count have a hash. */
+  override get canBeKey(): boolean {
+    const { hashed } = this.definition.data ?? {};
+    if (!hashed || this.isOpen) return hashed !== undefined;
+    this.isOpen = true;
+    try {
+      return hashed.every((name) => hasHash(this.fields.get(name)!));
+    } finally {
+      this.isOpen = false;
+    }
+  }
+
   knows(field: string): boolean {
     return this.fields.has(field);
   }
@@ -81,6 +99,7 @@ export class InstanceType extends ReferenceType {
   defineMembers(): void {
     const { fields, methods } = this.definition;
     for (const field of fields) this.defineField(field.name, this.module.typeOf(field.annotation), field);
+    this.isOpen = false;
     for (const method of methods) this.checkSpecial(method);
   }
 
@@ -103,7 +122,7 @@ export class InstanceType extends ReferenceType {
   /** Python calls a method with two underscores in front by itself, or gives it another name. */
   private checkSpecial(definition: FunctionDefinition): void {
     const { name } = definition;
-    if (!name.startsWith("__")) return;
+    if (!name.startsWith("__") || definition.isWritten) return;
     if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
     // The version for instances needs the fields, so `special` checks it.
     if (name === "__init__" || !this.isUntyped(name)) this.checkSignature(this.method(name)!);
@@ -120,9 +139,9 @@ export class InstanceType extends ReferenceType {
       (typeof returns === "string" || definition.returns)
     )
       refuse(`${name} has to return ${result}`, definition);
-    if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
+    if (COMPARISONS.includes(name) && (parameters.length !== 2 || parameters[1] !== this))
       refuse(`${name} takes the instance and another ${this}`, definition);
-    if (name !== "__init__" && name !== "__lt__" && parameters.length > 1)
+    if (name !== "__init__" && !COMPARISONS.includes(name) && parameters.length > 1)
       refuse(`${name} takes the instance alone`, definition);
   }
 
