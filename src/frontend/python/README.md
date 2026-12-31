@@ -155,7 +155,7 @@ other keys than in Python; a `__repr__` that adds to the dictionary while it is 
 ([#10731](../../../plan/issues/10731-python-defaultdict-and-counter.md)) are dictionaries of a class of their own, whose name is a part of the type: they do not fit where `dict[str, int]`
 is declared, and `dict(counts)` makes a copy that does. What a `defaultdict` makes for a missing key has to be known: a class such as `list`, `int` or `Counter`, or a lambda without
 parameters for an empty value or a constant. `lambda: [0] * 26`, own classes and a constant that could raise an exception (`1 // 0`) are refused. `Counter` has `elements`, `most_common`, `total`, `update`, `subtract`,
-what a dictionary has, `==`, `+`, `-`, `|`, `&` and their in-place forms between counters of one type; `fromkeys`, keyword arguments, `+c`, `-c` and `<` are refused.
+what a dictionary has, `==`, `+`, `-`, `|`, `&` and their in-place forms between counters of one type; `fromkeys`, keyword arguments, `+c`, `-c`, `<` and `c += {…}` are refused.
 Its counts are integers. The entries of an `Any` cannot be taken, for only the run knows whether it is a dictionary. Known difference: the text of a `defaultdict` with a lambda has no address, `defaultdict(<function <lambda>>, {})`.
 
 ## Sets
