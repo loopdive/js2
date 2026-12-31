@@ -17,9 +17,14 @@ import { conversionsFrom, savedConversions, type Conversion } from "../analysis/
 import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget, sizeOf } from "../analysis/loop-copies.js";
 import { outlives, slotsWrittenIn } from "../analysis/loop-slots.js";
-import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa } from "../analysis/slot-ssa.js";
+import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa, unguarded } from "../analysis/slot-ssa.js";
 import { stringFillOf } from "../analysis/string-fill.js";
-import { unprovenBoundsOf, type LoopContents, type UnprovenBounds } from "../analysis/unproven-bounds.js";
+import {
+  LIMITED_BY_OPERANDS,
+  unprovenBoundsOf,
+  type LoopContents,
+  type UnprovenBounds,
+} from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
@@ -61,6 +66,8 @@ interface Trial extends Candidate, CheckedLoop {
 }
 
 const isServed = ({ conversions, saved }: Trial): boolean => saved === conversions.length;
+const moreSaving = (trial: Trial, other: Trial | undefined): Trial =>
+  other && other.saved > trial.saved ? other : trial;
 
 class LoopChoice {
   private readonly ranges: IntegerRanges;
@@ -104,35 +111,43 @@ class LoopChoice {
 
   /**
    * Each of `loops` with the check that saves more. Prefer the less restrictive test on a tie. Try
-   * integer offsets only for conversions left over after both checks of the bounds alone.
+   * the operands of an index only for conversions left over after both checks of the bounds alone.
    */
   private best(loops: readonly Candidate[]): readonly Trial[] {
     const finite = this.tried(loops, areFinite);
     if (finite.every(isServed)) return finite;
     const whole = this.tried(loops, areWhole);
-    const best = finite.map((trial, index) => (whole[index]!.saved > trial.saved ? whole[index]! : trial));
-    const extra = best.flatMap((trial) => (isServed(trial) ? [] : this.withOffsets(trial)));
+    const best = finite.map((trial, index) => moreSaving(trial, whole[index]));
+    const extra = best.flatMap((trial) => (isServed(trial) ? [] : this.withOperands(trial)));
     if (extra.length === 0) return best;
-    const words = new Map(this.tried(extra, areWords).map((trial) => [trial.loop, trial]));
-    return best.map((trial) => {
-      const checked = words.get(trial.loop);
-      return checked && checked.saved > trial.saved ? checked : trial;
-    });
+    const answers = [areWords, areWhole].map(
+      (check) => new Map(this.tried(extra, check).map((trial) => [trial.loop, trial])),
+    );
+    return best.map((trial) => answers.reduce((chosen, trials) => moreSaving(chosen, trials.get(trial.loop)), trial));
   }
 
-  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass.
-   * Only consider parameters, which need no code moved out of the loop. */
-  private withOffsets(trial: Trial): Candidate[] {
+  /** For (offset + i) & mask, checking i alone leaves a ToInt32 in every pass, and the bound n - 1 says nothing of the n
+   * in y * n + x. Only consider parameters, which need no code moved out of the loop. */
+  private withOperands(trial: Trial): Candidate[] {
     const { bounds } = trial.unproven;
     const checked = new Set(bounds);
-    for (const { value } of trial.conversions) {
-      const sum = this.ranges.defs.get(value);
-      if (sum?.kind !== "binary" || (sum.op !== "f64.add" && sum.op !== "f64.sub")) continue;
-      for (const operand of [sum.lhs, sum.rhs])
-        if (!this.ranges.rangeOf(operand) && this.fn.params.some((p) => p.value === operand)) checked.add(operand);
+    const operands = new Set(trial.conversions.map(({ value }) => this.throughSlot(value)));
+    for (const value of operands) {
+      if (this.ranges.rangeOf(value)) continue;
+      const def = this.ranges.defs.get(value);
+      if (def?.kind === "binary" && LIMITED_BY_OPERANDS.has(def.op))
+        operands.add(this.throughSlot(def.lhs)).add(this.throughSlot(def.rhs));
+      else if (this.fn.params.some((param) => param.value === value)) checked.add(value);
     }
     if (checked.size === bounds.length || checked.size > bounds.length + 2) return [];
     return [{ ...trial, unproven: { ...trial.unproven, bounds: [...checked] } }];
+  }
+
+  /** What `value` is a copy of, by way of a variable that has one definition here. */
+  private throughSlot(value: IrValueId): IrValueId {
+    const seen = this.ssa.reaching.get(value);
+    const source = seen && unguarded(seen);
+    return source?.kind === "write" ? this.throughSlot(source.write.value) : value;
   }
 
   private tried(loops: readonly Candidate[], check: EmitCheck): readonly Trial[] {

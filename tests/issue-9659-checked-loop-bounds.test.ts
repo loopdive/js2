@@ -83,6 +83,16 @@ describe("#9659 a loop is checked in front", () => {
       "whole",
     ],
     [
+      "a grid without its border",
+      `${ITEMS} for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) s += a[(y - 1) * n + x] | 0; return s;`,
+      "whole",
+    ],
+    [
+      "a grid whose index is read twice",
+      `${ITEMS} for (let y = 1; y < n - 1; y++) for (let x = 0; x < 3; x++) { const at = y * n + x; s += a[at] | 0; s += at; } return s;`,
+      "whole",
+    ],
+    [
       "a second bound that changes",
       `${ITEMS} let q = 3; for (let i = 0; i < n * q; i++) { s += a[i] | 0; q -= 0.5; } return s;`,
       undefined,
