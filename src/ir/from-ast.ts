@@ -236,6 +236,7 @@ import {
   nullishTest,
   numberOf,
   sameReference,
+  resultOfCall,
   unboxed,
   valueType,
 } from "./classes/sealed-values.js";
@@ -4033,16 +4034,13 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   return value;
 }
 
-/**
- * A call that the facts of the whole program know, unless its receiver is a number vector. (#10725) Its value has the
- * type that the declaration answers other calls with: what stores or returns it is planned for that.
- */
+/** A call that the facts of the whole program know, unless its receiver is a number vector. */
 function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const called = vectorMethodCall(expr);
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
   const value = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
-  const planned = cx.directCalls?.get(expr)?.signature.returnType;
-  return value !== undefined && planned ? unboxed(cx.builder, value, planned) : value;
+  if (value === undefined) return undefined;
+  return resultOfCall(cx.builder, expr, value, cx.directCalls?.get(expr)?.signature.returnType);
 }
 
 /** (#9115) A proven array or an immediate choice from it where no number vector stands for it. */

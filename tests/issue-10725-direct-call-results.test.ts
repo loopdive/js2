@@ -23,6 +23,11 @@ const PROGRAMS: readonly (readonly [name: string, source: string])[] = [
     `${recursive("node.value | 0", "7")} export function run(n) { let h = 0; const set = () => { h = find(${NODE}); }; set(); return h; }`,
   ],
   [
+    "a number that a function returns, alone and as one of two",
+    `${recursive("node.value | 0", "7")} function one(n) { return find(${NODE}); } function two(n) { return n > 1 ? find(${NODE}) : 0.5; }
+     export function run(n) { let h = one(n); h = h * 2 + two(n); return h; }`,
+  ],
+  [
     "undefined on one way, which stays the dynamic value",
     `${recursive("node.value | 0", "undefined")} export function run(n) { let h = 0; h = find(${NODE}); return h === undefined ? -1 : h; }`,
   ],

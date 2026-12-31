@@ -68,3 +68,9 @@ A reviewer with fresh context compiled about 140 programs on both backends and f
 - `unboxed` reads any planned type but a text and a boolean as a number. Contracts of other types (vectors, callables)
   did not reach it in any program. The entry of the function object converts by the same call (`lowerSealedDeclaration`),
   so both would have to change together; left as it is.
+
+## After the merge queue
+
+The merge queue parked the first version: the conversion also stood behind a call that a function returns, so a chain of
+100,000 tail calls ran out of stack (`issue-8456-linear-program-passes`, #8731). A `return` converts what it gets, so that
+such a call (`returnsCallOf`) keeps its value as it is.
