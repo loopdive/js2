@@ -5,7 +5,7 @@
  * that order: the identifier read lowers by switching on the answer, and every other question about a read (the
  * `typeof` of a name nothing resolves) asks the same function, so the two cannot drift. Pure: it emits nothing.
  */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";

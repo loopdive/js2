@@ -26,7 +26,7 @@ describe("#9322 the verdict on one program", () => {
   it("clears unchanged speed after the fewest rounds", async () => {
     const rounds = await replay([[10, 10.4]]);
     expect(rounds).toHaveLength(MIN_ROUNDS);
-    expect(judge({ name: "richards", rounds }, NOBODY)).toBe("ok");
+    expect(judge({ name: "richards", rounds }, NOBODY)).toBe("timed");
   });
 
   it("stops a real slowdown, also when one round hides it", async () => {
@@ -36,7 +36,7 @@ describe("#9322 the verdict on one program", () => {
     ]);
     expect(hidden).toHaveLength(MAX_ROUNDS);
     expect(slowdown(hidden)).toBeCloseTo(1.4);
-    expect(judge({ name: "richards", rounds: hidden }, NOBODY)).toBe("failed");
+    expect(judge({ name: "richards", rounds: hidden }, NOBODY)).toBe("regressed");
   });
 
   it("does not blame a PR for slow processes: one fast round clears it", async () => {
@@ -47,42 +47,48 @@ describe("#9322 the verdict on one program", () => {
       [10, 10],
     ]);
     expect(rounds).toHaveLength(4);
-    expect(judge({ name: "richards", rounds }, NOBODY)).toBe("ok");
+    expect(judge({ name: "richards", rounds }, NOBODY)).toBe("timed");
   });
 
-  it("stops a program that no longer runs, and passes one without a comparison", () => {
-    expect(judge({ name: "crypto", broken: "does not compile" }, NOBODY)).toBe("failed");
-    expect(judge({ name: "crypto", note: "same code" }, NOBODY)).toBe("ok");
+  it("distinguishes a broken head from an unchanged binary", () => {
+    expect(judge({ name: "crypto", broken: "does not compile" }, NOBODY)).toBe("broken");
+    expect(judge({ name: "crypto", identical: true }, NOBODY)).toBe("identical");
   });
 });
 
 it("#9322 a loss is accepted by name and only with a reason", () => {
   const allowed = allowedPrograms(["richards # 2026-12-25: exact dates cost this", "crypto", "splay #"]);
   expect([...allowed]).toEqual(["richards"]);
-  const rounds: Round[] = [[1, LIMIT * 2]];
+  const rounds = Array<Round>(MAX_ROUNDS).fill([1, LIMIT * 2]);
   expect(judge({ name: "richards", rounds }, allowed)).toBe("allowed");
-  expect(judge({ name: "crypto", rounds }, allowed)).toBe("failed");
+  expect(judge({ name: "crypto", rounds }, allowed)).toBe("regressed");
 });
 
 it("#9322 the report has a row per program", () => {
   const table = report(
     [
-      { name: "richards", rounds: [[1.5, 3]] },
-      { name: "splay", note: "same code" },
+      {
+        name: "richards",
+        rounds: [
+          [1.5, 3],
+          [1.6, 3.2],
+        ],
+      },
+      { name: "splay", identical: true },
     ],
     NOBODY,
   );
-  expect(table.split("\n").slice(2)).toEqual([
-    "| richards | 1.50 ms | 3.00 ms | 2.00 times as long | failed |",
-    "| splay |  |  | same code | ok |",
+  expect(table.text.split("\n").slice(2, 4)).toEqual([
+    "| richards | 1.50 ms | 3.00 ms | 2.00 times as long | regressed |",
+    "| splay |  |  | same code | identical |",
   ]);
 });
 
 it("#9322 the merge queue runs the guard against the commit an entry is built on", () => {
   const ci = readFileSync(join(import.meta.dirname, "../.github/workflows/ci.yml"), "utf8");
   const lanes = ci.slice(ci.indexOf("\n  quality-lane:"), ci.indexOf("\n  quality:"));
-  expect(lanes).toMatch(/^ {10}- lane: speed$/m);
-  expect(lanes).toContain("matrix.lane == 'speed' && github.event_name != 'push'");
+  expect(lanes).toContain('{"lane":"speed","measures":"benchmarks/speed-guard"}');
+  expect(lanes).toContain("matrix.measures && github.event_name != 'push'");
   expect(lanes).toContain("run: pnpm run check:speed --base HEAD^1");
 });
 

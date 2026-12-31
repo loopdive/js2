@@ -16,7 +16,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-scoped-classes.ts",
     skipSemanticDiagnostics: true,
   });
@@ -65,7 +64,7 @@ describe("#4618 same-named nested classes are scoped per declaration", () => {
   });
 
   // standalone gap #8076: `F.prototype` writes on a top-level function are not seen by dynamic reads when a same-named class exists
-  it.fails("F.prototype writes/reads on a top-level function are not hijacked by a same-named class", async () => {
+  it("F.prototype writes/reads on a top-level function are not hijacked by a same-named class", async () => {
     // (#4618) `.prototype` dispatch is display-name keyed: with a nested
     // `class F` anywhere in the module, `F.prototype` on the TOP-LEVEL
     // `function F` routed into the CLASS's proto singleton — the write

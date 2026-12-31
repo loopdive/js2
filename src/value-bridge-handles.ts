@@ -10,6 +10,7 @@
  * export that declares its numbers is callable from JavaScript.
  */
 import {
+  ABSENT_PREFIX,
   PLAIN_NUMBERS_PREFIX,
   RESUME,
   RESUME_REALM,
@@ -21,16 +22,11 @@ import {
   VALUES_BEGIN,
   VALUES_END,
 } from "./shared/contracts/value-bridge-abi.js";
-import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
+import { exportSignatureForSlots, type ExportSignature } from "./ir/types.js";
+import { ADDRESS_CALL, MAILBOX_CALLS, JS_SCALAR, JS_ARGUMENT } from "./shared/contracts/text-copy-abi.js";
 import { RUNS_LATER } from "./compiler/global-libraries.js";
-import type { BridgedExport } from "./value-bridge-exports.js";
-import {
-  type HelperWriter,
-  type ParamType,
-  preludeTarget,
-  type PreludeTarget,
-  usedTypedArrays,
-} from "./value-bridge-helpers.js";
+import { type BridgedExport, takesOnlyNumbers } from "./value-bridge-exports.js";
+import { type HelperWriter, type ParamType, preludeTarget, type PreludeTarget } from "./value-bridge-helpers.js";
 import { valuePrelude } from "./value-bridge-prelude.js";
 
 export interface HandleBridge {
@@ -38,6 +34,8 @@ export interface HandleBridge {
   readonly bridge: string;
   /** The typed entry that exports the numbers. */
   readonly entry: string;
+  /** What the numeric entry cannot express about the calls JavaScript makes directly. */
+  readonly scalarSignatures: Record<string, ExportSignature> | undefined;
 }
 
 /** A value has one number however often it crosses, so that JavaScript can tell objects apart. */
@@ -141,7 +139,12 @@ function addMemoryScope(sources: BridgeSources): void {
 }
 
 /** What carries the strings of a module. */
-const TEXT_HELPERS = { packs: packedTextHelpers, mailbox: mailboxHelpers, memory: memoryHelpers } as const;
+const TEXT_HELPERS = {
+  packs: packedTextHelpers,
+  mailbox: mailboxHelpers,
+  linearMailbox: mailboxHelpers,
+  memory: memoryHelpers,
+} as const;
 export type TextWay = keyof typeof TEXT_HELPERS;
 
 /**
@@ -191,9 +194,9 @@ class BridgeSources {
     return "";
   };
 
-  finish(bridgeSpecifier: string): HandleBridge {
+  finish(bridgeSpecifier: string, scalarSignatures: HandleBridge["scalarSignatures"]): HandleBridge {
     const imports = `import { ${this.imported.join(", ")} } from ${JSON.stringify(bridgeSpecifier)};\n`;
-    return { bridge: this.bridge, entry: imports + this.entry };
+    return { bridge: this.bridge, entry: imports + this.entry, scalarSignatures };
   }
 }
 
@@ -207,6 +210,7 @@ export function handleBridge(
   names: PreludeTarget["names"],
   texts: TextWay = "packs",
   callsMain = false,
+  component?: { handles: ReadonlySet<string>; extend: (helper: HelperWriter, forget: string) => string },
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -223,9 +227,12 @@ export function handleBridge(
     names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
-  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
+  const bridged = targets.filter(
+    (target) => target.mayAnswerOther || !takesOnlyNumbers(target) || component?.handles.has(target.exportName),
+  );
   if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
-  return sources.finish(specifiers.bridge);
+  if (component) sources.add(component.extend(sources.helper, FORGET));
+  return sources.finish(specifiers.bridge, scalarExportSignatures(targets, bridged));
 }
 
 function addValueFunctions(
@@ -240,11 +247,56 @@ function addValueFunctions(
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text }));
-  // The IR path tells typed arrays apart, so the caller need not know the declared type.
-  const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
-  if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
-  if (texts === "memory") addMemoryScope(sources);
+  // Every handle (even for undefined) is nonnegative. Report a hole with -1 in the same call as a read.
+  sources.number(
+    `${B}array_at`,
+    ["h", "i"],
+    "number",
+    `const a = ${B}values[h]; return Object.hasOwn(a, i) ? ${B}keep(a[i]) : -1;`,
+  );
+  sources.number(`${B}array_gap`, ["h", "n"], "void", `${B}values[h].length = n;`);
+  if (texts === "mailbox" || texts === "linearMailbox") addStringEntries(sources, targets);
+  if (texts === "memory" || texts === "linearMailbox") addMemoryScope(sources);
   else sources.number(VALUES_END, ["from"], "void", FORGET);
+}
+
+/** Each fixed scalar signature gets an ordinary Wasm export as well as the
+ * dynamic entry. Move the inputs into locals before any user code can reenter. */
+function addStringEntries(sources: BridgeSources, targets: readonly BridgedExport[]): void {
+  let inputs = 0;
+  for (const { scalars, exportName, localName, required, mayAnswerOther, mayBeAbsent } of targets) {
+    if (!scalars || mayAnswerOther || mayBeAbsent || required !== scalars.params.length) continue;
+    const { params, result } = scalars;
+    if (result !== "string" && !params.includes("string")) continue;
+    const types = [...params, result].map((type) => type[0]).join("");
+    const numbers: string[] = [];
+    let open = "",
+      index = 0;
+    const args = params.map((type, i) => {
+      const name = "a" + i;
+      if (type !== "string") {
+        numbers.push(name);
+        return type === "boolean" ? name + " !== 0" : name;
+      }
+      const slot = JS_ARGUMENT + index++;
+      if (index > inputs) {
+        inputs = index;
+        sources.add(`let ${slot} = "";\n`);
+        sources.number(slot, ["n"], "void", `${slot} = ${TEXT_CALLS.create}(+n); ${MAILBOX_CALLS.receive}(${slot});`);
+      }
+      open += `const ${name} = ${slot}; ${slot} = ""; `;
+      return name;
+    });
+    const call = `${localName}(${args.join(", ")})`;
+    const body =
+      result === "string" ? `${MAILBOX_CALLS.send}(${call});` : result === "void" ? call + ";" : "return " + call + ";";
+    sources.number(
+      JS_SCALAR + types + "_" + exportName,
+      numbers,
+      result === "string" || result === "void" ? "void" : "number",
+      open + body,
+    );
+  }
 }
 
 /** The exports by which a program runs the promise jobs a call left, and (#9257) the timers that are due. */
@@ -258,25 +310,39 @@ export function ${RESUME}() { ${RESUME_REALM}(); }
 /** What queues a promise job. */
 export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
 
+/** (#10349) The numeric entry hides Boolean slots. The value bridge already handles all its own calls. */
+function scalarExportSignatures(
+  targets: readonly BridgedExport[],
+  bridged: readonly BridgedExport[],
+): HandleBridge["scalarSignatures"] {
+  if (bridged.length === targets.length) return undefined;
+  const handles = new Set(bridged);
+  let signatures: Record<string, ExportSignature> | undefined;
+  for (const target of targets) {
+    if (!target.scalars || handles.has(target)) continue;
+    const signature = exportSignatureForSlots(target.scalars.params, [target.scalars.result]);
+    if (!signature) continue;
+    signatures ??= Object.create(null) as Record<string, ExportSignature>;
+    signatures[target.exportName] = signature;
+  }
+  return signatures;
+}
+
 function addNumberFunction(
   sources: BridgeSources,
-  { exportName, localName, scalars }: BridgedExport,
+  { exportName, localName, scalars, mayAnswerOther, mayBeAbsent }: BridgedExport,
   asTask: (call: string) => string,
 ): void {
   const { params, result } = scalars!;
   const names = params.map((_, index) => `a${index}`);
   const args = params.map((type, index) => (type === "boolean" ? `a${index} !== 0` : `a${index}`));
   const call = `${localName}(${args.join(", ")});`;
-  if (result === "void") sources.number(exportName, names, "void", asTask(call));
+  if (mayBeAbsent && !mayAnswerOther) {
+    const absent = `${ABSENT_PREFIX}${exportName}`;
+    sources.add(`let ${absent} = 0;\n`);
+    const body = `const r = ${call} ${absent} = typeof r === "undefined" ? 1 : 0; return r;`;
+    sources.number(exportName, names, "number", asTask(body));
+    sources.number(absent, [], "number", `return ${absent};`);
+  } else if (result === "void") sources.number(exportName, names, "void", asTask(call));
   else sources.number(exportName, names, "number", asTask(`return ${call}`));
-}
-
-/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
-export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
-  return (
-    scalars !== undefined &&
-    required === slots.length &&
-    scalars.result !== "string" &&
-    !scalars.params.includes("string")
-  );
 }

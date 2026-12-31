@@ -1,76 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7197 — `<module-init>`'s direct calls to same-source functions get exact
-// AST-site plans on the general route. The lowering-plan projection walked
-// each owner's declaration only; `<module-init>` has none, so every direct
-// call it (or a planned member closure inside it) made was claimed and then
-// withdrawn ("direct call to `f` has no exact AST-site plan").
-
-import { WASI } from "node:wasi";
+// #7197: calls to functions of the same source while the module starts.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileResult } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { js2Exports, nodeExports } from "./helpers/both-answers.js";
 
-type Lane = "standalone" | "wasi" | "gc";
-
-const OPTIONS = {
-  target: "standalone",
-  allowJs: true,
-  fileName: "test.js",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
-
-function initRow(result: CompileResult) {
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  const rows = (result.irOutcomes ?? []).filter((entry) => entry.displayName === "<module-init>");
-  expect(rows).toHaveLength(1);
-  return rows[0]!;
-}
-
-/** `<module-init>` runs on `lane`, then `out()` reports what it observed (or "threw"). */
-async function observe(result: CompileResult, lane: Lane): Promise<number | "threw"> {
-  let exports: WebAssembly.Exports;
-  if (lane === "gc") {
-    const runtime = buildImports(result.imports ?? [], undefined, result.stringPool);
-    const { instance } = await instantiateWasm(
-      result.binary,
-      runtime.env,
-      runtime.string_constants,
-      runtime.string_constants16,
-    );
-    runtime.setInstance?.(instance);
-    exports = instance.exports;
-  } else {
-    const wasi = lane === "wasi" ? new WASI({ version: "preview1", args: [], env: {} }) : undefined;
-    const instance = await WebAssembly.instantiate(
-      await WebAssembly.compile(result.binary),
-      (wasi?.getImportObject() ?? {}) as WebAssembly.Imports,
-    );
-    exports = instance.exports;
-  }
+/** What `out()` answers once the module has started, or "threw" if the start throws. */
+async function observed(load: () => unknown): Promise<unknown> {
   try {
-    // WASI runs the initializer from its `_start` export (#3523 R4).
-    ((exports.__module_init ?? exports._start) as () => void)();
+    return ((await load()) as { out(): unknown }).out();
   } catch (error) {
-    // An uncaught throw is a Wasm exception on standalone, a host error on gc,
-    // and a `proc_exit` on WASI; a trap is never a throw.
-    if (
-      !(error instanceof WebAssembly.RuntimeError) &&
-      (lane !== "standalone" || error instanceof WebAssembly.Exception)
-    )
-      return "threw";
-    throw error;
-  }
-  return (exports.out as () => number)();
-}
-
-function node(source: string): number | "threw" {
-  try {
-    return new Function(`${source.replace(/\bexport /g, "")}\nreturn out();`)() as number;
-  } catch {
+    if (error instanceof WebAssembly.RuntimeError) throw error;
     return "threw";
   }
 }
@@ -100,16 +39,10 @@ export function out() { var n = 0; try { subject.f(2, 0); } catch (e) { if (e ==
       `${SINK}function a() { sink.a = 1; }\nfunction b() { sink.b = 2; }\na();\nb();\nexport function out() { return sink.a * 10 + sink.b; }`,
     ],
   ])(
-    "claims %s on every lane and agrees with legacy and node",
+    "%s",
     async (_name, source) => {
-      const expected = node(source);
-      for (const lane of ["standalone", "wasi"] as const) {
-        const ir = await compile(source, { ...OPTIONS, target: lane });
-        expect(initRow(ir).irBodyEmitted, lane).toBe(true);
-        const legacy = await compile(source, { ...OPTIONS, target: lane, experimentalIR: false });
-        expect(await observe(ir, lane), lane).toBe(expected);
-        expect(await observe(legacy, lane), lane).toBe(expected);
-      }
+      const js2 = () => js2Exports(source, { fileName: "test.js", allowJs: true, skipSemanticDiagnostics: true });
+      expect(await observed(js2)).toBe(await observed(() => nodeExports(source)));
     },
     90_000,
   );

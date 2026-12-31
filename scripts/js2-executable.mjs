@@ -3,14 +3,12 @@
 // (#9316) The program inside the `js2` executable, which scripts/build-js2-executable.mjs makes: `js2 file.js` runs a
 // JavaScript file like the command line of any other engine. The build runs this file once and stores the started
 // compiler, so that a start of the executable does not load it again.
-import { readFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
-import { preloadLibFiles } from "../src/checker/index.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
-import { buildProgram, compileProgram, runProgram } from "../src/run/run-program.ts";
 import { cacheFolder, openProgramCache } from "../src/run/program-cache.ts";
+import { buildProgram, compileProgram, runProgram } from "../src/run/run-program.ts";
 import { withStoredBuilds } from "../src/run/stored-builds.ts";
 import { loadMachineCode, withStoredMachineCode } from "../src/run/stored-machine-code.ts";
 import { buildOnWarmCompiler, serveBuilds } from "../src/run/warm-compiler.ts";
@@ -57,13 +55,18 @@ function readArguments(args) {
   return { version, help, steps, request: { file: positionals[0], module, prefer, times, ...supplies } };
 }
 
+/** What the build put beside the program under `name`: no start loads it unasked. */
+function asset(name) {
+  // Imported at the top, Node would warn that its snapshot may not hold this module.
+  const { getAsset } = process.getBuiltinModule("node:sea");
+  return new Uint8Array(getAsset(name));
+}
+
 /** The steps of a run that keeps what they make. */
 function stored(compile) {
-  // Imported at the top, Node would warn that its snapshot may not hold this module.
-  const { getRawAsset } = process.getBuiltinModule("node:sea");
   const folder = cacheFolder();
   const cache = openProgramCache(folder);
-  const machineCode = loadMachineCode(new Uint8Array(getRawAsset("machine-code.node")), folder);
+  const machineCode = loadMachineCode(() => asset("machine-code"), folder);
   return { build: withStoredBuilds(compile, cache), load: withStoredMachineCode(machineCode, cache) };
 }
 
@@ -88,21 +91,19 @@ async function main(args) {
   }
 }
 
-// The compiler reads what the built-ins are from the TypeScript package, which is not beside the executable.
-preloadLibFiles(TYPESCRIPT_LIBRARY);
-
-/** The library `name`, which the build compiled. It stays bytes until it is asked for, as every start loads what is here. */
+/** The library in the asset `name`, decoded when it is asked for first. */
 function compiled(name) {
-  const bytes = readFileSync(join(process.env.JS2_COMPILED_LIBRARIES, name));
   let library;
-  return () => (library ??= decodeLibrary(bytes));
+  return () => (library ??= decodeLibrary(asset(name)));
 }
 
 const supplies = {
-  libraries: EXECUTABLE_LIBRARIES.map(([name, { library, text }]) => {
+  libraries: Object.entries(EXECUTABLE_LIBRARIES).map(([name, { library, text }]) => {
     return { library, kind: "compiled", load: compiled(name), text };
   }),
-  images: EXECUTABLE_IMAGES.map(([name, source]) => ({ source, load: compiled(name) })),
+  images: Object.entries(EXECUTABLE_IMAGES).map(([name, { holds, globals }]) => {
+    return { source: { holds, globals }, load: compiled(name) };
+  }),
 };
 
 async function prepare() {

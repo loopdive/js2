@@ -144,14 +144,13 @@ var q=new Proxy({}, {setPrototypeOf:function(){throw new RangeError}}); log(t(fu
 var k="__pro"+"to__"; var z={}; z[k]=a; log(z.x, z[k]===a);
 var lit={__proto__:a}; log(lit.x, "__proto__" in {}, {}.hasOwnProperty("__proto__"), Object.prototype.hasOwnProperty("__proto__"));`,
   ],
+  [
+    "a match whose RegExp.prototype lost @@match",
+    `delete RegExp.prototype[Symbol.match]; try { log("a".match("x")); } catch (e) { log(e.name); }`,
+  ],
 ])("answers as node: %s", (_label, source) => agreesWithNode(LOG + source, true, runnerOptions(), freshRealmOut), SLOW);
 
 it.each([
-  [
-    "normalize of a string the form may change",
-    `var out = "A\\u030a".normalize("NFC");`,
-    "normalize of a text the form may change: the realm has no tables",
-  ],
   ...[
     ["\\u00e9", "e\\u0301"],
     ["\\u212b", "\\u00c5"],
@@ -161,11 +160,6 @@ it.each([
     `var out = String("${text}".localeCompare("${other}"));`,
     "localeCompare of characters without an order",
   ]),
-  [
-    "a match whose RegExp.prototype lost @@match",
-    `var out = ""; delete RegExp.prototype[Symbol.match]; try { "a".match("x"); } catch (e) {}`,
-    "String.prototype.match: unknown @@match lookup",
-  ],
 ])(
   "stops by name at %s",
   async (_label, source, reason) => {

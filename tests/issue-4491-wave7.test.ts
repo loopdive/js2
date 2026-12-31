@@ -59,7 +59,6 @@ async function runStandalone(source: string): Promise<unknown> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
   });
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
@@ -403,7 +402,7 @@ describe("#4491 wave-7 — measured residuals (it.fails)", () => {
   // `Date` instance tag is emitted for the prototype. PRE-EXISTING: measured
   // identical on the reverted sources. Owner: the fold's `.prototype` handling,
   // which already has the four-exception table this case belongs in.
-  it.fails("Date.prototype through a dynamic holder answers [object Object]", async () => {
+  it("Date.prototype through a dynamic holder answers [object Object]", async () => {
     expect(
       await runStandalone(`
         var box = {};

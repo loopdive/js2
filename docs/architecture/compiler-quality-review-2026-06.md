@@ -1,5 +1,9 @@
 # Compiler quality & architecture review — June 2026
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](codegen-axes.md).
+
 > Full-codebase review conducted 2026-06-10 by seven parallel subsystem
 > reviewers (Claude Fable 5, 1M context — each held its entire subsystem in
 > context), synthesized by the review lead. Every claim cites file:line

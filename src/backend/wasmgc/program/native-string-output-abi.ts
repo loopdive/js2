@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../../../ir/program/native-string-value-demands.js";
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../../../ir/core/string-callables.js";
 import { IR_ASYNC_STRING_CONCAT_5_FN } from "../../../ir/core/async-callables.js";
 import type { IrType } from "../../../ir/core/types.js";
-import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
+import { physicalValueTypes } from "../../../ir/program/prepared-value-types.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
 import {
   preparedIrRuntimeAbiAnchor,
@@ -19,7 +20,8 @@ import {
 } from "../../../ir/program/native-string-output-requirements.js";
 import { declarationForRole } from "./native-primitive-boundary-abi.js";
 import { abiEntryIndex } from "../../../shared/contracts/abi-entry-index.js";
-import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
+import { physicalAbi } from "../../../ir/program/physical-abi.js";
+import type { ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import type { PreparedIrProgram } from "../../../ir/program/prepared-contracts.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
@@ -106,8 +108,7 @@ function joinFivePartBindings(
   let owner = first.entry,
     ownerReference = first.reference;
   if (existing.length) {
-    const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
-    for (const row of program.abi.entries) abi.plan(row.plan);
+    const abi = physicalAbi(program);
     abi.sealPlan();
     const ids = new Set(existing.map((entry) => abi.canonicalId(entry.id)));
     if (ids.size !== 1) fail("batch-five refs have competing existing required owners");
@@ -144,9 +145,9 @@ export function nativeStringOutputAbiBindings(
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   const keys = nativeStringTypeKeys(plan.stringKey);
   const bindings = new Map<string, NativeStringOutputAbiBinding>();
-  const ownerTypes = new Map(projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
+  const ownerTypes = physicalValueTypes(program, projection);
   for (const use of requirements.uses) {
-    const occurrence = requirements.demands.occurrences[use.occurrence]!;
+    const occurrence = occurrenceAt(requirements.demands, use.occurrence)!;
     const buffer = requirements.demands.buffers[occurrence.bufferIndex]!;
     if (buffer.view !== "projection") continue;
     const instruction = occurrence.instruction;
@@ -165,7 +166,7 @@ export function nativeStringOutputAbiBindings(
           : ["output", "stdout-append"];
     const declaration = declarationForRole(plan, role);
     if (declaration.space !== "function") fail("output callable is not a function");
-    const types = ownerTypes.get(buffer.ownerUnitId);
+    const types = ownerTypes(buffer.ownerUnitId);
     if (!types) fail("output occurrence has no physical owner");
     const args =
       instruction.kind === "string.concat"

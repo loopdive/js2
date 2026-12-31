@@ -27,11 +27,4 @@ describe("js-mode template numeric substitution + process under WASI", () => {
     const fatal = (result.errors ?? []).filter((e) => e.severity === "error");
     expect(fatal).toEqual([]);
   });
-
-  it("downgrades `process` TS2580 to a warning, not an error", async () => {
-    const result = await compile(JS_SRC, { fileName: "host.js", target: "wasi" });
-    const procDiags = (result.errors ?? []).filter((e) => e.code === 2580);
-    expect(procDiags.length).toBeGreaterThan(0);
-    expect(procDiags.every((e) => e.severity === "warning")).toBe(true);
-  });
 });

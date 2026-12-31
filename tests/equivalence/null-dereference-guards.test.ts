@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { compileToWasm } from "./standalone-helpers.js";
 
 describe("null dereference guards (#396)", () => {
-  it("property access on null struct returns NaN instead of trapping", async () => {
+  it("property access on null struct throws a TypeError", async () => {
     const exports = await compileToWasm(`
       function getObj(): { x: number } | null {
         return null;
@@ -12,11 +12,10 @@ describe("null dereference guards (#396)", () => {
         return obj!.x;
       }
     `);
-    // Should not trap; returns NaN as default for f64 on null access
-    expect(exports.main!()).toBeNaN();
+    expect(() => exports.main!()).toThrow(TypeError);
   });
 
-  it("method call on null class instance returns default instead of trapping", async () => {
+  it("method call on null class instance throws a TypeError", async () => {
     const exports = await compileToWasm(`
       class Foo {
         getValue(): number { return 42; }
@@ -29,10 +28,10 @@ describe("null dereference guards (#396)", () => {
         return f!.getValue();
       }
     `);
-    expect(exports.main!()).toBeNaN();
+    expect(() => exports.main!()).toThrow(TypeError);
   });
 
-  it("array element access on null array returns NaN instead of trapping", async () => {
+  it("array element access on null array throws a TypeError", async () => {
     const exports = await compileToWasm(`
       function getArr(): number[] | null {
         return null;
@@ -42,10 +41,10 @@ describe("null dereference guards (#396)", () => {
         return arr![0];
       }
     `);
-    expect(exports.main!()).toBeNaN();
+    expect(() => exports.main!()).toThrow(TypeError);
   });
 
-  it("chained property access on null intermediate returns default", async () => {
+  it("chained property access on null intermediate throws a TypeError", async () => {
     const exports = await compileToWasm(`
       class Inner { value: number = 10; }
       class Outer { inner: Inner | null = null; }
@@ -54,7 +53,7 @@ describe("null dereference guards (#396)", () => {
         return o.inner!.value;
       }
     `);
-    expect(exports.main!()).toBeNaN();
+    expect(() => exports.main!()).toThrow(TypeError);
   });
 
   it("non-null property access still works correctly", async () => {
@@ -94,7 +93,7 @@ describe("null dereference guards (#396)", () => {
     expect(exports.main!()).toBe(30);
   });
 
-  it("uninitialized class variable property access returns default", async () => {
+  it("uninitialized class variable property access throws a TypeError", async () => {
     const exports = await compileToWasm(`
       class Config {
         value: number = 99;
@@ -104,6 +103,6 @@ describe("null dereference guards (#396)", () => {
         return cfg.value;
       }
     `);
-    expect(exports.main!()).toBeNaN();
+    expect(() => exports.main!()).toThrow(TypeError);
   });
 });

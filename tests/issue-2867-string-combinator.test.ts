@@ -11,6 +11,7 @@
 // standalone — live since the #2980 widen).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function run(body: string, reads: string[], target: "wasi" | "standalone"): Promise<Record<string, number>> {
   const src = `
@@ -27,7 +28,7 @@ export function getVal(): number { return val; }
   // The string arm is native: the module must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as Record<string, CallableFunction>;
   ex.run!();
   ex.__drain_microtasks?.();

@@ -59,6 +59,7 @@ describe.skipIf(!HAVE_T262)("#4507 regressions — must pass on the gc (host) la
     "language/expressions/super/call-spread-obj-manipulate-outter-obj-in-getter.js",
     // C — private method extracted as a value and `.call()`ed on a foreign shape.
     "language/statements/class/elements/super-access-inside-a-private-method.js",
+    "language/statements/class/elements/private-method-get-and-call.js",
   ];
   for (const rel of files) {
     it(`${rel}`, { timeout: 60_000 }, async () => {
@@ -66,24 +67,6 @@ describe.skipIf(!HAVE_T262)("#4507 regressions — must pass on the gc (host) la
       expect(`${r.status}: ${r.error ?? ""}`).toBe("pass: ");
     });
   }
-});
-
-describe.skipIf(!HAVE_T262)("#4507 regression C — trap ratchet (#3189) must not grow", () => {
-  // This file does NOT pass — it is a known, pre-existing FAILURE. What #4507
-  // changed is its KIND: an ordinary assertion failure became a hard
-  // `dereferencing a null pointer` trap, which is what pushed the null_deref
-  // ratchet 140→142. Asserting "still fails, but never traps" is therefore the
-  // precise guard; asserting `pass` would be wrong and would rot.
-  it("private-method-get-and-call fails WITHOUT trapping", { timeout: 60_000 }, async () => {
-    const r = await runTest262File(
-      abs("language/statements/class/elements/private-method-get-and-call.js"),
-      "issue-4447-mg",
-      30_000,
-    );
-    expect(r.status).not.toBe("pass"); // if this ever flips, tighten the guard
-    expect(r.error ?? "").not.toMatch(/dereferencing a null pointer/);
-    expect(r.error ?? "").not.toMatch(/RuntimeError/);
-  });
 });
 
 describe.skipIf(!HAVE_T262)("#4507 regression B — standalone lane must be untouched", () => {

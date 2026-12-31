@@ -66,7 +66,6 @@ export function reserveNativeRealmPromises(
     fill: (): void => globals.forEach((global) => tx.fillGlobal(global, [{ op: "value.null" }])),
   });
 }
-export type NativeRealmPromises = ReturnType<typeof reserveNativeRealmPromises>;
 
 /** What the promise rows read of the source objects' dependencies. */
 export interface PromiseDependencies {

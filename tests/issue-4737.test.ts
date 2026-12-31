@@ -7,71 +7,29 @@
 // provider rather than requiring QuickJS.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-import {
-  RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS,
-  buildRuntimeEvalRefusalProviderSource,
-  computeCompilerBundleHash,
-  defaultRuntimeEvalProviderCacheDir,
-  readCachedRuntimeEvalProvider,
-  runtimeEvalProviderCacheKey,
-  runtimeEvalRefusalCachePath,
-  writeCachedRuntimeEvalProvider,
-} from "../scripts/runtime-eval-provider.mjs";
-import { instantiateTest262Module, resetTest262RuntimeEvalProviderForTest } from "../scripts/test262-import-object.mjs";
 import { runTest262File } from "./test262-runner.js";
 
 const TEST262_CASE = resolve("test262/test/built-ins/eval/not-a-constructor.js");
-let previousEvalEngine: string | undefined;
-
-async function ensureRefusalProviderCached(): Promise<void> {
-  const source = buildRuntimeEvalRefusalProviderSource();
-  const key = runtimeEvalProviderCacheKey(source, computeCompilerBundleHash());
-  const cacheDir = defaultRuntimeEvalProviderCacheDir();
-  if (readCachedRuntimeEvalProvider(cacheDir, key, runtimeEvalRefusalCachePath)) return;
-  const result = await compile(source, RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS);
-  expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  writeCachedRuntimeEvalProvider(cacheDir, key, result.binary!, runtimeEvalRefusalCachePath);
-  resetTest262RuntimeEvalProviderForTest();
-}
 
 async function runStandalone(source: string): Promise<number> {
-  await ensureRefusalProviderCached();
   const result = await compile(source, {
     target: "standalone",
     fileName: "issue-4737-controls.ts",
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const instance = await instantiateTest262Module(result.binary!, imports, {
-    target: "standalone",
-    providerLabel: "#4737",
-  });
+  const instance = (await WebAssembly.instantiate(result.binary!, {})).instance;
   return (instance.exports as Record<string, () => number>).test();
 }
 
 async function runHost(source: string): Promise<number> {
   const result = await compile(source, { fileName: "issue-4737-host-controls.ts" });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const instance = await instantiateTest262Module(result.binary!, imports);
+  const instance = (await WebAssembly.instantiate(result.binary!, {})).instance;
   return (instance.exports as Record<string, () => number>).test();
 }
-
-beforeAll(async () => {
-  previousEvalEngine = process.env.JS2WASM_EVAL_ENGINE;
-  process.env.JS2WASM_EVAL_ENGINE = "interpreter";
-  await ensureRefusalProviderCached();
-}, 600_000);
-
-afterAll(() => {
-  if (previousEvalEngine === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EVAL_ENGINE");
-  else process.env.JS2WASM_EVAL_ENGINE = previousEvalEngine;
-  resetTest262RuntimeEvalProviderForTest();
-});
 
 describe("#4737 eval is not a constructor", () => {
   it("passes the exact Test262 case on the host lane", async () => {

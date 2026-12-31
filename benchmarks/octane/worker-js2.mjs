@@ -1,30 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#874) Octane worker — js2 lanes (`gc` host, `standalone`, `linear`). One
-// fresh process per (bench, lane), spawned by run.mjs with `--import tsx`.
+// (#874) Octane worker — js2 in V8, for WasmGC (`ir`) and for linear memory (`ir-linear`). One
+// fresh process per bench, spawned by run.mjs with `--import tsx`.
 // Compiles the shared driver, instantiates, times `octane_run(reps)` from the
 // host and prints exactly one status row. Every failure is a row with its
 // message; nothing is swallowed.
 //
-//   node --import tsx benchmarks/octane/worker-js2.mjs --bench richards --lane gc [--reps N|auto] [--tamper]
-import "../../scripts/lib/direct-path.mjs";
+//   node --import tsx benchmarks/octane/worker-js2.mjs --bench richards --lane ir [--reps N|auto] [--tamper]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 import { exceptionPayload, renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 import {
-  instantiateRuntimeEvalNamespace,
-  RUNTIME_EVAL_IMPORT_MODULE,
-  selectCachedRuntimeEvalProvider,
-} from "../../scripts/runtime-eval-provider.mjs";
-import { buildImports, compile as legacyCompile, instantiateWasm } from "../../src/index.ts";
-import {
-  compile as preparedCompile,
+  compile,
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
   requiredPreparedFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
+import { LINEAR_COMPILE, optimizeBenchmark } from "../../src/benchmarks/prepared-compile.ts";
 import {
   calibrateReps,
   classifyThrow,
@@ -39,65 +33,47 @@ import {
 import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
-// Standalone links no runtime-eval provider by default, so `runtimeEvalProvider:
-// false` makes eval/Function refuse in-module instead of importing the
-// interpreter. A bench whose manifest entry sets `runtimeEval: true` (zlib,
-// code-load, typescript, mandreel — eval is part of the workload) keeps the
-// provider imports and gets the pure-Wasm provider linked at instantiation.
-const LANE_OPTIONS = {
-  gc: {},
-  standalone: { target: "standalone", runtimeEvalProvider: false },
-  linear: { target: "linear" },
-  // IR-only: the Prepared whole-program path (the test262 `TEST262_COMPILER_PATH=ir` front door).
-  // It cannot take runtimeEvalProvider:false (a strict compile refuses to disable a demanded provider).
-  ir: PREPARED_OPTIONS,
-};
+const LANES = { ir: { target: "standalone" }, "ir-linear": LINEAR_COMPILE };
 
 const args = parseWorkerArgs();
 const meta = MANIFEST.benchmarks[args.bench];
 const now = () => performance.now();
-const laneOptions =
-  args.lane === "standalone" && meta?.runtimeEval
-    ? { ...LANE_OPTIONS.standalone, runtimeEvalProvider: undefined }
-    : LANE_OPTIONS[args.lane];
 const row = { bench: args.bench, lane: args.lane, engine: `js2 (${args.lane}) on node ${process.version}` };
-if (!LANE_OPTIONS[args.lane]) {
+const options = LANES[args.lane];
+if (!options) {
   emitRow({ ...row, status: "skipped", reason: `unknown js2 lane ${args.lane}` });
 }
 
-const typed = args.lane === "ir";
-const src = buildDriver(args.bench, { tamper: args.tamper, typed });
+const src = buildDriver(args.bench, { tamper: args.tamper, typed: true });
 const outDir = join(REPO_ROOT, ".tmp", "octane");
 mkdirSync(outDir, { recursive: true });
-const driverPath = join(outDir, `${args.bench}${args.tamper ? ".tampered" : ""}.module.${typed ? "ts" : "js"}`);
+const driverPath = join(outDir, `${args.bench}${args.tamper ? ".tampered" : ""}.module.ts`);
 writeFileSync(driverPath, src);
 row.driver = driverPath;
 
 // ---- compile ---------------------------------------------------------------
 let result;
-const compile = args.lane === "ir" ? preparedCompile : legacyCompile;
 const t0 = now();
 try {
   result = await compile(src, {
-    fileName: typed ? "octane.ts" : "octane.js",
+    fileName: "octane.ts",
     ...COMMON_OPTIONS,
-    ...laneOptions,
+    ...PREPARED_OPTIONS,
+    target: options.target,
   });
 } catch (e) {
   emitRow({ ...row, status: "compile-error", error: `compiler threw: ${describeThrown(e)}`, stack: stackTop(e) });
 }
 row.compileMs = Math.round(now() - t0);
-if (args.lane === "ir") {
-  // Proof the row came from the Prepared IR emission, plus how many function bodies compiled to the run-time abort.
-  const emission = requiredPreparedEmission(result);
-  row.irEmitted = Boolean(emission);
-  if (emission) row.irUnits = { original: emission.units.original.length, emitted: emission.units.emitted.length };
-  const aborts = requiredPreparedAbortBodies(result);
-  if (aborts) row.irAbortBodies = aborts.length;
-  if (aborts?.length) row.irAbortSample = aborts.slice(0, 12);
-  const failure = requiredPreparedFailure(result);
-  if (failure) row.irFailure = JSON.stringify(failure).slice(0, 2000);
-}
+// Proof the row came from the Prepared IR emission, plus how many function bodies compiled to the run-time abort.
+const emission = requiredPreparedEmission(result);
+row.irEmitted = Boolean(emission);
+if (emission) row.irUnits = { original: emission.units.original.length, emitted: emission.units.emitted.length };
+const aborts = requiredPreparedAbortBodies(result);
+if (aborts) row.irAbortBodies = aborts.length;
+if (aborts?.length) row.irAbortSample = aborts.slice(0, 12);
+const failure = requiredPreparedFailure(result);
+if (failure) row.irFailure = JSON.stringify(failure).slice(0, 2000);
 if (!result.success || !result.binary?.length) {
   const errors = (result.errors ?? []).map((e) => String(e.message ?? e.messageText ?? e).split("\n")[0]);
   emitRow({
@@ -108,15 +84,25 @@ if (!result.success || !result.binary?.length) {
     errors: errors.slice(0, 8),
   });
 }
-row.binaryBytes = result.binary.length;
-const wasmPath = join(outDir, `${args.bench}.${args.lane}.wasm`);
-writeFileSync(wasmPath, result.binary);
-row.wasm = wasmPath;
+// The native lane starts from the module that no optimizer has seen.
+row.emitted = join(outDir, `${args.bench}.${args.lane}.emitted.wasm`);
+writeFileSync(row.emitted, result.binary);
+let binary;
+const optimizeStarted = now();
+try {
+  ({ binary } = await optimizeBenchmark(result.binary, { ...options, optimizeLevel: 3 }));
+} catch (e) {
+  emitRow({ ...row, status: "compile-error", error: `optimizer: ${describeThrown(e)}`, stack: stackTop(e) });
+}
+row.optimizeMs = Math.round(now() - optimizeStarted);
+row.binaryBytes = binary.length;
+row.wasm = join(outDir, `${args.bench}.${args.lane}.wasm`);
+writeFileSync(row.wasm, binary);
 
 // ---- validate (the compile above ran with validate:false, like harness.ts) --
 let mod;
 try {
-  mod = await WebAssembly.compile(result.binary);
+  mod = await WebAssembly.compile(binary);
 } catch (e) {
   emitRow({ ...row, status: "invalid-wasm", error: describeThrown(e) });
 }
@@ -124,41 +110,16 @@ try {
 // ---- instantiate (module init runs the scripts' top-level code) -----------
 let instance;
 try {
-  if (args.lane === "standalone" || args.lane === "ir") {
-    // The runtime-eval provider is itself a pure-Wasm module (QuickJS or the
-    // js2 interpreter), linked module-to-module with no JS host in between —
-    // the same link test262's standalone lane uses for eval-dependent tests.
-    // Every other import is a host leak.
-    const imports = WebAssembly.Module.imports(mod);
-    const leaked = imports.filter((i) => i.module !== RUNTIME_EVAL_IMPORT_MODULE).map((i) => `${i.module}.${i.name}`);
-    if (leaked.length) {
-      emitRow({
-        ...row,
-        status: "instantiate-error",
-        error: `standalone module has ${leaked.length} host import(s): ${leaked.slice(0, 6).join(", ")}`,
-      });
-    }
-    const linked = {};
-    if (imports.length) {
-      const provider = selectCachedRuntimeEvalProvider();
-      const providerModule = provider.bundle ?? provider.module;
-      if (!providerModule) {
-        emitRow({ ...row, status: "instantiate-error", error: `no runtime-eval provider: ${provider.message}` });
-      }
-      linked[RUNTIME_EVAL_IMPORT_MODULE] = instantiateRuntimeEvalNamespace(providerModule);
-      row.evalEngine = provider.engine;
-    }
-    instance = await WebAssembly.instantiate(mod, linked);
-  } else {
-    const imports = buildImports(result.imports, {}, result.stringPool);
-    ({ instance } = await instantiateWasm(
-      result.binary,
-      imports.env,
-      imports.string_constants,
-      imports.string_constants16,
-    ));
-    imports.setInstance?.(instance);
+  // Every import is a host leak.
+  const leaked = WebAssembly.Module.imports(mod).map((i) => `${i.module}.${i.name}`);
+  if (leaked.length) {
+    emitRow({
+      ...row,
+      status: "instantiate-error",
+      error: `module has ${leaked.length} host import(s): ${leaked.slice(0, 6).join(", ")}`,
+    });
   }
+  instance = await WebAssembly.instantiate(mod, {});
 } catch (e) {
   const linkFailure = e instanceof WebAssembly.LinkError || /import/i.test(String(e?.message ?? ""));
   // A throw from the module's top-level code (start function) leaves no

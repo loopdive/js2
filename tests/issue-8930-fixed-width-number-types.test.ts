@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8930) `type i32 = number;` and `: i32` on the Prepared path: what a program stores is converted, on both backends. */
 import { describe, expect, it } from "vitest";
+import { compileMulti as compileForUsers } from "../src/index.js";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 
 const TYPES = [
@@ -15,8 +16,11 @@ async function compile(files: Files, target: "standalone" | "linear") {
   return compileMulti(files, "entry.ts", { allowJs: true, target, wholeProgram });
 }
 
-async function run(files: Files, target: "standalone" | "linear"): Promise<unknown> {
-  const result = await compile(files, target);
+/** What a user calls, which compiles the JavaScript of a TypeScript program. */
+const compileAsUser: typeof compile = (files, target) => compileForUsers(files, "entry.ts", { target });
+
+async function run(files: Files, target: "standalone" | "linear", make = compile): Promise<unknown> {
+  const result = await make(files, target);
   expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
   return (instance.exports.run as () => unknown)();
@@ -216,6 +220,15 @@ describe("#8930 fixed-width number types", () => {
       it(`${target}: ${name}`, async () => {
         expect(await run(program(source), target)).toBe(expected);
       });
+
+  it.each([...VALUES, ...UNCHANGED])("for a user: %s", async (_name, source, expected) => {
+    expect(await run(program(source), "standalone", compileAsUser)).toBe(expected);
+  });
+
+  it("names the place that a user cannot give such a type", async () => {
+    const { errors } = await compileAsUser(program("let a: i32 = 1; ({ a } = { a: 1.5 }); return a;"), "standalone");
+    expect(errors).toMatchObject([{ message: expect.stringContaining("fixed-width"), line: 11 }]);
+  });
 
   it("takes a type from another module", async () => {
     const files = {

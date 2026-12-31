@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compileMulti, type CompileOptions, type CompileResult } from "../src/index.js";
-import { buildImports as buildRuntimeImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileGraph(
   files: Record<string, string>,
@@ -22,7 +22,7 @@ async function runHostFreeGraph(
   const { result, module } = await compileGraph(files, "./entry.ts", options);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports.test as () => number)();
+  return wrapCompiledExports(result, instance).test!() as number;
 }
 
 describe("compileMulti deferred-finalizer parity", () => {
@@ -49,30 +49,20 @@ describe("compileMulti deferred-finalizer parity", () => {
 
   it("fills thenable classifiers after every source has registered its shapes", async () => {
     expect(
-      await runHostFreeGraph(
-        {
-          "./thenable.ts": `
+      await runHostFreeGraph({
+        "./thenable.ts": `
             export function makeThenable(): any {
               return { then: function (resolve: any): void { resolve(42); } };
             }
           `,
-          "./entry.ts": `
+        "./entry.ts": `
             import { makeThenable } from "./thenable.ts";
-            declare function __drain_microtasks(): void;
 
-            export function test(): number {
-              let value = 0;
-              Promise.resolve(makeThenable()).then(
-                function (result: any): void { value = result === 42 ? 1 : 2; },
-                function (): void { value = 3; },
-              );
-              __drain_microtasks();
-              return value;
+            export async function test(): Promise<number> {
+              return (await Promise.resolve(makeThenable())) === 42 ? 1 : 2;
             }
           `,
-        },
-        { target: "wasi", skipSemanticDiagnostics: true },
-      ),
+      }),
     ).toBe(1);
   });
 
@@ -125,9 +115,7 @@ describe("compileMulti deferred-finalizer parity", () => {
       "./entry.js",
       { allowJs: true, skipSemanticDiagnostics: true },
     );
-    const imports = buildRuntimeImports(result.imports, undefined, result.stringPool);
-    const instance = await WebAssembly.instantiate(module, imports);
-    imports.setExports?.(instance.exports as Record<string, Function>);
+    const instance = await WebAssembly.instantiate(module, result.importObject);
     // The CPR slot must be populated by the imported module's initializer; this
     // distinguishes a stale post-flush slot index from a missing init statement.
     expect((instance.exports.installedOnly as () => number)()).toBe(1);
@@ -179,15 +167,7 @@ describe("compileMulti deferred-finalizer parity", () => {
         `,
       },
       "./entry.ts",
-      {
-        target: "standalone",
-        hostBridge: "always",
-        skipSemanticDiagnostics: true,
-      },
-    );
-    const exportNames = WebAssembly.Module.exports(module).map((item) => item.name);
-    expect(exportNames).toEqual(
-      expect.arrayContaining(["__error_boundary_is_native", "__error_boundary_message", "__error_boundary_name"]),
+      { target: "standalone", skipSemanticDiagnostics: true },
     );
     const instance = await WebAssembly.instantiate(module, {});
     expect((instance.exports.test as () => number)()).toBe(1);

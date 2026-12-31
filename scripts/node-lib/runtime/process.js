@@ -3,24 +3,26 @@
 // The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
 // lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
 let nextTick;
-// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`). This one becomes one
-// when its first listener or event comes, so that a program without any does not load `events`.
+// Node's `process` is an EventEmitter from the start (`setupProcessObject`, `setupWarningHandler`), and so are its outputs.
+// Here each becomes one when its first listener or event comes, so that a program without any does not load `events`.
 const firstCalls = {};
-let isEmitter = false;
-function becomeEmitter() {
-  if (isEmitter) return;
-  isEmitter = true;
+const emitters = new Set();
+function becomeEmitter(object) {
+  if (emitters.has(object)) return;
+  emitters.add(object);
   // A program can have put its own function in the place of one, which calls that one.
-  for (const name of Object.keys(firstCalls)) if (process[name] === firstCalls[name]) delete process[name];
+  for (const name of Object.keys(firstCalls)) if (object[name] === firstCalls[name]) delete object[name];
   const EventEmitter = requireBuiltin("events");
-  Object.setPrototypeOf(process, EventEmitter.prototype);
-  EventEmitter.call(process);
-  process.on("warning", requireBuiltin("internal/process/warning").onWarning);
+  Object.setPrototypeOf(object === process ? Process.prototype : object, EventEmitter.prototype);
+  EventEmitter.call(object);
+  // --no-warnings suppresses the default reporter. User listeners still receive the event.
+  if (object === process && requireBuiltin.library.optionValues?.["--warnings"] !== false)
+    process.on("warning", requireBuiltin("internal/process/warning").onWarning);
 }
 function firstCall(name) {
-  return (firstCalls[name] = (...args) => {
-    becomeEmitter();
-    return Reflect.apply(requireBuiltin("events").prototype[name], process, args);
+  return (firstCalls[name] = function (...args) {
+    becomeEmitter(this);
+    return Reflect.apply(requireBuiltin("events").prototype[name], this, args);
   });
 }
 
@@ -29,8 +31,14 @@ module.exports = {
   platform: "linux",
   arch: "x64",
   version: "v24.24.0",
-  // js2 has none of the other two. Node has no such key then either, but the build asks for a word on each one read.
-  versions: { node: "24.24.0", amaro: undefined, openssl: undefined, sqlite: undefined },
+  // js2 has none of those without a value. Node has no such key then either, but the build asks for a word on each one
+  // read. Its `crypto` answers as one over this OpenSSL, in a program that has it: Node's files go by that.
+  versions: {
+    node: "24.24.0",
+    amaro: undefined,
+    openssl: (requireBuiltin.library.bindings?.crypto || requireBuiltin.library.builtins?.crypto) && "3.5.7",
+    sqlite: undefined,
+  },
   // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.
   features: {
     inspector: false,
@@ -54,6 +62,7 @@ module.exports = {
   },
   env: {},
   noDeprecation: undefined,
+  noProcessWarnings: undefined,
   throwDeprecation: undefined,
   traceDeprecation: undefined,
   traceProcessWarnings: undefined,
@@ -61,6 +70,9 @@ module.exports = {
   // js2 has no process id: that of the first process of a system stands for it.
   pid: 1,
   argv0: "node",
+  // The guest Linux installation has its own prefix. Never expose the compiler's executable.
+  execPath: "/usr/bin/node",
+  _eval: undefined,
   // No other process started this one, and no option limits it.
   channel: undefined,
   connected: undefined,
@@ -81,9 +93,29 @@ module.exports = {
   getgid: () => 0,
   getegid: () => 0,
   getgroups: () => [0],
-  // js2 has no such streams; Node's modules ask whether one is a terminal, to color their messages.
-  stderr: { isTTY: false, columns: undefined },
-  stdout: { isTTY: false, columns: undefined },
+  get hrtime() {
+    const { hrtime, hrtimeBigInt } = requireBuiltin("internal/process/per_thread");
+    hrtime.bigint = hrtimeBigInt;
+    return hrtime;
+  },
+  uptime: () => requireBuiltin.library.internalBinding("process_methods").uptime(),
+  hasUncaughtExceptionCaptureCallback() {
+    const state = requireBuiltin.library.exceptionHandlerState;
+    return state !== undefined && state.captureFn !== null;
+  },
+  setUncaughtExceptionCaptureCallback(fn) {
+    if (fn !== null && typeof fn !== "function") {
+      const { ERR_INVALID_ARG_TYPE } = requireBuiltin("internal/errors").codes;
+      throw new ERR_INVALID_ARG_TYPE("fn", ["Function", "null"], fn);
+    }
+    // Node calls the callback on this private receiver. js2 has no diagnostic reports.
+    const state = (requireBuiltin.library.exceptionHandlerState ??= { captureFn: null, reportFlag: false });
+    if (fn !== null && state.captureFn !== null) {
+      const { ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET } = requireBuiltin("internal/errors").codes;
+      throw new ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET();
+    }
+    state.captureFn = fn;
+  },
   nextTick(...args) {
     nextTick ??= requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
     nextTick(...args);
@@ -106,14 +138,21 @@ module.exports = {
   removeAllListeners: firstCall("removeAllListeners"),
   removeListener: firstCall("removeListener"),
   setMaxListeners: firstCall("setMaxListeners"),
+  // Only a WASI command has streams behind these (`wasi/process/output.js`); Node's modules ask whether one is a terminal,
+  // to color their messages. They have those of the methods above that the program holds (`module-files.ts`).
+  stderr: { isTTY: false, columns: undefined, ...firstCalls },
+  stdout: { isTTY: false, columns: undefined, ...firstCalls },
 };
 const process = module.exports;
 
+// Node's process keeps its own constructor above EventEmitter, even after listeners are installed.
+const Process = function process() {};
+Object.setPrototypeOf(process, Process.prototype);
 Object.defineProperty(process, Symbol.toStringTag, { value: "process", configurable: true });
 
 // prettier-ignore
 absentValues(process, [
-  "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort", "execPath",
+  "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort",
   "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
 ]);
 // prettier-ignore
@@ -129,8 +168,8 @@ absent(process, [
   "_linkedBinding", "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort",
   "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "execve", "exit",
   "getActiveResourcesInfo", "getBuiltinModule",
-  "hasUncaughtExceptionCaptureCallback", "hrtime", "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
-  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
-  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref", "uptime",
+  "initgroups", "kill", "loadEnvFile", "memoryUsage", "openStdin",
+  "reallyExit", "ref", "resourceUsage", "setSourceMapsEnabled", "setegid",
+  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref",
 ]);
 for (const stream of [process.stderr, process.stdout]) absent(stream, ["getColorDepth", "hasColors", "write"]);

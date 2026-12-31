@@ -1,0 +1,27 @@
+#programs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin-top: 16px;
+}
+#programs .actions {
+  margin-top: 8px;
+}
+#input,
+#output {
+  height: 380px;
+}
+#input + .actions {
+  align-items: center;
+  margin-top: 8px;
+}
+#output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  #input,
+  #output {
+    height: 240px;
+  }
+}

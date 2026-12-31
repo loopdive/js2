@@ -30,7 +30,6 @@
 //
 // Pure tooling — fixes no compiler bug.
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,7 +42,7 @@ import { diffAst } from "./ast-diff.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
-export const CORPUS_DIR = join(HERE, "corpus");
+const CORPUS_DIR = join(HERE, "corpus");
 const REPORT_PATH = join(HERE, "report", "acorn-corpus.json");
 
 const MAX_DIVERGENCES = 100000; // UNCAPPED on purpose — see header.
@@ -114,49 +113,27 @@ function gapSignature(d) {
 // ---------------------------------------------------------------------------
 // Input assembly
 // ---------------------------------------------------------------------------
-export function sourceTypeFor(name) {
-  return /\.module\.js$/.test(name) ? "module" : "script";
+function input(name, group, file, sourceType) {
+  return { name, group, src: readFileSync(file, "utf8"), opts: { ecmaVersion: 2025, sourceType } };
+}
+
+export function loadFeatureInputs() {
+  return readdirSync(CORPUS_DIR)
+    .filter((name) => name.endsWith(".js"))
+    .sort()
+    .map((name) =>
+      input(`corpus/${name}`, "feature", join(CORPUS_DIR, name), name.endsWith(".module.js") ? "module" : "script"),
+    );
 }
 
 export function loadInputs({ includeAcornSelf, entryModulePath }) {
-  const inputs = [];
-
-  // 1. focused per-feature snippets
-  for (const f of readdirSync(CORPUS_DIR)
-    .filter((f) => f.endsWith(".js"))
-    .sort()) {
-    inputs.push({
-      name: `corpus/${f}`,
-      group: "feature",
-      src: readFileSync(join(CORPUS_DIR, f), "utf-8"),
-      opts: { ecmaVersion: 2025, sourceType: sourceTypeFor(f) },
-    });
-  }
-
-  // 2. real native-messaging files
-  inputs.push({
-    name: "real/background.js",
-    group: "real",
-    src: readFileSync(join(ROOT, "examples/native-messaging/background.js"), "utf-8"),
-    opts: { ecmaVersion: 2025, sourceType: "script" },
-  });
-  inputs.push({
-    name: "real/edge.js",
-    group: "real",
-    src: readFileSync(join(ROOT, "examples/native-messaging/edge.js"), "utf-8"),
-    opts: { ecmaVersion: 2025, sourceType: "module" },
-  });
-
-  // 3. the acorn entry module itself — a ~230 KB real-world scale stressor
-  if (includeAcornSelf) {
-    inputs.push({
-      name: "real/acorn.mjs",
-      group: "scale",
-      src: readFileSync(entryModulePath, "utf-8"),
-      opts: { ecmaVersion: 2025, sourceType: "module" },
-    });
-  }
-
+  const inputs = loadFeatureInputs();
+  // PR 8896 retired the adapter. Keep its exact source as parser input only.
+  inputs.push(
+    input("real/background.js", "real", join(ROOT, "examples/native-messaging/background.js"), "script"),
+    input("real/edge.js", "real", join(HERE, "fixtures/native-messaging-edge.js.txt"), "module"),
+  );
+  if (includeAcornSelf) inputs.push(input("real/acorn.mjs", "scale", entryModulePath, "module"));
   return inputs;
 }
 

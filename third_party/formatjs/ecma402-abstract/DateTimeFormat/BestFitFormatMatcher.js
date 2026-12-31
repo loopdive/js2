@@ -1,6 +1,6 @@
 import { arrayIndexOf, mathMin, mathMax } from "#packages/ecma262-abstract/intrinsics.js";
 import { invariant } from "#packages/ecma402-abstract/utils.js";
-import { availableFormatHourCycle, getDateTimePatternFields } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
+import { availableFormatHourCycle, completeFormat, getDateTimePatternFields } from "#packages/ecma402-abstract/DateTimeFormat/skeleton.js";
 import { DATE_TIME_PROPS, additionPenalty, differentNumericTypePenalty, longLessPenalty, longMorePenalty, removalPenalty, shortLessPenalty, shortMorePenalty } from "#packages/ecma402-abstract/DateTimeFormat/utils.js";
 function isNumericType(t) {
 	return t === "numeric" || t === "2-digit";
@@ -64,13 +64,20 @@ function bestFitFormatMatcherScore(options, format) {
 	}
 	return score;
 }
-/**
-* https://tc39.es/ecma402/#sec-bestfitformatmatcher
-* @param options
-* @param formats
-* @param supplementalFormat
-*/
-export function BestFitFormatMatcher(options, formats, supplementalFormat) {
+// The format list and the resolved component options are private records. Reuse
+// the last selection across formatters, but still adjust a fresh copy for each.
+let previous;
+function sameComponents(left, right) {
+	if (left.hour12 !== right.hour12) return false;
+	for (let i = 0; i < DATE_TIME_PROPS.length; i++) {
+		const key = DATE_TIME_PROPS[i];
+		if (left[key] !== right[key]) return false;
+	}
+	return true;
+}
+function selectFormat(options, formats, supplementalFormat) {
+	if (previous && previous.formats === formats && previous.supplementalFormat === supplementalFormat && sameComponents(previous.options, options))
+		return previous.bestFormat;
 	// ECMA-402 §11.5.3: preserve the implementation-defined matching score/adjustment.
 	// https://tc39.es/ecma402/#sec-bestfitformatmatcher
 	let bestScore = -Infinity;
@@ -80,18 +87,29 @@ export function BestFitFormatMatcher(options, formats, supplementalFormat) {
 	const count = formats.length + (supplementalFormat ? 1 : 0);
 	for (let formatIndex = 0; formatIndex < count; formatIndex++) {
 		const format = formatIndex < formats.length ? formats[formatIndex] : supplementalFormat;
-		if (hour12 !== undefined) {
-			const fields = getDateTimePatternFields(format);
-			if (fields.hour !== undefined && fields.hour12 === true !== hour12) {
-				continue;
-			}
-		}
 		const score = bestFitFormatMatcherScore(options, format);
 		if (score > bestScore || score === bestScore && options.month !== undefined && format.month === options.month && bestFormat.month !== options.month) {
+			if (hour12 !== undefined) {
+				const fields = getDateTimePatternFields(format);
+				if (fields.hour !== undefined && fields.hour12 === true !== hour12) {
+					continue;
+				}
+			}
 			bestScore = score;
 			bestFormat = format;
 		}
 	}
+	previous = { formats, supplementalFormat, options: { __proto__: null, ...options }, bestFormat };
+	return bestFormat;
+}
+/**
+* https://tc39.es/ecma402/#sec-bestfitformatmatcher
+* @param options
+* @param formats
+* @param supplementalFormat
+*/
+export function BestFitFormatMatcher(options, formats, supplementalFormat) {
+	const bestFormat = completeFormat(selectFormat(options, formats, supplementalFormat));
 	const skeletonFormat = { ...bestFormat };
 	// ECMA-402 §11.5.3 returns an internal Record (no numbered steps).
 	// Reuse registered pattern fields so matching preserves RegExp statics.

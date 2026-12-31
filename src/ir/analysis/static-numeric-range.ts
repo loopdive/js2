@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { directlyWrittenIdentifier, hasDynamicScope, identifierWritesOf } from "../../shared/binding-writes.js";
+import {
+  directlyWrittenIdentifier,
+  hasDynamicScope,
+  identifierWritesOf,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
@@ -8,10 +13,11 @@ import {
   int32Range,
   multiplyRanges,
   safeRange,
-  shiftRangesLeft,
   subtractRanges,
   type IntegerRange,
 } from "./integer-range.js";
+import { jsBitwiseBinop } from "./operand-admissibility.js";
+import { bitwiseRange } from "./operator-ranges.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
@@ -31,12 +37,27 @@ export function staticRangeContextOf(source: {
   return oracle && { oracle };
 }
 
-/** Conservative integer range proof for literals, `const` bindings and counted loops. */
+/** Conservative integer range proof for literals, `const` bindings, counted loops and what bitwise operators answer. */
 export function staticIntegerRange(
   ctx: StaticIntegerRangeContext | undefined,
   expression: ts.Expression,
 ): StaticIntegerRange | undefined {
   return ctx && staticIntegerRangeInner(ctx, expression, new Set());
+}
+
+/** The one integer that `expression` is, if nothing is lost by not evaluating it: `f() & 0` calls `f`. */
+export function staticIntegerConstant(
+  ctx: StaticIntegerRangeContext | undefined,
+  expression: ts.Expression,
+): number | undefined {
+  const isKnown = (part: ts.Expression): boolean => {
+    const node = skipOuterExpressions(part);
+    if (!staticIntegerRange(ctx, node)) return false;
+    if (ts.isPrefixUnaryExpression(node)) return isKnown(node.operand);
+    return !ts.isBinaryExpression(node) || (isKnown(node.left) && isKnown(node.right));
+  };
+  const range = staticIntegerRange(ctx, expression);
+  return range && range.min === range.max && isKnown(expression) ? range.min : undefined;
 }
 
 /**
@@ -160,13 +181,12 @@ function provenIntegerRange(
       return safeRange(left && right && subtractRanges(left, right));
     case ts.SyntaxKind.AsteriskToken:
       return safeRange(left && right && multiplyRanges(left, right));
-    case ts.SyntaxKind.LessThanLessThanToken:
-      return left && right && shiftRangesLeft(left, right);
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
       return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
     default:
-      return undefined;
+      // One operand must be a known Number: two BigInts make a BigInt.
+      return (left ?? right) && bitwiseRange(jsBitwiseBinop(current.operatorToken.kind), left, right);
   }
 }
 

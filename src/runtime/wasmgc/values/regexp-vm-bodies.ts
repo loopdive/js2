@@ -8,30 +8,72 @@
  * global indices) and returns the locals and instructions, so the legacy
  * emitter and a Prepared-path binding register the same function.
  */
+import { indexedAsciiMatch } from "./regexp-class-table.js";
 import {
+  INSTR_WIDTH,
+  LOOKAROUND_READ_ONLY,
   ReOp,
   REGEX_STEP_CAP,
   REGEX_STEP_CAP_LEN_SATURATION,
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
-import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import {
+  I32,
+  Locals,
+  block,
+  brIf,
+  loop,
+  resolveLabels,
+  sel,
+  add,
+  gt,
+  inc,
+  eq,
+  le,
+  lt,
+  xor,
+  and,
+  andThen,
+  c,
+  eqz,
+  ge,
+  get,
+  if_,
+  ne,
+  or,
+  ret,
+  set,
+  shl,
+  shrU,
+  sub,
+  tee,
+  whileLoop,
+} from "./regexp-pattern-compiler/dsl.js";
+import type { GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   type RegExpRunOperands,
-  advance1,
   anchorArm,
   anyArm,
+  charArm,
+  choiceUnitMatches,
   backrefArm,
   classArm,
   clearArm,
   cpClassArm,
-  foldCh,
+  firstIntervalMatches,
+  foldedCharArm,
+  frameField,
   lookaroundArm,
+  preferredAssertion,
+  readProg,
+  loadUnitOpcode,
   progressArm,
+  protectCaptures,
   restoreCaps,
   runLocals,
   saveArm,
-  splitArm,
+  saveAlternative,
   wboundArm,
   // the frame locals the loop shares with the arms
   A,
@@ -41,11 +83,17 @@ import {
   CH,
   DIR,
   ENTRYPC,
+  EXIT_PC,
+  EXIT_UNIT,
   FAILED,
   FRAME,
   INB,
   OP,
   PC,
+  REPEAT_COST,
+  PENDING_FIRST,
+  PENDING_PC,
+  PENDING_SP,
   PROG,
   SDATA,
   SLEN,
@@ -77,146 +125,53 @@ export interface RegExpVmBody {
 }
 
 export interface RegExpClassMatchOperands {
+  /** Only the runtime pattern compiler emits indexed classes. */
+  dynamicPatterns: boolean;
   /** `array (mut i32)`: the class table. */
   i32ArrayTypeIdx: TypeHandle;
 }
 
 /**
  * `__regex_class_match(classTable, offset, c, negated) -> i32`.
- *
- * Binary-searches the sorted run-length range table for one class and returns
- * 1/0. Mirrors `classMatch` in vm.ts.
+ * Both addClass (literals) and classNode (dynamic patterns) sort and merge
+ * intervals. Below the second lower bound only the first can contain the unit.
  */
-export function buildRegExpClassMatchBody(operands: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
-  const { i32ArrayTypeIdx: i32Arr } = operands;
-  // params: table(0), offset(1), c(2), negated(3)
-  // locals: mid(4), loIndex(5), hiIndex(6), inside(7), lo(8), hi(9)
+export function buildRegExpClassMatchBody({
+  i32ArrayTypeIdx,
+  dynamicPatterns,
+}: Readonly<RegExpClassMatchOperands>): RegExpVmBody {
   const TABLE = 0,
     OFFSET = 1,
-    C = 2,
+    UNIT = 2,
     NEG = 3;
-  const MID = 4,
-    LO_INDEX = 5,
-    HI_INDEX = 6,
-    INSIDE = 7,
-    LO = 8,
-    HI = 9;
-  const body: NeutralInstr[] = [
-    // loIndex = 0; hiIndex = table[offset] - 1; inside = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: LO_INDEX },
-    { op: "local.get", index: TABLE },
-    { op: "local.get", index: OFFSET },
-    { op: "sequence.get", type: i32Arr },
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "local.set", index: HI_INDEX },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: INSIDE },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // if loIndex > hiIndex: break
-            { op: "local.get", index: LO_INDEX },
-            { op: "local.get", index: HI_INDEX },
-            { op: "i32.gt_s" },
-            { op: "br_if", depth: 1 },
-            // mid = loIndex + ((hiIndex - loIndex) >> 1)
-            { op: "local.get", index: LO_INDEX },
-            { op: "local.get", index: HI_INDEX },
-            { op: "local.get", index: LO_INDEX },
-            { op: "i32.sub" },
-            { op: "i32.const", value: 1 },
-            { op: "i32.shr_u" },
-            { op: "i32.add" },
-            { op: "local.set", index: MID },
-            // lo/hi = table[offset + 1 + 2*mid + {0,1}]
-            { op: "local.get", index: TABLE },
-            { op: "local.get", index: OFFSET },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: MID },
-            { op: "i32.const", value: 2 },
-            { op: "i32.mul" },
-            { op: "i32.add" },
-            { op: "sequence.get", type: i32Arr },
-            { op: "local.set", index: LO },
-            { op: "local.get", index: TABLE },
-            { op: "local.get", index: OFFSET },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.get", index: MID },
-            { op: "i32.const", value: 2 },
-            { op: "i32.mul" },
-            { op: "i32.add" },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "sequence.get", type: i32Arr },
-            { op: "local.set", index: HI },
-            // c < lo => hiIndex = mid - 1
-            { op: "local.get", index: C },
-            { op: "local.get", index: LO },
-            { op: "i32.lt_s" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: MID },
-                { op: "i32.const", value: 1 },
-                { op: "i32.sub" },
-                { op: "local.set", index: HI_INDEX },
-              ],
-              else: [
-                // c > hi => loIndex = mid + 1; otherwise found.
-                { op: "local.get", index: C },
-                { op: "local.get", index: HI },
-                { op: "i32.gt_s" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [
-                    { op: "local.get", index: MID },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: LO_INDEX },
-                  ],
-                  else: [
-                    { op: "i32.const", value: 1 },
-                    { op: "local.set", index: INSIDE },
-                    { op: "br", depth: 3 },
-                  ],
-                },
-              ],
-            },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    // result = negated ? !inside : inside
-    { op: "local.get", index: NEG },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: INSIDE }, { op: "i32.eqz" }],
-      else: [{ op: "local.get", index: INSIDE }],
-    },
+  const locals = new Locals(4);
+  const end = locals.add("end");
+  const lo = locals.add("lo");
+  const mid = locals.add("mid");
+  const word = (offset: NeutralInstr[]): NeutralInstr[] => [
+    ...get(TABLE),
+    ...add(get(OFFSET), offset),
+    { op: "sequence.get", type: i32ArrayTypeIdx },
   ];
+  // At midpoint one a smaller unit can only match interval zero.
+  // A larger midpoint still takes the ordinary binary search.
+  const at = (delta: number) => word(add(shl(get(mid), c(1)), c(delta)));
+  const first = firstIntervalMatches(UNIT, (i) => word(c(i)), get(NEG));
   return {
-    locals: [
-      { name: "mid", type: { kind: "i32" } },
-      { name: "loIndex", type: { kind: "i32" } },
-      { name: "hiIndex", type: { kind: "i32" } },
-      { name: "inside", type: { kind: "i32" } },
-      { name: "lo", type: { kind: "i32" } },
-      { name: "hi", type: { kind: "i32" } },
-    ],
-    body,
+    locals: locals.defs,
+    body: resolveLabels([
+      ...(dynamicPatterns ? indexedAsciiMatch(OFFSET, UNIT, NEG, word) : []),
+      ...set(end, sub(word(c(0)), c(1))),
+      ...whileLoop("ranges", le(get(lo), get(end)), [
+        ...set(mid, shrU(add(get(lo), get(end)), c(1))),
+        ...if_(
+          lt(get(UNIT), at(1)),
+          [...if_(eq(get(mid), c(1)), ret(first)), ...set(end, sub(get(mid), c(1)))],
+          if_(gt(get(UNIT), at(2)), set(lo, add(get(mid), c(1))), ret(eqz(get(NEG)))),
+        ),
+      ]),
+      ...ne(get(NEG), c(0)),
+    ]),
   };
 }
 
@@ -226,313 +181,280 @@ const INITIAL_STACK_CAP = 64;
 /** `__regex_run`'s result when a linear-safe program exhausted its step budget. */
 export const REGEXP_RUN_BUDGET_EXHAUSTED = -1;
 
-/**
- * STACK = the pooled backtrack stack, or a fresh one of INITIAL_STACK_CAP frames; CAP_USED = its length. See
- * `typedLocalJoins` for why the legacy module keeps the per-arm form.
- */
+const emptyStackSlot = (index: GlobalHandle): NeutralInstr[] => [{ op: "global.get", index }, { op: "object.is_null" }];
+
+/** Take one idle array out of the pool before any recursive call can see it. */
 function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { frameArrayTypeIdx: frameArrIdx, stackPoolGlobalIdx } = operands;
-  const pooled: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.non_null" }];
-  const release: NeutralInstr[] = [
-    { op: "object.null", type: frameArrIdx },
-    { op: "global.set", index: stackPoolGlobalIdx },
+  const { frameArrayTypeIdx: type, stackPoolGlobalIdx: primary, spareStackGlobalIdx: spare } = operands;
+  const pooled = (index: GlobalHandle): NeutralInstr[] => [{ op: "global.get", index }, { op: "object.non_null" }];
+  const release = (index: GlobalHandle): NeutralInstr[] => [
+    { op: "object.null", type },
+    { op: "global.set", index },
   ];
-  const fresh: NeutralInstr[] = [
-    { op: "i32.const", value: INITIAL_STACK_CAP },
-    { op: "sequence.new_default", type: frameArrIdx },
-  ];
-  const isEmpty: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.is_null" }];
+  const fresh: NeutralInstr[] = [...c(INITIAL_STACK_CAP), { op: "sequence.new_default", type }];
+  const length: NeutralInstr[] = [{ op: "sequence.length" }];
   if (!operands.typedLocalJoins)
+    return if_(
+      emptyStackSlot(primary),
+      [...set(STACK, fresh), ...set(CAP_USED, c(INITIAL_STACK_CAP))],
+      [...set(STACK, pooled(primary)), ...set(CAP_USED, get(STACK), length), ...release(primary)],
+    );
+  const ref = { kind: "ref", typeIdx: type } as const;
+  const take = (slot: GlobalHandle) => [...pooled(slot), ...release(slot)];
+  const fallback = sel(ref, emptyStackSlot(spare), fresh, take(spare));
+  const stack = sel(ref, emptyStackSlot(primary), fallback, take(primary));
+  return set(CAP_USED, tee(STACK, stack), length);
+}
+
+/** A child may already have returned its stack. Keep the two most recent
+ * idle arrays, dropping any older spare regardless of recursion depth. */
+function finishRun(operands: Readonly<RegExpRunOperands>, result: number): NeutralInstr[] {
+  const { stackPoolGlobalIdx: primary, spareStackGlobalIdx: spare } = operands;
+  const retain = operands.typedLocalJoins
+    ? if_(eqz(emptyStackSlot(primary)), [
+        { op: "global.get", index: primary },
+        { op: "global.set", index: spare },
+      ])
+    : [];
+  return [...retain, ...get(STACK), { op: "global.set", index: primary }, ...ret(c(result))];
+}
+
+function currentUnit(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  // The selected unit is at sp forward and sp - 1 in lookbehind.
+  // An unsigned comparison also rejects -1 at the left boundary.
+  const legacy = operands.deferBacktrackFrames === false;
+  const position = add(get(SP), [...get(DIR), ...c(31), { op: "i32.shr_s" }]);
+  const inBounds = legacy
+    ? sel(I32, gt(get(DIR), c(0)), lt(get(SP), get(SLEN)), gt(get(SP), c(0)))
+    : [...tee(CH, position), ...get(SLEN), { op: "i32.lt_u" as const }];
+  const index = legacy
+    ? add(add(get(SOFF), get(SP)), [...sub(get(DIR), c(1)), ...c(1), { op: "i32.shr_s" }])
+    : add(get(SOFF), get(CH));
+  const read: NeutralInstr[] = [
+    ...get(SDATA),
+    ...index,
+    { op: "sequence.get_unsigned", type: operands.strDataTypeIdx },
+  ];
+  return [...set(INB, inBounds), ...set(CH, sel(I32, get(INB), read, c(-1)))];
+}
+
+type Arm = readonly [op: ReOp, code: NeutralInstr[]];
+
+/** Each opcode advances PC, fails the attempt or returns a match. */
+function dispatch(arms: Arm[], otherwise: NeutralInstr[]): NeutralInstr[] {
+  return arms.reduceRight((rest, [op, code]) => if_(eq(get(OP), c(op)), code, rest), otherwise);
+}
+
+function executeStep(operands: Readonly<RegExpRunOperands>, spill: NeutralInstr[]): NeutralInstr[] {
+  const match = finishRun(operands, 1);
+  const character: Arm = [ReOp.CHAR, charArm()];
+  const folded: Arm = [ReOp.CHARI, foldedCharArm()];
+  const unit: Arm[] = [
+    [ReOp.ANY, anyArm()],
+    [ReOp.CLASS, classArm(operands)],
+  ];
+  const point = cpClassArm(operands);
+  const rest: Arm[] = [
+    [ReOp.SAVE, saveArm(operands)],
+    [ReOp.BOL, anchorArm(operands, false)],
+    [ReOp.EOL, anchorArm(operands, true)],
+    [ReOp.WBOUND, wboundArm(operands)],
+    [ReOp.BACKREF, backrefArm(operands)],
+    [ReOp.LOOKAROUND, lookaroundArm(operands)],
+    [ReOp.PROGRESS, progressArm(operands)],
+    [ReOp.CLEAR, clearArm(operands)],
+  ];
+  if (operands.deferBacktrackFrames === false) {
+    const split: Arm = [ReOp.SPLIT, [...saveAlternative(operands, B, SP), ...set(PC, get(A))]];
+    const jump: Arm = [ReOp.JMP, set(PC, get(A))];
     return [
-      ...isEmpty,
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          ...fresh,
-          { op: "local.set", index: STACK },
-          { op: "i32.const", value: INITIAL_STACK_CAP },
-          { op: "local.set", index: CAP_USED },
-        ],
-        else: [
-          ...pooled,
-          { op: "local.set", index: STACK },
-          { op: "local.get", index: STACK },
-          { op: "sequence.length" },
-          { op: "local.set", index: CAP_USED },
-          ...release,
-        ],
-      },
+      ...currentUnit(operands),
+      ...dispatch([character, folded, ...unit, [ReOp.CPCLASS, point], split, jump, ...rest], match),
     ];
+  }
+  // SAVE consumes no input. When the following CHAR fails, the saved value
+  // cannot reach a successful path. Keep both steps and the budget handoff.
+  const next = (word: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + word);
+  const miss = andThen(
+    eq(get(OP), c(ReOp.SAVE)),
+    andThen(
+      eq(next(0), c(ReOp.CHAR)),
+      andThen(lt(get(STEPS), get(BUDGET)), [...currentUnit(operands), ...ne(get(CH), next(1))]),
+    ),
+  );
+  const slow = if_(miss, [...inc(STEPS), ...set(FAILED, c(1))], [...spill, ...dispatch(rest, match)]);
+  // (#10641) Only consuming instructions share the directional unit. A SAVE can
+  // peek for a literal above, and assertions select their own side of the cursor.
+  const units = [character, ...unit, folded];
+  const mask = units.reduce((bits, [op]) => bits | (1 << op), 1 << ReOp.CPCLASS);
+  return if_(and(c(1), shrU(c(mask), get(OP))), [...currentUnit(operands), ...dispatch(units, point)], slow);
+}
+
+// Recognize CHAR and SAVE CHAR. Only a failed test can skip the save.
+// The caller passes the cost of the other steps in its cycle.
+function literalExit(operands: Readonly<RegExpRunOperands>, base: number, done: string): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const literal = (saves: 0 | 1) => [
+    ...brIf(done, ne(at(saves * INSTR_WIDTH), c(ReOp.CHAR))),
+    ...set(REPEAT_COST, c(base + saves + 1)),
+    ...set(EXIT_UNIT, at(saves * INSTR_WIDTH + 1)),
+  ];
+  return if_(eq(at(0), c(ReOp.SAVE)), literal(1), literal(0));
+}
+
+// A lazy repetition of alternatives can return to this choice through
+// JMP -> SPLIT exit, here. A literal miss rules out the exit before any
+// observable effect. A single preceding SAVE is restored on that miss.
+// Keep every right-hand alternative, even when it overlaps the unit.
+function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const at = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, EXIT_PC);
+  const after = (offset: number) => readProg(operands.i32ArrayTypeIdx, INSTR_WIDTH + offset, A);
+  return block("cost", [
+    ...set(REPEAT_COST, c(2)),
+    ...brIf("cost", eq(add(get(A), c(1)), get(PC))),
+    ...set(REPEAT_COST, c(0)),
+    ...brIf("cost", ne(after(0), c(ReOp.JMP))),
+    ...if_(eq(tee(EXIT_PC, after(1)), get(PC)), set(REPEAT_COST, c(3))),
+    ...brIf("cost", get(REPEAT_COST)),
+    ...brIf("cost", ne(at(0), c(ReOp.SPLIT))),
+    ...brIf("cost", ne(at(2), get(PC))),
+    ...set(EXIT_PC, at(1)),
+    // Jump, lazy split, original split, preferred unit, plus the failed exit.
+    ...literalExit(operands, 4, "cost"),
+  ]);
+}
+
+function scanChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  // The preferred path can repeat directly (x+), through a jump (x*)
+  // or through a failed lazy exit. Charge the unit alone on entry,
+  // then the whole cycle. All three paths advance by DIR.
+  return resolveLabels([
+    ...set(REPEAT_COST, c(1)),
+    ...set(EXIT_UNIT, c(-2)), // neither a UTF-16 unit nor the boundary sentinel
+    ...block(
+      "done",
+      loop("units", [
+        ...currentUnit(operands),
+        // A possible exit must run normally, including any capture save.
+        // PC still names the jump, with no part of this cycle charged.
+        ...brIf("done", eq(get(CH), get(EXIT_UNIT))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...if_(
+          choiceUnitMatches(operands),
+          [
+            ...if_(eq(get(REPEAT_COST), c(1)), [...repeatCost(operands), ...set(PC, add(get(A), c(1)))]),
+            ...set(SP, add(get(SP), get(DIR))),
+            ...brIf("units", and(ne(get(REPEAT_COST), c(0)), ge(get(BUDGET), add(get(STEPS), get(REPEAT_COST))))),
+          ],
+          [...set(PC, get(B)), ...set(FAILED, eq(get(SP), get(TMPI)))],
+        ),
+      ]),
+    ),
+  ]);
+}
+
+// Only inspect the preferred instruction when the budget covers both steps.
+// A proven miss takes B without spilling the previous pending choice.
+function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  if (operands.deferBacktrackFrames === false) return [];
+  const canFuse = lt(get(STEPS), get(BUDGET));
+  const units = andThen(canFuse, loadUnitOpcode(operands));
+  // If only one step remains, OP still holds SPLIT, so the assertion
+  // check skips both the operand read and the additional step.
+  const choose = [...set(PC, get(A)), ...preferredAssertion(operands)];
+  // A miss goes straight to B. Remember only the successful units,
+  // newest first. An unfused split keeps just the original position.
+  // If a full cycle would cross the budget, PC already points at the
+  // next instruction, so ordinary dispatch charges the remaining steps.
+  const remember = [
+    ...spillChoice(operands),
+    ...set(PENDING_PC, get(B)),
+    ...set(PENDING_FIRST, get(TMPI)),
+    ...set(PENDING_SP, sel(I32, eq(get(SP), get(TMPI)), get(SP), sub(get(SP), get(DIR)))),
+  ];
   return [
-    ...isEmpty,
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref", typeIdx: frameArrIdx } },
-      then: fresh,
-      else: [...pooled, ...release],
-    },
-    { op: "local.tee", index: STACK },
-    { op: "sequence.length" },
-    { op: "local.set", index: CAP_USED },
+    ...if_(eq(get(OP), c(ReOp.JMP)), [...set(PC, get(A)), { op: "br", depth: 1 }]),
+    ...if_(eq(get(OP), c(ReOp.SPLIT)), [
+      ...set(TMPI, get(SP)),
+      ...if_(units, scanChoice(operands), choose),
+      ...if_(eqz(get(FAILED)), remember),
+      { op: "br", depth: 1 },
+    ]),
   ];
 }
 
-/** `prog[pc*3 + k]`: slot `k` of the instruction at `PC`. */
-function readProg(i32Arr: TypeHandle, k: number): NeutralInstr[] {
+const pendingChoice = () => ge(get(PENDING_PC), c(0));
+
+function spillChoice(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return if_(pendingChoice(), saveAlternative(operands, PENDING_PC, PENDING_SP));
+}
+
+const SPILL_OPS = (1 << ReOp.SAVE) | (1 << ReOp.CLEAR) | (1 << ReOp.LOOKAROUND);
+
+function popFrame(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  const { frameTypeIdx: type, frameArrayTypeIdx } = operands;
+  const snap = set(SNAP, frameField(type, 2));
+  const restore =
+    operands.deferBacktrackFrames === false
+      ? [...snap, ...restoreCaps(operands)]
+      : if_(lt(get(PC), c(0)), [...set(PC, xor(get(PC), c(-1))), ...snap, ...restoreCaps(operands, "saved")]);
   return [
-    { op: "local.get", index: PROG },
-    { op: "local.get", index: PC },
-    { op: "i32.const", value: 3 },
-    { op: "i32.mul" },
-    ...((k === 0 ? [] : [{ op: "i32.const", value: k }, { op: "i32.add" }]) satisfies NeutralInstr[]),
-    { op: "sequence.get", type: i32Arr },
+    ...if_(eqz(get(TOP)), finishRun(operands, 0)),
+    ...set(TMPI, tee(TOP, sub(get(TOP), c(1)))),
+    ...set(FRAME, get(STACK), get(TMPI), [{ op: "sequence.get", type: frameArrayTypeIdx }, { op: "object.non_null" }]),
+    ...set(PC, frameField(type, 0)),
+    ...set(SP, frameField(type, 1)),
+    ...restore,
   ];
 }
 
-/**
- * The dispatch switch over OP, emitted as an if/else chain (op === k). Each arm
- * sets PC/SP/CAPS or FAILED; MATCH returns 1 directly.
- */
-function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
-  return [
-    // Direction-aware bounds + unit read (#1911):
-    // inb = dir>0 ? sp<slen : sp>0
-    { op: "local.get", index: DIR },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: SP }, { op: "local.get", index: SLEN }, { op: "i32.lt_s" }],
-      else: [{ op: "local.get", index: SP }, { op: "i32.const", value: 0 }, { op: "i32.gt_s" }],
-    },
-    { op: "local.set", index: INB },
-    // ch = inb ? strData[soff + sp + (dir>0 ? 0 : -1)] : -1
-    // The offset term is (dir-1)>>1: +1 → 0, -1 → -1.
-    { op: "local.get", index: INB },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        { op: "local.get", index: DIR },
-        { op: "i32.const", value: 1 },
-        { op: "i32.sub" },
-        { op: "i32.const", value: 1 },
-        { op: "i32.shr_s" },
-        { op: "i32.add" },
-        { op: "sequence.get_unsigned", type: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
-    { op: "local.set", index: CH },
-
-    // if op == CHAR
-    { op: "local.get", index: OP },
-    { op: "i32.const", value: ReOp.CHAR },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // matched = inb && ch==a
-        { op: "local.get", index: INB },
-        { op: "local.get", index: CH },
-        { op: "local.get", index: A },
-        { op: "i32.eq" },
-        { op: "i32.and" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: advance1(),
-          else: [
-            { op: "i32.const", value: 1 },
-            { op: "local.set", index: FAILED },
-          ],
-        },
-      ],
-      else: [
-        // if op == CHARI
-        { op: "local.get", index: OP },
-        { op: "i32.const", value: ReOp.CHARI },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            // fold ch (A-Z -> a-z) then compare to a
-            { op: "local.get", index: INB },
-            { op: "local.get", index: CH },
-            ...foldCh(),
-            { op: "local.get", index: A },
-            { op: "i32.eq" },
-            { op: "i32.and" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: advance1(),
-              else: [
-                { op: "i32.const", value: 1 },
-                { op: "local.set", index: FAILED },
-              ],
-            },
-          ],
-          else: dispatchTail(operands),
-        },
-      ],
-    },
-  ];
+// All positions in a saved range consumed a unit. While restoring that
+// range, advance past proven misses without redispatching the same exit.
+// Let the ordinary VM try the last position and handle partial budgets.
+function skipLiteralMisses(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
+  return resolveLabels(
+    block("resume", [
+      ...brIf("resume", eq(get(SP), get(PENDING_FIRST))),
+      ...set(EXIT_PC, get(PC)),
+      ...literalExit(operands, 0, "resume"),
+      ...loop("retry", [
+        ...currentUnit(operands),
+        ...brIf("resume", eq(get(CH), get(EXIT_UNIT))),
+        ...brIf("resume", gt(add(get(STEPS), get(REPEAT_COST)), get(BUDGET))),
+        ...set(STEPS, add(get(STEPS), get(REPEAT_COST))),
+        ...set(SP, sub(get(SP), get(DIR))),
+        ...brIf("retry", ne(get(SP), get(PENDING_FIRST))),
+      ]),
+    ]),
+  );
 }
 
-/** The rest of the chain after CHAR/CHARI, split out so that arm stays readable. */
-function dispatchTail(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { stackPoolGlobalIdx } = operands;
-  return [
-    // ANY: a = dotAll flag
-    { op: "local.get", index: OP },
-    { op: "i32.const", value: ReOp.ANY },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: anyArm(),
-      else: [
-        { op: "local.get", index: OP },
-        { op: "i32.const", value: ReOp.CLASS },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: classArm(operands),
-          else: [
-            { op: "local.get", index: OP },
-            { op: "i32.const", value: ReOp.CPCLASS },
-            { op: "i32.eq" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: cpClassArm(operands),
-              else: [
-                { op: "local.get", index: OP },
-                { op: "i32.const", value: ReOp.SPLIT },
-                { op: "i32.eq" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: splitArm(operands),
-                  else: [
-                    { op: "local.get", index: OP },
-                    { op: "i32.const", value: ReOp.JMP },
-                    { op: "i32.eq" },
-                    {
-                      op: "if",
-                      blockType: { kind: "empty" },
-                      then: [
-                        { op: "local.get", index: A },
-                        { op: "local.set", index: PC },
-                      ],
-                      else: [
-                        { op: "local.get", index: OP },
-                        { op: "i32.const", value: ReOp.SAVE },
-                        { op: "i32.eq" },
-                        {
-                          op: "if",
-                          blockType: { kind: "empty" },
-                          then: saveArm(operands),
-                          else: [
-                            { op: "local.get", index: OP },
-                            { op: "i32.const", value: ReOp.BOL },
-                            { op: "i32.eq" },
-                            {
-                              op: "if",
-                              blockType: { kind: "empty" },
-                              then: anchorArm(operands, /*eol*/ false),
-                              else: [
-                                { op: "local.get", index: OP },
-                                { op: "i32.const", value: ReOp.EOL },
-                                { op: "i32.eq" },
-                                {
-                                  op: "if",
-                                  blockType: { kind: "empty" },
-                                  then: anchorArm(operands, /*eol*/ true),
-                                  else: [
-                                    { op: "local.get", index: OP },
-                                    { op: "i32.const", value: ReOp.WBOUND },
-                                    { op: "i32.eq" },
-                                    {
-                                      op: "if",
-                                      blockType: { kind: "empty" },
-                                      then: wboundArm(operands),
-                                      else: [
-                                        { op: "local.get", index: OP },
-                                        { op: "i32.const", value: ReOp.BACKREF },
-                                        { op: "i32.eq" },
-                                        {
-                                          op: "if",
-                                          blockType: { kind: "empty" },
-                                          then: backrefArm(operands),
-                                          else: [
-                                            { op: "local.get", index: OP },
-                                            { op: "i32.const", value: ReOp.LOOKAROUND },
-                                            { op: "i32.eq" },
-                                            {
-                                              op: "if",
-                                              blockType: { kind: "empty" },
-                                              then: lookaroundArm(operands),
-                                              else: [
-                                                { op: "local.get", index: OP },
-                                                { op: "i32.const", value: ReOp.PROGRESS },
-                                                { op: "i32.eq" },
-                                                {
-                                                  op: "if",
-                                                  blockType: { kind: "empty" },
-                                                  then: progressArm(operands),
-                                                  else: [
-                                                    { op: "local.get", index: OP },
-                                                    { op: "i32.const", value: ReOp.CLEAR },
-                                                    { op: "i32.eq" },
-                                                    {
-                                                      op: "if",
-                                                      blockType: { kind: "empty" },
-                                                      then: clearArm(operands),
-                                                      // op == MATCH (the only remaining op): return 1
-                                                      else: [
-                                                        { op: "local.get", index: STACK },
-                                                        { op: "global.set", index: stackPoolGlobalIdx }, // (#3673 r22) pool check-in
-                                                        { op: "i32.const", value: 1 },
-                                                        { op: "return" },
-                                                      ],
-                                                    },
-                                                  ],
-                                                },
-                                              ],
-                                            },
-                                          ],
-                                        },
-                                      ],
-                                    },
-                                  ],
-                                },
-                              ],
-                            },
-                          ],
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  ];
+/** The newest run shares live captures until it spills. After a pop,
+ * restore them once and keep any remaining positions in locals again. */
+function backtracking(operands: Readonly<RegExpRunOperands>) {
+  const pop = popFrame(operands);
+  if (operands.deferBacktrackFrames === false) return { init: [], spill: [], resume: pop };
+  const clear = () => set(PENDING_PC, c(-1));
+  // Only the newest choice needs a copy. Until it is popped, older
+  // choices either own a snapshot or share the values it will restore.
+  const candidate = and(c(1), shrU(c(SPILL_OPS), get(OP)));
+  const changesState = or(ne(get(OP), c(ReOp.LOOKAROUND)), eqz(and(get(B), c(LOOKAROUND_READ_ONLY))));
+  return {
+    init: clear(),
+    spill: if_(andThen(candidate, changesState), [...spillChoice(operands), ...clear(), ...protectCaptures(operands)]),
+    resume: [
+      ...if_(
+        pendingChoice(),
+        [...set(PC, get(PENDING_PC)), ...set(SP, get(PENDING_SP))],
+        [...pop, ...set(PENDING_FIRST, frameField(operands.frameTypeIdx, 3))],
+      ),
+      ...skipLiteralMisses(operands),
+      ...if_(eq(get(SP), get(PENDING_FIRST)), clear(), [
+        ...set(PENDING_PC, get(PC)),
+        ...set(PENDING_SP, sub(get(SP), get(DIR))),
+      ]),
+    ],
+  };
 }
 
 /**
@@ -543,22 +465,12 @@ function dispatchTail(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
  * LOOKAROUND, so it never recurses.
  */
 function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
-  const { linearSafeFuncIdx, stackPoolGlobalIdx } = operands;
+  const { linearSafeFuncIdx } = operands;
   if (linearSafeFuncIdx === undefined) return [];
-  return [
-    { op: "local.get", index: PROG },
-    { op: "call", funcIdx: linearSafeFuncIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: STACK },
-        { op: "global.set", index: stackPoolGlobalIdx },
-        { op: "i32.const", value: REGEXP_RUN_BUDGET_EXHAUSTED },
-        { op: "return" },
-      ],
-    },
-  ];
+  return if_(
+    [...get(PROG), { op: "call", funcIdx: linearSafeFuncIdx }],
+    finishRun(operands, REGEXP_RUN_BUDGET_EXHAUSTED),
+  );
 }
 
 /**
@@ -575,21 +487,13 @@ function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
  * lookarounds atomic (no backtrack entries leak into the outer attempt).
  */
 export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegExpVmBody {
-  const {
-    i32ArrayTypeIdx: i32Arr,
-    frameTypeIdx: frameIdx,
-    frameArrayTypeIdx: frameArrIdx,
-    stackPoolGlobalIdx,
-    stepCapThrow,
-  } = operands;
+  const { i32ArrayTypeIdx: i32Arr, stepCapThrow } = operands;
+  const alternatives = backtracking(operands);
   const body: NeutralInstr[] = [
     // pc = entryPc (#1911 — 0 for the main program); sp = start; steps = 0
-    { op: "local.get", index: ENTRYPC },
-    { op: "local.set", index: PC },
-    { op: "local.get", index: START },
-    { op: "local.set", index: SP },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: STEPS },
+    ...set(PC, get(ENTRYPC)),
+    ...set(SP, get(START)),
+    ...set(STEPS, c(0)),
     // (#3549) budget = CAP + PER_UNIT * min(slen, SATURATION) — length-scaled
     // so legitimate LINEAR matches over long subjects (measured ~5 steps/unit
     // for `^\p{L}+$`(u); the property-escapes complement subjects are ~1.1M
@@ -607,6 +511,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
     { op: "i32.add" },
     { op: "local.set", index: BUDGET },
     ...stackCheckout(operands),
+    ...alternatives.init,
     { op: "i32.const", value: 0 },
     { op: "local.set", index: TOP },
     {
@@ -623,61 +528,14 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
         { op: "local.get", index: BUDGET },
         { op: "i32.gt_s" },
         { op: "if", blockType: { kind: "empty" }, then: [...linearHandoff(operands), ...stepCapThrow] },
-        // failed = 0
-        { op: "i32.const", value: 0 },
-        { op: "local.set", index: FAILED },
-        // op = prog[pc*3]; a = prog[pc*3+1]; b = prog[pc*3+2]
-        ...readProg(i32Arr, 0),
-        { op: "local.set", index: OP },
-        ...readProg(i32Arr, 1),
-        { op: "local.set", index: A },
-        ...readProg(i32Arr, 2),
-        { op: "local.set", index: B },
+        ...set(FAILED, c(0)),
+        ...set(OP, readProg(i32Arr, 0)),
+        ...set(A, readProg(i32Arr, 1)),
+        ...set(B, readProg(i32Arr, 2)),
         // dispatch (sets PC/SP/CAPS/FAILED or returns 1 on MATCH)
-        ...dispatch(operands),
-        // if failed: pop a frame or return 0
-        { op: "local.get", index: FAILED },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            // if top == 0 return 0
-            { op: "local.get", index: TOP },
-            { op: "i32.eqz" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: STACK },
-                { op: "global.set", index: stackPoolGlobalIdx }, // (#3673 r22) pool check-in
-                { op: "i32.const", value: 0 },
-                { op: "return" },
-              ],
-            },
-            // top--; frame = stack[top]
-            { op: "local.get", index: TOP },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.tee", index: TOP },
-            { op: "local.set", index: TMPI },
-            { op: "local.get", index: STACK },
-            { op: "local.get", index: TMPI },
-            { op: "sequence.get", type: frameArrIdx },
-            { op: "object.non_null" },
-            { op: "local.set", index: FRAME },
-            // pc = frame.pc; sp = frame.sp; restore caps from frame.caps
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 0 },
-            { op: "local.set", index: PC },
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 1 },
-            { op: "local.set", index: SP },
-            { op: "local.get", index: FRAME },
-            { op: "record.get", type: frameIdx, field: 2 },
-            { op: "local.set", index: SNAP },
-            ...restoreCaps(operands, SNAP),
-          ],
-        },
+        ...branchStep(operands),
+        ...executeStep(operands, alternatives.spill),
+        ...if_(get(FAILED), alternatives.resume),
         // continue loop
         { op: "br", depth: 0 },
       ],

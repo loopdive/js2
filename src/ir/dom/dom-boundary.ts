@@ -3,12 +3,6 @@
 import type { IrStandaloneDomOperation } from "./dom-capability-plan.js";
 import { IrInvariantError } from "../outcomes.js";
 
-export function isDirectStandaloneDomMemberCall(
-  operation: IrStandaloneDomOperation | undefined,
-): operation is Extract<IrStandaloneDomOperation, { readonly kind: "member-call" }> {
-  return operation?.kind === "member-call" && operation.importName !== "HTMLElement_addEventListener";
-}
-
 /** Return only DOM boundary families that the generic extern coercer may consume. */
 export function coercibleStandaloneDomArgumentBoundary(
   operation: IrStandaloneDomOperation | undefined,

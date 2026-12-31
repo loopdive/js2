@@ -33,10 +33,9 @@ const options = {
   fileName: "test.js",
   allowJs: true,
 } as Test262CompileOptions;
+/** Why the built-in `Function` ends the program for a text that is no source of it. */
+const DYNAMIC_FUNCTION = "Function(…) (dynamic code)";
 const NO_EVAL_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
-// (#7624) A pristine `Function` call that is no site reaches the realm's built-in `Function`, which has no Prepared
-// intrinsic for dynamic code.
-const NO_DYNAMIC_FUNCTION = "dynamic operation Function(…) (dynamic code) has no Prepared intrinsic";
 const SETTINGS = [
   ["semantic diagnostics", options],
   ["skipSemanticDiagnostics", { ...options, skipSemanticDiagnostics: true } as Test262CompileOptions],
@@ -109,37 +108,43 @@ describe("#7487 — the function site predicate", () => {
     expect(functionTexts(source)).toEqual([]);
   });
 
-  // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
-  // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
+  // The parse and the shared check do not report these. (#9378, #9563) The rewrite of a call asks the compile's own gates
+  // and the parser of the engine.
   it.each([
+    ["`super` outside a method", 'Function("super.x")'],
+    ["`super` through an arrow", 'Function("return () => super.x")'],
     ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
     ["a duplicate label", 'Function("l: l: ;")'],
     ["strict `with`", `Function("'use strict'; with (o) {}")`],
-    ["`super` outside a method", 'Function("super.x")'],
-    ["`super` through an arrow", 'Function("return () => super.x")'],
-  ])("an early error only the compile's gates report: %s", async (_label, source) => {
-    for (const [, settings] of SETTINGS)
-      expect(errorsOf(await compile(source, settings, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
-  });
+  ])("the SyntaxError of an early error only the compile's gates report: %s", (_label, source) =>
+    agreesWithNode(`var out = "none"; try { ${source}; } catch (e) { out = e.name; }`, true, options),
+  );
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
-  // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
-  // (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten instead.
+  // kinds (`hasHtmlLikeComment`): the eval provider refuses the call, (#10097) and the built-in `Function` ends the
+  // program there. (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten
+  // instead.
   it.each([
-    ["`<!--` in a Function body", 'Function("", "\'x\' <!-- y")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in a Function parameter piece", 'Function("<!-- /x", "")', NO_DYNAMIC_FUNCTION],
-    ["a line-leading `-->` in a Function body", 'Function("", "`\\n--> x`")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in an eval text", 'eval("1 <!-- x");', NO_EVAL_PROVIDER],
-    ["a line-leading `-->` in an eval text", 'eval("\\n--> x");', NO_EVAL_PROVIDER],
-  ])("no source for an HTML-like comment: %s", async (_label, source, label) => {
+    ["`<!--`", 'eval("1 <!-- x");'],
+    ["a line-leading `-->`", 'eval("\\n--> x");'],
+  ])("no source for an HTML-like comment in an eval text: %s", async (_label, source) => {
     expect(literalDynamicCodeTexts("test.js", source)).toEqual([]);
-    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([label]);
+    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([NO_EVAL_PROVIDER]);
+  });
+  it.each([
+    ["`<!--` in a body", 'Function("", "\'x\' <!-- y")'],
+    ["`<!--` in a parameter piece", 'Function("<!-- /x", "")'],
+    ["a line-leading `-->` in a body", 'Function("", "`\\n--> x`")'],
+  ])("no source for an HTML-like comment in a Function text: %s", async (_label, source) => {
+    expect(literalDynamicCodeTexts("test.js", source)).toEqual([]);
+    await abortsAtRunTime(source, runnerOptions(), DYNAMIC_FUNCTION);
   });
 
   it.each([
     ["a store into a global", 'Function("x = 1")'],
     ["a store into a global after a local `var` (#8141 admits the `var`)", 'Function("var x = 1; y = x")'],
-    ["the name eval", 'Function("return eval")'],
+    // (#9735) A text may return it.
+    ["the name eval, but as the returned value", 'Function("return eval.name")'],
     ["the reserved prefix", 'Function("return __js2wasm_dynamic_function_1")'],
   ])("no source for a body the eval rules refuse: %s", (_label, source) => {
     expect(functionTexts(source)).toEqual([]);
@@ -363,35 +368,34 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     );
   });
 
-  it("keeps today's refusal for a site that is none", async () => {
+  it("throws for a site that is none", async () => {
     for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
-      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
+      expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([]);
   });
 });
 
 describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admission)", () => {
+  /** (#9742) Parameters whose first pattern names one of the second before its binding: valid, and not lowered. */
+  const UNLOWERED = '"{ a = () => b }, { b }"';
   const binary = async (source: string) => (await compile(source, options, undefined, "refuse")).binary;
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
     // (#8958) The eval text stands in its caller, so no script of its own joins; `sourcesOf` runs the program.
-    // The tagged template is a valid Function body whose IR unit cannot lower.
-    const source = 'if (eval("1;") !== 1) throw 1;\ndo { break; Function("tag", "return tag`x`"); } while (false);';
+    const source = `if (eval("1;") !== 1) throw 1;\n${deadSites(`Function(${UNLOWERED}, "return a();");`)}`;
     expect(await sourcesOf(source, settings)).toEqual(["test.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {
     // The parenthesized parameter string prevents the comparison source from becoming a literal site.
-    const site = await binary(deadSites('Function("tag", "return tag`x`");'));
-    const none = await binary(deadSites('Function(("tag"), "return tag`x`");'));
+    const site = await binary(deadSites(`Function(${UNLOWERED}, "return a();");`));
+    const none = await binary(deadSites(`Function((${UNLOWERED}), "return a();");`));
     expect(site).toBeDefined();
     expect(site).toEqual(none);
   });
 
-  it("answers a reached site whose body does not lower with the body's own refusal", async () => {
-    expect(errorsOf(await compile('Function("tag", "return tag`x`")();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: tagged template in code run on demand (__js2wasm_dynamic_function_0)",
-    ]);
+  it("(#10097) ends at a reached site whose body does not lower", async () => {
+    await abortsAtRunTime(`Function(${UNLOWERED}, "return 1;")({}, {});`, runnerOptions(), DYNAMIC_FUNCTION);
   });
 });
 

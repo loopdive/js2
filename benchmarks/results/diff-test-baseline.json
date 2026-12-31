@@ -1,488 +1,488 @@
 {
-  "generatedAt": "2026-12-24T01:48:28.542Z",
+  "generatedAt": "2026-12-27T11:59:23.331Z",
   "total": 120,
-  "match": 0,
-  "mismatch": 118,
+  "match": 120,
+  "mismatch": 0,
   "results": [
     {
       "file": "array/01-basic.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/02-push-pop.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/03-shift-unshift.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/04-map.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/05-filter.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/06-reduce.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/07-find-some-every.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/08-includes-indexOf.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/09-slice-splice.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/10-sort-reverse.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/11-flat-flatMap.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/12-from-of.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/13-spread-destructure.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/14-fill.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "array/15-join-tostring.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/01-json-stringify.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/02-json-parse.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/03-map-set.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/04-symbol.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/05-date.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/06-regexp.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/07-promise-basic.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/08-promise-chain.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/09-async-await.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/10-error-classes.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/11-typed-array.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/12-arraybuffer.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/13-iterator.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/14-spread-args.js",
-      "outcome": "runtime_error"
+      "outcome": "match"
     },
     {
       "file": "builtins/15-tag-template.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/16-regex-named-groups.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/17-regex-matchall.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/18-regex-split-capture.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/19-symbol-iterator.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "builtins/20-symbol-map-key.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/01-basic.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/02-inheritance.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/03-static.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/04-getter-setter.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/05-method.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/06-instanceof.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/07-prototype-call.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/08-fields.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/09-super-constructor.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "classes/10-toString-impl.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/01-basic.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/02-counter.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/03-iife.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/04-shared-state.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/05-loop-capture.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/06-nested.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/07-arrow-this.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/08-method-chain.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/09-callback.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "closures/10-mutual.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/01-if-else.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/02-for.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/03-while.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/04-break-continue.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/05-labeled-break.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/06-switch.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/07-try-catch.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/08-try-finally.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/09-ternary.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/10-logical-ops.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/11-for-of-array.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "control/12-for-in-object.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "generators/01-basics.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "generators/02-for-of.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "generators/03-return-throw.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "generators/04-sent-values.js",
-      "outcome": "compile_error"
+      "outcome": "match"
     },
     {
       "file": "generators/05-yield-star.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "generators/06-closure-state.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/01-basic-arithmetic.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/02-float-precision.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/03-negative-zero.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/04-infinity.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/05-nan-propagation.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/06-integer-overflow.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/07-math-sqrt.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/08-math-trig.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/09-math-min-max.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/10-math-floor-ceil-round.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/11-bitwise.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/12-comparison.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/13-typeof-number.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/14-tostring-radix.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "numeric/15-parse-int-float.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/01-literal.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/02-spread.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/03-destructure.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/04-keys-values-entries.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/05-in-operator.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/06-delete.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/07-property-shorthand.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/08-computed-keys.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/09-nested.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/10-typeof.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/11-equality.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "object/12-assign.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "private-fields/01-fields.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "private-fields/02-methods.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "private-fields/03-statics.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "private-fields/04-accessors.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "private-fields/05-brand-checks.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/01-concat.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/02-length.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/03-charAt.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/04-slice.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/05-substring.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/06-indexOf.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/07-includes.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/08-toUpperLower.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/09-split.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/10-replace.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/11-trim.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/12-repeat-pad.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/13-template-literal.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/14-comparison.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     },
     {
       "file": "string/15-fromCharCode.js",
-      "outcome": "mismatch"
+      "outcome": "match"
     }
   ]
 }

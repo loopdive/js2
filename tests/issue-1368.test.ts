@@ -17,16 +17,13 @@
 // without further codegen work.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function instantiate(src: string): Promise<WebAssembly.Exports> {
   const r = await compile(src);
   if (!r.success) throw new Error("compile failed: " + JSON.stringify(r.errors));
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const m = await WebAssembly.instantiate(r.binary, imports);
-  const setExports = (imports as any).setExports;
-  if (typeof setExports === "function") setExports(m.instance.exports);
-  return m.instance.exports;
+  const m = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, m.instance);
 }
 
 describe("#1368 — Promise aggregators with thisArg plumbing (Slice A)", () => {

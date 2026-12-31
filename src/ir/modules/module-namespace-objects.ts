@@ -15,7 +15,6 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { boxIntoCarrier } from "../functions/function-declaration-values.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "../nodes.js";
-import { IrInvariantError } from "../outcomes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { emitInitializedCheck } from "../realm/throw-reference-error.js";
 import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
@@ -30,7 +29,10 @@ export interface ModuleNamespaceObject {
   readonly exports: readonly { readonly name: string; readonly binding: ModuleBindingGlobal }[];
 }
 
-/** `module`'s namespace object, if it has a home. The refusals admit no export without one. */
+/**
+ * `module`'s namespace object, if it has a home. The refusals admit no export without one where the program sees the
+ * object (`refuseUnloweredImports`). Else it only holds the state of the module's evaluation, and lacks such an export.
+ */
 export function moduleNamespaceObject(
   module: ts.SourceFile,
   moduleExports: ModuleExports,
@@ -38,11 +40,10 @@ export function moduleNamespaceObject(
 ): ModuleNamespaceObject | undefined {
   const home = homeOf(module);
   if (!home) return undefined;
-  const exports = moduleExports.exportedNames(module).map((name) => {
+  const exports = moduleExports.exportedNames(module).flatMap((name) => {
     const exported = moduleExports.resolve(module, name);
     const binding = isResolvedBinding(exported) ? homeOf(exported) : undefined;
-    if (!binding) throw new IrInvariantError("selection-preparation-mismatch", "build", `export ${name} has no home`);
-    return { name, binding };
+    return binding ? [{ name, binding }] : [];
   });
   return { home, exports };
 }

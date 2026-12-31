@@ -1,5 +1,8 @@
 # ES5-standalone campaign — standing agent brief
 
+> Out of date since 2026-12-26 (#8896): it describes work on the older compiler (`src/codegen`), which is removed, and
+> its scripts. Use CLAUDE.md and `plan/method/ir-only-development-freeze.md`.
+
 Shared protocol for every agent working a `goal: standalone-gap` ES5 bucket
 issue (#4479–#4485 and successors). The issue file gives the WHAT; this brief
 gives the HOW. Read both before the first edit.

@@ -4,9 +4,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { JSDOM } from "jsdom";
+import { describe, expect, it, vi } from "vitest";
 
-import { barLength, SPEED_TINTS } from "../website/components/benchmark-bar.js";
+import { barLength, speedBar, SPEED_TINTS } from "../website/components/benchmark-bar.js";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 const CHARTS = ["benchmark-speeds.js", "benchmark-table.js"];
@@ -37,6 +38,14 @@ describe("cold and warm bars", () => {
     expect(lengths[1]).toBeCloseTo(lengths[2] / 2);
     expect(lengths.at(-1)).toBeCloseTo(1);
     expect(barLength(1000)).toBe(1);
+  });
+
+  it.each([0.57, null])("puts the figure before its bar, for a speed of %s (#10130)", (speed) => {
+    vi.stubGlobal("document", new JSDOM().window.document);
+    const [figure, track] = speedBar("cold", speed).children;
+    vi.unstubAllGlobals();
+    expect(figure.textContent).toBe(speed === null ? "–" : "0.57×");
+    expect(track.className).toBe("track cold");
   });
 
   it.each(CHARTS)("%s draws the shared bar, and the site build copies all it needs", (chart) => {

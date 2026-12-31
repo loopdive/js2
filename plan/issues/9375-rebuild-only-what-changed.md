@@ -4,7 +4,7 @@ title: "Rebuild only what changed: the same bytes as a fresh build, after an edi
 status: in-progress
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 priority: high
 horizon: xl
 feasibility: hard
@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: performance
 area: ir
 goal: performance
-related: [9188, 9376, 8538]
+related: [9188, 9376, 8538, 9783]
 assignee: "ttraenkler/claude-incremental-rebuild"
 ---
 
@@ -21,6 +21,45 @@ assignee: "ttraenkler/claude-incremental-rebuild"
 Request (project lead, 2026-12-25): after an edit, redo the changed functions
 and what depends on them, and nothing else. A rebuild gives the same bytes as a
 fresh build.
+
+**Resumed on 2026-12-26 (project lead): "Do the whole program steps".** The work had stopped that day, because storing
+finished Wasm code saves under 1 s of 33. The next section has the numbers. What costs the time is the whole-program
+steps, and they are what is reworked now.
+
+## Plan: whole-program steps that redo only what changed
+
+A function that an edit does not reach stays **the same object** through every step. Then an answer about it can be kept
+beside it, together with the facts about others that it was made from, and is taken again when those facts are the same.
+A step whose result is equal to last time gives back last time's object, so the next step sees no change either.
+
+First for a compiler that keeps running between builds; a new process comes later.
+
+1. #9783: the final passes keep the code they do not change.
+2. #9807: the final passes know what each function contains and skip those that hold nothing for them. The first idea,
+   changed code kept per pass, would gain little for its risk; that file says why.
+3. The middle end does the same. Kind tests, folding, narrowing and unrolling become one stage.
+4. Source to IR, acceptance and emission do the same.
+
+Estimate, not measured: 10 to 13 s instead of 33 for a rebuild of Acorn after a small edit. An edit that shifts running
+numbers (a new function, type or text) gains less at first. Every step is measured on its own before the next one starts.
+
+## Measured: finished Wasm code is not what costs the time
+
+2026-12-26, main `c1943e2d2`, Acorn in one file, second build in one warm
+process, target `standalone`, no wasm-opt, 4 cores, about 33 s.
+
+- Turning all functions into Wasm (step 5) takes 1.2 s. Answering from a store
+  still has to make the question (0.2 s), read the answer (0.1 s) and ask for
+  today's numbers, 81,000 different ones. The gain is under 1 s.
+- The rest, sampled, without garbage collection: analysis 2.5 s, source to IR
+  6.0, middle end 8.6, acceptance 2.5, emission 1.9, final passes 7.0. Garbage
+  collection takes 8.2 s. Most of it is spent on walks over the whole program.
+- With the stages of #9188 answered from memory and only a comment changed, the
+  build took 37 s, against 40 s without a store (both ran at the same time).
+- `prefer: "quick-build"` takes 19 s.
+
+The estimate of 4 to 6 s below does not hold unless the whole-program analyses
+and the final passes work on saved summaries. That is the plan above.
 
 ## Measured: how far an edit travels
 
@@ -106,7 +145,8 @@ says what the whole-program analyses ask of it.
 
 A rebuild therefore costs: reading and checking the source (about 2.5 s for
 Acorn in one file), the edited functions, the analyses over summaries, linking.
-**Estimate, not measured: 4 to 6 s instead of 41 s** in a warm process. A new
+**Estimate, not measured, and too low (see the first section): 4 to 6 s instead
+of 41 s** in a warm process. A new
 process adds the start of the compiler, about 3 s.
 
 ## Design
@@ -145,11 +185,10 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
 - Start-up code that runs while compiling runs again when anything it reads
   changed. In a printing program that is the whole program, but it is fast.
 
-## Steps
+## Earlier steps
 
 1. #9376: running numbers and positions leave the stored functions.
-2. Error messages that say their own line (about 85 functions of Acorn) take the
-   place from a field instead of spelling it in the text.
+2. #9555: error messages that say their own line are numbered as well.
 3. The final passes mark the constants that are places in `$ReceiverFields` or
    site numbers, so that a link step can set them.
 4. Function summaries (their own issue), then look-up over them.
@@ -164,3 +203,14 @@ otherwise a removed call leaves a fact too wide and the bytes differ.
   the bytes of a fresh build.
 - After a small edit of Acorn, at most 1 % of the per-function steps run.
 - The time of a rebuild is reported against a fresh build, with the date.
+
+## Incremental command builds
+
+Use `--watch` to rebuild after a source edit. Use `--cache-dir` to reuse
+work between compiler runs. Both paths resolve imports again and check
+the inputs of each reused result. An edit that can change the meaning
+of a dependent function triggers fresh analysis.
+
+Regression tests compare incremental and clean builds after changes to
+imports, arithmetic, output text and native data. They also cover invalid
+input, recovery after an error and damaged cache entries.

@@ -89,11 +89,15 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
       "a define of a getter through `this`",
       `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); var out = encodeURI;`,
     ],
+    [
+      "a write in a function",
+      `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); var out = decodeURI("%41");`,
+    ],
   ])("%s of the global object's property is what the name reads", (_route, body) => agreesInOwnRealm(body), 240_000);
 
   // A write that the compiler does not see: the bare name reads the intrinsic, so the program must not go on (#8679).
   it.each([
-    ["a write in a function", `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); decodeURI("%41");`],
+    ["a write in a method", `var o = { patch(g) { g.decodeURI = ${mine}; } }; o.patch(globalThis); decodeURI("%41");`],
     ["a write under a computed key", `var g = globalThis, k = ["encodeURI"][0]; g[k] = ${mine}; encodeURI("a b");`],
   ])(
     "%s of the global object's property is the named abort, not a wrong answer",

@@ -1,51 +1,61 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import type { LoweredInstr, MethodTag, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { CodeEntry, Packed, PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes, supertypeOf } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
-import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { projectClosedEqref } from "./closed-eqref.js";
 
-function guard(ops: NeutralInstr[], i: number) {
-  const test = ops[i];
-  if (test?.op !== "object.is" || test.nullable) return;
-  const first = ops[i - 1],
-    miss = ops[i + 2],
-    again = ops[i + 3],
-    cast = ops[i + 4],
-    read = ops[i + 5],
-    tag = ops[i + 6],
-    wrong = ops[i + 8];
-  if (
-    (first?.op === "local.get" || first?.op === "local.tee") &&
-    ops[i + 1]?.op === "i32.eqz" &&
-    miss?.op === "br_if" &&
-    again?.op === "local.get" &&
-    again.index === first.index &&
-    cast?.op === "object.as" &&
-    !cast.nullable &&
-    cast.type === test.type &&
-    read?.op === "record.get" &&
-    read.type === test.type &&
-    tag?.op === "i32.const" &&
-    ops[i + 7]?.op === "i32.ne" &&
-    wrong?.op === "br_if" &&
-    wrong.depth === miss.depth
-  )
-    return { type: test.type, field: read.field, tag: tag.value, local: first.index };
+type Entries = ReturnType<typeof indexPhysicalTypes>["entries"];
+
+const ARGUMENTS = new Set<string>(["local.get", "global.get", "i32.const", "object.null"]);
+
+/** What the type test in `row` and the test of the tag behind it ask for, where a miss of either ends in the same way. */
+function guardAt(
+  code: PackedCode,
+  row: number,
+  start: number,
+  end: number,
+): (MethodTag & { local: number }) | undefined {
+  if (row === start || row + 8 >= end || code.name(row) !== "object.is" || code.isMarked(row, "nullable"))
+    return undefined;
+  const type = code.word(row, 0);
+  const [first, miss] = [row - 1, row + 2];
+  if (!code.is(first, "local.get") && !code.is(first, "local.tee")) return undefined;
+  const local = code.word(first, 0);
+  return code.is(row + 1, "i32.eqz") &&
+    code.is(miss, "br_if") &&
+    code.is(row + 3, "local.get", local) &&
+    code.is(row + 4, "object.as", type) &&
+    !code.isMarked(row + 4, "nullable") &&
+    code.is(row + 5, "record.get", type) &&
+    code.is(row + 6, "i32.const") &&
+    code.is(row + 7, "i32.ne") &&
+    code.is(row + 8, "br_if", code.word(miss, 0))
+    ? { type, field: code.word(row + 5, 1), tag: code.word(row + 6, 0), local }
+    : undefined;
 }
 
-// A successful tag check proves the immediately reloaded method has the
-// carrier type. Omit its cast only when it cannot trap and the callee never
-// reads the environment. The miss path still receives the actual closure.
-function unusedEnvironment(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  entries: ReturnType<typeof indexPhysicalTypes>["entries"],
-  ids: readonly number[],
-) {
+/** The {@link MethodTag} of an allocation. One of another type is of no use: a pass has changed the allocation since. */
+const tagOf = (op: LoweredInstr | undefined): MethodTag | undefined =>
+  op?.op === "record.new" && op.methodTag?.type === op.type ? op.methodTag : undefined;
+
+/** The field of a type of method objects that holds the tag. */
+function tagField(entries: Entries, type: number): number | undefined {
+  const d = entries[type]?.definition;
+  if (d?.kind !== "sub" || !d.final || d.type.kind !== "struct" || d.superType === null) return undefined;
+  const field = d.type.fields.at(-1);
+  return field && !field.mutable && field.type.kind === "i32" ? d.type.fields.length - 1 : undefined;
+}
+
+/**
+ * A successful tag check proves the immediately reloaded method has the carrier type. Omit its cast only when it cannot
+ * trap and the callee never reads the environment. The miss path still receives the actual closure.
+ */
+function unusedEnvironment(mod: PackedStorage, entries: Entries, ids: readonly number[]) {
+  const { code } = mod;
   const reads = new Map<number, boolean>();
   function accepts(carrier: number, target: number): boolean {
     while (carrier >= 0 && ids[carrier] !== undefined) {
@@ -56,98 +66,81 @@ function unusedEnvironment(
     }
     return false;
   }
-  return (ops: NeutralInstr[], start: number, carrier: number, local: number) => {
-    const load = ops[start],
-      cast = ops[start + 1];
-    if (
-      load?.op !== "local.get" ||
-      load.index !== local ||
-      cast?.op !== "object.as" ||
-      cast.nullable ||
-      !accepts(carrier, cast.type)
-    )
-      return;
+  /** The type of the environment that the rows from `start` on load and cast for a call that does not read it. */
+  return (start: number, end: number, { type: carrier, local }: { type: number; local: number }) => {
+    if (start + 1 >= end || !code.is(start, "local.get", local) || !code.is(start + 1, "object.as")) return;
+    const cast = code.word(start + 1, 0);
+    if (code.isMarked(start + 1, "nullable") || !accepts(carrier, cast)) return;
     // Each instruction between the environment and call must push exactly
     // one argument without consuming or observing earlier stack entries.
-    for (let j = start + 2; j < ops.length; j++) {
-      const arg = ops[j]!;
-      if (arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "object.null")
-        continue;
-      if (arg.op !== "call") return;
-      const index = physicalFunctionIndex(mod, arg.funcIdx);
-      const fn = mod.functions[index]!;
-      const sig = entries[fn.typeIdx]?.definition;
-      if (sig?.kind !== "func" || sig.params.length !== j - start - 1) return;
-      const self = sig.params[0];
-      if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast.type]) return;
-      if (!reads.has(index)) {
-        let used = false;
-        walkInstructionDag(fn.body, (op) => {
-          if (op.op === "local.get" && op.index === 0) used = true;
-        });
-        reads.set(index, used);
-      }
-      return reads.get(index) ? undefined : self.typeIdx;
-    }
+    let call = start + 2;
+    while (call < end && ARGUMENTS.has(code.name(call))) call++;
+    const callee = call < end ? code.callee(call) : undefined;
+    if (callee === undefined) return;
+    const index = physicalFunctionIndex(mod, callee);
+    const fn = mod.functions[index]!;
+    const sig = entries[fn.typeIdx]?.definition;
+    if (sig?.kind !== "func" || sig.params.length !== call - start - 1) return;
+    const self = sig.params[0];
+    if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast]) return;
+    let isRead = reads.get(index);
+    if (isRead === undefined) reads.set(index, (isRead = code.some(fn.list, (row) => code.is(row, "local.get", 0))));
+    return isRead ? undefined : self.typeIdx;
   };
 }
 
-// A closed projection excludes incoming foreign references. Keep the tag for
-// polymorphic readers and only collapse adjacent guards with the same miss.
-export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralInstr>>(input: M): M {
-  const mod = projectClosedEqref(input);
-  if (mod === input) return mod;
-  const entries = indexPhysicalTypes(mod.types).entries;
-  const pending = [
-    ...mod.functions.map((f) => f.body),
-    ...mod.globals.map((g) => g.init),
-    ...mod.elements.map((e) => e.offset),
-  ];
-  const visited = new Set<NeutralInstr[]>();
-  const children = new Map<number, Map<number, number>>();
+/** The method objects of a module and the tests for one. */
+interface Methods {
+  /** By type, the tags that guards ask for, in the order of the guards. */
+  readonly guarded: ReadonlyMap<number, ReadonlySet<number>>;
+  /** By type, the tags of the objects that the module makes. */
+  readonly allocated: ReadonlyMap<number, ReadonlySet<number>>;
+  /** Types with an allocation that does not say which method it is for. */
+  readonly unsafe: ReadonlySet<number>;
+}
+
+function collectMethods({ code, functions, globals }: PackedStorage, entries: Entries): Methods {
+  const guarded = new Map<number, Set<number>>();
   const allocated = new Map<number, Set<number>>();
   const unsafe = new Set<number>();
-  const inspect = (child: NeutralInstr[]) => {
-    if (!visited.has(child)) pending.push(child);
+  const allocates = (type: number, made: MethodTag | undefined, tag: number | undefined) => {
+    if (!made || made.tag !== tag || made.field !== tagField(entries, type)) unsafe.add(type);
+    else allocated.set(type, (allocated.get(type) ?? new Set()).add(made.tag));
   };
+  for (const { init } of globals)
+    for (const [at, op] of init.entries()) {
+      const before = init[at - 1];
+      if (op.op === "record.new") allocates(op.type, tagOf(op), before?.op === "i32.const" ? before.value : undefined);
+    }
+  const concerns = code.holding((row) => code.is(row, "record.new") || code.is(row, "object.is"));
+  const visited = new Set<number>();
+  // The order in which guards are found is the order of the new types.
+  const pending = functions.map(({ list }) => list);
   while (pending.length) {
-    const ops = pending.pop()!;
-    if (visited.has(ops)) continue;
-    visited.add(ops);
-    for (const [i, op] of ops.entries()) {
-      walkChildren(op, inspect);
-      if (op.op === "record.new") {
-        const tag = privateMethodTag(op),
-          value = ops[i - 1];
-        if (
-          !tag ||
-          tag.type !== op.type ||
-          value?.op !== "i32.const" ||
-          value.value !== tag.tag ||
-          tag.field !== lastField(op.type)
-        )
-          unsafe.add(op.type);
-        else {
-          const codes = allocated.get(tag.type) ?? new Set<number>();
-          codes.add(tag.tag);
-          allocated.set(tag.type, codes);
-        }
-      } else if (op.op === "object.is") {
-        const match = guard(ops, i);
-        if (!match || match.field !== lastField(match.type)) continue;
-        const codes = children.get(match.type) ?? new Map<number, number>();
-        codes.set(match.tag, -1);
-        children.set(match.type, codes);
+    const list = pending.pop()!;
+    if (visited.has(list) || !concerns(list)) continue;
+    visited.add(list);
+    const [start, end] = [code.start(list), code.end(list)];
+    for (let row = start; row < end; row++) {
+      for (const inner of code.nestedIn(row)) if (!visited.has(inner)) pending.push(inner);
+      if (code.is(row, "record.new")) {
+        const hasTag = row > start && code.is(row - 1, "i32.const");
+        allocates(code.word(row, 0), tagOf(code.part(row)), hasTag ? code.word(row - 1, 0) : undefined);
+        continue;
       }
+      const guard = guardAt(code, row, start, end);
+      if (!guard || guard.field !== tagField(entries, guard.type)) continue;
+      guarded.set(guard.type, (guarded.get(guard.type) ?? new Set()).add(guard.tag));
     }
   }
-  function lastField(index: number) {
-    const d = entries[index]?.definition;
-    if (d?.kind !== "sub" || !d.final || d.type.kind !== "struct" || d.superType === null) return;
-    const field = d.type.fields.at(-1);
-    if (field && !field.mutable && field.type.kind === "i32") return d.type.fields.length - 1;
-  }
-  if (!children.size) return mod;
+  return { guarded, allocated, unsafe };
+}
+
+/**
+ * The types of `mod` with a subtype for each method that a guard asks for, and the canonical numbers of them all.
+ * Nothing where one of them would be the same type as another.
+ */
+function withSubtypes(mod: PackedStorage, entries: Entries, { guarded, allocated, unsafe }: Methods) {
   // Several source closure types can canonicalize to the same parent. A
   // guard on any such spelling accepts every producer in that class.
   const groups = new Map<string, number[]>(),
@@ -159,14 +152,16 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
     aliases.push(index);
     classes.set(id, aliases);
   }
+  const subtypes = new Map<number, ReadonlyMap<number, number>>();
   const types = [...mod.types],
     members: TypeDef[] = [];
   for (const aliases of classes.values()) {
-    const sites = aliases.filter((index) => children.has(index));
+    const sites = aliases.filter((index) => guarded.has(index));
     if (
       !sites.length ||
       aliases.some(
-        (index) => unsafe.has(index) || entries[index]!.memberIndex !== undefined || lastField(index) === undefined,
+        (index) =>
+          unsafe.has(index) || entries[index]!.memberIndex !== undefined || tagField(entries, index) === undefined,
       )
     )
       continue;
@@ -175,7 +170,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
     if (def.kind !== "sub") continue;
     const codes = new Map<number, number>();
     for (const site of sites)
-      for (const tag of children.get(site)!.keys()) {
+      for (const tag of guarded.get(site)!) {
         if (codes.has(tag) || !aliases.some((alias) => allocated.get(alias)?.has(tag))) continue;
         codes.set(tag, entries.length + members.length);
         members.push({ ...def, name: def.name + "_" + index + "_" + tag, superType: index });
@@ -183,12 +178,12 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
     if (!codes.size) continue;
     for (const alias of aliases) {
       const entry = entries[alias]!;
-      if (entry.definition.kind !== "sub") return mod;
+      if (entry.definition.kind !== "sub") return undefined;
       types[entry.recordIndex] = { ...entry.definition, final: false };
-      children.set(alias, codes);
+      subtypes.set(alias, codes);
     }
   }
-  if (!members.length) return mod;
+  if (!members.length) return undefined;
   // Rec-group member positions distinguish same-layout siblings. Existing
   // type equivalence must be preserved in both directions. No existing ABI
   // may refer to a changed private parent.
@@ -198,52 +193,71 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralIns
     reverse = new Map<number, number>();
   for (const [i, old] of before.entries()) {
     const id = after[i]!;
-    if ((forward.has(old) && forward.get(old) !== id) || (reverse.has(id) && reverse.get(id) !== old)) return mod;
-    if (old !== id && types[entries[i]!.recordIndex] === mod.types[entries[i]!.recordIndex]) return mod;
+    if ((forward.has(old) && forward.get(old) !== id) || (reverse.has(id) && reverse.get(id) !== old)) return undefined;
+    if (old !== id && types[entries[i]!.recordIndex] === mod.types[entries[i]!.recordIndex]) return undefined;
     forward.set(old, id);
     reverse.set(id, old);
   }
   const fresh = new Set(after.slice(before.length));
-  if (fresh.size !== members.length || [...fresh].some((id) => reverse.has(id))) return mod;
-  const unused = unusedEnvironment(mod, entries, after);
-  const cache = new Map<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
-    const prior = cache.get(ops);
-    if (prior) return prior;
-    const result: NeutralInstr[] = [];
-    for (let i = 0; i < ops.length; i++) {
-      const op = ops[i]!;
-      if (op.op === "record.new" || (op.op === "object.is" && !op.nullable)) {
-        const checked = op.op === "object.is" ? guard(ops, i) : undefined;
-        const match = op.op === "record.new" ? privateMethodTag(op) : checked;
-        const child =
-          match && match.field === lastField(match.type) ? children.get(match.type)?.get(match.tag) : undefined;
-        if (child !== undefined && child >= 0) {
-          result.push({ ...op, type: child });
-          if (op.op === "object.is") {
-            result.push(ops[i + 1]!, ops[i + 2]!);
-            i += 8;
-            if (checked) {
-              const typeIdx = unused(ops, i + 1, checked.type, checked.local);
-              if (typeIdx !== undefined) {
-                result.push({ op: "object.null", type: typeIdx });
-                i += 2;
-              }
-            }
-          }
-          continue;
-        }
-      }
-      result.push(rewriteChildren(op, rewrite));
-    }
-    cache.set(ops, result);
-    return result;
+  if (fresh.size !== members.length || [...fresh].some((id) => reverse.has(id))) return undefined;
+  return { types, ids: after, subtypes };
+}
+
+/**
+ * Lets each guard in `list` test for the subtype. Answers what is left of the list without the tests of tags and without
+ * the load of an environment that no one reads, if it has any.
+ */
+function subtypeGuards(
+  code: PackedCode,
+  list: number,
+  subtypeOf: (tag: MethodTag | undefined) => number | undefined,
+  unused: ReturnType<typeof unusedEnvironment>,
+): CodeEntry[] | undefined {
+  const [start, end] = [code.start(list), code.end(list)];
+  const out: CodeEntry[] = [];
+  for (let row = start; row < end; row++) {
+    out.push(row);
+    const guard = guardAt(code, row, start, end);
+    const subtype = subtypeOf(guard ?? tagOf(code.part(row)));
+    if (subtype === undefined) continue;
+    code.setWord(row, 0, subtype);
+    if (!guard) continue;
+    out.push(row + 1, row + 2);
+    row += 8;
+    const type = unused(row + 1, end, guard);
+    if (type === undefined) continue;
+    out.push({ op: "object.null", type });
+    row += 2;
   }
-  return {
-    ...mod,
-    types,
-    functions: mod.functions.map((f) => ({ ...f, body: rewrite(f.body) })),
-    globals: mod.globals.map((g) => ({ ...g, init: rewrite(g.init) })),
-    elements: mod.elements.map((e) => ({ ...e, offset: rewrite(e.offset) })),
+  return out.length < end - start ? out : undefined;
+}
+
+/**
+ * Gives each method that a guard asks for a type of its own, so that one test of the type answers for the tag as well.
+ *
+ * A closed projection excludes incoming foreign references. Keep the tag for polymorphic readers and only collapse
+ * adjacent guards with the same miss. It changes the code it gets.
+ */
+export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralInstr>>(input: Packed<M>): Packed<M> {
+  const mod = projectClosedEqref(input);
+  if (mod === input) return mod;
+  const entries = indexPhysicalTypes(mod.types).entries;
+  const methods = collectMethods(mod, entries);
+  const next = methods.guarded.size ? withSubtypes(mod, entries, methods) : undefined;
+  if (!next) return mod;
+  const { code } = mod;
+  const subtypeOf = (tag: MethodTag | undefined) => {
+    if (!tag || tag.field !== tagField(entries, tag.type)) return undefined;
+    return next.subtypes.get(tag.type)?.get(tag.tag);
   };
+  const unused = unusedEnvironment(mod, entries, next.ids);
+  // `unused` asks for the code before, so no list changes until all are known.
+  const shorter = Array.from({ length: code.lists }, (_, list) => subtypeGuards(code, list, subtypeOf, unused));
+  for (const [list, rows] of shorter.entries()) if (rows) code.rewrite(list, rows);
+  const withSubtype = (op: NeutralInstr): NeutralInstr => {
+    const type = subtypeOf(tagOf(op));
+    return type === undefined ? op : ({ ...op, type } as NeutralInstr);
+  };
+  const globals = mod.globals.map((global) => ({ ...global, init: global.init.map(withSubtype) }));
+  return { ...mod, types: next.types, globals };
 }

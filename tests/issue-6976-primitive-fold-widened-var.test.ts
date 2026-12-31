@@ -19,8 +19,6 @@ async function compileStandalone(src: string): Promise<Uint8Array> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
   } as never);
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   return r.binary;

@@ -15,6 +15,7 @@ type ObjectInstr = Extract<
       | "object.new"
       | "object.get"
       | "object.set"
+      | "object.temporary"
       | "fnctor.new"
       | "fnctor.get"
       | "class.new"
@@ -98,7 +99,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       // order. The builder enforces value-count parity with shape arity,
       // so this loop always produces the right stack shape.
       // (a2) struct/object family (#1584 §2a): route through emitAggregateNew
-      // — byte-identical {op:"struct.new"} on WasmGC, OP.STRUCT_NEW on bytecode.
+      // — byte-identical {op:"struct.new"} on WasmGC.
       for (const v of instr.values) emitValue(v, out);
       emitter.emitAggregateNew(obj, instr.values.length, out);
       return;
@@ -113,7 +114,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
         throw new Error(`ir/lower: resolver cannot lower object<${describeShape(valueIrType.shape)}> (${func.name})`);
       }
       // (a2): route through emitFieldGet — byte-identical {op:"struct.get"}
-      // on WasmGC, OP.STRUCT_GET <fieldIdx> on bytecode.
+      // on WasmGC.
       emitValue(instr.value, out);
       emitter.emitFieldGet(obj, instr.name, out);
       return;
@@ -128,18 +129,22 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
         throw new Error(`ir/lower: resolver cannot lower object<${describeShape(valueIrType.shape)}> (${func.name})`);
       }
       // (a2): route through emitFieldSet — byte-identical {op:"struct.set"}
-      // on WasmGC, OP.STRUCT_SET <fieldIdx> on bytecode.
+      // on WasmGC.
       emitValue(instr.value, out);
       emitValue(instr.newValue, out);
       emitter.emitFieldSet(obj, instr.name, out);
       return;
     }
+    case "object.temporary":
+      emitValue(instr.value, out);
+      emitter.pushRaw(out, { op: "object.temporary" }); // pushraw-ok(#9568): the linear backend can reuse this block
+      return;
     // Slice 4 (#1169d): class ops.
     case "class.new": {
       const record = resolver.resolveClassRecord?.(instr.shape);
       if (record) {
         for (const a of instr.args) emitValue(a, out);
-        emitter.emitAggregateNew(record, instr.args.length, out);
+        emitter.emitAggregateNew(record, instr.args.length, out, instr.isTemporary);
         return;
       }
       const cl = resolver.resolveClass?.(instr.shape);

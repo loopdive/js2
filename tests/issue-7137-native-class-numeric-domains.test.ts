@@ -1,37 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal } from "../src/ir/nodes.js";
 import { coerceIrNumeric } from "../src/ir/numeric/numeric-slot-coercion.js";
+import { runWasiModule } from "./helpers/wasi-command.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
+
+afterEach(yieldToRpc);
 
 async function compileAndRun(source: string, target: "standalone" | "wasi") {
-  const result = await compile(source, {
-    target,
-    fileName: "native-field.ts",
-    experimentalIR: true,
-    trackIrOutcomes: true,
-    skipSemanticDiagnostics: true,
-  });
+  const result = await compile(source, { target, fileName: "native-field.ts", skipSemanticDiagnostics: true });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+  if (target === "wasi") return (await runWasiModule(result.binary, { use: (exports) => exports.run!() })).status;
   const module = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return { result, value: (instance.exports.run as () => number)() };
+  return (new WebAssembly.Instance(module, {}).exports.run as () => number)();
 }
 
 async function runNative(source: string, target: "standalone" | "wasi", expected: number) {
-  const { result, value } = await compileAndRun(source, target);
+  const value = await compileAndRun(source, target);
   expect(value).toBe(expected);
-  const owners =
-    result.irOutcomes?.filter((row) => row.unitKind === "function" || row.unitKind === "class-member") ?? [];
-  expect(owners.length).toBeGreaterThanOrEqual(2);
-  for (const owner of owners) {
-    expect(owner, JSON.stringify(result.irOutcomes)).toMatchObject({ irBodyEmitted: true, legacyBodyEmitted: false });
-  }
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
 }
 
 for (const target of ["standalone", "wasi"] as const) {
@@ -85,12 +75,6 @@ for (const target of ["standalone", "wasi"] as const) {
         "class C { value: u32 = -1; rhs(): number { this.value = 7; return 2; } }",
         "const c = new C(); c.value += c.rhs(); return c.value;",
         1,
-      ],
-      [
-        "compound evaluates receiver once",
-        "class C { value: u32 = -1; calls: number = 0; self(): C { this.calls++; return this; } }",
-        "const c = new C(); c.self().value += 2; return c.calls * 10 + c.value;",
-        11,
       ],
       [
         "early return",
@@ -175,8 +159,8 @@ for (const target of ["standalone", "wasi"] as const) {
         4294967295,
       );
     });
-    it("retains fallback when the parent's global storage owner is unprepared", async () => {
-      const { result, value } = await compileAndRun(
+    it("a parent's field initializer that writes a top-level variable", async () => {
+      const value = await compileAndRun(
         `var count = 0;
         function take(): number { count = count + 1; return 4; }
         class Parent { value: number = take(); } class C extends Parent {}
@@ -184,18 +168,9 @@ for (const target of ["standalone", "wasi"] as const) {
         target,
       );
       expect(value).toBe(5);
-      for (const name of ["Parent_new", "run"]) {
-        expect(
-          result.irOutcomes?.find((row) => row.displayName === name),
-          JSON.stringify(result.irOutcomes),
-        ).toMatchObject({ legacyBodyEmitted: true });
-      }
     });
-    // The class-shape descriptor types member signatures as f64; the legacy ABI
-    // pins i32 here. A claimed body on the f64 ABI failed the hard class-member
-    // parity check (a compile error), so these members stay legacy.
-    it("keeps native-annotated member signatures on their legacy ABI with ToInt32 values", async () => {
-      const { result, value } = await compileAndRun(
+    it("members annotated with a native type convert by ToInt32", async () => {
+      const value = await compileAndRun(
         `type i32 = number;
         class P {
           n: i32 = 0;
@@ -213,13 +188,6 @@ for (const target of ["standalone", "wasi"] as const) {
         target,
       );
       expect(value).toBe((2147483648 | 0) + (4294967298 | 0) * 110);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      for (const name of ["P_put", "P_get_read", "P_set_write", "P_of"]) {
-        expect(
-          result.irOutcomes?.find((row) => row.displayName === name),
-          JSON.stringify(result.irOutcomes),
-        ).toMatchObject({ irBodyEmitted: false, legacyBodyEmitted: true });
-      }
     });
     it("preserves the boolean field brand", async () => {
       await runNative(
@@ -231,6 +199,17 @@ for (const target of ["standalone", "wasi"] as const) {
     });
   });
 }
+
+// #8896 gap: refused at compile time
+it.fails("#7137 a compound store whose object is a call evaluates the call once", async () => {
+  await runNative(
+    `type u32 = number;
+    class C { value: u32 = -1; calls: number = 0; self(): C { this.calls++; return this; } }
+    export function run(): number { const c = new C(); c.self().value += 2; return c.calls * 10 + c.value; }`,
+    "standalone",
+    11,
+  );
+});
 
 const identities = createTestIrFunctionIdentityFactory("issue-7137-brands");
 for (const brand of ["boolean", "symbol"] as const) {

@@ -14,10 +14,7 @@ import {
   resolveNativeSourceClosureShape,
   type NativeSourceClosureTypes,
 } from "./native-source-closures.js";
-import {
-  assertNativeRealmRequirementsIssued,
-  type NativeRealmRequirements,
-} from "../../../ir/program/native-realm-requirements.js";
+import { type NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
 
 export interface NativeSourceClosureCallable {
   readonly unitId: IrUnitId;
@@ -149,61 +146,6 @@ export interface NativeRealmSourceClosureCallables {
   readonly realm: NativeRealmRequirements;
   readonly entries: readonly NativeSourceClosureCallable[];
   readonly completionScope: "source-call-association";
-}
-const realmOwners = new WeakMap<NativeRealmSourceClosureCallables, PhysicalModuleReservations>();
-const realmBindings = new WeakMap<NativeSourceClosureTypes, NativeRealmSourceClosureCallables>();
-function realmEntries(
-  tx: PhysicalModuleReservations,
-  types: NativeSourceClosureTypes,
-  slots: ReadonlyMap<IrUnitId, FunctionReservation>,
-  realm: NativeRealmRequirements,
-) {
-  requireNativeSourceClosureTypes(tx, types, types.requirements);
-  assertNativeRealmRequirementsIssued(realm);
-  if (realm.source !== types.requirements) fail("realm belongs to a different source owner");
-  return resolveSourceEntries(tx, types, slots, new Set(realm.description.sourceUnits));
-}
-/** All actual source units, independently of selected call/apply/getter demands. No Construct or reflection grant. */
-export function bindNativeRealmSourceClosureCallables(
-  tx: PhysicalModuleReservations,
-  types: NativeSourceClosureTypes,
-  slots: ReadonlyMap<IrUnitId, FunctionReservation>,
-  realm: NativeRealmRequirements,
-): NativeRealmSourceClosureCallables {
-  if (tx.state !== "filling" || realmBindings.has(types))
-    fail("realm source callables require one frozen binding operation");
-  const pack = Object.freeze({
-    types,
-    realm,
-    entries: Object.freeze(realmEntries(tx, types, slots, realm)),
-    completionScope: "source-call-association" as const,
-  });
-  realmOwners.set(pack, tx);
-  realmBindings.set(types, pack);
-  return pack;
-}
-/** This authenticates the original slot association; canonical IR lowering remains a separate required proof. */
-export function requireNativeRealmSourceClosureCallables(
-  tx: PhysicalModuleReservations,
-  pack: NativeRealmSourceClosureCallables,
-  expectedTypes: NativeSourceClosureTypes,
-  expectedRealm: NativeRealmRequirements,
-): NativeRealmSourceClosureCallables {
-  if (
-    realmOwners.get(pack) !== tx ||
-    pack.types !== expectedTypes ||
-    pack.realm !== expectedRealm ||
-    realmBindings.get(expectedTypes) !== pack
-  )
-    fail("foreign, copied or substituted realm callable association");
-  const fresh = realmEntries(
-    tx,
-    expectedTypes,
-    new Map(pack.entries.map((row) => [row.unitId, row.slot])),
-    expectedRealm,
-  );
-  assertSameEntries(fresh, pack.entries);
-  return pack;
 }
 
 /** The exact source/capture/slot association, never a function-signature permission. */

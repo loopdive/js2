@@ -17,6 +17,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const unit = (seed: number, i: number) => String.fromCharCode(32 + ((i * 7 + seed) % 90));
 const pattern = (seed: number, length: number) => Array.from({ length }, (_, i) => unit(seed, i)).join("");
@@ -90,38 +91,33 @@ it("builds each oversized literal once, however often it is evaluated", async ()
       deferTopLevelInit: true,
     });
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(emission.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(emission)!);
     const materializers = mod.functions.filter((fn) => fn.name.startsWith("__strlit_materialize_"));
     expect(materializers).toHaveLength(OVERSIZED);
+    const reader = mod.functions.findIndex((fn) => fn.name === "__stored_text");
     const hashes: number[] = [];
-    for (const [index, fn] of materializers.entries()) {
-      // Read the global; build into it only when it is null; return the global, never a fresh value.
-      expect(fn.body.map(({ op }) => op)).toEqual(["global.get", "ref.is_null", "if", "global.get", "ref.as_non_null"]);
-      const [check, , build, read] = fn.body;
-      if (check?.op !== "global.get" || build?.op !== "if" || read?.op !== "global.get") throw new Error(fn.name);
-      expect(read.index).toBe(check.index);
-      expect(build.then.at(-1)).toEqual({ op: "global.set", index: check.index });
-      expect(build.then.filter((op) => op.op === "array.new_default")).toHaveLength(1);
-      // The flat string is the hashed literal type of its chunks, with the hash of the whole text.
-      const chunk = build.then.find((op) => op.op === "global.get");
-      if (chunk?.op !== "global.get") throw new Error(`${fn.name} copies no chunk`);
-      const hashed = mod.globals[chunk.index]!.init.at(-1);
-      expect(build.then.at(-2)).toEqual(hashed);
-      const hash = build.then.at(-7);
+    for (const fn of materializers) {
+      // (#8853) The global says where the text is, and the shared reader gives its string.
+      expect(fn.body).toMatchObject([{ op: "global.get" }, { op: "call", funcIdx: reader }]);
+      const [text] = fn.body;
+      if (text?.op !== "global.get") throw new Error(fn.name);
+      const hash = mod.globals[text.index]!.init[3];
       if (hash?.op !== "i32.const") throw new Error(`${fn.name} has no literal hash`);
       hashes.push(hash.value);
-      count(mod, `calls${index}`, fn.body);
-      count(mod, `builds${index}`, build.then);
     }
     expect(hashes.sort()).toEqual(
       [literals.oneOver, literals.split, literals.other].map((text) => nativeStringLiteralHash(text)).sort(),
     );
+    // The reader builds a string only where the text does not hold one yet.
+    const build = mod.functions[reader]!.body.find((op) => op.op === "if");
+    if (build?.op !== "if") throw new Error("the reader builds nothing");
+    count(mod, "builds", build.then);
+    count(mod, "reads", mod.functions[reader]!.body);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binaryEmitter.emitBinary(mod)));
     (exports.__module_init as () => void)();
-    for (let index = 0; index < OVERSIZED; index++) {
-      expect((exports[`calls${index}`] as WebAssembly.Global).value).toBeGreaterThanOrEqual(3);
-      expect((exports[`builds${index}`] as WebAssembly.Global).value).toBe(1);
-    }
+    expect((exports.reads as WebAssembly.Global).value).toBeGreaterThanOrEqual(3 * OVERSIZED);
+    // `exact` is a stored text too, though it is short enough for a constant.
+    expect((exports.builds as WebAssembly.Global).value).toBe(Object.keys(literals).length);
   } finally {
     emission.mockRestore();
   }
@@ -162,7 +158,7 @@ it.each([false, true])("keeps flat-global keys out of the literal key space (utf
       });
   const literalKeys = keysOf(["literal-global", "literal-materializer"]);
   const flatKeys = keysOf(["literal-flat"]);
-  const literalPrefix = /^(u8|u16|__strlit_materialize):/;
+  const literalPrefix = /^((u8|u16)(-digest)?|__strlit_materialize):/;
   // Oversized literals' keys run past 10,000 code units: a failure prints a long key as its first 40 and its length.
   const shortened = (keys: readonly string[]) =>
     keys.map((key) => (key.length > 40 ? `${key.slice(0, 40)}… (${key.length})` : key));

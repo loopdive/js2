@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, wrapExports } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #1700 — TypedArray (Uint8Array) export-parameter ABI gap.
@@ -77,20 +79,6 @@ describe("#1700 TypedArray export-parameter marshalling", () => {
     expect(() => exports.echoBytes(42 as any)).toThrow(TypeError);
   });
 
-  it("multi-arg: only Uint8Array slot is marshalled; number and string pass through", async () => {
-    const r = await compile(`
-      export function blendBytes(n: number, buf: Uint8Array): Uint8Array {
-        return buf;
-      }
-    `);
-    expect(r.exportSignatures!.blendBytes.params).toEqual(["other", "uint8array"]);
-    const instance = await instantiate(r);
-    const exports = wrapExports(instance.exports, { signatures: r.exportSignatures });
-    const out = exports.blendBytes(7, new Uint8Array([10, 20, 30]));
-    expect(out).toBeInstanceOf(Uint8Array);
-    expect(Array.from(out as Uint8Array)).toEqual([10, 20, 30]);
-  });
-
   it("regression guard: externref/any param keeps the externref pass-through path", async () => {
     // No Uint8Array in the signature → no exportSignatures entry, wrapper
     // is the legacy pass-through (this is the path that already worked).
@@ -142,7 +130,7 @@ describe("#1700 TypedArray export-parameter marshalling", () => {
     });
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
     expect(r.exportSignatures?.echoBytes?.result).toBe("uint8array");
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const exports = wrapExports(instance.exports, {
       marshal: false,
       signatures: r.exportSignatures,
@@ -151,14 +139,21 @@ describe("#1700 TypedArray export-parameter marshalling", () => {
     const vecLen = (instance.exports as Record<string, any>).__vec_len as (v: any) => number;
     expect(vecLen(out)).toBe(3);
   });
+});
 
-  it("null pass-through: Uint8Array param accepting null forwards null without alloc", async () => {
-    const r = await compile(`export function echoBytes(input: Uint8Array | null): Uint8Array | null { return input; }`);
-    expect(r.exportSignatures?.echoBytes?.params).toEqual(["uint8array"]);
-    const instance = await instantiate(r);
-    const exports = wrapExports(instance.exports, { signatures: r.exportSignatures });
-    const out = exports.echoBytes(null);
-    // Wasm ref.null → JS null is the expected pass-through.
-    expect(out).toBeNull();
-  });
+describe("#1700 TypedArray export-parameter marshalling", () => {
+  itAnswersAsNode([
+    [
+      "multi-arg: only Uint8Array slot is marshalled; number and string pass through",
+      `export function blendBytes(n: number, buf: Uint8Array): Uint8Array {
+  return buf;
+}`,
+      {},
+    ],
+    [
+      "null pass-through: Uint8Array param accepting null forwards null without alloc",
+      "export function echoBytes(input: Uint8Array | null): Uint8Array | null { return input; }",
+      {},
+    ],
+  ]);
 });

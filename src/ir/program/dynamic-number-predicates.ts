@@ -44,7 +44,7 @@ export function numberPredicate(
     return [b.intrinsic(call.instr, "js.number.unbox", [x], n), ...holdsOf(b, name, n, r)];
   };
   const arm = (kind: CarrierKind, r: IrValueId) => boxedBoolean(b, call.instr, kind === "number" ? test : no, r);
-  return b.kindChain(call.instr, x, result, arm, b.kinds.kindsOf(x), CARRIER);
+  return b.answeringProxies.kindChain(call.instr, x, result, arm, b.kinds.kindsOf(x), CARRIER);
 }
 
 /** (#9162) The global function `name`, which asks ToNumber of its argument. */

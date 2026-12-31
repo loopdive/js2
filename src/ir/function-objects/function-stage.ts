@@ -23,12 +23,16 @@ export function useFunctionStore(next: FunctionStore | undefined): void {
   store = next;
 }
 
+export function currentFunctionStore(): FunctionStore | undefined {
+  return store;
+}
+
 /** What the stages of one program change beside its functions. */
 export interface StageState {
   readonly allocations: AllocSiteRegistry;
   readonly counters: GvnCounters;
   /** The functions no pass changes any more. */
-  readonly finished: Set<IrFunction>;
+  readonly finished: WeakSet<IrFunction>;
 }
 
 interface StageAnswer {
@@ -44,9 +48,9 @@ const COUNTERS = ["functions", "merged", "poisoned"] as const;
 
 /**
  * `variant` names the stage and everything but the function that its result depends on. The result may not depend on
- * what the function's bytes only number: which identities, names and source places it holds, beyond which of them are
- * equal. A note a pass leaves on a surviving allocation site is not part of the answer: the string encodings are
- * analyzed again after the last stage.
+ * what the function's bytes only number: which identities, names, source places and error messages it holds, beyond
+ * which of them are equal. A note a pass leaves on a surviving allocation site is not part of the answer: the string
+ * encodings are analyzed again after the last stage.
  */
 export function functionStage(
   variant: string,
@@ -56,6 +60,9 @@ export function functionStage(
   const objects = store;
   if (!objects) return run;
   return (fn) => {
+    // A stub has no instructions to optimize. Run the stage (including its checks) without encoding it for disk.
+    const entry = fn.blocks[0];
+    if (fn.blocks.length === 1 && entry?.terminator.kind === "unreachable" && !entry.instrs.length) return run(fn);
     const symbols = new FunctionSymbols();
     const question = relocatableBytes([variant, state.finished.has(fn), fn], fn, symbols);
     symbols.close();
@@ -75,7 +82,7 @@ export function functionStage(
   };
 }
 
-function sameBytes(one: Uint8Array, other: Uint8Array | undefined): boolean {
+export function sameBytes(one: Uint8Array, other: Uint8Array | undefined): boolean {
   return one.length === other?.length && one.every((byte, at) => byte === other[at]);
 }
 

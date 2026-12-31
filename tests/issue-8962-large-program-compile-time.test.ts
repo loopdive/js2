@@ -2,39 +2,30 @@
 //
 // #8962 — the schedule verifier leaves out the pairs that cannot violate program order, and only those.
 import { describe, expect, it } from "vitest";
-import { verifyEmissionSchedule } from "../src/ir/analysis/effects.js";
 import { abiEntryIndex } from "../src/shared/contracts/abi-entry-index.js";
 import type { PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
-import type { IrInstr, IrValueId } from "../src/ir/core/nodes.js";
+import type { IrInstr } from "../src/ir/core/nodes.js";
+import { checkForged, NEVER } from "./helpers/forged-schedule.js";
 
-const write = (): IrInstr => ({ kind: "class.set", result: null }) as unknown as IrInstr;
-const noUses = (): readonly IrValueId[] => [];
-const notLazy = (count: number) => Array.from({ length: count }, () => false);
+const write = (): IrInstr => ({ kind: "class.set", result: null, resultType: null }) as unknown as IrInstr;
 
 describe("#8962 — verifyEmissionSchedule", () => {
   it("finds every pair out of order, also in a schedule no scheduler makes", () => {
     let seed = 7;
     const next = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
     for (let round = 0; round < 200; round++) {
-      const schedule = Array.from({ length: 12 }, () => (next(6) === 0 ? Infinity : next(12)));
+      const schedule = Array.from({ length: 12 }, () => (next(6) === 0 ? NEVER : next(12)));
       const expected = schedule.flatMap((at, i) =>
-        schedule.flatMap((later, k) => (k > i && at !== Infinity && later <= at ? [`${i},${k}`] : [])),
+        schedule.flatMap((later, k) => (k > i && at !== NEVER && later <= at ? [`${i},${k}`] : [])),
       );
-      const found = verifyEmissionSchedule(schedule.map(write), schedule, notLazy(12), noUses);
+      const found = checkForged(schedule.map(write), schedule);
       expect(found.map(({ defIndex, pastIndex }) => `${defIndex},${pastIndex}`)).toEqual(expected);
     }
   });
 
   it("takes a body of 200,000 writes in order without comparing all pairs", () => {
     const instrs = Array.from({ length: 200_000 }, write);
-    expect(
-      verifyEmissionSchedule(
-        instrs,
-        instrs.map((_, i) => i),
-        notLazy(instrs.length),
-        noUses,
-      ),
-    ).toEqual([]);
+    expect(checkForged(instrs, [...instrs.keys()])).toEqual([]);
   });
 });
 
@@ -53,6 +44,32 @@ describe("#8962 — abiEntryIndex", () => {
     expect(callables.get("f")).toEqual([entries[0], entries[2]]);
     expect(callables.size).toBe(1);
     expect([...byId.values()]).toEqual(entries);
+  });
+
+  it("only groups sealed callables when requested and keeps the original view of an open list", () => {
+    let reads = 0;
+    const source = entry("a", "callable", "f");
+    const row = {
+      plan: source.plan,
+      get contract() {
+        reads++;
+        return source.contract;
+      },
+    };
+    const sealed = abiEntryIndex(Object.freeze([row]));
+    expect(sealed.byId.get(source.plan.id)).toBe(row);
+    expect(reads).toBe(0);
+    const grouped = sealed.callables;
+    expect(grouped.get("f")?.[0]).toBe(row);
+    expect(reads).toBe(1);
+    expect(sealed.callables).toBe(grouped);
+    expect(reads).toBe(1);
+
+    const list = [source];
+    const original = abiEntryIndex(list);
+    list.pop();
+    expect(original.callables.get("f")).toEqual([source]);
+    expect(abiEntryIndex(list).callables.size).toBe(0);
   });
 
   it("is kept for a frozen list only, as an open one can still change", () => {

@@ -16,6 +16,11 @@ on:
       - "website/public/benchmarks/results/npm-compat-perf.json"
       - "website/public/benchmarks/results/npm-compat-history.json"
   workflow_dispatch:
+    inputs:
+      reuse_octane:
+        description: Keep the last published Octane run and refresh all other benchmarks
+        type: boolean
+        default: false
 
 # Measurement runs on accepted main revisions. The deploy key and write
 # permissions exist only in promote-benchmarks.
@@ -39,12 +44,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  measure-and-gate:
+  source:
     if: github.repository == 'loopdive/js2' && (github.event_name != 'push' || github.actor != 'github-actions[bot]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 5
     outputs:
       source_sha: ${{ steps.refs.outputs.candidate_sha }}
+      generated_at: ${{ steps.refs.outputs.generated_at }}
 
     steps:
       - name: Resolve immutable source revisions
@@ -62,23 +68,77 @@ jobs:
             candidate_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
           fi
           echo "candidate_sha=${candidate_sha}" >> "$GITHUB_OUTPUT"
-          echo "BENCHMARK_GENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_ENV"
+          echo "generated_at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout candidate
+  # Octane is optional (#9435). Losing its runner used to stop even the required measurements.
+  octane:
+    needs: source
+    if: ${{ !inputs.reuse_octane }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - &checkout
+        name: Checkout candidate
         uses: actions/checkout@v5
         with:
-          ref: ${{ steps.refs.outputs.candidate_sha }}
+          ref: ${{ needs.source.outputs.source_sha }}
           path: candidate
           fetch-depth: 0
           submodules: false
           persist-credentials: false
+
+      - &node
+        name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - &pnpm
+        name: Setup pinned pnpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare "pnpm@${PNPM_VERSION}" --activate
+
+      - &dependencies
+        name: Install candidate dependencies
+        run: pnpm --dir candidate install --frozen-lockfile
+
+      - name: Measure Octane
+        run: pnpm --dir candidate run refresh:benchmarks:octane
+
+      - name: Save complete Octane run
+        id: upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: octane-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate/benchmarks/results/octane.json
+          if-no-files-found: error
+          retention-days: 7
+
+  measure-and-gate:
+    needs: [source, octane]
+    if: ${{ !cancelled() && needs.source.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      source_sha: ${{ needs.source.outputs.source_sha }}
+    env:
+      BENCHMARK_GENERATED_AT: ${{ needs.source.outputs.generated_at }}
+      BENCHMARK_SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+    steps:
+      - *checkout
 
       - name: Detect auxiliary benchmark changes
         id: auxiliary
         shell: bash
         run: |
           set -euo pipefail
-          candidate_sha="${{ steps.refs.outputs.candidate_sha }}"
+          candidate_sha="$BENCHMARK_SOURCE_SHA"
           comparison_sha=""
           if [ "${{ github.event_name }}" = "push" ]; then
             comparison_sha="${{ github.event.before }}"
@@ -106,7 +166,6 @@ jobs:
                 scripts/lib/landing-benchmark-corpus.mjs \
                 scripts/lib/landing-module-size.mjs \
                 scripts/lib/landing-runtime-timing.mjs \
-                scripts/lib/landing-wasmtime-runtime.mjs \
                 website/public/benchmarks/competitive/programs
             )"
             if [ -n "$changed" ]; then
@@ -121,17 +180,8 @@ jobs:
           echo "BENCHMARK_AUXILIARY_SOURCE_SHA=$comparison_sha" >> "$GITHUB_ENV"
           echo "Auxiliary benchmark mode: $auxiliary_mode"
 
-      - name: Setup pinned Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Setup pinned pnpm
-        shell: bash
-        run: |
-          set -euo pipefail
-          corepack enable
-          corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      - *node
+      - *pnpm
 
       - name: Install pinned Rust
         shell: bash
@@ -184,8 +234,7 @@ jobs:
           cargo --version
           wasmtime --version | grep -F "${WASMTIME_VERSION}"
 
-      - name: Install candidate dependencies
-        run: pnpm --dir candidate install --frozen-lockfile
+      - *dependencies
 
       - name: Remove checkout-stale benchmark outputs
         shell: bash
@@ -228,19 +277,31 @@ jobs:
           clear_current_outputs candidate
           echo "Preserved history.json; every current-run output must now be recreated before packaging."
 
-      # (#6799) The PR-only steps that used to sit here (base checkout and
-      # measurement, same-runner comparison, timing-migration notice,
-      # bootstrap sidebar gate) were removed: this workflow has had no
-      # `pull_request` trigger since benchmarks stopped gating PRs, so none of
-      # them could run.
-      - name: Measure candidate
+      - name: Download Octane results
+        id: download
+        continue-on-error: true
+        if: needs.octane.outputs.artifact != ''
+        uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ needs.octane.outputs.artifact }}
+          path: octane
+          merge-multiple: true
+
+      - name: Select Octane results
         env:
-          BENCHMARK_SOURCE_SHA: ${{ steps.refs.outputs.candidate_sha }}
+          DOWNLOAD: ${{ steps.download.outcome }}
         run: |
           set -euo pipefail
-          # (#9435) Its sources come from GitHub. Without them the last published figures stay, with their own date.
-          pnpm --dir candidate run refresh:benchmarks:octane ||
-            echo "::warning::Octane was not measured; the last published figures stay."
+          if [ "$DOWNLOAD" != success ]; then
+            echo "::warning::Keeping the previous Octane results with their original date and revision."
+          else
+            jq -e --arg sha "$BENCHMARK_SOURCE_SHA" '.js2Commit == $sha' octane/octane.json >/dev/null
+            cp octane/octane.json candidate/benchmarks/results/octane.json
+          fi
+
+      - name: Measure candidate
+        run: |
+          set -euo pipefail
           pnpm --dir candidate run refresh:benchmarks
           pnpm --dir candidate run refresh:benchmarks:wasmtime
           pnpm --dir candidate run refresh:benchmarks:acorn
@@ -256,10 +317,8 @@ jobs:
       - name: Record main refresh report
         run: |
           mkdir -p benchmark-reports
-          echo "Candidate ${SOURCE_SHA} generated successfully; main promotion is handled by the trusted follow-on job." \
+          echo "Candidate ${BENCHMARK_SOURCE_SHA} generated successfully; main promotion is handled by the trusted follow-on job." \
             > benchmark-reports/performance-regressions.txt
-        env:
-          SOURCE_SHA: ${{ steps.refs.outputs.candidate_sha }}
 
       - name: Upload complete candidate snapshot
         if: always()
@@ -274,7 +333,7 @@ jobs:
 
   promote-benchmarks:
     if: |
-      needs.measure-and-gate.result == 'success' &&
+      needs.measure-and-gate.result == 'success' && !cancelled() &&
       github.repository == 'loopdive/js2' &&
       github.actor != 'github-actions[bot]'
     needs: measure-and-gate
@@ -283,6 +342,7 @@ jobs:
     environment: baseline-promote
     permissions:
       actions: write
+      checks: read # Creation time of the checks on each current merge group.
       contents: write
 
     steps:

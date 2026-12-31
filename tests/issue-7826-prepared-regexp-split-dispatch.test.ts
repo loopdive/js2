@@ -47,8 +47,8 @@ it(
   async () => {
     await abortsAtRunTime(
       // An inheritor needs its own source and flags, or node's flags getter throws for it.
-      `var s = Object.create(/,/); Object.defineProperty(s, "source", { value: "," });
-       Object.defineProperty(s, "flags", { value: "" }); var out = "a,b".split(s).length;`,
+      `var s = Object.create(/,/, { source: { value: "," }, flags: { value: "" } });
+       var out = "a,b".split(s).length + "";`,
       deferred(),
       "String.prototype.split with an object that inherits RegExp.prototype's @@split",
       freshRealmOut,
@@ -58,51 +58,50 @@ it(
 );
 
 // The realm's RegExp VM reads the flags from the matcher, not through `Get(rx, "flags")`, so %RegExp.prototype% is
-// guarded (#8150 `NativeRealmIntrinsic.guarded`): a write that changes it takes effect and clears its guard mark, and
-// split or replace then end at their site abort before they can answer differently from node.
-const SPLIT = "String.prototype.split on a RegExp with an own property besides lastIndex";
+// guarded (#8150 `NativeRealmIntrinsic.guarded`): a write that changes it takes effect and clears its guard mark.
+// (#9774) Split and replace then run the steps that read an `exec` and the flags; a constructor is their site abort.
 it.each([
   [
     "a flags getter",
     `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
-     var out = "xAy".split(/a/).length;`,
-    SPLIT,
+     var out = "xAy".split(/a/).length + "";`,
   ],
   [
     "an ignoreCase getter",
     `Object.defineProperty(RegExp.prototype, "ignoreCase", { get: function () { return true; } });
-     var out = "xAy".split(/a/).length;`,
-    SPLIT,
+     var out = "xAy".split(/a/).length + "";`,
   ],
   [
     "an exec getter",
     `var n = 0, orig = RegExp.prototype.exec;
      Object.defineProperty(RegExp.prototype, "exec", { get: function () { n++; return orig; } });
      var out = "a,b,c".split(/,/).length + ":" + n;`,
-    SPLIT,
   ],
   [
     "an assigned exec",
-    `RegExp.prototype.exec = function () { return null; }; var out = "abc".split(RegExp.prototype).length;`,
-    SPLIT,
+    `RegExp.prototype.exec = function () { return null; }; var out = "abc".split(RegExp.prototype).length + "";`,
   ],
   // A non-global answer: Node 25's @@replace takes globality from `flags`, and "g" on a non-global RegExp never ends.
   [
     "a flags getter before replace",
     `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
      var out = "aXa".replace(/a/, "b");`,
-    "String.prototype.replace on a RegExp with an own property besides lastIndex",
   ],
-  ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length;`, SPLIT],
-  [
-    "a replaced constructor",
-    `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length;`,
-    SPLIT,
-  ],
+  ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length + "";`],
 ])(
-  "%s on RegExp.prototype takes effect, then the RegExp protocol is the site abort",
-  async (_, source, reason) => {
-    await abortsAtRunTime(source, deferred(), reason, freshRealmOut);
-  },
+  "%s on RegExp.prototype takes effect in split and replace",
+  async (_, source) => agreesWithNode(source, true, deferred(), freshRealmOut),
+  SLOW,
+);
+
+it(
+  "a replaced constructor of RegExp.prototype is the site abort of split",
+  () =>
+    abortsAtRunTime(
+      `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length + "";`,
+      deferred(),
+      "String.prototype.split on a RegExp with an own property besides lastIndex",
+      freshRealmOut,
+    ),
   SLOW,
 );

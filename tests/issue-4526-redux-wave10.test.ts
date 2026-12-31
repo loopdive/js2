@@ -20,7 +20,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compileProject, instantiateLinkedProject } from "../src/index.js";
+import { compileProject } from "../src/index.js";
 import { buildCompiledImports } from "../src/runtime.js";
 
 type Fixture = Record<string, string>;
@@ -41,10 +41,8 @@ async function runBoth(files: Fixture, names: string[]): Promise<{ wasm: unknown
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildCompiledImports(result, {}, { dynamicCode: "hostEval" });
-    const { instance } = result.linkedModules?.length
-      ? await instantiateLinkedProject(result, imports)
-      : await WebAssembly.instantiate(result.binary, imports);
+    const imports = buildCompiledImports(result, {});
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
     imports.setInstance?.(instance);
     (imports as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
     (instance.exports.__module_init as (() => void) | undefined)?.();

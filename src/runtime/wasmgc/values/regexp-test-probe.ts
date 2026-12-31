@@ -1,23 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
-import { BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { i32Const as n, i32Local, ifEmpty, localGet as get, localSlotTable, localTee as tee } from "./emit-idioms.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import type { RegExpMatchLocals } from "./regexp-legacy-bodies.js";
-import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import { ownProtocol, type OwnProtocolOperands, protocolLocals } from "./regexp-own-protocol.js";
+import {
+  HASHED_STRING_HASH_FIELD,
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_OFF,
+  NATIVE_STR_FIELD_LEN,
+} from "./string-layouts.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
-interface OwnProtocolOperands {
-  readonly state: number;
-  readonly objectTypeIdx: number;
-  readonly regexpType: number;
-  readonly regexpPrototype: number;
-}
 export interface RegExpStartOperands extends OwnProtocolOperands {
   readonly entryTypeIdx: number;
   readonly stringType: number;
@@ -31,6 +29,7 @@ interface RegExpTestProbeOperands extends RegExpStartOperands {
     readonly carrier: number;
     readonly words: number;
     readonly flatString: number;
+    readonly hashedString: number;
     readonly test: FuncHandle;
     /** (#9545) Records a match. */
     readonly record?: (match: RegExpMatchLocals) => readonly NeutralInstr[];
@@ -56,56 +55,6 @@ const unlessMissed = (hit: NeutralInstr[]): NeutralInstr => ({
   blockType: { kind: "empty" },
   body: [...hit, { op: "return" }],
 });
-
-const protocolLocals = (d: OwnProtocolOperands) => ({
-  regexp: { name: "regexp", type: ref(d.regexpType) },
-  prototype: { name: "prototype", type: ref(d.objectTypeIdx) },
-});
-
-/**
- * Misses unless the first operand is a RegExp whose methods are the realm's: only a fully seeded, unchanged same-realm
- * prototype and a branded receiver with no extra own property prove that. No user code runs.
- */
-const ownProtocol = (d: OwnProtocolOperands, at: { regexp: number; prototype: number }): NeutralInstr[] => [
-  { op: "global.get", index: d.state },
-  n(BUILTIN_REALM_INITIALIZED),
-  { op: "i32.ne" },
-  miss,
-  ...external(0),
-  { op: "object.is", type: d.regexpType },
-  eqz,
-  miss,
-  ...external(0),
-  { op: "object.as", type: d.regexpType },
-  tee(at.regexp),
-  field(d.objectTypeIdx, OBJECT_FIELD.flags),
-  n(BUILTIN_IDENTITY_ONLY_FLAG),
-  { op: "i32.and" },
-  miss,
-  get(at.regexp),
-  field(d.objectTypeIdx, OBJECT_FIELD.proto),
-  tee(at.prototype),
-  { op: "object.is_null" },
-  miss,
-  get(at.prototype),
-  { op: "global.get", index: d.regexpPrototype },
-  { op: "value.to_object" },
-  { op: "object.as", type: d.objectTypeIdx },
-  { op: "object.same" },
-  eqz,
-  miss,
-  get(at.prototype),
-  field(d.objectTypeIdx, OBJECT_FIELD.flags),
-  n(BUILTIN_GUARDED_FLAG),
-  { op: "i32.and" },
-  eqz,
-  miss,
-  get(at.regexp),
-  field(d.objectTypeIdx, OBJECT_FIELD.count),
-  n(1),
-  { op: "i32.ne" },
-  miss,
-];
 
 /** Then misses unless the second operand is a string and `lastIndex`, which goes to `at.index`, a small integer. */
 const inertLastIndex = (
@@ -181,15 +130,25 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       matcher: { name: "matcher", type: ref(i.carrier) },
       program: { name: "program", type: ref(i.words) },
       subject: { name: "subject", type: ref(i.flatString) },
+      hash: i32Local("matchedHash"),
     });
     locals.push(...extra.locals);
-    const { matcher, program, subject } = extra.at;
-    const recorded = (record: NonNullable<typeof i.record>): NeutralInstr[] => {
-      const own = localSlotTable(2 + locals.length, { matched: i32Local("matched") });
-      locals.push(...own.locals);
-      const { matched } = own.at;
-      return [tee(matched), ifEmpty([...record({ matcher, subject, start: [n(0)] })]), get(matched)];
-    };
+    const { matcher, program, subject, hash } = extra.at;
+    // The private matcher returns the stored name hash only after an exact match.
+    // Its high bit would signal a probe miss, so expose only zero or one.
+    const cache: NeutralInstr[] =
+      i.hashedString < 0
+        ? []
+        : [
+            get(subject),
+            { op: "object.is", type: i.hashedString },
+            ifEmpty([
+              get(subject),
+              { op: "object.as", type: i.hashedString },
+              get(hash),
+              { op: "record.set", type: i.hashedString, field: HASHED_STRING_HASH_FIELD },
+            ]),
+          ];
     // The outer probe already established an inert lastIndex. A flagless
     // anchored test always starts at zero and never writes it. Rope strings
     // and other programs continue through the ordinary flatten/search path.
@@ -221,7 +180,9 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       get(subject),
       field(i.flatString, NATIVE_STR_FIELD_LEN),
       { op: "call", funcIdx: i.test },
-      ...(i.record ? recorded(i.record) : []),
+      tee(hash),
+      ifEmpty([...cache, ...(i.record?.({ matcher, subject, start: [n(0)] }) ?? []), n(1), { op: "return" }]),
+      n(0),
     ]);
   }
   return {

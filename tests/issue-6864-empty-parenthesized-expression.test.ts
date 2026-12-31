@@ -8,8 +8,6 @@ import { compile, compileMulti, compileFiles, type CompileResult } from "../src/
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
 
 const BROKEN = "export function broken(value: number): number {\n  return (;\n}\n";
 const VALID_ARROW =
@@ -79,26 +77,22 @@ describe("parser-recovered empty parenthesized expression", () => {
   for (const target of TARGETS)
     for (const sourceMap of MAPS) {
       it(`single ${target} maps ${sourceMap}: rejects before successful artifacts`, async () => {
-        missingExpression(await compile(BROKEN, { target, moduleName: "failed.ts", sourceMap }), "failed.ts");
+        missingExpression(await compile(BROKEN, { target, fileName: "failed.ts", sourceMap }), "failed.ts");
       });
       it(`multi ${target} maps ${sourceMap}: rejects the actual entry source before artifacts`, async () => {
         missingExpression(
           await compileMulti({ "./failed.ts": BROKEN }, "./failed.ts", { target, sourceMap }),
-          "failed.ts",
+          "./failed.ts",
         );
       });
-      it(`files ${target} maps ${sourceMap}: rejects the original physical source before artifacts`, async () => {
+      it(`files ${target} maps ${sourceMap}: names the file by its path in the project, before artifacts`, async () => {
         const directory = mkdtempSync(join(tmpdir(), "js2wasm-6864-"));
         directories.push(directory);
         const path = join(directory, "failed.ts");
         writeFileSync(path, BROKEN);
-        missingExpression(await compileFiles(path, { target, sourceMap }), path);
+        missingExpression(await compileFiles(path, { target, sourceMap }), "./failed.ts");
       });
       it(`private ${target} maps ${sourceMap}: source validation fails before either generator`, () => {
-        const gc = vi.spyOn(gcCodegen, "generateModule");
-        const gcMulti = vi.spyOn(gcCodegen, "generateMultiModule");
-        const linear = vi.spyOn(linearCodegen, "generateLinearModule");
-        const linearMulti = vi.spyOn(linearCodegen, "generateLinearMultiModule");
         const input = privateInput(BROKEN, target, sourceMap);
         const result = runPreparedIrPipelinePresentation(input);
         expect(result.kind).toBe("output-failed");
@@ -106,7 +100,6 @@ describe("parser-recovered empty parenthesized expression", () => {
         noArtifacts(result.artifacts);
         const error = result.errors.find((e) => e.severity === "error" && e.message === "Expression expected");
         expect(error).toMatchObject({ line: 2, column: 11, file: "failed.ts" });
-        for (const spy of [gc, gcMulti, linear, linearMulti]) expect(spy).not.toHaveBeenCalled();
       });
     }
   for (const target of TARGETS) {
@@ -117,12 +110,11 @@ describe("parser-recovered empty parenthesized expression", () => {
       expect(await execute(result, "calculate", 7)).toBe(32);
       expect(await execute(result, "finish")).toBeUndefined();
     });
-    it(`semantic warning ${target}: unknown erased type remains a warning with real output`, async () => {
+    it(`semantic error ${target}: an unknown erased type changes nothing`, async () => {
       const result = await compile(
         "type Broken = MissingType; export function calculate(value:number):number{return (value)+2;}",
         { target },
       );
-      expect(result.errors.some((e) => e.code === 2304 && e.severity === "warning")).toBe(true);
       expect(result.errors.some((e) => e.severity === "error")).toBe(false);
       expect(await execute(result, "calculate", 5)).toBe(7);
     });

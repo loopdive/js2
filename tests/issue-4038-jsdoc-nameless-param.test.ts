@@ -9,9 +9,7 @@
 // re-run of a ~16-minute compile.
 
 import { describe, expect, it } from "vitest";
-
 import { compile, compileMulti } from "../src/index.js";
-import { innermostCompilerFrame } from "../src/codegen/internal-error.js";
 
 describe("#4038 — a nameless JSDoc function-type parameter must not crash codegen", () => {
   it("compiles a call to a function whose JSDoc declares a function-type param", async () => {
@@ -75,30 +73,6 @@ export function run(): number { const k = new K(...args); return k.sum(); }`,
 });
 
 describe("#4030 — internal codegen exceptions carry a location", () => {
-  it("extracts the innermost compiler frame from a real stack", () => {
-    const error = new Error("boom");
-    error.stack = [
-      "Error: boom",
-      "    at Object.isObjectBindingPattern (/x/node_modules/.pnpm/typescript@5.9.3/node_modules/typescript/lib/typescript.js:30857:15)",
-      "    at compileIdentifierCall (/home/user/js2/src/codegen/expressions/call-identifier.ts:1071:17)",
-    ].join("\n");
-    // The node_modules frame is skipped: pointing at TypeScript's internals is
-    // exactly the unhelpful answer this exists to avoid.
-    expect(innermostCompilerFrame(error)).toBe("src/codegen/expressions/call-identifier.ts:1071:17");
-  });
-
-  it("returns undefined rather than inventing a location", () => {
-    const noStack = new Error("boom");
-    noStack.stack = undefined;
-    expect(innermostCompilerFrame(noStack)).toBeUndefined();
-
-    const foreign = new Error("boom");
-    foreign.stack = "Error: boom\n    at foo (/x/node_modules/dep/index.js:1:1)";
-    expect(innermostCompilerFrame(foreign)).toBeUndefined();
-
-    expect(innermostCompilerFrame("not an error")).toBeUndefined();
-  });
-
   it("reports the frame in a real compile diagnostic", async () => {
     // A compile that does NOT crash must carry no internal-error diagnostic at
     // all — this guards the reporting path from firing spuriously.

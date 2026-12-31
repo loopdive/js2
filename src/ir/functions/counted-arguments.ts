@@ -11,7 +11,7 @@ import { mayReadByKey } from "../realm/builtin-global-binding.js";
 const replacesIterator = new WeakMap<ts.SourceFile, boolean>();
 
 /** `sourceMayReplaceArrayIterator`, answered once for a file. */
-function mayReplaceArrayIterator(file: ts.SourceFile): boolean {
+export function mayReplaceArrayIterator(file: ts.SourceFile): boolean {
   let replaces = replacesIterator.get(file);
   if (replaces === undefined) {
     replaces = sourceMayReplaceArrayIterator(file, (names) => mayReadByKey(file, names));

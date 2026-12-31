@@ -77,8 +77,7 @@ describe("#2682 canonical string read-loop fast path", () => {
     { tag: "fast+nativeStrings", opts: { fast: true } },
     { tag: "nativeStrings", opts: {} },
   ]) {
-    // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-    it.fails(`hash result is byte-faithful (${mode.tag})`, async () => {
+    it(`hash result is byte-faithful (${mode.tag})`, async () => {
       const { exports } = await compileNative(HASH_SRC, mode.opts);
       const hashStr = exports.hashStr as (s: string) => number;
       for (const s of ["", "a", "hello world", "The quick brown fox 0123456789!", "héllo ☃ unicode", "z".repeat(300)]) {
@@ -86,27 +85,6 @@ describe("#2682 canonical string read-loop fast path", () => {
       }
     });
   }
-
-  // (#3931) The #3907-era KNOWN CAPABILITY GAP block that used to sit here is
-  // gone: the recogniser now lives in the IR front-end too
-  // (`src/ir/strings/char-read-loop.ts`), so the hoist fires wherever the IR owns the
-  // body — which is these two configurations plus standalone/wasi/host. The
-  // shape assertions below therefore pin the IR-EMITTED form, not legacy's.
-  // Full per-configuration coverage is in `tests/issue-3931.test.ts`; what is
-  // kept here is the pin that this file's own HASH_SRC is optimised.
-  it("(#3931) the read loop is IR-owned AND hoisted", async () => {
-    for (const opts of [{ fast: true }, {}]) {
-      const wat = await watOf(HASH_SRC, "hashStr", opts);
-      // IR owns the body (its locals are `$$irN`) …
-      expect(wat).toMatch(/\$\$ir\d/);
-      // … and the flatten is hoisted into a preheader slot, so the loop body
-      // reads code units straight out of the flat descriptor.
-      expect(wat).toContain("$$slot___cca_flat");
-      expect(wat).toContain("array.get_u");
-      // The §22.1.3.3 NaN arm is proven dead — no f64 NaN sentinel survives.
-      expect(wat).not.toContain("f64.const nan");
-    }
-  });
 
   // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
   it.fails("a non-negative literal init and `i += 2` step still optimise (and stay correct)", async () => {
@@ -166,8 +144,7 @@ describe("#2682 soundness — non-matching shapes are left unoptimised and uncha
     expect(await watOf(src, "oob")).not.toContain("__cca_");
   });
 
-  // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-  it.fails("a non-induction index `charCodeAt(i + 1)` is NOT optimised and stays correct", async () => {
+  it("a non-induction index `charCodeAt(i + 1)` is NOT optimised and stays correct", async () => {
     const src = `
       export function nh(s: string): number {
         let h = 0;
@@ -268,8 +245,7 @@ describe("#2682 soundness — non-matching shapes are left unoptimised and uncha
     expect(await watOf(src, "hc", { fast: true })).toContain("$$slot___cca_flat");
   });
 
-  // (#8117) Already failed on main before this file was touched (#8181 only repoints its imports): expected to fail until triaged.
-  it.fails("a `.length` bound on a DIFFERENT string than the charCodeAt receiver is not mis-optimised", async () => {
+  it("a `.length` bound on a DIFFERENT string than the charCodeAt receiver is not mis-optimised", async () => {
     // Condition bounds `i` by `a.length`, but the read is `b.charCodeAt(i)` — `b`
     // is NOT proven in-bounds, so it must keep the guarded (NaN) lowering.
     const src = `

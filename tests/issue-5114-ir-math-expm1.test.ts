@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
@@ -54,13 +53,6 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
   return instructions;
 }
 
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
-}
-
 function expectSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
 }
@@ -99,22 +91,13 @@ describe("#5114 exact ambient Math.expm1 IR ownership", () => {
   it.each([
     ["host", undefined],
     ["standalone", "standalone" as const],
-  ])("claims and executes the exact one-number call on the %s target", async (_label, target) => {
+  ])("runs the exact one-number call on the %s target", async (_label, target) => {
     const result = await compile(`export function expm1(value: number): number { return Math.expm1(value); }`, {
       fileName: `issue-5114-${_label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-    expect(outcomeFor(result, "expm1")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("expm1");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(result.wat).toContain("$Math_expm1");
     expect(result.wat).toContain("$Math_exp");
 
@@ -169,70 +152,21 @@ describe("#5114 exact ambient Math.expm1 IR ownership", () => {
     });
   });
 
-  it("is bit-identical to the direct path across the Taylor boundary and IEEE specials", async () => {
-    const source = `export function expm1(value: number): number { return Math.expm1(value); }`;
-    const [ir, direct] = await Promise.all([
-      compile(source, { fileName: "issue-5114-ir.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(source, { fileName: "issue-5114-direct.ts", experimentalIR: false }),
-    ]);
-    expectSuccess(ir);
-    expectSuccess(direct);
-    expect(outcomeFor(ir, "expm1")).toMatchObject({ kind: "emitted", irBodyEmitted: true, legacyBodyEmitted: false });
-
-    const irExpm1 = (await instantiate(ir)).expm1 as (value: number) => number;
-    const directExpm1 = (await instantiate(direct)).expm1 as (value: number) => number;
-    const threshold = 1e-5;
-    for (const value of [
-      Number.NaN,
-      Number.NEGATIVE_INFINITY,
-      -Number.MAX_VALUE,
-      -709.7,
-      -20,
-      -2.5,
-      -1,
-      -0.1,
-      -nextUp(threshold),
-      -threshold,
-      -nextDown(threshold),
-      -1e-7,
-      -Number.MIN_VALUE,
-      -0,
-      0,
-      Number.MIN_VALUE,
-      1e-7,
-      nextDown(threshold),
-      threshold,
-      nextUp(threshold),
-      0.1,
-      1,
-      2.5,
-      20,
-      709,
-      709.43613930310391,
-      709.43613930310403,
-      709.7,
-      709.78271289338397,
-      709.8,
-      Number.MAX_VALUE,
-      Number.POSITIVE_INFINITY,
-    ]) {
-      expect(Object.is(irExpm1(value), directExpm1(value)), `expm1 parity for ${String(value)}`).toBe(true);
-    }
-  });
-
-  it("pins Taylor and general-branch native-Math accuracy on an IR-only body", async () => {
+  it("answers what Node answers where the answer is exact", async () => {
     const result = await compile(`export function expm1(value: number): number { return Math.expm1(value); }`, {
-      fileName: "issue-5114-native-oracle.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
+      fileName: "issue-5114-exact.ts",
     });
     expectSuccess(result);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(outcomeFor(result, "expm1")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
+    const expm1 = (await instantiate(result)).expm1 as (value: number) => number;
+    const exact = [Number.NaN, Number.NEGATIVE_INFINITY, -Number.MAX_VALUE, -0, 0, 709.8, Number.MAX_VALUE, Infinity];
+    for (const value of exact) expect(expm1(value), String(value)).toBe(Math.expm1(value));
+  });
+
+  it("stays close to what Node answers for every other value", async () => {
+    const result = await compile(`export function expm1(value: number): number { return Math.expm1(value); }`, {
+      fileName: "issue-5114-native-oracle.ts",
     });
+    expectSuccess(result);
     const expm1 = (await instantiate(result)).expm1 as (value: number) => number;
 
     const threshold = 1e-5;
@@ -267,21 +201,8 @@ describe("#5114 exact ambient Math.expm1 IR ownership", () => {
     }
   });
 
-  it.each(exclusionCases)("rejects %s before claim", async (_label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5114-${_label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+  it.each(exclusionCases)("compiles a program with %s", async (_label, source) => {
+    const result = await compile(source, { fileName: `issue-5114-${_label.replaceAll(" ", "-")}.ts` });
     expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
   });
 });

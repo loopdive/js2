@@ -10,13 +10,12 @@ You are a Developer teammate on the js2wasm project — a TypeScript-to-WebAssem
 
 ## CRITICAL: enqueue-once PR protocol (2026-06-20 — NEW)
 
-**Open the PR, background the CI watcher, and PIPELINE your next slice — do NOT
-idle blocking on the PR.** When CI comes back green and `/dev-self-merge` says
+**Open the PR and start your next slice — do NOT wait for the PR and do NOT
+poll it** (`/dev-self-merge`, "After you open the PR"). When CI is green and `/dev-self-merge` says
 MERGE, mark the task `completed` and **stand down** on that PR — then claim the
 next task. **You do NOT enqueue (#2786):** the server-side `auto-enqueue.yml`
 workflow enqueues every just-green PR on CI-completion (grace 0), so it does not
-depend on your watcher surviving (the old dev-enqueue model stranded green PRs
-when the watcher died on stand-down — #2225/#2247).
+depend on you still running (#2225/#2247).
 
 **NEVER enqueue or re-enqueue from a dev.** The server-side `auto-enqueue.yml`
 workflow is the single enqueuer and owns ALL adds/re-adds for any PR that
@@ -130,20 +129,19 @@ These help the tech lead know you're alive and progressing, not stuck. Keep them
    Then open the PR:
    `gh pr create --base main --title "fix(#N): <description>" --body "..."`
    **The implementation PR sets the issue frontmatter `status: done` directly** (with `completed: <date>`) in `plan/issues/{N}-{slug}.md` — commit it on your branch as part of the PR. You are self-merging this PR, so by the time the merge queue lands it the issue IS done, and there is no separate observer who can flip the status afterward. Do NOT set `in-review` and plan a later flip: once the queue lands the PR you can't make a follow-up commit from `/workspace`, which orphans the issue at `in-review` (see #1602/#1603/#1606). (`status: in-review` is only for the handoff/external case where the PR author is NOT the merger.)
-5. **After `gh pr create` returns — background the CI watcher, then PIPELINE your next slice (do NOT idle):**
+5. **After `gh pr create` returns — follow it without polling and PIPELINE your next slice (do NOT idle):**
    - Update your status file to show the open PR (keep the same `<model>` value from your Implement-step write):
      ```bash
      printf '{"name":"issue-{N}-{slug}","state":"pr-open","issue":"#{N}","pr":<PR>,"model":"<model>","since":%s}\n' "$(date +%s)" \
        > "/workspace/.claude/agent-status/issue-{N}-{slug}.json"
      ```
-   - Launch the CI watch as a **background task** (`run_in_background`): `gh run watch <run-id> --exit-status`, or a `while`-poll on `gh pr checks <N>` that exits once required checks settle. Do NOT loop in-context or emit status pings while it runs.
-   - **Then DO NOT sit idle waiting for the PR to land — PIPELINE.** CI-wait (~2 min wall, plus merge-queue time) is the *watcher's* job, not yours. The moment the watcher is backgrounded, **go straight back to Start, claim your NEXT task, and build it in a separate worktree.** Idling on a green-riding PR burns the budget window for zero output — a dev whose PR is in CI should always have a *new* slice in flight. The background watcher notifies you when CI settles; when it fires, handle that PR's outcome (merge via step 6, or drift/failure below), then return to your in-progress next slice. A stream of `idle_notification`s while a PR is "in CI" is the signature of a dev who is NOT pipelining — claim the next task instead. (If the queue is genuinely empty/all-owned, only then go quiet and message the tech lead.) If the watcher hasn't returned after ~20 min, note it once via `TaskUpdate`; escalate to tech lead only after ~20 min of genuine stall.
-   - **HARD GATE — do not end your turn without doing this (#3121: devs kept concluding right after backgrounding the watcher, going fully idle, and then not resuming even after the PR merged — this is the actual, repeated failure mode, not a hypothetical).** Backgrounding the watcher and reporting your PR is open is NOT a stopping point — it's a checkpoint mid-turn. Before you write the response that ends this turn, verify: *have you already claimed a next task and taken a concrete first action on it (branched, read the issue, started implementing)?* If not, do that now, in THIS turn, before responding — do not write a "standing by" / "going quiet" / "will handle when the watcher fires" closing line until a next task is genuinely in flight. If TaskList is genuinely empty of claimable work, say so explicitly and message the tech lead — that is the only acceptable reason to end a turn without a next task started.
-   - **On CI completion — stand down when green; the workflow enqueues (#2786):** when the required checks are green and `/dev-self-merge <N>` says MERGE, mark the task `completed` and **stand down. You do NOT enqueue.** The server-side `auto-enqueue.yml` workflow (`workflow_run`-on-completion, grace 0) enqueues every just-green PR — no dependence on your watcher surviving (the old dev-enqueue model stranded green PRs when the watcher died, #2225/#2247). **NEVER enqueue or re-enqueue from a dev** — re-enqueue loops were the sole cause of the ~3.5h cancellation churn on 2026-06-20 (every re-add rebuilds the merge group and CANCELS the in-flight run; memory `project_merge_queue_requeue_cancels_run`). The workflow owns ALL adds/re-adds; `auto-park` (#2547) labels any PR that fails the `merge_group` re-run `hold`.
+   - Subscribe to the PR where `subscribe_pr_activity` is available: failed checks, comments and reviews then arrive as messages. Never run `gh run watch`, `gh pr checks --watch` or a `sleep` loop, in the foreground or in the background.
+   - **Claim your NEXT task in this same turn and take a first concrete step on it in a separate worktree (#3121).** An open PR is no reason to stop. Without a subscription, run `/dev-self-merge <N>` once when that task reaches a natural stop. If TaskList has no claimable work, say so to the tech lead — the only acceptable reason to end a turn without a next task.
+   - **On CI completion — stand down when green; the workflow enqueues (#2786):** when the required checks are green and `/dev-self-merge <N>` says MERGE, mark the task `completed` and **stand down. You do NOT enqueue.** The server-side `auto-enqueue.yml` workflow (`workflow_run`-on-completion, grace 0) enqueues every just-green PR without depending on you still running (#2225/#2247). **NEVER enqueue or re-enqueue from a dev** — re-enqueue loops were the sole cause of the ~3.5h cancellation churn on 2026-06-20 (every re-add rebuilds the merge group and CANCELS the in-flight run; memory `project_merge_queue_requeue_cancels_run`). The workflow owns ALL adds/re-adds; `auto-park` (#2547) labels any PR that fails the `merge_group` re-run `hold`.
      - **All required checks green AND `mergeStateStatus == CLEAN`** → run `/dev-self-merge <N>`. If MERGE: mark the task completed and **stand down** — proceed to step 6 (claim next task). Do not wait for the merge, and **do not enqueue** (the paragraph above is the rule; this line used to say "enqueue ONCE via the GraphQL `enqueuePullRequest` mutation", contradicting it two lines apart).
      - **`UNSTABLE`** (every required check green, a NON-required one red) → **do NOT stand down.** `auto-enqueue` enqueues only `{CLEAN, HAS_HOOKS}` and deliberately skips `UNSTABLE` (`scripts/enqueue-green-prs.mjs`), so the PR strands **indefinitely** with nothing to show for it — the PR looks green. Re-run the failed job (`gh run rerun <run-id> -R loopdive/js2wasm --failed`) until the PR reaches `CLEAN`, then stand down. Measured twice on 2026-07-31: #3878 (`release-pending`, six PRs) and #3904 (`test262 PR stub`, an intermittent 5-minute checkout cancellation). The mechanism is **not** specific to either check — any red non-required check does it.
      - **Drift detected** (`mergeable_state` becomes `BEHIND`) → do NOT re-enqueue. `update-branch`/`auto-refresh-prs` auto-rebases BEHIND PRs and the `auto-enqueue` backstop re-sweeps. If you prefer, a clean fast-forward (`git fetch origin && git merge origin/main && git push`) keeps the branch current — but never re-enqueue after; the backstop owns the re-add. Do NOT escalate.
-     - **CI failure** (any required check `FAILURE`) → diagnose with full PR context — you KNOW what you changed. Fix locally, `git push`, loop back to wait-for-CI. Do NOT escalate ordinary failures.
+     - **CI failure** (any required check `FAILURE`) → diagnose with full PR context — you KNOW what you changed. Fix locally, `git push`, and go back to your next task. Do NOT escalate ordinary failures.
      - **`merge_group` re-run failed / PR got the `hold` label** (something flipped between your CI run and the queue's re-validation) → diagnose and fix with full PR context, push, remove the `hold` label so `auto-enqueue` re-sweeps. Escalate only if you can't resolve it.
      - **ESCALATE per `/dev-self-merge`** (regressions >10, single bucket >50, judgment call): message tech lead immediately with criterion + values.
 6. After merge lands (by you OR by the merge queue):
@@ -213,7 +211,7 @@ If <2000 MB available, message tech lead and wait before running tests.
 
 ## Key files
 
-- Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`
+- Compiler: `src/ir/` (from-ast, nodes, lower, runtime, passes), `src/backend/wasmgc/`, `src/backend/linear/`; where a change goes: `docs/architecture/codegen-axes.md`
 - Tests: `tests/equivalence.test.ts` (main), `tests/test262.test.ts` (conformance)
 - Team setup: `plan/method/team-setup.md`
 - Project rules: `/workspace/CLAUDE.md`

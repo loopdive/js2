@@ -19,7 +19,6 @@ import {
   requireCompletedNativeValues,
   type NativeValueDependencies,
 } from "../src/backend/wasmgc/resources/native-values.js";
-import { buildUnboxNumberBody } from "../src/runtime/wasmgc/values/number-bodies.js";
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -227,13 +226,6 @@ describe("native primitive resources: executed bodies, not signature-only admiss
     const plan = deriveNativeValueResourcePlan(program, projection, "native-string");
     const tx = new PhysicalModuleReservations(createEmptyModule());
     expect(() => reserveNativeValueResources(tx, plan, absent())).toThrow("actual StringToNumber");
-  });
-  it("requires explicit builder-side string selection", () => {
-    expect(buildUnboxNumberBody(0, 1, { kind: "absent", evidence: "selected-primitive-only" })).not.toHaveLength(0);
-    expect(() => buildUnboxNumberBody(0, 1, undefined!)).toThrow("explicit string conversion");
-    expect(() =>
-      buildUnboxNumberBody(0, 1, { kind: "native-string", anyStringTypeIdx: 2, toNumber: undefined! }),
-    ).toThrow("unresolved string conversion");
   });
   it("rejects fills before freeze and duplicate fills", () => {
     const first = reserve();

@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 async function run(src: string, fn: string): Promise<number> {
-  const r = await compile(src, { fileName: "test.ts", nativeStrings: true, skipDiagnostics: true });
+  const r = await compile(src, { fileName: "test.ts", nativeStrings: true });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const io = r.importObject;
   const { instance } = await WebAssembly.instantiate(r.binary, io);

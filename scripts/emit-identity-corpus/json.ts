@@ -1,6 +1,5 @@
-// Emit-identity corpus (#3105): a program that exercises the JSON runtime
-// counter-loops in src/codegen/json-runtime.ts so the counter-loop scaffolds
-// are present in the emitted binary. Without a JSON-using corpus file the
+// Emit-identity corpus (#3105): a program that exercises the counter-loops of
+// the JSON runtime so the counter-loop scaffolds are present in the emitted binary. Without a JSON-using corpus file the
 // counter-loop byte-identity proof would be vacuous (the website/playground
 // examples do not force emitJsonQuoteString).
 //

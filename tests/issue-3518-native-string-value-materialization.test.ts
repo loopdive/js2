@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { asAllocSiteId } from "../src/ir/core/nodes.js";
@@ -68,7 +69,7 @@ function setup(value = " 42 ", numeric = true, utf8Storage = false, replay = fal
 function literalArgs(s: ReturnType<typeof setup>) {
   const demand = s.input.demands.literals[s.input.plan.literalUses[0]!.demandIndex]!;
   if (demand.kind !== "string.const") throw new Error("expected string demand");
-  const occurrence = s.input.demands.occurrences[demand.occurrence]!;
+  const occurrence = occurrenceAt(s.input.demands, demand.occurrence)!;
   const owner = s.input.demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
   const i = demand.instruction;
   return [owner, i.value, i.alloc, i.storage, i.materializer] as const;

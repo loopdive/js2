@@ -3,12 +3,13 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -53,7 +54,7 @@ it("guards identity after a property test on a call result and preserves primiti
     expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(spy.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(spy)!);
     const check = mod.functions.find((fn) => fn.name === "checkResult");
     if (!check) throw Error("missing comparison");
     const strict = mod.functions.findIndex((fn) => fn.name === "__js_strict_eq");

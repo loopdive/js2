@@ -2,31 +2,21 @@
 import { ts } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
-import type { CabiExportInfo, ParamDef, TsSemanticType } from "../codegen-linear/c-abi.js";
-import { emitCabiWrappers, inferSemantic, mapParamsToCabi, mapResultToCabi } from "../codegen-linear/c-abi.js";
-import { absoluteFuncIndexCached } from "../emit/resolve-layout.js"; // (#1916 S3)
-import { extractCHeaderExports, generateCHeader } from "../emit/c-header.js";
 import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
-import { hasExportModifier } from "./validation.js";
-import { isValueBridgeName } from "../shared/contracts/value-bridge-abi.js";
-
-export type FailureTelemetry = Pick<
-  CompileResult,
-  "fallbackCounts" | "irPostClaimErrors" | "irCompiledFuncs" | "irFirstSkipped" | "irOutcomes" | "irBodyRouteAudit"
->;
-
-export const EMPTY_FAILURE_TELEMETRY: Partial<FailureTelemetry> = Object.freeze({
-  fallbackCounts: undefined,
-  irPostClaimErrors: undefined,
-  irCompiledFuncs: undefined,
-  irFirstSkipped: undefined,
-  irOutcomes: undefined,
-  irBodyRouteAudit: undefined,
-});
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
+import { isValueBridgeName, TYPED_ARRAY_NAMES } from "../shared/contracts/value-bridge-abi.js";
+import {
+  checkedExportTypes,
+  isIdentifierName,
+  scalarOf,
+  type BridgedExport,
+  type ExportedFunction,
+  type ExportTypes,
+} from "../value-bridge-exports.js";
 
 /** Existing public failure contract; never used to disguise a prepared-driver refusal. */
-export function failResult(errors: CompileError[], telemetry: Partial<FailureTelemetry> = {}): CompileResult {
+export function failResult(errors: CompileError[]): CompileResult {
   return {
     binary: new Uint8Array(0),
     wat: "",
@@ -38,256 +28,184 @@ export function failResult(errors: CompileError[], telemetry: Partial<FailureTel
     imports: [],
     hasMain: false,
     hasTopLevelStatements: false,
-    ...telemetry,
   };
-}
-
-/** TS-level type text for an exported function's params + return. */
-interface CabiTsTypes {
-  paramTypes: (string | undefined)[];
-  returnType: string | undefined;
-}
-
-/**
- * Collect TS param/return type text for each exported top-level function so
- * the C ABI transform can classify string/array aggregates (which lower to
- * an i32 header pointer indistinguishable from a plain number at the Wasm
- * level). Keyed by exported function name (#1835).
- */
-function collectCabiTsTypes(ast: TypedAST): Map<string, CabiTsTypes> {
-  const map = new Map<string, CabiTsTypes>();
-  const sf = ast.sourceFile;
-  for (const stmt of sf.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
-      const paramTypes = stmt.parameters.map((p) => p.type?.getText(sf));
-      map.set(stmt.name.text, {
-        paramTypes,
-        returnType: stmt.type?.getText(sf),
-      });
-    }
-  }
-  return map;
-}
-
-/**
- * Apply C ABI transformation to a compiled WasmModule.
- * Rewrites exported function signatures for C compatibility and generates a C header.
- */
-function applyCabiTransform(mod: WasmModule, moduleName: string, ast?: TypedAST): { cHeader: string } {
-  const numImportFuncs = mod.imports.filter((i) => i.desc.kind === "func").length;
-  const tsTypes = ast ? collectCabiTsTypes(ast) : new Map<string, CabiTsTypes>();
-
-  // Build CabiExportInfo for each exported function
-  const exportInfos: CabiExportInfo[] = [];
-  for (const exp of mod.exports) {
-    if (exp.desc.kind !== "func") continue;
-    if (exp.name === "memory") continue;
-
-    // (#1916 S3) normalize a possibly-stable handle to the absolute index.
-    const funcIdx = absoluteFuncIndexCached(mod, numImportFuncs, exp.desc.index);
-    const localIdx = funcIdx - numImportFuncs;
-    if (localIdx < 0 || localIdx >= mod.functions.length) continue;
-
-    const func = mod.functions[localIdx];
-    const typeDef = mod.types[func.typeIdx];
-    if (!typeDef || typeDef.kind !== "func") continue;
-
-    // String/array params + returns lower to i32 header pointers, so we can
-    // only distinguish them from plain numbers using the TS source types.
-    // Only apply TS-type inference when the declared param count matches the
-    // Wasm param count — otherwise a prepended `this`/closure param would skew
-    // the mapping, so we fall back to scalar treatment (#1835).
-    const declared = tsTypes.get(exp.name);
-    const useTsTypes = declared !== undefined && declared.paramTypes.length === typeDef.params.length;
-
-    // Build ParamDefs from the function type
-    const paramDefs: ParamDef[] = typeDef.params.map((wt, i) => {
-      let semantic: TsSemanticType;
-      if (useTsTypes) {
-        semantic = inferSemantic(wt, declared!.paramTypes[i]);
-        // string/array lower to i32; if the TS type disagrees with the Wasm
-        // type (e.g. a number that happens to be i32), inferSemantic already
-        // reconciles via the wasmType, so the result is consistent.
-      } else {
-        semantic = wt.kind === "f64" ? "number_f64" : "number_i32";
-      }
-      return { name: `p${i}`, wasmType: wt, semantic };
-    });
-
-    const cabiParams = mapParamsToCabi(paramDefs);
-
-    let resultSemantic: TsSemanticType | "void";
-    if (typeDef.results.length === 0) {
-      resultSemantic = "void";
-    } else if (useTsTypes && declared!.returnType) {
-      const inferred = inferSemantic(typeDef.results[0], declared!.returnType);
-      // A string/array return must be backed by an i32 header pointer.
-      resultSemantic =
-        (inferred === "string" || inferred === "array") && typeDef.results[0].kind !== "i32"
-          ? typeDef.results[0].kind === "f64"
-            ? "number_f64"
-            : "number_i32"
-          : inferred;
-    } else {
-      resultSemantic = typeDef.results[0].kind === "f64" ? "number_f64" : "number_i32";
-    }
-    const cabiResult = mapResultToCabi(typeDef.results.length > 0 ? typeDef.results[0] : null, resultSemantic);
-
-    const cabiName = exp.name; // mangleCabiName is identity for simple names
-
-    exportInfos.push({
-      tsName: exp.name,
-      cabiName,
-      params: cabiParams,
-      result: cabiResult,
-    });
-  }
-
-  // Apply wrappers for functions that need them
-  emitCabiWrappers(mod, exportInfos);
-
-  // Generate C header from the final module state
-  const headerExports = extractCHeaderExports(mod);
-  const cHeader = generateCHeader(moduleName, headerExports);
-
-  return { cHeader };
 }
 
 // ── .d.ts generation ─────────────────────────────────────────────────
 
+/** Only names available in the consumer's declaration file can be copied from an annotation. */
+const publicTypes = new Set(["Array", "ReadonlyArray", "Promise", ...TYPED_ARRAY_NAMES]);
+
+function needsLocalType(node: ts.Node): boolean {
+  if (ts.isTypeReferenceNode(node) && !(ts.isIdentifier(node.typeName) && publicTypes.has(node.typeName.text)))
+    return true;
+  return (
+    ts.isTypeQueryNode(node) ||
+    ts.isThisTypeNode(node) ||
+    ts.isImportTypeNode(node) ||
+    ts.forEachChild(node, needsLocalType) === true
+  );
+}
+
+function inferredType(type: ts.Type, checker: ts.TypeChecker): string {
+  const scalar = scalarOf(type);
+  if (scalar && scalar !== "void") return scalar;
+  if (type.isUnion()) return [...new Set(type.types.map((member) => inferredType(member, checker)))].join(" | ");
+  const awaited = checker.getAwaitedType(type);
+  if (awaited && awaited !== type) return `Promise<${inferredType(awaited, checker)}>`;
+  const name = checker.typeToString(type);
+  return /^(bigint|symbol|void|never|null|undefined)$/.test(name) ? name : "unknown";
+}
+
+function parametersForDts(signature: ts.Signature, fn: ExportedFunction, checker: ts.TypeChecker): string {
+  const params = (signature.declaration?.parameters ?? []).filter(
+    (p): p is ts.ParameterDeclaration => ts.isParameter(p) && !(ts.isIdentifier(p.name) && p.name.text === "this"),
+  );
+  const lastRequired = params.reduce(
+    (last, p, i) => (p.initializer || p.questionToken || p.dotDotDotToken ? last : i),
+    -1,
+  );
+  function parameterType(p: ts.ParameterDeclaration, index: number): string {
+    if (p.type && !needsLocalType(p.type)) return p.type.getText();
+    if (p.dotDotDotToken) return "unknown[]";
+    // Keep the existing input contract for a private type that the declaration file cannot name.
+    if (p.type) return "any";
+    const symbol = signature.parameters[index];
+    return symbol ? inferredType(fn.typeOf(symbol), checker) : "unknown";
+  }
+  return params
+    .map((p, index) => {
+      const name = ts.isIdentifier(p.name) ? p.name.text : `_arg${index}`;
+      const type = parameterType(p, index);
+      if (p.dotDotDotToken) return `...${name}: ${type}`;
+      // A caller can pass undefined for an earlier default but still owes the later argument.
+      if (p.initializer && index < lastRequired) return `${name}: ${type} | undefined`;
+      return `${name}${p.questionToken || p.initializer ? "?" : ""}: ${type}`;
+    })
+    .join(", ");
+}
+
+function resultForDts(signature: ts.Signature, fn: ExportedFunction, checker: ts.TypeChecker): string {
+  const decl = signature.declaration;
+  const annotation = decl && !ts.isJSDocSignature(decl) ? decl.type : undefined;
+  const written = annotation && !needsLocalType(annotation) ? annotation.getText() : undefined;
+  const doubts = written ? undefined : fn.doubtsOf?.(signature);
+  let result = written ?? inferredType(fn.resultOf(signature), checker);
+  // A scalar slot may only describe the fast path. A promise carries its own awaited type.
+  if (doubts?.mayAnswerOther && !result.startsWith("Promise<")) result = "unknown";
+  if (decl && isAsyncFunction(decl) && !result.startsWith("Promise<")) return `Promise<${result}>`;
+  return doubts?.mayBeAbsent ? `${result} | undefined` : result;
+}
+
+/** An export specifier can name a keyword or even a string that cannot be a function name. */
+function declarationName(symbol: ts.Symbol, names: ReadonlySet<string>, index: number) {
+  if (symbol.name === "default") return { prefix: "export default function " };
+  if (!symbol.declarations?.some(ts.isExportSpecifier)) return { prefix: `export declare function ${symbol.name}` };
+  let local = `_call${index}`;
+  while (names.has(local)) local += "_";
+  const identifier =
+    isIdentifierName(symbol.name) && ts.isIdentifierStart(symbol.name.codePointAt(0)!, ts.ScriptTarget.Latest);
+  const name = identifier ? symbol.name : JSON.stringify(symbol.name);
+  return { prefix: `declare function ${local}`, alias: `export { ${local} as ${name} };` };
+}
+
+/** (#10342) The module's public symbols include arrows and aliases. Only print the ones the wrapper can call. */
 function generateDts(
-  ast: Pick<TypedAST, "sourceFile">,
-  mod: { readonly asyncFunctions: { has(name: string): boolean } },
+  { sourceFile, checker }: Pick<TypedAST, "sourceFile" | "checker">,
+  plan: Pick<WasmModule, "exports"> | { readonly targets: readonly BridgedExport[]; readonly types: ExportTypes },
 ): string {
-  const lines: string[] = ["// Generated by js2wasm", ""];
-
-  // Exports interface
-  const exportLines: string[] = [];
-  for (const stmt of ast.sourceFile.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && hasExportModifier(stmt)) {
-      const name = stmt.name.text;
-      if (isValueBridgeName(name)) continue;
-      const isAsync = mod.asyncFunctions.has(name);
-      const params = stmt.parameters
-        .map((p) => {
-          const paramName = ts.isIdentifier(p.name) ? p.name.text : "_";
-          const typeText = mapTypeForDts(p.type, ast.sourceFile);
-          const optional = p.questionToken ? "?" : "";
-          return `${paramName}${optional}: ${typeText}`;
-        })
-        .join(", ");
-      let returnType = mapTypeForDts(stmt.type, ast.sourceFile);
-      // For async functions, preserve the Promise<T> wrapper in the .d.ts output
-      if (isAsync && !returnType.startsWith("Promise<")) {
-        returnType = `Promise<${returnType}>`;
-      }
-      exportLines.push(`  ${name}(${params}): ${returnType};`);
+  const lines = ["// Generated by js2wasm", ""];
+  const module = checker.getSymbolAtLocation(sourceFile);
+  if (!module) return lines.join("\n");
+  const names = new Set(
+    "targets" in plan ? plan.targets.map(({ exportName }) => exportName) : plan.exports.map(({ name }) => name),
+  );
+  const types = "targets" in plan ? plan.types : checkedExportTypes(checker, sourceFile);
+  for (const exported of checker.getExportsOfModule(module)) {
+    const name = exported.name;
+    if (!names.has(name) || isValueBridgeName(name)) continue;
+    const fn = types(exported);
+    const { prefix, alias } = declarationName(exported, names, lines.length);
+    for (const signature of fn.signatures) {
+      const params = parametersForDts(signature, fn, checker);
+      const result = resultForDts(signature, fn, checker);
+      lines.push(`${prefix}(${params}): ${result};`);
     }
+    if (alias && fn.signatures.length) lines.push(alias);
   }
-
-  if (exportLines.length > 0) {
-    lines.push(
-      ...exportLines.map((l) => {
-        // Convert "  name(params): ret;" to "export declare function name(params): ret;"
-        const m = l.match(/^\s+(\w+)\(([^)]*)\):\s*(.+);$/);
-        if (m) return `export declare function ${m[1]}(${m[2]}): ${m[3]};`;
-        return l;
-      }),
-    );
-    lines.push("");
-  }
-
+  if (lines.length > 2) lines.push("");
   return lines.join("\n");
 }
 
 // ── Imports helper generation ────────────────────────────────────────
 
-function generateImportsHelper(adapterManifest: JavaScriptAdapterManifestV1): string {
-  const manifestJson = JSON.stringify(adapterManifest, null, 2);
-  const hasOwnProtoKey =
-    Object.prototype.hasOwnProperty.call(adapterManifest.exportSignatures, "__proto__") ||
-    Object.prototype.hasOwnProperty.call(adapterManifest.exportBoundaries, "__proto__");
-  const manifestExpression = hasOwnProtoKey ? `JSON.parse(${JSON.stringify(manifestJson)})` : manifestJson;
-
+/** How a helper instantiates the module: `[from bytes, from a response]`. A program beside its library needs both files. */
+function instantiation(libraryName: string | undefined): readonly [string, string] {
+  if (libraryName === undefined)
+    return ["await instantiateWasm(wasmBytes, imports.env)", "await instantiateWasmStreaming(response, imports.env)"];
+  const name = JSON.stringify(libraryName);
+  const withLibrary = (program: string, library: string) =>
+    `{ instance: await instantiateBesideLibrary(${program}, ${library}, ${name}, imports, adapterManifest.imports) }`;
   return [
-    "// Generated by js2wasm — shared runtime imports helper",
-    "// Shared host glue comes from the js2wasm runtime so it only needs to ship once.",
-    '// Usage: import { createImports, instantiateBytes, instantiateFromUrl } from "./module.imports.js";',
-    "//",
-    "// `instantiateBytes`/`instantiateFromResponse` also return `exports`: the",
-    "// module's exports already marshalled into plain JS values (struct graphs,",
-    "// typed arrays, native strings). Reach for the raw `instance.exports` only",
-    "// when you want the opaque WasmGC handles.",
-    "",
-    'import { buildCompiledAdapterImports, instantiateWasm, instantiateWasmStreaming, wrapExports } from "@loopdive/js2/runtime";',
-    "",
-    `const adapterManifest = ${manifestExpression};`,
-    "",
-    "export function createImports(deps, options) {",
-    "  return buildCompiledAdapterImports(adapterManifest, deps, options);",
-    "}",
-    "",
-    "// The compile-time equivalent of `wrapCompiledExports(result, instance)`:",
-    "// the export metadata an API caller forwards by hand from the CompileResult",
-    "// is already serialized in the manifest above, so a CLI consumer gets the",
-    "// same marshalling without ever holding a CompileResult. Without this, a",
-    "// post-CLI consumer instantiates fine and still only sees opaque WasmGC",
-    "// handles — an exported function returning an object graph reads as empty.",
-    "export function wrapInstance(instanceOrExports, options) {",
-    "  return wrapExports(instanceOrExports, {",
-    "    ...options,",
-    "    signatures: adapterManifest.exportSignatures,",
-    "    boundaryPolicies: adapterManifest.exportBoundaries,",
-    "  });",
-    "}",
-    "",
-    "export async function instantiateBytes(wasmBytes, deps, options) {",
-    "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasm(wasmBytes, imports.env, imports.string_constants, imports.string_constants16);",
-    "  if (imports.setInstance) imports.setInstance(result.instance);",
-    "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
-    "}",
-    "",
-    "export async function instantiateFromResponse(response, deps, options) {",
-    "  const imports = createImports(deps, options);",
-    "  const result = await instantiateWasmStreaming(response, imports.env, imports.string_constants, imports.string_constants16);",
-    "  if (imports.setInstance) imports.setInstance(result.instance);",
-    "  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };",
-    "}",
-    "",
-    "export async function instantiateFromUrl(url, deps, options) {",
-    "  return instantiateFromResponse(fetch(url), deps, options);",
-    "}",
-    "",
-  ].join("\n");
+    withLibrary("wasmBytes", "options?.libraryModule"),
+    withLibrary(
+      "await (await response).arrayBuffer()",
+      `options?.libraryModule ?? (await libraryBeside(await response, ${name}))`,
+    ),
+  ];
 }
 
-function mapTypeForDts(typeNode: ts.TypeNode | undefined, sf: ts.SourceFile): string {
-  if (!typeNode) return "void";
-  const text = typeNode.getText(sf);
-  if (text === "number" || text === "boolean" || text === "string" || text === "void") {
-    return text;
-  }
-  // Handle Promise<T> type references
-  if (ts.isTypeReferenceNode(typeNode)) {
-    const typeName = typeNode.typeName.getText(sf);
-    if (typeName === "Promise" && typeNode.typeArguments?.length === 1) {
-      const innerType = mapTypeForDts(typeNode.typeArguments[0], sf);
-      return `Promise<${innerType}>`;
-    }
-  }
-  return "any";
+function generateImportsHelper(
+  adapterManifest: JavaScriptAdapterManifestV1,
+  separateRegExp = false,
+  libraryName?: string,
+): string {
+  const [fromBytes, fromResponse] = instantiation(libraryName);
+  const link = separateRegExp ? "\n  linkRegExpModule(result.instance, options?.regExpModule);" : "";
+  const manifestJson = JSON.stringify(adapterManifest, null, 2);
+  // In a literal, `__proto__` would set the prototype.
+  const manifest = Object.hasOwn(adapterManifest.exportSignatures, "__proto__")
+    ? `JSON.parse(${JSON.stringify(manifestJson)})`
+    : manifestJson;
+  const names = [
+    "buildCompiledAdapterImports",
+    ...(libraryName ? ["instantiateBesideLibrary", "libraryBeside"] : ["instantiateWasm", "instantiateWasmStreaming"]),
+    ...(separateRegExp ? ["linkRegExpModule"] : []),
+    "wrapExports",
+  ];
+  return `// Generated by js2wasm. Usage: import { instantiateBytes, instantiateFromUrl } from "./module.imports.js";
+// Both answer \`exports\`, which take and return plain JavaScript values, beside the module's own \`instance\`.
+import { ${names.join(", ")} } from "@loopdive/js2/runtime";
+
+const adapterManifest = ${manifest};
+
+export function createImports(deps, options) {
+  return buildCompiledAdapterImports(adapterManifest, deps, options);
 }
 
-// ── Object file compilation ─────────────────────────────────────────
+export function wrapInstance(instanceOrExports, options) {
+  return wrapExports(instanceOrExports, { ...options, signatures: adapterManifest.exportSignatures });
+}
 
-export interface ObjectCompileResult {
-  /** Relocatable Wasm object file (.o) */
-  object: Uint8Array;
-  /** true if compilation was successful */
-  success: boolean;
-  /** Error messages with line numbers */
-  errors: CompileError[];
+function start(result, imports, options) {${link}
+  imports.setInstance(result.instance);
+  return { ...result, imports, exports: wrapInstance(result.instance, options?.wrap) };
+}
+
+export async function instantiateBytes(wasmBytes, deps, options) {
+  const imports = createImports(deps, options);
+  return start(${fromBytes}, imports, options);
+}
+
+export async function instantiateFromResponse(response, deps, options) {
+  const imports = createImports(deps, options);
+  return start(${fromResponse}, imports, options);
+}
+
+export async function instantiateFromUrl(url, deps, options) {
+  return instantiateFromResponse(fetch(url), deps, options);
+}
+`;
 }
 
 /**
@@ -395,4 +313,4 @@ function widenBlockTypesInBody(
   }
 }
 
-export { applyCabiTransform, generateDts, generateImportsHelper, widenBlockTypesInBody, widenNonDefaultableTypes };
+export { generateDts, generateImportsHelper, widenBlockTypesInBody, widenNonDefaultableTypes };

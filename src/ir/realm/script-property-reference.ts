@@ -50,7 +50,7 @@ export function lowerAmbientIntrinsicValue(id: ts.Identifier, cx: ScriptProperty
  * PutValue of `value` in the property `id` names. In strict code an absent one is unresolvable (§6.2.5.6 step 3.a, and
  * §9.1.1.2.5 step 3 where it vanished since the read); sloppy code creates it.
  */
-export function putScriptProperty(
+function putScriptProperty(
   id: ts.Identifier,
   reference: ReturnType<typeof scriptProperty>,
   value: IrValueId,
@@ -58,6 +58,23 @@ export function putScriptProperty(
 ): void {
   if (!reference.sloppy) throwIfUnresolvable(id, reference, cx);
   cx.builder.emitDynMemberSet(reference.target, reference.key, value, reference.sloppy);
+}
+
+/**
+ * (#9735) Resolves the property `id` names for a write whose value is evaluated next, and answers its PutValue: in strict
+ * code the ReferenceError too where the reference was unresolvable and the value's code made the property since. Browsers
+ * and Node ask only then.
+ */
+export function resolveForWrite(id: ts.Identifier, cx: ScriptPropertyHost): (value: IrValueId) => void {
+  const reference = scriptProperty(id.text, cx);
+  const present =
+    reference.sloppy || !mayBeUnresolvable(id, cx)
+      ? undefined
+      : emitPreparedHasProperty(cx.builder, reference.target, reference.key);
+  return (value) => {
+    if (present !== undefined) throwUnless(present, id, cx);
+    putScriptProperty(id, reference, value, cx);
+  };
 }
 
 /** The storage a compound assignment or an update of `id` works on, where that is a property of the global object. */
@@ -79,9 +96,14 @@ function throwIfUnresolvable(
   reference: { readonly target: IrValueId; readonly key: IrValueId },
   cx: ScriptPropertyHost,
 ): void {
-  const { resolver } = cx;
-  if (!resolver?.scriptPropertyMayBeAbsent?.(id) && resolver?.unboundGlobalName?.(id) !== "global-object") return;
-  const present = emitPreparedHasProperty(cx.builder, reference.target, reference.key);
+  if (mayBeUnresolvable(id, cx))
+    throwUnless(emitPreparedHasProperty(cx.builder, reference.target, reference.key), id, cx);
+}
+
+const mayBeUnresolvable = (id: ts.Identifier, { resolver }: ScriptPropertyHost): boolean =>
+  resolver?.scriptPropertyMayBeAbsent?.(id) === true || resolver?.unboundGlobalName?.(id) === "global-object";
+
+function throwUnless(present: IrValueId, id: ts.Identifier, cx: ScriptPropertyHost): void {
   const unresolvable = cx.builder.collectBodyInstrs(() => lowerUnresolvableRead(id.text, cx.builder));
   cx.builder.emitIfStmt({ cond: present, then: [], else: unresolvable });
 }

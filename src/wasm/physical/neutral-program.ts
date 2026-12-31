@@ -17,9 +17,11 @@ export type WithBodies<M, I> = Omit<M, Holder> & Pick<PhysicalModuleStorage<I>, 
 /** (#8446) The sealed module of a neutral ledger, read as what it is. */
 export const neutralProgram = <M extends PhysicalModuleStorage>(module: M) => module as WithBodies<M, NeutralInstr>;
 
-/** The instructions `NeutralInstr` leaves out. */
-const BACKEND_INSTRUCTION =
-  /^(?:struct|array|ref|any|extern|i31|memory|data)\.|^(?:return_)?call_ref$|^(?:try|rethrow)$|\.(?:load|store)/;
+/**
+ * The instructions `NeutralInstr` leaves out. Those on memory are missing: a program that addresses memory itself
+ * brings them along, and each backend passes them on. Linear memory refuses them where the memory holds its objects.
+ */
+const BACKEND_INSTRUCTION = /^(?:struct|array|ref|any|extern|i31|data)\.|^(?:return_)?call_ref$|^(?:try|rethrow)$/;
 
 /** No instruction belongs to one backend. `owner` names the function or global in the refusal. */
 export function assertNeutralInstructions(owner: string, body: readonly NeutralInstr[]): void {

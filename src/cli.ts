@@ -1,13 +1,31 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { serialize } from "node:v8";
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import { openFunctionStore } from "./cli-function-store.js";
+import { ensureHeapFor } from "./cli-heap.js";
+import { isWasiVersion, wasiFormat, type WasiVersion } from "./shared/contracts/wasi-version.js";
+import { requestsModule, wasmCommand } from "./cli/output.js";
+import { nativeSetting, type NativeSettings } from "./cli/native-options.js";
+import { profileConflict } from "./native/execution-profile.js";
+import { sourceFilePath } from "./cli/source-file.js";
+import { batchFunctionStore, openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
+import { defaultCacheDirectory, openCacheDirectory } from "./cli-cache-directory.js";
+import { type DriverAnswer, inspectDriver, PROGRAM_SUFFIX } from "./native/clang.js";
+import type { CompileOptions, CompileResult } from "./index.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
-import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
+import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
+import { type ReachRequest, reachRequest, runReach } from "./reach/command-line.js";
+import { isLibraryLink, LIBRARY_LINKS, type LibraryLink } from "./shared/contracts/library-link.js";
+import {
+  BUILD_PREFERENCES,
+  type BuildPreference,
+  isBuildPreference,
+  type ModuleOptimizer,
+} from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -28,6 +46,7 @@ function getCliVersion(): string {
 }
 
 const args = process.argv.slice(2);
+const wasm = wasmCommand(process.argv[1] ?? process.execPath);
 let explainMode: "text" | "json" | undefined;
 if (args[0] === "explain") {
   args.shift();
@@ -42,13 +61,22 @@ if (args.includes("--ts7")) {
   process.env.JS2WASM_TS7 = "1";
 }
 
-const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
-  await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { cliPerformanceReport } = await import("./cli-performance-report.js");
 const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
-const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
+const { useBuildStore } = await import("./ir-option/build-store.js");
+
+/** (#8896) What only the compiler before the IR path had. */
+const OLDER_COMPILER_FLAGS: ReadonlySet<string> = new Set([
+  "--no-host-imports",
+  "--no-ir",
+  "--allocator",
+  "--allow-host-imports",
+  "--link",
+  "--package-linking",
+  "--utf8-storage",
+]);
 
 /** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
 function exitJsHostModeRemoved(flag: string): never {
@@ -65,66 +93,89 @@ if (args.includes("--version") || args.includes("-V")) {
 }
 
 if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-  console.log(`Usage: js2wasm <input.ts> [options]
-       js2wasm explain <input.ts> [--json] [options]
+  console.log(`Usage: js2 <input.ts> [options]
+       js2wasm <input.ts> [options]
+       js2 explain <input.ts> [--json] [options]
 
-Compile a TypeScript file to WebAssembly (GC proposal).
+Compile JavaScript or TypeScript. js2 builds a native executable by default.
+js2wasm defaults to standalone WasmGC, like js2 --standalone.
 
 Options:
   -o, --out <dir>   Output directory (default: the current working directory).
                     Also accepts --out=<dir>.
   --target <t>      Host/output target — the single host axis (#2736):
-                      standalone (default) pure WasmGC, no JS host, no WASI;
-                      wasi  standalone WASI Preview 1 (fd-based host calls);
+                      standalone  pure WasmGC, no JS host, no WASI;
+                      wasi  WASI command (default 0.1, see --wasi-version);
                       linear  the linear-memory backend.
                     The JS host mode (web, node, deno, gc) left main with #8057
                     and lives on branch js-host-mode; naming it is an error.
-  --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
-                    no WASI). Forces nativeStrings: true and refuses to emit
-                    wasm:js-string or env JS-host imports.
-  --allocator <a>   Linear backend allocator (#1856): bump (default,
-                    allocate-and-exit arena, smallest binary) or arena-reset
-                    (safe primitive-only exported calls reclaim between calls;
-                    aggregate/global escapes fall back, with explicit
-                    __arena_reset/__arena_used exports retained). Linear target
-                    only.
-  --no-ir           Use the legacy compiler. The default is the IR path (#9177),
-                    which stops with an error at what it does not support yet
-                    (--link, --wit, --utf8-storage, most of Node's modules).
-  --ir              Compile a program on the IR path without what it does not
-                    support: that code throws when it is reached (#8980).
+  --beside-linear   Write the program for linear memory too (<name>.linear.wasm),
+                    in one compile with --target standalone or wasi (#9824).
+  --beside-native   Write the program for this machine too (<name>, see
+                    --native), in one compile with --target wasi (#9915).
+  --standalone      Shorthand for --target standalone (WasmGC without
+                    WASI). Internal strings use the native representation.
+  --ir              Compile a program without what the compiler does not support
+                    yet: that code throws when it is reached (#8980). Without the
+                    flag such code is an error.
+  --experimental-decorators
+                    Run the decorators of TypeScript files as TypeScript's older
+                    ones, as the setting experimentalDecorators does (#10162).
   --guard-keys      Let object[key] find only what the program stored, never
                     __proto__, constructor or a member of a built-in, so that
-                    data cannot reach what all code shares (#9190). Always
-                    compiles on the IR path.
+                    data cannot reach what all code shares (#9190).
   --freeze-built-ins Freeze Array.prototype, Object.prototype, Math and all other
                     built-ins before the program runs, so that no code can
-                    change what all code shares (#9262). Always compiles on the
-                    IR path.
+                    change what all code shares (#9262).
+  --reach           List what the code of each npm package in the program can
+                    reach (network, files, environment, global variables,
+                    built-ins), and where js2 cannot tell. Builds nothing.
+  --accept-reach <f>
+                    Print that list and write it to the file <f>, to be kept
+                    with the source. Builds nothing.
+  --check-reach <f> Stop the build where a package reaches more than <f> says,
+                    for example after an update.
+  --omit-function-source
+                    Leave the source text of functions out, which makes the
+                    module smaller. A function converted to a string is then
+                    "function () { [native code] }" (#9894).
+  --no-quickjs      Leave QuickJS out: an eval or Function whose text is known
+                    only at run time then throws an EvalError. By default js2
+                    puts QuickJS into a program with such a call (#10218).
+  --direct-intl     Use host Intl for eligible private formatters on JS hosts.
+                    Requires wasm:js-string. Ignored for native and WASI.
   --js-string-builtins
-                    With WasmGC: copy strings between JavaScript and the module
-                    with the engine's own wasm:js-string functions (#9314).
-                    Faster for long strings, but the module then runs only in
-                    an engine that has them. Off by default.
-  --native          Write a program for this machine in place of the .wasm file:
-                    the IR path, linear memory, LLVM. Building needs clang 15 or
-                    newer (CC names another one); running needs nothing. Linux
-                    and macOS.
+                    Pass JS strings at the boundary on standalone and linear.
+                    Requires wasm:js-string and GC arrays in the JS engine.
+                    Off by default. Leave off for native and WASI hosts.
+  --hide-time       For code you do not trust: the program cannot measure how
+                    long its own code runs. Its clocks stand still while it
+                    runs, and it cannot use a web page. This makes Spectre
+                    attacks harder, it does not prevent them: keep secrets in
+                    another process.
+  --native          Write a program for this machine (the default for js2):
+                    linear memory, LLVM. Building needs clang 15 or
+                    newer (CC names another one). Linux, macOS and Windows.
   --native-cpu <c>  The processor a native program is for, by clang's name, such
                     as x86-64-v2. The default is the one it is built on.
-  --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
-                    UTF-8 (literals, JSON, decoder results, ...) as i8-backed
-                    Utf8String for a cheaper Component Model boundary. Implies
-                    nativeStrings on the WasmGC backend. Off by default
-                    (byte-identical output when off).
-  --host-bridge <m> JS-host inspection/interop export surface (#4035):
-                    "auto" (default) publishes it for js-host targets and omits
-                    it for standalone/wasi; "always" forces it on (what a JS
-                    harness that inspects the module needs); "off" forces it
-                    off. These exports (__vec_*, __sget_*, __call_fn*,
-                    __exn_render_*, __stdout_*, ...) are the calling convention
-                    a JS host uses to read WasmGC values — and they are GC
-                    roots, so wasm-opt cannot strip what they pin.
+  --native-profile-generate
+                    Instrument the native build. Run it on representative input
+                    with LLVM_PROFILE_FILE set, then merge with llvm-profdata.
+  --native-profile-use <file>
+                    Optimize a native build with the merged LLVM profile.
+  --native-webgpu <dir>
+                    Give a native program navigator.gpu for calculations on the
+                    graphics processor. <dir> is an unpacked release of
+                    wgpu-native, which the program needs beside it or there.
+  --threads         With --target linear: let several threads run the iterations
+                    of long loops that are independent (#9566). They help once
+                    startHelpers from @loopdive/js2/threads has started them.
+                    The module then has a shared memory.
+  --regexp-link <m> standalone, static (default) or separate
+                    Emit <name>.regexp.wasm only for runtime RegExp code.
+  --host-bridge <m> "auto" (default) exports what wrapCompiledExports() needs to
+                    carry strings, arrays and objects; "off" leaves it out, so
+                    that only functions of numbers can be called (#4035).
   --explain         Print the compiler-owned provider/capability report and the
                     performance report (which types are not proven, and what the
                     program does at run time instead) and do not write
@@ -135,68 +186,65 @@ Options:
                     with --no-optimize.
   --no-performance-report
                     Leave out the performance report and its file.
-  --wat             Emit only WAT (no binary)
-  --no-wat          Skip WAT output
+  --emit-wat        Also write <name>.wat, the module as text. Off by default,
+                    because the text of a large program costs time and memory.
+  --wat             Print the text and write no files
+  --no-wat          Undo an earlier --emit-wat
   --no-dts          Skip .d.ts output
-  --wit             Generate WIT interface file for Component Model
-  --wit-package <p> Package name for --wit output (ns:name[@version]).
-                    Implies --wit. Defaults to js2wasm:<input-basename>.
-  -v, --verbose     List every dropped host-import warning individually instead
-                    of collapsing them into a one-line summary (WASI/strict mode)
+  --wasi-version <version>
+                    With --target wasi, select 0.1 (core), 0.2, 0.3 or latest
+                    (component). For 0.3, a patch release can also be selected.
+  --component       Write a WebAssembly component (WASI 0.2 by default for commands).
+  --component-jspi  Build for jco with JS Promise Integration. Implies --component.
+  --component-link <name=file>  Bind a WIT import to a component. Implies --component.
+  --wit             Write the WIT interface alongside the binary.
+  --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
+  -v, --verbose     Accepted without effect
   -O, --optimize    Run Binaryen wasm-opt optimizer (on by default at -O3)
   -O1..-O4          Set optimization level (1-4)
   --no-optimize, -O0
-                    Disable the optimizer; emit raw codegen output. Optimization
-                    is ON by default; this restores the pre-#1950 behaviour.
-                    (No-op when binaryen/wasm-opt is unavailable — that path
-                    already degrades to a one-line note, never a failure.)
+                    Disable optimization, including native clang optimization.
+                    Native builds use clang -O3 by default and -O0 with this
+                    option or --prefer quick-build.
   --prefer <p>      What to prefer where they conflict: 'fast' copies more
                     small functions into their callers, 'compact' runs wasm-opt
                     -Oz in place of the -O level, 'quick-build' leaves the
                     optimizers out, for a program that runs once.
                     Default: a balance.
-  --link <ns>       Leave the external namespace <ns> as link-time
-                    imports (repeatable) instead of inline-lowering it. Satisfied
-                    at instantiation by a preloaded provider module (e.g.
-                    'wasmtime --preload <ns>=provider.wasm'). Any namespace works
-                    (leave-as-import is target-neutral); on WASI,
-                    '--link node:fs' additionally selects the import-and-link
-                    std-IO path: the module imports
-                    readSync/writeSync + its memory from node:fs (no
-                    wasi_snapshot_preview1 for stream IO) and links node-fs.wasm.
-                    console.log / process.std*.write lower to writeSync(1|2, ...),
-                    stdin is readSync(0, ...). Off by default — every namespace is
-                    inline-lowered into a self-contained module.
-  --package-linking <mode>
-                    npm package output for project compilation: separate
-                    caches and instantiates provider Wasm modules and preserves
-                    linked-consumer compiler errors without a bundled retry;
-                    merge statically combines them with Binaryen wasm-merge;
-                    off retains monolithic source compilation. Project API
-                    calls default to automatic linking with compatibility
-                    fallback.
-  --cache-dir <dir> Where --package-linking caches compiled npm provider
-                    modules. Default: the nearest node_modules/.cache/js2wasm,
-                    else the OS user cache directory (never the source tree).
-                    With --ir it also keeps the optimized functions of this
-                    build, and later builds link them instead of making them
-                    again. The output is the same with and without it.
-                    The exception is --ir with -O0: a program that prints
-                    objects and needs no clock, timer or WASI is linked to
-                    the compiled console library that ships with js2. The
-                    build takes about half the time, the file has about
-                    2 MB and there is no .wat.
+  --optimizer llvm  With --target linear: LLVM optimizes the module before
+                    wasm-opt does. Often faster, larger, and a longer build.
+                    Needs clang 18 or newer and fails without it.
+  --library-link <m>
+                    How a program gets js2's own libraries, such as console and
+                    URL: whole-program (default) compiles them with it, static
+                    puts a library that was compiled before into the module
+                    (default with --cache-dir and -O0 or --prefer
+                    quick-build), dynamic writes that library as a file of its
+                    own, which many programs share.
+  --package-link <m>
+                    How a program gets its npm packages: whole-program
+                    (default) compiles and optimizes them with it, static
+                    compiles each once and joins the finished parts, so a
+                    build after an edit takes seconds. The program runs
+                    slower where it calls its packages often.
+  --watch           Keep the compiler loaded and rebuild when the entry
+                    or an imported file changes. Stop with Ctrl+C.
+  --cache-dir <dir> Keep this build and its optimized functions here. A later
+                    build of the same program takes the whole of it, another
+                    one links the functions that did not change. On Linux and
+                    macOS --native also keeps clang objects. The
+                    output is the same with and without it. The exception is
+                    -O0 or --prefer quick-build: a program that prints objects
+                    or uses timers, web classes such as URL and Response or
+                    Node's modules, but no Temporal, Intl or WASI, is linked to
+                    a compiled library that ships with js2. The build takes less
+                    than half the time and the file has 2 to 5 MB, or 17 MB with
+                    Node's modules. Not with --emit-wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
                     'node:' builtin (use 'none' to disable that); otherwise off,
                     and using process warns to add this flag (#2603).
-  --no-host-imports Strict dual-mode: reject JS-host 'env' imports not on
-                    the allowlist (#1524). Implied by --target wasi.
-  --allow-host-imports
-                    Write the module although it needs a Node module that your
-                    JavaScript code has to provide. For a WASI build, also
-                    disables strict dual-mode (debug-only).
   --define K=V      Substitute identifier path K with literal V before parsing.
                     Repeatable. Example:
                       --define process.env.NODE_ENV='"production"'
@@ -205,6 +253,8 @@ Options:
                     'production' sets process.env.NODE_ENV="production" and
                     typeof process / typeof window to "undefined".
                     'development' sets process.env.NODE_ENV="development".
+  --check-types     Report the type errors of TypeScript files, as tsc does.
+                    Without it a wrong type behaves as in JavaScript.
   --skip-semantic-diagnostics
                     Skip TypeScript SEMANTIC checking (syntax errors still
                     fail). Intended for compiling plain JavaScript packages,
@@ -221,10 +271,12 @@ Options:
   -h, --help        Show this help
 
 Output files:
-  <name>.wasm       WebAssembly binary
-  <name>.wat        WebAssembly text format
-  <name>.d.ts       TypeScript declarations
-  <name>.imports.js createImports() / instantiateBytes() / wrapInstance()
+  <name>            Native executable (.exe on Windows)
+  <name>.wasm       Core module, or component with --component or WASI 0.2+
+  <name>.wit        Interface with --wit or --wit-package
+  <name>.wat        WebAssembly text format, with --emit-wat
+  <name>.d.ts       TypeScript declarations for core modules
+  <name>.imports.js Core module createImports() / instantiateBytes() / wrapInstance()
                     helper — carries the export metadata wrapExports needs, so
                     a consumer gets marshalled JS values, not opaque handles
   <name>.performance.json
@@ -234,18 +286,20 @@ Output files:
 
 let inputPath: string | undefined;
 let outDir: string | undefined;
-const emitWasm = true;
-let emitWat = true;
+let emitWat = false;
 let emitDts = true;
+let component = false;
+let componentJspi = false;
+const providers = new Map<string, Uint8Array>();
+const providerFiles = new Map<string, Uint8Array>();
+let wasiVersion: WasiVersion | undefined;
+let wit: boolean | { packageName: string } = false;
 let emitPerformanceReport = true;
 let cpuProfile: string | undefined;
 let watOnly = false;
-// #2520 — when false, collapse the (harmless, dead-code-eliminated) per-import
-// "host import not on the dual-mode allowlist" warnings into a one-line summary.
-// --verbose restores the full per-import listing.
-let verbose = false;
+let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
-let hostBridge: "auto" | "always" | "off" = "auto";
+let hostBridge: "auto" | "off" = "auto";
 // #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
 // materially valuable, safe work the in-compiler passes don't (small-function
 // inlining, array.len-into-local, post-inline null-check cleanup, dead
@@ -256,32 +310,30 @@ let hostBridge: "auto" | "always" | "off" = "auto";
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
 let prefer: BuildPreference | undefined;
+let libraryLink: LibraryLink | undefined;
+let packageLink: PackageLink | undefined;
+let optimizer: ModuleOptimizer | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
-let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
-let emitWit = false;
-let witPackageName: string | undefined;
 let quiet = false;
-let utf8Storage = false;
-let ir: boolean | undefined;
+let ir = false;
 let guardKeys = false;
+let experimentalDecorators = false;
 let freezeBuiltIns = false;
+let reach: ReachRequest | undefined;
+let omitFunctionSource = false;
+let hasQuickJs = true;
+let directIntl = false;
 let jsStringBuiltins = false;
-// (#9357) Build an executable instead of a module.
+let hideTime = false;
+let besideLinear = false;
+let besideNative = false;
+let threads = false;
+let watch = false;
 let native = false;
-let nativeCpu: string | undefined;
-// #1524 — dual-mode strict gate. `undefined` = let the compiler use its
-// default (strict-on under `--target wasi`); `true` / `false` = explicit
-// override from `--no-host-imports` / `--allow-host-imports`.
-let strictNoHostImports: boolean | undefined;
-// #2783 — general dynamic-linking axis: namespaces to leave as link-time
-// imports (satisfied by a preloaded provider) instead of inline-lowering.
-// `--link node:fs` is the spelling for what was once `--link-node-shims` (that
-// alias was removed, not deprecated). WASI only; default empty keeps the
-// self-contained inline path for every namespace.
-const linkedNamespaces = new Set<string>();
-let packageLinking: false | "separate" | "merge" | undefined;
-// #6794 — explicit provider cache directory (`CompileOptions.packageCacheDir`).
-let packageCacheDir: string | undefined;
+const flags: string[] = [];
+let nativeOptions: NativeSettings = {};
+// Where builds keep what later builds can use again.
+let cacheDirectory: string | undefined;
 // #2603 — `--emulate node`: opt into Node API emulation (ambient `process` typing).
 // `emulateExplicit` records that the user passed `--emulate`/`--no-emulate`, so a
 // `node:` import won't auto-enable over an explicit choice.
@@ -294,9 +346,11 @@ const defines: Record<string, string> = {};
 // `js2wasm <plain-js-package>` died at the diagnostic gate below on noise that
 // never reaches codegen.
 let skipSemanticDiagnostics = false;
+let checkTypes = false;
 
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]!;
+  if (arg.startsWith("-")) flags.push(arg);
   if (arg === "-o" || arg === "--out" || arg.startsWith("--out=")) {
     outDir = arg.startsWith("--out=") ? arg.slice("--out=".length) : args[++i];
   } else if (arg === "--target" || arg.startsWith("--target=")) {
@@ -313,14 +367,6 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (arg === "--standalone") {
     target = "standalone";
-  } else if (arg === "--allocator") {
-    const a = args[++i];
-    if (a === "bump" || a === "arena-reset" || a === "analysis-stack") {
-      allocator = a;
-    } else {
-      console.error(`Unknown allocator: ${a} (expected bump, arena-reset, or analysis-stack)`);
-      process.exit(1);
-    }
   } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
     const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
     if (!isBuildPreference(value)) {
@@ -328,85 +374,133 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     prefer = value;
+  } else if (arg === "--optimizer" || arg.startsWith("--optimizer=")) {
+    const value = arg === "--optimizer" ? args[++i] : arg.slice("--optimizer=".length);
+    if (value !== "llvm") {
+      console.error(`Unknown optimizer: ${value} (expected llvm)`);
+      process.exit(1);
+    }
+    optimizer = value;
+  } else if (arg === "--check-types") {
+    checkTypes = true;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
     watOnly = true;
-  } else if (arg === "--no-wat") {
-    emitWat = false;
+  } else if (arg === "--emit-wat" || arg === "--no-wat") {
+    emitWat = arg === "--emit-wat";
   } else if (arg === "--no-dts") {
     emitDts = false;
+  } else if (arg === "--component-jspi") {
+    component = componentJspi = true;
+  } else if (arg === "--wasi-version" || arg.startsWith("--wasi-version=")) {
+    const value = arg === "--wasi-version" ? args[++i] : arg.slice("--wasi-version=".length);
+    if (!isWasiVersion(value)) {
+      console.error(`error: --wasi-version expects 0.1, 0.2, 0.3 or latest, got ${value ?? "no value"}`);
+      process.exit(1);
+    }
+    wasiVersion = value;
+  } else if (arg === "--component") {
+    component = true;
+  } else if (arg === "--component-link" || arg.startsWith("--component-link=")) {
+    const pair = arg === "--component-link" ? args[++i] : arg.slice("--component-link=".length);
+    const split = pair?.indexOf("=") ?? -1;
+    if (
+      !pair ||
+      split < 1 ||
+      split === pair.length - 1 ||
+      pair.startsWith("-") ||
+      providers.has(pair.slice(0, split))
+    ) {
+      console.error("error: --component-link requires a unique name=file");
+      process.exit(1);
+    }
+    const path = resolve(pair.slice(split + 1));
+    try {
+      const data = providerFiles.get(path) ?? readFileSync(path);
+      providers.set(pair.slice(0, split), data);
+      providerFiles.set(path, data);
+    } catch (error) {
+      console.error("error: --component-link: " + String(error));
+      process.exit(1);
+    }
+    component = true;
   } else if (arg === "--wit") {
-    emitWit = true;
-  } else if (arg === "--wit-package") {
-    const pkg = args[++i];
-    if (!pkg) {
-      console.error("--wit-package requires a package name argument");
+    wit ||= true;
+  } else if (arg === "--wit-package" || arg.startsWith("--wit-package=")) {
+    const packageName = arg === "--wit-package" ? args[++i] : arg.slice("--wit-package=".length);
+    if (!packageName || packageName.startsWith("-")) {
+      console.error("error: --wit-package requires ns:name[@version]");
       process.exit(1);
     }
-    witPackageName = pkg;
-    emitWit = true;
-  } else if (arg.startsWith("--wit-package=")) {
-    const pkg = arg.slice("--wit-package=".length);
-    if (!pkg) {
-      console.error("--wit-package requires a package name argument");
-      process.exit(1);
-    }
-    witPackageName = pkg;
-    emitWit = true;
+    wit = { packageName };
   } else if (arg === "--allow-fs") {
     exitJsHostModeRemoved("--allow-fs");
+  } else if (arg === "--watch") {
+    watch = true;
   } else if (arg === "--quiet" || arg === "-q") {
     quiet = true;
-  } else if (arg === "--utf8-storage") {
-    utf8Storage = true;
   } else if (arg === "--native") {
     native = true;
-  } else if (arg === "--native-cpu" || arg.startsWith("--native-cpu=")) {
-    nativeCpu = arg === "--native-cpu" ? args[++i] : arg.slice("--native-cpu=".length);
-    if (!nativeCpu || nativeCpu.startsWith("-")) {
-      console.error("error: --native-cpu requires the name of a processor, such as x86-64-v2");
+  } else if (/^--native-(cpu|webgpu|profile-generate|profile-use)(=|$)/.test(arg)) {
+    const setting = nativeSetting(nativeOptions, arg, () => args[++i]);
+    if (typeof setting === "string") {
+      console.error(`error: ${setting}`);
       process.exit(1);
     }
-    native = true;
-  } else if (arg === "--ir" || arg === "--no-ir") {
-    ir = arg === "--ir";
+    nativeOptions = setting;
+  } else if (arg === "--ir") {
+    ir = true;
   } else if (arg === "--guard-keys") {
     guardKeys = true;
+  } else if (arg === "--experimental-decorators") {
+    experimentalDecorators = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (["--reach", "--accept-reach", "--check-reach"].includes(arg.split("=")[0]!)) {
+    const request = reachRequest(arg, () => args[++i]);
+    if (typeof request === "string") {
+      console.error(`error: ${request}`);
+      process.exit(1);
+    }
+    reach = request;
+  } else if (arg === "--omit-function-source") {
+    omitFunctionSource = true;
+  } else if (arg === "--no-quickjs") {
+    hasQuickJs = false;
+  } else if (arg === "--direct-intl") {
+    directIntl = true;
   } else if (arg === "--js-string-builtins") {
     jsStringBuiltins = true;
-  } else if (arg === "--link" || arg.startsWith("--link=")) {
-    // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
-    // as link-time imports for instantiation-time satisfaction instead of
-    // inline-lowering. Any external namespace works ("leave-as-import" is
-    // universal); `node:fs` additionally selects the import-and-link std-IO
-    // path on WASI. Other namespaces remain explicit provider imports on every
-    // target.
-    const ns = arg.startsWith("--link=") ? arg.slice("--link=".length) : args[++i];
-    if (!ns) {
-      console.error("--link requires a namespace argument (e.g. --link node:fs)");
+  } else if (arg === "--hide-time") {
+    hideTime = true;
+  } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
+    const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
+    if (!isLibraryLink(value)) {
+      console.error(`Unknown library link: ${value} (expected ${LIBRARY_LINKS.join(", ")})`);
       process.exit(1);
     }
-    linkedNamespaces.add(ns);
-  } else if (arg === "--package-linking" || arg.startsWith("--package-linking=")) {
-    const mode = arg.startsWith("--package-linking=") ? arg.slice("--package-linking=".length) : args[++i];
-    if (mode === "separate" || mode === "merge") {
-      packageLinking = mode;
-    } else if (mode === "off") {
-      packageLinking = false;
-    } else {
-      console.error(`Unknown --package-linking mode: ${mode ?? "(missing)"} (expected separate, merge, or off)`);
+    libraryLink = value;
+  } else if (arg === "--package-link" || arg.startsWith("--package-link=")) {
+    const value = arg === "--package-link" ? args[++i] : arg.slice("--package-link=".length);
+    if (!isPackageLink(value)) {
+      console.error(`Unknown package link: ${value} (expected ${PACKAGE_LINKS.join(", ")})`);
       process.exit(1);
     }
+    packageLink = value;
+  } else if (arg === "--beside-linear") {
+    besideLinear = true;
+  } else if (arg === "--beside-native") {
+    besideNative = true;
+  } else if (arg === "--threads") {
+    threads = true;
   } else if (arg === "--cache-dir" || arg.startsWith("--cache-dir=")) {
     const dir = arg.startsWith("--cache-dir=") ? arg.slice("--cache-dir=".length) : args[++i];
     if (!dir) {
       console.error("--cache-dir requires a directory argument");
       process.exit(1);
     }
-    packageCacheDir = resolve(dir);
+    cacheDirectory = resolve(dir);
   } else if (arg === "--emulate" || arg.startsWith("--emulate=")) {
     // #2603 — opt into (or out of) Node API emulation. `--emulate node` gives the
     // checker an ambient `process` typing so Node globals type-check without
@@ -423,17 +517,20 @@ for (let i = 0; i < args.length; i++) {
       console.error(`Unknown --emulate value: ${env ?? "(missing)"} (expected: node | none)`);
       process.exit(1);
     }
-  } else if (arg === "--no-host-imports") {
-    strictNoHostImports = true;
-  } else if (arg === "--allow-host-imports") {
-    strictNoHostImports = false;
+  } else if (arg === "--regexp-link" || arg.startsWith("--regexp-link=")) {
+    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (value !== "static" && value !== "separate") {
+      console.error("Error: --regexp-link expects static | separate");
+      process.exit(1);
+    }
+    regExpLink = value;
   } else if (arg === "--host-bridge" || arg.startsWith("--host-bridge=")) {
     // (#4035) Refuse an unknown mode loudly: silently falling back to "auto"
     // would let `--host-bridge=none` (a plausible typo for "off") ship the
     // full bridge while the caller believed it had opted out.
     const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
-    if (value !== "auto" && value !== "always" && value !== "off") {
-      console.error(`Error: --host-bridge expects auto | always | off (got ${value ?? "nothing"})`);
+    if (value !== "auto" && value !== "off") {
+      console.error(`Error: --host-bridge expects auto | off (got ${value ?? "nothing"})`);
       process.exit(1);
     }
     hostBridge = value;
@@ -454,7 +551,7 @@ for (let i = 0; i < args.length; i++) {
   } else if (arg === "--json" && explainMode !== undefined) {
     explainMode = "json";
   } else if (arg === "--verbose" || arg === "-v") {
-    verbose = true;
+    // It listed the host imports the older compiler dropped. Accepted, so that build scripts go on.
   } else if (arg === "-O" || arg === "--optimize") {
     optimize = true;
   } else if (arg === "--no-optimize" || arg === "-O0") {
@@ -494,6 +591,9 @@ for (let i = 0; i < args.length; i++) {
     // No-op here so the unknown-option fallback below doesn't trigger.
   } else if (!arg.startsWith("-")) {
     inputPath = arg;
+  } else if (OLDER_COMPILER_FLAGS.has(arg.split("=")[0]!)) {
+    console.error(`Error: ${arg} asks for the older compiler, which js2 0.71 is the last release to have`);
+    process.exit(1);
   } else {
     console.error(`Unknown option: ${arg}`);
     process.exit(1);
@@ -507,20 +607,49 @@ if (!inputPath) {
   process.exit(1);
 }
 
-// #1856 — the bump/arena allocator only exists on the linear backend. The
-// WasmGC targets delegate object lifetime to the host GC, so `--allocator`
-// has nothing to act on there; reject it rather than silently ignore.
-if (allocator !== undefined && target !== "linear" && !native) {
-  console.error("error: --allocator requires --target linear");
+const moduleFlag = flags.find((arg) =>
+  /^--(target|standalone|wat|emit-wat|component|wit|host-bridge|optimizer)\b/.test(arg),
+);
+native ||= !besideNative && Object.keys(nativeOptions).length > 0;
+if (native && (moduleFlag || explainMode)) {
+  console.error(`error: --native cannot be combined with ${moduleFlag ?? "explain"}`);
+  process.exit(1);
+}
+native ||= !(
+  wasm ||
+  moduleFlag ||
+  explainMode ||
+  besideNative ||
+  libraryLink === "dynamic" ||
+  flags.some(requestsModule)
+);
+
+if (besideNative) {
+  const other = flags.find((arg) => /^--(native|native-webgpu|wat)(=|$)/.test(arg));
+  if (other || explainMode !== undefined) {
+    console.error(`error: --beside-native cannot be combined with ${other ?? "explain"}`);
+    process.exit(1);
+  }
+  if (target !== "wasi") {
+    console.error("error: --beside-native requires --target wasi");
+    process.exit(1);
+  }
+}
+
+if (wasiVersion && target !== "wasi") {
+  console.error("error: --wasi-version requires --target wasi");
+  process.exit(1);
+}
+component ||= wasiVersion !== undefined && wasiFormat(wasiVersion) !== "0.1";
+
+if (component && (watOnly || emitWat || explainMode !== undefined)) {
+  console.error("error: --component cannot be combined with --wat, --emit-wat or explain");
   process.exit(1);
 }
 
-if (native) {
-  const other = args.find((arg) => /^--(target|standalone|no-ir|wat|wit|link|host-bridge|package-linking)\b/.test(arg));
-  if (other || explainMode !== undefined) {
-    console.error(`error: --native cannot be combined with ${other ?? "explain"}`);
-    process.exit(1);
-  }
+if (watch && (reach || explainMode !== undefined || watOnly)) {
+  console.error("error: --watch cannot be combined with --reach, explain or --wat");
+  process.exit(1);
 }
 
 const absInput = resolve(inputPath);
@@ -536,15 +665,7 @@ try {
   console.error(`Error: cannot read input file ${inputPath}: ${reason}`);
   process.exit(1);
 }
-
-// #2603 — auto-enable Node API emulation when the source imports a `node:`
-// builtin (e.g. `import { readFile } from "node:fs"` / `require("node:path")`),
-// unless the user made an explicit `--emulate`/`--no-emulate` choice. Emulation
-// is type-level only (ambient Node globals); it never changes emitted wasm.
-if (!emulateExplicit && !emulateNode && /['"]node:[A-Za-z0-9_./-]+['"]/.test(source)) {
-  emulateNode = true;
-  console.error("note: auto-enabled Node API emulation (found a `node:` import). Pass --emulate none to disable.");
-}
+await ensureHeapFor(source);
 
 // #2816 — strip the source extension (not just `.ts`) so a `.js`/`.mjs`/...
 // input produces `<name>.wasm`, never `<name>.js.wasm`.
@@ -554,260 +675,455 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
-const programPath = resolve(dir, name);
-if (native && programPath === absInput) {
+const programPath = resolve(dir, `${name}${PROGRAM_SUFFIX}`);
+if ((native || besideNative) && programPath === absInput) {
   console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
   process.exit(1);
 }
 
-if (jsStringBuiltins && ir === false) {
-  console.error("--js-string-builtins works on the IR path only, without --no-ir");
-  process.exit(1);
+// The report names places in the code of a program that is compiled as one.
+if (explainMode !== undefined || cpuProfile) {
+  libraryLink = "whole-program";
+  packageLink = undefined;
 }
 
-const compileOptions = {
+// Neither a standalone executable nor WAT on stdout writes the report. Keep it for profile checks and explain.
+if ((native || watOnly) && !cpuProfile && !explainMode) emitPerformanceReport = false;
+
+const compileOptions: CompileOptions = {
+  regExpLink,
+  ...(component && {
+    component:
+      providers.size || componentJspi
+        ? { jspi: componentJspi, link: providers.size ? Object.fromEntries(providers) : undefined }
+        : true,
+  }),
+  ...(wasiVersion && { wasiVersion }),
+  ...(wit && { wit }),
+  emitWat: emitWat || watOnly,
   optimize,
   ...(prefer ? { prefer } : {}),
+  ...(optimizer ? { optimizer } : {}),
+  ...(libraryLink ? { libraryLink } : {}),
+  ...(packageLink ? { packageLink } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
-  ...(allocator ? { allocator } : {}),
-  ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
-  ...(utf8Storage ? { utf8Storage: true } : {}),
-  ...(ir === undefined ? {} : { ir }),
+  ...(native
+    ? {
+        target: "linear" as const,
+        environment: "wasi" as const,
+        laneWidth: "open" as const,
+        webgpu: nativeOptions.webgpu !== undefined,
+      }
+    : {}),
+  ...(ir ? { ir } : {}),
+  ...(experimentalDecorators ? { experimentalDecorators: true } : {}),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(omitFunctionSource ? { omitFunctionSource } : {}),
+  ...(hasQuickJs ? {} : { runtimeEvalProvider: false }),
+  ...(directIntl ? { directIntl: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
+  ...(hideTime ? { hideTime } : {}),
+  ...(besideLinear ? { besideLinear } : {}),
+  ...(besideNative ? { besideNative } : {}),
+  ...(threads ? { threads } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
-  ...(linkedNamespaces.size ? { link: [...linkedNamespaces] } : {}),
-  ...(packageLinking !== undefined ? { packageLinking } : {}),
-  ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
-  ...(emitPerformanceReport ? {} : { performanceReport: false }),
+  ...(emitPerformanceReport ? explainMode && { performanceReport: "unknowns" as const } : { performanceReport: false }),
+  ...(checkTypes ? { checkTypes } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
-  ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
-if (ir && packageCacheDir) {
-  useFunctionStore(openFunctionStore(packageCacheDir));
-  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
-  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
+let announced = false;
+// #2603 — auto-enable Node API emulation when the source imports a `node:`
+// builtin (e.g. `import { readFile } from "node:fs"` / `require("node:path")`),
+// unless the user made an explicit `--emulate`/`--no-emulate` choice. Emulation
+// is type-level only (ambient Node globals); it never changes emitted wasm.
+function optionsFor(source: string): CompileOptions {
+  if (!emulateExplicit && !emulateNode && /['"]node:[A-Za-z0-9_./-]+['"]/.test(source)) {
+    if (!announced) {
+      announced = true;
+      console.error("note: auto-enabled Node API emulation (found a `node:` import). Pass --emulate none to disable.");
+    }
+    return { ...compileOptions, emulateNode: true };
+  }
+  announced = false;
+  return compileOptions;
+}
+
+if (reach) {
+  const compileOptions = optionsFor(source);
+  const { packageReach } = await import("./index.js");
+  const { text, refusal } = runReach(reach, packageReach(absInput, compileOptions), compileOptions);
+  if (text !== undefined) await print(text + "\n");
+  if (refusal !== undefined) console.error(`error: ${refusal}`);
+  if (refusal !== undefined || reach.action !== "check") process.exit(refusal === undefined ? 0 : 1);
+}
+
+// (#9263) A development build, whose size does not count, goes on finished libraries where nobody chose.
+const isDevelopmentBuild = optimize === false || prefer === "quick-build";
+const profileError = profileConflict(nativeOptions.profile, [programPath], !isDevelopmentBuild);
+if (profileError) {
+  console.error(`error: ${profileError}`);
+  process.exit(1);
+}
+const usesLibraries = Boolean(
+  libraryLink ? libraryLink !== "whole-program" : (cacheDirectory && isDevelopmentBuild) || packageLink === "static",
+);
+let buildStore: ReturnType<typeof import("./cli-build-store.js").openBuildStore> | undefined;
+// The store does not track the optional tools used for WIT or component builds.
+if (cacheDirectory && !component && !wit) {
+  const { openBuildStore, prepareBuildStore } = await import("./cli-build-store.js");
+  buildStore = optimizer
+    ? openBuildStore(cacheDirectory, { usesLibraries, optimizer })
+    : await prepareBuildStore(cacheDirectory, usesLibraries);
+  useBuildStore(buildStore);
+}
+
+let functions: ReturnType<typeof batchFunctionStore> | undefined;
+let installed = false;
+async function installStores() {
+  if (installed) return;
+  if (watch) {
+    const { watchFunctions } = await import("./ir/function-objects/previous-functions.js");
+    watchFunctions(true);
+  }
+  if (cacheDirectory) {
+    const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
+    functions = batchFunctionStore(buildStore?.sibling("functions") ?? openFunctionStore(cacheDirectory));
+    useFunctionStore(functions);
+  }
+  if (usesLibraries) {
     const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
-    useLibraryStore(openLibraryStore(packageCacheDir));
+    const directory = cacheDirectory ?? defaultCacheDirectory(dirname(absInput));
+    useLibraryStore(openLibraryStore(directory));
+    if (packageLink === "static") {
+      const { usePartThreads } = await import("./ir-option/part-compile.js");
+      const { openPartThreads } = await import("./cli-part-threads.js");
+      usePartThreads(openPartThreads({ libraries: directory, functions: cacheDirectory }));
+    }
+  }
+  installed = true;
+}
+
+// A watch process already keeps its own state between successful compiles.
+const snapshots = !watch && buildStore ? new (await import("./cli/command-store.js")).CommandWrites() : undefined;
+
+async function compileAndPublish(build: () => Promise<CompileResult>) {
+  const driver =
+    (native || besideNative) &&
+    cacheDirectory &&
+    !nativeOptions.webgpu &&
+    !nativeOptions.profile &&
+    !watOnly &&
+    !explainMode
+      ? inspectDriver(nativeOptions.cpu)
+      : undefined;
+  let published = false;
+  try {
+    const [result, answer] = await Promise.all([build(), driver]);
+    if (!native) snapshots?.prepare(result.success);
+    published = await publish(result, answer);
+    return published;
+  } finally {
+    snapshots?.close(published);
   }
 }
 
-// #2771 — a single-file `compile()` reads exactly ONE file and strips every
-// import, so an entry that imports a relative `./helper` module leaves those
-// bindings unresolved (they lower to bogus `env.*` host imports the WASI gate
-// rejects). When the entry statically imports/`require`s a relative module,
-// route to the multi-file bundler (`compileProject`), which resolves the
-// relative deps from disk through the TS program AND lowers cross-file
-// `node:fs`/WASI fd IO (compileMultiSource, #2771). Entries with no relative
-// import stay on the single-source path — byte-identical to before.
-const result =
-  packageLinking !== undefined || entryHasRelativeImports(source)
-    ? await compileProject(absInput, compileOptions)
-    : await compile(source, compileOptions);
-
-const printDiagnostic = (e: (typeof result.errors)[number]): void => {
-  const severity = e.severity === "warning" ? "warning" : "error";
-  // #1929 — prefer the diagnostic's own source file when present (multi-file
-  // compiles report errors from imported files, not just the entry).
-  const where = e.file ?? absInput;
-  console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
-};
-
-if (!result.success) {
-  for (const e of result.errors) printDiagnostic(e);
-  process.exit(1);
+const { buildProject, buildResolvedProject } = await import("./ir-option/project-build.js");
+if (watch) {
+  const { watchProject } = await import("./cli/watch.js");
+  await watchProject(absInput, optionsFor, async (project) =>
+    compileAndPublish(() =>
+      buildResolvedProject(project, async () => {
+        await installStores();
+        const { watchProgramGraph } = await import("./ir/prepared-program/watched-program.js");
+        const { files, entry, resolutions } = project.program;
+        const names = Object.keys(files);
+        watchProgramGraph(names.length > 1 ? serialize([project.options, entry, names, resolutions]) : undefined);
+      }),
+    ),
+  );
+} else {
+  if (!(await compileAndPublish(compileOnce))) process.exit(1);
+  if (native || watOnly || explainMode !== undefined) process.exit(0);
 }
 
-// #6794 — a successful compile can still carry error-severity diagnostics: the
-// compiler TOLERATES type errors codegen does not depend on (e.g. TS2678 on a
-// `switch` case that can never match). They were dropped here, so the CLI
-// wrote its artifacts, printed nothing and exited 0. Print them; the exit code
-// stays 0 because the emitted module is valid (policy documented in docs/cli.md).
-const toleratedErrors = result.errors.filter((e) => e.severity !== "warning");
-for (const e of toleratedErrors) printDiagnostic(e);
-if (toleratedErrors.length > 0) {
-  console.error(`note: ${toleratedErrors.length} error-severity diagnostic(s) above did not block compilation.`);
-}
-
-// Print any warnings (e.g. wasm-opt not available). Error-severity entries
-// were printed above.
-//
-// #2520 — the per-import "Host import "env.X" … not on the dual-mode allowlist"
-// warnings are noise: under --target wasi essentially any program trips ~60 of
-// them (anything referencing Uint8Array/Date/Map/… pulls in the whole ambient
-// global surface), and those imports are dropped and dead-code-eliminated — they
-// never reach the .wasm. The authoritative check is the emit-time leak scan
-// (reportLeakedHostImports, severity "error"), which only fires if a host
-// import actually survives into the binary. So collapse these into a one-line
-// summary by default; --verbose restores the full per-import listing.
-const isAllowlistWarning = (msg: string): boolean => msg.includes("not on the dual-mode allowlist");
-// (#9006) What survived into the module is listed in one line below, from the module itself.
-const LEAK_CODES: ReadonlySet<unknown> = new Set(["host-import-leak", "missing-node-module"]);
-let suppressedAllowlist = 0;
-// #2603 follow-up — collapse identical warning messages to a single line. A Node
-// global / builtin used N times (e.g. `process` without `--emulate node`)
-// otherwise prints N identical "Cannot find name 'X'" warnings. Dedupe by message
-// text (first-seen order preserved), appending a count when it repeated.
-const warnCounts = new Map<string, number>();
-for (const e of result.errors) {
-  if (e.severity !== "warning" || (LEAK_CODES.has(e.code) && !verbose)) continue;
-  if (!verbose && isAllowlistWarning(e.message)) {
-    suppressedAllowlist++;
-    continue;
-  }
-  warnCounts.set(e.message, (warnCounts.get(e.message) ?? 0) + 1);
-}
-for (const [msg, count] of warnCounts) {
-  console.error(count > 1 ? `warning: ${msg} (${count}×)` : `warning: ${msg}`);
-}
-if (suppressedAllowlist > 0) {
-  console.error(
-    `warning: ${suppressedAllowlist} host import(s) not on the dual-mode allowlist were dropped ` +
-      `(no-op under WASI/strict mode; not in the emitted .wasm). Re-run with --verbose to list them.`,
+function compileOnce() {
+  return buildProject(
+    absInput,
+    optionsFor(source),
+    async ({ files, entry, resolutions }, options) => {
+      await installStores();
+      if (!buildStore || !snapshots || options.environment !== "wasi") return;
+      const names = Object.keys(files);
+      const javascript = names.every((name) => /\.m?js$/.test(name));
+      if (!javascript && options.target !== "linear") return;
+      const key = serialize([options, entry, names, resolutions]);
+      if (options.target === "linear") {
+        const stages = buildStore.stages(
+          absInput,
+          key,
+          snapshots,
+          javascript && names.length === 1 ? files[entry] : undefined,
+        );
+        const { storeLinearCode } = await import("./backend/linear/previous-code.js");
+        const closeLinear = storeLinearCode(stages.linear);
+        snapshots.register(closeLinear);
+        if (!javascript) return;
+        const { storeCommandPasses } = await import("./compiler/command-pass-store.js");
+        const { storeOptimization } = await import("./ir/prepared-program/optimization-store.js");
+        // A proven output or comparison can carry one snapshot through
+        // both lowering steps. Other edits keep the separate stores.
+        snapshots.register(
+          storeOptimization(stages.optimization, (combined) => {
+            // Observe comparisons through lowering once. A second store would read every bound for its own key.
+            if (combined) closeLinear();
+            snapshots.register(storeCommandPasses(stages.passes, combined));
+          }),
+        );
+      }
+      if (names.length > 1) {
+        const { storeCommandGraph } = await import("./ir-option/compile.js");
+        snapshots.register(storeCommandGraph(key, buildStore.command(key, snapshots)));
+      }
+    },
+    buildStore?.imports(absInput),
   );
 }
 
-// #3338 — refuse to publish an invalid primary artifact. `result.success`
-// means codegen completed, NOT that the binary validates: on wasm-opt failure
-// the optimizer emits a warning and preserves the original (possibly invalid)
-// bytes (src/optimize.ts), and `--no-optimize` ships raw codegen with no
-// validator at all. Without this guard the CLI exits 0 and writes an
-// uninstantiable `.wasm` (plus `.wat`/`.d.ts`/imports helper). Validate the
-// final binary once here — before the `--wat` stdout path and before any
-// output file is written — so a malformed artifact never escapes with a
-// success exit code. Optimizer-availability warnings stay nonfatal because the
-// preserved binary they fall back to still reaches this check and validates.
-// (#4420) Shared with the compiler's `validate` gate and the optimizer's
-// own output check — `validateEmittedBinary` owns the validate-then-recover-the-
-// engine-detail idiom (including the BufferSource cast TS 5.7+ requires).
-// (#6776) The compile gate is now on by default, so a codegen-invalid module
-// already failed above with its `invalid-module` error. This check stays for
-// the FINAL artifact: a `--package-linking merge` bundle is assembled after
-// the compile pipeline and is not covered by that gate.
-const cliValidation = validateEmittedBinary(result.binary);
-if (!cliValidation.valid) {
-  console.error(
-    `${absInput}: error: emitted WebAssembly failed validation and was not written` +
-      (cliValidation.detail ? ` — ${cliValidation.detail}` : ""),
-  );
-  process.exit(1);
+/** Waits until a pipe has taken the whole text: `process.exit` drops the rest. A reader such as `head` may close it early. */
+async function print(text: string): Promise<void> {
+  process.stdout.on("error", () => process.exit(0));
+  await new Promise<void>((done) => process.stdout.write(text, () => done()));
 }
 
-let performance: PerformanceReport | undefined;
-try {
-  performance = cliPerformanceReport(result, cpuProfile);
-} catch (error) {
-  console.error(`Error: ${(error as Error).message}`);
-  process.exit(1);
-}
-
-if (explainMode !== undefined) {
-  if (!result.explanation) {
-    console.error(`${absInput}: error: compiler did not produce an explanation record`);
-    process.exit(1);
-  }
-  process.stdout.write(
-    explainMode === "json"
-      ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
-      : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
-  );
-  process.exit(0);
-}
-
-// (#9006) The CLI has no JavaScript embedder: a module that asks for Node could not start.
-const missingNode = strictNoHostImports === false ? [] : result.errors.filter((e) => e.code === "missing-node-module");
-if (missingNode.length > 0) {
-  for (const { message } of missingNode) console.error(`${absInput}: error: ${message}`);
-  console.error("Nothing was written. Pass --allow-host-imports if your JavaScript code provides the imports.");
-  process.exit(1);
-}
-
-if (watOnly) {
-  process.stdout.write(result.wat);
-  process.exit(0);
-}
-
-mkdirSync(dir, { recursive: true });
-if (native) {
-  const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
+/** Builds the program for this machine from its module. */
+async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<boolean> {
+  const { buildCommand } = await import("./native/build-executable.js");
+  const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
+    const objects =
+      buildStore?.sibling("native") ?? (cacheDirectory ? openCacheDirectory(cacheDirectory, "native") : undefined);
+    const pending = buildCommand(
+      binary,
+      programPath,
+      { ...nativeOptions, optimize: !isDevelopmentBuild, objects: preparedValidationEnabled() ? undefined : objects },
+      answer,
+    );
+    // Launch independent object jobs before serializing compiler data. Always
+    // settle the native driver, even when preparation unexpectedly throws.
+    try {
+      if (native) snapshots?.prepare(true);
+    } catch (error) {
+      await pending;
+      throw error;
+    }
+    const { compiler, warnings } = await pending;
+    if (warnings) await new Promise<void>((done) => process.stderr.write(warnings, () => done()));
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
+    return true;
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;
     const reason =
       error instanceof NativeUnsupportedError ? `native programs do not support ${error.message}` : error.message;
     console.error(`${absInput}: error: ${reason}`);
-    process.exit(1);
-  }
-  process.exit(0);
-}
-
-let emittedWasmPath: string | undefined;
-if (emitWasm) {
-  const wasmPath = resolve(dir, `${name}.wasm`);
-  writeFileSync(wasmPath, result.binary);
-  console.log(`${wasmPath}  (${result.binary.byteLength} bytes)`);
-  emittedWasmPath = wasmPath;
-}
-
-if (emitWat) {
-  const watPath = resolve(dir, `${name}.wat`);
-  if (result.wat) {
-    writeFileSync(watPath, result.wat);
-    console.log(`${watPath}  (${result.wat.length} chars)`);
-  } else {
-    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
-    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
+    return false;
   }
 }
 
-if (emitDts) {
-  const dtsPath = resolve(dir, `${name}.d.ts`);
-  writeFileSync(dtsPath, result.dts);
-  console.log(`${dtsPath}  (${result.dts.length} chars)`);
+async function publish(result: CompileResult, answer?: DriverAnswer): Promise<boolean> {
+  functions?.flush();
+  /** The programs for linear memory and for this machine, if they were asked for. */
+  const { linear, native: ownModule } = result;
+
+  const printDiagnostic = (e: (typeof result.errors)[number]): void => {
+    const severity = e.severity === "warning" ? "warning" : "error";
+    // #1929 — prefer the diagnostic's own source file when present (multi-file
+    // compiles report errors from imported files, not just the entry).
+    const where = e.file === undefined ? absInput : sourceFilePath(e.file, absInput);
+    console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
+  };
+
+  for (const { success, errors } of [result, linear, ownModule].filter((one) => one !== undefined)) {
+    if (success) continue;
+    for (const e of errors) printDiagnostic(e);
+    return false;
+  }
+
+  // #6794 — a successful compile can still carry error-severity diagnostics: the
+  // compiler TOLERATES type errors codegen does not depend on (e.g. TS2678 on a
+  // `switch` case that can never match). They were dropped here, so the CLI
+  // wrote its artifacts, printed nothing and exited 0. Print them; the exit code
+  // stays 0 because the emitted module is valid (policy documented in docs/cli.md).
+  const toleratedErrors = result.errors.filter((e) => e.severity !== "warning");
+  for (const e of toleratedErrors) printDiagnostic(e);
+  if (toleratedErrors.length > 0) {
+    console.error(`note: ${toleratedErrors.length} error-severity diagnostic(s) above did not block compilation.`);
+  }
+
+  // The warnings, e.g. that wasm-opt is not available. Error-severity entries were printed above.
+  //
+  // #2603 follow-up — collapse identical warning messages to a single line. A Node
+  // global / builtin used N times (e.g. `process` without `--emulate node`)
+  // otherwise prints N identical "Cannot find name 'X'" warnings. Dedupe by message
+  // text (first-seen order preserved), appending a count when it repeated.
+  const warnCounts = new Map<string, number>();
+  for (const e of result.errors) {
+    if (e.severity !== "warning") continue;
+    warnCounts.set(e.message, (warnCounts.get(e.message) ?? 0) + 1);
+  }
+  for (const [msg, count] of warnCounts) {
+    console.error(count > 1 ? `warning: ${msg} (${count}×)` : `warning: ${msg}`);
+  }
+  // #3338 — refuse to publish an invalid primary artifact. `result.success`
+  // means codegen completed, NOT that the binary validates: on wasm-opt failure
+  // the optimizer emits a warning and preserves the original (possibly invalid)
+  // bytes (src/optimize.ts), and `--no-optimize` ships raw codegen with no
+  // validator at all. Without this guard the CLI exits 0 and writes an
+  // uninstantiable `.wasm` (plus `.wat`/`.d.ts`/imports helper). Validate the
+  // final binary once here — before the `--wat` stdout path and before any
+  // output file is written — so a malformed artifact never escapes with a
+  // success exit code. Optimizer-availability warnings stay nonfatal because the
+  // preserved binary they fall back to still reaches this check and validates.
+  // (#4420) Shared with the compiler's `validate` gate and the optimizer's
+  // own output check — `validateEmittedBinary` owns the validate-then-recover-the-
+  // engine-detail idiom (including the BufferSource cast TS 5.7+ requires).
+  // (#6776) The compile gate is now on by default, so a codegen-invalid module
+  // already failed above with its `invalid-module` error. This check stays for
+  // the FINAL artifact, after the optimizer.
+  const { validateEmittedBinary } = await import("./optimize.js");
+  const cliValidation = validateEmittedBinary(result.binary);
+  if (!cliValidation.valid) {
+    console.error(
+      `${absInput}: error: emitted WebAssembly failed validation and was not written` +
+        (cliValidation.detail ? ` — ${cliValidation.detail}` : ""),
+    );
+    return false;
+  }
+
+  let performance: PerformanceReport | undefined;
+  try {
+    performance = cliPerformanceReport(result, absInput, cpuProfile);
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    return false;
+  }
+
+  if (explainMode !== undefined) {
+    const { formatCompileExplanation } = await import("./index.js");
+    if (!result.explanation) {
+      console.error(`${absInput}: error: compiler did not produce an explanation record`);
+      return false;
+    }
+    await print(
+      explainMode === "json"
+        ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
+        : formatCompileExplanation(result.explanation) +
+            (performance ? `\n${formatPerformanceReport(performance)}` : ""),
+    );
+    return true;
+  }
+
+  if (watOnly) {
+    await print(result.wat);
+    return true;
+  }
+
+  mkdirSync(dir, { recursive: true });
+  if (native) return writeProgram(result.binary, answer);
+  return writeWasm(result, performance, answer);
 }
 
-{
-  const helperPath = resolve(dir, `${name}.imports.js`);
-  writeFileSync(helperPath, result.importsHelper);
-  console.log(`${helperPath}  (${result.importsHelper.length} chars)`);
-}
+async function writeWasm(
+  result: CompileResult,
+  performance: PerformanceReport | undefined,
+  answer?: DriverAnswer,
+): Promise<boolean> {
+  const { linear, native: ownModule } = result;
+  const bytes = component ? result.component : result.binary;
+  if (!bytes) {
+    console.error("error: missing requested component");
+    return false;
+  }
+  const files: { path: string; data: string | Uint8Array; label?: string }[] = [];
+  function add(suffix: string, data: string | Uint8Array, label?: string, base = name) {
+    files.push({ path: resolve(dir, base + suffix), data, label });
+  }
+  add(".wasm", bytes);
+  if (result.componentJspi) add(".jspi.json", JSON.stringify(result.componentJspi, null, 2) + "\n", "");
+  if (result.regExpModule) add(".regexp.wasm", result.regExpModule);
+  if (result.libraryModule) {
+    const { name: lib, binary } = result.libraryModule;
+    add(".wasm", binary, `${binary.byteLength} bytes, the same for other programs`, lib);
+  }
+  if (wit && result.wit) add(".wit", result.wit);
+  if (linear) {
+    add(".linear.wasm", linear.binary);
+    add(".linear.imports.js", linear.importsHelper);
+  }
+  if (result.wat) add(".wat", result.wat);
+  if (emitDts && !component) add(".d.ts", result.dts);
+  if (!component) add(".imports.js", result.importsHelper);
+  if (performance) add(".performance.json", JSON.stringify(performance) + "\n", performanceSummary(performance));
 
-if (performance) {
-  const reportPath = resolve(dir, `${name}.performance.json`);
-  writeFileSync(reportPath, `${JSON.stringify(performance)}\n`);
-  console.log(`${reportPath}  (${performanceSummary(performance)})`);
-}
+  const conflict = profileConflict(
+    nativeOptions.profile,
+    files.map(({ path }) => path),
+  );
+  if (conflict) {
+    console.error(`error: ${conflict}`);
+    return false;
+  }
+  for (const { path, data, label } of files) {
+    writeFileSync(path, data);
+    const description = label ?? (typeof data === "string" ? `${data.length} chars` : `${data.byteLength} bytes`);
+    console.log(description ? `${path}  (${description})` : path);
+  }
 
-if (emitWit && result.wit) {
-  const witPath = resolve(dir, `${name}.wit`);
-  writeFileSync(witPath, result.wit);
-  console.log(`${witPath}  (${result.wit.length} chars)`);
-}
+  // Last, so that all other files are there if clang fails.
+  if (ownModule && !(await writeProgram(ownModule.binary, answer))) return false;
 
-// Post-compile run hint (#1590): every target is pure Wasm, runnable directly
-// under Wasmtime with the proposal flags this compiler emits — gc,
-// function-references, tail-call, exceptions (reference-types is on by
-// default). Do NOT recommend `-W all-proposals=y`: it also enables the
-// stack-switching proposal, which wasmtime 44/45 rejects at module load with
-// "the wasm_stack_switching feature is not supported on this compiler
-// configuration" and exits before running anything (#2511). Suppress with
-// --quiet for scripted use.
-const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
-  .filter(({ module }) => module !== "wasi_snapshot_preview1" && !linkedNamespaces.has(module))
-  .map(({ module, name }) => `${module}.${name}`);
-if (toProvide.length > 0) {
-  console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
-} else if (!quiet && emittedWasmPath) {
-  console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
+  // Post-compile run hint (#1590): every target is pure Wasm, runnable directly
+  // under Wasmtime with the proposal flags this compiler emits — gc,
+  // function-references, tail-call, exceptions (reference-types is on by
+  // default). Do NOT recommend `-W all-proposals=y`: it also enables the
+  // stack-switching proposal, which wasmtime 44/45 rejects at module load with
+  // "the wasm_stack_switching feature is not supported on this compiler
+  // configuration" and exits before running anything (#2511). Suppress with
+  // --quiet for scripted use.
+  const { libraryModule } = result;
+  // Components expose their dependencies through WIT.
+  const imported = component
+    ? []
+    : libraryModule
+      ? result.imports
+      : WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource));
+  const toProvide = imported
+    .filter(({ module }) => module !== "wasi_snapshot_preview1")
+    .map(({ module, name }) => `${module}.${name}`);
+  if (libraryModule && !quiet) {
+    console.log(
+      `Pass the bytes of ${libraryModule.name}.wasm as options.libraryModule to instantiateBytes in ${name}.imports.js.`,
+    );
+  }
+  if (toProvide.length > 0) {
+    console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
+  } else if (!quiet && result.regExpModule) {
+    console.log(
+      `Pass the bytes of ${name}.regexp.wasm as options.regExpModule to instantiateBytes in ${name}.imports.js.`,
+    );
+  } else if (!quiet && threads) {
+    console.log("\nTo run it with more threads: startHelpers from @loopdive/js2/threads, in Node or a web page");
+  } else if (!quiet && (!component || target === "wasi") && !libraryModule) {
+    console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${files[0]!.path}`);
+  }
+
+  return true;
 }

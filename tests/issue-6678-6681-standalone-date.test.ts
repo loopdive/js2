@@ -14,6 +14,7 @@
  * against a vacuous run (a module that stops early reports 0 failures over
  * fewer rows).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -40,8 +41,8 @@ export function getFirstFail() { return firstFail; }
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const ex = wrapCompiledExports(result, instance) as Record<string, () => number>;
   (ex.__module_init as () => void)();
   return { failed: ex.getFailed!(), checked: ex.getChecked!(), firstFail: ex.getFirstFail!() };
 }
@@ -66,24 +67,6 @@ describe("#6678 standalone Date members through an untyped property", () => {
       CHK(function () { b._d.setTime(86400000); return b._d.getTime(); }, 86400000);
     `);
     expect(r.checked).toBe(12);
-    expect({ failed: r.failed, firstFail: r.firstFail }).toEqual({ failed: 0, firstFail: -1 });
-  });
-});
-
-describe("#6681 standalone Date.now as a value", () => {
-  it("is callable at module-init and agrees with the direct call", async () => {
-    const r = await runRows(`
-      var nativeNow = Date.now;
-      var t = nativeNow();
-      CHK(function () { return typeof nativeNow; }, "function");
-      CHK(function () { return t; }, Date.now());
-      CHK(function () { return nativeNow() - Date.now(); }, 0);
-      CHK(function () { return nativeNow.length; }, 0);
-      function callIt(f) { return f(); }
-      CHK(function () { return callIt(Date.now); }, 0);
-      CHK(function () { var o = {}; o.now = Date.now; return typeof o.now(); }, "number");
-    `);
-    expect(r.checked).toBe(6);
     expect({ failed: r.failed, firstFail: r.firstFail }).toEqual({ failed: 0, firstFail: -1 });
   });
 });

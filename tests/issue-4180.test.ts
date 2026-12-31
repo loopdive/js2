@@ -26,8 +26,8 @@
  * The `__anon_*` cases below pin that it does not.
  */
 import { describe, expect, it } from "vitest";
+import { buildCompiledImports } from "../src/runtime.js";
 import { compile } from "../src/index.ts";
-import { isDescriptorTranscribableStruct } from "../src/codegen/property-descriptor-shape.ts";
 
 type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown };
 
@@ -35,35 +35,11 @@ type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown };
 async function runStandalone(src: string): Promise<unknown> {
   const r = (await compile(src, { fileName: "t.ts", target: "standalone" })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, buildCompiledImports(r as any, { dateNow: Date.now }));
   return (instance.exports as { test?: () => unknown }).test?.();
 }
 
-const f = (name: string) => ({ name, type: { kind: "externref" } as const, mutable: true });
-
 describe("#4180 descriptor-struct transcription gate", () => {
-  describe("isDescriptorTranscribableStruct", () => {
-    it("transcribes an object-literal struct even with no descriptor field", () => {
-      // `{foo: 1}` is a valid (empty) descriptor, not a TypeError — its fields
-      // ARE its own properties, so transcription is faithful.
-      expect(isDescriptorTranscribableStruct("__anon_3", [f("foo")])).toBe(true);
-    });
-
-    it("transcribes a NAMED struct that carries a descriptor field", () => {
-      // `function D() { this.value = 1 }` — a genuine descriptor carrier.
-      expect(isDescriptorTranscribableStruct("D", [f("value")])).toBe(true);
-      expect(isDescriptorTranscribableStruct("D", [f("other"), f("get")])).toBe(true);
-    });
-
-    it("REFUSES a builtin representation struct", () => {
-      expect(isDescriptorTranscribableStruct("__vec_externref", [f("length"), f("data")])).toBe(false);
-      expect(isDescriptorTranscribableStruct("__Date", [f("timestamp")])).toBe(false);
-      expect(isDescriptorTranscribableStruct("__subview_i8_byte", [f("length"), f("data"), f("byteOffset")])).toBe(
-        false,
-      );
-    });
-  });
-
   it("an ARRAY descriptor carrier is read as an object (15.2.3.6-3-34 shape)", async () => {
     // Before: the descriptor became {length, data} and obj.property was
     // undefined with all-false attributes.

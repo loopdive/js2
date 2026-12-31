@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -208,7 +209,7 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    expect((instance.exports.test as () => number)()).toBe(42);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
   });
 
   it("specializes a static namespace member and drops its now-unused import", () => {
@@ -280,7 +281,7 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    expect((instance.exports.test as () => number)()).toBe(43);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(43);
   });
 
   it("ignores type-only namespace references when tracing runtime member liveness", async () => {
@@ -315,7 +316,7 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    expect((instance.exports.test as () => number)()).toBe(42);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(42);
   });
 
   it("revisits a partially specialized namespace when an outer helper retains its whole value", () => {
@@ -339,6 +340,23 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(provider).toContain("function retainedAfterEscape");
     expect(provider).toContain("function retainedOuterHelper");
     expect(provider).toContain("function retainedOuterLeaf");
+  });
+
+  it("(#8896) names no module that it leaves out of the graph", () => {
+    const root = fixture({
+      "entry.ts": `import { run } from "./barrel.js"; export const test = run;`,
+      "barrel.ts": `
+        import { run, spare } from "./provider.js";
+        import { unused } from "./unused.js";
+        export * from "./star.js";
+        export { run, spare, unused };`,
+      "provider.ts": `export const run = 1; export const spare = 2;`,
+      "unused.ts": `export const unused = 99;`,
+      "star.ts": `export const star = 100;`,
+    });
+    const barrel = graphContent(graph(root, true), "barrel.ts");
+    expect(barrel).not.toMatch(/unused|star/);
+    expect(barrel).toContain("export { run, spare };");
   });
 
   it("compiles and executes a transitive named-demand graph with the same dynamic result", async () => {
@@ -365,8 +383,8 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    expect((instance.exports.test as (input: number) => number)(1)).toBe(42);
-    expect((instance.exports.test as (input: number) => number)(9)).toBe(50);
+    expect((wrapCompiledExports(result, instance).test as (input: number) => number)(1)).toBe(42);
+    expect((wrapCompiledExports(result, instance).test as (input: number) => number)(9)).toBe(50);
   });
 
   it("initializes an object imported through a cyclic generated-style barrel", async () => {
@@ -398,7 +416,7 @@ describe("#1058 consumer-driven pure barrels", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    expect((instance.exports.test as () => number)()).toBe(1456);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(1456);
   });
 
   it("compiles type-only declarations nested in a runtime namespace", async () => {

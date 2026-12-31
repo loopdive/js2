@@ -25,7 +25,7 @@
 // only coercion method is `valueOf`.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { wrapExports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(src: string, options: Record<string, unknown> = {}): Promise<any> {
   const result: any = await compile(src, {
@@ -37,7 +37,7 @@ async function run(src: string, options: Record<string, unknown> = {}): Promise<
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return wrapExports(wrapCompiledExports(result, instance), { signatures: result.exportSignatures });
 }
 
 /** Compile `body` as the whole of an exported `f()` and call it. */

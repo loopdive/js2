@@ -15,10 +15,6 @@ import { irTypeKey } from "../src/ir/type-key.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { irBindingKey } from "../src/ir/declared-types.js";
 import { lowerIrTypeToValType, type IrLowerResolver } from "../src/ir/lower.js";
-import { attachIrPhysicalRefTypeRefs } from "../src/legacy/ir-bridge/physical-ref-support.js";
-import { attachIrStringCarrier } from "../src/legacy/ir-bridge/string-carrier.js";
-import { attachIrVecLayouts } from "../src/legacy/ir-bridge/vec-layout.js";
-import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { buildIrUnitInventory, createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { ProgramAbiMap } from "../src/ir/program/abi.js";
 import { createEmptyModule } from "../src/ir/types.js";
@@ -124,23 +120,6 @@ describe("nominal index-free support references", () => {
     Object.assign(readSlot, { slots: [{ index: 0, name: "slot", type: { kind: "externref" } }] });
     Object.assign(readSlot.blocks[0]!.instrs[0]!, { kind: "slot.read", slotIndex: 0 });
     expect(verify(readSlot)).toContain("slot.read does not support support-ref flow");
-  });
-  it("preserves the leaf without calling a physical attachment allocator", () => {
-    const fn = forward();
-    expect(
-      attachIrPhysicalRefTypeRefs(fn, () => {
-        throw new Error("must not resolve support-ref as raw physical ref");
-      }),
-    ).toBe(fn);
-    expect(attachIrStringCarrier(fn, ref).function.params[0]!.type).toBe(B);
-    expect(
-      attachIrVecLayouts(fn, () => {
-        throw new Error("must not allocate a vector");
-      }).function.params[0]!.type,
-    ).toBe(B);
-    expect(verifyIrBackendLegality(fn, "wasmgc")).toEqual([]);
-    for (const backend of ["linear", "bytecode", "porffor"] as const)
-      expect(verifyIrBackendLegality(fn, backend).some((error) => error.message.includes("support-ref"))).toBe(true);
   });
   it("resolves through two real ABI/ledger layouts without index-bearing source types", () => {
     const source = ts.createSourceFile(

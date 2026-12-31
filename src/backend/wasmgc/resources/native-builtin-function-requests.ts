@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
@@ -13,6 +14,7 @@ import {
   nativeStringLiteralReservationInventory,
   type NativeStringLiteralBinding,
   type NativeStringLiteralReservations,
+  nativeStringLiteralInstrs,
 } from "./native-string-literals.js";
 import {
   assertNativeRealmRequirementsIssued,
@@ -110,10 +112,18 @@ export interface NativeBuiltinFunctionRequirements {
    * (`freeze`, `seal`, `isFrozen`, `isSealed`) and (#8005) for Reflect.ownKeys.
    */
   readonly completeOwnKeys?: true;
+  /** (#9011) The program lists the string keys of any object, the global object's too. */
+  readonly listsStringKeys?: true;
+  /** (#9787) Whether the program seals or freezes objects: the global object by the keys it stores. */
+  readonly setsIntegrity?: true;
+  /** (#9218) The program makes further realms, whose functions this realm's lookups can meet. */
+  readonly makesRealms?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
   /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
   readonly forInKeys?: true;
+  /** (#8162) The program can make a module namespace object. */
+  readonly moduleBindings?: true;
   /** (#9190) The program asks which objects the realm made. */
   readonly brandsBuiltIns?: true;
   /** (#9262) The program freezes the built-ins when it starts. */
@@ -211,10 +221,14 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
   const flags = [
+    "makesRealms",
     "completeOwnNames",
     "completeOwnKeys",
+    "listsStringKeys",
+    "setsIntegrity",
     "nonExtensibleObjects",
     "forInKeys",
+    "moduleBindings",
     "brandsBuiltIns",
     "freezesBuiltIns",
   ] as const;
@@ -433,6 +447,18 @@ export const stringLayout = (
   { requests }: { readonly requests: NativeBuiltinFunctionRequests },
 ) => nativeBuiltinFunctionRequestDependencies(tx, requests).strings.layout;
 
+/** The externref of a realm string literal. */
+export function literalKey(
+  tx: PhysicalModuleReservations,
+  { kernel }: { readonly kernel: { readonly requests: NativeBuiltinFunctionRequests } },
+) {
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  return (text: string): NeutralInstr[] => [
+    ...nativeStringLiteralInstrs(tx, strings, text),
+    { op: "value.from_object" },
+  ];
+}
+
 interface PublicOwner {
   readonly tx: PhysicalModuleReservations;
   readonly realm: NativeRealmRequirements;
@@ -443,59 +469,6 @@ interface PublicOwner {
 const publicOwners = new WeakMap<NativePublicBuiltinFunctionRequests, PublicOwner>();
 function publicLiterals(tx: PhysicalModuleReservations, owner: PublicOwner) {
   return literalBindings(tx, owner.dependencies.strings, heldCatalogRowTexts(heldCatalogRows(owner.realm.description)));
-}
-export function declareNativePublicBuiltinFunctionRequests(
-  tx: PhysicalModuleReservations,
-  realm: NativeRealmRequirements,
-  dependencies: NativeBuiltinFunctionRequestDependencies,
-): NativePublicBuiltinFunctionRequests {
-  if (tx.state !== "reserving") fail("public declaration requires reservation phase");
-  assertNativeRealmRequirementsIssued(realm);
-  authenticate(tx, dependencies);
-  const key = realm.description.key + ":public-builtins";
-  const intrinsics = Object.freeze(
-    heldCatalogRows(realm.description).flatMap((intrinsic) => {
-      if (!intrinsic.callable) return [];
-      if (!Number.isSafeInteger(intrinsic.callable.length) || intrinsic.callable.length < 0)
-        fail("dynamic or infinite public builtin length needs its actual algorithm owner");
-      return [
-        Object.freeze({
-          intrinsic: intrinsic as NativePublicBuiltinFunctionRequest["intrinsic"],
-          signatureId: key + ":signature:" + intrinsic.id,
-          metadataId: key + ":metadata:" + intrinsic.id,
-        }),
-      ];
-    }),
-  );
-  const requests: NativeClosureDeclarationRequirements["requests"] = freezeData(
-    intrinsics.flatMap((row) => [
-      {
-        kind: "signature" as const,
-        id: row.signatureId,
-        allocationMode: "support" as const,
-        params: [{ kind: "externref" as const }, { kind: "ref" as const, typeKey: dependencies.arguments.carrier.key }],
-        results: [{ kind: "externref" as const }],
-      },
-      {
-        kind: "metadata" as const,
-        id: row.metadataId,
-        signatureId: row.signatureId,
-        key: key + ":intrinsic:" + row.intrinsic.id,
-        name: row.intrinsic.callable.initialName,
-        length: row.intrinsic.callable.length,
-      },
-    ]),
-  );
-  const pack = Object.freeze({
-    realm,
-    key,
-    intrinsics,
-    requests,
-    referenceTypes: Object.freeze([dependencies.arguments.carrier]),
-  });
-  const pending = { tx, realm, dependencies, identities: Object.freeze({ ...dependencies }), literals: [] };
-  publicOwners.set(pack, { ...pending, literals: publicLiterals(tx, pending) });
-  return pack;
 }
 export function requireNativePublicBuiltinFunctionRequests(
   tx: PhysicalModuleReservations,
@@ -529,13 +502,6 @@ export function requireNativeBuiltinFunctionRequestIssuer(
     return requireNativePublicBuiltinFunctionRequests(tx, pack as NativePublicBuiltinFunctionRequests);
   return fail("foreign or copied request issuer family");
 }
-export function nativePublicBuiltinFunctionRequestDependencies(
-  tx: PhysicalModuleReservations,
-  pack: NativePublicBuiltinFunctionRequests,
-): NativeBuiltinFunctionRequestDependencies {
-  requireNativePublicBuiltinFunctionRequests(tx, pack);
-  return publicOwners.get(pack)!.identities;
-}
 
 type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & {
   readonly properties?: readonly { readonly key: string | number }[];
@@ -552,7 +518,7 @@ function holdsCompleteRow({ identityOnly, properties }: HeldOwnKeys, row: Native
  * The held catalog rows a complete own-key query must refuse because the realm did not seed all of their keys: the
  * string keys for a full own-name query, or with `allKeys` (the Object integrity walk) every key, Symbols
  * included, of every row and of the realm root (Object.prototype, its held keys the root's properties and the
- * Object.prototype methods). That walk also reads or sets the attributes of every key, which an identity-only row's
+ * Object.prototype methods). The integrity walk also reads or sets the attributes of every key, which an identity-only row's
  * catalog does not list completely and a fixed row's must keep: it refuses those rows whole. (#8547) A row that stores its
  * complete list is refused by neither: its fixed mark aborts a define.
  */
@@ -569,11 +535,7 @@ function partialOwnKeyRows(
         .map(({ initialName }) => ({ key: initialName })),
     ],
   };
-  const rows: readonly HeldOwnKeys[] = [
-    ...requests.intrinsics,
-    ...(requests.objects ?? []),
-    ...(allKeys ? [root] : []),
-  ];
+  const rows: readonly HeldOwnKeys[] = [...requests.intrinsics, ...(requests.objects ?? []), root];
   return rows.flatMap((held) => {
     const row = NATIVE_REALM_CATALOG.intrinsics.find(
       ({ id, callable }) =>

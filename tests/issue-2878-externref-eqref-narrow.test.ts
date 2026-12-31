@@ -25,53 +25,6 @@ import { describe, it, expect } from "vitest";
 // order before we reach into the coercion helpers (importing the coercion
 // modules standalone trips a module-init cycle).
 import { compile } from "../src/index.js";
-import { coercionPlan } from "../src/codegen/coercion-plan.js";
-import { coercionInstrs } from "../src/codegen/type-coercion.js";
-
-// The abstract `eq` heap type, encoded as -19 in signed LEB128 (matches the
-// EQ_HEAP_TYPE constant used across codegen for anyref→eqref narrowing).
-const EQ_HEAP_TYPE = -19;
-
-describe("#2878 — externref → eqref coercion narrows to `eq`", () => {
-  it("coercionPlan(externref → eqref) narrows anyref to eqref (not a bare any.convert_extern)", () => {
-    const plan = coercionPlan(
-      { kind: "externref" },
-      { kind: "eqref" },
-      {
-        boxNumberIdx: null,
-        unboxNumberIdx: null,
-      },
-    );
-    expect(plan).not.toBeNull();
-    expect(plan!.lossy).toBeFalsy();
-    expect(plan!.instrs).toEqual([{ op: "any.convert_extern" }, { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE }]);
-  });
-
-  it("coercionPlan(externref → anyref) stays a bare any.convert_extern (no over-narrowing)", () => {
-    const plan = coercionPlan(
-      { kind: "externref" },
-      { kind: "anyref" },
-      {
-        boxNumberIdx: null,
-        unboxNumberIdx: null,
-      },
-    );
-    expect(plan).not.toBeNull();
-    expect(plan!.instrs).toEqual([{ op: "any.convert_extern" }]);
-  });
-
-  it("coercionInstrs(externref → eqref) delegates the narrowing", () => {
-    // coercionInstrs delegates externref→eqref to coercionPlan; the emitted
-    // sequence must end with the `eq` ref.cast so an eqref-slot store validates.
-    const instrs = coercionInstrs({ funcMap: new Map() } as never, { kind: "externref" }, { kind: "eqref" });
-    expect(instrs).toEqual([{ op: "any.convert_extern" }, { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE }]);
-  });
-
-  it("coercionInstrs(externref → anyref) is unchanged", () => {
-    const instrs = coercionInstrs({ funcMap: new Map() } as never, { kind: "externref" }, { kind: "anyref" });
-    expect(instrs).toEqual([{ op: "any.convert_extern" }]);
-  });
-});
 
 describe("#2878 — standalone ToPrimitive / member shapes compile to valid Wasm", () => {
   // Broad guard: these object/method/member-write shapes go through the

@@ -19,6 +19,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /** env imports leaked by the compiled module (must be empty in standalone). */
 function envImports(result: Awaited<ReturnType<typeof compile>>): string[] {
@@ -30,7 +32,7 @@ async function runStandalone(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "t.ts", target: "wasi" });
   expect(result.success, `compile failed: ${result.errors?.map((e) => e.message).join("; ")}`).toBe(true);
   expect(envImports(result), "standalone module must leak no env imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   const ret = (instance.exports as Record<string, () => unknown>).test?.();
   return ret;
 }
@@ -75,20 +77,6 @@ const SYNC_CUSTOM_ITERABLE_ARR = `
   }
 `;
 
-const ASYNC_FOR_AWAIT_SYNC_BACKED = `
-  export async function test(): Promise<number> {
-    const it = {
-      [Symbol.iterator]() {
-        let i = 0;
-        return { next() { return i < 3 ? { value: i++, done: false } : { value: undefined, done: true }; } };
-      }
-    };
-    let sum = 0;
-    for await (const x of it) sum += x;
-    return sum;
-  }
-`;
-
 describe("#2038 — standalone native {next()} iterator carrier", () => {
   it("sync for-of over a custom {next()} iterable sums correctly (standalone)", async () => {
     expect(await runStandalone(SYNC_CUSTOM_ITERABLE)).toBe(3);
@@ -96,10 +84,6 @@ describe("#2038 — standalone native {next()} iterator carrier", () => {
 
   it("sync for-of over a custom iterable backed by an array (standalone)", async () => {
     expect(await runStandalone(SYNC_CUSTOM_ITERABLE_ARR)).toBe(60);
-  });
-
-  it("async for await over a sync-backed custom iterable (standalone, no env imports)", async () => {
-    expect(await runStandalone(ASYNC_FOR_AWAIT_SYNC_BACKED)).toBe(3);
   });
 
   it("matches JS-host mode for the custom-iterable for-of", async () => {
@@ -114,12 +98,29 @@ describe("#2038 — standalone native {next()} iterator carrier", () => {
       ),
     ).toBe(10);
   });
+});
 
-  it("array for await stays standalone-clean (no regression)", async () => {
-    expect(
-      await runStandalone(
-        `export async function test(): Promise<number> { let s = 0; for await (const x of [1, 2, 3]) s += x; return s; }`,
-      ),
-    ).toBe(6);
-  });
+describe("#2038 standalone native {next()} iterator carrier", () => {
+  itAnswersAsNode([
+    [
+      "async for await over a sync-backed custom iterable (standalone, no env imports)",
+      `export async function test(): Promise<number> {
+  const it = {
+    [Symbol.iterator]() {
+      let i = 0;
+      return { next() { return i < 3 ? { value: i++, done: false } : { value: undefined, done: true }; } };
+    }
+  };
+  let sum = 0;
+  for await (const x of it) sum += x;
+  return sum;
+}`,
+      { test: [] },
+    ],
+    [
+      "array for await stays standalone-clean (no regression)",
+      "export async function test(): Promise<number> { let s = 0; for await (const x of [1, 2, 3]) s += x; return s; }",
+      { test: [] },
+    ],
+  ]);
 });

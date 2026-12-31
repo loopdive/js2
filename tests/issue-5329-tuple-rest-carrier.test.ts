@@ -46,7 +46,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { compileProject, type CompileResult } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -71,11 +71,10 @@ async function compileFixture(files: Record<string, string>, entry: string): Pro
 
 async function instantiate(result: CompileResult): Promise<WebAssembly.Exports> {
   const imports = buildCompiledImports(result, {}) as Record<string, unknown> & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   (imports.setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (imports.__setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(result, instance);
 }
 
 const DEP = `
@@ -128,7 +127,7 @@ export function restLength(): number {
 
 describe("#5329 tuple-typed rest parameter carrier", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("produces a module that validates and calls the closure with its tuple", async () => {
+  it("produces a module that validates and calls the closure with its tuple", async () => {
     const result = await compileFixture({ "dep.ts": DEP, "main.ts": ENTRY }, "main.ts");
     // Before the fix this compile FAILED outright: `__call_fn_0` was emitted one
     // operand short and the emitted module was rejected by validation.
@@ -142,7 +141,7 @@ describe("#5329 tuple-typed rest parameter carrier", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps the closure reachable through the host dispatcher", async () => {
+  it("keeps the closure reachable through the host dispatcher", async () => {
     const result = await compileFixture({ "dep.ts": DEP, "main.ts": ENTRY }, "main.ts");
     expect(result.success).toBe(true);
     const exports = await instantiate(result);

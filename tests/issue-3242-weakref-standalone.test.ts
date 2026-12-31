@@ -15,7 +15,7 @@ import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
 async function compileStandalone(src: string) {
-  const r = await compile(src, { target: "standalone", emitText: true });
+  const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   return r;
 }

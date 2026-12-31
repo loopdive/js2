@@ -15,7 +15,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4616-date.ts",
     skipSemanticDiagnostics: true,
   });
@@ -37,7 +36,7 @@ describe("#4616 Date carrier ToPrimitive/constructor", () => {
   });
 
   // standalone gap #8076: `value.constructor === Date` is false for a Date carrier
-  it.fails("value.constructor === Date holds for the carrier", async () => {
+  it("value.constructor === Date holds for the carrier", async () => {
     const exp = await run(`
       export function t(): string {
         const value: any = new Date(5);

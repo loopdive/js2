@@ -18,6 +18,17 @@ export const sourcePanes = (sources) =>
     ),
   );
 
+/** Buttons of which one is pressed. `choose` gets its item. */
+export function choice(items, label, choose) {
+  const buttons = items.map((item) => element("button", { type: "button", textContent: label(item) }));
+  const press = (index) => {
+    buttons.forEach((button, each) => button.setAttribute("aria-pressed", each === index));
+    choose(items[index]);
+  };
+  buttons.forEach((button, index) => button.addEventListener("click", () => press(index)));
+  return { buttons, press };
+}
+
 const heading = ({ title, about }, scope) =>
   element("th", { scope }, title, ...(about ? [element("span", { textContent: about })] : []));
 
@@ -61,23 +72,30 @@ export const pressesOf =
 
 const compressed = (bytes) => (bytes < 10_000 ? `${(bytes / 1000).toFixed(1)} kB` : kilobytes(bytes));
 
-/** The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. */
-export function figuresTable(builds, { builds: made, measured }) {
-  const columns = ["Files", "Size, compressed", "Cold", "Warm"].map((title) => ({ title }));
+/**
+ * The figures of `builds`, `{ id, title, about }`, as index.json has them. `show` puts other times into the table. A
+ * build without files there is a program that a page cannot load. The warm times are compared with those of `base`.
+ */
+export function figuresTable(builds, { builds: made, measured }, base = { id: "javascript", name: "JavaScript" }) {
+  const columns = ["Cold", "Warm", "Size, compressed", "Files"].map((title) => ({ title }));
   const { node, cells } = table("Build", columns, builds);
   const show = (times) =>
     builds.forEach(({ id }, row) => {
       if (!times[id]) return;
       const { cold, warm } = times[id];
-      const factor = Number((warm / times.javascript.warm).toPrecision(2)).toLocaleString("en-US");
-      const compared = id === "javascript" ? [] : [element("span", { textContent: `${factor} × JavaScript` })];
-      cells[row][2].textContent = duration(cold);
-      cells[row][3].replaceChildren(duration(warm / 1000), ...compared);
+      const factor = Number((warm / times[base.id].warm).toPrecision(2)).toLocaleString("en-US");
+      const compared = id === base.id ? [] : [element("span", { textContent: `${factor} × ${base.name}` })];
+      cells[row][0].textContent = duration(cold);
+      cells[row][1].replaceChildren(duration(warm / 1000), ...compared);
     });
   builds.forEach(({ id }, row) => {
-    const { files } = made[id];
-    cells[row][0].textContent = files.length;
-    cells[row][1].textContent = compressed(files.reduce((sum, { gzipBytes }) => sum + gzipBytes, 0));
+    const files = made[id]?.files;
+    if (!files) {
+      for (const cell of cells[row].slice(2)) cell.textContent = "–";
+      return;
+    }
+    cells[row][3].textContent = files.length;
+    cells[row][2].textContent = compressed(files.reduce((sum, { gzipBytes }) => sum + gzipBytes, 0));
   });
   show(measured.times);
   const { engine, processor, samples, date } = measured;

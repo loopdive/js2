@@ -15,6 +15,8 @@ export interface ColdArmPlan {
   scratch: number[];
   outputs: number[];
   result: Uint8Array;
+  /** The helper returns a flag below the live locals for this one outer void label. */
+  resume?: number;
   accesses: { off: number; end: number; op: number; index: number }[];
 }
 
@@ -134,6 +136,7 @@ function initialized(
 }
 
 function planArm(
+  body: Uint8Array,
   flow: Flow[],
   first: number,
   stop: number,
@@ -142,20 +145,40 @@ function planArm(
 ): ColdArmPlan | undefined {
   const start = flow[first]!.off;
   const end = flow[stop]!.off;
-  if (end - start < 48) return;
+  // Even a short fallback can carry a complete dynamic operation. Reserve
+  // enough space for the call before computing its local traffic.
+  if (end - start < 20) return;
   const accesses: ColdArmPlan["accesses"] = [];
   const reads = new Set<number>();
   const writes = new Set<number>();
+  let resume: number | undefined,
+    depth = 0;
+  let liveOut = flow[stop]!.live;
   for (let i = first; i < stop; i++) {
     const { targets, local, off, op } = flow[i]!;
-    if (targets?.some((t) => t < first)) return;
+    if (op === 2 || op === 3 || op === 4) depth++;
+    if (op === 11) depth--;
+    if (targets?.some((t) => t < first)) {
+      // A sequence of failed checks can share one exit. Only plain branches
+      // to the end of one void block can resume without a stack payload.
+      if ((op !== 12 && op !== 13) || result.length) return;
+      const label = flow[targets[0]!]!;
+      if (label?.op !== 2 || body[label.off + 1] !== 0x40) return;
+      const at = new Reader(body);
+      at.pos = off + 1;
+      const outer = at.u32() - depth;
+      if (resume !== undefined && resume !== outer) return;
+      resume = outer;
+      liveOut |= flow[label.end + 1]!.live;
+      accesses.push({ off, end: flow[i + 1]!.off, op, index: depth });
+    }
     if (local === undefined) continue;
     accesses.push({ off, end: flow[i + 1]!.off, op, index: local });
     (op === 0x20 ? reads : writes).add(local);
   }
 
   const liveIn = (id: number) => !!(flow[first]!.live & (1n << BigInt(id)));
-  const outputs = [...writes].filter((id) => flow[stop]!.live & (1n << BigInt(id)));
+  const outputs = [...writes].filter((id) => liveOut & (1n << BigInt(id)));
   // Keep even unreachable read-only references as parameters: a non-null
   // parameter turned into a scratch local would require initialization.
   const params = new Set([...reads].filter((id) => !writes.has(id) || liveIn(id)));
@@ -165,7 +188,23 @@ function planArm(
   if (params.size > 24 || outputs.length > 12) return;
   const scratch = [...writes].filter((id) => !params.has(id));
   if (!initialized(flow, first, stop, scratch, outputs, locals)) return;
-  return { start, end, inputs: [...params], scratch, outputs, result, accesses };
+  if (resume !== undefined) {
+    // A scratch reference initialized inside the new block is not
+    // definitely assigned outside it, even on a fallthrough.
+    if (outputs.some((id) => !params.has(id) && locals[id]![0] === 0x64)) return;
+    result = Uint8Array.of(0x7f);
+  }
+  // Budget against the actual replacement in the caller, including local
+  // indices above 127 and the extra continuation branch. Keep the original
+  // threshold for long arms with a large live set.
+  if (end - start < 48) {
+    const localCost = (id: number) => (id < 128 ? 2 : id < 16384 ? 3 : 4);
+    let cost = 4 + (resume === undefined ? 0 : 4);
+    for (const id of params) cost += localCost(id);
+    for (const id of outputs) cost += localCost(id);
+    if (end - start - cost < 16) return;
+  }
+  return { start, end, inputs: [...params], scratch, outputs, result, accesses, resume };
 }
 
 /** For validated bodies, prefer an enclosing complete arm over any nested
@@ -193,7 +232,7 @@ export function coldArmPlans(
     if (type < 0x40 || type >= 0x80) continue;
     const result = type === 0x40 ? new Uint8Array() : body.subarray(off + 1, flow[owner + 1]!.off);
     const stop = a.alternate ?? a.end;
-    const plan = planArm(flow, i + 1, stop, result, locals);
+    const plan = planArm(body, flow, i + 1, stop, result, locals);
     if (plan) {
       plans.push(plan);
       i = stop - 1;

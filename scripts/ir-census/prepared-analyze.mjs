@@ -17,9 +17,8 @@
  * pass in the base run, and those that passed there and no longer do, over the
  * files both runs measured.
  */
-import { readRows } from "./analyze.mjs";
 import { gapKind } from "./gap-kind.mjs";
-import { MECHANISMS, mechanismOf, sourceWithIncludes } from "./prepared-mechanisms.mjs";
+import { MECHANISMS, mechanismOf, readRows, sourceWithIncludes } from "./prepared-mechanisms.mjs";
 
 const table = (head, rows) =>
   [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.join(" | ")} |`)].join(

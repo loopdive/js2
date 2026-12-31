@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -12,9 +13,9 @@ async function instantiate(source: string): Promise<WebAssembly.Exports> {
   expect(result.success, result.success ? "" : result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(result.binary!);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
+  const instance = new WebAssembly.Instance(module, result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(result, instance);
 }
 
 describe("reflected Symbol and Promise constructor statics", () => {
@@ -35,21 +36,15 @@ describe("reflected Symbol and Promise constructor statics", () => {
 
   it("invokes Promise.resolve and Promise.reject after computed carrier reads", async () => {
     const exports = await instantiate(`
-      declare function __drain_microtasks(): void;
       const realm: any = globalThis;
       const ctor: any = realm["Promise"];
       const resolve: any = ctor["resolve"];
       const reject: any = ctor["reject"];
-      let score = 0;
-      export function test(): number {
-        const fulfilled: any = resolve(40);
-        const rejected: any = reject(2);
-        fulfilled.then((value: number) => { score += value; });
-        rejected.catch((reason: number) => { score += reason; });
-        __drain_microtasks();
-        return score;
+      export async function test(): Promise<number> {
+        const rejected: any = reject.call(ctor, 2);
+        return (await resolve.call(ctor, 40)) + (await rejected.catch((reason: number) => reason));
       }
     `);
-    expect((exports.test as () => number)()).toBe(42);
+    expect(await (exports.test as () => Promise<number>)()).toBe(42);
   });
 });

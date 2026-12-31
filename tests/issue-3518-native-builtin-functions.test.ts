@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emitBinary } from "../src/emit/binary.js";
-import type { BuiltinFunctionRuntime } from "./helpers/native-builtin-functions.js";
 import { setImmediate } from "node:timers/promises";
 import {
   builtinFunctionFixture,
-  builtinFunctionRuntime as compileBuiltinFunctionRuntime,
   builtinRequirements,
   completeBuiltinFunctionFixture,
   fillDescriptorDependencies,
@@ -29,7 +26,6 @@ import { requireNativeSourceClosureTypes } from "../src/backend/wasmgc/resources
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { NativeBuiltinFunctionRequirements } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
-import { requireNativeStringLiteral } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { GETTER_SOURCE } from "./helpers/native-descriptor-fixture.js";
@@ -39,13 +35,7 @@ import {
   buildArgumentVectorPushLocals,
   buildArgumentVectorPushBody,
 } from "../src/runtime/wasmgc/values/argument-vector-bodies.js";
-import {
-  declareNativeObjectDescriptorResources,
-  reserveNativeObjectDescriptorResources,
-  fillNativeObjectDescriptorResources,
-} from "../src/backend/wasmgc/resources/native-object-descriptors.js";
-import { requireNativeStringCreateReservations } from "../src/backend/wasmgc/resources/native-string-create.js";
-import { reserveBuiltinStringControl } from "./helpers/native-builtin-function-string-control.js";
+import { fillNativeObjectDescriptorResources } from "../src/backend/wasmgc/resources/native-object-descriptors.js";
 
 const population = (f: ReturnType<typeof builtinFunctionFixture>) => [
   f.module.types.length,
@@ -55,427 +45,6 @@ const population = (f: ReturnType<typeof builtinFunctionFixture>) => [
 ];
 // Yield after synchronous owner checks so Vitest can acknowledge worker reports.
 afterEach(async () => await setImmediate());
-const compiled = new Map<string, ReturnType<typeof compileBuiltinFunctionRuntime>>();
-function builtinFunctionRuntime(offset = false, controls = false) {
-  const key = offset + ":" + controls;
-  let result = compiled.get(key);
-  if (!result) {
-    result = compileBuiltinFunctionRuntime(offset, controls);
-    compiled.set(key, result);
-  }
-  return { ...result, runtime: result.instantiate() };
-}
-function typeError(run: () => unknown, tag: WebAssembly.Tag): WebAssembly.Exception {
-  let caught: unknown;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(WebAssembly.Exception);
-  expect((caught as WebAssembly.Exception).is(tag)).toBe(true);
-  return caught as WebAssembly.Exception;
-}
-describe.each([false, true])("native builtin function objects; displaced=%s", (offset) => {
-  it("classifies ordinary values and source closures between builtin lookups", () => {
-    const { runtime: r } = builtinFunctionRuntime(offset);
-    expect(r.match(null)).toBe(0);
-    const values = [
-      r.functionPrototype(),
-      r.objectPrototype(),
-      r.sourceValue(),
-      r.throwTypeError(),
-      r.undefinedValue(),
-    ];
-    expect(values.map((value) => r.match(value))).toEqual([1, 0, 3, 2, 0]);
-  });
-  it("retains a seeded singleton during reentry and propagates a failed realm on later reads", () => {
-    const { runtime: r } = builtinFunctionRuntime(offset);
-    const singleton = r.functionPrototype();
-    const length = r.key(1);
-    r.state.value = 1;
-    expect(r.functionPrototype()).toBe(singleton);
-    expect(r.match(singleton)).toBe(1);
-    expect(r.state.value).toBe(1);
-    r.state.value = -1;
-    for (const read of [
-      () => r.functionPrototype(),
-      () => r.match(singleton),
-      () => r.get(singleton, length, singleton),
-    ])
-      typeError(read, r.exception);
-    expect(r.state.value).toBe(-1);
-  });
-  it("executes the real callable prototype with one authentic common root and no imports", () => {
-    const { runtime: r, fixture: f, compiled, keyTexts } = builtinFunctionRuntime(offset),
-      kernel = f.kernel!;
-    expect(WebAssembly.Module.imports(compiled)).toEqual([]);
-    expect(f.sourceRequirements.units.length).toBeGreaterThan(0);
-    expect(f.source.types.closures).toBe(f.kernelDependencies.closures);
-    expect(f.closurePlan.requirements.requests.slice(0, -f.requests.requests.length).map((row) => row.id)).toEqual(
-      f.sourceRequirements.signatures.map((row) => row.id),
-    );
-    expect(
-      f.requests.requests
-        .filter((row) => row.kind === "signature")
-        .every((row) => row.allocationMode === "support" && row.minimumArgumentCount === undefined),
-    ).toBe(true);
-    expect(f.closures.root.object.kind).toBe("struct");
-    if (f.closures.root.object.kind !== "struct") throw Error("root lost");
-    expect(f.closures.root.object.fields).toHaveLength(3);
-    const [first, second] = kernel.entries;
-    expect(first!.metadata.type.typeIndex).not.toBe(second!.metadata.type.typeIndex);
-    // (#8703) The same numbers wherever the types before them put the records.
-    expect(kernel.entries.map((entry) => entry.metadata.metadataOrdinal)).toEqual([...kernel.entries.keys()]);
-    for (const entry of kernel.entries) {
-      expect(entry.type.object.kind).toBe("struct");
-      if (entry.type.object.kind !== "struct" || entry.metadata.type.object.kind !== "struct")
-        throw Error("layout lost");
-      expect(entry.type.object.fields.slice(0, 5)).toEqual(entry.metadata.type.object.fields);
-      expect(entry.type.object.fields).toHaveLength(8);
-      expect(entry.type.object.superTypeIdx).toBe(entry.metadata.type.typeIndex);
-      expect(entry.type.object.final).toBe(true);
-      expect(entry.metadata.signature.info.paramTypes).toHaveLength(2);
-      expect(entry.lifted.object.typeIdx).toBe(entry.metadata.signature.liftedFuncTypeIndex);
-    }
-    expect(r.state.value).toBe(0);
-    const fp = r.functionPrototype();
-    expect(r.state.value).toBe(2);
-    expect(r.realmReady.value).toBe(0);
-    for (const text of ["", "length", "name"]) {
-      const binding = requireNativeStringLiteral(f.tx, f.strings, text);
-      expect(binding.kind).toBe("global");
-      if (binding.kind !== "global") throw Error("expected actual small literal global");
-      expect(binding.global.object.type).toEqual({
-        kind: "ref",
-        typeIdx: offset ? f.strings.layout.utf8StrTypeIdx : f.strings.layout.nativeStrTypeIdx,
-      });
-      expect(r.isUtf8String(r.key(keyTexts.indexOf(text)))).toBe(Number(offset));
-    }
-    expect(r.isUtf8String(r.initialName(fp))).toBe(Number(offset));
-    expect(r.functionPrototype()).toBe(fp);
-    expect(r.match(fp)).toBe(1);
-    expect(r.match(r.throwTypeError())).toBe(2);
-    expect(r.header(fp)).toEqual([0, first!.metadata.metadataOrdinal]);
-    expect(r.arity(fp)).toBe(0);
-    expect(r.getPrototypeOf(fp)).toBe(r.objectPrototype());
-    expect(r.getPrototypeOf(r.throwTypeError())).toBe(fp);
-    expect(Object.is(r.bag(fp), r.objectPrototype())).toBe(false);
-    expect(Object.is(r.bag(fp), fp)).toBe(false);
-    expect(r.objectProto(r.bag(fp))).toBeNull();
-    expect(r.objectProto(r.objectPrototype())).toBeNull();
-    expect(r.objectFlags(r.bag(fp)) & 128).toBe(128);
-    expect(r.method0(fp, null)).toBe(r.undefinedValue());
-    expect(r.method3(fp, 7, 1, 2, 3)).toBe(r.undefinedValue());
-    expect(r.sourceCall(r.sourceValue())).toBe(7);
-    // (#7354 C) A source closure is a function object of the realm, one ordinal after the two builtin entries; its
-    // [[Prototype]] is %Function.prototype% and stays fixed (status 3, unknown).
-    expect(r.match(r.sourceValue())).toBe(3);
-    expect(r.getPrototypeOf(r.sourceValue())).toBe(fp);
-    expect(r.setPrototypeOf(r.sourceValue(), null)).toBe(3);
-    // This fixture injects a source getter without registering a source accessor dispatcher.
-    const value = r.key(keyTexts.indexOf("value"));
-    r.defineAccessor(fp, value, r.sourceValue(), r.undefinedValue(), 822);
-    expect(() => r.get(fp, value, fp)).toThrow(WebAssembly.RuntimeError);
-    const binding = nativeBuiltinFunctionSingletonBindings(f.tx, kernel);
-    const physicalIndex = vi.spyOn(f.tx, "physicalIndex");
-    expect(binding("%Function.prototype%")).toBe(binding("functionPrototype"));
-    expect(() => binding("unknown")).toThrow(/unknown/);
-    expect(physicalIndex).not.toHaveBeenCalled();
-    physicalIndex.mockRestore();
-    expect(nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "%Function.prototype%")).toBe(
-      nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "functionPrototype"),
-    );
-    expect(nativeBuiltinFunctionReservationInventory(f.tx, kernel).gaps.length).toBeGreaterThan(0);
-  });
-  it("seeds real length/name descriptors in order and keeps InitialName independent", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
-    const key = (text: string) => r.key(keyTexts.indexOf(text)),
-      fp = r.functionPrototype();
-    const ownKeys = () => {
-      const list = r.ownKeys(fp);
-      return Array.from({ length: r.vectorLength(list) }, (_, i) => r.vectorAt(list, i));
-    };
-    expect(ownKeys()).toEqual([key("length"), key("name")]);
-    expect(r.ownDescriptor(fp, key("length")).slice(0, 2)).toEqual([1, 4]);
-    expect(r.unboxNumber(r.ownDescriptor(fp, key("length"))[2])).toBe(0);
-    expect(r.ownDescriptor(fp, key("name")).slice(0, 3)).toEqual([1, 4, key("")]);
-    expect(r.hasOwn(fp, key("prototype"))).toBe(0);
-    expect(r.deleteOwn(fp, key("length"))).toBe(1);
-    expect(r.deleteOwn(fp, key("length"))).toBe(1);
-    expect(ownKeys()).toEqual([key("name")]);
-    expect(r.defineData(fp, key("length"), r.boxNumber(17), 191)).toBe(fp);
-    expect(ownKeys()).toEqual([key("name"), key("length")]);
-    expect(r.unboxNumber(r.getOwn(fp, key("length"), fp)[1])).toBe(17);
-    expect(r.arity(fp)).toBe(0);
-    r.defineData(fp, key("name"), null, 191);
-    expect(r.getOwn(fp, key("name"), fp)).toEqual([1, null]);
-    expect(r.initialName(fp)).toBe(key(""));
-    r.defineAccessor(fp, key("name"), r.undefinedValue(), r.undefinedValue(), 822);
-    expect(r.getOwn(fp, key("name"), fp)).toEqual([1, r.undefinedValue()]);
-    expect(r.initialName(fp)).toBe(key(""));
-    expect(r.method1(fp, null, 99)).toBe(r.undefinedValue());
-  });
-  it("keeps descriptor presence, mutation flags, own writes and getter absence exact", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
-    const key = (text: string) => r.key(keyTexts.indexOf(text)),
-      fp = r.functionPrototype(),
-      u = r.undefinedValue();
-    expect(r.writeOwn(fp, key("name"), 42)).toBe(0);
-    typeError(() => r.writeOwnStrict(fp, key("name"), 42), r.exception);
-    r.defineData(fp, key("value"), u, 191);
-    expect(r.getOwn(fp, key("value"), fp)).toEqual([1, u]);
-    expect(r.getOwn(fp, key("missing"), fp)).toEqual([0, u]);
-    r.defineAccessor(fp, key("value"), u, u, 822);
-    expect(r.ownDescriptor(fp, key("value")).slice(0, 2)).toEqual([1, 14]);
-    expect(r.getOwn(fp, key("value"), 33)).toEqual([1, u]);
-    r.defineAccessor(fp, key("value"), r.throwTypeError(), u, 822);
-    expect(r.hasOwn(fp, key("value"))).toBe(1);
-    expect(r.has(fp, key("value"))).toBe(1);
-    typeError(() => r.getOwn(fp, key("value"), 33), r.exception);
-    r.defineData(fp, key("value"), 12, 191);
-    expect(r.writeOwn(fp, key("value"), 13)).toBe(1);
-    expect(r.getOwn(fp, key("value"), null)).toEqual([1, 13]);
-    r.defineAttributes(fp, key("value"), 32);
-    expect(r.deleteOwn(fp, key("value"))).toBe(0);
-    typeError(() => r.defineAttributes(fp, key("value"), 36), r.exception);
-    r.preventExtensions(fp);
-    expect(r.isExtensible(fp)).toBe(0);
-    typeError(() => r.defineData(fp, key("missing"), null, 191), r.exception);
-    r.defineData(fp, key("value"), 14, 128);
-    expect(r.getOwn(fp, key("value"), null)).toEqual([1, 14]);
-    expect(r.initialName(fp)).toBe(key(""));
-  });
-  it("retains key order through growth, tombstones, numeric indices and Symbols", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
-    const key = (text: string) => r.key(keyTexts.indexOf(text)),
-      fp = r.functionPrototype(),
-      a = r.symbol(701),
-      b = r.symbol(702);
-    const names = Array.from({ length: 24 }, (_, i) => "added" + i);
-    r.defineData(fp, b, 1, 191);
-    for (const name of [...names, "4294967295", "00", "2147483648", "2", "4294967294", "0"])
-      r.defineData(fp, key(name), name, 191);
-    r.defineData(fp, a, 2, 191);
-    for (const name of ["added0", "added5", "added23"]) {
-      expect(r.deleteOwn(fp, key(name))).toBe(1);
-      r.defineData(fp, key(name), null, 191);
-    }
-    const list = r.ownKeys(fp);
-    expect(Array.from({ length: r.vectorLength(list) }, (_, i) => r.vectorAt(list, i))).toEqual([
-      ...[
-        "0",
-        "2",
-        "2147483648",
-        "4294967294",
-        "length",
-        "name",
-        ...names.filter((n) => !["added0", "added5", "added23"].includes(n)),
-        "4294967295",
-        "00",
-        "added0",
-        "added5",
-        "added23",
-      ].map(key),
-      b,
-      a,
-    ]);
-  });
-  it("walks actual prototypes, shadows with undefined, refuses unresolved gaps and checks cycles", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
-    const key = (text: string) => r.key(keyTexts.indexOf(text)),
-      fp = r.functionPrototype(),
-      thrower = r.throwTypeError(),
-      u = r.undefinedValue(),
-      op = r.objectPrototype();
-    r.ordinaryDefineData(op, key("value"), 44, 191);
-    expect(r.get(thrower, key("value"), 123)).toEqual([1, 44]);
-    r.defineData(fp, key("value"), u, 191);
-    expect(r.get(thrower, key("value"), null)).toEqual([1, u]);
-    r.defineAccessor(fp, key("value"), u, u, 822);
-    expect(r.get(thrower, key("value"), "receiver")).toEqual([1, u]);
-    expect(r.get(thrower, key("missing"), null)).toEqual([2, u]);
-    expect(r.has(thrower, key("missing"))).toBe(2);
-    expect(r.get({}, key("missing"), null)).toEqual([3, u]);
-    expect(r.get(r.createDefault(), key("missing"), null)).toEqual([2, u]);
-    expect(r.setPrototypeOf(fp, thrower)).toBe(0);
-    expect(r.getPrototypeOf(fp)).toBe(op);
-    expect(r.setPrototypeOf(fp, {})).toBe(3);
-    expect(r.setPrototypeOf(fp, r.createDefault())).toBe(2);
-    expect(r.getPrototypeOf(fp)).toBe(op);
-    expect(r.setPrototypeOf(fp, null)).toBe(1);
-    expect(r.get(fp, key("missing"), fp)).toEqual([0, u]);
-    r.preventExtensions(fp);
-    expect(r.setPrototypeOf(fp, null)).toBe(1);
-    expect(r.setPrototypeOf(fp, op)).toBe(0);
-  });
-  it("bypasses the general lookup only on a verified warm own-data hit", () => {
-    const { fixture } = builtinFunctionRuntime(offset);
-    const lookup = fixture.kernel!.functions.lookup.object;
-    const diagnostic = {
-      ...fixture.module,
-      functions: fixture.module.functions.map((fn) =>
-        fn === lookup ? { ...fn, locals: [], body: [{ op: "unreachable" } as const] } : fn,
-      ),
-    };
-    const compiled = new WebAssembly.Module(emitBinary(diagnostic) as BufferSource);
-    const r = new WebAssembly.Instance(compiled).exports as unknown as BuiltinFunctionRuntime;
-    const base = r.createNull(),
-      key = r.hintedKey();
-    r.ordinaryDefineData(base, key, 17, 191);
-    expect(() => r.get(base, key, null)).toThrow(WebAssembly.RuntimeError);
-    r.functionPrototype();
-    expect(r.writeOwn(base, key, 33)).toBe(1);
-    expect(r.get(base, key, null)).toEqual([1, 33]);
-    expect(() => r.get(base, r.hintedKey(), null)).toThrow(WebAssembly.RuntimeError);
-    r.defineAccessor(base, key, r.throwTypeError(), r.undefinedValue(), 822);
-    expect(() => r.get(base, key, null)).toThrow(WebAssembly.RuntimeError);
-  });
-  it("revalidates a hashed own-data entry across mutation, growth and collection", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset);
-    const key = r.hintedKey();
-    const obj = r.createNull();
-    const u = r.undefinedValue();
-    r.ordinaryDefineData(obj, key, 1, 191);
-    expect(r.state.value).toBe(0);
-    expect(r.get(obj, key, obj)).toEqual([1, 1]);
-    expect(r.state.value).toBe(2);
-    expect(r.get(obj, key, obj)).toEqual([1, 1]);
-    expect(r.writeOwn(obj, key, 2)).toBe(1);
-    for (const name of keyTexts.filter((name) => name.startsWith("added") && name !== "added5"))
-      r.ordinaryDefineData(obj, r.key(keyTexts.indexOf(name)), 3, 191);
-    expect(globalThis.gc).toBeTypeOf("function");
-    globalThis.gc?.();
-    expect(r.get(obj, key, obj)).toEqual([1, 2]);
-    expect(r.get(obj, r.hintedKey(), obj)).toEqual([1, 2]);
-    const another = r.createNull();
-    r.ordinaryDefineData(another, r.key(keyTexts.indexOf("added14")), 5, 191);
-    r.ordinaryDefineData(another, key, 4, 191);
-    expect(r.get(another, key, another)).toEqual([1, 4]);
-    expect(r.get(obj, key, obj)).toEqual([1, 2]);
-    r.defineAccessor(obj, key, r.throwTypeError(), u, 822);
-    typeError(() => r.get(obj, key, obj), r.exception);
-    expect(r.deleteOwn(obj, key)).toBe(1);
-    expect(r.get(obj, key, obj)).toEqual([0, u]);
-    r.ordinaryDefineData(obj, key, u, 191);
-    expect(r.get(obj, key, obj)).toEqual([1, u]);
-  });
-  it("rejects cloned and foreign singleton objects and preserves the original abrupt reference/tag", () => {
-    const { runtime: r, instantiate, keyTexts } = builtinFunctionRuntime(offset),
-      foreign = instantiate();
-    const fp = r.functionPrototype(),
-      clone = r.clone(fp),
-      vector = r.newVector();
-    expect(r.match(clone)).toBe(0);
-    expect(r.match(foreign.functionPrototype())).toBe(0);
-    expect(Object.is(r.realmIdentity(), foreign.realmIdentity())).toBe(false);
-    for (const mode of [1, 2, 3]) {
-      const forged = r.forge(fp, mode);
-      expect(r.match(forged)).toBe(0);
-      typeError(() => r.call(forged, null, vector), r.exception);
-      typeError(() => r.directEntry(forged, null, vector), r.exception);
-    }
-    expect(r.match(r.bareMetadata())).toBe(0);
-    typeError(() => r.call(r.bareMetadata(), null, vector), r.exception);
-    typeError(() => r.call(clone, null, vector), r.exception);
-    typeError(() => r.directEntry(clone, null, vector), r.exception);
-    typeError(() => r.call(foreign.functionPrototype(), null, vector), r.exception);
-    typeError(() => r.construct(fp, null, vector), r.exception);
-    const error = typeError(() => r.catchRethrow(r.throwTypeError(), null, vector), r.exception);
-    expect(error.getArg(r.exception, 0)).toBe(r.thrown.value);
-    expect(r.state.value).toBe(2);
-    expect(r.realmReady.value).toBe(0);
-    expect(r.method0(fp, r.undefinedValue())).toBe(r.undefinedValue());
-    expect(r.isExtensible(r.throwTypeError())).toBe(0);
-    for (const index of ["length", "name"]) {
-      const key = r.key(keyTexts.indexOf(index));
-      expect(r.ownDescriptor(r.throwTypeError(), key).slice(0, 2)).toEqual([1, 0]);
-      expect(r.deleteOwn(r.throwTypeError(), key)).toBe(0);
-    }
-  });
-  it("observes exact receivers, argc, omission and ordered extras through uninstalled native controls", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset, true);
-    const control = r.controlValue(),
-      u = r.undefinedValue(),
-      vector = r.newVector();
-    expect(r.match(control)).toBe(0);
-    expect(r.header(control)[0]).toBe(7);
-    expect(r.unboxNumber(r.controlLength())).toBe(2);
-    const receivers = [null, u, {}, 37, -0, "receiver", true, undefined];
-    for (const receiver of receivers) {
-      r.controlMode.value = 0;
-      expect(r.controlCall(control, receiver, vector)).toBe(receiver);
-      expect(r.controlReceiver.value).toBe(receiver);
-      expect(r.controlVector.value).toBe(vector);
-    }
-    r.controlMode.value = 1;
-    expect(r.controlMethod0(control, null)).toBe(u);
-    expect(r.controlMethod3(control, null, u, 2, 3)).toBe(u);
-    r.controlMode.value = 3;
-    expect(r.unboxNumber(r.controlMethod0(control, null))).toBe(0);
-    const explicit = r.newVector();
-    r.push(explicit, u);
-    expect(r.unboxNumber(r.controlCall(control, null, explicit))).toBe(1);
-    r.controlMode.value = 2;
-    const a = {},
-      b = null,
-      c = u;
-    const complete = r.controlMethod3(control, 8, a, b, c) as object;
-    expect(r.vectorLength(complete)).toBe(3);
-    expect([0, 1, 2].map((index) => r.vectorAt(complete, index))).toEqual([a, b, c]);
-    const extras = r.newVector();
-    for (let i = 0; i < 21; i++) r.push(extras, i);
-    expect(r.controlCall(control, null, extras)).toBe(extras);
-    expect(Array.from({ length: 21 }, (_, i) => r.vectorAt(extras, i))).toEqual(
-      Array.from({ length: 21 }, (_, i) => i),
-    );
-    r.ordinaryDefineData(r.controlBag(), r.key(keyTexts.indexOf("length")), r.boxNumber(99), 128);
-    expect(r.unboxNumber(r.controlLength())).toBe(99);
-    expect(r.header(control)[0]).toBe(7);
-    expect(r.controlCall(control, null, extras)).toBe(extras);
-    expect(r.controlEntered.value).toBeGreaterThan(0);
-    expect(r.realmReady.value).toBe(0);
-  });
-  it("keeps original operands across native recursion, inherited getter reentry and abrupt controls", () => {
-    const { runtime: r, keyTexts } = builtinFunctionRuntime(offset, true);
-    const control = r.controlValue(),
-      fp = r.functionPrototype(),
-      thrower = r.throwTypeError(),
-      u = r.undefinedValue();
-    const value = r.key(keyTexts.indexOf("value")),
-      receiver = {},
-      marker = {},
-      vector = r.newVector();
-    r.push(vector, r.boxNumber(4));
-    r.push(vector, marker);
-    r.controlMode.value = 4;
-    const before = Number(r.controlEntered.value);
-    expect(r.controlCall(control, receiver, vector)).toBe(marker);
-    expect(Number(r.controlEntered.value) - before).toBe(5);
-    expect(r.vectorAt(vector, 1)).toBe(marker);
-    r.defineAccessor(fp, value, control, u, 822);
-    // The synthetic getter belongs to the control kernel. Only that kernel can invoke it.
-    expect(r.match(control)).toBe(0);
-    typeError(() => r.get(thrower, value, receiver), r.exception);
-    expect(r.has(thrower, value)).toBe(1);
-    r.controlMode.value = 5;
-    expect(r.controlGet(thrower, value, receiver)).toEqual([1, receiver]);
-    expect(r.controlMode.value).toBe(5);
-    for (const original of [null, u, 19]) expect(r.controlGet(thrower, value, original)).toEqual([1, original]);
-    const abrupt = r.newVector(),
-      original = {};
-    r.push(abrupt, original);
-    r.controlMode.value = 6;
-    const error = typeError(() => r.controlCatch(control, receiver, abrupt), r.exception);
-    expect(error.getArg(r.exception, 0)).toBe(original);
-    expect(r.controlThrown.value).toBe(original);
-    expect(r.controlReceiver.value).toBe(receiver);
-    expect(r.controlVector.value).toBe(abrupt);
-    r.controlMode.value = 0;
-    expect(r.controlCall(control, receiver, vector)).toBe(receiver);
-    expect(r.method0(fp, null)).toBe(u);
-  });
-});
 
 describe("review regression controls for native builtin dependencies", () => {
   it.each(["new-body", "new-locals", "push-body", "push-locals"] as const)(
@@ -505,60 +74,26 @@ describe("review regression controls for native builtin dependencies", () => {
       expect(p.entries[0]!.algorithm.object.body).toEqual([]);
     },
   );
-  it.each([false, true])(
-    "refuses extensible Object dependencies before allocation; StringOwn selected=%s",
-    (selected) => {
-      const f = builtinFunctionFixture(false, false, undefined, true),
-        control = reserveBuiltinStringControl(f, true);
-      expect(requireNativeStringCreateReservations(f.tx, control.create, control.createDependencies)).toBe(
-        control.create,
-      );
-      const descriptorDependencies = selected
-        ? { ...f.dependencies, stringOwn: { pack: control.own, dependencies: control.ownDependencies } }
-        : f.dependencies;
-      const descriptors = selected
-        ? reserveNativeObjectDescriptorResources(
-            f.tx,
-            "selected-string-descriptors",
-            descriptorDependencies,
-            declareNativeObjectDescriptorResources("selected-string-descriptors"),
-          )
-        : f.pack;
-      const dependencies = { ...f.kernelDependencies, descriptors, descriptorDependencies },
-        before = population(f);
-      expect(() => reserveNativeBuiltinFunctionResources(f.tx, dependencies)).toThrow(
-        "native builtin functions: extensible ordinary carrier requires heterogeneous prototype dispatch",
-      );
-      expect(population(f)).toEqual(before);
-    },
-  );
-  it("refuses a genuine same-ledger StringCreate carrier without hiding its virtual own property", () => {
-    const { runtime: r, compiled, keyTexts } = compileBuiltinFunctionRuntime(false, false, true),
-      key = (text: string) => r.key(keyTexts.indexOf(text)),
-      string = r.stringMake(null, key("x")),
-      zero = key("0"),
-      fp = r.functionPrototype(),
-      anchor = r.getPrototypeOf(fp),
-      u = r.undefinedValue();
-    expect(WebAssembly.Module.imports(compiled)).toEqual([]);
-    expect(r.stringStoredHas(string, zero)).toBe(0);
-    expect(r.stringOwnHas(string, zero)).toBe(1);
-    expect(r.stringSameValue(r.stringOwnValue(string, zero), key("x"))).toBe(1);
-    expect(r.get(string, zero, fp)).toEqual([3, u]);
-    expect(r.has(string, zero)).toBe(3);
-    expect(r.setPrototypeOf(fp, string)).toBe(3);
-    expect(Object.is(r.getPrototypeOf(fp), anchor)).toBe(true);
-    const ordinary = r.createNull();
-    r.ordinaryDefineData(ordinary, zero, 17, 191);
-    expect(r.setPrototypeOf(fp, ordinary)).toBe(1);
-    expect(r.get(fp, zero, fp)).toEqual([1, 17]);
-    expect(r.has(fp, zero)).toBe(1);
-    expect(r.setPrototypeOf(fp, string)).toBe(3);
-    expect(Object.is(r.getPrototypeOf(fp), ordinary)).toBe(true);
-    expect(r.realmReady.value).toBe(0);
-  }, 60_000);
 });
 describe("native builtin issuer authentication", () => {
+  it("calls the matched algorithm directly and keeps independent wrapper checks", () => {
+    const f = builtinFunctionFixture(),
+      p = f.kernel!;
+    completeBuiltinFunctionFixture(f);
+    const match = { op: "call", funcIdx: p.functions.match.handle };
+    const body = p.functions.callVector.object.body;
+    expect(body[1]).toEqual(match);
+    const arms = body.filter((i) => i.op === "if");
+    expect(arms.map((i) => i.then)).toEqual(
+      p.entries.map((entry) => [
+        { op: "local.get", index: 1 },
+        { op: "local.get", index: 2 },
+        { op: "call", funcIdx: entry.algorithm.handle },
+        { op: "return" },
+      ]),
+    );
+    for (const entry of p.entries) expect(entry.lifted.object.body).toContainEqual(match);
+  });
   it("admits genuine immutable captures and refuses a future mutable-capture provider", () => {
     const policy = {
       backend: "wasmgc",

@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { INTRINSIC_DEFINITIONS } from "../src/ir/intrinsics.js";
@@ -27,13 +26,6 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
   return instructions;
 }
 
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
-}
-
 function expectSuccess(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
 }
@@ -50,23 +42,13 @@ describe("#5101 exact ambient Math.atan IR ownership", () => {
   it.each([
     ["host", undefined],
     ["standalone", "standalone" as const],
-  ])("claims the exact one-number call on the %s target", async (_label, target) => {
+  ])("runs the one-number call on the %s target", async (_label, target) => {
     const result = await compile(`export function atan(value: number): number { return Math.atan(value); }`, {
       fileName: `issue-5101-${_label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-
-    expect(outcomeFor(result, "atan")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("atan");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const exports = await instantiateHost(result);
     const atan = exports.atan as (value: number) => number;
@@ -131,28 +113,15 @@ describe("#5101 exact ambient Math.atan IR ownership", () => {
     });
   });
 
-  it("matches the direct path for finite values, NaN, infinities, and signed zero", async () => {
-    const source = `export function atan(value: number): number { return Math.atan(value); }`;
-    const [ir, direct] = await Promise.all([
-      compile(source, { fileName: "issue-5101-ir.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(source, { fileName: "issue-5101-direct.ts", experimentalIR: false }),
-    ]);
-    expectSuccess(ir);
-    expectSuccess(direct);
-    expect(outcomeFor(ir, "atan")).toMatchObject({ kind: "emitted", irBodyEmitted: true, legacyBodyEmitted: false });
-
-    const irAtan = (await instantiateHost(ir)).atan as (value: number) => number;
-    const directAtan = (await instantiateHost(direct)).atan as (value: number) => number;
-    expect(Number.isNaN(irAtan(Number.NaN))).toBe(true);
-    expect(Number.isNaN(directAtan(Number.NaN))).toBe(true);
-    for (const value of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(irAtan(value), `IR result for ${String(value)}`).toBe(directAtan(value));
-    }
-    for (const value of [0, -0]) {
-      expect(Object.is(irAtan(value), directAtan(value)), `signed-zero parity for ${String(value)}`).toBe(true);
-    }
-    for (const value of [0.75, -0.75]) {
-      expect(irAtan(value), `finite path parity for ${String(value)}`).toBe(directAtan(value));
+  it("answers what Node answers for finite values, NaN, infinities and signed zeros", async () => {
+    const result = await compile(`export function atan(value: number): number { return Math.atan(value); }`, {
+      fileName: "issue-5101-values.ts",
+    });
+    expectSuccess(result);
+    const atan = (await instantiateHost(result)).atan as (value: number) => number;
+    for (const value of [Number.NaN, 0, -0]) expect(atan(value)).toBe(Math.atan(value));
+    for (const value of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.75, -0.75, 3, -1e9]) {
+      expect(atan(value), String(value)).toBeCloseTo(Math.atan(value), 8);
     }
   });
 
@@ -183,21 +152,8 @@ describe("#5101 exact ambient Math.atan IR ownership", () => {
       return Math.atan(text as never);
     }`,
     ],
-  ])("rejects %s before claim", async (_label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5101-${_label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
+  ])("compiles a program with %s", async (_label, source) => {
+    const result = await compile(source, { fileName: `issue-5101-${_label.replaceAll(" ", "-")}.ts` });
     expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
   });
 });

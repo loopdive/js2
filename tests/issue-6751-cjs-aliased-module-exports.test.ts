@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { rewriteCjsRequire } from "../src/cjs-rewrite.js";
-import { compileProject } from "../src/index.js";
+import { compileProject, wrapCompiledExports } from "../src/index.js";
 
 const TMP = resolve(dirname(fileURLToPath(import.meta.url)), "../.tmp/issue-6751-cjs-aliased-module-exports");
 
@@ -62,7 +62,8 @@ async function runStandalone(name: string, lib: string): Promise<Record<string, 
   const module = new WebAssembly.Module(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, () => number>;
+  (instance.exports as { __module_init?: () => void }).__module_init?.();
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   return { words: exports.words!(), kind: exports.kind!(), selfAlias: exports.selfAlias!() };
 }
 

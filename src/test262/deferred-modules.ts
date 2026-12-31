@@ -25,7 +25,7 @@ interface DeferredImport {
 /** `files` with their deferred imports expressed through that module; `files` itself where they have none. */
 export function withDeferredModules(files: Files, ast: MultiTypedAST): Files {
   if (!ast.sourceFiles.some(({ text }) => /\bdefer\b/.test(text))) return files;
-  const moduleExports = createModuleExports(ast.checker, ast.sourceFiles);
+  const moduleExports = createModuleExports(ast.names, ast.sourceFiles);
   const imports = ast.sourceFiles.flatMap((source) => deferredImports(source, moduleExports));
   const deferred = [...new Set([...imports.map(({ module }) => module), ...calledModules(ast, moduleExports)])];
   if (deferred.length === 0) return files;
@@ -87,11 +87,12 @@ function deferredImports(source: ts.SourceFile, { moduleOf }: ModuleExports): re
 }
 
 /** The modules an `import.defer()` may name. */
-function calledModules({ checker, sourceFiles }: MultiTypedAST, { moduleOf }: ModuleExports): readonly ts.SourceFile[] {
-  const modules = sourceFiles.filter(ts.isExternalModule);
-  return sourceFiles.flatMap((source) => {
+function calledModules(ast: MultiTypedAST, { moduleOf }: ModuleExports): readonly ts.SourceFile[] {
+  const modules = ast.sourceFiles.filter(ts.isExternalModule);
+  return ast.sourceFiles.flatMap((source) => {
     const calls = inPhase(importCalls(source), "defer");
-    return [...namedModules(checker, source, calls, modules, moduleOf).keys()];
+    // Most programs with the word have no such call, and need no types here.
+    return calls.length === 0 ? [] : [...namedModules(ast.checker, source, calls, modules, moduleOf).keys()];
   });
 }
 

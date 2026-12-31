@@ -57,7 +57,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // Standalone means standalone — no host bridge may leak in behind these arms.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 
@@ -246,7 +246,7 @@ describe("#4619 residuals (measured base==after, pinned so a later change cannot
     expect(r).toEqual({ plain: 1, sta: 1 });
   });
 
-  it.fails("R2 — an inherited member borrowed off a wrapper prototype", async () => {
+  it("R2 — an inherited member borrowed off a wrapper prototype", async () => {
     // `Boolean.prototype.hasOwnProperty.call(o, "k")` answers falsy — base AND
     // after, in both module shapes, so this issue neither fixed nor broke it.
     // Recorded because the syntactic-spelling override added here deliberately
@@ -256,7 +256,7 @@ describe("#4619 residuals (measured base==after, pinned so a later change cannot
     expect(r).toEqual({ plain: 1, sta: 1 });
   });
 
-  it.fails("R4 — `<Brand>.prototype.<m>.call(…)` answers NULL in a module with no `.toString` install", async () => {
+  it("R4 — `<Brand>.prototype.<m>.call(…)` answers NULL in a module with no `.toString` install", async () => {
     // Base AND after: the value is null, and the `typeof` fold says `"string"`
     // over it — #4481's R2 masking trap, one level down. Only the PLAIN module
     // shape is affected; the corpus always carries `sta.js`, which is why the
@@ -267,7 +267,7 @@ describe("#4619 residuals (measured base==after, pinned so a later change cannot
     expect(await runStandalone(prog(body, false))).toBe(1);
   });
 
-  it.fails("R3 — a module with no `__typeof_<brand>` predicate keeps the refusal", async () => {
+  it("R3 — a module with no `__typeof_<brand>` predicate keeps the refusal", async () => {
     // The `this<X>Value` ladder needs the brand predicate to classify a
     // receiver; a module that never reaches one declines the whole body and the
     // member keeps its catchable "not yet implemented" refusal (72 chars).

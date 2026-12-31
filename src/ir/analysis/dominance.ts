@@ -44,9 +44,10 @@
 //     contributes one edge) and contain reachable predecessors only — the
 //     right shape for dominance and frontiers. The raw edge MULTISET over all
 //     blocks, which `simplify-cfg` keys its single-predecessor merge on, is
-//     the separate `rawPredecessorCounts` below; the two are different
+//     the separate `edgesInto` below; the two are different
 //     queries and must not be conflated.
 
+import { successorsOf } from "../core/node-questions.js";
 import type { IrBlock, IrFunction } from "../core/nodes.js";
 
 /** Successor block ids of a block, derived from its terminator. */
@@ -72,21 +73,14 @@ export function blockSuccessors(block: IrBlock): readonly number[] {
  * "exactly one predecessor" merge rule is defined over. Not deduped, not
  * reachability-filtered; do not use for dominance.
  */
-export function rawPredecessorCounts(fn: IrFunction): Int32Array {
-  const n = fn.blocks.length;
-  const count = new Int32Array(n);
-  for (const block of fn.blocks) {
-    const t = block.terminator;
-    if (t.kind === "br") {
-      const s = t.branch.target as number;
-      if (s >= 0 && s < n) count[s]++;
-    } else if (t.kind === "br_if") {
-      const a = t.ifTrue.target as number;
-      const b = t.ifFalse.target as number;
-      if (a >= 0 && a < n) count[a]++;
-      if (b >= 0 && b < n) count[b]++;
-    }
-  }
+export const rawPredecessorCounts = (fn: IrFunction): Int32Array =>
+  edgesInto(fn.blocks.map(({ terminator }) => successorsOf(terminator).map(({ target }) => target as number)));
+
+/** How many edges lead to each block of the graph where each block goes on to the blocks of its list. */
+export function edgesInto(targets: readonly (readonly number[])[]): Int32Array {
+  const count = new Int32Array(targets.length);
+  // An edge to a missing block is the verifier's.
+  for (const list of targets) for (const target of list) if (target >= 0 && target < count.length) count[target]!++;
   return count;
 }
 
@@ -113,12 +107,15 @@ export interface DominanceInfo {
 
 /** Compute dominance for one function. Prefer {@link dominanceOf} (cached). */
 export function computeDominance(fn: IrFunction): DominanceInfo {
-  const n = fn.blocks.length;
-  for (let i = 0; i < n; i++) {
-    if ((fn.blocks[i].id as number) !== i) {
-      throw new Error(`dominance: block ids not contiguous (blocks[${i}].id === ${fn.blocks[i].id})`);
-    }
-  }
+  const misplaced = fn.blocks.findIndex((block, place) => (block.id as number) !== place);
+  if (misplaced >= 0)
+    throw new Error(`dominance: block ids not contiguous (blocks[${misplaced}].id === ${fn.blocks[misplaced]!.id})`);
+  return dominanceOfGraph(fn.blocks.map(blockSuccessors));
+}
+
+/** Dominance of the graph where each block goes on to the blocks of its list, which names none twice. */
+export function dominanceOfGraph(successors: readonly (readonly number[])[]): DominanceInfo {
+  const n = successors.length;
   if (n === 0) {
     return {
       reachable: [],
@@ -135,13 +132,12 @@ export function computeDominance(fn: IrFunction): DominanceInfo {
   const reachable: boolean[] = new Array(n).fill(false);
   const postorder: number[] = [];
   {
-    // Frame: [blockId, nextSuccessorIndex]. Successors are recomputed per
-    // visit — terminators are tiny and this keeps the walk allocation-light.
+    // Frame: [blockId, nextSuccessorIndex].
     const stack: Array<[number, number]> = [[0, 0]];
     reachable[0] = true;
     while (stack.length > 0) {
       const frame = stack[stack.length - 1];
-      const succs = blockSuccessors(fn.blocks[frame[0]]);
+      const succs = successors[frame[0]];
       if (frame[1] < succs.length) {
         const s = succs[frame[1]++];
         if (s >= 0 && s < n && !reachable[s]) {
@@ -162,7 +158,7 @@ export function computeDominance(fn: IrFunction): DominanceInfo {
   // --- deduped reachable-only predecessor lists ----------------------------
   const preds: number[][] = Array.from({ length: n }, () => []);
   for (const b of rpo) {
-    for (const s of blockSuccessors(fn.blocks[b])) {
+    for (const s of successors[b]) {
       if (s >= 0 && s < n && reachable[s] && !preds[s].includes(b)) preds[s].push(b);
     }
   }

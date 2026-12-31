@@ -7,6 +7,8 @@
  * result marshalling as part of the package workload.
  */
 
+import { popularSpecs, privateNodeSpec } from "./popular/operations.mjs";
+
 const valueOf = (namespace) => namespace?.default ?? namespace;
 
 const dynamicComment = (staticInput, seed, index) =>
@@ -15,9 +17,29 @@ const dynamicComment = (staticInput, seed, index) =>
 const DEFAULT_DYNAMIC_SOURCE =
   '__npmCompatStaticInput + "\\n/* npm-compat-runtime:" + (seed % 7) + ":" + (index % 11) + " */"';
 
+// Keep this operation self-contained. The driver embeds its source and supplies
+// the same three public React functions that the native batch passes in.
+function reactElement(input, createElement, cloneElement, isValidElement) {
+  const original = createElement("span", { title: "initial" }, input);
+  const copy = cloneElement(original, { title: input });
+  if (
+    !isValidElement(copy) ||
+    copy === original ||
+    copy.type !== "span" ||
+    original.props.title !== "initial" ||
+    copy.props.title !== input ||
+    copy.props.children !== input
+  ) {
+    throw new Error("React element mismatch");
+  }
+  const text = copy.props.children;
+  return text.charCodeAt(text.length - 1);
+}
+
 const SPEC = (spec) => Object.freeze(spec);
 
 export const NPM_COMPAT_PERF_SPECS = Object.freeze({
+  ...popularSpecs,
   acorn: SPEC({
     sampleOp: "parse(source).body.length",
     importPath: "package/dist/acorn.mjs",
@@ -61,18 +83,19 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
   }),
   eslint: SPEC({
     sampleOp: "Linter.verify(source).length",
-    importPath: "package/lib/api.js",
+    importPath: "eslint/universal",
+    observeFunctions: true,
     staticInput: "var answer = 42",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ Linter }",
-    operation: 'Linter ? new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0',
+    operation: 'new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length',
     nativeOperation: (namespace, input) =>
-      namespace.Linter ? new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0,
+      new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length,
   }),
   prettier: SPEC({
     sampleOp: "prettier.version.length + source.length",
-    importPath: "package/index.js",
+    importPath: "package/standalone.mjs",
     staticInput: "const answer=42",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
@@ -81,14 +104,17 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     nativeOperation: (namespace, input) => String(namespace.version ?? "").length + input.length,
   }),
   react: SPEC({
-    sampleOp: "react package import + text.length",
+    workloadId: "react-elements-v1",
+    sampleOp: "React.createElement + cloneElement + isValidElement",
     importPath: "package/index.js",
     staticInput: "hello",
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
-    importClause: "{ version }",
-    operation: "(version === undefined ? input.length : input.length + 1)",
-    nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
+    importClause: "{ createElement, cloneElement, isValidElement }",
+    helperSource: reactElement.toString(),
+    operation: "reactElement(input, createElement, cloneElement, isValidElement)",
+    nativeOperation: (namespace, input) =>
+      reactElement(input, namespace.createElement, namespace.cloneElement, namespace.isValidElement),
   }),
   hono: SPEC({
     sampleOp: "register route + path.length",
@@ -125,24 +151,27 @@ function __npmCompatPackageOperation(input) {
     },
   }),
   "lodash-es": SPEC({
-    sampleOp: "words(text).length + kebabCase(text).length",
+    sampleOp: "words(text).length + kebabCase(text).length (lodash-es/words.js, lodash-es/kebabCase.js)",
     importPath: "package/lodash.js",
     staticInput: "Hello npm compatibility",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "{ words, kebabCase }",
+    // These are the very same default exports re-exported by the public barrel.
+    // Keep that barrel as the Node oracle and as the package compilation target.
+    defaultImports: Object.freeze(["words", "kebabCase"]),
     operation: "words(input).length + kebabCase(input).length",
     nativeOperation: (namespace, input) => namespace.words(input).length + namespace.kebabCase(input).length,
   }),
   axios: SPEC({
-    sampleOp: "isAxiosError(config)",
-    importPath: "package/index.js",
+    sampleOp: "axios.isAxiosError({ config: { url: input } }) via axios/unsafe/helpers/isAxiosError.js",
+    // The published helper is the very function that index.js re-exports by name.
+    importPath: "package/lib/helpers/isAxiosError.js",
     staticInput: "https://example.com/npm",
     dynamicInput: (staticInput, seed) => `${staticInput}/${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "/" + (seed % 7)',
-    importClause: "{ isAxiosError }",
+    importClause: "{ default as isAxiosError }",
     operation: "isAxiosError({ config: { url: input } }) ? 1 : 0",
-    nativeOperation: (namespace, input) => (namespace.isAxiosError({ config: { url: input } }) ? 1 : 0),
+    nativeOperation: (namespace, input) => (namespace.default({ config: { url: input } }) ? 1 : 0),
   }),
   "react-dom": SPEC({
     sampleOp: "react-dom package import + text.length",
@@ -154,7 +183,7 @@ function __npmCompatPackageOperation(input) {
     operation: "(version === undefined ? input.length : input.length + 1)",
     nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
   }),
-  jsdom: SPEC({
+  jsdom: privateNodeSpec({
     sampleOp: "JSDOM(html).querySelectorAll('p').length",
     importPath: "package/lib/api.js",
     staticInput: "<!doctype html><body><p>hello</p></body>",
@@ -190,7 +219,7 @@ function __npmCompatPackageOperation(input) {
     operation: "(validate(input) ? 1 : 0) + version(input)",
     nativeOperation: (namespace, input) => (namespace.validate(input) ? 1 : 0) + namespace.version(input),
   }),
-  typescript: SPEC({
+  typescript: privateNodeSpec({
     sampleOp: "transpileModule(source).outputText.length",
     importPath: "package/lib/typescript.js",
     staticInput: "const answer: number = 42;",
@@ -235,18 +264,19 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => (typeof namespace.run === "function" ? 1 : 0) + input.length,
   }),
   "styled-components": SPEC({
-    sampleOp: "typeof css + text.length",
+    workloadId: "styled-css-v1",
+    sampleOp: "css tagged template with interpolation, joined length",
     importPath: "package/dist/styled-components.esm.js",
     staticInput: "color: red;",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ css }",
-    operation: '((typeof css === "function" ? 1 : 0) + input.length)',
-    nativeOperation: (namespace, input) => (typeof namespace.css === "function" ? 1 : 0) + input.length,
+    operation: 'css`& { ${input} }`.join("").length',
+    nativeOperation: (namespace, input) => namespace.css`& { ${input} }`.join("").length,
   }),
   moment: SPEC({
-    sampleOp: "moment(date).format('YYYY-MM-DD').length",
-    importPath: "package/moment.js",
+    sampleOp: "moment(date).format('YYYY-MM-DD').length (ESM)",
+    importPath: "package/dist/moment.js",
     staticInput: "2020-01-02",
     dynamicInput: (_staticInput, seed) => (seed % 2 ? "2021-02-03" : "2020-01-02"),
     dynamicSource: '(seed % 2) ? "2021-02-03" : "2020-01-02"',
@@ -254,14 +284,14 @@ function __npmCompatPackageOperation(input) {
     operation: '__pkg(input).format("YYYY-MM-DD").length',
     nativeOperation: (namespace, input) => valueOf(namespace)(input).format("YYYY-MM-DD").length,
   }),
-  stylelint: SPEC({
+  stylelint: privateNodeSpec({
     sampleOp: "typeof stylelint.lint + source.length",
     importPath: "package/lib/index.mjs",
     staticInput: "a { color: red; }",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "* as __pkgNs",
-    operation: '((typeof __pkgNs.lint === "function" ? 1 : 0) + input.length)',
+    importClause: "__pkg",
+    operation: '(typeof __pkg.lint === "function" ? 1 : 0) + input.length',
     nativeOperation: (namespace, input) => (typeof valueOf(namespace).lint === "function" ? 1 : 0) + input.length,
   }),
   three: SPEC({
@@ -275,14 +305,19 @@ function __npmCompatPackageOperation(input) {
     nativeOperation: (namespace, input) => new namespace.Vector3(Number(input), 2, 3).length(),
   }),
   lit: SPEC({
-    sampleOp: "when(condition, truthy, falsy)",
-    importPath: "package/index.js",
+    sampleOp: "when(condition, truthy, falsy).length",
+    importPath: "package/directives/when.js",
     staticInput: "yes",
-    dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
-    dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
+    dynamicInput: (staticInput, seed, index) => ((seed + index) & 1 ? staticInput : ""),
+    dynamicSource: '((seed + index) & 1) ? __npmCompatStaticInput : ""',
     importClause: "{ when }",
-    operation: 'String(when(input.length > 0, "yes", "no")).length',
-    nativeOperation: (namespace, input) => String(namespace.when(input.length > 0, "yes", "no")).length,
+    operation: 'when(input.length > 0, () => "yes", () => "no").length',
+    nativeOperation: (namespace, input) =>
+      namespace.when(
+        input.length > 0,
+        () => "yes",
+        () => "no",
+      ).length,
   }),
   tailwindcss: SPEC({
     sampleOp: "exportCount + source.length",
@@ -293,6 +328,17 @@ function __npmCompatPackageOperation(input) {
     importClause: "* as __pkgNs",
     operation: "Object.keys(__pkgNs).length + input.length",
     nativeOperation: (namespace, input) => Object.keys(namespace).length + input.length,
+  }),
+  linkedom: SPEC({
+    sampleOp: "parseHTML(html) → nested paragraph text",
+    importPath: "package/worker.js",
+    staticInput: "<main><p>7</p></main>",
+    dynamicInput: (_input, seed) => "<main><p>" + (seed % 7) + "</p></main>",
+    dynamicSource: '"<main><p>" + (seed % 7) + "</p></main>"',
+    importClause: "{ parseHTML }",
+    operation: "parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0)",
+    nativeOperation: ({ parseHTML }, input) =>
+      parseHTML(input).document.documentElement.firstElementChild.textContent.charCodeAt(0),
   }),
 });
 
@@ -312,6 +358,7 @@ export const NPM_COMPAT_PERF_LANE_ARITY = Object.freeze({ "standalone-static": 1
 
 /** The default or namespace binding a spec's driver imports (`__pkg`, `__pkgNs`); null for named imports. */
 function driverImportBinding(spec) {
+  if (spec.defaultImports) return null;
   return /^(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)$/.exec(spec.importClause.trim())?.[1] ?? null;
 }
 
@@ -324,6 +371,36 @@ export function labelDriverShapeRefusal(spec, diagnostic) {
   return binding && diagnostic.includes(`identifier "${binding}" is not in scope`)
     ? `driver: ${diagnostic}`
     : diagnostic;
+}
+
+// A module can retain process.env at import. Change just the fixture keys, in place,
+// for the single-package lane and restore absent as well as present variables.
+export async function withProbeEnvironment(spec, run) {
+  if (!spec.environment) return run();
+  const set = (name, value) => {
+    if (value === null || value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = new Map();
+  try {
+    for (const [name, value] of Object.entries(spec.environment)) {
+      saved.set(name, process.env[name]);
+      set(name, value);
+    }
+    return await run();
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+}
+
+function driverEnvironment(spec) {
+  if (!spec.environment) return "";
+  return Object.entries(spec.environment)
+    .map(([name, value]) => {
+      const key = "process.env[" + JSON.stringify(name) + "]";
+      return "\n  " + (value === null ? "delete " + key + ";" : key + " = " + JSON.stringify(value) + ";");
+    })
+    .join("");
 }
 
 /**
@@ -339,9 +416,14 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   if (!arity) throw new Error(`No npm compatibility performance driver for lane ${lane}`);
   const params = arity === 2 ? "iterations, seed" : "iterations";
   const input = arity === 2 ? spec.dynamicSource : "__npmCompatStaticInput";
-  return `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};
+  const directory = packageSpecifier.slice(0, packageSpecifier.lastIndexOf("/") + 1);
+  const imports = spec.defaultImports
+    ? spec.defaultImports.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`).join("\n")
+    : `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`;
+  const processImport = spec.environment ? '\nimport process from "node:process";' : "";
+  return `${imports}${processImport}
 
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${driverEnvironment(spec)}
   const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
   ${spec.helperSource?.trim() ?? ""}
   let checksum = 0;

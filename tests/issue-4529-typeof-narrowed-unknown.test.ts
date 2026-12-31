@@ -57,7 +57,7 @@ describe("issue #4529: typeof/ToObject on narrowed unknown", () => {
   });
 
   // standalone gap #8076: `Object(value) !== value` is false for primitives
-  it.fails("isPrimitive distinguishes primitives from objects via ToObject identity", async () => {
+  it("isPrimitive distinguishes primitives from objects via ToObject identity", async () => {
     const result = await compileMulti(
       {
         "./lib.ts": LIB,

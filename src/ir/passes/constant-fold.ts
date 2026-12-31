@@ -15,140 +15,257 @@
 //
 //   3. `if(const cond, A, B)` → the instructions of `A` or of `B`, where the
 //      caller asks for it (#8891). The value of the arm takes the place of
-//      the result.
+//      the result. In the arms of an `if` its condition is as good as a
+//      constant (#9139).
 //
-// The pass walks block.instrs linearly, building up a value-id → IrConst
-// map as it goes. Use-def information is NOT persistent — we rebuild the
-// const-def map every call (see `lower.ts:293-326` `collectIrUses` /
-// `collectTerminatorUses` for the same pattern).
+// The pass walks the instructions in order and notes which values are
+// constants as it goes.
 //
-// Opcode-specific folding goes through a dispatch table (see
-// `BINARY_FOLD_TABLE`) so new Wasm ops can be added without bloating a
-// single switch.
+// What an operator answers is in `analysis/operator-results.ts`. What a call or
+// a global answers needs the whole program: `fold-program-constants.ts` passes
+// it in.
 //
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
-import {
-  forEachInstrDeep,
-  directUses,
-  type IrBinop,
-  type IrBlock,
-  type IrConst,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrInstrIf,
-  type IrInstrIfStmt,
-  type IrInstrStringConcat,
-  type IrInstrStringConst,
-  type IrInstrUnary,
-  type IrTerminator,
-  type IrType,
-  type IrUnop,
-  type IrValueId,
-  flatMapArray,
-  mapArray,
-  mapNestedBuffers,
-} from "../nodes.js";
-import { useCountsOf } from "../analysis/function-uses.js";
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
+import { calledIntrinsic } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
-import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
+import { useCountsIn } from "../analysis/function-uses.js";
+import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
+import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
+import { BufferWriter } from "../packed/buffer-writer.js";
+import { dropInstruction, renameEverywhere, replaceInstruction } from "../packed/edits.js";
+import { Part } from "../packed/fixed-parts.js";
+import { onPacked } from "../packed/reading.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { objectOf } from "../packed/unpack-function.js";
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
 
-/**
- * Folds instructions of constants and branches on them. Returns the same reference when no changes are made.
- *
- * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
- * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
- */
-export function constantFold(
+/** What an instruction without buffers answers that only the whole program can tell. */
+export type ProgramAnswers = (
+  instr: IrInstr,
+  constantOf: (value: IrValueId) => IrConst | undefined,
+) => IrConst | undefined;
+
+export interface FoldChoices {
+  readonly registry?: AllocSiteRegistry;
+  /**
+   * The ordinary pipeline keeps a decided `if`: its emitter gives a string that an `if` answers the type of the call's
+   * parameter, and one without the `if` its own, which `stack-balance.ts` then has to repair.
+   */
+  readonly decidedBranches?: DecidedBranches;
+  readonly answers?: ProgramAnswers;
+}
+
+/** Folds instructions of constants and branches on them. Returns the same reference when no changes are made. */
+export const constantFold = (
   fn: IrFunction,
   registry?: AllocSiteRegistry,
-  decidedBranches: DecidedBranches = "keep",
-): IrFunction {
-  const constDefs = new Map<IrValueId, IrConst>();
-  const stringDefs = new Map<IrValueId, IrInstrStringConst>();
-  // The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it.
-  const recorded: IrValueId[] = [];
-  const record = (instr: IrInstr): void => {
-    if (instr.result === null || constDefs.has(instr.result) || stringDefs.has(instr.result)) return;
-    if (instr.kind === "const") constDefs.set(instr.result, instr.value);
-    else if (instr.kind === "string.const") stringDefs.set(instr.result, instr);
-    else return;
-    recorded.push(instr.result);
-  };
-  // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
-  // Phase 2+ IR.
-  for (const block of fn.blocks) for (const instr of block.instrs) record(instr);
+  decidedBranches?: DecidedBranches,
+  answers?: ProgramAnswers,
+): IrFunction => onPacked(fn, (packed) => foldConstants(packed, { registry, decidedBranches, answers }));
 
-  // The result of each `if` that is gone → the value of the arm it takes.
-  const taken = new Map<IrValueId, IrValueId>();
+/** As {@link constantFold}, in place. Answers whether anything folded. */
+export const foldConstants = (packed: PackedFunction, choices: FoldChoices): boolean =>
+  new ConstantFolding(packed, choices).run();
 
-  let useCounts: ReadonlyMap<IrValueId, number> | undefined;
+class ConstantFolding {
+  /** The instruction that gives a value, if that is a constant or a text. */
+  readonly #definitions: Int32Array;
+  /** The values recorded and not yet left behind, in walk order: a buffer drops its own when the walk leaves it. */
+  readonly #recorded: number[] = [];
+  /** The result of each `if` that is gone → the value of the arm it takes. */
+  readonly #taken = new Map<number, number>();
+  /** The conditions whose arms the walk is in, and which arm it is. */
+  readonly #decided = new Map<number, boolean>();
+  /** How often each value was used before anything folded. Counted at the start, as the columns change in place. */
+  readonly #useCounts: Uint32Array | undefined;
+  #changed = false;
+
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly choices: FoldChoices,
+  ) {
+    this.#definitions = new Int32Array(packed.valueRange).fill(NONE);
+    if (choices.decidedBranches === "take-arm") this.#useCounts = useCountsIn(packed);
+  }
+
+  run(): boolean {
+    const { packed } = this;
+    // Every top-level constant is seen from the start, in every block: inter-block constant references are valid in
+    // Phase 2+ IR.
+    for (let block = 0; block < packed.blockCount; block++)
+      for (let instr = packed.blockFirst[block]!; instr !== NONE; instr = packed.next[instr]!) this.#record(instr);
+    for (let block = 0; block < packed.blockCount; block++) {
+      packed.blockFirst[block] = this.#list(packed.blockFirst[block]!);
+      this.#foldTerminator(block);
+    }
+    renameEverywhere(packed, this.#taken);
+    return this.#changed;
+  }
+
+  #record(instr: number): void {
+    const result = this.packed.result[instr]!;
+    if (!(this.packed.flagsOf(instr) & Part.isLiteral) || this.#definitions[result] !== NONE) return;
+    this.#definitions[result] = instr;
+    this.#recorded.push(result);
+  }
+
+  /** What gives `value`, if that is an instruction of `kind`. */
+  #definitionOf<Kind extends "const" | "string.const">(value: number, kind: Kind) {
+    const definition = this.#definitions[value]!;
+    const source = definition === NONE ? undefined : this.packed.sources[definition]!;
+    return source?.kind === kind ? (source as Extract<IrInstr, { readonly kind: Kind }>) : undefined;
+  }
+
+  readonly #constantOf = (value: IrValueId): IrConst | undefined => this.#definitionOf(value, "const")?.value;
+
   /**
-   * Whether nothing behind a branch reads what `arm` defines, where the branch itself reads `result`. Code that only
-   * `arm` leads to may do that, as long as the other arm leaves (#9053).
+   * Folds a buffer in order. A const defined inside is visible to the later instructions of the buffer and of its nested
+   * buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
+   * follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
+   * cost every constant of the function.
    */
-  const isClosed = (arm: readonly IrInstr[], result: IrValueId | undefined): boolean => {
-    useCounts ??= useCountsOf(fn);
-    const defined: IrValueId[] = [];
-    const inside = new Map<IrValueId, number>();
-    const count = (value: IrValueId): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
-    if (result !== undefined) count(result);
-    for (const root of arm)
-      forEachInstrDeep(root, (instr) => {
-        if (instr.result !== null) defined.push(instr.result);
-        directUses(instr).forEach(count);
-      });
-    return defined.every((value) => (inside.get(value) ?? 0) >= (useCounts!.get(value) ?? 0));
-  };
+  #buffer(first: number): number {
+    const enclosing = this.#recorded.length;
+    const folded = this.#list(first);
+    while (this.#recorded.length > enclosing) this.#definitions[this.#recorded.pop()!] = NONE;
+    return folded;
+  }
 
-  // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
-  const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
-    const folded = tryFoldInstr(instr, constDefs, stringDefs);
-    if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
-    record(folded);
-    const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
-    const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
-    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return mapNestedBuffers(folded, foldBuffer);
-    for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
-    const arm = flatMapArray(branch.arm, foldInstr);
-    if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
-    return arm;
-  };
+  #list(first: number): number {
+    const { next } = this.packed;
+    const out = new BufferWriter(this.packed);
+    for (let instr = first; instr !== NONE; ) {
+      const following = next[instr]!;
+      next[instr] = NONE;
+      out.append(this.#instruction(instr));
+      instr = following;
+    }
+    return out.first;
+  }
 
-  // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
-  // buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
-  // follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
-  // cost every constant of the function.
-  const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const enclosing = recorded.length;
-    const folded = flatMapArray(buffer, foldInstr);
-    while (recorded.length > enclosing) {
-      const value = recorded.pop()!;
-      constDefs.delete(value);
-      stringDefs.delete(value);
+  /** Folds one instruction and what is inside of it, and answers the first of those in its place. */
+  #instruction(instr: number): number {
+    const { packed, choices } = this;
+    const flags = packed.flagsOf(instr);
+    this.#tryFold(instr, flags);
+    this.#record(instr);
+    if (!packed.bufferCount[instr]) return instr;
+    if (choices.decidedBranches !== "take-arm" || !(flags & Part.isBranch)) {
+      packed.mapBuffers(instr, (first) => this.#buffer(first));
+      return instr;
+    }
+    return this.#branch(instr);
+  }
+
+  #tryFold(instr: number, flags: number): void {
+    const { packed, choices } = this;
+    const asks = choices.answers !== undefined && !(flags & Part.holdsBuffers);
+    const mayFold = flags & Part.isFoldable && this.#usesDefinition(instr);
+    if (!asks && !mayFold) return;
+    const object = objectOf(packed, instr);
+    const folded = tryFoldInstr(
+      object,
+      this.#constantOf,
+      (value) => this.#definitionOf(value, "string.const"),
+      choices.answers,
+      choices.registry,
+    );
+    if (folded === object) return;
+    if (object.alloc !== undefined && folded.alloc === undefined) choices.registry?.retire(object.alloc);
+    replaceInstruction(packed, instr, folded);
+    this.#changed = true;
+  }
+
+  #usesDefinition(instr: number): boolean {
+    const { uses, useCount, operands } = this.packed;
+    const start = uses[instr]!;
+    const end = start + useCount[instr]!;
+    for (let use = start; use < end; use++) if (this.#definitions[operands[use]!] !== NONE) return true;
+    return false;
+  }
+
+  #branch(branch: number): number {
+    const { packed, choices } = this;
+    const start = packed.uses[branch]!;
+    const condition = packed.operands[start]!;
+    const truthy = this.#decided.get(condition) ?? truthOf(this.#constantOf(condition as IrValueId));
+    const isDecided = truthy !== undefined && this.#leadsOn(branch, truthy) && this.#isClosed(branch, !truthy);
+    if (!isDecided) return this.#arms(branch, condition);
+    const arm = this.#armOf(branch, truthy);
+    const first = packed.firsts[arm]!;
+    packed.firsts[arm] = NONE;
+    dropInstruction(packed, branch, choices.registry);
+    this.#changed = true;
+    const folded = this.#list(first);
+    if (packed.useCount[branch]! > 1) {
+      const value = packed.operands[start + (truthy ? 1 : 2)]!;
+      this.#taken.set(packed.result[branch]!, this.#taken.get(value) ?? value);
     }
     return folded;
-  };
+  }
 
-  const blocks = mapArray(fn.blocks, (block): IrBlock => {
-    const instrs = flatMapArray(block.instrs, foldInstr);
-    const terminator = tryFoldTerminator(block.terminator, constDefs);
-    return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
-  });
-  if (blocks === fn.blocks) return fn;
-  if (taken.size === 0) return { ...fn, blocks };
-  const renamed = blocks.map((block) => ({
-    ...block,
-    instrs: block.instrs.map((instr) => renameInstrOperands(instr, taken)),
-    terminator: renameTerminatorOperands(block.terminator, taken),
-  }));
-  return { ...fn, blocks: renamed };
+  #arms(branch: number, condition: number): number {
+    const outside = this.#decided.get(condition);
+    let arm = true;
+    this.packed.mapBuffers(branch, (first) => {
+      this.#decided.set(condition, arm);
+      arm = false;
+      return this.#buffer(first);
+    });
+    if (outside === undefined) this.#decided.delete(condition);
+    else this.#decided.set(condition, outside);
+    return branch;
+  }
+
+  /** Where the arm for `truthy` stands in `firsts`. */
+  #armOf(branch: number, truthy: boolean): number {
+    return this.packed.buffers[branch]! + (truthy ? 0 : 1);
+  }
+
+  /** Whether the arm for `truthy` goes on behind the branch. */
+  #leadsOn(branch: number, truthy: boolean): boolean {
+    const last = this.packed.lastOf(this.packed.firsts[this.#armOf(branch, truthy)]!);
+    return last === NONE || !(this.packed.flagsOf(last) & Part.isJump);
+  }
+
+  /**
+   * Whether nothing behind `branch` reads what the arm for `truthy` defines, where the branch itself reads its value.
+   * Code that only the arm leads to may do that, as long as the other arm leaves (#9053).
+   */
+  #isClosed(branch: number, truthy: boolean): boolean {
+    const { packed } = this;
+    const defined: number[] = [];
+    const inside = new Map<number, number>();
+    const count = (value: number): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
+    if (packed.useCount[branch]! > 1) packed.forEachUse(packed.uses[branch]! + (truthy ? 1 : 2), 1, count);
+    packed.forEach(packed.firsts[this.#armOf(branch, truthy)]!, (instr) => {
+      if (packed.result[instr] !== NONE) defined.push(packed.result[instr]!);
+      packed.forEachOperand(instr, count);
+    });
+    return defined.every((value) => (inside.get(value) ?? 0) >= this.#useCounts![value]!);
+  }
+
+  /** A constant condition leaves one way to go on. */
+  #foldTerminator(block: number): void {
+    const { packed } = this;
+    const terminator = packed.terminators[block]!;
+    if (terminator.kind !== "br_if") return;
+    const uses = packed.blockUses[block]!;
+    const truthy = truthOf(this.#constantOf(packed.operands[uses] as IrValueId));
+    if (truthy === undefined) return;
+    const { ifTrue, ifFalse, site } = terminator;
+    const branch = truthy ? ifTrue : ifFalse;
+    packed.terminators[block] = { kind: "br", branch, site };
+    packed.blockUses[block] = uses + 1 + (truthy ? 0 : ifTrue.args.length);
+    packed.blockUseCount[block] = branch.args.length;
+    packed.blockTargets[block]! += truthy ? 0 : 1;
+    packed.blockTargetCount[block] = 1;
+    this.#changed = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -157,45 +274,63 @@ export function constantFold(
 
 function tryFoldInstr(
   instr: IrInstr,
-  constDefs: ReadonlyMap<IrValueId, IrConst>,
-  stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
+  constantOf: (value: IrValueId) => IrConst | undefined,
+  textOf: (value: IrValueId) => IrInstrStringConst | undefined,
+  answers: ProgramAnswers | undefined,
+  registry: AllocSiteRegistry | undefined,
 ): IrInstr {
-  if (instr.kind === "binary" || instr.kind === "unary") {
-    const value = foldOperator(instr, (operand) => constDefs.get(operand));
-    return value
-      ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site }
-      : instr;
+  // The number is already evaluated. Fold only the intrinsic, never a user method
+  // or a coercion of an object. Console's special spelling of -0 is decided before this call.
+  if (
+    instr.kind === "call" &&
+    calledIntrinsic(instr) === IR_ASYNC_NUMBER_TO_STRING_FN &&
+    instr.resultType?.kind === "string" &&
+    instr.args.length === 1
+  ) {
+    const number = constantOf(instr.args[0]!);
+    if (number?.kind === "f64") {
+      return {
+        kind: "string.const",
+        value: String(number.value),
+        result: instr.result,
+        resultType: instr.resultType,
+        site: instr.site,
+        // Keep the call's allocation identity. Replacing a live site leaves its
+        // encoding annotation behind when the literal is folded again.
+        alloc: instr.alloc ?? registry?.fresh("string", instr.resultType, instr.site),
+      };
+    }
   }
-  if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
-  return instr;
+  if (instr.kind === "string.concat") return tryFoldStringConcat(instr, textOf);
+  const value = (isFoldable(instr) ? foldedValue(instr, constantOf) : null) ?? answers?.(instr, constantOf);
+  return value ? asConstant(instr, value) : instr;
 }
 
-/** What `operator` answers, where its constant operands decide it. */
-export function foldOperator(
-  operator: IrInstrBinary | IrInstrUnary,
-  constantOf: (operand: IrValueId) => IrConst | undefined,
+/** Replace the definition, keeping the result and its source location. */
+export function asConstant(instr: IrInstr, value: IrConst): IrInstr {
+  return { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site };
+}
+
+function foldedValue(
+  instr: Exclude<Foldable, IrInstrStringConcat>,
+  constantOf: (value: IrValueId) => IrConst | undefined,
 ): IrConst | null {
-  if (operator.kind === "unary") {
-    const operand = constantOf(operator.rand);
-    return operand ? foldUnary(operator.op, operand) : null;
+  switch (instr.kind) {
+    case "binary":
+    case "unary":
+      return foldOperator(instr, constantOf);
+    case "intrinsic":
+    case "call":
+      return foldNumberFunction(instr, constantOf);
   }
-  const { op, lhs, rhs, resultType } = operator;
-  const [left, right] = [constantOf(lhs), constantOf(rhs)];
-  // With NaN, arithmetic and comparisons of f64 answer the same whatever the other operand is.
-  const nan = isWordOperator(op) ? undefined : [left, right].find(isNaNConstant);
-  const [l, r] = [left ?? nan, right ?? nan];
-  return l && r ? foldBinary(op, l, r, resultType) : null;
 }
-
-const isNaNConstant = (constant: IrConst | undefined): boolean =>
-  constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
-  stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
+  textOf: (value: IrValueId) => IrInstrStringConst | undefined,
 ): IrInstr {
-  const lhs = stringDefs.get(instr.lhs);
-  const rhs = stringDefs.get(instr.rhs);
+  const lhs = textOf(instr.lhs);
+  const rhs = textOf(instr.rhs);
   if (!lhs || !rhs) return instr;
   return {
     kind: "string.const",
@@ -208,290 +343,4 @@ function tryFoldStringConcat(
     // and later ownership passes observe one continuous site.
     ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Branch and terminator folding
-// ---------------------------------------------------------------------------
-
-const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
-
-/** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
-function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap<IrValueId, IrConst>) {
-  const cond = constDefs.get(branch.cond);
-  const truthy = cond === undefined ? null : isConstTruthy(cond);
-  if (truthy === null) return undefined;
-  const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
-  if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
-  if (branch.kind === "if.stmt") return { arm, dropped };
-  const [value, droppedValue] = truthy ? [branch.thenValue, branch.elseValue] : [branch.elseValue, branch.thenValue];
-  return { arm, dropped, value, droppedValue };
-}
-
-function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
-  if (t.kind !== "br_if") return t;
-  const cond = constDefs.get(t.condition);
-  if (cond === undefined) return t;
-  const truthy = isConstTruthy(cond);
-  if (truthy === null) return t; // unknown truthiness (e.g., f64 NaN edge case)
-  const taken = truthy ? t.ifTrue : t.ifFalse;
-  return { kind: "br", branch: taken, site: t.site };
-}
-
-/**
- * Extract a boolean from a const used as a condition. Conditions are i32 —
- * `null` means we can't decide (shouldn't happen in well-typed IR, but being
- * defensive).
- */
-function isConstTruthy(c: IrConst): boolean | null {
-  switch (c.kind) {
-    case "bool":
-      return c.value;
-    case "i32":
-      return c.value !== 0;
-    case "f64":
-      // Wasm br_if expects i32; f64-typed conditions shouldn't reach here in
-      // well-typed IR. If they do, treat as undecidable.
-      return null;
-    case "i64":
-    case "f32":
-    case "null":
-    case "undefined":
-      return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Opcode dispatch tables
-// ---------------------------------------------------------------------------
-
-type BinaryFolder = (l: IrConst, r: IrConst, resultType: IrType | null) => IrConst | null;
-
-const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
-  // f64 arithmetic — IEEE-754 semantics match JS number math, so plain
-  // JS operators give the right result including NaN / Infinity cases.
-  "f64.add": (l, r) => f64Arith(l, r, (a, b) => a + b),
-  "f64.sub": (l, r) => f64Arith(l, r, (a, b) => a - b),
-  "f64.mul": (l, r) => f64Arith(l, r, (a, b) => a * b),
-  "f64.div": (l, r) => f64Arith(l, r, (a, b) => a / b),
-  // Preserve the sign bit of NaN as well as ordinary numbers. The constant
-  // lattice does not retain NaN payload/sign bits, so leave this to Wasm.
-  "f64.copysign": () => null,
-  // f64 comparison → bool. JS comparison returns the right values for NaN
-  // (always false) except for f64.ne, which must be true for NaN != NaN.
-  "f64.eq": (l, r) => f64Cmp(l, r, (a, b) => a === b),
-  "f64.ne": (l, r) => f64Cmp(l, r, (a, b) => a !== b),
-  "f64.lt": (l, r) => f64Cmp(l, r, (a, b) => a < b),
-  "f64.le": (l, r) => f64Cmp(l, r, (a, b) => a <= b),
-  "f64.gt": (l, r) => f64Cmp(l, r, (a, b) => a > b),
-  "f64.ge": (l, r) => f64Cmp(l, r, (a, b) => a >= b),
-  // i32 comparison (bool === / !==) → bool.
-  "i32.eq": (l, r) => i32Cmp(l, r, (a, b) => a === b),
-  "i32.ne": (l, r) => i32Cmp(l, r, (a, b) => a !== b),
-  // i32 logical (bool && / bool ||, operands are 0|1).
-  "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
-  "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
-  "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
-  "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
-  "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
-  // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
-  // `emitI32PureArithmetic`) for operands already proven int32-range under a
-  // guard that keeps the true result f64-exact, so folding via plain JS
-  // arithmetic + `| 0` wrap is exact here (see `i32Arith`'s doc comment).
-  "i32.add": (l, r) => i32Arith(l, r, (a, b) => a + b),
-  "i32.sub": (l, r) => i32Arith(l, r, (a, b) => a - b),
-  "i32.mul": (l, r) => i32Arith(l, r, (a, b) => a * b),
-  "i32.div_s": (l, r) => ((toI32(r) ?? 0) >= 2 ? i32Arith(l, r, (a, b) => a / b) : null),
-  "i64.rem_s": (l, r) => {
-    if (l.kind !== "i64" || r.kind !== "i64" || r.value === 0n) return null;
-    if (l.value === -(1n << 63n) && r.value === -1n) return null;
-    return { kind: "i64", value: l.value % r.value };
-  },
-  // #1126 Stage 3 — i32 magnitude compares. Signed ops compare values as
-  // signed 32-bit integers; unsigned ops as unsigned. We coerce constants
-  // to i32 first then compare in the appropriate domain. JS `>>>0` gives
-  // the unsigned 32-bit interpretation of an i32 bit pattern.
-  "i32.lt_s": (l, r) => i32CmpSigned(l, r, (a, b) => a < b),
-  "i32.le_s": (l, r) => i32CmpSigned(l, r, (a, b) => a <= b),
-  "i32.gt_s": (l, r) => i32CmpSigned(l, r, (a, b) => a > b),
-  "i32.ge_s": (l, r) => i32CmpSigned(l, r, (a, b) => a >= b),
-  "i32.lt_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a < b),
-  "i32.le_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a <= b),
-  "i32.gt_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a > b),
-  "i32.ge_u": (l, r) => i32CmpUnsigned(l, r, (a, b) => a >= b),
-  // Slice 11 (#1169n) — JS bitwise ops over f64 operands. ToInt32 each
-  // operand (JS coerces) and apply the i32 op; result is the int32 value
-  // re-coerced to f64. Uses native JS operators which already implement
-  // ToInt32 and ToUint32 — so the constants we produce match what the
-  // backend would produce at runtime.
-  "js.bitand": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a & b),
-  "js.bitor": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a | b),
-  "js.bitxor": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a ^ b),
-  "js.shl": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a << b),
-  "js.shr_s": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >> b),
-  // `>>>` returns a Uint32 in JS — wrap explicitly so TS doesn't widen
-  // the lambda return to `number` ambiguously, and so the const f64 we
-  // produce is the unsigned interpretation.
-  "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
-  // References are never constants.
-  "ref.eq": () => null,
-};
-
-function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
-  return BINARY_FOLD_TABLE[op](l, r, resultType);
-}
-
-function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
-  switch (op) {
-    case "f64.neg":
-      if (rand.kind !== "f64") return null;
-      return { kind: "f64", value: -rand.value };
-    case "i32.eqz": {
-      const v = toI32(rand);
-      if (v === null) return null;
-      return { kind: "bool", value: v === 0 };
-    }
-    case "i32.trunc_sat_f64_s": {
-      // Slice 12 (#1169o) — saturating f64 → i32. Match Wasm semantics:
-      //   NaN → 0, +∞ → INT32_MAX, -∞ → INT32_MIN, otherwise truncate
-      //   toward zero with saturation at int32 range.
-      if (rand.kind !== "f64") return null;
-      const v = rand.value;
-      if (Number.isNaN(v)) return { kind: "i32", value: 0 };
-      if (v >= 2147483647) return { kind: "i32", value: 2147483647 };
-      if (v <= -2147483648) return { kind: "i32", value: -2147483648 };
-      return { kind: "i32", value: Math.trunc(v) };
-    }
-    case "i64.trunc_f64_s":
-      if (rand.kind !== "f64" || !Number.isFinite(rand.value) || !Number.isInteger(rand.value)) return null;
-      if (rand.value < -(2 ** 63) || rand.value >= 2 ** 63) return null;
-      return { kind: "i64", value: BigInt(rand.value) };
-    case "f64.convert_i64_s":
-      if (rand.kind !== "i64") return null;
-      return { kind: "f64", value: Number(rand.value) };
-    // (#1392) `ref.is_null` is non-foldable — we don't track ref-typed
-    // constants in the IrConst lattice, so we can't statically decide
-    // whether a Wasm reference is null at compile time. The runtime
-    // Wasm `ref.is_null` instruction handles this dynamically.
-    case "ref.is_null":
-      return null;
-    default:
-      return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Const-operand helpers
-// ---------------------------------------------------------------------------
-
-function f64Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number): IrConst | null {
-  if (l.kind !== "f64" || r.kind !== "f64") return null;
-  return { kind: "f64", value: fn(l.value, r.value) };
-}
-
-function f64Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  if (l.kind !== "f64" || r.kind !== "f64") return null;
-  return { kind: "bool", value: fn(l.value, r.value) };
-}
-
-function i64Arith(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => bigint): IrConst | null {
-  if (l.kind !== "i64" || r.kind !== "i64") return null;
-  return { kind: "i64", value: BigInt.asIntN(64, fn(l.value, r.value)) };
-}
-
-function i64Cmp(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => boolean): IrConst | null {
-  if (l.kind !== "i64" || r.kind !== "i64") return null;
-  return { kind: "bool", value: fn(l.value, r.value) };
-}
-
-function i32Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
-}
-
-function i32Bool(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la, ra) };
-}
-
-/**
- * (#3758) Fold native i32 arithmetic — WRAPS modulo 2^32 like real
- * `i32.add`/`i32.sub`/`i32.mul`, via `| 0` (JS bitwise ops coerce through
- * ToInt32, matching Wasm i32 wraparound exactly). This must NOT use
- * `i32.trunc_sat_f64_s`-style saturation — that was the exact bug (#3745's
- * revert) this op exists to avoid; the constant folder has to reproduce the
- * same wrap semantics the runtime instruction has, not saturate.
- */
-function i32Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "i32", value: fn(la, ra) | 0 };
-}
-
-function toI32(c: IrConst): number | null {
-  if (c.kind === "i32") return c.value;
-  if (c.kind === "bool") return c.value ? 1 : 0;
-  return null;
-}
-
-/**
- * #1126 Stage 3 — fold a signed i32 magnitude compare over two i32 / bool
- * constants. JS `<`, `<=`, etc. on signed `number`s match Wasm `i32.lt_s`
- * etc. directly because the values fit in [-2^31, 2^31).
- */
-function i32CmpSigned(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  // Sign-extend by `| 0` to ensure values are interpreted as signed Int32
-  // even if a const slipped through with the bit-pattern of a Uint32.
-  return { kind: "bool", value: fn(la | 0, ra | 0) };
-}
-
-/**
- * #1126 Stage 3 — fold an unsigned i32 magnitude compare. `>>> 0` reads the
- * bit pattern as a Uint32 (range [0, 2^32)); the comparison then works on
- * the unsigned interpretation.
- */
-function i32CmpUnsigned(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
-  const la = toI32(l);
-  const ra = toI32(r);
-  if (la === null || ra === null) return null;
-  return { kind: "bool", value: fn(la >>> 0, ra >>> 0) };
-}
-
-/**
- * Slice 11 (#1169n) — fold a `js.bit*` op over two f64 constants. JS
- * coerces each operand to ToInt32/ToUint32, applies the i32 op, and the
- * result is a 32-bit integer that we re-coerce to f64 for IR const land.
- *
- * Native JS `&`, `|`, `^`, `<<`, `>>`, `>>>` implement ToInt32/ToUint32 by
- * spec, so applying the JS operator inside the lambda gives a correct
- * result; we just box it back as `kind: "f64"` so downstream IR sees an
- * f64-typed constant matching the result type the lowerer will emit.
- */
-function jsBitwise(
-  l: IrConst,
-  r: IrConst,
-  resultType: IrType | null,
-  fn: (a: number, b: number) => number,
-): IrConst | null {
-  const left = jsNumericConst(l);
-  const right = jsNumericConst(r);
-  if (left === null || right === null || resultType?.kind !== "val") return null;
-  const value = fn(left, right);
-  if (resultType.val.kind === "f64") return { kind: "f64", value };
-  if (resultType.val.kind === "i32") return { kind: "i32", value: value | 0 };
-  return null;
-}
-
-function jsNumericConst(value: IrConst): number | null {
-  if (value.kind === "f64" || value.kind === "i32") return value.value;
-  if (value.kind === "bool") return value.value ? 1 : 0;
-  return null;
 }

@@ -2,18 +2,23 @@
 //
 // #9439 — `util` and `process` of Node in a program and in its CommonJS packages, and what comes with them.
 
-import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { moduleUsesOf } from "../src/node-library/outline.js";
 import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
+import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9439 what a file takes of a module", () => {
   it.each([
     ["a default import by its members", `import util from "util"; util.inspect(util.types);`, ["inspect", "types"]],
+    ["a local function name", `import util from "util"; const f = function util() {}; util.types;`, ["types"]],
+    ["a local class name", `import util from "util"; const C = class util {}; util.types;`, ["types"]],
+    [
+      "a read in a named function",
+      `import util from "util"; const f = function inspect() { return util.types; };`,
+      ["types"],
+    ],
     ["a namespace by its members", `import * as util from "util"; util.inspect(1);`, ["inspect"]],
     ["named imports", `import { inspect as i, types } from "util";`, ["inspect", "types"]],
     ["the default by name", `import { default as util } from "util"; util.inspect(1);`, ["inspect"]],
@@ -77,9 +82,10 @@ describe("#9439 what comes with a member", () => {
 
   it("holds a file and a binding only for who asks for them", () => {
     const { files, bindings } = held("util", "types");
-    expect(files).toEqual(["internal/util", "internal/util/debuglog", "internal/util/types", "util"]);
+    expect(files).toEqual(["internal/util/types", "util"]);
     expect(bindings).not.toContain("config");
     expect(held("util", "inspect").files).toContain("internal/util/inspect");
+    expect(held("util", "debuglog").files).toContain("internal/util/debuglog");
   });
 
   it("holds of Node's files what the read members of `process` ask for", () => {
@@ -100,11 +106,7 @@ class Point { x = 1; }
 console.log(inspect({ a: 1, b: [1, "x", null], c: new Map([[1, { d: 2 }]]) }));
 console.log(util.inspect("it's"), inspect([1.5, -0, undefined]), inspect(new Point()), inspect(new Date(0)), inspect(/a/g));
 console.log(util.format("%s is %d, %j", "x", 42, { a: [1] }), String(util.isDeepStrictEqual({ a: [1] }, { a: [1] })));`;
-  // A test worker has not the memory for it.
-  const helper = fileURLToPath(new URL("helpers/run-on-ir-path.ts", import.meta.url));
-  const flags = ["--max-old-space-size=4096", "--import", "tsx", helper, program];
-  const { stdout } = await promisify(execFile)(process.execPath, flags);
-  expect(JSON.parse(stdout)).toEqual({
+  expect(await runOnIrPath(program)).toEqual({
     printed: `{ a: 1, b: [ 1, 'x', null ], c: Map(1) { 1 => { d: 2 } } }
 "it's" [ 1.5, -0, undefined ] Point { x: 1 } 1970-01-01T00:00:00.000Z /a/g
 x is 42, {"a":[1]} true

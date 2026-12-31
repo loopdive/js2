@@ -27,6 +27,7 @@ import { typedArraySort, typedArrayToSorted } from "./dynamic-array-sort.js";
 import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { elementConversion } from "./dynamic-typed-array-content.js";
 import {
   typedArrayFilter,
@@ -38,12 +39,13 @@ import {
 } from "./dynamic-typed-array-copies.js";
 import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { carried } from "./dynamic-value-types.js";
+import { booleanOf, carried, statementIf } from "./dynamic-value-types.js";
 
 /**
  * %TypedArray.prototype%.fill (§23.2.3.9): the conversion of the value once, the relative start and end, (#8168) the
- * TypeError where they left the receiver out of bounds, then each element between them written; the receiver is the
- * answer.
+ * TypeError where they left the receiver out of bounds, then (#9494) the first element between them written and copied
+ * to the others; the receiver is the answer. (#10122) Another program may write that first element meanwhile, so where
+ * buffers' bytes are shared, each one gets the value itself.
  */
 const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   const {
@@ -54,15 +56,21 @@ const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   return (r) => {
     const length = b.fresh();
     const element = elementConversion(b, instr, receiver, value);
-    const from = b.fresh();
+    const [from, any] = [b.fresh(), b.fresh()];
     const to = relativeEnd(b, instr, end, length);
+    const steps = b.program.objects.sharesBytes
+      ? indexLoop(b, "fill index", from, to.end, (index) => [element.write(index)])
+      : [
+          booleanOf("f64.lt", from, to.end, any),
+          statementIf(any, [element.write(from), realmCall("js.object.typed-array-fill", [receiver, from, to.end])]),
+        ];
     return [
       arrayLength(receiver, length),
       ...element.instrs,
       ...relativeIndex(b, instr, start, length, from),
       ...to.instrs,
       ...requireInBounds(b, receiver),
-      ...indexLoop(b, "fill index", from, to.end, (index) => [element.write(index)]),
+      ...steps,
       carried(receiver, r),
     ];
   };

@@ -31,33 +31,14 @@ import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 async function runTest(src: string): Promise<unknown> {
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+  const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile failed: ${r.errors[0]?.message}`);
   const imports = buildImports(r.imports, undefined, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, imports);
   return (instance.exports as Record<string, () => unknown>).test!();
 }
 
-// #2137 — read IR-path fallbacks from the structured `irPostClaimErrors`
-// channel instead of string-matching the diagnostics array. Each entry is
-// flattened to `${func}: ${message}` so the existing `.includes(...)` reason /
-// function checks below keep working.
-async function irFallbacks(src: string): Promise<string[]> {
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
-  return (r.irPostClaimErrors ?? []).map((e) => `${e.func}: ${e.message}`);
-}
-
 describe("issue #1374: IR inline-small handles callees with body-buffer instrs", () => {
-  it("caller of a string-for-of helper compiles via IR (no duplicate SSA def)", async () => {
-    const src = `
-function f(s: string): number { let n = 0; for (const c of s) n++; return n; }
-export function test(): number { return f("hi") === 2 ? 1 : 0; }
-`;
-    const fbs = await irFallbacks(src);
-    expect(fbs.filter((m) => m.includes("test"))).toEqual([]);
-    expect(fbs.filter((m) => m.includes("duplicate SSA def"))).toEqual([]);
-  });
-
   it("caller of a string-for-of helper produces correct runtime result", async () => {
     expect(
       await runTest(`
@@ -65,25 +46,6 @@ function countChars(s: string): number { let n = 0; for (const c of s) n++; retu
 export function test(): number { return countChars("hello") === 5 ? 1 : 0; }
 `),
     ).toBe(1);
-  });
-
-  it("string-for-of helper with no comparison in caller compiles via IR", async () => {
-    const src = `
-function f(s: string): number { let n = 0; for (const c of s) n++; return n; }
-export function test(): number { return f("hi"); }
-`;
-    expect((await irFallbacks(src)).filter((m) => m.includes("test"))).toEqual([]);
-  });
-
-  it("two-level call chain through a string-for-of helper compiles via IR", async () => {
-    const src = `
-function f(s: string): number { let n = 0; for (const c of s) n++; return n; }
-function g(): number { return f("hi"); }
-export function test(): number { return g() === 2 ? 1 : 0; }
-`;
-    const fbs = await irFallbacks(src);
-    expect(fbs.filter((m) => m.includes("duplicate SSA def"))).toEqual([]);
-    expect(fbs.filter((m) => m.includes("Maximum call stack"))).toEqual([]);
   });
 
   it("vec-for-of caller still works (regression check — previously OK)", async () => {

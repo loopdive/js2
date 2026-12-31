@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { REALM_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import {
   assertNativeRealmRequirementsIssued,
@@ -15,6 +16,7 @@ import {
   regexpGetterId,
   TYPED_ARRAY_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { IMMUTABLE_BUFFER_IDS, IMMUTABLE_BUFFER_MESSAGE } from "../../../runtime/contracts/realm-buffer-family.js";
 import { REALM_BUFFER_LITERALS } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import { realmTypedArrayLiterals } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
@@ -67,10 +69,11 @@ export function planNativeRealmLiterals(
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
       ...(unheld ? [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
-      // (#7354 A1) The array define's messages, where the realm holds arrays.
-      ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
-      // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
-      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      // (#7354 A1) The array define's messages and the error it throws, where the realm holds arrays.
+      ...(heldRows.some((row) => row.array) ? [...REALM_ARRAY_LITERALS, "RangeError"] : []),
+      // (#7932) The buffer bodies' alike, where the realm holds the buffer family.
+      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? [...Object.values(REALM_BUFFER_LITERALS), "RangeError"] : []),
+      ...(IMMUTABLE_BUFFER_IDS.some((id) => heldIds.has(id)) ? [IMMUTABLE_BUFFER_MESSAGE] : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
       ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID)
         ? realmTypedArrayLiterals(
@@ -85,6 +88,10 @@ export function planNativeRealmLiterals(
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldCatalogRowTexts(heldRows),
+      // (#9787) The names a list of them completes an object held in part with (`unstoredNames`), and those it stores.
+      ...(requirements.description.features.includes("js.object.own-names")
+        ? heldRows.flatMap(({ id, callable }) => (callable ? [] : (unstoredOwnKeys(id) ?? [])))
+        : []),
     ]),
   ];
   const selected = texts.map((value) =>

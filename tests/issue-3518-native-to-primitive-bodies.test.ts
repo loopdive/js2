@@ -2,33 +2,10 @@
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Instr } from "../src/wasm/model/instructions.js";
-import * as recipe from "../src/runtime/wasmgc/values/to-primitive-bodies.js";
-import { copyToPrimitiveLiteral } from "../src/runtime/wasmgc/values/to-primitive-method-bodies.js";
+import { afterEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-
-function allNodes(value: unknown): object[] {
-  if (value === null || typeof value !== "object") return [];
-  return [value, ...Object.values(value).flatMap(allNodes)];
-}
 afterEach(async () => {
   await setImmediate();
-});
-
-describe("ToPrimitive literal copies", () => {
-  it("positive-first control exposes a shallow nested-literal copy", () => {
-    const nested: Instr[] = [
-      { op: "block", blockType: { kind: "empty" }, body: [{ op: "call", funcIdx: 0x40000001 }] },
-    ];
-    const first = copyToPrimitiveLiteral(nested),
-      second = copyToPrimitiveLiteral(nested);
-    expect(first).toEqual(second);
-    expect(allNodes(first).some((a) => allNodes(second).some((b) => Object.is(a, b)))).toBe(false);
-    const shallowA = nested.map((i) => ({ ...i })),
-      shallowB = nested.map((i) => ({ ...i }));
-    expect(allNodes(shallowA).some((a) => allNodes(shallowB).some((b) => Object.is(a, b)))).toBe(true);
-  });
 });
 
 /** Real compiler route: these modules invoke the relocated body through the
@@ -192,28 +169,4 @@ describe("C1 ToPrimitive connected legacy emitted-Wasm behavior", () => {
   it.each(connected)("%s", async (_name, source) => {
     await execute(source);
   });
-});
-
-it("the actual emitted ToPrimitive body executes: positive first, then a test-only poison prefix", async () => {
-  const source = `function reduce(value:any):number {return value*2;} export function run(seed:number):number {const object:any={};object.valueOf=function():number{return seed;};return reduce(object);}`;
-  const native = nativeCompletion(source, 7);
-  expect(native).toEqual({ kind: "return", value: 14 });
-  const control = await compile(source, { target: "standalone", fileName: "to-primitive-live-control.ts" });
-  expect(control.success, JSON.stringify(control.errors)).toBe(true);
-  const live = new WebAssembly.Instance(new WebAssembly.Module(control.binary), {});
-  expect((live.exports.run as (seed: number) => number)(7)).toBe(14);
-  const original = recipe.buildToPrimitiveBody;
-  const spy = vi
-    .spyOn(recipe, "buildToPrimitiveBody")
-    .mockImplementation((bindings) => [{ op: "unreachable" }, ...original(bindings)]);
-  try {
-    const poisoned = await compile(source, { target: "standalone", fileName: "to-primitive-live-control.ts" });
-    expect(spy.mock.calls.length).toBeGreaterThan(0);
-    expect(poisoned.success, JSON.stringify(poisoned.errors)).toBe(true);
-    expect(WebAssembly.validate(poisoned.binary)).toBe(true);
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(poisoned.binary), {});
-    expect(() => (instance.exports.run as (seed: number) => number)(7)).toThrow(/unreachable/);
-  } finally {
-    spy.mockRestore();
-  }
 });

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// `AsyncHooks::Fields` and `AsyncHooks::UidFields`; how a kind of resource is numbered (`Providers`) no js2 program sees.
+// `AsyncHooks::Fields` and `AsyncHooks::UidFields` in the pinned Node version.
 const FIELDS =
   "kInit kBefore kAfter kDestroy kPromiseResolve kTotals kCheck kStackLength kUsesExecutionAsyncResource".split(" ");
 const UID_FIELDS = "kExecutionAsyncId kTriggerAsyncId kAsyncIdCounter kDefaultTriggerAsyncId".split(" ");
@@ -16,6 +16,14 @@ async_id_fields[constants.kAsyncIdCounter] = 1;
 async_id_fields[constants.kDefaultTriggerAsyncId] = -1;
 
 const binding = module.exports;
+let destroyIds = [];
+function flushDestroyed() {
+  const ready = destroyIds;
+  destroyIds = [];
+  const { destroy } = requireBuiltin("internal/async_hooks").nativeHooks;
+  for (const id of ready) destroy(id);
+}
+
 Object.assign(binding, {
   constants,
   async_hook_fields,
@@ -23,7 +31,7 @@ Object.assign(binding, {
   /** Two ids for each resource that is running inside another. */
   async_ids_stack: new Float64Array(32),
   execution_async_resources: [],
-  Providers: { __proto__: null, NONE: 0 },
+  Providers: { __proto__: null, NONE: 0, FSREQCALLBACK: 8, FSREQPROMISE: 9 },
   /** Node's file pushes by itself while `async_ids_stack` has room. */
   pushAsyncContext(asyncId, triggerAsyncId) {
     const at = async_hook_fields[constants.kStackLength]++ * 2;
@@ -41,8 +49,18 @@ Object.assign(binding, {
     binding.execution_async_resources.length = 0;
   },
   executionAsyncResource: (index) => binding.execution_async_resources[index],
+  setPromiseHooks(init, before, after, settled) {
+    requireBuiltin.library.internalBinding("async_wrap/hooks").set(init, before, after, settled);
+  },
+  // Timers and ticks already run through Node's JS hooks. Handle callbacks enter from the system.
+  setCallbackTrampoline(trampoline) {
+    requireBuiltin.library.callbackTrampoline = trampoline;
+  },
+  queueDestroyAsyncId(id) {
+    if (destroyIds.push(id) === 1) requireBuiltin.library.internalBinding("timers").afterPoll(flushDestroyed);
+  },
   /** Called when the object is collected, which a js2 program never learns. */
   registerDestroyHook() {},
 });
-// The hooks of a promise; `popAsyncContext` ends a program whose ids are corrupt.
-absent(binding, ["popAsyncContext", "queueDestroyAsyncId", "setCallbackTrampoline", "setPromiseHooks", "setupHooks"]);
+// `popAsyncContext` ends a program whose ids are corrupt.
+absent(binding, ["popAsyncContext", "setupHooks"]);

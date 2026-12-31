@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 // #1629 descriptor slice S2 — ToPropertyDescriptor validation + the
 // Object.defineProperties two-pass.
@@ -27,12 +27,12 @@ async function runHost(src: string): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile error: ${r.errors[0]?.message}`);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   if (typeof (imports as { setInstance?: (e: WebAssembly.Instance) => void }).setInstance === "function") {
     (imports as { setInstance: (e: WebAssembly.Instance) => void }).setInstance(instance);
   }
-  return (instance.exports as { test?: () => unknown }).test?.();
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#1629 S2 — defineProperties two-pass + ToPropertyDescriptor", () => {

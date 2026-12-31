@@ -136,12 +136,12 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
     [
       "a function's own arguments",
       "function f() {} var o = {}; if (o) o = f; var x = delete o.arguments;",
-      "member delete 'arguments' of a function needs a sloppy function's own arguments object",
+      "a function's own arguments object",
     ],
     [
       "a function's own arguments on a receiver that is always a function",
       "function f() {} var x = delete f.arguments;",
-      "member delete 'arguments' of a function needs a sloppy function's own arguments object",
+      "a function's own arguments object",
     ],
   ])(
     "ends %s at the run-time abort (#7486: its reason)",
@@ -204,13 +204,15 @@ describe("#7471 slice 2 — delete of a name", () => {
     180_000,
   );
 
-  // (PRV-7471 point 8) An early SyntaxError, before any lowering; the checker reports it too (code 1102).
+  // (PRV-7471 point 8) An early SyntaxError, before any lowering. js2 reports it itself: the checker is not asked (#9818).
   it("rejects a delete of a name in strict code early", async () => {
     const source = '"use strict"; var v; delete v;';
     expect(await refusal(source, runnerOptions())).toBe("Delete of an unqualified identifier in strict mode");
     const result = await compile(source, preparedOptions(), undefined, "refuse");
     expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.code)).toContain(1102);
+    expect(result.errors.map((error) => error.message)).toEqual([
+      expect.stringContaining("Delete of an unqualified identifier in strict mode"),
+    ]);
   });
 
   // (PRV-7471 B2) A `with` binding is an object environment's, whose [[Delete]] answers `true`.

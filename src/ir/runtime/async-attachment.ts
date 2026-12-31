@@ -244,42 +244,6 @@ export function createPreparedIrAsyncRuntime(input: PreparedIrAsyncRuntimeInput)
   }
 }
 
-/**
- * Restore the immutable attachment envelope after a generic IR pass has
- * copy-on-write rewritten only state bodies or prepared type layouts. Semantic
- * joins remain untouched and are authenticated separately by the validator.
- */
-export function sealPreparedIrAsyncRuntimeContainers(runtime: PreparedIrAsyncRuntime): PreparedIrAsyncRuntime {
-  const states = sealPreparedIrAsyncStates(runtime.states);
-  const adapters =
-    Object.isFrozen(runtime.adapters) && runtime.adapters.every((adapter) => Object.isFrozen(adapter))
-      ? runtime.adapters
-      : Object.freeze(
-          runtime.adapters.map((adapter) => (Object.isFrozen(adapter) ? adapter : Object.freeze({ ...adapter }))),
-        );
-  const typeLayouts =
-    runtime.typeLayouts === undefined ||
-    (Object.isFrozen(runtime.typeLayouts) && runtime.typeLayouts.every((entry) => Object.isFrozen(entry)))
-      ? runtime.typeLayouts
-      : Object.freeze(
-          runtime.typeLayouts.map((entry) => (Object.isFrozen(entry) ? entry : Object.freeze({ ...entry }))),
-        );
-  if (
-    Object.isFrozen(runtime) &&
-    states === runtime.states &&
-    adapters === runtime.adapters &&
-    typeLayouts === runtime.typeLayouts
-  ) {
-    return runtime;
-  }
-  return Object.freeze({
-    ...runtime,
-    states,
-    adapters,
-    ...(typeLayouts === undefined ? {} : { typeLayouts }),
-  }) as PreparedIrAsyncRuntime;
-}
-
 /** The shared frame currently needs the complete host adapter set even for a smaller valid semantic plan. */
 export function preparedIrAsyncFrameCapabilityFailure(runtime: CurrentPreparedIrAsyncRuntime): string | undefined {
   if (runtime.kind !== "host-wasmgc") return undefined;

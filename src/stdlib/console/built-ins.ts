@@ -15,13 +15,14 @@ export const BUILT_IN_CLASSES = [
   ...["Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"],
   ...["Map", "Set", "WeakMap", "WeakSet", "WeakRef", "ArrayBuffer", "SharedArrayBuffer", "DataView"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
-  ...["Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"],
+  ...["Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"],
 ];
 
+/**
+ * What reads an internal slot. Each getter of one is looked up where the code spells its object and its key: so the
+ * audit behind `library-facts.ts` knows which it is.
+ */
 export type Reader = (this: unknown) => unknown;
-
-export const getter = (prototype: object, key: PropertyKey): Reader =>
-  getOwnPropertyDescriptor(prototype, key)!.get as Reader;
 
 /** What `read` answers for `value`; undefined where it throws, as every reader of an internal slot does without it. */
 export function slotOf(read: Reader, value: object): unknown {

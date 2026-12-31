@@ -2,6 +2,10 @@
 //
 // (#8853) A function keeps its source text only in a program that holds code that can read one, and never under
 // `omitFunctionSource`, where every function answers the NativeFunction text (§20.2.3.5 step 4).
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
@@ -103,7 +107,14 @@ describe("#8853 — the source text of functions", () => {
         result: null,
         resultType: null,
       }) as unknown as IrInstr;
-    const creates = { blocks: [{ instrs: [at("js.object.init-source-function", [1, 2])] }] } as unknown as IrFunction;
+    const block = {
+      id: 0,
+      blockArgs: [],
+      blockArgTypes: [],
+      instrs: [at("js.object.init-source-function", [1, 2])],
+      terminator: { kind: "return", values: [] },
+    };
+    const creates = { params: [], resultTypes: [], blocks: [block] } as unknown as IrFunction;
     const reads = {
       blocks: [],
       asyncPlan: { states: [{ body: [at("js.object.source-text", [1])] }] },
@@ -114,4 +125,30 @@ describe("#8853 — the source text of functions", () => {
       args: [1],
     });
   });
+
+  // (#9894)
+  it("is left out by the command line's --omit-function-source", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "js2-omit-function-source-"));
+    try {
+      const file = join(directory, "main.js");
+      writeFileSync(file, "export function main() { return String(main).length; }");
+      const cli = [
+        resolve("src/cli.ts"),
+        file,
+        "--standalone",
+        "-o",
+        directory,
+        "--omit-function-source",
+        "--no-optimize",
+      ];
+      execFileSync(process.execPath, ["--import", "tsx", ...cli], {
+        stdio: "pipe",
+        env: { ...process.env, JS2WASM_DEFAULT_PATH: "" },
+      });
+      const { instance } = await WebAssembly.instantiate(readFileSync(join(directory, "main.wasm")), {});
+      expect((instance.exports.main as () => number)()).toBe(NATIVE.length);
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  }, 120_000);
 });

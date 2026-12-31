@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8944) The properties of the objects that the language makes, so that what the analysis finds does not depend on
-// the engine it runs in. Has what Node 22 and Node 25 have; a name that is missing here is
-// taken for a property that is not there.
+// the engine it runs in. Has what Node 22 and Node 25 have and (#9943) what js2 itself has beyond them; a name that is
+// missing here is taken for a property that is not there.
 
 /**
  * By path, the global object under the empty one. A name alone holds an object or a function, `:get` stands for a
@@ -10,7 +10,13 @@
  * the name of the method that iterates the object where it has one.
  */
 const PROPERTIES: Readonly<Record<string, string>> = {
-  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
+  // What the iterators of the language inherit from, which has no path. Those of `Iterator.from` and its helpers have `return`.
+  "%Iterator%.prototype": "next return:get @",
+  // What the constructors of typed arrays inherit from, which has no path either.
+  "%TypedArray%": "from of prototype @",
+  "%TypedArray%.prototype":
+    "at copyWithin every fill filter find findIndex findLast findLastIndex forEach includes indexOf join lastIndexOf map reverse reduce reduceRight set slice some sort subarray toReversed toSorted with entries keys values toLocaleString toString buffer:get byteLength:get byteOffset:get length:get @values",
+  "": "parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape eval isFinite isNaN globalThis JSON Math Intl Atomics Reflect console Object Function Array Number Boolean String Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer Uint8Array Int8Array Uint16Array Int16Array Uint32Array Int32Array Float16Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap WeakSet Proxy FinalizationRegistry WeakRef Iterator SharedArrayBuffer Infinity:number NaN:number undefined:undefined",
   AggregateError: "prototype",
   "AggregateError.prototype": "name:string message:string",
   Array: "isArray from of fromAsync prototype @",
@@ -18,7 +24,7 @@ const PROPERTIES: Readonly<Record<string, string>> = {
     "at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString length:number @values",
   ArrayBuffer: "isView prototype @",
   "ArrayBuffer.prototype":
-    "slice resize transfer transferToFixedLength byteLength:get maxByteLength:get resizable:get detached:get @",
+    "slice resize transfer transferToFixedLength transferToImmutable sliceToImmutable byteLength:get maxByteLength:get resizable:get detached:get immutable:get @",
   "AsyncFunction.prototype": "@",
   "AsyncGeneratorFunction.prototype": "prototype @",
   "AsyncGeneratorFunction.prototype.prototype": "next return throw @",
@@ -37,13 +43,15 @@ const PROPERTIES: Readonly<Record<string, string>> = {
     "getFloat16 setFloat16 getInt8 setInt8 getUint8 setUint8 getInt16 setInt16 getUint16 setUint16 getInt32 setInt32 getUint32 setUint32 getFloat32 setFloat32 getFloat64 setFloat64 getBigInt64 setBigInt64 getBigUint64 setBigUint64 buffer:get byteLength:get byteOffset:get @",
   Date: "now parse UTC prototype",
   "Date.prototype":
-    "toString toDateString toTimeString toISOString toUTCString toGMTString getDate setDate getDay getFullYear setFullYear getHours setHours getMilliseconds setMilliseconds getMinutes setMinutes getMonth setMonth getSeconds setSeconds getTime setTime getTimezoneOffset getUTCDate setUTCDate getUTCDay getUTCFullYear setUTCFullYear getUTCHours setUTCHours getUTCMilliseconds setUTCMilliseconds getUTCMinutes setUTCMinutes getUTCMonth setUTCMonth getUTCSeconds setUTCSeconds valueOf getYear setYear toJSON toLocaleString toLocaleDateString toLocaleTimeString @",
+    "toString toDateString toTimeString toISOString toUTCString toGMTString getDate setDate getDay getFullYear setFullYear getHours setHours getMilliseconds setMilliseconds getMinutes setMinutes getMonth setMonth getSeconds setSeconds getTime setTime getTimezoneOffset getUTCDate setUTCDate getUTCDay getUTCFullYear setUTCFullYear getUTCHours setUTCHours getUTCMilliseconds setUTCMilliseconds getUTCMinutes setUTCMinutes getUTCMonth setUTCMonth getUTCSeconds setUTCSeconds valueOf getYear setYear toJSON toLocaleString toLocaleDateString toLocaleTimeString toTemporalInstant @",
   Error: "isError captureStackTrace prototype stackTraceLimit:number",
   "Error.prototype": "toString name:string message:string",
   EvalError: "prototype",
   "EvalError.prototype": "name:string message:string",
   FinalizationRegistry: "prototype",
   "FinalizationRegistry.prototype": "register unregister @",
+  Float16Array: "prototype BYTES_PER_ELEMENT:number",
+  "Float16Array.prototype": "BYTES_PER_ELEMENT:number",
   Float32Array: "prototype BYTES_PER_ELEMENT:number",
   "Float32Array.prototype": "BYTES_PER_ELEMENT:number",
   Float64Array: "prototype BYTES_PER_ELEMENT:number",
@@ -80,8 +88,9 @@ const PROPERTIES: Readonly<Record<string, string>> = {
   "Intl.RelativeTimeFormat.prototype": "resolvedOptions format formatToParts @",
   "Intl.Segmenter": "supportedLocalesOf prototype",
   "Intl.Segmenter.prototype": "resolvedOptions segment @",
-  Iterator: "concat from prototype",
-  "Iterator.prototype": "reduce toArray forEach some every find map filter take drop flatMap @",
+  Iterator: "concat from zip zipKeyed prototype",
+  "Iterator.prototype":
+    "reduce toArray forEach some every find map filter take drop flatMap chunks windows includes join @",
   JSON: "parse stringify rawJSON isRawJSON @",
   Map: "groupBy prototype @",
   "Map.prototype":
@@ -94,7 +103,7 @@ const PROPERTIES: Readonly<Record<string, string>> = {
     "assign getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames getOwnPropertySymbols hasOwn is preventExtensions seal create defineProperties defineProperty freeze getPrototypeOf setPrototypeOf isExtensible isFrozen isSealed keys entries fromEntries values groupBy prototype",
   "Object.prototype":
     "__defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ isPrototypeOf propertyIsEnumerable toString valueOf toLocaleString __proto__:get",
-  Promise: "try all allSettled any race resolve reject withResolvers prototype @",
+  Promise: "try all allKeyed allSettled allSettledKeyed any race resolve reject withResolvers prototype @",
   "Promise.prototype": "then catch finally @",
   Proxy: "revocable",
   RangeError: "prototype",
@@ -180,6 +189,9 @@ export function engineProperty(path: string, name: string): string | undefined {
 /** The names of all that `engineProperty` knows, but for `__proto__`. */
 export const engineProperties = (path: string): string[] =>
   [...propertiesOf(path).keys()].filter((name) => name !== "__proto__" && !name.startsWith("@"));
+
+/** (#9765) The path of the function of arrays that has the name of one of typed arrays; any other path as it is. */
+export const asOfArray = (path: string): string => path.replace(/^%TypedArray%/, "Array");
 
 export const isEngineFunction = (path: string): boolean =>
   path === "Function.prototype" || !(path === "" || path.endsWith(".prototype") || NAMESPACES.has(path));

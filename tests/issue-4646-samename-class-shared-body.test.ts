@@ -1,30 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4646: the graph-wide class tables (`structMap`, `classSet`, `structFields`,
-// the method table) are keyed by class NAME, and several sites used
-// `structMap.has(className)` as a stand-in for "this DECLARATION is already
-// compiled". Two same-named class declarations in different scopes collapse
-// onto that one key, so the second declaration's bodies were never emitted and
-// every use of it ran the FIRST declaration's code — no invalid wasm and no
-// compile error, just silently wrong results.
-//
-// #4618 fixed the shape the collection pass can see (two sibling function
-// bodies). Three scopes it does NOT walk survived and are covered here:
-//   - a class inside a class/object-literal METHOD body,
-//   - two classes in sibling BLOCKS at module scope,
-//   - two classes in sibling BLOCKS inside function bodies (the eager
-//     top-level body lane deliberately clears `insideFunction`, so both wrote
-//     the same name-keyed method-table entries and the second won).
-//
-// The real-world instance is test262's `harness/temporalHelpers.js`, which
-// declares `class MySubclass extends construct` in five helper functions with
-// different constructor bodies.
-
+// (#4646) Classes of the same name in different functions, methods and blocks keep their own bodies. `temporalHelpers.js` of
+// test262 declares `class MySubclass` five times.
 import { describe, expect, it } from "vitest";
 
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string, fileName: string) {
-  const result = await compile(source, { testRuntime: true, fileName, skipSemanticDiagnostics: true });
+  const result = await compile(source, { fileName, skipSemanticDiagnostics: true });
   expect(result.errors ?? []).toEqual([]);
   expect(result.success).toBe(true);
   const instance = await instantiateWithRuntime(result);

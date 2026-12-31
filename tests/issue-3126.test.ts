@@ -27,7 +27,7 @@
 // main in this PR.
 
 import { describe, expect, it } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 import { compile } from "../src/index.js";
 
 /** Compile host-free (`target: standalone`), assert 0 imports, run test(). */

@@ -19,7 +19,6 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllEnvs());
 
 const prelude = `
-declare function __drain_microtasks(): void;
 const s: any = { getter: 0, original: 0, replacement: 0, value: 0, trace: 0, receiver: 0 };
 export function getter(): number { return s.getter; }
 export function original(): number { return s.original; }
@@ -29,19 +28,18 @@ export function trace(): number { return s.trace; }
 export function receiver(): number { return s.receiver; }
 `;
 
-async function runStandalone(body: string, experimentalIR: boolean) {
+async function runStandalone(body: string) {
   for (const [key, value] of Object.entries(controls)) expect(process.env[key], key).toBe(value);
   const result = await compile(prelude + "\nexport function test(): void {\n" + body + "\n}", {
     fileName: "issue-3518-promise-getter-capture.ts",
     target: "standalone",
     nativeStrings: true,
-    experimentalIR,
     skipSemanticDiagnostics: false,
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module), "native regression must not call host helpers").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
+  const instance = await WebAssembly.instantiate(module);
   const exports = instance.exports as Record<string, () => number>;
   exports.test!();
   return Object.fromEntries(
@@ -49,8 +47,8 @@ async function runStandalone(body: string, experimentalIR: boolean) {
   );
 }
 
-describe.each([false, true])("ordinary Promise then is captured once (experimentalIR=%s)", (experimentalIR) => {
-  const run = (body: string) => runStandalone(body, experimentalIR);
+describe("ordinary Promise then is captured once", () => {
+  const run = (body: string) => runStandalone(body);
   it("reads synchronously and invokes the original getter result later with its receiver", async () => {
     expect(
       await run(`
@@ -70,7 +68,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
         s.getter++; return replacement;
       } });
       s.trace = s.trace * 10 + 3;
-      __drain_microtasks();
     `),
     ).toEqual({ getter: 1, original: 1, replacement: 0, value: 42, trace: 1324, receiver: 1 });
   });
@@ -89,7 +86,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
       Object.defineProperty(o, "then", { value: function (resolve: any) {
         s.replacement++; resolve(99);
       } });
-      __drain_microtasks();
     `),
     ).toMatchObject({ getter: 1, replacement: 0, value: 42 });
   });
@@ -103,7 +99,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
         s.value = v === o ? 42 : -1;
       });
       Object.defineProperty(o, "then", { value: function (resolve: any) { s.replacement++; resolve(99); } });
-      __drain_microtasks();
     `),
     ).toMatchObject({ getter: 1, replacement: 0, value: 42 });
   });
@@ -116,7 +111,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
       } };
       new Promise(function (resolve: any) { resolve(o); }).then(function (v: any) { s.value = v; });
       o.then = function (resolve: any) { s.replacement++; resolve(99); };
-      __drain_microtasks();
     `),
     ).toMatchObject({ original: 1, replacement: 0, value: 42, receiver: 1 });
   });
@@ -134,7 +128,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
       } });
       new Promise(function (resolve: any) { resolve(a); }).then(function (v: any) { s.value += v; });
       new Promise(function (resolve: any) { resolve(b); }).then(function (v: any) { s.value += v; });
-      __drain_microtasks();
     `),
     ).toMatchObject({ getter: 2, original: 2, value: 42 });
   });
@@ -150,7 +143,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
         return function (resolve: any) { s.original++; resolve(31); };
       } });
       new Promise(function (resolve: any) { resolve(outer); }).then(function (v: any) { s.value += v; });
-      __drain_microtasks();
     `),
     ).toMatchObject({ getter: 1, original: 2, value: 42 });
   });
@@ -164,7 +156,6 @@ describe.each([false, true])("ordinary Promise then is captured once (experiment
       const native: any = Promise.resolve(11);
       new Promise(function (resolve: any) { resolve(native); }).then(function (v: any) { s.value += v; });
       new Promise(function (resolve: any) { resolve(new Thenable()); }).then(function (v: any) { s.value += v; });
-      __drain_microtasks();
     `),
     ).toMatchObject({ original: 1, value: 42 });
   });

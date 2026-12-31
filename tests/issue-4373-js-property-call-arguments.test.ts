@@ -8,10 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports, wrapExports } from "../src/runtime.js";
 
-async function run(
-  source: string,
-  options: { fileName: string; experimentalIR: boolean },
-): Promise<Record<string, any>> {
+async function run(source: string, options: { fileName: string }): Promise<Record<string, any>> {
   const result = await compile(source, {
     ...options,
     skipSemanticDiagnostics: true,
@@ -25,10 +22,9 @@ async function run(
 }
 
 describe("#4373 — JavaScript property-call arguments", () => {
-  for (const experimentalIR of [false, true]) {
-    it(`preserves checker-synthetic overflow arguments (IR=${experimentalIR})`, async () => {
-      const exports = await run(
-        `
+  it(`preserves checker-synthetic overflow arguments`, async () => {
+    const exports = await run(
+      `
           var api = {};
           api.capture = function (first, second, third) {
             return arguments.length * 100 + arguments[4] * 10 + arguments[6];
@@ -37,15 +33,15 @@ describe("#4373 — JavaScript property-call arguments", () => {
             return api.capture(1, 2, 3, 4, 5, 6, 7);
           }
         `,
-        { fileName: "issue-4373.js", experimentalIR },
-      );
+      { fileName: "issue-4373.js" },
+    );
 
-      expect(exports.probe()).toBe(757);
-    });
+    expect(exports.probe()).toBe(757);
+  });
 
-    it(`sizes the JS-host method dispatcher from the call site (IR=${experimentalIR})`, async () => {
-      const exports = await run(
-        `
+  it(`sizes the JS-host method dispatcher from the call site`, async () => {
+    const exports = await run(
+      `
           const api: any = {};
           api.capture = function (first: any, second: any, third: any): number {
             return arguments.length * 100 + arguments[4] * 10 + arguments[6];
@@ -55,27 +51,24 @@ describe("#4373 — JavaScript property-call arguments", () => {
           }
           export function probe(): number { return invoke(api); }
         `,
-        { fileName: "issue-4373.ts", experimentalIR },
-      );
+      { fileName: "issue-4373.ts" },
+    );
 
-      expect(exports.probe()).toBe(757);
-    });
+    expect(exports.probe()).toBe(757);
+  });
 
-    it(`does not bind an any receiver's createElement to Document (IR=${experimentalIR})`, async () => {
-      const exports = await run(
-        `
-          declare const document: Document;
+  it(`calls the createElement that the program gave an object of unknown type`, async () => {
+    const exports = await run(
+      `
           const react: any = {};
           react.createElement = function (type: any, config: any): any { return type; };
           export function probe(): number {
-            if (false) document.createElement("span");
             return react.createElement("div", null) === "div" ? 1 : 0;
           }
         `,
-        { fileName: "issue-4373-create-element.ts", experimentalIR },
-      );
+      { fileName: "issue-4373-create-element.ts" },
+    );
 
-      expect(exports.probe()).toBe(1);
-    });
-  }
+    expect(exports.probe()).toBe(1);
+  });
 });

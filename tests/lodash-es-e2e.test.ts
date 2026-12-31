@@ -3,9 +3,9 @@
  *
  * Compiles real lodash-es functions to Wasm and asserts correct output.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile, compileProject } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 import { readFileSync } from "fs";
 import path from "path";
 import { createRequire } from "module";
@@ -17,17 +17,15 @@ async function compileSingleFile(file: string) {
   const src = readFileSync(path.join(LODASH_DIR, file), "utf-8");
   const result = await compile(src, { fileName: file });
   expect(result.success, `compile ${file}: ${result.errors?.[0]?.message}`).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, Function>;
 }
 
 async function compileMultiFile(file: string) {
   const result = await compileProject(path.join(LODASH_DIR, file));
   expect(result.success, `compileProject ${file}: ${result.errors?.[0]?.message}`).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, Function>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, Function>;
 }
 
 describe("lodash-es Tier 1 — self-contained functions", () => {
@@ -68,9 +66,8 @@ describe("lodash-es Tier 1 — multi-file functions", () => {
   it("compileProject resolves identity.js (allowJs auto-detection)", async () => {
     const result = await compileProject(path.join(LODASH_DIR, "identity.js"));
     expect(result.success, `CE: ${result.errors?.[0]?.message}`).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    expect((instance.exports as any).default(42)).toBe(42);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as any).default(42)).toBe(42);
   });
 
   it.skip("clamp(5, 0, 10) === 5 [known: toNumber dep chain]", async () => {

@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -109,8 +110,8 @@ describe("#6855 standalone ESM import honours package `exports`", () => {
       target: "standalone",
     });
     expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const ex = instance.exports as Record<string, () => number>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const ex = wrapCompiledExports(result, instance) as Record<string, () => number>;
     expect(ex.r1()).toBe(10);
     expect(ex.r2()).toBe(42);
     // 2 (ESM `src/b.js`), not 1 (the UMD build's `marker`).

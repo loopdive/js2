@@ -7,16 +7,18 @@
 // the low 4 bytes of the slot (encode on store, decode on load).
 //
 // Part 1 (RHS-once) is covered separately in linear-element-assign.test.ts.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compileLinear(source: string) {
   const result = await compile(source, { target: "linear" });
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const { instance } = await WebAssembly.instantiate(result.binary);
-  return instance.exports as Record<string, (...args: number[]) => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return wrapCompiledExports(result, instance) as Record<string, (...args: number[]) => number>;
 }
 
 describe("#1938 linear number[] f64 element storage", () => {
@@ -156,16 +158,19 @@ describe("#1938 linear number[] f64 element storage", () => {
     `);
     expect(e.f()).toBe(101);
   });
+});
 
-  it("store-beyond-length zero-fills the gap with f64 zeros", async () => {
-    const e = await compileLinear(`
-      export function f(): number {
-        const a: number[] = [1.5];
-        a[3] = 4.5;
-        // a[1], a[2] are the zero-filled gap; a[0]=1.5, a[3]=4.5
-        return a[0] + a[1] + a[2] + a[3];
-      }
-    `);
-    expect(e.f()).toBe(6); // 1.5 + 0 + 0 + 4.5
-  });
+describe("#1938 linear number[] f64 element storage", () => {
+  itAnswersAsNode([
+    [
+      "store-beyond-length zero-fills the gap with f64 zeros",
+      `export function f(): number {
+  const a: number[] = [1.5];
+  a[3] = 4.5;
+  // a[1], a[2] are the zero-filled gap; a[0]=1.5, a[3]=4.5
+  return a[0] + a[1] + a[2] + a[3];
+}`,
+      { f: [] },
+    ],
+  ]);
 });

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { parseMeta, wrapTest } from "../tests/test262-runner.js";
 import { readFileSync } from "fs";
 
@@ -15,11 +15,9 @@ async function runTest262(file: string): Promise<string> {
   try {
     const r = await compile(w, { fileName: "test.ts" });
     if (!r.success) return `CE: ${r.errors[0]?.message}`;
-    const importResult = buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, importResult as any);
-    if (typeof (importResult as any).setExports === "function") (importResult as any).setExports(instance.exports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     try {
-      const ret = (instance.exports as any).test?.();
+      const ret = (wrapCompiledExports(r, instance) as any).test?.();
       return ret === 1 ? "PASS" : `FAIL (returned ${ret})`;
     } catch (e: any) {
       return `EXCEPTION: ${e.message}`;

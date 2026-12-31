@@ -19,7 +19,7 @@ const SCRIPT = join(REPO_ROOT, "scripts", "check-flat-dir-budget.mjs");
 const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 
 const root = mkdtempSync(join(tmpdir(), "flat-dir-budget-"));
-const codegen = join(root, "src", "codegen");
+const ir = join(root, "src", "ir");
 const baseline = join(root, "budget.json");
 
 interface RunResult {
@@ -73,39 +73,39 @@ const budget = (): Record<string, number> => JSON.parse(readFileSync(baseline, "
 
 describe("#6797 — flat-dir budget", () => {
   beforeAll(() => {
-    mkdirSync(join(codegen, "expressions"), { recursive: true });
-    for (const f of ["a.ts", "b.ts", "types.d.ts", "expressions/c.ts"]) writeFileSync(join(codegen, f), "export {};\n");
+    mkdirSync(join(ir, "expressions"), { recursive: true });
+    for (const f of ["a.ts", "b.ts", "types.d.ts", "expressions/c.ts"]) writeFileSync(join(ir, f), "export {};\n");
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   it("seeds the budget from top-level .ts files only", () => {
     expect(run("--update").status).toBe(0);
-    expect(budget()).toEqual({ "src/codegen": 2 });
+    expect(budget()).toEqual({ src: 0, "src/ir": 2 });
   });
 
   it("allows new files in a sub-directory", () => {
-    writeFileSync(join(codegen, "expressions", "d.ts"), "export {};\n");
+    writeFileSync(join(ir, "expressions", "d.ts"), "export {};\n");
     expect(run().status).toBe(0);
   });
 
   it("FAILS when a top-level file is added", () => {
-    writeFileSync(join(codegen, "new-flat.ts"), "export {};\n");
+    writeFileSync(join(ir, "new-flat.ts"), "export {};\n");
     const res = run();
     expect(res.status).toBe(1);
-    expect(res.stderr).toContain("src/codegen/*.ts: 2 → 3 (+1; committed budget, no-git)");
-    expect(budget()).toEqual({ "src/codegen": 2 });
+    expect(res.stderr).toContain("src/ir/*.ts: 2 → 3 (+1; committed budget, no-git)");
+    expect(budget()).toEqual({ src: 0, "src/ir": 2 });
   });
 
   it("passes on a decrease and banks it with --update-on-decrease", () => {
-    rmSync(join(codegen, "new-flat.ts"));
-    rmSync(join(codegen, "b.ts"));
+    rmSync(join(ir, "new-flat.ts"));
+    rmSync(join(ir, "b.ts"));
     expect(run().status).toBe(0);
-    expect(budget()).toEqual({ "src/codegen": 2 }); // a plain gate run never writes
+    expect(budget()).toEqual({ src: 0, "src/ir": 2 }); // a plain gate run never writes
 
     const bank = run("--update-on-decrease");
     expect(bank.status).toBe(0);
-    expect(bank.stdout).toContain("banked src/codegen/*.ts 2 → 1");
-    expect(budget()).toEqual({ "src/codegen": 1 });
+    expect(bank.stdout).toContain("banked src/ir/*.ts 2 → 1");
+    expect(budget()).toEqual({ src: 0, "src/ir": 1 });
   });
 
   it("in a repository, fails an added top-level file until flat-dir-budget-allow lists it", () => {
@@ -115,27 +115,27 @@ describe("#6797 — flat-dir budget", () => {
         mkdirSync(dirname(join(repo, rel)), { recursive: true });
         writeFileSync(join(repo, rel), body);
       };
-      write("src/codegen/a.ts", "export {};\n");
-      write("budget.json", '{\n  "src/codegen": 1\n}\n');
+      write("src/ir/a.ts", "export {};\n");
+      write("budget.json", '{\n  "src/ir": 1\n}\n');
       git(repo, "init", "-q");
       git(repo, "add", ".");
       git(repo, "commit", "-q", "-m", "base");
       const env = { LOC_GATE_BASE: git(repo, "rev-parse", "HEAD") };
       const gate = (): RunResult => runIn(repo, join(repo, "budget.json"), env, []);
 
-      write("src/codegen/new-flat.ts", "export {};\n");
+      write("src/ir/new-flat.ts", "export {};\n");
       const bare = gate();
       expect(bare.status).toBe(1);
-      expect(bare.stderr).toContain("src/codegen/*.ts: 1 → 2 (+1, 0 granted; base: env:LOC_GATE_BASE)");
-      expect(bare.stderr).toContain("not granted: src/codegen/new-flat.ts");
+      expect(bare.stderr).toContain("src/ir/*.ts: 1 → 2 (+1, 0 granted; base: env:LOC_GATE_BASE)");
+      expect(bare.stderr).toContain("not granted: src/ir/new-flat.ts");
 
       write(
         "plan/issues/9999-grow.md",
-        "---\nid: 9999\nflat-dir-budget-allow:\n  - src/codegen/new-flat.ts # 2026-10-02 (#9999): test grant\n---\n\n# x\n",
+        "---\nid: 9999\nflat-dir-budget-allow:\n  - src/ir/new-flat.ts # 2026-10-02 (#9999): test grant\n---\n\n# x\n",
       );
       const allowed = gate();
       expect(allowed.status).toBe(0);
-      expect(allowed.stdout).toContain("granted src/codegen/new-flat.ts by plan/issues/9999-grow.md");
+      expect(allowed.stdout).toContain("granted src/ir/new-flat.ts by plan/issues/9999-grow.md");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

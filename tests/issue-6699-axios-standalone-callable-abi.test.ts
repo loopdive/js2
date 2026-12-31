@@ -12,13 +12,13 @@
 //    packed arguments against the other's `restIndex`.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileStandalone(src: string) {
   const r = await compile(src, {
     fileName: "test.js",
     target: "standalone",
     allowJs: true,
-    runtimeEvalProvider: false,
   } as never);
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   let validationError = "";
@@ -28,7 +28,8 @@ async function compileStandalone(src: string) {
     validationError = (error as Error).message;
   }
   expect(validationError).toBe("");
-  return new WebAssembly.Instance(new WebAssembly.Module(r.binary), {}).exports as Record<string, () => number>;
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(r.binary), r.importObject);
+  return wrapCompiledExports(r, instance) as Record<string, () => number>;
 }
 
 describe("#6699 — axios standalone callable ABI", () => {

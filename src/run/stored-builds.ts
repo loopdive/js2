@@ -10,16 +10,7 @@ import { readProgramFiles } from "./program-files.js";
 import type { Build, BuildRequest } from "./run-program.js";
 
 const keyOf = ({ file, module, prefer }: BuildRequest): string =>
-  executableKey("program", module, prefer ?? null, readProgramFiles(file));
-
-/** Undefined for a damaged file. */
-function decoded(stored: Buffer): Build | undefined {
-  try {
-    return deserialize(stored) as Build;
-  } catch {
-    return undefined;
-  }
-}
+  executableKey("program", module, prefer ?? null, readProgramFiles(file, module));
 
 /** `build`, asked only for programs that are not stored yet. */
 export function withStoredBuilds<Request extends BuildRequest>(
@@ -29,8 +20,7 @@ export function withStoredBuilds<Request extends BuildRequest>(
   return async (request) => {
     const key = keyOf(request);
     const stored = cache.read(key);
-    const known = stored && decoded(stored);
-    if (known) return known;
+    if (stored) return deserialize(stored) as Build;
     const made = await build(request);
     // `build` reads the files itself, and they may have changed since.
     if (!("failure" in made) && key === keyOf(request)) cache.write(key, serialize(made));

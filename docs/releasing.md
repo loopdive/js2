@@ -36,11 +36,10 @@ tags only `sprint/N` (+ `sprint-N/begin`); see `CLAUDE.md` and
 ## How to cut a release
 
 Before step 0, **dispatch the full test262 run on `main` and wait for it to
-go green** (`gh workflow run test262-sharded.yml --ref main -f full_run=true`, then check `merge shard reports`,
-`promote merged report to main baseline` and `merge complete IR standalone
-measurement`). `full_run` runs exactly what the daily schedule runs. Since
-#7551 the merge queue gates only the IR current edition, and the full run is
-otherwise daily (`docs/ci-policy.md`, "The merge-queue test262 gate").
+go green** (`gh workflow run test262-sharded.yml --ref main`, then check
+`merge complete IR standalone measurement` and `check the full IR measurement`).
+The merge queue gates only the current edition, and the full run is otherwise
+daily (`docs/ci-policy.md`, "The merge-queue test262 gate").
 
 0. **Write the CHANGELOG entry first and commit it.** `CHANGELOG.md` ships in the
    npm package, and it once sat at 0.52 while the package read 0.71 (#6795).
@@ -112,10 +111,10 @@ otherwise daily (`docs/ci-policy.md`, "The merge-queue test262 gate").
    either differs** from the tag. Only when they match does it publish
    `@loopdive/js2`, the `js2wasm` proxy, and JSR. The JSR job builds a
    name-preserving minified `dist/` package, retains only the declarations
-   reachable from its three public entries, and rejects declaration syntax
+   reachable from its public entries, and rejects declaration syntax
    that the registry forbids (including global/module augmentation). It also
-   refuses to publish at 18 MiB, leaving 2 MiB of headroom below JSR's
-   aggregate package limit.
+   refuses to publish at 19.5 MB, because JSR takes only packages of less
+   than 20 MB.
 
 ## Why the tag travels with the branch (and the merge-method dependency)
 
@@ -136,8 +135,18 @@ commit that _is_ on `main`.
 ## `workflow_dispatch` dry-run
 
 `publish-npm.yml` can be run manually via `workflow_dispatch` for a pack/publish
-dry-run. There's no version tag on that path, so `verify-version` is skipped and
-the dry-run proceeds without the tag check.
+dry-run. The read-only preview verifies both package versions, the proxy
+dependency and the JSR manifest. On a tag it checks the tag too. It has no
+OIDC permission and runs no registry uploads. A preview for `target=jsr`
+checks just the compact build after the shared version check.
+
+For an actual release, each registry publisher has its own OIDC grant.
+The main npm job builds before packing. Both npm jobs upload the exact archives
+whose SHA-256 checksums they record. For JSR the summary identifies the
+sorted input manifest, since the CLI constructs the archive internally.
+Check the job summaries for tool versions and each publisher's result.
+Keep the pinned action commits and CLI versions current when updating
+the Node toolchain.
 
 For an isolated JSR recovery after a partial release, select `target=jsr` and
 `dry-run=false`. This skips both npm jobs and publishes JSR from the selected

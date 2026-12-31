@@ -1,11 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886, #8968, #9065) The functions all of whose calls the source spells, and what those pass for a parameter. */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { aliasedSymbol, exportedValues } from "../../shared/aliased-symbol.js";
+import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
+import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
+import { sourceMayTakeScriptFunction, sourceNamesMember } from "../../shared/intrinsic-prototype-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { ambiguousDeclarations } from "../analysis/object-flow/source-index.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
+import { leavesBuiltIns } from "../realm-library/program-parts.js";
 
 export type NamedFunction = ts.FunctionDeclaration & { readonly name: ts.Identifier; readonly body: ts.Block };
 
@@ -22,22 +28,28 @@ export function callsInSight(
   entry?: ts.SourceFile,
 ): CallsInSight {
   const calls = new Map<ts.Declaration, ts.CallExpression[]>();
-  // A direct eval may call any function of its module.
-  if (sources.some(hasDynamicScope)) return calls;
+  const scripts = sources.filter((source) => !ts.isExternalModule(source));
+  // A direct eval may call any function of its module, and a name that the checker takes for another may pass anything.
+  if (sources.some(hasDynamicScope) || scripts.some((script) => misreadsBlockFunction(checker, script))) return calls;
   const names = new Set<string>();
   // (#9270) Without it, a function that any module exports may have other callers.
   const calledFromOutside = entry && !sources.some(readsAnyModule) ? openExports(checker, sources, entry) : undefined;
   const isOpen = (fn: NamedFunction): boolean => calledFromOutside?.has(fn) ?? (fn.modifiers?.length ?? 0) > 0;
-  for (const source of sources)
+  for (const source of sources) {
+    const isScript = scripts.includes(source);
+    const ambiguous = ambiguousDeclarations(source, isScript);
     for (const statement of source.statements) {
       renamed(statement).forEach((name) => names.add(name));
       if (!isClosedFunction(statement) || callReadsBinding(checker, statement) || isOpen(statement)) continue;
+      if (statement.parameters.some((parameter) => ambiguous.has(parameter))) continue;
+      if (isScript && !isClosedInScript(statement, sources)) continue;
       calls.set(statement, []);
       names.add(statement.name.text);
     }
+  }
   const visit = (node: ts.Node): void => {
     if (calledFromOutside && passesNamesOn(node)) return;
-    if (ts.isIdentifier(node) && names.has(node.text)) {
+    if (isNonPropertyIdentifier(node) && names.has(node.text)) {
       const declaration = declarationRead(checker, node);
       const known = declaration && calls.get(declaration);
       if (known && (declaration as NamedFunction).name !== node) {
@@ -80,19 +92,17 @@ function openExports(
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
 ): ReadonlySet<ts.Declaration> {
-  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => moduleObject(statement) ?? []));
-  const modules = objects.map(({ name }) => aliasedSymbol(checker, checker.getSymbolAtLocation(name)!));
-  modules.push(checker.getSymbolAtLocation(entry));
+  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => objectModule(statement) ?? []));
+  const modules = [...objects, entry].map((module) => checker.getSymbolAtLocation(module));
   return new Set(modules.flatMap((module) => exportedValues(checker, module).map(([, declaration]) => declaration)));
 }
 
-function moduleObject(statement: ts.Statement): ts.NamespaceImport | ts.NamespaceExport | undefined {
-  const bindings = ts.isImportDeclaration(statement)
-    ? statement.importClause?.namedBindings
-    : ts.isExportDeclaration(statement)
-      ? statement.exportClause
-      : undefined;
-  return bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings)) ? bindings : undefined;
+/** The text of the module that `statement` takes as an object. The object's own name may be a text without a symbol. */
+function objectModule(statement: ts.Statement): ts.Expression | undefined {
+  if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return undefined;
+  const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
+  const isObject = bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings));
+  return isObject ? statement.moduleSpecifier : undefined;
 }
 
 /** `import()` and `require()` read the exports of a module that no name says. */
@@ -124,13 +134,12 @@ function renamed(statement: ts.Statement): readonly string[] {
   return byDefault ? [byDefault.text, ...names] : names;
 }
 
-/** A module's own function: no script global another script calls, and no entry but its parameters. */
+/** A function with no entry but its parameters. */
 function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
   return (
     ts.isFunctionDeclaration(statement) &&
     statement.name !== undefined &&
     statement.body !== undefined &&
-    ts.isExternalModule(statement.getSourceFile()) &&
     !isAsyncFunction(statement) &&
     statement.asteriskToken === undefined &&
     // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
@@ -138,6 +147,24 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
     !readsArguments(statement)
   );
 }
+
+/**
+ * (#9417) A script's function is a property of the global object, too. One that reads its `this` is called through its
+ * value there, also in strict code, and a value takes no typed parameter.
+ */
+function isClosedInScript(fn: NamedFunction, sources: readonly ts.SourceFile[]): boolean {
+  return !readsAmbientThisGlobal(fn) && !sources.some((source) => mayTake(source, fn.name.text));
+}
+
+/** (#10137) A library with a stored proof takes only what it names. */
+const mayTake = (source: ts.SourceFile, name: string): boolean =>
+  leavesBuiltIns(source) ? sourceNamesMember(source, name) : sourceMayTakeScriptFunction(source, name);
+
+const misreadsBlockFunction = (checker: ts.TypeChecker, script: ts.SourceFile): boolean =>
+  hidesNameByBlockFunction(
+    script,
+    (name, varScope) => checker.resolveName(name, varScope, ts.SymbolFlags.Value, false) !== undefined,
+  );
 
 function readsArguments(node: ts.Node): boolean {
   return (

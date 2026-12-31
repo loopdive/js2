@@ -1,206 +1,306 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { copiesInto, numberBoxes, numberJoins, numberSlots, type NumberJoin } from "../analysis/number-homes.js";
-import { isNeedlessShortcut, isNumberReader, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
-import {
-  collectTerminatorUses,
-  directUses,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrIf,
-  type IrInstrIntrinsic,
-  type IrInstrSlotRead,
-  type IrInstrSlotWrite,
-  type IrSlotDef,
-  type IrValueId,
-} from "../core/nodes.js";
+import { numberBoxes, numberJoins, numberSlots, THEN, type NumberJoin } from "../analysis/number-homes.js";
+import { isNeedlessShortcut, NUMBER_TEST, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
+import type { IrFunction, IrInstr, IrInstrIntrinsic, IrSlotDef, IrType } from "../core/nodes.js";
 import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { type Arm, BOOLEAN, CARRIER, F64, type Parts, PartsCode, type Where } from "./number-parts.js";
+import { BufferWriter, readInstruction } from "../packed/buffer-writer.js";
+import { Kind } from "../packed/codes.js";
+import { copyInstruction, renameOperands, replaceInstruction } from "../packed/edits.js";
+import { Part } from "../packed/fixed-parts.js";
+import { NUMBER_UNBOX } from "../packed/operations.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { onPacked, readingOf } from "../packed/reading.js";
+import { type Arm, BOOLEAN, CARRIER, F64, justValue, type Parts, PartsCode } from "./number-parts.js";
 
 /** The slots beside that of a split variable, which holds what is no number. */
 interface NumberSlots {
   readonly number: number;
   readonly isNumber: number;
 }
-/** What `fn` keeps apart. */
+/** What a function keeps apart. */
 interface Homes {
-  readonly boxes: ReadonlyMap<IrValueId, IrValueId>;
-  readonly joins: ReadonlyMap<IrValueId, NumberJoin>;
+  readonly boxes: ReadonlyMap<number, number>;
+  readonly joins: ReadonlyMap<number, NumberJoin>;
   readonly slots: ReadonlySet<number>;
   readonly tests: NumberTests;
 }
 
 class NumberSplitter {
-  readonly #homes: Homes;
-  readonly #parts = new Map<IrValueId, Parts>();
+  readonly #parts = new Map<number, Parts>();
   readonly #numberSlots = new Map<number, NumberSlots>();
   /** The values that go by another name. */
-  readonly #names = new Map<IrValueId, IrValueId>();
+  readonly #names = new Map<number, number>();
   /** The values whose number test the arms around the instruction passed. */
-  readonly #numbers: IrValueId[] = [];
+  readonly #numbers: number[] = [];
   readonly #slots: IrSlotDef[];
   readonly #code: PartsCode;
 
-  constructor(fn: IrFunction, homes: Homes) {
-    this.#homes = homes;
-    this.#code = new PartsCode(fn.valueCount);
-    this.#slots = [...(fn.slots ?? [])];
+  constructor(
+    private readonly packed: PackedFunction,
+    private readonly homes: Homes,
+  ) {
+    this.#code = new PartsCode(packed);
+    this.#slots = [...(packed.fn.slots ?? [])];
     for (const index of homes.slots) {
       const { name } = this.#slots[index]!;
-      const slot = (suffix: string, kind: "f64" | "i32"): number =>
-        this.#slots.push({ index: this.#slots.length, name: `${name}.${suffix}`, type: { kind } }) - 1;
-      this.#numberSlots.set(index, { number: slot("number", "f64"), isNumber: slot("isNumber", "i32") });
+      this.#numberSlots.set(index, {
+        number: this.#addSlot(`${name}.number`, "f64"),
+        isNumber: this.#addSlot(`${name}.isNumber`, "i32"),
+      });
     }
   }
 
-  apply(fn: IrFunction): IrFunction {
-    const blocks = fn.blocks.map((block) => {
-      const instrs = this.#rewrite(block.instrs);
-      const boxed = this.#boxed(collectTerminatorUses(block), {}, instrs);
-      const terminator = renameTerminatorOperands(renameTerminatorOperands(block.terminator, boxed), this.#names);
-      return { ...block, instrs, terminator };
-    });
-    return { ...fn, blocks, valueCount: this.#code.valueCount, ...(this.#slots.length > 0 && { slots: this.#slots }) };
+  #addSlot(name: string, kind: "f64" | "i32"): number {
+    const index = this.#slots.length;
+    this.#slots.push({ index, name, type: { kind } });
+    return index;
   }
 
-  /** The parts of `join`, whose arms are those of `whole`. */
-  #splitJoin({ instr: { result }, side, number }: NumberJoin, whole: IrInstrIf, out: IrInstr[]): void {
-    const { cond } = whole;
-    const type = whole.resultType!;
-    const rest = this.#code.fresh();
-    const none = this.#code.constant({ kind: "null", ty: type }, type, whole);
-    const other: Arm = side === "then" ? [whole.else, whole.elseValue] : [whole.then, whole.thenValue];
-    let raw = this.#names.get(number) ?? number;
+  /** Changes the function, which has something to keep apart. */
+  run(): true {
+    const { packed } = this;
+    for (let block = 0; block < packed.blockCount; block++) {
+      const out = this.#rewrite(packed.blockFirst[block]!);
+      const start = packed.blockUses[block]!;
+      const count = packed.blockUseCount[block]!;
+      const boxed = this.#boxed(start, count, {}, out);
+      renameOperands(packed, start, count, boxed);
+      renameOperands(packed, start, count, this.#names);
+      packed.blockFirst[block] = out.first;
+    }
+    if (this.#slots.length > 0) packed.fn = { ...packed.fn, slots: this.#slots };
+    return true;
+  }
+
+  #nameOf(value: number): number {
+    return this.#names.get(value) ?? value;
+  }
+
+  /** Emits the parts of the join `whole`, whose arms are rewritten. */
+  #splitJoin({ side, number }: NumberJoin, whole: number, out: BufferWriter): void {
+    const { packed } = this;
+    const { resultType, site } = packed.sources[whole]!;
+    const parts = { cond: packed.operandOf(whole, 0), side };
+    const armOf = (place: number): Arm => ({
+      first: packed.bufferOf(whole, place),
+      value: packed.operandOf(whole, 1 + place),
+    });
+    const numeric = armOf(side);
+    const other = armOf(1 - side);
+    const rest = packed.newValue();
+    const none = this.#code.constant({ kind: "null", ty: resultType! }, resultType!, { site });
+    let raw = this.#nameOf(number);
     // An arm that only makes the box has its number from outside.
-    if (whole[side].some(({ result }) => result !== whole[`${side}Value`])) {
-      const zero = this.#code.constant({ kind: "f64", value: 0 }, F64, whole);
-      const chosen = this.#code.fresh();
-      out.push(
-        this.#code.choose({ cond, side }, [whole[side], raw], zero, { ...whole, result: chosen, resultType: F64 }),
+    if (this.#makesMoreThan(numeric)) {
+      const zero = this.#code.constant({ kind: "f64", value: 0 }, F64, { site });
+      const chosen = packed.newValue();
+      out.add(
+        this.#code.choose(parts, { first: numeric.first, value: raw }, zero, { result: chosen, resultType: F64, site }),
       );
       raw = chosen;
     }
-    out.push(this.#code.choose({ cond, side }, none, other, { ...whole, result: rest }));
-    this.#parts.set(result!, { cond, side, raw, rest });
+    out.add(this.#code.choose(parts, none, other, { result: rest, resultType, site }));
+    this.#parts.set(packed.result[whole]!, { ...parts, raw, rest });
   }
 
-  #readSlot(instr: IrInstrSlotRead, { number, isNumber }: NumberSlots, out: IrInstr[]): void {
-    const [raw, cond, rest] = [this.#code.fresh(), this.#code.fresh(), this.#code.fresh()];
-    out.push(
-      { ...instr, slotIndex: number, result: raw, resultType: F64 },
-      { ...instr, slotIndex: isNumber, result: cond, resultType: BOOLEAN },
-      { ...instr, result: rest },
-    );
-    this.#parts.set(instr.result!, { cond, side: "then", raw, rest, exact: true });
+  /** Whether `arm` has an instruction beside the one that gives its value. */
+  #makesMoreThan({ first, value }: Arm): boolean {
+    const { next, result } = this.packed;
+    for (let instr = first; instr !== NONE; instr = next[instr]!) if (result[instr] !== value) return true;
+    return false;
   }
 
-  #writeSlot(instr: IrInstrSlotWrite, { number, isNumber }: NumberSlots, out: IrInstr[]): void {
-    const [test, raw, rest] = this.#apart(instr, out);
-    const store = (slotIndex: number, value: IrValueId): IrInstr => ({ ...instr, slotIndex, value });
-    out.push(store(isNumber, test), store(number, raw), store(instr.slotIndex, rest));
+  #readSlot(read: number, { number, isNumber }: NumberSlots, out: BufferWriter): void {
+    const { packed } = this;
+    const source = packed.sources[read]!;
+    const [raw, cond, rest] = [packed.newValue(), packed.newValue(), packed.newValue()];
+    out.add(this.#readOf(source, number, raw, F64));
+    out.add(this.#readOf(source, isNumber, cond, BOOLEAN));
+    out.add(copyInstruction(packed, read, rest));
+    this.#parts.set(packed.result[read]!, { cond, side: THEN, raw, rest, exact: true });
   }
 
-  /** The number test of the value that `instr` writes, the number, and what holds the value where it is none. */
-  #apart(instr: IrInstrSlotWrite, out: IrInstr[]): [IrValueId, IrValueId, IrValueId] {
-    const add = ([instrs, value]: Arm): IrValueId => {
-      out.push(...instrs);
-      return value;
+  #readOf(source: IrInstr, slotIndex: number, result: number, resultType: IrType): number {
+    return readInstruction(this.packed, { ...source, slotIndex, result, resultType } as IrInstr);
+  }
+
+  #writeSlot(write: number, { number, isNumber }: NumberSlots, out: BufferWriter): void {
+    const { packed } = this;
+    const source = packed.sources[write]!;
+    const [test, raw, rest] = this.#apart(packed.operandOf(write, 0), source, out);
+    out.push({ ...source, slotIndex: isNumber, value: test } as IrInstr);
+    out.push({ ...source, slotIndex: number, value: raw } as IrInstr);
+    packed.setOperand(write, 0, rest);
+    out.add(write);
+  }
+
+  /** The number test of `value`, which `write` stores, the number, and what holds the value where it is none. */
+  #apart(value: number, write: IrInstr, out: BufferWriter): readonly [number, number, number] {
+    const { site } = write;
+    const add = (arm: Arm): number => {
+      out.add(arm.first);
+      return arm.value;
     };
-    const { value } = instr;
-    const boxed = this.#homes.boxes.get(value);
+    const boxed = this.homes.boxes.get(value);
     if (boxed !== undefined)
       return [
-        add(this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr)),
-        this.#names.get(boxed) ?? boxed,
-        add(this.#code.constant({ kind: "null", ty: CARRIER }, CARRIER, instr)),
+        add(this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, write)),
+        this.#nameOf(boxed),
+        add(this.#code.constant({ kind: "null", ty: CARRIER }, CARRIER, write)),
       ];
     const parts = this.#parts.get(value);
     if (parts?.exact) return [parts.cond, parts.raw, parts.rest];
     const rest = parts?.rest ?? value;
-    const test = this.#code.intrinsic("js.value.is_number", rest, instr);
+    const test = this.#code.intrinsic("js.value.is_number", rest, write);
     if (parts === undefined) {
       const cond = add(test);
-      return [cond, add(this.#code.numberWhere(cond, rest, instr)), value];
+      return [cond, add(this.#code.numberWhere(cond, rest, write)), value];
     }
-    const [isNumber, raw] = [this.#code.fresh(), this.#code.fresh()];
-    const yes = this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr);
-    out.push(this.#code.choose(parts, yes, test, { result: isNumber, resultType: BOOLEAN, site: instr.site }));
-    const other = this.#code.numberWhere(isNumber, rest, instr);
-    out.push(this.#code.choose(parts, [[], parts.raw], other, { result: raw, resultType: F64, site: instr.site }));
+    const [isNumber, raw] = [this.packed.newValue(), this.packed.newValue()];
+    const yes = this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, write);
+    out.add(this.#code.choose(parts, yes, test, { result: isNumber, resultType: BOOLEAN, site }));
+    const other = this.#code.numberWhere(isNumber, rest, write);
+    out.add(this.#code.choose(parts, justValue(parts.raw), other, { result: raw, resultType: F64, site }));
     return [isNumber, raw, rest];
   }
 
-  /** The number test or the unbox `instr` of a value in `parts`. */
-  #readNumber(instr: IrInstrIntrinsic, parts: Parts, out: IrInstr[]): void {
-    const isTest = instr.id === "js.value.is_number";
-    if (parts.exact && (isTest || this.#numbers.includes(instr.args[0]!))) {
-      this.#names.set(instr.result!, isTest ? parts.cond : parts.raw);
+  /** The number test or the unbox `reader` of a value in `parts`. */
+  #readNumber(reader: number, parts: Parts, out: BufferWriter): void {
+    const { packed } = this;
+    const result = packed.result[reader]!;
+    const isTest = packed.operationOf(reader) === NUMBER_TEST;
+    if (parts.exact && (isTest || this.#numbers.includes(packed.operandOf(reader, 0)))) {
+      this.#names.set(result, isTest ? parts.cond : parts.raw);
       return;
     }
-    const number: Arm = isTest ? this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr) : [[], parts.raw];
-    out.push(this.#code.choose(parts, number, this.#code.intrinsic(instr.id, parts.rest, instr), instr));
+    const source = packed.sources[reader] as IrInstrIntrinsic;
+    const { resultType, site } = source;
+    const number = isTest ? this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, source) : justValue(parts.raw);
+    const other = this.#code.intrinsic(source.id, parts.rest, source);
+    out.add(this.#code.choose(parts, number, other, { result, resultType, site }));
   }
 
-  /** Boxes the numbers of the split values among `values` again, at the end of `out`: what each of these is then. */
-  #boxed(values: readonly IrValueId[], where: Where, out: IrInstr[]): ReadonlyMap<IrValueId, IrValueId> {
-    const boxed = new Map<IrValueId, IrValueId>();
-    for (const value of new Set(values)) {
-      const parts = this.#parts.get(value);
+  /**
+   * Boxes the numbers of the split values among the `count` operands from `start` on again, at the end of `out`: what
+   * each of these is then.
+   */
+  #boxed(start: number, count: number, where: Pick<IrInstr, "site">, out: BufferWriter): ReadonlyMap<number, number> {
+    const boxed = new Map<number, number>();
+    for (let use = start; use < start + count; use++) {
+      const value = this.packed.operands[use]!;
+      const parts = boxed.has(value) ? undefined : this.#parts.get(value);
       if (parts) boxed.set(value, this.#code.whole(parts, where, out));
     }
     return boxed;
   }
 
-  /** The arm `ops` of an `if`, which runs where the number tests of `passed` hold. */
-  #arm(ops: readonly IrInstr[], passed: readonly IrValueId[]): IrInstr[] {
+  /** The arm from `first` on of an `if`, which runs where the number tests of `passed` hold. */
+  #arm(first: number, passed: readonly number[]): BufferWriter {
     const depth = this.#numbers.length;
     this.#numbers.push(...passed);
-    const body = this.#rewrite(ops);
+    const out = this.#rewrite(first);
     this.#numbers.length = depth;
-    return body;
+    return out;
   }
 
-  #rewriteIf(instr: Extract<IrInstr, { kind: "if" | "if.stmt" }>, out: IrInstr[]): void {
-    const cond = this.#names.get(instr.cond) ?? instr.cond;
-    const then = this.#arm(instr.then, this.#homes.tests.of.get(instr.cond) ?? []);
-    const otherwise = this.#arm(instr.else, []);
-    if (instr.kind === "if.stmt") {
-      out.push({ ...instr, cond, then, else: otherwise });
-      return;
+  #rewriteBranch(branch: number, hasValue: boolean, out: BufferWriter): void {
+    const { packed } = this;
+    const condition = packed.operandOf(branch, 0);
+    const name = this.#nameOf(condition);
+    const then = this.#arm(packed.bufferOf(branch, 0), this.homes.tests.of.get(condition) ?? []);
+    const otherwise = this.#arm(packed.bufferOf(branch, 1), []);
+    if (hasValue) {
+      this.#boxArmValue(branch, 1, then);
+      this.#boxArmValue(branch, 2, otherwise);
     }
-    const valueIn = (body: IrInstr[], value: IrValueId): IrValueId =>
-      this.#boxed([value], instr, body).get(value) ?? this.#names.get(value) ?? value;
-    const [thenValue, elseValue] = [valueIn(then, instr.thenValue), valueIn(otherwise, instr.elseValue)];
-    const whole = { ...instr, cond, then, thenValue, else: otherwise, elseValue };
-    const join = this.#homes.joins.get(instr.result!);
-    if (join) this.#splitJoin(join, whole, out);
-    else out.push(whole);
+    packed.setOperand(branch, 0, name);
+    packed.setBuffer(branch, 0, then.first);
+    packed.setBuffer(branch, 1, otherwise.first);
+    const join = hasValue ? this.homes.joins.get(packed.result[branch]!) : undefined;
+    if (join) this.#splitJoin(join, branch, out);
+    else out.add(branch);
   }
 
-  #rewrite(ops: readonly IrInstr[]): IrInstr[] {
-    const out: IrInstr[] = [];
-    for (const instr of ops) {
-      const parts = isNumberReader(instr) ? this.#parts.get(instr.args[0]!) : undefined;
-      const slots =
-        instr.kind === "slot.read" || instr.kind === "slot.write" ? this.#numberSlots.get(instr.slotIndex) : undefined;
-      if (isNeedlessShortcut(instr, (value) => this.#parts.has(value))) {
-        const { result, resultType, site } = instr;
-        out.push({ kind: "const", value: { kind: "i32", value: I31_DIFFERENCE_MISS }, result, resultType, site });
-      } else if (parts) this.#readNumber(instr as IrInstrIntrinsic, parts, out);
-      else if (slots && instr.kind === "slot.read") this.#readSlot(instr, slots, out);
-      else if (slots) this.#writeSlot(instr as IrInstrSlotWrite, slots, out);
-      else if (instr.kind === "if" || instr.kind === "if.stmt") this.#rewriteIf(instr, out);
-      else {
-        const boxed = this.#boxed(directUses(instr), instr, out);
-        const inner = mapNestedBuffers(instr, (nested) => this.#rewrite(nested));
-        // The value a loop tests gets its name in the loop.
-        out.push(renameDirectOperands(renameDirectOperands(inner, boxed), this.#names));
-      }
+  /** The value that `branch` has at `place` among its operands is boxed at the end of its arm, or gets its new name. */
+  #boxArmValue(branch: number, place: number, arm: BufferWriter): void {
+    const { packed } = this;
+    const value = packed.operandOf(branch, place);
+    const boxed = this.#boxed(packed.uses[branch]! + place, 1, packed.sources[branch]!, arm);
+    packed.setOperand(branch, place, boxed.get(value) ?? this.#nameOf(value));
+  }
+
+  #rewrite(first: number): BufferWriter {
+    const { packed } = this;
+    const out = new BufferWriter(packed);
+    for (let instr = first; instr !== NONE; ) {
+      const following = packed.next[instr]!;
+      this.#rewriteInstruction(instr, out);
+      instr = following;
     }
     return out;
   }
+
+  #rewriteInstruction(instr: number, out: BufferWriter): void {
+    const { packed } = this;
+    const operation = packed.operationOf(instr);
+    const flags = packed.flagsOf(instr);
+    if (flags & Part.isBranch) {
+      this.#rewriteBranch(instr, (flags & Part.isIf) !== 0, out);
+      return;
+    }
+    if (operation === NUMBER_TEST || operation === NUMBER_UNBOX) {
+      const parts = this.#parts.get(packed.operandOf(instr, 0));
+      if (parts) {
+        this.#readNumber(instr, parts, out);
+        return;
+      }
+    }
+    if (operation === Kind["slot.read"] || operation === Kind["slot.write"]) {
+      const slots = this.#numberSlots.get(packed.slotOf(instr));
+      if (slots) {
+        if (operation === Kind["slot.read"]) this.#readSlot(instr, slots, out);
+        else this.#writeSlot(instr, slots, out);
+        return;
+      }
+    }
+    if (isNeedlessShortcut(packed, instr, this.#parts)) this.#missShortcut(instr);
+    else this.#rewriteUses(instr, out);
+    out.add(instr);
+  }
+
+  #missShortcut(shortcut: number): void {
+    const { result, resultType, site } = this.packed.sources[shortcut]!;
+    const value = { kind: "i32", value: I31_DIFFERENCE_MISS } as const;
+    replaceInstruction(this.packed, shortcut, { kind: "const", value, result, resultType, site });
+  }
+
+  #rewriteUses(instr: number, out: BufferWriter): void {
+    const { packed } = this;
+    const [start, count] = [packed.uses[instr]!, packed.useCount[instr]!];
+    const boxed = this.#boxed(start, count, packed.sources[instr]!, out);
+    packed.mapBuffers(instr, (first) => this.#rewrite(first).first);
+    renameOperands(packed, start, count, boxed);
+    // The value a loop tests gets its name in the loop.
+    renameOperands(packed, start, count, this.#names);
+  }
+}
+
+/** What `packed` keeps apart, if it has numbers in boxes. */
+function homesIn(packed: PackedFunction): Homes | undefined {
+  const boxes = numberBoxes(packed);
+  if (boxes.size === 0) return undefined;
+  const joins = numberJoins(packed, boxes);
+  const slots = numberSlots(packed, (value) => boxes.has(value) || joins.has(value));
+  if (joins.size === 0 && slots.size === 0) return undefined;
+  let tests: NumberTests;
+  let before: number;
+  do {
+    before = joins.size;
+    tests = testedAsNumbers(packed, new Set(joins.keys()), slots);
+    for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
+  } while (joins.size !== before);
+  return joins.size > 0 || slots.size > 0 ? { boxes, joins, slots, tests } : undefined;
 }
 
 /**
@@ -210,18 +310,6 @@ class NumberSplitter {
  * becomes three, so between an operation that gives a number and one that takes it there is no box.
  */
 export function splitNumbers(fn: IrFunction): IrFunction {
-  if (fn.asyncPlan) return fn;
-  const boxes = numberBoxes(fn);
-  if (boxes.size === 0) return fn;
-  const joins = numberJoins(fn, boxes);
-  const slots = numberSlots(fn, (value) => boxes.has(value) || joins.has(value));
-  let tests: NumberTests;
-  let before: number;
-  do {
-    before = joins.size;
-    tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
-    for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
-  } while (joins.size !== before);
-  if (joins.size === 0 && slots.size === 0) return fn;
-  return new NumberSplitter(fn, { boxes, joins, slots, tests }).apply(fn);
+  const homes = fn.asyncPlan ? undefined : homesIn(readingOf(fn));
+  return homes ? onPacked(fn, (packed) => new NumberSplitter(packed, homes).run()) : fn;
 }

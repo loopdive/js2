@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2542 — standalone dynamic property read/write by a RUNTIME string key (`o[k]`).
@@ -304,7 +305,7 @@ async function runWasi(source: string): Promise<number> {
     nonWasi.map((i) => `${i.module}::${i.name}`),
     "wasi build must not gain host imports",
   ).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as NumExports).run();
 }
 

@@ -2,12 +2,14 @@
 /** The call of the realm's `eval` with one constant text, which every use of a literal eval starts from. */
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import {
+  breaksScriptRules,
   evalTextCertainlyThrows,
   foldedEvalStaticSyntaxError,
   hasHtmlLikeComment,
   hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
+  sloppyScriptCertainlyThrows,
 } from "../../frontend/eval/script.js";
 import { isCommaExpression } from "../../shared/binding-writes.js";
 import {
@@ -53,7 +55,7 @@ export interface LiteralEvalSite {
   readonly text: string;
   readonly script: ParsedEvalScript;
   readonly names: FoldedEvalDeclarationNames;
-  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
+  /** The refusal check (`foldedEvalStaticSyntaxError`), whose every parse diagnostic and early error counts, or the proof. */
   readonly mayThrow: boolean;
   /** An otherwise valid text has an error that the scopes around the call give it: the site throws. */
   readonly callerRejects: boolean;
@@ -80,7 +82,9 @@ export function evalTextSite(call: ts.CallExpression, direct: boolean, text: str
   const inheritedStrict = direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
   const names = foldedEvalDeclarationNames(script.sourceFile);
-  const ownError = foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined;
+  const ownError =
+    foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined ||
+    evalTextCertainlyThrows(call, direct, script);
   const callerRejects = !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, direct, names.varNames);
   return {
     direct,
@@ -111,11 +115,15 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
-/** A call that throws the realm's SyntaxError. */
-export const INVALID_TEXT = `(0, eval)("(")`;
-
 export const rejectsEvalSite = (call: ts.CallExpression, site: EvalTextSite): boolean =>
   site.callerRejects || evalTextCertainlyThrows(call, site.direct, site.script);
+
+/** The same by the early errors too that `isValidScript` knows. */
+export const rejectsScript = (
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  isValidScript: (text: string) => boolean,
+): boolean => rejectsEvalSite(call, site) || breaksScriptRules(site.script.sourceFile, isValidScript);
 
 /**
  * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
@@ -139,4 +147,10 @@ function incrementorClause(comma: ts.BinaryExpression): boolean {
   let node: ts.Expression = comma;
   while (ts.isBinaryExpression(node.parent) && isCommaExpression(node.parent)) node = node.parent;
   return ts.isForStatement(node.parent) && node.parent.incrementor === node;
+}
+
+/** The sloppy global text `text`; undefined where it certainly throws a SyntaxError. */
+export function validSloppyScript(text: string): ts.SourceFile | undefined {
+  const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return sloppyScriptCertainlyThrows(file) ? undefined : file;
 }

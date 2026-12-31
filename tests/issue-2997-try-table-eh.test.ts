@@ -13,8 +13,6 @@ const hasWasmtime = spawnSync(wasmtime, ["--version"], { stdio: "ignore" }).stat
 async function runStandalone(source: string): Promise<{ value: number; wat: string; binary: Uint8Array }> {
   const result = await compile(source, { fileName: "issue-2997.ts", target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const output = process.env.JS2WASM_TRY_TABLE_WASM_OUTPUT;
-  if (output) writeFileSync(output, result.binary);
   const child = spawnSync(
     process.execPath,
     [

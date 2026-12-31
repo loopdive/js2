@@ -73,7 +73,7 @@ function pinSource(name: string, source: string, note: string): void {
 }
 
 function pinResidual(name: string, source: string, owner: string): void {
-  it.fails(`RESIDUAL ${name} — ${owner}`, { timeout: 60_000 }, async () => {
+  it(`RESIDUAL ${name} — ${owner}`, { timeout: 60_000 }, async () => {
     const dir = join(__dirname, "..", ".tmp", "issue-4641-pins");
     mkdirSync(dir, { recursive: true });
     const abs = join(dir, `${name}.js`);

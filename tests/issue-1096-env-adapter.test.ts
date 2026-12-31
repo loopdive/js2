@@ -8,11 +8,12 @@
 //
 // This file asserts those properties as a regression guard.
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve as pathResolve } from "node:path";
-import { getDefaultEnvironment, setDefaultEnvironment, type Environment } from "../src/env.js";
+import { getDefaultEnvironment } from "../src/env.js";
+import { ts } from "../src/ts-api.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { ModuleResolver, getBarePackageName } from "../src/resolve.js";
 
@@ -85,22 +86,38 @@ describe("#1096 — environment adapter isolation", () => {
       expect(hasTopLevelAwait).toBe(false);
     });
 
-    it("env adapter is the single import surface for both modules", () => {
+    it("uses the adapter for filesystem access and bundled declarations in the checker", () => {
       const checker = readSrc("src/checker/index.ts");
+      const libraries = readSrc("src/checker/library-text.ts");
       const resolve = readSrc("src/resolve.ts");
-      // Both modules import getDefaultEnvironment from the env adapter.
-      expect(checker).toMatch(/from\s+["']\.\.\/env\.js["']/);
+      const files = readSrc("src/resolve/project-files.ts");
+      // #10033 removed the checker's filesystem lookup of TypeScript's declarations.
+      expect(checker).toMatch(/from\s+["']\.\/library-text\.js["']/);
+      expect(libraries).toMatch(/from\s+["']\.\.\/frontend\/typescript-syntax\/library\.js["']/);
       expect(resolve).toMatch(/from\s+["']\.\/env\.js["']/);
+      expect(files).toMatch(/from\s+["']\.\.\/env\.js["']/);
+      const direct: string[] = [];
+      function visit(node: ts.Node): void {
+        // Type queries like typeof import("node:fs") describe the injected adapter.
+        const imported =
+          ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly
+            ? node.moduleSpecifier
+            : ts.isCallExpression(node) &&
+                (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+                  (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+              ? node.arguments[0]
+              : undefined;
+        if (imported && ts.isStringLiteral(imported) && /^(node:)?fs(\/promises)?$/.test(imported.text))
+          direct.push(node.getText());
+        ts.forEachChild(node, visit);
+      }
+      for (const source of [checker, libraries, resolve, files])
+        visit(ts.createSourceFile("module.ts", source, ts.ScriptTarget.Latest, true));
+      expect(direct).toEqual([]);
     });
   });
 
   describe("Environment factory", () => {
-    beforeEach(() => {
-      // Reset the cached default before each test so each test sees a fresh
-      // probe.
-      setDefaultEnvironment(null);
-    });
-
     it("returns a populated Environment in Node", () => {
       const env = getDefaultEnvironment();
       expect(env).not.toBeNull();
@@ -114,18 +131,6 @@ describe("#1096 — environment adapter isolation", () => {
       const a = getDefaultEnvironment();
       const b = getDefaultEnvironment();
       expect(a).toBe(b);
-    });
-
-    it("setDefaultEnvironment overrides the default", () => {
-      const stub: Environment = { fs: null, path: null, url: null, module: null };
-      setDefaultEnvironment(stub);
-      const env = getDefaultEnvironment();
-      expect(env).toBe(stub);
-      // Reset and the next call should re-probe (non-null fs in Node).
-      setDefaultEnvironment(null);
-      const env2 = getDefaultEnvironment();
-      expect(env2).not.toBe(stub);
-      expect(env2.fs).not.toBeNull();
     });
   });
 

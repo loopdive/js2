@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult } from "../src/index.js";
-import { hasExactHostVoidCallbackMakerImport } from "../src/codegen/ir-overlay-finalize.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
-import type { IrBindingOwnerId } from "../src/ir/identity.js";
-import { prepareIrRuntimeManifest, preparedHostCallbackWrapProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
 import {
   projectRuntimeBackendRequirements,
@@ -25,34 +20,17 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-callable-boundary-callback");
-const OWNER = "issue-3526-f3s1" as IrBindingOwnerId;
+const OWNER = "issue-3526-f3s1" as any;
 const NUMBER: IrType = { kind: "number" };
 
 const HOST_WRAP: HostCallbackWrapPolicy = { wrap: "host" };
 const NATIVE_WRAP: HostCallbackWrapPolicy = { wrap: "native-dispatch" };
 
 const FEATURE = HOST_CALLBACK_WRAP_RUNTIME_FEATURES[0];
-
-/** The pinned B2 source: one certified void host callback on `addEventListener`. */
-const B2_SOURCE = `
-export function install(target: EventTarget, sink: HTMLElement, value: number): void {
-  target.addEventListener("tick", () => {
-    sink.textContent = value.toString();
-  });
-}
-`;
-
-/** Shape 04: a closure with no host-callback crossing at all — the control. */
-const CLOSURE_SOURCE = `
-export function make(n: number): number {
-  const add = (x: number): number => x + n;
-  return add(1) + add(2);
-}
-`;
 
 function policy(
   hostCallbackWrap?: HostCallbackWrapPolicy,
@@ -121,46 +99,6 @@ function freezeWith(wrap: HostCallbackWrapPolicy["wrap"]) {
   });
   builder.requestFeature(FEATURE);
   return builder.freeze();
-}
-
-async function compileB2(options: Parameters<typeof compile>[1] = {}): Promise<CompileResult> {
-  return compile(B2_SOURCE, {
-    fileName: "issue-3214-b2.ts",
-    experimentalIR: true,
-    trackFallbacks: true,
-    trackIrOutcomes: true,
-    skipSemanticDiagnostics: true,
-    emitWat: true,
-    ...options,
-  });
-}
-
-/** A minimal fake final context for the overlay's ABI proof. */
-function makerContext(
-  overrides: {
-    readonly module?: string;
-    readonly name?: string;
-    readonly params?: readonly string[];
-    readonly results?: readonly string[];
-  } = {},
-): CodegenContext {
-  const record = HOST_CALLBACK_WRAP_CAPABILITY_RECORD;
-  const params = (overrides.params ?? record.params).map((kind) => ({ kind }));
-  const results = (overrides.results ?? record.results).map((kind) => ({ kind }));
-  return {
-    funcMap: new Map([[record.field, 0]]),
-    numImportFuncs: 1,
-    mod: {
-      imports: [
-        {
-          module: overrides.module ?? record.module,
-          name: overrides.name ?? record.field,
-          desc: { kind: "func", typeIdx: 0 },
-        },
-      ],
-      types: [{ kind: "func", params, results }],
-    },
-  } as unknown as CodegenContext;
 }
 
 // --------------------------------------------------------------------------
@@ -265,111 +203,6 @@ describe("#3526 F3-S1 provider policy", () => {
     expect(resolved.numberBoundary).toEqual({ box: "unsupported", unbox: "unsupported" });
     expect(resolved.generatorNumberBox).toEqual({ box: "unsupported" });
   });
-
-  it("freezes NOTHING when no closure crosses the boundary", () => {
-    expect(prepare("none", HOST_WRAP)).toBeUndefined();
-    expect(preparedHostCallbackWrapProvider(undefined)).toBeUndefined();
-  });
-
-  it("freezes the row for EITHER arm's demand — the dispatcher lane emits no call to scan for", () => {
-    const host = prepare("host", HOST_WRAP)!;
-    expect(preparedHostCallbackWrapProvider(host)).toEqual({
-      arm: "host",
-      module: "env",
-      field: "__make_callback",
-      params: ["i32", "externref"],
-      results: ["externref"],
-    });
-    const native = prepare("native-dispatch", NATIVE_WRAP)!;
-    expect(preparedHostCallbackWrapProvider(native)).toEqual({
-      arm: "native-dispatch",
-      service: "standalone-dom-callback-dispatch",
-    });
-  });
-
-  it("refuses a manifest frozen for the OTHER arm", () => {
-    expect(() => prepare("host", NATIVE_WRAP)).not.toThrow();
-    // The freeze itself selects by POLICY, so the mismatch is caught by the
-    // owner-local partition and the post-freeze admission, not here — what the
-    // freeze guarantees is that the published arm is the policy's, never the
-    // instruction's.
-    expect(preparedHostCallbackWrapProvider(prepare("host", NATIVE_WRAP)!)!.arm).toBe("native-dispatch");
-  });
-});
-
-// --------------------------------------------------------------------------
-// (c) end-to-end behaviour is unchanged — the authority moved, nothing else
-// --------------------------------------------------------------------------
-
-describe("#3526 F3-S1 end-to-end behaviour is unchanged", () => {
-  // (#8057) The host-regime rows (the host `__make_callback` maker and the
-  // one-shot dispatch pin) left main with the JS host mode; the
-  // standalone DOM lane below keeps the dispatcher arm's end-to-end pin.
-
-  // (#6979 S7-a) The regime's boundary wrapper for an ARROW refuses
-  // [[Construct]] on main since the standalone default (#8200).
-  it("an arrow callback crossing to JavaScript is not constructible", async () => {
-    const result = await compileB2();
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setExports?.(instance.exports as Record<string, Function>);
-    const listeners: Function[] = [];
-    const target = {
-      addEventListener(_type: string, listener: Function): void {
-        listeners.push(listener);
-      },
-    };
-    (instance.exports.install as (t: object, s: object, v: number) => void)(target, { textContent: "" }, 42);
-    expect(() => Reflect.construct(listeners[0]!, [])).toThrow(TypeError);
-  });
-  it("imports no maker on a lane the selection gate never admits", async () => {
-    for (const options of [{ target: "standalone" as const }, { strictNoHostImports: true }]) {
-      const result = await compileB2(options);
-      const names = result.binary.length
-        ? WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map((entry) => entry.name)
-        : [];
-      expect(names).not.toContain(HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field);
-    }
-  });
-
-  it("leaves a closure with no host-callback crossing entirely alone", async () => {
-    const result = await compile(CLOSURE_SOURCE, {
-      fileName: "issue-3526-f3s1-04.ts",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expect(result.success).toBe(true);
-    const names = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map((entry) => entry.name);
-    expect(names).not.toContain(HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field);
-  });
-});
-
-// --------------------------------------------------------------------------
-// (d) the record is the single source of the maker ABI (sub-B)
-// --------------------------------------------------------------------------
-
-describe("#3526 F3-S1 the overlay proof reads the record", () => {
-  it("accepts a maker whose physical ABI is the record's", () => {
-    expect(hasExactHostVoidCallbackMakerImport(makerContext())).toBe(true);
-  });
-
-  it("refuses a maker whose ABI drifts from the record", () => {
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ params: ["externref", "externref"] }))).toBe(false);
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ params: ["i32"] }))).toBe(false);
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ results: ["i32"] }))).toBe(false);
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ results: [] }))).toBe(false);
-  });
-
-  it("refuses a maker imported from the wrong module or under the wrong name", () => {
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ module: "wasm:js-string" }))).toBe(false);
-    expect(hasExactHostVoidCallbackMakerImport(makerContext({ name: "__make_getter_callback" }))).toBe(false);
-  });
-
-  it("still refuses when the funcMap slot is absent or out of the import range", () => {
-    const ctx = makerContext();
-    expect(hasExactHostVoidCallbackMakerImport({ ...ctx, funcMap: new Map() } as CodegenContext)).toBe(false);
-    expect(hasExactHostVoidCallbackMakerImport({ ...ctx, numImportFuncs: 0 } as CodegenContext)).toBe(false);
-  });
 });
 
 // --------------------------------------------------------------------------
@@ -385,19 +218,6 @@ describe("#3526 F3-S1 native-dispatch validation", () => {
     const builder = new RuntimeManifestBuilder(policy(NATIVE_WRAP, "standalone"), { providers: [rogue] });
     builder.requestFeature(FEATURE);
     expect(() => builder.freeze()).toThrow(/native-dispatch provider .* cannot request concrete host capabilities/);
-  });
-
-  it("refuses a host-callback-wrap provider whose implementation is neither arm", () => {
-    const rogue: RuntimeProviderDefinition = {
-      ...RUNTIME_PROVIDERS.find((provider) => provider.id === "native.callback.dispatch")!,
-      implementation: { kind: "runtime-callable", symbol: "__make_callback" },
-    };
-    const builder = new RuntimeManifestBuilder(policy(NATIVE_WRAP, "standalone"), { providers: [rogue] });
-    builder.requestFeature(FEATURE);
-    const manifest = builder.freeze();
-    expect(() => preparedHostCallbackWrapProvider({ functions: [], manifest, providers: new Map() })).toThrow(
-      /is not a callback-boundary implementation/,
-    );
   });
 
   it("is INVISIBLE to the async backend projection — the reason it is not a native-managed service", () => {
@@ -425,32 +245,6 @@ describe("#3526 F3-S1 native-dispatch validation", () => {
     // @ts-expect-error — only the one dispatcher role is representable.
     const widened: typeof native.implementation = { kind: "native-dispatch", service: "some-other-dispatcher" };
     expect(widened.kind).toBe("native-dispatch");
-  });
-});
-
-// --------------------------------------------------------------------------
-// (f) the exact standalone-DOM lane keeps its dispatcher and gains an authority
-// --------------------------------------------------------------------------
-
-describe("#3526 F3-S1 the exact standalone-DOM lane", () => {
-  it("still reserves the dispatcher and imports no maker", async () => {
-    const source = await import("node:fs").then((fs) =>
-      fs.readFileSync(new URL("../website/playground/examples/dom/calendar.ts", import.meta.url), "utf8"),
-    );
-    const result = await compile(source, {
-      fileName: "website/playground/examples/dom/calendar.ts",
-      target: "standalone",
-      experimentalIR: true,
-      trackFallbacks: true,
-      trackIrOutcomes: true,
-      emitWat: true,
-    });
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.wat).toContain("$standalone_dom_callback_dispatch_type");
-    const names = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map((entry) => entry.name);
-    expect(names).not.toContain(HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field);
-    expect(names).toContain("HTMLElement_addEventListener");
-    expect(result.irCompiledFuncs ?? []).toContain("main");
   });
 });
 
@@ -522,4 +316,17 @@ describe("#3526 F3-S1 adapters resolve the arm explicitly", () => {
     });
     expect(builder.freeze().policy.hostCallbackWrap).toEqual({ wrap: "unsupported" });
   });
+});
+
+describe("#3526 F3-S1 host-callback-wrap contract", () => {
+  itAnswersAsNode([
+    [
+      "closure",
+      `export function make(n: number): number {
+  const add = (x: number): number => x + n;
+  return add(1) + add(2);
+}`,
+      { make: [3] },
+    ],
+  ]);
 });

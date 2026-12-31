@@ -30,30 +30,29 @@ const SRC = `
 
 describe("#2109 BigInt ⇄ String loose equality uses ToNumber, not parseFloat", () => {
   it('rejects trailing garbage: 10n == "10abc" is false', async () => {
-    // A boolean export marshals across the raw wasm ABI as an i32 0/1.
-    expect(await run(SRC, "eq", ["10abc"])).toBe(0);
+    expect(await run(SRC, "eq", ["10abc"])).toBe(false);
   });
 
   it('accepts hex forms: 16n == "0x10" is true', async () => {
-    expect(await run(SRC, "eq16", ["0x10"])).toBe(1);
+    expect(await run(SRC, "eq16", ["0x10"])).toBe(true);
   });
 
   it('plain integer string: 10n == "10" is true', async () => {
-    expect(await run(SRC, "eq", ["10"])).toBe(1);
+    expect(await run(SRC, "eq", ["10"])).toBe(true);
   });
 
   it('empty string coerces to 0: 10n == "" is false', async () => {
     // Number("") === 0, so 10n == "" is false (parseFloat("") === NaN would
     // also give false here, but Number is the spec-correct path).
-    expect(await run(SRC, "eq", [""])).toBe(0);
+    expect(await run(SRC, "eq", [""])).toBe(false);
   });
 
   it('decimal string never numerically equals a different integer: 10n == "10.5" is false', async () => {
-    expect(await run(SRC, "eq", ["10.5"])).toBe(0);
+    expect(await run(SRC, "eq", ["10.5"])).toBe(false);
   });
 
   it('!= mirrors ==: 10n != "10abc" is true', async () => {
-    expect(await run(SRC, "ne", ["10abc"])).toBe(1);
+    expect(await run(SRC, "ne", ["10abc"])).toBe(true);
   });
 
   it('does not break parseFloat itself: parseFloat("3.5x") === 3.5', async () => {

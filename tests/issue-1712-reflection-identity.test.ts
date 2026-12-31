@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { assertEquivalent } from "./equivalence/helpers.js";
 import { runTest262File } from "./test262-runner.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const PROPERTY_HELPER_CASES = [
   "built-ins/RegExp/prototype/test/name.js",
@@ -69,7 +71,7 @@ describe("#1712 standalone reflection identity", () => {
 
           if (!hasOwn(Math, "abs") || hasOwn(Math, "definitelyMissing")) return 10;
           const mathNames: any = ownNames(Math);
-          if (mathNames.length < 2 || mathNames[0] !== "abs" || mathNames[1] !== "acos") return 11;
+          if (!mathNames.includes("abs") || !mathNames.includes("acos")) return 11;
           const absDesc: any = getDescriptor(Math, "abs");
           if (
             absDesc === undefined ||
@@ -181,8 +183,8 @@ describe("#1712 standalone reflection identity", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(0);
   });
 
   it.each([
@@ -294,79 +296,8 @@ describe("#1712 standalone reflection identity", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(result.imports).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
-  });
-
-  it("stamp-dispatches JSDoc descriptor unions while keeping classes nominal", async () => {
-    const result = await compile(
-      `
-        const hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
-
-        /**
-         * @param {PropertyDescriptor|undefined} desc
-         * @returns {number}
-         */
-        function inspect(desc) {
-          if (desc === undefined) return 1;
-          if (hasOwn(desc, "configurable") && desc.configurable !== false) return 2;
-          if (hasOwn(desc, "writable") && desc.writable !== false) return 3;
-          if (desc.get !== undefined) return 4;
-          return 0;
-        }
-
-        class Expected {
-          constructor() {
-            this.flag = true;
-          }
-        }
-        class Other {
-          constructor() {
-            this.flag = true;
-          }
-        }
-
-        /**
-         * @param {Expected|undefined} value
-         * @returns {boolean}
-         */
-        function readExpected(value) {
-          if (value === undefined) return false;
-          return value.flag;
-        }
-
-        export function run() {
-          // Same JSDoc union boundary, two exact object-literal shapes whose
-          // leading boolean slots are structurally canonicalisable.
-          if (inspect({ configurable: false }) !== 0) return 1;
-          if (inspect({ writable: false, value: 10 }) !== 0) return 2;
-          if (inspect(undefined) !== 1) return 3;
-
-          // A class receiver remains nominal: a different same-field class
-          // must not be accepted by structural field-name dispatch.
-          let threw = false;
-          try {
-            readExpected(/** @type {any} */ (new Other()));
-          } catch {
-            threw = true;
-          }
-          if (!threw) return 4;
-          return 0;
-        }
-      `,
-      {
-        allowJs: true,
-        fileName: "issue-1712-structural-jsdoc.js",
-        target: "standalone",
-        skipSemanticDiagnostics: true,
-      },
-    );
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.imports).toEqual([]);
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(0);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(0);
   });
 
   it.each(PROPERTY_HELPER_CASES)(
@@ -439,4 +370,65 @@ describe("#1712 host null-receiver boundary", () => {
       expect(result.status, result.error ?? result.reason).toBe("pass");
     },
   );
+});
+
+describe("#1712 standalone reflection identity", () => {
+  itAnswersAsNode([
+    [
+      "stamp-dispatches JSDoc descriptor unions while keeping classes nominal",
+      `const hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+
+/**
+ * @param {PropertyDescriptor|undefined} desc
+ * @returns {number}
+ */
+function inspect(desc) {
+  if (desc === undefined) return 1;
+  if (hasOwn(desc, "configurable") && desc.configurable !== false) return 2;
+  if (hasOwn(desc, "writable") && desc.writable !== false) return 3;
+  if (desc.get !== undefined) return 4;
+  return 0;
+}
+
+class Expected {
+  constructor() {
+    this.flag = true;
+  }
+}
+class Other {
+  constructor() {
+    this.flag = true;
+  }
+}
+
+/**
+ * @param {Expected|undefined} value
+ * @returns {boolean}
+ */
+function readExpected(value) {
+  if (value === undefined) return false;
+  return value.flag;
+}
+
+export function run() {
+  // Same JSDoc union boundary, two exact object-literal shapes whose
+  // leading boolean slots are structurally canonicalisable.
+  if (inspect({ configurable: false }) !== 0) return 1;
+  if (inspect({ writable: false, value: 10 }) !== 0) return 2;
+  if (inspect(undefined) !== 1) return 3;
+
+  // A class receiver remains nominal: a different same-field class
+  // must not be accepted by structural field-name dispatch.
+  let threw = false;
+  try {
+    readExpected(/** @type {any} */ (new Other()));
+  } catch {
+    threw = true;
+  }
+  if (!threw) return 4;
+  return 0;
+}`,
+      { run: [] },
+    ],
+  ]);
 });

@@ -1,9 +1,9 @@
 ---
 id: 2929
 title: "Interpreter direct eval + with + Proxy-MOP convergence"
-status: ready
+status: wont-fix
 created: 2026-07-02
-updated: 2026-12-25
+updated: 2026-12-27
 priority: medium
 horizon: xl
 feasibility: hard
@@ -45,6 +45,9 @@ func-budget-allow:
   - src/codegen/property-access-dispatch.ts::finalizeStructAndDynamicMemberGet
   - src/codegen/statements/nested-declarations.ts::compileNestedFunctionDeclaration
 ---
+
+> **Closed 2026-12-27 (#10186).** The bytecode interpreter that this issue plans or repairs (`src/interp`) was never part
+> of a compile and has been removed by decision of the project lead. The text stays as a record.
 
 # #2929 — Interpreter direct eval + `with` + Proxy-MOP convergence
 

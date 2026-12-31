@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2029 — standalone Error-subclass instantiation leaked `env::__get_undefined`.
@@ -63,7 +64,7 @@ describe("#2029 Error-subclass standalone — no __get_undefined leak", () => {
       labels.filter((l) => /^env::__get_undefined$/.test(l)),
       "leaked env::__get_undefined (WASI)",
     ).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     const ex = instance.exports as Record<string, () => number>;
     expect(ex.plain!()).toBe(1);
     expect(ex.typed!()).toBe(1);

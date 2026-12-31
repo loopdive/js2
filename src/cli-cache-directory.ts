@@ -3,17 +3,8 @@
 // What builds of the command line keep for later ones: a directory per compiler and kind, with one file per question.
 
 import { createHash, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,30 +27,53 @@ function fingerprintOf(commandLine: string): string {
   return hash.digest("hex").slice(0, 16);
 }
 
-/** For `forget`. A directory that is only readable forgets nothing. */
-function noteReading(file: string): void {
-  try {
-    utimesSync(file, new Date(), new Date());
-  } catch {
-    // Its answers count all the same.
+/**
+ * Where a build without `--cache-dir` keeps what it must (#6794): the nearest `node_modules` at or above `start`, else the
+ * user's own directory for caches; never `start` itself, which is the user's source tree.
+ */
+export function defaultCacheDirectory(start: string): string {
+  for (let directory = start; ; directory = dirname(directory)) {
+    const modules = join(directory, "node_modules");
+    if (existsSync(modules)) return join(modules, ".cache", "js2wasm");
+    if (dirname(directory) === directory) break;
   }
+  const { LOCALAPPDATA, XDG_CACHE_HOME } = process.env;
+  const own = {
+    win32: LOCALAPPDATA ?? tmpdir(),
+    darwin: join(homedir(), "Library", "Caches"),
+  }[process.platform as string];
+  return join(own ?? XDG_CACHE_HOME ?? join(homedir(), ".cache"), "js2wasm");
 }
 
-/** The answers of one compiler to questions of one kind. */
-export const openCacheDirectory = (cacheDir: string, kind: string, commandLine = fileURLToPath(import.meta.url)) =>
-  answersIn(join(cacheDir, kind, fingerprintOf(commandLine)));
-
 /** Answers by question. A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
-export function answersIn(directory: string) {
+export function openCacheDirectory(cacheDir: string, kind: string, commandLine = fileURLToPath(import.meta.url)) {
+  const compiler = fingerprintOf(commandLine);
+  const open = (name: string) => openContentStore(join(cacheDir, name, compiler), name === "functions");
+  return { ...open(kind), sibling: open };
+}
+
+/** A store whose keys already identify all inputs, including the compiler. */
+export function openContentStore(directory: string, sharesAnswers = false) {
+  // Many functions have the same relocatable body. Keep small stage answers for this build only (at most 1 MiB).
+  const recent = sharesAnswers ? new Map<string, Buffer>() : undefined;
+  const remember = (file: string, answer: string | Uint8Array) => {
+    if (!recent) return;
+    if (recent.size === 256) recent.clear();
+    if (typeof answer === "string" || answer.byteLength > 4096) recent.delete(file);
+    else recent.set(file, Buffer.from(answer));
+  };
   const fileOf = (question: string | Uint8Array) =>
     join(directory, createHash("sha256").update(question).digest("hex"));
   return {
+    fileOf,
     read(question: string | Uint8Array): Buffer | undefined {
       try {
         const file = fileOf(question);
-        const answer = readFileSync(file);
-        noteReading(file);
-        return answer;
+        const cached = recent?.get(file);
+        if (cached) return Buffer.from(cached);
+        const bytes = readFileSync(file);
+        remember(file, bytes);
+        return bytes;
       } catch {
         return undefined;
       }
@@ -72,16 +86,9 @@ export function answersIn(directory: string) {
         mkdirSync(directory, { recursive: true });
         writeFileSync(unfinished, answer);
         renameSync(unfinished, file);
+        remember(file, answer);
       } catch {
         // The next build makes the answer again.
-      }
-    },
-    /** Removes what nobody read or wrote for `ms`. */
-    forget(ms: number): void {
-      for (const name of readdirSync(directory)) {
-        const file = join(directory, name);
-        const found = statSync(file, { throwIfNoEntry: false });
-        if (found && Date.now() - found.mtimeMs > ms) rmSync(file, { force: true });
       }
     },
   };

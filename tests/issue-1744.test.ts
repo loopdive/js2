@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest";
 // (#7014) binaryen 132 reads with MVP features unless told otherwise — see the helper.
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const STRING_HASH_SOURCE = `
 export function run(n) {
@@ -78,47 +79,29 @@ describe("#1744 — string-builder single-char append fast path", () => {
     `);
     expect(wat).not.toContain("call $__str_charAt");
   });
+});
 
-  it("produces correct output: charAt-built string hash matches JS (incl. surrogate pairs)", async () => {
-    // Build a string char-by-char via the single-char `+=` fast path, then
-    // hash it. The receiver alphabet includes non-ASCII and an astral
-    // (surrogate-pair) code point, so this also pins that a verbatim
-    // code-unit copy matches JS `charAt` (which is code-unit-indexed). The
-    // length and hash were cross-checked against both the JS reference and
-    // the generic (`s = s + c`) string-roundtrip path on wasmtime 45 — all
-    // three agree, confirming the fast path is semantically identical.
-    const src = `
-      export function build(n) {
-        const alphabet = "abcde\\u00e9\\uD83D\\uDE00z"; // 'abcdeé' + 😀 (surrogate pair) + 'z'
-        let s = "";
-        for (let i = 0; i < n; i++) {
-          s += alphabet.charAt(i % alphabet.length);
-        }
-        let h = 0;
-        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-        return h | 0;
-      }
-    `;
-    const result = await compile(src, { fileName: "b.js", target: "wasi", nativeStrings: true });
-    expect(result.success).toBe(true);
-    const mod = await WebAssembly.compile(result.binary);
-    const inst = await WebAssembly.instantiate(mod, {
-      wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }),
-    });
-    const wasmBuild = inst.exports.build as (n: number) => number;
-
-    // JS reference with the same source semantics (alphabet.length === 9:
-    // 'abcdeé' = 6 units, 😀 = 2 surrogate units, 'z' = 1).
-    const alphabet = "abcdeé😀z";
-    function jsBuild(n: number): number {
-      let s = "";
-      for (let i = 0; i < n; i++) s += alphabet.charAt(i % alphabet.length);
-      let h = 0;
-      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-      return h | 0;
-    }
-    for (const n of [0, 1, 8, 33, 100]) {
-      expect(wasmBuild(n), `build(${n}) mismatch`).toBe(jsBuild(n));
-    }
-  });
+describe("#1744 string-builder single-char append fast path", () => {
+  itAnswersAsNode([
+    [
+      "produces correct output: charAt-built string hash matches JS (incl. surrogate pairs)",
+      `export function build(n) {
+  const alphabet = "abcde\\u00e9\\uD83D\\uDE00z"; // 'abcdeé' + 😀 (surrogate pair) + 'z'
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += alphabet.charAt(i % alphabet.length);
+  }
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return h | 0;
+}`,
+      [
+        ["build", 0],
+        ["build", 1],
+        ["build", 8],
+        ["build", 33],
+        ["build", 100],
+      ],
+    ],
+  ]);
 });

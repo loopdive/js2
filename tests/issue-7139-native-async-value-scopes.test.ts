@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { censusRows } from "./helpers/census-occurrences.js";
+import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
@@ -7,6 +9,7 @@ import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prep
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
+  occurrencesOfKind,
 } from "../src/ir/program/native-string-value-demands.js";
 import { indexNativeValueDefinitions } from "../src/ir/program/native-value-definitions.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
@@ -101,23 +104,23 @@ describe("native SSA definitions retain async representation boundaries", () => 
       const index = indexNativeStringValueOwners(demands);
       const semantic = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "semantic");
       const execution = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "execution");
-      const clocks = [...semantic.definitions.values()].filter(
+      const clocks = [...occurrencesOfKind(demands, ["call"], owner.unitId)].filter(
         (row) =>
-          row.instruction.kind === "call" &&
+          semantic.get(row.instruction.result!)?.occurrence === row.occurrence &&
           irNativeAsyncCallableDeclaration(row.instruction.target)?.feature === "async.native.clock-zero",
       );
       expect(clocks).toHaveLength(4);
       for (const row of clocks) {
-        const current = execution.definitions.get(row.instruction.result!)!;
+        const current = execution.get(row.instruction.result!)!;
         expect(current.instruction.kind).toBe("const");
         expect(current.instruction).toMatchObject({ value: { kind: "f64", value: 0 }, result: row.instruction.result });
-        expect(demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.root.kind).toBe("async-plan");
-        expect(demands.buffers[demands.occurrences[current.occurrence]!.bufferIndex]!.root.kind).toBe("async-runtime");
+        expect(occurrenceBuffer(demands, row.occurrence).root.kind).toBe("async-plan");
+        expect(occurrenceBuffer(demands, current.occurrence).root.kind).toBe("async-runtime");
         expect(current.occurrence).not.toBe(row.occurrence);
       }
       const access = deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
       expect(access.uses).toEqual([]);
-      expect(access.demands.occurrences.length).toBeGreaterThan(100);
+      expect(censusRows(access.demands).length).toBeGreaterThan(100);
       const acceptance = acceptPreparedIrProgram(program, {
         ...replayOptions("wasmgc", "standalone"),
         numberFormat: { integerBeforeScratch: true },

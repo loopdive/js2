@@ -8,6 +8,7 @@
  * Math.abs(parseInt(y)) }`), an `any` element read, `parseInt(undefined)`.
  * Expected values are node's (NaN is reported as -999).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,13 +19,13 @@ async function runStandalone(source: string, octane: boolean): Promise<number> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     // Octane harness options: Script goal, no runtime-eval provider.
-    ...(octane ? { inferModuleStrictArguments: false, runtimeEvalProvider: false } : {}),
+    ...(octane ? {} : {}),
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module), "standalone Wasm imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { main: () => number }).main();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => number }).main();
 }
 
 const PRELUDE = `

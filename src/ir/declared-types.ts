@@ -1,8 +1,3 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-export {
-  irBindingKey,
-  irModuleDeclarations,
-  declaredCallProblems,
-  declaredGlobalProblem,
-} from "./core/declared-types.js";
+export { irBindingKey, declaredCallProblems, declaredGlobalProblem } from "./core/declared-types.js";

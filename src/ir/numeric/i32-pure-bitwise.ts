@@ -67,7 +67,7 @@ import {
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectI32CoercedLocals } from "../analysis/i32-coerced-locals.js";
-import { detectI32LoopVar, type CheckedBounds } from "../analysis/loop-counter.js";
+import { detectI32LoopVar } from "../analysis/loop-counter.js";
 import { matchProvenCharRead, type ProvenCharReads } from "../strings/char-read-loop.js";
 
 /** Names (function-wide) proven to always hold a clean int32 value when read. */
@@ -84,8 +84,7 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
 /**
  * Union of `collectI32CoercedLocals` (mutated/const locals whose every
  * write is bitwise-coerced or an in-range literal) and every `for` counter
- * `detectI32LoopVar` accepts. With `checked`, the names that count inside that
- * loop because of locals declared in it.
+ * `detectI32LoopVar` accepts.
  * Computed once per top-level function declaration; nested functions get
  * their own independent set (never merged with an outer scope's).
  * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
@@ -102,11 +101,9 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
   carrier: (declaration: ts.VariableDeclaration) => boolean = () => false,
-  checked?: CheckedBounds,
 ): I32PureNames {
   if (!fn.body || !ts.isBlock(fn.body)) return new Set();
-  const region = checked?.loop ?? fn.body;
-  const coerced = collectI32CoercedLocals(fn, checked);
+  const coerced = collectI32CoercedLocals(fn);
   const scopes = new Map<string, ts.Node[]>();
   const proven = new Set<ts.Node>();
   const refused = new Set<string>();
@@ -115,7 +112,7 @@ export function computeI32PureNames(
   const collect = (node: ts.Node): void => {
     if (FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      const loop = counterLoop(node, checked);
+      const loop = counterLoop(node);
       const scope = loop ?? (coerced.has(node.name.text) ? coercedScope(node) : undefined);
       if (scope && (node.initializer || node.type) && !carrier(node)) {
         proven.add(node);
@@ -125,7 +122,7 @@ export function computeI32PureNames(
     }
     forEachChild(node, collect);
   };
-  collect(region);
+  collect(fn.body);
   if (scopes.size === 0) return new Set();
 
   const check = (node: ts.Node, nested: boolean): void => {
@@ -150,7 +147,7 @@ export function computeI32PureNames(
     if (source !== undefined) copies.push({ name, source });
   };
   for (const parameter of fn.parameters) check(parameter, false);
-  check(region, false);
+  check(fn.body, false);
   const owner = fn.body.statements[0]?.parent;
   if (owner && ts.isSourceFile(owner)) refuseFunctionWrites(owner, refused);
 
@@ -173,11 +170,9 @@ function refuseFunctionWrites(source: ts.SourceFile, refused: Set<string>): void
 }
 
 /** The loop whose counter `declaration` is, if `detectI32LoopVar` accepts it. */
-function counterLoop({ parent: list }: ts.VariableDeclaration, checked?: CheckedBounds): ts.ForStatement | undefined {
+function counterLoop({ parent: list }: ts.VariableDeclaration): ts.ForStatement | undefined {
   const loop = list.parent;
-  return ts.isForStatement(loop) && loop.initializer === list && detectI32LoopVar(loop, checked) !== null
-    ? loop
-    : undefined;
+  return ts.isForStatement(loop) && loop.initializer === list && detectI32LoopVar(loop) !== null ? loop : undefined;
 }
 
 /** The block of a `let` or `const` statement: `collectI32CoercedLocals` answers for those only. */
@@ -205,7 +200,6 @@ function peel(e: ts.Expression): ts.Expression {
 
 /** Bound on |value| of a ToInt32 result, and of a ToUint32 result (`>>>`). */
 export const INT32_MAGNITUDE = 2 ** 31;
-export const UINT32_MAGNITUDE = 2 ** 32;
 
 /**
  * (#8485) Bound on |left `op` right| for `+`, `-` and `*` of two integers with

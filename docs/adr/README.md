@@ -1,5 +1,9 @@
 # Architecture Decision Records
 
+> Decisions describe the system at the time each was made. For example, the
+> host imports in ADRs 008 and 010 predate retirement of the JavaScript-host
+> targets. See the [compiler tour](../compiler.md) for active paths and options.
+
 This directory captures the foundational architectural decisions behind js2wasm.
 Each record documents a decision that has already been made, the context in
 which it was made, and the consequences of that choice. ADRs are not design
@@ -31,12 +35,14 @@ The format follows Michael Nygard's 2011 ADR template: **Context**,
 | 016 | Accepted  | [Differential codegen performance analysis](./0016-differential-codegen-perf-analysis.md)                              |
 | 017 | Accepted  | [Linear-backend bump/arena allocator; one fixed GC strategy, not pluggable](./0017-linear-bump-arena-allocator.md)     |
 | 018 | Accepted  | [Structured IR: optimize inside nested control-flow buffers](./0018-structured-ir-nested-buffers.md)                   |
-| 019 | Accepted  | [Bytecode interpreter ISA: register+accumulator, i32-packed encoding, side exception table](./0019-bytecode-isa.md)    |
+| 019 | Withdrawn | [Bytecode interpreter ISA: register+accumulator, i32-packed encoding, side exception table](./0019-bytecode-isa.md)    |
 | 020 | Accepted  | [QuickJS `JSValue` as the linear backend's dynamic tier](./0020-linear-dynamic-tier-quickjs-jsvalue.md)                |
 | 021 | Superseded | [A direct native backend emits C](./0021-native-backend-targets-c.md)                                                  |
 | 022 | Accepted  | [Linked-mode heap and read-only-data placement](./0022-linked-mode-heap-and-rodata-placement.md)                        |
 | 023 | Accepted  | [Loop-carried SSA and guarded speculation in the IR](./0023-loop-carried-ssa-and-guarded-speculation.md)               |
 | 024 | Accepted  | [Native programs through LLVM](./0024-native-programs-through-llvm.md) |
+| 025 | Accepted  | [Python values without a proven type are CPython's own objects](./0025-cpython-objects-for-untyped-python.md)           |
+| 026 | Accepted  | [Python that js2 cannot compile runs in CPython's interpreter](./0026-interpreter-for-python-that-does-not-compile.md) |
 
 ¹ ADR-012's high-level-IR / lowered-IR _split_ is superseded in practice by
 ADR-018 (one structured IR, optimized in place); its other content still holds.

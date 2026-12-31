@@ -3,7 +3,9 @@ import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
-import { specializePreparedKindTests, valueDefinitions } from "../src/ir/program/dynamic-value-chains.js";
+import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
+import { unwrapNumbers } from "../src/ir/passes/unwrap-numbers.js";
+import { specializePreparedKindTests } from "../src/ir/program/dynamic-value-chains.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -15,7 +17,7 @@ function rewrite(fn: IrFunction, native = true, callees: IrFunction[] = []) {
   expect(verifyIrFunction(fn)).toEqual([]);
   const [after] = specializePreparedKindTests([fn, ...callees], native);
   expect(verifyIrFunction(after!)).toEqual([]);
-  return valueDefinitions(after!);
+  return definitionsOf(after!);
 }
 
 it("keeps an effectful identity call and uses only the authenticated result inside the taken arm", () => {
@@ -342,4 +344,74 @@ it("uses strict null and undefined guards without conflating them", () => {
   const defs = rewrite(b.finish(), false);
   expect(absentValues.map((id) => defs.get(id))).toMatchObject([bit(0), bit(0)]);
   expect(liveValues.map((id) => defs.get(id))).toMatchObject([bit(0), { kind: "unary", op: "ref.is_null" }]);
+});
+
+it("folds a boolean and unwraps only numeric joins and slots from the same facts", () => {
+  for (const mixed of [false, true]) {
+    const b = new IrFunctionBuilder(ids.next("number-join"), [ref, i32]);
+    const flag = b.addParam("flag", i32);
+    const unknown = b.addParam("unknown", ref);
+    const slot = b.declareSlot("joined", { kind: "externref" });
+    b.openBlock();
+    const boxed = b.emitIntrinsic("js.boolean.box", [flag]);
+    const test = b.emitIntrinsic("js.value.to_boolean", [boxed]);
+    const number = (value: number) =>
+      b.emitIntrinsic("js.number.box", [b.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }))]);
+    const join = b.emitIfElseValue(
+      test,
+      () => number(-0),
+      () => (mixed ? unknown : number(2)),
+      ref,
+    );
+    b.emitSlotWrite(slot, join);
+    const read = b.emitSlotRead(slot);
+    const probe = b.emitIntrinsic("js.value.is_number", [read]);
+    b.terminate({ kind: "return", values: [read, probe] });
+    const fn = b.finish();
+    expect(verifyIrFunction(fn)).toEqual([]);
+    const [after] = specializePreparedKindTests([fn], true, unwrapNumbers);
+    expect(verifyIrFunction(after!)).toEqual([]);
+    const defs = definitionsOf(after!);
+    expect(defs.get(test)).toMatchObject({ kind: "unary", op: "i32.eqz" });
+    expect(defs.get(join)?.kind).toBe(mixed ? "if" : "intrinsic");
+    expect(after!.slots![slot]!.type.kind).toBe(mixed ? "externref" : "f64");
+    expect(defs.get(probe)).toMatchObject(mixed ? { id: "js.value.is_number" } : bit(1));
+  }
+});
+
+it("retains a number proof at a slot write when folding erases the selecting probe", () => {
+  for (const same of [true, false]) {
+    const b = new IrFunctionBuilder(ids.next("folded-slot"), [ref]);
+    const x = b.addParam("x", ref);
+    const y = b.addParam("y", ref);
+    const slot = b.declareSlot("result", { kind: "externref" });
+    b.openBlock();
+    const initial = b.emitIntrinsic("js.number.box", [b.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))]);
+    b.emitSlotWrite(slot, initial);
+    const test = () => b.emitIntrinsic("js.value.is_number", [x]);
+    let inner!: IrValueId;
+    b.emitIfStmt({
+      cond: test(),
+      then: b.collectBodyInstrs(() => {
+        inner = test();
+        b.emitSlotWrite(
+          slot,
+          b.emitIfElseValue(
+            inner,
+            () => (same ? x : y),
+            () => initial,
+            ref,
+          ),
+        );
+      }),
+      else: [],
+    });
+    b.terminate({ kind: "return", values: [b.emitSlotRead(slot)] });
+    const fn = b.finish();
+    expect(verifyIrFunction(fn)).toEqual([]);
+    const [after] = specializePreparedKindTests([fn], true, unwrapNumbers);
+    expect(verifyIrFunction(after!)).toEqual([]);
+    expect(definitionsOf(after!).get(inner)).toMatchObject(bit(1));
+    expect(after!.slots![slot]!.type.kind).toBe(same ? "f64" : "externref");
+  }
 });

@@ -29,7 +29,6 @@ describe("#6656 — String(bigint) returns a string (standalone)", () => {
   it("compares and measures String(bigint) as a string", { timeout: 120_000 }, async () => {
     const result = (await compile(SOURCE, {
       target: "standalone",
-      hostBridge: "off",
       allowJs: true,
       skipSemanticDiagnostics: true,
     } as never)) as unknown as { success: boolean; errors: { message: string }[]; binary: Uint8Array };

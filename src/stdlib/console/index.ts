@@ -5,8 +5,17 @@
  */
 import { format } from "./format.js";
 
-for (const name of ["log", "warn", "error", "info", "debug"] as const) {
-  const write = console[name];
-  const method = { [name]: (...args: unknown[]): void => write(format(args)) }[name];
-  Object.defineProperty(console, name, { value: method, writable: true, enumerable: true, configurable: true });
-}
+// Spelled out for the audit behind `library-facts.ts`: a loop over the names could define any property.
+const { log, warn, error, info, debug } = console;
+const printers = {
+  log: (...args: unknown[]): void => log(format(args)),
+  warn: (...args: unknown[]): void => warn(format(args)),
+  error: (...args: unknown[]): void => error(format(args)),
+  info: (...args: unknown[]): void => info(format(args)),
+  debug: (...args: unknown[]): void => debug(format(args)),
+};
+console.log = printers.log;
+console.warn = printers.warn;
+console.error = printers.error;
+console.info = printers.info;
+console.debug = printers.debug;

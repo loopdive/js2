@@ -4,6 +4,7 @@ import { ts } from "../../ts-api.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import {
   identifierValueSymbol,
+  isExpandoSymbol,
   isJsPropertyDeclarationTarget,
   isNonReferenceName,
   outermostParenthesized,
@@ -23,10 +24,19 @@ export interface RealmLibrary {
   readonly globals: readonly string[];
   /** The keys it defines on objects the realm already holds (`Date.prototype.toTemporalInstant`). */
   readonly members: readonly string[];
+  /** (#9628) The global that holds the members: a program that does not name it means others by their names. */
+  readonly holder?: string;
   /** (#9264) Too much code to join on a guess: a name in a text that the program composes at run time brings it not. */
   readonly isLarge?: true;
   /** (#9315) Its code may freeze the realm's built-ins while the program runs. */
   readonly freezesBuiltIns?: true;
+  /** (#10218) Whether a source needs it that names none of its keys. */
+  readonly isNeededBy?: (source: ts.SourceFile) => boolean;
+  /**
+   * (#10137) It is proven that its code changes nothing of the realm but its `globals` and `members`, and gives a program
+   * no built-in object that the program does not name. It reads the global object only by names that its text spells.
+   */
+  readonly leavesBuiltIns?: boolean;
 }
 
 /** What a program does with the global object. */
@@ -50,9 +60,15 @@ export function namesLibrary(
   entry: ts.SourceFile,
   texts: readonly ts.SourceFile[],
   scriptGoal: boolean,
-  { globals, members, isLarge }: RealmLibrary,
+  { globals, members, isLarge, isNeededBy }: RealmLibrary,
   { absent, isHeld }: GlobalObjectUse,
 ): boolean {
+  if (isNeededBy?.(entry)) return true;
+  // Most modules mention no key. Include all globals in the cheap test so we
+  // can defer even the script declaration checks until a spelling is possible.
+  const possible = ({ text }: ts.SourceFile) =>
+    text.includes("\\") || globals.some((key) => text.includes(key)) || members.some((key) => text.includes(key));
+  if (!possible(entry) && !texts.some(possible)) return false;
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
   const files = [entry, ...texts];
@@ -66,9 +82,26 @@ export function namesLibrary(
   const mayBeKey = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
     members.includes(node.text) || isKeyOfGlobalObject(node) || (!isMemberOf(node, absent) && isHeld());
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
-  return (
-    files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
-  );
+  return files.some(visit);
+}
+
+/**
+ * (#9628) Whether a file of the program or a text in `texts` names the realm's global `name`: by an identifier that the
+ * program does not declare, by the name of a property or by its literal.
+ */
+export function namesGlobal(
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  texts: readonly ts.SourceFile[],
+  name: string,
+): boolean {
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isStringLiteralLike(node)) return node.text === name;
+    if (!ts.isIdentifier(node) || node.text !== name) return ts.forEachChild(node, visit) === true;
+    if (isNonReferenceName(node)) return isPropertyKey(node);
+    return texts.includes(node.getSourceFile()) || !ownDeclarations(checker, node).length;
+  };
+  return [...files, ...texts].some((file) => (file.text.includes(name) || file.text.includes("\\")) && visit(file));
 }
 
 /**
@@ -155,14 +188,18 @@ const isMemberOf = ({ parent }: ts.Node, objects: ReadonlySet<string>): boolean 
 const definesProperty = (node: ts.Identifier): boolean =>
   (ts.isObjectLiteralElement(node.parent) || ts.isClassElement(node.parent)) && node.parent.name === node;
 
+/** The declarations of the name `node` in the program itself. */
+const ownDeclarations = (checker: ts.TypeChecker, node: ts.Identifier): readonly ts.Declaration[] =>
+  identifierValueSymbol(checker, node)?.declarations?.filter(
+    (declaration) => !declaration.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(declaration),
+  ) ?? [];
+
 function readsGlobal(checker: ts.TypeChecker, entry: ts.SourceFile, node: ts.Identifier, scriptGoal: boolean): boolean {
   if (isNonReferenceName(node)) return false;
   // A text is not in the checker's program yet: any reference of the name there may be to the global.
   if (node.getSourceFile() !== entry) return true;
-  const declared = identifierValueSymbol(checker, node)?.declarations?.filter(
-    (declaration) => !declaration.getSourceFile().isDeclarationFile && !isJsPropertyDeclarationTarget(declaration),
-  );
-  return !declared?.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
+  const declared = ownDeclarations(checker, node);
+  return !declared.length || (scriptGoal && declared.every((declaration) => isScriptVar(entry, declaration)));
 }
 
 /** The `var`s of `script`: their names and declarations. */
@@ -174,10 +211,15 @@ export const scriptVarEntries = (script: ts.SourceFile) =>
 const isScriptVar = (script: ts.SourceFile, node: ts.Declaration): boolean =>
   scriptVarEntries(script).some(({ declaration }) => declaration === node);
 
+/** Whether `node` surely runs while its module starts, class static blocks included: in no function and no field. */
+const runsAtStart = (node: ts.Node): boolean =>
+  ts.findAncestor(node, (outer) => ts.isFunctionLike(outer) || ts.isPropertyDeclaration(outer)) === undefined;
+
 /**
  * Why a library among `sources` cannot join the program, if so. The checker has one global scope for both: a library
- * would read a Script's binding (`var Math`) instead of the realm's built-in. And of a library's own global a Script's
- * declaration shares the property only as a top-level `var x` statement.
+ * would read a Script's binding (`var Math`) instead of the realm's built-in. (#9776) What the program only stores in
+ * another library's global (`globalThis.performance = …`) a library that reads it while it starts does not see. And of a
+ * library's own global a Script's declaration shares the property only as a top-level `var x` statement.
  */
 export function libraryConflict(
   checker: ts.TypeChecker,
@@ -186,19 +228,25 @@ export function libraryConflict(
   scriptGoal: boolean,
 ): string | undefined {
   const own = ownSources(sources);
+  const globals = libraryGlobals(sources);
+  /** The name of a library's own global, taken before any store of the program. */
+  const readsLibraryValue = (node: ts.Identifier, symbol: ts.Symbol): boolean =>
+    globals.includes(node.text) && isExpandoSymbol(symbol) && runsAtStart(node);
+  const readsProgramValue = (node: ts.Identifier): boolean => {
+    const symbol = identifierValueSymbol(checker, node);
+    const byProgram = (declaration: ts.Declaration): boolean =>
+      own.includes(declaration.getSourceFile()) && !isJsPropertyDeclarationTarget(declaration);
+    return symbol?.declarations?.some(byProgram) === true && !readsLibraryValue(node, symbol);
+  };
   const declaredByProgram = (node: ts.Node): string | undefined =>
-    ts.isIdentifier(node) &&
-    !isNonReferenceName(node) &&
-    identifierValueSymbol(checker, node)?.declarations?.some(
-      (declaration) => own.includes(declaration.getSourceFile()) && !isJsPropertyDeclarationTarget(declaration),
-    )
+    ts.isIdentifier(node) && !isNonReferenceName(node) && readsProgramValue(node)
       ? node.text
       : ts.forEachChild(node, declaredByProgram);
   for (const library of programParts(sources).slice(1).flat()) {
     const name = declaredByProgram(library);
     if (name !== undefined) return `the program declares ${name}, a global a realm library reads`;
   }
-  return globalConflict(entry, libraryGlobals(sources), scriptGoal);
+  return globalConflict(entry, globals, scriptGoal);
 }
 
 /** Why `entry` cannot have libraries that define `globals`, if so. */

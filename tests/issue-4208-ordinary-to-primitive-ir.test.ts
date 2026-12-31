@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 
 type CompileTarget = undefined | "standalone";
 
@@ -17,10 +16,6 @@ async function instantiate(result: CompileResult): Promise<Record<string, (...ar
   return instance.exports as Record<string, (...args: unknown[]) => unknown>;
 }
 
-function probeOutcome(result: CompileResult): IrObservedOutcome | undefined {
-  return result.irOutcomes?.find((outcome) => outcome.displayName === "probe");
-}
-
 describe("#4208 S3/S7 — OrdinaryToPrimitive object literals", () => {
   it.each<CompileTarget>([undefined, "standalone"])(
     "emits focused valueOf/toString coercion through IR (%s)",
@@ -31,20 +26,10 @@ describe("#4208 S3/S7 — OrdinaryToPrimitive object literals", () => {
           const stringObject = { toString: function (): string { return "2"; } };
           return +valueObject + +stringObject;
         }`,
-        {
-          fileName: "issue-4208-ordinary-to-primitive-ir.ts",
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          ...(target ? { target } : {}),
-        },
+        { fileName: "issue-4208-ordinary-to-primitive-ir.ts", ...(target ? { target } : {}) },
       );
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(probeOutcome(result)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
       if (target === "standalone") {
         expect(WebAssembly.Module.imports(await WebAssembly.compile(result.binary))).toEqual([]);
       }
@@ -75,18 +60,11 @@ describe("#4208 S3/S7 — OrdinaryToPrimitive object literals", () => {
           fileName: "issue-4208-repeated-var.js",
           allowJs: true,
           skipSemanticDiagnostics: true,
-          experimentalIR: true,
-          trackIrOutcomes: true,
           ...(target ? { target } : {}),
         },
       );
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(probeOutcome(result)).toMatchObject({
-        kind: "unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
       const exports = await instantiate(result);
       expect(exports.probe!()).toBe(-1);
     },
@@ -103,22 +81,10 @@ describe("#4208 S3/S7 — OrdinaryToPrimitive object literals", () => {
           };
           return +object;
         }`,
-        {
-          fileName: "issue-4208-mixed-object.ts",
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          ...(target ? { target } : {}),
-        },
+        { fileName: "issue-4208-mixed-object.ts", ...(target ? { target } : {}) },
       );
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(probeOutcome(result)).toMatchObject({
-        kind: "unsupported",
-        code: "body-shape-rejected",
-        stage: "select",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
       const exports = await instantiate(result);
       expect(exports.probe!()).toBe(1);
     },

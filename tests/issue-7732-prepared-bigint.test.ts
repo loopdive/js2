@@ -4,7 +4,7 @@
 // equality, ToBoolean, the errors, and the named run-time aborts of the operations not implemented (#7526). Every
 // BigInt is made at run time from a function parameter, so nothing folds and no operand is checker-typed `bigint`.
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -107,28 +107,16 @@ var out = Object.keys(o).join(",");`,
     );
   }, 120_000);
 
-  it("reads a key BigInt.prototype owns, where the program holds it", async () => {
-    await agreesWithNode(
-      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nvar out = typeof r(BigInt("1"));`,
-      true,
-      runnerOptions(),
-    );
-  }, 120_000);
-
   it.each([
-    [
-      "a key BigInt.prototype owns, read where the program does not hold it",
-      `function r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
-      "member read 'toLocaleString' of a bigint needs BigInt.prototype's properties",
-    ],
+    ["by its name", "var P = BigInt.prototype;"],
+    ["by no name", ""],
   ])(
-    "aborts by name at %s",
-    async (_label, source, reason) => {
-      // node throws a TypeError for `+b`, which the program catches; the abort is uncatchable.
-      await abortsAtRunTime(
-        `function run() {\nvar out;\ntry {\n${source}\n} catch (e) { out = e.name; }\nreturn out;\n}\nvar out = run();`,
+    "reads the keys BigInt.prototype owns, where the program holds it %s",
+    async (_, first) => {
+      await agreesWithNode(
+        `${first}\nfunction r(v) { return [v.toLocaleString, v.constructor].map((f) => typeof f); }\nvar out = r(BigInt("1")).join();`,
+        true,
         runnerOptions(),
-        reason,
       );
     },
     120_000,

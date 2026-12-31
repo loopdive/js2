@@ -6,25 +6,24 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const NPM_COMPAT_PROMOTION_ARTIFACTS = Object.freeze([
+import { npmPerfHistoryPoint } from "./lib/npm-compat-perf.mjs";
+
+const CANONICAL = [
   "benchmarks/results/npm-compat.json",
   "benchmarks/results/npm-compat-perf.json",
   "benchmarks/results/npm-compat-history.json",
-  "website/public/benchmarks/results/npm-compat.json",
-  "website/public/benchmarks/results/npm-compat-perf.json",
-  "website/public/benchmarks/results/npm-compat-history.json",
-]);
-
-const MIRROR_PAIRS = Object.freeze([
-  ["benchmarks/results/npm-compat.json", "website/public/benchmarks/results/npm-compat.json"],
-  ["benchmarks/results/npm-compat-perf.json", "website/public/benchmarks/results/npm-compat-perf.json"],
-  ["benchmarks/results/npm-compat-history.json", "website/public/benchmarks/results/npm-compat-history.json"],
-]);
+];
+const PUBLIC = CANONICAL.map((path) => "website/public/" + path);
+export const NPM_COMPAT_PROMOTION_ARTIFACTS = Object.freeze([...CANONICAL, ...PUBLIC]);
+export const MIRROR_PAIRS = Object.freeze(CANONICAL.map((path, i) => Object.freeze([path, PUBLIC[i]])));
 
 const ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
-/** What every refresh changes. A refresh that timed no package leaves the timings as they were (#8913). */
-const REQUIRED_ARTIFACTS = NPM_COMPAT_PROMOTION_ARTIFACTS.filter((path) => !path.endsWith("-perf.json"));
+/**
+ * What every refresh changes: the report. One that timed no package leaves the timings as they were (#8913), and so does
+ * the second stage of a run whose first stage is on main already, with the history too (#9739).
+ */
+const REQUIRED_ARTIFACTS = MIRROR_PAIRS[0];
 
 export function classifyNpmCompatChange(changedFiles) {
   const isArtifact = (path) => NPM_COMPAT_PROMOTION_ARTIFACTS.includes(path);
@@ -55,6 +54,18 @@ function requireIsoTimestamp(value, label) {
   }
 }
 
+/** (#9739) A refresh that measured no speed, such as react-dom's alone, is newer than the history, which has no run for it. */
+function requireNoNewSpeed(report, newestRun) {
+  if (Date.parse(newestRun.generatedAt) > Date.parse(report.generatedAt)) {
+    throw new Error(`the report of ${report.generatedAt} is older than the newest history run`);
+  }
+  const measuredSince = report.packages.filter(
+    ({ measuredAt }) => !(Date.parse(measuredAt) <= Date.parse(newestRun.generatedAt)),
+  );
+  const names = Object.keys(npmPerfHistoryPoint(measuredSince, report.generatedAt).packages);
+  if (names.length > 0) throw new Error(`the history has no run for the speed of ${names.join(", ")}`);
+}
+
 export function validateNpmCompatPromotion(root = ROOT) {
   for (const [canonicalPath, publicPath] of MIRROR_PAIRS) {
     const canonical = readFileSync(resolve(root, canonicalPath));
@@ -64,13 +75,14 @@ export function validateNpmCompatPromotion(root = ROOT) {
     }
   }
 
-  const reportPath = NPM_COMPAT_PROMOTION_ARTIFACTS[0];
-  const perfPath = NPM_COMPAT_PROMOTION_ARTIFACTS[1];
-  const historyPath = NPM_COMPAT_PROMOTION_ARTIFACTS[2];
-  const report = parseJson(reportPath, readFileSync(resolve(root, reportPath), "utf8"));
-  const perf = parseJson(perfPath, readFileSync(resolve(root, perfPath), "utf8"));
-  const history = parseJson(historyPath, readFileSync(resolve(root, historyPath), "utf8"));
+  const [report, perf, history] = MIRROR_PAIRS.map(([path]) =>
+    parseJson(path, readFileSync(resolve(root, path), "utf8")),
+  );
+  return validateNpmCompatData(report, perf, history);
+}
 
+export function validateNpmCompatData(report, perf, history) {
+  const [reportPath, perfPath, historyPath] = CANONICAL;
   requireIsoTimestamp(report.generatedAt, `${reportPath}.generatedAt`);
   if (!Array.isArray(report.packages) || report.packages.length < 20) {
     throw new Error(`${reportPath} must contain at least 20 packages`);
@@ -98,29 +110,24 @@ export function validateNpmCompatPromotion(root = ROOT) {
   if (history?.schemaVersion !== 1 || !Array.isArray(history.runs) || history.runs.length === 0) {
     throw new Error(`${historyPath} must contain schemaVersion 1 history runs`);
   }
-  const matchingRuns = history.runs.filter((run) => run?.generatedAt === report.generatedAt);
-  if (matchingRuns.length !== 1) {
-    throw new Error(`${historyPath} must contain exactly one run for ${report.generatedAt}`);
-  }
-  if (!/^[0-9a-f]{40}$/i.test(matchingRuns[0].sourceRevision ?? "")) {
-    throw new Error(`${historyPath} matching run must carry a full sourceRevision`);
-  }
-
-  const newestHistoryTime = Math.max(
-    ...history.runs.map((run, index) => {
-      requireIsoTimestamp(run?.generatedAt, `${historyPath}.runs[${index}].generatedAt`);
-      return Date.parse(run.generatedAt);
-    }),
+  for (const [index, run] of history.runs.entries())
+    requireIsoTimestamp(run?.generatedAt, `${historyPath}.runs[${index}].generatedAt`);
+  const newestRun = history.runs.reduce((left, right) =>
+    Date.parse(left.generatedAt) > Date.parse(right.generatedAt) ? left : right,
   );
-  if (newestHistoryTime !== Date.parse(report.generatedAt)) {
-    throw new Error(`${reportPath}.generatedAt must match the newest history run`);
+  if (!/^[0-9a-f]{40}$/i.test(newestRun.sourceRevision ?? "")) {
+    throw new Error(`${historyPath} newest run must carry a full sourceRevision`);
+  }
+  if (newestRun.generatedAt !== report.generatedAt) requireNoNewSpeed(report, newestRun);
+  if (history.runs.filter((run) => run.generatedAt === newestRun.generatedAt).length !== 1) {
+    throw new Error(`${historyPath} must contain exactly one run for ${newestRun.generatedAt}`);
   }
 
   return {
     generatedAt: report.generatedAt,
     packageCount: report.packages.length,
     perfCount: perf.length,
-    sourceRevision: matchingRuns[0].sourceRevision,
+    sourceRevision: newestRun.sourceRevision,
   };
 }
 
@@ -163,7 +170,7 @@ function main() {
 
   const classification = classifyNpmCompatChange(changedFiles);
   if (classification.touchesArtifacts && !classification.complete) {
-    throw new Error("npm-compat artifact changes must include the report and the history, each with its public copy");
+    throw new Error("npm-compat artifact changes must include the report and its public copy");
   }
 
   if (classification.complete) {

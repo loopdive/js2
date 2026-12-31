@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { censusRows } from "./helpers/census-occurrences.js";
+import { occurrenceAt, occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -152,7 +154,7 @@ function selectedInstruction<K extends NativeStringOutputUse["kind"]>(
 ): K extends "binary-concat" ? IrInstrStringConcat : IrInstrCall {
   const use = data.positive.uses.find((row) => row.kind === kind);
   expect(use, `positive ${kind} selection`).toBeDefined();
-  const instruction = data.demands.occurrences[use!.occurrence]!.instruction;
+  const instruction = occurrenceAt(data.demands, use!.occurrence)!.instruction;
   expect(instruction.kind).toBe(kind === "binary-concat" ? "string.concat" : "call");
   // The assertions above authenticate the discriminator for this test helper.
   return instruction as K extends "binary-concat" ? IrInstrStringConcat : IrInstrCall;
@@ -238,7 +240,7 @@ describe("native string output requirements over the complete prepared family", 
         expect(program.derivedUnits).toHaveLength(11);
         expect(demands.owners).toHaveLength(16);
         expect(demands.buffers).toHaveLength(84);
-        expect(demands.occurrences).toHaveLength(194);
+        expect(censusRows(demands)).toHaveLength(194);
         expect(demands.buffers.filter((row) => row.path)).toHaveLength(16);
         expect(demands.allocations).toBe(program.allocations);
         expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(
@@ -264,7 +266,7 @@ describe("native string output requirements over the complete prepared family", 
           output.uses.map((row) => row.occurrence).toSorted((a, b) => a - b),
         );
         for (const use of output.uses) {
-          const row = demands.occurrences[use.occurrence]!;
+          const row = occurrenceAt(demands, use.occurrence)!;
           const buffer = demands.buffers[row.bufferIndex]!;
           expect(row.instruction).toBe(buffer.instructions[row.instructionIndex]);
           expect(buffer.view).toBe("projection");
@@ -334,9 +336,9 @@ describe("native string output requirements over the complete prepared family", 
     // Attaches the canonical provider to the original-view peer, and with `projected` to the projection's call too.
     const attach = (target: ReturnType<typeof editable>, projected: boolean) => {
       const id = target.positive.uses.find((row) => row.kind === "binary-concat")!.occurrence;
-      const buffer = target.demands.buffers[target.demands.occurrences[id]!.bufferIndex]!;
+      const buffer = occurrenceBuffer(target.demands, id);
       const original = target.demands.owners.find((owner) => owner.unitId === buffer.ownerUnitId)!.programFunction;
-      const peer = original.blocks[buffer.root.index]!.instrs[target.demands.occurrences[id]!.instructionIndex]!;
+      const peer = original.blocks[buffer.root.index]!.instrs[occurrenceAt(target.demands, id)!.instructionIndex]!;
       Object.assign(peer, { provider: irIntrinsicFuncRef(IR_STRING_CONCAT_FN) });
       if (projected)
         Object.assign(selectedInstruction(target, "binary-concat"), {
@@ -364,7 +366,7 @@ describe("native string output requirements over the complete prepared family", 
     if (mutation === "result") Object.assign(instruction, { resultType: { kind: "val", val: { kind: "f64" } } });
     if (mutation === "argument") {
       const use = data.positive.uses.find((row) => row.kind === "batched-concat")!;
-      const buffer = data.demands.buffers[data.demands.occurrences[use.occurrence]!.bufferIndex]!;
+      const buffer = occurrenceBuffer(data.demands, use.occurrence);
       const fn = data.demands.owners.find((owner) => owner.unitId === buffer.ownerUnitId)!.projectedFunction;
       const numeric = [...nativeAsyncCallableValueTypes(fn)].find(
         ([, type]) => type.kind === "val" && type.val.kind === "f64",
@@ -421,7 +423,10 @@ describe("native string output requirements over the complete prepared family", 
     const data = editable();
     const detached = {
       ...data.demands,
-      occurrences: data.demands.occurrences.map((row) => ({ ...row, instruction: { ...row.instruction } })),
+      buffers: data.demands.buffers.map((row) => ({
+        ...row,
+        instructions: row.instructions.map((instruction) => ({ ...instruction })),
+      })),
     };
     expect(() => deriveNativeStringOutputRequirements(detached, { emptyIdentity: false })).toThrow(/detached borrowed/);
   });

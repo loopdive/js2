@@ -154,8 +154,7 @@ describe("#2967 behavior — flipped single-await shapes on the frame engine", (
     await expect(settled(exports.main())).rejects.toBeTruthy();
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("a wasm-side throw AFTER resume settles the reason with full fidelity (improvement over CPS)", async () => {
+  it("a wasm-side throw AFTER resume settles the reason with full fidelity (improvement over CPS)", async () => {
     const exports = await compileToWasm(`
       async function f(): Promise<number> {
         const a = await Promise.resolve(1).then((x: number) => x + 1);
@@ -189,7 +188,7 @@ describe("#2967 behavior — flipped single-await shapes on the frame engine", (
 
 describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("multi-await function EXPRESSION callback (the exact #2646 asyncTest harness shape)", async () => {
+  it("multi-await function EXPRESSION callback (the exact #2646 asyncTest harness shape)", async () => {
     // The runner is typed `() => any` so the call takes the #1131 sig-dispatch
     // ladder (with the #2174 async-candidate externref widening). Two probed
     // PRE-EXISTING boundaries are deliberately avoided (both control-verified
@@ -215,7 +214,7 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("multi-await arrow reading a captured outer local across both awaits (__self materialization)", async () => {
+  it("multi-await arrow reading a captured outer local across both awaits (__self materialization)", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const k: number = 20;
@@ -231,7 +230,7 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("single-await arrow with capture (the slice-1 re-lane population, now framed)", async () => {
+  it("single-await arrow with capture (the slice-1 re-lane population, now framed)", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const base: number = 40;
@@ -259,10 +258,8 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails(
-    "bare `await P; return Q` closure adopts the returned promise (the 23rd-regression CPS-emit bug)",
-    async () => {
-      const exports = await compileToWasm(`
+  it("bare `await P; return Q` closure adopts the returned promise (the 23rd-regression CPS-emit bug)", async () => {
+    const exports = await compileToWasm(`
       export function main(): any {
         const g = async (): Promise<number> => {
           await Promise.resolve(0).then((x: number) => x);
@@ -271,12 +268,11 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
         return g();
       }
     `);
-      await expect(settled(exports.main())).resolves.toBe(42);
-    },
-  );
+    await expect(settled(exports.main())).resolves.toBe(42);
+  });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("a mutated capture CELL read after resume sees the pre-suspension write (boxedCaptures deref)", async () => {
+  it("a mutated capture CELL read after resume sees the pre-suspension write (boxedCaptures deref)", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         let n: number = 0;
@@ -295,7 +291,7 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("rejected await inside a multi-await closure rejects the result promise", async () => {
+  it("rejected await inside a multi-await closure rejects the result promise", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const g = async (): Promise<number> => {
@@ -312,18 +308,16 @@ describe("#2967 slice 2a — host-drive CLOSURES (the lifted #2646 park)", () =>
 
 describe("#2967 slice 2a PARK FIX (PR #2873, merge_group 29120059791)", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails(
-    "async fn-expr through a VOID-typed param after an `() => any` wrapper minted first (the 32-file null_deref: wrapper-order RTT mismatch)",
-    async () => {
-      // `firstMint` (`() => any`) compiles BEFORE `runVoid` (`() => void`), so the
-      // externref-result wrapper struct is the chain ROOT and the void wrapper a
-      // `sub final` SIBLING. The activated async closure allocates under the
-      // externref wrapper (its rewritten Promise signature); pre-fix, runVoid's
-      // cast to the void wrapper nulled out and the funcref fetch trapped
-      // ("dereferencing a null pointer" — the asyncTest() harness cluster).
-      // Post-fix the cast targets the wrapper root and the funcref sig-dispatch
-      // picks the externref arm (result dropped — fire-and-forget semantics).
-      const exports = await compileToWasm(`
+  it("async fn-expr through a VOID-typed param after an `() => any` wrapper minted first (the 32-file null_deref: wrapper-order RTT mismatch)", async () => {
+    // `firstMint` (`() => any`) compiles BEFORE `runVoid` (`() => void`), so the
+    // externref-result wrapper struct is the chain ROOT and the void wrapper a
+    // `sub final` SIBLING. The activated async closure allocates under the
+    // externref wrapper (its rewritten Promise signature); pre-fix, runVoid's
+    // cast to the void wrapper nulled out and the funcref fetch trapped
+    // ("dereferencing a null pointer" — the asyncTest() harness cluster).
+    // Post-fix the cast targets the wrapper root and the funcref sig-dispatch
+    // picks the externref arm (result dropped — fire-and-forget semantics).
+    const exports = await compileToWasm(`
       function firstMint(cb: () => any): any {
         return cb();
       }
@@ -342,11 +336,10 @@ describe("#2967 slice 2a PARK FIX (PR #2873, merge_group 29120059791)", () => {
       }
       export function readAcc(): number { return acc; }
     `);
-      expect(exports.main()).toBe(1); // pre-fix: wasm trap here
-      await new Promise((r) => setTimeout(r, 50)); // drain the host microtasks
-      expect(exports.readAcc()).toBe(42);
-    },
-  );
+    expect(exports.main()).toBe(1); // pre-fix: wasm trap here
+    await new Promise((r) => setTimeout(r, 50)); // drain the host microtasks
+    expect(exports.readAcc()).toBe(42);
+  });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails(
@@ -408,7 +401,7 @@ describe("#2967 slice 2a PARK FIX (PR #2873, merge_group 29120059791)", () => {
 
 describe("#2967 slice 2b — concise arrow bodies on the frame engine", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("`async x => await P` routes host-drive and resolves the awaited value", async () => {
+  it("`async x => await P` routes host-drive and resolves the awaited value", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const g = async (x: number): Promise<number> => await Promise.resolve(x).then((y: number) => y * 2);
@@ -419,7 +412,7 @@ describe("#2967 slice 2b — concise arrow bodies on the frame engine", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("concise body with a CAPTURE (`async x => await p.then(y => y + k)`)", async () => {
+  it("concise body with a CAPTURE (`async x => await p.then(y => y + k)`)", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const k: number = 2;
@@ -431,7 +424,7 @@ describe("#2967 slice 2b — concise arrow bodies on the frame engine", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("parenthesized concise body `async () => (await P)`", async () => {
+  it("parenthesized concise body `async () => (await P)`", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const g = async (): Promise<number> => (await Promise.resolve(21).then((x: number) => x * 2));
@@ -539,7 +532,7 @@ describe("#2967 slice 2b-2 — pattern/rest params on the frame engine", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("concise arrow WITH a pattern param (2b-1 × 2b-2)", async () => {
+  it("concise arrow WITH a pattern param (2b-1 × 2b-2)", async () => {
     const exports = await compileToWasm(`
       export function main(): any {
         const g = async ({ a }: { a: number }): Promise<number> => await Promise.resolve(a).then((y: number) => y * 2);

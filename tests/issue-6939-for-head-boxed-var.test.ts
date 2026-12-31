@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 
 // #6939 — `for (var i …)` head re-declaration re-typed a BOXED ref-cell slot.
 //
@@ -25,13 +26,13 @@ async function run(src: string, lane: Lane): Promise<unknown> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(r.binary); // the defect was a validation failure
   if (lane === "standalone") {
-    const inst = await WebAssembly.instantiate(mod, {});
-    return (inst.exports as { run: () => unknown }).run();
+    const inst = await WebAssembly.instantiate(mod, r.importObject);
+    return (wrapCompiledExports(r, inst) as { run: () => unknown }).run();
   }
   const imports = buildImports(r.imports, {}, r.stringPool);
-  const { instance } = await instantiateWasm(r.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports as { run: () => unknown }).run();
+  return (wrapCompiledExports(r, instance) as { run: () => unknown }).run();
 }
 
 // The two minimized triage repros, unchanged.

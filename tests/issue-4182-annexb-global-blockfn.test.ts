@@ -15,34 +15,11 @@
  * test262 families (measured 98 → 144 of 153 on the standalone lane).
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function runJs(source: string): Promise<unknown[]> {
-  const out: unknown[] = [];
-  const result = await compile(source, {
-    allowJs: true,
-    fileName: "/issue-4182.js",
-    skipSemanticDiagnostics: true,
-    deferTopLevelInit: true,
-    hostBridge: "always",
-  });
-  expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const imports = buildImports(
-    result.imports ?? [],
-    { console: { log: (v: unknown) => out.push(v), warn: () => {}, error: () => {} } },
-    result.stringPool ?? [],
-  );
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return out;
-}
+import { printedLines } from "./helpers/both-answers.js";
 
 describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   it("binding value is updated following evaluation (block)", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       {
         function f() { return 'declaration'; }
       }
@@ -53,7 +30,7 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   });
 
   it("updates an existing top-level function binding at the block's evaluation point", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       console.log(f());
       {
         function f() { return 'inner declaration'; }
@@ -65,7 +42,7 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   });
 
   it("a second same-named block declaration is not skipped (last evaluated wins)", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       {
         function f() { return 'first declaration'; }
       }
@@ -78,7 +55,7 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   });
 
   it("if-clause and switch-case declaration positions update the binding", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       if (true) function f() { return 'if decl'; }
       console.log(f());
       switch (1) {
@@ -91,11 +68,7 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   });
 
   it("a declaration whose statement never executes leaves the binding undefined", async () => {
-    // typeof (not `=== undefined`): the host lane's externref undefined
-    // representation differs from a compiled `undefined` literal — a
-    // pre-existing gap unrelated to the live binding (the standalone lane's
-    // `*-init` test262 files assert the `=== undefined` form and pass).
-    const out = await runJs(`
+    const out = await printedLines(`
       if (false) {
         function f() { return 'never'; }
       }
@@ -105,7 +78,7 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   });
 
   it("no-skip-try: a simple catch(f) param does not cancel, and the update survives the try", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       console.log(typeof f);
       try { throw null; } catch (f) {
       {
@@ -115,11 +88,11 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
       console.log(typeof f);
       console.log(f());
     `);
-    expect(out).toEqual(["undefined", "function", 123]);
+    expect(out).toEqual(["undefined", "function", "123"]);
   });
 
   it("existing var binding is updated at the evaluation point", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       var f = 123;
       {
         function f() { return 'fn over var'; }
@@ -133,9 +106,8 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
   it("block-scoping exclusion: an in-block reassignment keeps the block-local split", async () => {
     // `f = 123` inside the declaring block writes the block-LOCAL binding; the
     // outer var-scoped binding must keep the function (test262
-    // *-block-scoping). Such names are excluded from the live-binding global
-    // and stay on the legacy path — this pins that the exclusion works.
-    const out = await runJs(`
+    // *-block-scoping).
+    const out = await printedLines(`
       var currentBV;
       {
         function f() { f = 123; currentBV = f; return 'decl'; }
@@ -144,11 +116,11 @@ describe("#4182 Annex B B.3.3.2 — module-scope block-fn live binding", () => {
       console.log(currentBV);
       console.log(f());
     `);
-    expect(out).toEqual(["decl", 123, "decl"]);
+    expect(out).toEqual(["decl", "123", "decl"]);
   });
 
   it("reads through helper functions observe the live binding", async () => {
-    const out = await runJs(`
+    const out = await printedLines(`
       function probe() { return typeof f; }
       console.log(probe());
       {

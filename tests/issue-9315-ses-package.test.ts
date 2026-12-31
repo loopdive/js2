@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { compile, compileMulti, compileProject, type CompileOptions, type CompileResult } from "../src/index.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
@@ -98,13 +98,8 @@ describe("#9315 what js2 does not have is an error", () => {
 it(
   "#9177 a request that names no path takes lockdown and harden for globals the program has",
   async () => {
-    vi.stubEnv("JS2WASM_DEFAULT_PATH", "");
-    try {
-      const source = 'import "ses";\nlockdown();\nconsole.log(String(Object.isFrozen(harden({}))));';
-      expect(await run(source, { ir: undefined })).toEqual(["true"]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const source = 'import "ses";\nlockdown();\nconsole.log(String(Object.isFrozen(harden({}))));';
+    expect(await run(source, { ir: undefined })).toEqual(["true"]);
   },
   MINUTES,
 );

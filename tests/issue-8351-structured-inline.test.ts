@@ -35,7 +35,7 @@ const callOf =
     return x;
   };
 
-/** `count` operations; without a profile, a callee of more than ten stays a call. */
+/** `count` operations; without a profile, a callee of more than sixteen stays a call. */
 const adding = (count: number, hasSlot = false) =>
   numeric(`adding${count}`, (b, x) => {
     if (hasSlot) {
@@ -46,8 +46,8 @@ const adding = (count: number, hasSlot = false) =>
     for (let i = 1; i <= count; i++) x = b.emitBinary("f64.add", x, lit(b, i), f64);
     return x;
   });
-/** The cost of `adding(11)`: the additions, their constants, the block and the parameter. */
-const COST = 24;
+/** The cost of `adding(30)`: the additions, their constants, the block and the parameter. */
+const COST = 62;
 
 /** What each of `callers` still calls after the pass, with the profile's hits of the callees. */
 function callsLeft(callers: IrFunction[], hits: ReadonlyMap<IrFunction, number>, sharedReadBase?: IrFunction) {
@@ -82,7 +82,7 @@ const PLACES: Record<string, (call: Body) => Body> = {
 };
 
 it.each(Object.keys(PLACES))("copies a larger callee into %s only with enough hits", (place) => {
-  const target = adding(11);
+  const target = adding(30);
   const caller = numeric("caller", PLACES[place]!(callOf(target)));
   const calls = (hits: number, base?: IrFunction) => callsLeft([caller], new Map([[target, hits]]), base)[0]!.length;
   const isStructured = place !== "a caller without branches";
@@ -109,8 +109,17 @@ it("a callee with a slot stays a call in a loop and leaves the budget to the nex
   expect(callsLeft([caller], hits)).toEqual([Array(3).fill(slotted.name)]);
 });
 
+it("a callee with a loop stays a call, whatever its hits", () => {
+  const target = numeric("looping", (b, x) => {
+    b.emitWhileLoop({ cond: [], condValue: isNegative(b, x), body: [] });
+    for (let i = 1; i <= 30; i++) x = b.emitBinary("f64.add", x, lit(b, i), f64);
+    return x;
+  });
+  expect(callsLeft([numeric("caller", callOf(target))], new Map([[target, 1e6]]))).toEqual([["looping"]]);
+});
+
 it("stops at the growth allowed for a caller and for the program", () => {
-  const target = adding(11);
+  const target = adding(30);
   const copies = Math.floor(320 / COST);
   // Seven callers use up the 2200 of the program.
   const callers = Array.from({ length: 8 }, () => numeric("caller", callOf(target, copies + 1)));

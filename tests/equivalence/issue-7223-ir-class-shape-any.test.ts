@@ -13,34 +13,25 @@
 // the JS evaluation of the same source.
 import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime, withTestNumber } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
 ];
 
-const wasiStub = new Proxy({}, { get: () => () => 0 });
-
 async function compileAndRun(source: string, options: CompileOptions) {
-  const result = await compile(source, { fileName: "issue-7223.js", trackIrOutcomes: true, ...options });
+  const result = await compile(withTestNumber(source), { fileName: "issue-7223.js", ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance =
-    options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
-      : options.target === "wasi"
-        ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-        : await instantiateWithRuntime(result);
+  const instance = await instantiateWithRuntime(result);
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
-  return { result, value: exports.test!() };
+  return { result, value: exports.testNumber!() };
 }
 
 interface Case {
   readonly source: string;
-  /** Class-member units that must take the IR body. */
-  readonly irUnits: readonly string[];
 }
 
 const CASES: Record<string, Case> = {
@@ -48,54 +39,42 @@ const CASES: Record<string, Case> = {
     source: `
 class C { m(x) { return x; } }
 export function test() { return new C().m(7); }`,
-    irUnits: ["C_m"],
   },
   "static method with untyped parameters": {
     source: `
 class C { static pick(x, y) { return y; } }
 export function test() { return C.pick(1, 4); }`,
-    irUnits: ["C_pick"],
   },
   "private instance method beside a public one": {
     source: `
 class C { #p(x) { return x; } m(x) { return x; } }
 export function test() { return new C().m(5); }`,
-    irUnits: ["C___priv_p", "C_m"],
   },
   "setter with an untyped parameter": {
     source: `
 class C { set g(v) { } }
 export function test() { const c = new C(); c.g = 1; return 3; }`,
-    irUnits: ["C_set_g"],
   },
   "untyped field no longer drops the class shape": {
     source: `
 class C { f; m(x) { return x; } }
 export function test() { const c = new C(); c.f = 2; return c.m(1) + c.f; }`,
-    irUnits: ["C_m"],
   },
   "subclass with untyped methods and constructors": {
     source: `
 class A { constructor() {} id(x) { return x; } }
 class B extends A { constructor() { super(); } pick(x, y) { return y; } }
 export function test() { const b = new B(); return b.id(3) + b.pick(1, 4); }`,
-    irUnits: ["A_new", "A_id", "B_new", "B_pick"],
   },
 };
 
 describe("#7223 untyped class members project as dynamic and reach the IR", () => {
-  for (const [label, { source, irUnits }] of Object.entries(CASES)) {
+  for (const [label, { source }] of Object.entries(CASES)) {
     for (const lane of LANES) {
       it(`${label} — ${lane.name}`, async () => {
         const expected = evaluateAsJs(source).test!();
-        const { result, value } = await compileAndRun(source, lane.options);
+        const { value } = await compileAndRun(source, lane.options);
         expect(value).toBe(expected);
-        for (const unit of irUnits) {
-          expect(
-            result.irOutcomes?.find((o) => o.displayName === unit),
-            `${unit} takes the IR body`,
-          ).toMatchObject({ kind: "emitted" });
-        }
       }, 120_000);
     }
   }
@@ -128,38 +107,16 @@ export function fnStringsNullish() { return f("a", 2) === "a2" && f(null, 1) ===
 export function fnNegativeZeroDate() { const z = f(-0, -0); return 1 / z === -Infinity && f(D, 1) === String(D) + "1" ? 1 : 0; }
 export function fnToPrimitive() { return f(tp, 1) === "D1" ? 1 : 0; }`;
 
-// WASI lacks `Symbol.toPrimitive` dispatch on the legacy body as well (base
-// gives 0 for the member case, routed legacy there); not this change's gap.
-const WASI_PREEXISTING = new Set(["memberToPrimitive", "fnToPrimitive"]);
-
 describe("#7223 `+` on untyped values through IR members and functions", () => {
   for (const lane of LANES) {
     it(`ToPrimitive(default) addition — ${lane.name}`, async () => {
-      const result = await compile(ADD_SOURCE, {
-        fileName: "issue-7223-add.js",
-        trackIrOutcomes: true,
-        ...lane.options,
-      });
+      const result = await compile(ADD_SOURCE, { fileName: "issue-7223-add.js", ...lane.options });
       expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-      for (const unit of ["C_add", "C_a1", "C_sa", "f"]) {
-        expect(
-          result.irOutcomes?.find((o) => o.displayName === unit),
-          `${unit} takes the IR body`,
-        ).toMatchObject({
-          kind: "emitted",
-        });
-      }
-      const instance =
-        lane.options.target === "standalone"
-          ? (await WebAssembly.instantiate(result.binary, {})).instance
-          : lane.options.target === "wasi"
-            ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-            : await instantiateWithRuntime(result);
+      const instance = await instantiateWithRuntime(result);
       const exports = instance.exports as Record<string, () => unknown>;
       exports.__module_init?.();
       const reference = evaluateAsJs(ADD_SOURCE);
       for (const name of Object.keys(reference)) {
-        if (lane.options.target === "wasi" && WASI_PREEXISTING.has(name)) continue;
         expect(exports[name]!(), name).toBe(reference[name]!());
       }
     }, 120_000);

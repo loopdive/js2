@@ -12,7 +12,6 @@
 // script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
-import { ARRAY_UNSCOPABLES } from "./contracts/array-unscopables.js";
 import { opensVarScope } from "./var-scopes.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
@@ -30,9 +29,20 @@ export function isResourceDeclarationList(list: ts.VariableDeclarationList): boo
   return (list.flags & ts.NodeFlags.Using) !== 0;
 }
 
+/** Whether `node` declares resources of the statement list it is in. */
+export function isResourceStatement(node: ts.Node): node is ts.VariableStatement {
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
+}
+
 /** A list whose bindings are immutable: `const`, `using` or `await using`. */
 export function isConstantDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Using)) !== 0;
+}
+
+/** How the names of `list` are bound: those of resources as `const` binds them. */
+export function declarationListKind(list: ts.VariableDeclarationList): "const" | "let" | "var" {
+  if (isConstantDeclarationList(list)) return "const";
+  return isVarDeclarationList(list) ? "var" : "let";
 }
 
 /**
@@ -83,15 +93,6 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  * No caller has a default: each names its model.
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
-
-// Array.prototype @@unscopables is the one built-in exception to a plain HasProperty lookup: refuse the names it
-// can mask.
-const UNSCOPABLE_NAMES: ReadonlySet<string> = new Set(ARRAY_UNSCOPABLES);
-
-/** Names for which a native object-environment lookup can use HasProperty alone. */
-export function preparedWithBindingName(name: string): boolean {
-  return !UNSCOPABLE_NAMES.has(name);
-}
 
 /**
  * The binding a name in a `with` statement (a function in its body included) has past the object environment, which
@@ -186,8 +187,12 @@ export function isTopLevelVarList(list: ts.VariableDeclarationList | undefined):
  * file (a labelled `var` statement is registered by the hoisting walk).
  */
 export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
-  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : undefined;
-  return statement !== undefined && ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
+  return ts.isVariableDeclaration(declaration) && isTopLevelStatementList(declaration.parent);
+}
+
+/** Whether `list` is a top-level `VariableStatement`'s. It has no declaration after a syntax error (`var const = 1`). */
+export function isTopLevelStatementList({ parent }: ts.VariableDeclaration["parent"]): boolean {
+  return ts.isVariableStatement(parent) && ts.isSourceFile(parent.parent);
 }
 
 /** Whether `declaration` is a declarator without a type of a top-level `var` statement ({@link isTopLevelStatementDeclaration}). */
@@ -261,11 +266,13 @@ export function catchParameterIsRedeclared(
   return declarations.some((declaration) => bindingNames(declaration.name).some((name) => parameterNames.has(name)));
 }
 
-function bindingNames(name: ts.BindingName): string[] {
-  return ts.isIdentifier(name)
-    ? [name.text]
-    : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : bindingNames(element.name)));
+/** The identifiers a binding name declares. */
+export function boundIdentifiers(name: ts.BindingName): readonly ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name];
+  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundIdentifiers(element.name)));
 }
+
+const bindingNames = (name: ts.BindingName): string[] => boundIdentifiers(name).map(({ text }) => text);
 
 /** The parameter of `clause` when it is simple, the only kind a `var` of the catch block may redeclare (B.3.5). */
 function simpleCatchParameter(clause: ts.CatchClause): ts.Identifier | undefined {

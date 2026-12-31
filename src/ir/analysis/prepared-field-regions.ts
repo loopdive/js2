@@ -52,6 +52,11 @@ function named<S extends string>(
   return i?.kind === "call" && i.target.binding.kind === "intrinsic" && i.target.binding.symbol === name;
 }
 
+/** Only the installed receiver read at entry can seed a method layout. */
+export function preparedEntryReceiver(first: IrInstr | undefined): IrInstrCall | undefined {
+  return named(first, IR_CLOSURE_RECEIVER) && first.args.length === 0 ? first : undefined;
+}
+
 function transparent(op: IrInstr) {
   switch (op.kind) {
     case "const":
@@ -260,8 +265,7 @@ export function preparedFieldRegions(fn: IrFunction, types: ReadonlyMap<IrValueI
       conditionalSources: new Map<IrInstrCall, string>(),
       conditionalKey: undefined,
     };
-  const first = entry.instrs[0];
-  const receiver = named(first, IR_CLOSURE_RECEIVER) && first.args.length === 0 ? first.result : undefined;
+  const receiver = preparedEntryReceiver(entry.instrs[0])?.result;
   const reachable = new Set<number>([entry.id]);
   const blocks = new Map<number, typeof entry>(fn.blocks.map((b) => [b.id, b]));
   for (const id of reachable) {

@@ -3,9 +3,29 @@
 import { ts } from "../../ts-api.js";
 import { classInitializerPlacement } from "../../shared/class-syntax.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import type { IrUnitId } from "../identity.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
+import { holdsBuiltins } from "../realm-library/program-parts.js";
+import type { IrBindingId, IrUnitId } from "../identity.js";
 import type { IrModuleInitPlan } from "../modules/module-init-plan.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import { literalBindingType } from "../modules/module-binding-script-var.js";
+import type { DynamicImports } from "../modules/dynamic-imports.js";
+import type { LiteralDynamicCodeReceipt } from "../eval/literal-dynamic-code.js";
+
+/** A read is safe if its caller runs after startup or its binding precedes every possible caller. */
+export function startupProof(
+  checker: ts.TypeChecker,
+  identity: IrPlanningIdentityContext,
+  statements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
+  startup: readonly IrModuleInitPlan[],
+  imports: DynamicImports,
+  code: LiteralDynamicCodeReceipt,
+): (unit: IrUnitId, binding: IrBindingId) => boolean {
+  const late = postStartupCallableUnits(checker, identity, statements, startup);
+  if (imports.asyncGraph || imports.sitesOf.size || code.sources.size) return (unit) => late.has(unit);
+  const early = initializedAtStart(identity, startup, statements);
+  return (unit, binding) => early.has(binding) || late.has(unit);
+}
 
 /**
  * Reuse the existing post-wasm-start TDZ fact for a complete program. Any
@@ -13,7 +33,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
  * is conservatively reachable before startup finishes, as are its callees, and so is every class member.
  * No declared type or source-name convention proves initialization here.
  */
-export function postStartupCallableUnits(
+function postStartupCallableUnits(
   checker: ts.TypeChecker,
   identity: IrPlanningIdentityContext,
   moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
@@ -67,4 +87,57 @@ export function postStartupCallableUnits(
       .filter((unit) => unit.kind !== "module-init" && !early.has(unit.id))
       .map((unit) => unit.id),
   );
+}
+
+/**
+ * A synchronous module may start by assigning literals before any code can observe its bindings.
+ * Walk the adapter's evaluation order, stopping at the first possible read, callback or abrupt exit.
+ * Only guarded exports (or a Wasm start) keep callers out before that prefix runs. A cycle needs no
+ * special treatment: a call from an earlier initializer ends the proof for all remaining modules.
+ */
+function initializedAtStart(
+  identity: IrPlanningIdentityContext,
+  startup: readonly IrModuleInitPlan[],
+  statements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
+): ReadonlySet<IrBindingId> {
+  const initialized = new Set<IrBindingId>();
+  for (const plan of startup) {
+    if (!runsAtStartup(plan)) continue;
+    const source = identity.sourceFileBySourceId.get(plan.sourceId)!;
+    if (
+      plan.invocation.target !== "standalone" ||
+      (plan.invocation.kind !== "wasm-start" && !moduleEnforcesStartup(plan.invocation)) ||
+      plan.prologue ||
+      plan.liveSeeds.length ||
+      plan.restrictedGlobalConflict ||
+      plan.gaps.length ||
+      !ts.isExternalModule(source) ||
+      holdsBuiltins(source)
+    )
+      break;
+    // Match the actual lowering population too. A computed class key, for instance, can call
+    // user code without owning a separate evaluation entry for the key.
+    const body = statements.get(source);
+    if (!body) break;
+    for (const [index, statement] of body.entries()) {
+      const step = plan.evaluations[index];
+      if (
+        step?.kind !== "variable-initializer" ||
+        source.statements[step.statementOrdinal] !== statement ||
+        !ts.isVariableStatement(statement)
+      )
+        return initialized;
+      const list = statement.declarationList;
+      if (
+        list.flags & ts.NodeFlags.Using ||
+        !(list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) ||
+        list.declarations.length !== step.bindingIds.length ||
+        !list.declarations.every(literalBindingType)
+      )
+        return initialized;
+      for (const id of step.bindingIds) initialized.add(id);
+    }
+    if (body.length !== plan.evaluations.length) break;
+  }
+  return initialized;
 }

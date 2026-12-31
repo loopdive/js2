@@ -15,12 +15,13 @@ import {
   abortIfUnmodelled,
   branchIfShape,
   buildBuiltinFunctionEntryGet,
+  entryField,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   objectFlags,
@@ -31,6 +32,7 @@ import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { wherePresentGlobalKey } from "./global-key-bodies.js";
+import { linkedProxy, type ProxyLinkOperands } from "./proxy-link-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -46,8 +48,12 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;
+  /** (#9218) The program makes further realms: a source function's implicit parent is its own realm's (`getPrototypeOf`). */
+  readonly makesRealms?: true;
   /** (#9317) The program links an ordinary object to %Function.prototype% (`js.object.link-function-prototype`). */
   readonly functionHeirs?: true;
+  /** (#9401) The program links an ordinary object to a proxy (`js.object.link-proxy`). */
+  readonly proxyLink?: ProxyLinkOperands;
   /** (#9262) The program freezes the built-ins when it starts (`frozen-built-ins-body.ts`). */
   readonly freezesBuiltIns?: true;
 }
@@ -91,12 +97,12 @@ export const unresolvedLink = (
   { op: "i32.eqz" },
   { op: "i32.and" },
 ];
-/** Whether an ordinary object of the realm may link to an entry ({@link entryLink}). */
+/** Whether an ordinary object of the realm may link to an entry or a proxy ({@link entryLink}). */
 export const linksEntries = (d: BuiltinFunctionPrototypeOperands): boolean =>
-  d.functionHeirs === true || entryLinkedObjects(d).length > 0;
+  d.functionHeirs === true || d.proxyLink !== undefined || entryLinkedObjects(d).length > 0;
 /**
  * (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, or (#9317)
- * %Function.prototype% for one with the brand of its heirs, else `link`.
+ * %Function.prototype% for one with the brand of its heirs, or (#9401) the proxy its link stands for, else `link`.
  */
 export const entryLink = (
   d: BuiltinFunctionPrototypeOperands,
@@ -134,7 +140,7 @@ export const entryLink = (
       body: [
         ...entryLinkedObjects(d).flatMap((linked) => answeredWhere(isObject(linked.object), linked.entry)),
         ...(d.functionHeirs ? answeredWhere(isHeir, d.entries[0]!.singleton) : []),
-        ...link,
+        ...(d.proxyLink ? linkedProxy(d.proxyLink, [get(cursor)], link) : link),
       ],
     },
   ];
@@ -176,7 +182,7 @@ export function ordinaryParent(
  */
 export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
   const firstBuiltin = d.entries[0];
-  const sourcePrototype = firstBuiltin?.behavior === "function-prototype" ? firstBuiltin : undefined;
+  const sourcePrototype = firstBuiltin?.behavior === "function-prototype" && !d.makesRealms ? firstBuiltin : undefined;
   const [cursor, entry, next, ordinal, bag] = [2, 3, 4, 5, 6];
   const present: NeutralInstr[] = [n(1), get(entry), { op: "return" }];
   const probeBag = (holder: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [
@@ -344,8 +350,8 @@ export function buildBuiltinFunctionGet(
   result: "status-value" | "value" = "status-value",
 ): BuiltinFunctionDefinition & { readonly ordinaryHits: number } {
   const [entry, getter, status] = [3, 4, 5];
-  const foundStatus = (): NeutralInstr[] => (result === "value" ? [] : [n(1)]);
-  const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
+  const emitStatus = (code = 1): NeutralInstr[] => (result === "value" ? [] : [n(code)]);
+  const fast = buildHintedDataGet(d, entry, status + 1, emitStatus);
   return {
     ordinaryHits: fast.body.length,
     locals: [
@@ -373,7 +379,31 @@ export function buildBuiltinFunctionGet(
           { op: "return" },
         ],
       },
-      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, foundStatus),
+      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, emitStatus),
+    ],
+  };
+}
+/** Inspect the first stored property without doing [[Get]]. An accessor shadows inherited data.
+ * A diagnostic stops at a proxy or an unavailable realm parent without invoking user code. */
+export function buildDataPropertyRead(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+  const entry = 2;
+  const missing = (): NeutralInstr[] => [...builtinUndefined(d), { op: "return" }];
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    body: [
+      get(0),
+      get(1),
+      call(d.lookup),
+      set(entry),
+      n(1),
+      { op: "i32.ne" },
+      { op: "if", blockType: empty, then: missing() },
+      ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
+      n(flags.accessor | flags.moduleBinding),
+      { op: "i32.and" },
+      { op: "if", blockType: empty, then: missing() },
+      ...entryField(d, entry, PROP_ENTRY_FIELD.value),
+      { op: "value.from_object" },
     ],
   };
 }

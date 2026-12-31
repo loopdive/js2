@@ -8,6 +8,7 @@ import {
   type IrBlockId,
   type AllocSiteId,
 } from "../core/nodes.js";
+import { INSTRUCTION_KINDS, kindNumber } from "../core/instruction-fields.js";
 import type { IrAsyncStateId } from "../core/async-plan.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import type { AllocRegistrySnapshot, AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
@@ -62,10 +63,24 @@ export interface NativeStringValueBuffer {
 }
 
 export interface NativeStringValueOccurrence {
+  /** The number that demands name this occurrence by. */
+  readonly occurrence: number;
   /** Index into NativeStringValueDemands.buffers. */
   readonly bufferIndex: number;
   readonly instructionIndex: number;
   readonly instruction: IrInstr;
+}
+
+/**
+ * Every instruction of both views in the order of the walk, a column of numbers per coordinate. (#9506) A program has
+ * millions of them, so no object is kept per instruction: `occurrenceAt` builds the row and takes the instruction from
+ * its buffer.
+ */
+export interface NativeStringValueOccurrences {
+  readonly bufferIndices: readonly number[];
+  readonly instructionIndices: readonly number[];
+  /** (#9921) The number of the instruction's kind (`kindNumber`). */
+  readonly kinds: readonly number[];
 }
 
 export interface NativeStringValueAllocationEvidence {
@@ -105,10 +120,12 @@ export interface NativeStringValueOwner {
   readonly projectedFunction: PreparedIrFunction;
 }
 
-/** The census looked up by owner: its row, and its occurrence indices in ascending order (both views, maybe none). */
+/** The census visits [start, projection) then [projection, end) for each owner. Either view can be empty. */
+type OwnerRange = Readonly<{ start: number; projection: number; end: number }>;
+
 export interface NativeStringValueOwnerIndex {
   readonly owners: ReadonlyMap<IrUnitId, NativeStringValueOwner>;
-  readonly occurrences: ReadonlyMap<IrUnitId, readonly number[]>;
+  readonly ranges: ReadonlyMap<IrUnitId, OwnerRange>;
 }
 
 export interface NativeStringValueDemands {
@@ -122,7 +139,7 @@ export interface NativeStringValueDemands {
   readonly allocations: AllocRegistrySnapshot;
 
   readonly buffers: readonly NativeStringValueBuffer[];
-  readonly occurrences: readonly NativeStringValueOccurrence[];
+  readonly occurrences: NativeStringValueOccurrences;
   readonly literals: readonly NativeStringValueLiteralDemand[];
   readonly intrinsics: readonly NativeStringValueIntrinsicDemand[];
 }
@@ -154,6 +171,87 @@ export function forEachChildBuffer(
   );
 }
 
+/** The buffer that holds an occurrence of the census. */
+export const occurrenceBuffer = (demands: NativeStringValueDemands, occurrence: number): NativeStringValueBuffer =>
+  demands.buffers[demands.occurrences.bufferIndices[occurrence]!]!;
+
+/** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
+export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
+  occurrenceBuffer(demands, occurrence).view === "projection";
+
+/** An occurrence of the census by its index, or undefined for any other number. */
+export function occurrenceAt(
+  demands: NativeStringValueDemands,
+  occurrence: number,
+): NativeStringValueOccurrence | undefined {
+  const bufferIndex = demands.occurrences.bufferIndices[occurrence];
+  if (bufferIndex === undefined) return undefined;
+  const instructionIndex = demands.occurrences.instructionIndices[occurrence]!;
+  const instruction = demands.buffers[bufferIndex]!.instructions[instructionIndex]!;
+  return { occurrence, bufferIndex, instructionIndex, instruction };
+}
+
+/** Every occurrence of the census in order. */
+export function* occurrenceRows(demands: NativeStringValueDemands): Generator<NativeStringValueOccurrence> {
+  const count = demands.occurrences.bufferIndices.length;
+  for (let occurrence = 0; occurrence < count; occurrence++) yield occurrenceAt(demands, occurrence)!;
+}
+
+/**
+ * (#9921) The occurrences of some kinds in order, all or those of one owner. Most questions are about a few kinds, so
+ * the others cost a look into a column of numbers and no row.
+ */
+export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
+  demands: NativeStringValueDemands,
+  kinds: readonly Kind[],
+  unitId?: IrUnitId,
+  // An owner walk already holds the index for this census. Avoid authenticating it for every row group.
+  index?: NativeStringValueOwnerIndex,
+): Generator<NativeStringValueOccurrence & { readonly instruction: Extract<IrInstr, { readonly kind: Kind }> }> {
+  const numbers = demands.occurrences.kinds;
+  const isWanted = new Uint8Array(INSTRUCTION_KINDS.length);
+  for (const kind of kinds) isWanted[kindNumber(kind)] = 1;
+  const range = unitId === undefined ? undefined : (index ?? indexNativeStringValueOwners(demands)).ranges.get(unitId);
+  if (unitId !== undefined && !range) return;
+  const end = range?.end ?? numbers.length;
+  for (let occurrence = range?.start ?? 0; occurrence < end; occurrence++) {
+    if (isWanted[numbers[occurrence]!])
+      yield occurrenceAt(demands, occurrence) as NativeStringValueOccurrence & {
+        readonly instruction: Extract<IrInstr, { readonly kind: Kind }>;
+      };
+  }
+}
+
+/**
+ * Whether two equal censuses borrow the very same prepared objects: owners, buffers and the allocation rows of the
+ * literals. A copy with equal data is no evidence about the program that is compiled.
+ */
+export function borrowsSameObjects(census: NativeStringValueDemands, other: NativeStringValueDemands): boolean {
+  return (
+    census.program === other.program &&
+    census.projection === other.projection &&
+    census.allocations === other.allocations &&
+    census.owners.every(
+      (row, index) =>
+        row.programFunction === other.owners[index]?.programFunction &&
+        row.projectedFunction === other.owners[index]?.projectedFunction,
+    ) &&
+    census.buffers.every((row, index) => row.instructions === other.buffers[index]?.instructions) &&
+    census.literals.every((row, index) => {
+      const peer = other.literals[index];
+      if (row.kind !== "string.const") return true;
+      return (
+        peer?.kind === "string.const" &&
+        row.instruction === peer.instruction &&
+        samePresence(row.allocation.metadataRow, peer.allocation.metadataRow) &&
+        samePresence(row.allocation.encoding, peer.allocation.encoding)
+      );
+    })
+  );
+}
+const samePresence = <T>(left: NativeStringValuePresence<T>, right: NativeStringValuePresence<T>): boolean =>
+  left.present ? right.present && Object.is(left.value, right.value) : !right.present;
+
 // Each issued program owns fresh projection wrappers, so one projection identifies both inputs.
 const inventories = settledChecks<PreparedIrProgramRuntimeProjection, NativeStringValueDemands>();
 
@@ -175,19 +273,28 @@ export function indexNativeStringValueOwners(demands: NativeStringValueDemands):
 
 function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOwnerIndex {
   const owners = new Map<IrUnitId, NativeStringValueOwner>();
-  const occurrences = new Map<IrUnitId, number[]>();
-  for (const owner of demands.owners)
-    if (!owners.has(owner.unitId)) {
-      owners.set(owner.unitId, owner);
-      occurrences.set(owner.unitId, []);
+  const ranges = new Map<IrUnitId, OwnerRange>();
+  // (#10538) Check the walk order once. Nested buffers can interleave with their parent, but never cross views.
+  const count = demands.occurrences.bufferIndices.length;
+  let at = 0;
+  function consume(unit: IrUnitId, view: NativeStringValueView): number {
+    while (at < count) {
+      const buffer = occurrenceBuffer(demands, at);
+      if (!buffer || buffer.ownerUnitId !== unit || buffer.view !== view) break;
+      at++;
     }
-  // A row with no buffer or no owner row is left out, so the caller that meets it fails with its own message.
-  for (const [occurrence, row] of demands.occurrences.entries()) {
-    const unitId = demands.buffers[row.bufferIndex]?.ownerUnitId;
-    if (unitId !== undefined) occurrences.get(unitId)?.push(occurrence);
+    return at;
   }
-  for (const list of occurrences.values()) Object.freeze(list);
-  return Object.freeze({ owners, occurrences });
+  for (const owner of demands.owners) {
+    const unit = owner.unitId;
+    if (owners.has(unit)) fail("duplicate owner");
+    owners.set(unit, owner);
+    const start = at;
+    const projection = consume(unit, "program");
+    ranges.set(unit, Object.freeze({ start, projection, end: consume(unit, "projection") }));
+  }
+  if (at !== count) fail("missing or out-of-order census owner or view");
+  return Object.freeze({ owners, ranges });
 }
 
 /** Whether strings are the program's own data there, not the host's. */
@@ -252,7 +359,9 @@ function buildInventory(
     });
   }
   const buffers: NativeStringValueBuffer[] = [],
-    occurrences: NativeStringValueOccurrence[] = [],
+    bufferIndices: number[] = [],
+    instructionIndices: number[] = [],
+    kinds: number[] = [],
     literals: NativeStringValueLiteralDemand[] = [],
     intrinsics: NativeStringValueIntrinsicDemand[] = [];
   // Active-path detection rejects cycles without deduplicating shared siblings,
@@ -273,8 +382,9 @@ function buildInventory(
     for (let instructionIndex = 0; instructionIndex < instructions.length; instructionIndex++) {
       const instruction = instructions[instructionIndex];
       if (!instruction || !Object.hasOwn(instructions, instructionIndex)) fail("missing instruction occurrence");
-      const occurrence = occurrences.length;
-      occurrences.push(Object.freeze({ bufferIndex, instructionIndex, instruction }));
+      const occurrence = bufferIndices.push(bufferIndex) - 1;
+      instructionIndices.push(instructionIndex);
+      kinds.push(kindNumber(instruction.kind));
       if (instruction.kind === "string.const")
         literals.push(
           Object.freeze({ kind: "string.const", occurrence, instruction, allocation: evidence(instruction) }),
@@ -319,7 +429,11 @@ function buildInventory(
     owners: Object.freeze(owners),
     allocations: program.allocations,
     buffers: Object.freeze(buffers),
-    occurrences: Object.freeze(occurrences),
+    occurrences: Object.freeze({
+      bufferIndices: Object.freeze(bufferIndices),
+      instructionIndices: Object.freeze(instructionIndices),
+      kinds: Object.freeze(kinds),
+    }),
     literals: Object.freeze(literals),
     intrinsics: Object.freeze(intrinsics),
   });
@@ -332,11 +446,12 @@ function buildInventory(
 export function nativeStringsReachCarrier(demands: NativeStringValueDemands): boolean {
   const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
-  return demands.occurrences.some((row) => {
+  for (const row of occurrencesOfKind(demands, ["coerce.to_externref"])) {
     const buffer = demands.buffers[row.bufferIndex]!;
-    if (buffer.view !== "projection" || row.instruction.kind !== "coerce.to_externref") return false;
+    if (buffer.view !== "projection") continue;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     if (!types.has(owner.unitId)) types.set(owner.unitId, irValueTypes(owner.projectedFunction));
-    return types.get(owner.unitId)!.get(row.instruction.value)?.kind === "string";
-  });
+    if (types.get(owner.unitId)!.get(row.instruction.value)?.kind === "string") return true;
+  }
+  return false;
 }

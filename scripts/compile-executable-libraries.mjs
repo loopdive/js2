@@ -16,12 +16,12 @@ import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
 import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARIES } from "./lib/executable-libraries.mjs";
 
 const [folder, only] = process.argv.slice(2);
-const libraries = new Map([...EXECUTABLE_IMAGES, ...EXECUTABLE_LIBRARIES]);
+const libraries = { ...EXECUTABLE_IMAGES, ...EXECUTABLE_LIBRARIES };
 if (only) {
   setPreparedValidation(false);
-  writeFileSync(join(folder, only), await compileRealmLibrary(libraries.get(only).text));
+  writeFileSync(join(folder, only), await compileRealmLibrary(libraries[only].text));
 } else {
   mkdirSync(folder, { recursive: true });
   const command = [...process.execArgv, fileURLToPath(import.meta.url), folder];
-  await Promise.all([...libraries.keys()].map((name) => promisify(execFile)(process.execPath, [...command, name])));
+  await Promise.all(Object.keys(libraries).map((name) => promisify(execFile)(process.execPath, [...command, name])));
 }

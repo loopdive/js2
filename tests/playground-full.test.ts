@@ -1,19 +1,15 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
 
 // The playground names no compiler path, so these tests take the default of a user.
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // (#8059, #9261) Every example of the playground, compiled and run as the playground does it, on both backends. The
 // default example, the calendar, is in tests/playground-example.test.ts.
 const EXAMPLES = new URL("../website/playground/examples/", import.meta.url);
 const read = (file: string): string => readFileSync(new URL(file, EXAMPLES), "utf8");
-
-// A compile keeps the worker busy for seconds; its reports need a turn.
-afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
 function newPage(): HTMLElement {
   return new JSDOM("<main></main>").window.document.querySelector("main")!;
@@ -45,6 +41,20 @@ describe.each(["standalone", "linear"] as const)("playground examples on %s", (t
     const lines = await printed(await compile(read("js/classes.ts"), options));
     expect(lines).toContain("renamed: Rex Jr.");
     expect(lines).toContain("rex instanceof Animal = true");
+  });
+
+  it("decorators.ts prints what its decorators change", async () => {
+    const lines = await printed(await compile(read("js/decorators.ts"), options));
+    expect(lines).toEqual([
+      "plain(20) = 6765 in 21891 calls",
+      "fast(20)  = 6765 in 21 calls",
+      "  computing…",
+      "→ square(12) = 144",
+      "→ square(12) = 144",
+      "volume = 11",
+      "watts  = 40",
+      "registered: Fibonacci, Speaker",
+    ]);
   });
 
   it("builtins.ts renders its four cards", async () => {

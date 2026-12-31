@@ -4,7 +4,6 @@
 // body-bearing implementation is the sole runtime callable and must be the
 // declaration owned by the source-callable Program ABI inventory.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -31,14 +30,11 @@ function identity<T>(value: T): T;
 function identity<T>(value: T): T { return value; }
 export function runCase(): number { return identity(42); }
 `,
-      { fileName: "internal-overload.ts", trackIrOutcomes: true },
+      { fileName: "internal-overload.ts" },
     );
     const exports = await instantiate(result);
 
     expect((exports.runCase as () => number)()).toBe(42);
-    // (#3523 R4 gap 4) The source has no top-level statements, so it also
-    // records one observational `non-executable` module-init row.
-    expect(result.irOutcomes?.map((outcome) => outcome.displayName)).toEqual(["identity", "runCase", "<module-init>"]);
   });
 
   // ROTTED ON MAIN — skipped, not fixed. Measured 2026-08-31 with this file and

@@ -1,0 +1,25 @@
+1208925819614629174706176
+{"name": "x", "count": 6, "half": 1.5, "all": [6, null, true, ["a", 1.0]], "in": {"deep": {}}}
+{
+  "all": [
+    6,
+    null,
+    true,
+    [
+      "a",
+      1.0
+    ]
+  ],
+  "count": 6,
+  "half": 1.5,
+  "in": {
+    "deep": {}
+  },
+  "name": "x"
+}
+[{"word": "one", "count": 7}, {"word": "two", "count": 8}] [8, "a"] {"only": 8}
+24 True False
+{"numbers": [1, 2], "size": 3, "count": 8, "counts": [8, 8]}
+['the quick', 'brown fox', 'jumps over', 'the lazy dog']
+1 2 [3, 8, 8] [3, 8, 8, 1180591620717411303424]
+[9, 5] 1 1

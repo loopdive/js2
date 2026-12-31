@@ -7,8 +7,8 @@
 // observation: numeric usage admission must not re-narrow the hidden function
 // assignment to an f64 carrier.
 
-import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { describe, it } from "vitest";
+import { expectScriptCompletes } from "./helpers/answers-as-node.js";
 
 const cases = [
   {
@@ -33,33 +33,21 @@ const cases = [
   },
 ] as const;
 
-async function runStandalone(statement: string): Promise<number> {
-  const source = `
-    export function test() {
-      var after;
-      (function() {
-        ${statement}
-        after = f;
-        var f = 123;
-      }());
-      return typeof after === "function" && after() === 17 ? 1 : 0;
-    }
-  `;
-  const result = await compile(source, {
-    allowJs: true,
-    fileName: "/issue-4131-standalone-existing-var-update.js",
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-  });
-  expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
-}
+/** A script, for such a declaration is an error in the strict code of a module. */
+const script = (statement: string): string => `
+  var after;
+  (function() {
+    ${statement}
+    after = f;
+    var f = 123;
+  }());
+  if (typeof after !== "function" || after() !== 17) throw new Error("the var holds " + after);
+`;
 
 describe("#4131 Annex B existing-var updates in standalone if forms", () => {
   for (const { name, statement } of cases) {
     it(`${name} writes the function object into the existing var`, async () => {
-      await expect(runStandalone(statement)).resolves.toBe(1);
+      await expectScriptCompletes(script(statement));
     });
   }
 });

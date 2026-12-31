@@ -24,8 +24,9 @@
 //
 // No module here mints code from a string, so there is no runtime-eval tier arm:
 // every case runs identically under `JS2WASM_EVAL_ENGINE=interpreter`.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 
 /** Compile+run under `--target standalone` (host-free) and return `test()`. */
 async function runStandalone(prelude: string, verdict: string): Promise<number> {
@@ -37,8 +38,8 @@ async function runStandalone(prelude: string, verdict: string): Promise<number> 
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /** The JS-host lane twin: same source, host imports, same verdict. */
@@ -51,9 +52,9 @@ async function runHost(prelude: string, verdict: string): Promise<number> {
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /** Run the same probe on both lanes and return `[standalone, host]`. */
@@ -104,7 +105,7 @@ describe("#4623 plain-object receiver isPrototypeOf", () => {
   });
 
   // Red on main before and after #8200, measured 2026-12-17 (a6ee18faf0 and 16a125da4d). Inverted sentinel until fixed.
-  it.fails("does NOT fold when the program installs its own isPrototypeOf", async () => {
+  it("does NOT fold when the program installs its own isPrototypeOf", async () => {
     // The override control. The arm declines (`sourceHasMethodOverride`), so the
     // program's own method is what runs — the intrinsic must not shadow it.
     expect(

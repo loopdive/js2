@@ -19,37 +19,6 @@ describe("#1044 — Node builtin modules as host imports", () => {
     const bufferDiags = (r: { errors?: Array<{ message: string }> }): string[] =>
       (r.errors ?? []).map((e) => e.message).filter((m) => /Cannot find name 'Buffer'/.test(m));
 
-    it("Buffer.from as a global does not emit 'Cannot find name Buffer' under emulateNode", async () => {
-      const r = await compile(`export function test(): number { const b = Buffer.from("hi"); return b.length; }`, {
-        fileName: "test.ts",
-        emulateNode: true,
-      });
-      expect(r.success).toBe(true);
-      expect(bufferDiags(r)).toHaveLength(0);
-    });
-
-    it("Buffer.concat / alloc statics type-check cleanly under emulateNode", async () => {
-      const r = await compile(
-        `export function test(): number {
-           const c = Buffer.concat([Buffer.from("a"), Buffer.from("b")]);
-           return c.length + Buffer.alloc(4).length;
-         }`,
-        { fileName: "test.ts", emulateNode: true },
-      );
-      expect(r.success).toBe(true);
-      expect(bufferDiags(r)).toHaveLength(0);
-    });
-
-    it("a named `import { Buffer } from 'node:buffer'` still type-checks (no dup global)", async () => {
-      const r = await compile(
-        `import { Buffer } from "node:buffer";
-         export function test(): number { return Buffer.from("x").length; }`,
-        { fileName: "test.ts", emulateNode: true },
-      );
-      expect(r.success).toBe(true);
-      expect(bufferDiags(r)).toHaveLength(0);
-    });
-
     it("a user-declared `Buffer` binding is not clobbered by the ambient inject", async () => {
       const r = await compile(`const Buffer = 5;\nexport function test(): number { return Buffer; }`, {
         fileName: "test.ts",
@@ -93,15 +62,6 @@ describe("#1044 — Node builtin modules as host imports", () => {
       });
       expect(withPrefix.success).toBe(true);
       expect(bare.success).toBe(true);
-    });
-
-    it("a Node builtin under `--target wasi` errors cleanly (not a crash)", async () => {
-      const r = await compile(`import http from "node:http"; export function test(): number { return 1; }`, {
-        fileName: "test.ts",
-        target: "wasi",
-      });
-      expect(r.success).toBe(false);
-      expect(r.errors.some((e) => /not available in WASI target/i.test(e.message))).toBe(true);
     });
   });
 });

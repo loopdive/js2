@@ -1,0 +1,266 @@
+{
+  "exports": [
+    "sum",
+    "paidAccount",
+    "visitorIsAdmin",
+    "priceAfterwards",
+    "reachesNetwork",
+    "reportedTotal",
+    "neverAnswers"
+  ],
+  "loop": "(func $total (type $5) (result f64)\n (local $0 f64)\n (local $1 f64)\n (local $2 i32)\n (local $3 f64)\n (local.set $3\n  (global.get $global$354)\n )\n (loop $label\n  (if\n   (f64.lt\n    (local.get $0)\n    (local.get $3)\n   )\n   (then\n    (local.set $2\n     (i32.trunc_sat_f64_s\n      (local.get $0)\n     )\n    )\n    (local.set $0\n     (f64.add\n      (local.get $0)\n      (f64.const 1)\n     )\n    )\n    (local.set $1\n     (if (result f64)\n      (i32.lt_u\n       (local.get $2)\n       (i32.const 10000)\n      )\n      (then\n       (f64.add\n        (local.get $1)\n        (f64.load\n         (i32.add\n          (i32.shl\n           (local.get $2)\n           (i32.const 3)\n          )\n          (i32.const 61200)\n         )\n        )\n       )\n      )\n      (else\n       (f64.const nan:0x8000000000000)\n      )\n     )\n    )\n    (br $label)\n   )\n  )\n )\n (local.get $1)\n)",
+  "builds": {
+    "javascript": {
+      "files": [
+        {
+          "file": "../program/payments.js",
+          "bytes": 441,
+          "gzipBytes": 246
+        },
+        {
+          "file": "../program/report.js",
+          "bytes": 1350,
+          "gzipBytes": 665
+        },
+        {
+          "file": "../program/app.js",
+          "bytes": 1588,
+          "gzipBytes": 723
+        }
+      ]
+    },
+    "separate": {
+      "files": [
+        {
+          "file": "separate-0.wasm",
+          "bytes": 254,
+          "gzipBytes": 201,
+          "name": "js2-isolate/channel",
+          "imports": []
+        },
+        {
+          "file": "separate-1.wasm",
+          "bytes": 165667,
+          "gzipBytes": 51361,
+          "name": "payments.js",
+          "imports": [
+            {
+              "module": "js2-isolate/channel",
+              "name": "begin"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "put"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "end"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "take"
+            }
+          ]
+        },
+        {
+          "file": "separate-2.wasm",
+          "bytes": 426,
+          "gzipBytes": 169,
+          "name": "js2-isolate/bridge",
+          "imports": [
+            {
+              "module": "payments.js",
+              "name": "export3"
+            },
+            {
+              "module": "payments.js",
+              "name": "export1"
+            },
+            {
+              "module": "payments.js",
+              "name": "export0"
+            },
+            {
+              "module": "payments.js",
+              "name": "export2"
+            }
+          ]
+        },
+        {
+          "file": "separate-3.wasm",
+          "bytes": 161402,
+          "gzipBytes": 52667,
+          "name": "report.js",
+          "imports": [
+            {
+              "module": "js2-isolate/channel",
+              "name": "begin"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "put"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "end"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "take"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export3 of payments.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export1 of payments.js"
+            }
+          ]
+        },
+        {
+          "file": "separate-4.wasm",
+          "bytes": 677,
+          "gzipBytes": 214,
+          "name": "js2-isolate/bridge",
+          "imports": [
+            {
+              "module": "report.js",
+              "name": "export0"
+            },
+            {
+              "module": "report.js",
+              "name": "export1"
+            },
+            {
+              "module": "report.js",
+              "name": "export2"
+            },
+            {
+              "module": "report.js",
+              "name": "export3"
+            },
+            {
+              "module": "report.js",
+              "name": "export4"
+            },
+            {
+              "module": "report.js",
+              "name": "export5"
+            },
+            {
+              "module": "report.js",
+              "name": "export6"
+            }
+          ]
+        },
+        {
+          "file": "separate-5.wasm",
+          "bytes": 130907,
+          "gzipBytes": 44822,
+          "name": "app.js",
+          "imports": [
+            {
+              "module": "js2-isolate/channel",
+              "name": "begin"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "put"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "end"
+            },
+            {
+              "module": "js2-isolate/channel",
+              "name": "take"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export0 of payments.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export1 of payments.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export2 of payments.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export0 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export1 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export2 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export3 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export4 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export5 of report.js"
+            },
+            {
+              "module": "js2-isolate/bridge",
+              "name": "export6 of report.js"
+            }
+          ]
+        }
+      ]
+    },
+    "joined": {
+      "files": [
+        {
+          "file": "joined.wasm",
+          "bytes": 472095,
+          "gzipBytes": 148007
+        }
+      ]
+    },
+    "merged": {
+      "files": [
+        {
+          "file": "merged.wasm",
+          "bytes": 260193,
+          "gzipBytes": 68772
+        }
+      ]
+    }
+  },
+  "measured": {
+    "date": "2026-12-25",
+    "engine": "Node 22.24.0",
+    "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "samples": 9,
+    "times": {
+      "javascript": {
+        "cold": 1.66,
+        "warm": 1.68
+      },
+      "separate": {
+        "cold": 27.6,
+        "warm": 2990
+      },
+      "joined": {
+        "cold": 23.6,
+        "warm": 3030
+      },
+      "merged": {
+        "cold": 1.38,
+        "warm": 1.96
+      }
+    }
+  }
+}

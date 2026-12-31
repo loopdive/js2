@@ -6,7 +6,7 @@
  */
 
 import type { WasmEncoder } from "../emit/encoder.js";
-import { OP } from "../emit/opcodes.js";
+import { GC as GC_OP, OP } from "../emit/opcodes.js";
 import type { ByteReader } from "./byte-reader.js";
 
 export type IndexSpace = "type" | "function" | "table" | "memory" | "global" | "tag" | "element" | "data";
@@ -92,9 +92,27 @@ const SIMD = ranges(
   [94, 255, NONE], // arithmetic and conversions
 );
 
+export const ATOMIC_FENCE = 0x03;
+const ATOMIC = ranges(
+  [0, 2, ["address"]], // memory.atomic.notify and wait
+  [ATOMIC_FENCE, ATOMIC_FENCE, [1]], // reserved byte, no address
+  [16, 78, ["address"]], // loads, stores and what does both
+);
+
+const GC = ranges([GC_OP.ref_test, GC_OP.ref_test_null, ["heap type"]]);
+
+/** The opcodes that a number of an instruction follows. */
+const PREFIXED: ReadonlyMap<number, typeof PLAIN> = new Map([
+  [OP.misc_prefix, MISC],
+  [OP.simd_prefix, SIMD],
+  [OP.atomic_prefix, ATOMIC],
+  [GC_OP.prefix, GC],
+]);
+export const isPrefix = (opcode: number): boolean => PREFIXED.has(opcode);
+
 /** What follows an opcode; `extended` is the number behind a prefix. */
 export function immediatesOf(opcode: number, extended?: number): readonly Immediate[] {
-  const table = extended === undefined ? PLAIN : opcode === OP.misc_prefix ? MISC : SIMD;
+  const table = extended === undefined ? PLAIN : PREFIXED.get(opcode)!;
   const immediates = table.get(extended ?? opcode);
   if (!immediates)
     throw new Error(
@@ -113,7 +131,7 @@ export const EXPLICIT_MEMORY = 0x40;
 export function copyInstruction(source: ByteReader, out: WasmEncoder, map: IndexMap): number {
   const opcode = source.byte();
   out.byte(opcode);
-  const extended = opcode === OP.misc_prefix || opcode === OP.simd_prefix ? source.u32() : undefined;
+  const extended = isPrefix(opcode) ? source.u32() : undefined;
   if (extended !== undefined) out.u32(extended);
   for (const immediate of immediatesOf(opcode, extended)) copyImmediate(immediate, source, out, map);
   return opcode;

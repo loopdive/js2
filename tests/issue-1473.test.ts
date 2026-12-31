@@ -79,20 +79,6 @@ describe("#1473 — no-JS-host error/exception ops (standalone mode)", () => {
       expect(r.success).toBe(true);
       expect(envImportNames(r)).not.toContain("__throw_reference_error");
     });
-
-    it("the __new_<Name> error constructors are in-module functions, not imports", async () => {
-      const src = `
-        export function test(): number {
-          try { throw new RangeError("r"); } catch (e: any) { return 1; }
-        }
-      `;
-      const r = await compile(src, { fileName: "t.ts", target: "standalone" });
-      expect(r.success).toBe(true);
-      const env = envImportNames(r);
-      expect(env).not.toContain("__new_RangeError");
-      // The in-module function should appear in the emitted module text.
-      expect(r.wat).toContain("__new_RangeError");
-    });
   });
 
   describe("runtime (no JS host)", () => {

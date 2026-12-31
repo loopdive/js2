@@ -2,13 +2,14 @@
 
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // A large prototype enables receiver layouts. Visit each exit twice on the same scanner.
 const source =
@@ -105,7 +106,7 @@ it("reuses the scanner receiver on all three successful exits and observes a rep
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     run(mod);
-    observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    observe(structuredClone(lastEmitted(emission)!));
   } finally {
     emission.mockRestore();
   }

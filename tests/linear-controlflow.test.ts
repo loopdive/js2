@@ -478,13 +478,6 @@ describe("linear-controlflow: unsupported constructs fail loud (#1937)", () => {
   // positive test after this block.
   const unsupportedStatements: [name: string, source: string][] = [
     [
-      "throw",
-      `export function test(x: number): number {
-        if (x < 0) throw new Error("negative");
-        return x;
-      }`,
-    ],
-    [
       "break outside any loop",
       `export function test(): number {
         break;
@@ -541,16 +534,6 @@ describe("linear-controlflow: unsupported constructs fail loud (#1937)", () => {
       }
     `);
     expect(e.test()).toBe(3); // i=0 counts j=0..2, i=1 breaks out immediately
-  });
-
-  it("dynamic typeof (unsupported expression) fails loud with a located message", async () => {
-    const errors = await compileLinearExpectError(`
-      export function test(x: any): number {
-        if (typeof x === "number") return 1;
-        return 0;
-      }
-    `);
-    expect(errors.some((e) => e.message.includes("Unsupported expression") && e.line > 0)).toBe(true);
   });
 });
 

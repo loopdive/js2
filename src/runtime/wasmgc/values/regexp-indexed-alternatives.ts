@@ -4,11 +4,11 @@
  * `^(?:literal|literal|...)$` programs.
  *
  * The dynamic compiler stores the literal source body plus one
- * `(start,length,FNV)` record per alternative. The search helper hashes the
- * subject once, then uses length/hash as a rejection filter before an
- * authoritative UTF-16 comparison. Prepared can index those same records
- * with a bounded bucket trailer.
+ * `(start,length,FNV)` record per alternative. Prepared indexes short words
+ * by length and both endpoints. Outside that index the length and FNV hash
+ * filter candidates. Both paths check exact UTF-16 equality.
  */
+import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../../contracts/regexp-bytecode.js";
@@ -24,7 +24,6 @@ import {
   call,
   eq,
   ge,
-  geU,
   get,
   gt,
   if_,
@@ -32,9 +31,9 @@ import {
   loop,
   mul,
   ne,
+  or,
   resolveLabels,
   ret,
-  sel,
   set,
   xor,
   type X,
@@ -42,16 +41,16 @@ import {
 import {
   INDEXED_ALTERNATIVE_HEADER_WORDS,
   INDEXED_ALTERNATIVE_RECORD_WORDS,
-  firstWordBucketAlternative,
   indexedBucketTrailerLength,
   indexedProgramWord,
   indexedRecord,
-  nextWordBucketAlternative,
+  packedWordLength,
+  scanWordBuckets,
   writeIndexedWordBuckets,
 } from "./regexp-word-buckets.js";
 
-export const REGEX_ALT_HASH_OFFSET = 0x811c9dc5 | 0;
-export const REGEX_ALT_HASH_PRIME = 0x01000193;
+export const REGEX_ALT_HASH_OFFSET = NAME_HASH.offset;
+export const REGEX_ALT_HASH_PRIME = NAME_HASH.prime;
 
 export interface IndexedAlternativeLocals {
   readonly cursor: number;
@@ -292,7 +291,7 @@ function indexedMatch(words: number, emptyCapturesAllowed: boolean): X {
 }
 
 // Search reuses four of its scratch slots. A standalone predicate takes
-// (program, data, offset, length) and owns all twelve scratch slots.
+// (program, data, offset, length) and owns its scratch slots.
 function indexedScan(
   arrayTypeIdx: number,
   stringDataTypeIdx: number,
@@ -312,8 +311,7 @@ function indexedScan(
     SUBJECT_HASH = ALT_POS + 7;
   const ALT_COUNT = ALT_POS + 8,
     ALT_META = ALT_POS + 9,
-    BUCKET_BASE = ALT_POS + 10,
-    BUCKETED = ALT_POS + 11;
+    BUCKET_BASE = ALT_POS + 10;
   const subjectUnit = (stringData: number, index: X): X => [
     ...get(SDATA),
     ...add(get(SOFF), index),
@@ -340,12 +338,27 @@ function indexedScan(
     ];
   }
 
+  const predicateHit = (hash: X): X => ret(or(hash, c(NAME_HASH.computed)));
+
   function compareAlternative(words: number, stringData: number): X {
     const unit = indexedProgramWord(
       words,
       PROG,
       add(add(c(INDEXED_ALTERNATIVE_HEADER_WORDS), get(ALT_START)), get(ALT_INDEX)),
     );
+    // Empty alternatives skip the unit loop and return their stored hash.
+    if (predicate)
+      return block("differentWord", [
+        ...if_(get(ALT_LEN), [
+          ...set(ALT_INDEX, get(ALT_LEN)),
+          ...loop("wordUnit", [
+            ...inc(ALT_INDEX, -1),
+            ...brIf("differentWord", ne(unit, subjectUnit(stringData, get(ALT_INDEX)))),
+            ...brIf("wordUnit", get(ALT_INDEX)),
+          ]),
+        ]),
+        ...predicateHit(get(ALT_HASH)),
+      ]);
     return [
       ...set(ALT_INDEX, c(0)),
       ...set(ALT_MATCH, c(1)),
@@ -369,14 +382,8 @@ function indexedScan(
     const lengthMatches = eq(get(ALT_LEN), get(SLEN));
     const hashMatches = eq(get(ALT_HASH), get(SUBJECT_HASH));
     const loadHash = set(ALT_HASH, word(add(get(ALT_META), c(2))));
-    const candidate = prepared
-      ? sel(I32, get(BUCKETED), lengthMatches, [...loadHash, ...and(lengthMatches, hashMatches)])
-      : [...loadHash, ...and(lengthMatches, hashMatches)];
-    const advance = prepared
-      ? if_(get(BUCKETED), set(ALT_POS, nextWordBucketAlternative(words, PROG, BUCKET_BASE, ALT_POS)), inc(ALT_POS))
-      : inc(ALT_POS);
-    // A missing bucket link becomes -1 and therefore also fails the unsigned bound.
-    const exhausted = (prepared ? geU : ge)(get(ALT_POS), get(ALT_COUNT));
+    const candidate = [...loadHash, ...and(lengthMatches, hashMatches)];
+    const exhausted = ge(get(ALT_POS), get(ALT_COUNT));
     return [
       ...block(
         "scanDone",
@@ -387,9 +394,9 @@ function indexedScan(
           ...set(ALT_LEN, word(add(get(ALT_META), c(1)))),
           ...if_(candidate, [
             ...compareAlternative(words, stringData),
-            ...if_(get(ALT_MATCH), predicate ? ret(c(1)) : indexedMatch(words, prepared)),
+            ...(predicate ? [] : if_(get(ALT_MATCH), indexedMatch(words, prepared))),
           ]),
-          ...advance,
+          ...inc(ALT_POS),
           ...br("scanAlternative"),
         ]),
       ),
@@ -397,37 +404,55 @@ function indexedScan(
     ];
   }
 
-  function selectIndexedCandidates(words: number, stringData: number, prepared: boolean): X {
-    if (!prepared) return hashSubject(stringData);
-    const first = firstWordBucketAlternative(words, stringData, {
-      program: PROG,
-      base: BUCKET_BASE,
-      data: SDATA,
-      offset: SOFF,
-      length: SLEN,
-    });
+  function tryWordBuckets(): X {
+    // All branches through the packed matcher return. A subject outside its
+    // length range still has the full original FNV records available.
     return [
       ...set(BUCKET_BASE, indexedRecord(get(ALT_BODY_LEN), get(ALT_COUNT))),
-      ...set(BUCKETED, ne(arrayLength(PROG), get(BUCKET_BASE))),
-      ...if_(get(BUCKETED), set(ALT_POS, first), hashSubject(stringData)),
+      ...if_(
+        and(ne(arrayLength(PROG), get(BUCKET_BASE)), packedWordLength(get(SLEN))),
+        scanWordBuckets(
+          arrayTypeIdx,
+          stringDataTypeIdx,
+          {
+            program: PROG,
+            base: BUCKET_BASE,
+            rawLength: ALT_BODY_LEN,
+            data: SDATA,
+            offset: SOFF,
+            length: SLEN,
+            first: ALT_LEN,
+            last: ALT_HASH,
+            packed: SUBJECT_HASH,
+            entry: ALT_POS,
+            record: ALT_META,
+            start: ALT_START,
+            index: ALT_INDEX,
+          },
+          predicate ? predicateHit : () => indexedMatch(arrayTypeIdx, true),
+        ),
+      ),
     ];
   }
 
   const word = (index: X): X => indexedProgramWord(arrayTypeIdx, PROG, index);
   const body: X = [
     ...set(ALT_BODY_LEN, word(c(1))),
-    ...(predicate ? if_(gt(get(SLEN), get(ALT_BODY_LEN)), ret(c(0))) : []),
+    // Reject oversized subjects before the full FNV scan, even in an exec-only module.
+    ...(prepared || predicate ? if_(gt(get(SLEN), get(ALT_BODY_LEN)), ret(c(0))) : []),
     ...set(ALT_COUNT, word(c(2))),
-    ...selectIndexedCandidates(arrayTypeIdx, stringDataTypeIdx, prepared),
+    ...(prepared ? tryWordBuckets() : []),
+    ...hashSubject(stringDataTypeIdx),
     ...scanIndexedAlternatives(arrayTypeIdx, stringDataTypeIdx, prepared),
   ];
   const names = ["altStart", "altLen", "altHash", "subjectHash", "altCount", "altMeta"];
-  if (prepared) names.push("bucketBase", "bucketed");
+  if (prepared) names.push("bucketBase");
   if (predicate) names.unshift("altPos", "altIndex", "altMatch", "altBodyLen");
   return { body, locals: names.map((name) => ({ name, type: I32 })) };
 }
 
-/** Internal only. Both callers authenticate the private program marker first. */
+/** Internal only. Callers authenticate the private program marker first.
+ * Zero means no match. A match returns the nonzero stored property-name hash. */
 export function buildIndexedBooleanTest(words: number, stringData: number) {
   const { body, locals } = indexedScan(words, stringData, true, true);
   return { body: resolveLabels(body), locals };

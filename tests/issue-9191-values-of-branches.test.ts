@@ -3,12 +3,12 @@
 import { describe, expect, it } from "vitest";
 import {
   forEachInstrDeep,
-  verifyIrFunction,
   type IrFunction,
   type IrInstr,
   type IrInstrIf,
   type IrInstrWhileLoop,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { slotsToValues } from "../src/ir/passes/slots-to-values.js";
 import { expected, runAll } from "./helpers/number-vector-programs.js";
 import { F64, bin, fn, ifStmt, jump, num, read, whileLoop, write } from "./helpers/slot-ir.js";

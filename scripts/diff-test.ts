@@ -10,34 +10,24 @@
 //
 // Architecture:
 //   Lane A (V8 reference): `node <program.js>` via spawnSync, capture stdout
-//   Lane B (js2wasm):       compile in-process via `compile()`, instantiate via
-//                           `buildImports`/`instantiateWasm` against a monkey-
-//                           patched `console.log` that buffers output. Since
-//                           S7-a (#6979) this measures the DEFAULT native-first
-//                           gc profile; the harness drains the module's own
-//                           native Promise job queue (`__drain_microtasks`)
-//                           as well as the host's after `__module_init()`.
-//
-// Why not wasmtime: the `--target wasi` codegen has a known type-mismatch in
-// `__wasi_write_i32` that prevents non-trivial programs from running through
-// wasmtime today. wasmtime/SpiderMonkey lanes are documented follow-ups.
+//   Lane B (js2wasm):       compile in-process via `compile()`, run the module
+//                           and its Promise jobs, and read the text it printed
+//                           from its exports.
 //
 // Output: `benchmarks/results/diff-test.json` — per-file results.
 // Triage:  `scripts/diff-triage.ts` — buckets mismatches by category.
 //
 // CI gate: `.github/workflows/diff-test.yml` — delta gate (no new mismatches).
 
-import "./lib/direct-path.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { compile } from "../src/index.ts";
-import { buildImports, instantiateWasm } from "../src/runtime.ts";
+import { printedText } from "../src/shared/contracts/native-output.ts";
 
-const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
-const CORPUS_DIR = resolve(ROOT, "tests/differential/corpus");
+import { CORPUS_DIR, ROOT, corpusFiles, type Outcome } from "./diff-test-report.ts";
 
 // #1941 — optimize lane. When DIFF_TEST_OPTIMIZE=1, every corpus program is
 // compiled with `{ optimize: true }` (Binaryen wasm-opt post-pass) and its
@@ -57,14 +47,14 @@ interface FileResult {
   category: string;
   /** stdout from `node <file>` */
   v8_stdout: string;
-  /** stdout from compiled .wasm (captured via monkey-patched console) */
+  /** stdout from compiled .wasm (read from its exports) */
   js2wasm_stdout: string;
   /** Whether outputs match after normalisation */
   match: boolean;
   /** Compile-error or runtime-error message (only set on `error` outcome) */
   error?: string;
   /** Outcome bucket */
-  outcome: "match" | "mismatch" | "compile_error" | "runtime_error" | "v8_error" | "malformed_wasm";
+  outcome: Outcome;
   /** Wall-clock millis spent on each lane (for triage) */
   ms_v8: number;
   ms_js2wasm: number;
@@ -123,22 +113,6 @@ function outputsMatch(a: string, b: string): boolean {
   return normalize(a) === normalize(b);
 }
 
-/** Recursively collect `.js` files under `dir`, sorted by relative path. */
-function collectCorpusFiles(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  const out: string[] = [];
-  function walk(d: string): void {
-    for (const entry of readdirSync(d)) {
-      const full = resolve(d, entry);
-      const st = statSync(full);
-      if (st.isDirectory()) walk(full);
-      else if (entry.endsWith(".js")) out.push(full);
-    }
-  }
-  walk(dir);
-  return out.sort();
-}
-
 /** Run a JS file under Node and return its stdout (lane A — V8 reference). */
 function runV8(file: string): { stdout: string; error?: string; ms: number } {
   const t0 = Date.now();
@@ -164,63 +138,8 @@ function runV8(file: string): { stdout: string; error?: string; ms: number } {
 }
 
 /**
- * #2787 — Let the microtask + macrotask job queue drain so that asynchronous
- * `console.log` side-effects (Promise `.then`, `async`/`await`) fire while the
- * capture is still installed. Each `setTimeout(0)` boundary flushes the entire
- * microtask queue that precedes it; a small loop lets promise chains that
- * re-schedule (`.then().then()`, sequential `await`s) fully settle. Bounded so a
- * pathological unresolved chain can't hang the harness — the V8 lane has its own
- * 5s process timeout, and the corpus promise programs settle in ≤3 ticks.
- */
-async function drainAsync(): Promise<void> {
-  for (let i = 0; i < 5; i++) {
-    await new Promise<void>((res) => setTimeout(res, 0));
-  }
-}
-
-/** (#6979) Upper bound on native-queue drain rounds before a program is an error. */
-const MAX_NATIVE_DRAIN_ROUNDS = 10_000;
-
-/**
- * (#6979) Drain the module's OWN Promise job queue as well as the host's. A
- * native-first module keeps its Promise jobs in a Wasm ring (exported
- * `__drain_microtasks`, `__microtasks_pending`); nothing on the host side runs
- * it after `__module_init()` returns, so `Promise.resolve(42).then(console.log)`
- * printed nothing. Drain it, then interleave host ticks (a host timer can
- * enqueue native jobs) until the ring reports empty. A ring that stays
- * non-empty across MAX_NATIVE_DRAIN_ROUNDS host-tick rounds (e.g. a timer that
- * keeps re-enqueueing) is a program ERROR. A truly infinite promise chain never
- * returns from a single `__drain_microtasks` call at all (it runs until memory
- * is exhausted), so it never reaches the bound — but it cannot pass either.
- */
-async function drainNativeAndHostJobs(exports: Record<string, unknown>): Promise<void> {
-  const drain = typeof exports.__drain_microtasks === "function" ? (exports.__drain_microtasks as () => void) : null;
-  const pending =
-    typeof exports.__microtasks_pending === "function" ? (exports.__microtasks_pending as () => number) : null;
-  if (!drain) {
-    await drainAsync();
-    return;
-  }
-  drain();
-  // The existing host ticks, each followed by a native drain.
-  for (let i = 0; i < 5; i++) {
-    await new Promise<void>((res) => setTimeout(res, 0));
-    drain();
-  }
-  if (!pending) return;
-  for (let round = 0; pending() !== 0; round++) {
-    if (round >= MAX_NATIVE_DRAIN_ROUNDS) {
-      throw new Error(`native job queue still pending after ${MAX_NATIVE_DRAIN_ROUNDS} drain rounds`);
-    }
-    drain();
-    await new Promise<void>((res) => setTimeout(res, 0));
-  }
-}
-
-/**
- * Compile a JS file with js2wasm, instantiate, capture console.log output.
- * Exported so the scoped regression test (tests/issue-2787.test.ts) can assert
- * that asynchronous side-effects are captured (the #2787 drain).
+ * Compile a JS file with js2wasm, run it and read what it printed, also from its
+ * Promise jobs (#2787). Exported for tests/issue-2787.test.ts.
  */
 export async function runJs2wasm(file: string): Promise<{
   stdout: string;
@@ -235,27 +154,8 @@ export async function runJs2wasm(file: string): Promise<{
   } catch (e: unknown) {
     return { stdout: "", error: `read failed: ${(e as Error).message}`, ms: Date.now() - t0, outcome: "runtime_error" };
   }
-  // (#2796) `deferTopLevelInit` makes the compiler export `__module_init` and
-  // skip the wasm `start` section, so the HOST lane runs top-level code AFTER
-  // `setInstance` wires `__struct_field_names` / `__sget_*`. Without this the
-  // host lane ran top-level enumeration (`for…in` / `Object.keys` over a
-  // runtime-shaped object) during `WebAssembly.instantiate`, before any export
-  // was reachable — so a top-level `for…in` enumerated zero keys, a HARNESS
-  // exports-timing artifact (the standalone lane never hits it, since it runs
-  // top-level code via an explicitly-called `_start` export post-instantiate).
-  const r = await compile(
-    source,
-    OPTIMIZE
-      ? {
-          fileName: file,
-          optimize: true,
-          deferTopLevelInit: true,
-        }
-      : {
-          fileName: file,
-          deferTopLevelInit: true,
-        },
-  );
+  // The start is deferred, so that a program that throws still has exports to read its text from.
+  const r = await compile(source, { fileName: file, optimize: OPTIMIZE, deferTopLevelInit: true });
   if (!r.success) {
     return {
       stdout: "",
@@ -280,62 +180,26 @@ export async function runJs2wasm(file: string): Promise<{
       outcome: "malformed_wasm",
     };
   }
-  // Monkey-patch console.log so we capture the side effects of top-level code
-  // execution. With `deferTopLevelInit` (#2796) the compiled top-level
-  // statements are NOT invoked by the wasm `start` section during
-  // instantiation; the harness calls the exported `__module_init()` explicitly
-  // AFTER `setInstance`, so struct-introspection exports are wired when top-level
-  // code runs (symmetric with the standalone `_start` model).
-  const lines: string[] = [];
-  const origLog = console.log;
-  const origError = console.error;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const fmt = (a: any) => (typeof a === "object" ? JSON.stringify(a) : String(a));
-  console.log = (...args: unknown[]) => lines.push(args.map(fmt).join(" "));
-  // Suppress console.error so library noise doesn't pollute stderr; tests that
-  // intentionally use console.error are out of scope for this harness.
-  console.error = () => {};
+  const { instance } = await WebAssembly.instantiate(new Uint8Array(r.binary), {});
+  const exports = instance.exports as Record<string, (() => void) | undefined>;
+  const stdout = () => printedText(exports).replace(/\n$/, "");
   try {
-    const built = buildImports(r.imports, {}, r.stringPool);
-    const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    // (#2796) Run the deferred top-level code now that `setInstance` has wired
-    // the struct-introspection exports. A program with NO top-level statements
-    // emits no `__module_init` export, so this is a no-op for those.
-    const exports = instance.exports as Record<string, unknown>;
-    const moduleInit = exports.__module_init;
-    if (typeof moduleInit === "function") (moduleInit as () => void)();
-    // #2787 — Drain asynchronous side-effects BEFORE restoring console.log.
-    // Top-level code may schedule callbacks (`Promise.resolve().then(...)`,
-    // `async`/`await`) that invoke the host `console.log` import *after*
-    // `__module_init()` returns. Without draining the job queue inside the
-    // capture window, those late writes fire once console.log has already been
-    // restored — so they leak to the real stdout (the "42"/"4"/"30" pollution)
-    // AND the program spuriously records EMPTY output (a false `mismatch`). V8
-    // runs the full job queue before the process exits, so the js2wasm lane
-    // must too. A `setTimeout(0)` boundary flushes the entire preceding
-    // microtask queue; looping a few ticks lets promise chains that re-schedule
-    // settle. (#6979) The module's own native job queue is drained too.
-    await drainNativeAndHostJobs(exports);
+    exports.__module_init?.();
+    exports.__drain_microtasks?.();
   } catch (e: unknown) {
-    console.log = origLog;
-    console.error = origError;
     return {
-      stdout: lines.join("\n"),
+      stdout: stdout(),
       error: `runtime: ${(e as Error).message ?? String(e)}`,
       ms: Date.now() - t0,
       outcome: "runtime_error",
     };
-  } finally {
-    console.log = origLog;
-    console.error = origError;
   }
-  return { stdout: lines.join("\n"), ms: Date.now() - t0, outcome: "match" };
+  return { stdout: stdout(), ms: Date.now() - t0, outcome: "match" };
 }
 
 /** Run one file end-to-end and produce a result. */
-async function runOne(corpusFile: string): Promise<FileResult> {
-  const rel = relative(CORPUS_DIR, corpusFile).replaceAll("\\", "/");
+async function runOne(rel: string): Promise<FileResult> {
+  const corpusFile = resolve(CORPUS_DIR, rel);
   const category = rel.split("/")[0] ?? "uncategorized";
 
   const v8 = runV8(corpusFile);
@@ -382,7 +246,7 @@ async function runOne(corpusFile: string): Promise<FileResult> {
 
 async function main(): Promise<void> {
   const startMs = Date.now();
-  const files = collectCorpusFiles(CORPUS_DIR);
+  const files = corpusFiles();
   if (files.length === 0) {
     console.error(`No corpus files found in ${CORPUS_DIR}. Aborting.`);
     process.exit(2);

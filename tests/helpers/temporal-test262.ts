@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createContext, Script } from "node:vm";
 import { frontmatterList } from "../../scripts/test262-frontmatter.mjs";
 import { assembleOriginalHarness } from "../test262-original-harness.js";
-import { linkedTemporalLibrary } from "./temporal-library.js";
+import { temporalGlobalLibrary } from "./temporal-library.js";
 
 const ROOT = new URL("../../test262/test/", import.meta.url);
 
@@ -48,7 +48,5 @@ export function failingTemporalFiles(
   options = { recursive: true },
   suite: "built-ins" | "intl402" = "built-ins",
 ) {
-  const library = `${linkedTemporalLibrary()}
-    Object.defineProperty(globalThis, "Temporal", { value: Temporal, writable: true, configurable: true });`;
-  return failingFiles(library, new URL(`${suite}/Temporal/${type}/`, ROOT), options);
+  return failingFiles(temporalGlobalLibrary(), new URL(`${suite}/Temporal/${type}/`, ROOT), options);
 }

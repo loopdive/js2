@@ -6,7 +6,7 @@ import {
   nativeAsyncProviderMismatch,
   NUMBER_TO_STRING_RUNTIME_FEATURE,
 } from "../../ir/runtime/native-async-callables.js";
-import { numberFormatRadixSupportDeclarations } from "../../ir/program/formatter-support.js";
+import { radixTemplate } from "../../ir/function-objects/formatter-body.js";
 import {
   irNumberFormatDemandOwners,
   irRuntimeSupportOccurrences,
@@ -35,22 +35,24 @@ export function prepareNumberFormatRuntimeSupport(
   const sourceId = entries[0]!.id;
   if (source.allocations === undefined)
     throw new Error("number-format support requires the source allocation registry");
-  const declarations = numberFormatRadixSupportDeclarations(sourceId);
+  const { declarations, bodyFor } = radixTemplate(sourceId, source.allocations);
   const definition = numToStringRadixDef(declarations.scratch.type);
-  const body = buildSelfHostedIrBody({
-    definition,
-    ownerUnitId: declarations.ownerUnitId,
-    callees: new Map(
-      declarations.kernels.map((kernel) => [
-        kernel.ref.name,
-        {
-          target: kernel.ref,
-          signature: { params: kernel.params, returnType: kernel.results[0] ?? null },
-        },
-      ]),
-    ),
-    allocRegistry: source.allocations,
-  });
+  const body = bodyFor(definition.source, () =>
+    buildSelfHostedIrBody({
+      definition,
+      ownerUnitId: declarations.ownerUnitId,
+      callees: new Map(
+        declarations.kernels.map((kernel) => [
+          kernel.ref.name,
+          {
+            target: kernel.ref,
+            signature: { params: kernel.params, returnType: kernel.results[0] ?? null },
+          },
+        ]),
+      ),
+      allocRegistry: source.allocations,
+    }),
+  );
   const occurrences = irRuntimeSupportOccurrences(body);
   return {
     schema: "ir-runtime-support-v1",

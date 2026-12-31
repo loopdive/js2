@@ -36,3 +36,6 @@ export const UNDEF_F64_BITS = 0x7ff00000deadc0den;
  * existing `UNDEF_F64_BITS` observers keep working unchanged.
  */
 export const HOLE_F64_BITS = 0x7ff00000deadc01en;
+
+/** A present record property whose value lives in its receiver's side table (#10523). */
+export const MOVED_F64_BITS = 0x7ff00000deadc03en;

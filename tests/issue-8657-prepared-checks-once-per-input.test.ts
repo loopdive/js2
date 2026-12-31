@@ -3,6 +3,7 @@
 // #8657 — Two Prepared checks that catch real planner errors no longer repeat all their work per operation: a region
 // is compared once per pair of buffers, a call route's ABI entry once per route. These tests guard the refusals, with
 // the self-checks on and off; they do not count comparisons.
+import { censusRows } from "./helpers/census-occurrences.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeCallAbiBindings } from "../src/backend/wasmgc/program/native-invocation-abi.js";
 import { irCallableBindingKey } from "../src/ir/core/callable-bindings.js";
@@ -42,7 +43,7 @@ const program = requireProgram(
 const projection = program.runtime[0]!;
 const demands = demandCensus.collectNativeStringValueDemands(program, projection);
 const objectCalls = (view: "program" | "projection") =>
-  demands.occurrences.flatMap((row, occurrence) => {
+  censusRows(demands).flatMap((row, occurrence) => {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (row.instruction.kind !== "call" || buffer.view !== view) return [];
     const { target } = row.instruction;
@@ -72,11 +73,15 @@ describe.each([true, false])("#8657 — checks that stay on, self-checks %s", (o
     const semantic = objectCalls("program");
     const moved = semantic.findLast((row) => row.bufferIndex === semantic.at(-1)!.bufferIndex)!;
     const other = semantic.find((row) => row.bufferIndex !== moved.bufferIndex)!;
-    const occurrences = demands.occurrences.map((row, index) =>
-      index === moved.occurrence ? { ...row, bufferIndex: other.bufferIndex } : row,
-    );
+    const { bufferIndices } = demands.occurrences;
+    const occurrences = {
+      ...demands.occurrences,
+      bufferIndices: bufferIndices.with(moved.occurrence, demands.buffers.length),
+    };
+    const { instructions } = demands.buffers[moved.bufferIndex]!;
+    const buffers = [...demands.buffers, { ...demands.buffers[other.bufferIndex]!, instructions }];
     expect(semantic.filter((row) => row.bufferIndex === moved.bufferIndex).length).toBeGreaterThan(1);
-    vi.spyOn(demandCensus, "collectNativeStringValueDemands").mockReturnValue({ ...demands, occurrences });
+    vi.spyOn(demandCensus, "collectNativeStringValueDemands").mockReturnValue({ ...demands, buffers, occurrences });
     expect(() => deriveNativeObjectAccessRequirements(program, projection)).toThrow(
       "property operation region changed across projection",
     );
@@ -95,12 +100,13 @@ describe.each([true, false])("#8657 — checks that stay on, self-checks %s", (o
     });
     const uses = [use(first!), use(second!)];
     expect(nativeCallAbiBindings(demands, uses, 0, "test ABI")).toHaveLength(1);
-    const occurrences = demands.occurrences.map((row, index) =>
-      index === second!.occurrence
-        ? { ...row, instruction: { ...second!.call, resultType: { kind: "string" as const } } }
+    const changed = { ...second!.call, resultType: { kind: "string" as const } };
+    const buffers = demands.buffers.map((row, index) =>
+      index === second!.bufferIndex
+        ? { ...row, instructions: row.instructions.map((op) => (op === second!.call ? changed : op)) }
         : row,
     );
-    expect(() => nativeCallAbiBindings({ ...demands, occurrences }, uses, 0, "test ABI")).toThrow(
+    expect(() => nativeCallAbiBindings({ ...demands, buffers }, uses, 0, "test ABI")).toThrow(
       "test ABI: inconsistent call signatures",
     );
     expect(() => nativeCallAbiBindings(demands, [uses[0]!, use(second!, "other")], 0, "test ABI")).toThrow(

@@ -14,10 +14,6 @@
  *   1. the ANSWER is right (or throws the right error), and
  *   2. the binary carries NO imports — a right answer that still leaks is still
  *      refused, so the import count is part of the contract.
- *
- * The gc / JS-host lane is untouched by all of this (every branch is gated on
- * `noJsHost`), so a JS-host counterpart is asserted where the answer differs in
- * kind (a thrown TypeError).
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -36,7 +32,6 @@ async function run(body: string): Promise<Outcome> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
   });
   expect(compiled.success, compiled.errors.map((e) => e.message).join("; ")).toBe(true);
   const imports = (compiled.imports ?? []).map((i: unknown) =>
@@ -89,50 +84,17 @@ describe("#2916 — host-free instanceof in standalone", () => {
     expect(o.imports).toEqual([]);
   });
 
-  // The `S15.3.5.3_A1_T1…T8` RHS shape — a binding holding a `Function(…)`
-  // value. Those tests run their RHS through the runtime-eval interpreter, so
-  // they cannot be executed here (a bare `WebAssembly.instantiate` has no
-  // `js2wasm:runtime-eval` module to link); the COMPILE-LEVEL property that
-  // keeps them correct is checkable instead. The §7.3.20-step-1 rule must
-  // DECLINE — a `new Function(…)` initializer must never be mistaken for the
-  // "fresh ordinary object" it syntactically resembles. If the rule ever fired
-  // here it would emit an unconditional TypeError where the spec requires a
-  // plain `false`, and the failure would surface ONLY in a lane with the
-  // interpreter tier linked (`TEST262_FULL_RUNTIME_EVAL=1`).
-  //
-  // The evidence is that the operator still routes to the §13.10.2 evaluator —
-  // `__instanceof_dynamic`, whose name survives into the WAT whether or not the
-  // inliner folds it into the caller. A fired rule emits an unconditional throw
-  // and never reaches that helper at all. (The pre-Slice-B spelling of this same
-  // evidence was "the host import is still there", which the substrate removed.)
-  //
-  // The LHS is an OBJECT on purpose: the upstream files spell it `1 instanceof
-  // FACTORY`, which the #2998 statically-primitive-LHS fold answers `false`
-  // before this rule is consulted, so a primitive LHS cannot observe it.
+  // `Function(…)` gives a callable, not the fresh object that `new Function(…)` looks like: no TypeError.
   const declinedRhsShapes: Array<[string, string]> = [
     ["assigned from `Function(…)` after a bare `var`", `var FACTORY;\nFACTORY = Function("name", "this.name=name;");`],
     ["initialized with `new Function(…)`", `var FACTORY = new Function("name", "this.name=name;");`],
     ["initialized with `Function(…)`", `var FACTORY = Function("name", "this.name=name;");`],
   ];
   for (const [name, decl] of declinedRhsShapes) {
-    it(`declines the non-callable rule for an RHS ${name}`, async () => {
-      const compiled = await compile(
-        `${decl}\nvar obj = {};\nexport function test(): number { return (obj instanceof (FACTORY as any)) ? 1 : 0; }\n`,
-        {
-          allowJs: true,
-          fileName: "fnctor-rhs.ts",
-          skipSemanticDiagnostics: true,
-          target: "standalone",
-          emitWat: true,
-        },
-      );
-      expect(compiled.success, compiled.errors.map((e) => e.message).join("; ")).toBe(true);
-      const imports = (compiled.imports ?? []).map((i) => `${i.module}::${i.name}`);
-      expect(imports, "the dynamic-RHS operator must stay host-free").toEqual([]);
-      expect(
-        (compiled as { wat?: string }).wat ?? "",
-        "a Function(…)-valued RHS must not be treated as non-callable",
-      ).toContain("instanceof_dynamic");
+    it(`does not throw for an RHS ${name}`, async () => {
+      const o = await run(`${decl}\nresult = ({}) instanceof (FACTORY as any) ? 1 : 0;`);
+      expect(o.result).toBe(0);
+      expect(o.imports).toEqual([]);
     });
   }
 
@@ -165,34 +127,12 @@ describe("#2916 — host-free instanceof in standalone", () => {
  * rewrite, #3962's user-fnctor arm) and forces the dynamic path.
  */
 describe("#2916 Slice B — fully-dynamic instanceof RHS, host-free", () => {
-  it("answers a runtime-null RHS `false` rather than throwing", async () => {
-    // Host dynamic-path parity (`runtime.ts:2353`). This backend still lowers
-    // some `Function(params, body)` forms to null, and `S15.3.5.3_A1_T1…T8`
-    // require `primitive instanceof FACTORY === false`, not a TypeError.
+  it.each(["null", "42"])("throws a TypeError for the run-time RHS %s (§13.10.2 step 1)", async (value) => {
     const o = await run(
-      `var C: any = null;\nvar obj: any = {};\n` +
-        `try { result = (obj instanceof C) ? 1 : 0; } catch (e) { result = 9; }`,
+      `var C: any = ${value};\nvar obj: any = {};\n` +
+        `try { result = obj instanceof C ? 1 : 0; } catch (e) { result = e instanceof TypeError ? 9 : 8; }`,
     );
-    expect(o.result).toBe(0);
-    expect(o.imports).toEqual([]);
-  });
-
-  it("does NOT throw for a RUNTIME-primitive RHS, even though §13.10.2 step 1 says TypeError", async () => {
-    // Pinned as a deliberate divergence, not an oversight. There is no sound
-    // runtime primitive test in this backend: an unmodelled builtin constructor
-    // is lowered to a boxed-primitive carrier, so the shared classifiers answer
-    // `typeof Int8Array === "boolean"` — see the sibling assertion below. A
-    // throw arm built on them mistakes real constructors for primitives, which
-    // is a WRONG answer observable in a `catch`; a conservative `false` is only
-    // a missed conversion.
-    //
-    // The provable cases are unaffected: a statically-primitive RHS still throws
-    // at codegen (asserted by the `S11.8.6_A6_*` family and #2702's tests).
-    const o = await run(
-      `var C: any = 42;\nvar obj: any = {};\n` +
-        `try { result = (obj instanceof C) ? 1 : 0; } catch (e) { result = 9; }`,
-    );
-    expect(o.result).toBe(0);
+    expect(o.result).toBe(9);
     expect(o.imports).toEqual([]);
   });
 
@@ -251,26 +191,10 @@ describe("#2916 Slice B — fully-dynamic instanceof RHS, host-free", () => {
   });
 
   it("evaluates BOTH operands, in source order, before answering (§13.10.1)", async () => {
-    // The tri-state replaced a two-argument host call, so operand order is a
-    // property of the emitter, not of the helper. A RHS-first evaluation would
-    // read `order` as "RL".
-    //
-    // The result is BOUND on purpose. A bare `lhs() instanceof rhs();`
-    // expression statement AT TOP LEVEL is dropped whole — including both
-    // calls' side effects — by a statement-level elimination that predates this
-    // substrate (reproduced on a builtin RHS, which never reaches this code)
-    // and is fixed separately by #4433. Binding it isolates the property under
-    // test from that defect.
-    //
-    // Scope note, because the top-level result does NOT generalise: the same
-    // statement inside a `try`, or inside a function, evaluates both operands
-    // on this branch (measured 0 / 2 / 2 respectively). A top-level
-    // `TryStatement` is kept wholesale by `collectDeclarations`, so its body
-    // lowers through the ordinary in-function path.
     const o = await run(
       `var order = "";\nfunction lhs(): any { order = order + "L"; return {}; }\n` +
         `function rhs(): any { order = order + "R"; return null; }\n` +
-        `var q: any = lhs() instanceof rhs();\nresult = order === "LR" ? 1 : 0;`,
+        `try { lhs() instanceof rhs(); } catch (e) { result = order === "LR" && e instanceof TypeError ? 1 : 0; }`,
     );
     expect(o.result).toBe(1);
     expect(o.imports).toEqual([]);

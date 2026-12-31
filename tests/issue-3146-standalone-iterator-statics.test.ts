@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { injectIteratorStaticsPrelude } from "../src/iterator-statics-prelude.js";
 
 // #3146 — standalone (no-JS-host) `Iterator.zip / zipKeyed / concat / from`.
 // The four ES2025+ Iterator static helpers used to hard-CE standalone through
@@ -174,27 +173,5 @@ describe("#3146 standalone Iterator static helpers", () => {
         }
       `),
     ).toBe(1);
-  });
-
-  it("a user Iterator binding suppresses the rewrite (shadow guard)", () => {
-    // A user-declared `Iterator` with a real body / a variable owns the name —
-    // the prelude must NOT inject or rewrite `Iterator.zip`.
-    const withVarShadow = injectIteratorStaticsPrelude(
-      `const Iterator: any = { zip() { return 42; } };\nconst x = Iterator.zip();`,
-    );
-    expect(withVarShadow.injected).toBe(false);
-    expect(withVarShadow.source).toContain("Iterator.zip()");
-    expect(withVarShadow.source).not.toContain("__js2wasm_Iterator_zip");
-
-    const withFnShadow = injectIteratorStaticsPrelude(
-      `function Iterator() { return { zip() { return 1; } }; }\nconst y = Iterator().zip();`,
-    );
-    expect(withFnShadow.injected).toBe(false);
-
-    // But the test262 %Iterator% shim (empty-body fn) does NOT suppress it —
-    // that shim carries no statics, so the rewrite must still fire.
-    const withShim = injectIteratorStaticsPrelude(`function Iterator(): void {}\nconst z = Iterator.zip([[1]]);`);
-    expect(withShim.injected).toBe(true);
-    expect(withShim.source).toContain("__js2wasm_Iterator_zip");
   });
 });

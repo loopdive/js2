@@ -36,7 +36,6 @@ import { argumentsUsePlan } from "../analysis/ast-scope.js";
 
 import type { IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { asVal, type IrType } from "../nodes.js";
-import type { IrRuntimeEvalFunctionAnswers } from "../eval/runtime-eval-boundary-plan.js";
 
 export type LatticeParamFacts = ReadonlyMap<ts.ParameterDeclaration, "number" | "string">;
 
@@ -134,23 +133,6 @@ export function localIsRewritten(
 export function parameterIsWritten(param: ts.ParameterDeclaration): boolean {
   const { use, writes } = argumentsUsePlan(param.parent);
   return use === "other" || writes.has(param.parent.parameters.indexOf(param)) || localIsRewritten(param);
-}
-
-/**
- * (#7283, #7345) A call to the top-level function `declaration` names a stable direct-call target: the
- * source does not write its binding, and evaluated code may not rebind it. That is the runtime-eval
- * boundary's answer where the lane has one (`evalAnswers`), else any direct `eval` in its scope.
- */
-export function isStableDirectCallTarget(
-  callee: ts.Identifier,
-  declaration: ts.FunctionDeclaration,
-  evalAnswers: IrRuntimeEvalFunctionAnswers | undefined,
-  resolve?: (identifier: ts.Identifier) => ts.Declaration | undefined,
-): boolean {
-  const mayRebind = evalAnswers
-    ? evalAnswers.mayRebind(callee, declaration)
-    : writeIndexOf(varScopeOf(declaration)).dynamicScope;
-  return !mayRebind && !bindingIsWritten(declaration, resolve);
 }
 
 /** `localIsRewritten`'s source writes alone: the same-name writes that reach this binding. */

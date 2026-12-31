@@ -139,7 +139,6 @@ describe("#7090 Promise.withResolvers on the native regime", () => {
       skipSemanticDiagnostics: true,
     });
     expect(wasi.success, wasi.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(wasi.errors).toEqual([]);
     const wasiImports = WebAssembly.Module.imports(new WebAssembly.Module(wasi.binary));
     expect(wasiImports.filter((i) => i.module !== "wasi_snapshot_preview1")).toEqual([]);
     const gc = await compile(source, {

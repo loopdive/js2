@@ -43,6 +43,8 @@ export const BUFFER_LAYOUTS: Readonly<Record<NumberBufferElement, BufferElementL
   float64: { storage: "f64", bytes: 8, value: "f64" },
 };
 
+export const NUMBER_BUFFER_ELEMENTS = Object.keys(BUFFER_LAYOUTS) as readonly NumberBufferElement[];
+
 /** The type of a typed array that is a value: a vector that never grows. */
 export const typedArrayType = ({ element }: Pick<IrNumberBuffer, "element">): IrType =>
   irVec(irVal({ kind: BUFFER_LAYOUTS[element].storage }), true);

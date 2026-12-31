@@ -268,6 +268,7 @@ runs(
   "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (f(1) !== 3) throw 1;",
   "function f(n) { switch (n) { case 1: let b = 2; b++; return b; default: b = 4; return b; } } if (1 + 1 !== 2) throw 1;",
   "function f(n) { if (n) { k; } let k = 1; return k; } if (f(0) !== 1) throw 1;",
+  "function f(n) { if (n) return k; let k = 'ab'; return k; } if (f(0) !== 'ab') throw 1;",
 );
 
 // (#9018) Their types are hints.

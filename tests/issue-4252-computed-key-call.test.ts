@@ -13,6 +13,7 @@
  * The element READ was always correct; only the invocation was dropped, which is
  * why `var g = o[k]; g()` worked while `o[k]()` did not.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { runTest262File } from "./test262-runner.js";
@@ -25,8 +26,8 @@ describe("#4252 — computed-key method call on a plain object", () => {
     const src = `// @ts-nocheck\n${body}`;
     const r = await compile(src, { target: "standalone" });
     if (!r.success) return `CE: ${r.errors.map((e) => e.message).join("; ")}`;
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    const main = (instance.exports as Record<string, unknown>).main as () => unknown;
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const main = (wrapCompiledExports(r, instance) as Record<string, unknown>).main as () => unknown;
     return String(main());
   };
 

@@ -39,7 +39,7 @@ function scanLoneSurrogates(
     const round: IrInstr[] = [];
     const p = positions(b.fresh, round);
     const at = p.integer(index);
-    const point = codePointValue(b, round, subject, at);
+    const point = codePointValue(b, round, text, at);
     const after = p.add(at, p.constant(1));
     round.push(
       statementIf(p.inRange(point, LEADING_SURROGATE, 2 * SURROGATE_COUNT), [

@@ -184,8 +184,7 @@
       "hasValidation": false,
       "validationMessages": [],
       "minReps": 1,
-      "preludeVars": ["read"],
-      "runtimeEval": true
+      "preludeVars": ["read"]
     },
     "code-load": {
       "files": ["code-load.js"],
@@ -194,8 +193,7 @@
       "hasValidation": true,
       "validationMessages": ["Incorrect result"],
       "minReps": 1,
-      "preludeVars": [],
-      "runtimeEval": true
+      "preludeVars": []
     },
     "typescript": {
       "files": ["typescript.js", "typescript-input.js", "typescript-compiler.js"],
@@ -204,8 +202,7 @@
       "hasValidation": true,
       "validationMessages": ["Parse errors.", "Wrong checksum."],
       "minReps": 1,
-      "preludeVars": [],
-      "runtimeEval": true
+      "preludeVars": []
     },
     "mandreel": {
       "files": ["mandreel.js"],
@@ -214,8 +211,7 @@
       "hasValidation": false,
       "validationMessages": [],
       "minReps": 1,
-      "preludeVars": ["Mandreel_timeouts"],
-      "runtimeEval": true
+      "preludeVars": ["Mandreel_timeouts"]
     }
   },
   "excluded": [

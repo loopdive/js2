@@ -2,20 +2,7 @@
 import type { inspectWasmCode } from "./branch-hints.js";
 import { WasmEncoder } from "./encoder.js";
 import { Reader } from "../wasm/code-immediates.js";
-
-// Retain the exact encoded value types, including nullability and concrete
-// heap indices. Appended, non-recursive function types do not shift any index.
-function value(r: Reader) {
-  const start = r.pos;
-  const tag = r.byte();
-  if (tag === 0x63 || tag === 0x64) r.sleb();
-  return r.bytes.subarray(start, r.pos);
-}
-
-function field(r: Reader) {
-  value(r);
-  r.byte();
-}
+import { readTypes, readValueType } from "./type-section.js";
 
 export interface FunctionFrame {
   signature: number;
@@ -27,51 +14,18 @@ export interface FunctionFrame {
 }
 
 export function armTypes(typeSection: Uint8Array, functionSection: Uint8Array) {
-  const types: (Uint8Array[] | undefined)[] = [];
-  const parents = new Map<number, number>();
+  const types = readTypes(typeSection);
+  if (!types) return;
   const finalDescendants = new Map<number, number[]>();
-  const r = new Reader(typeSection);
-  for (let groups = r.u32(); groups--; ) {
-    let count = 1;
-    if (r.bytes[r.pos] === 0x4e) {
-      r.byte();
-      count = r.u32();
+  types.forEach(({ final, form, parent }, index) => {
+    // Bound training cost for very wide hierarchies. Keep a sentinel
+    // seventeenth entry so a truncated list is never considered complete.
+    for (let at = form === "struct" && final ? parent : undefined; at !== undefined; at = types[at]!.parent) {
+      let leaves = finalDescendants.get(at);
+      if (!leaves) finalDescendants.set(at, (leaves = []));
+      if (leaves.length <= 16) leaves.push(index);
     }
-    for (let i = 0; i < count; i++) {
-      let tag = r.byte();
-      const final = tag !== 0x50;
-      let parent: number | undefined;
-      if (tag === 0x4f || tag === 0x50) {
-        const supers = r.u32();
-        if (supers > 1) return;
-        if (supers) parent = r.u32();
-        tag = r.byte();
-      }
-      if (tag === 0x60) {
-        types.push(Array.from({ length: r.u32() }, () => value(r)));
-        for (let n = r.u32(); n--; ) value(r);
-      } else {
-        if (tag === 0x5f) {
-          for (let n = r.u32(); n--; ) field(r);
-          if (parent !== undefined) {
-            if (parent >= types.length) return;
-            parents.set(types.length, parent);
-            // Bound training cost for very wide hierarchies. Keep a sentinel
-            // seventeenth entry so a truncated list is never considered complete.
-            while (final && parent !== undefined) {
-              let leaves = finalDescendants.get(parent);
-              if (!leaves) finalDescendants.set(parent, (leaves = []));
-              if (leaves.length <= 16) leaves.push(types.length);
-              parent = parents.get(parent);
-            }
-          }
-        } else if (tag === 0x5e) field(r);
-        else return;
-        types.push(undefined);
-      }
-    }
-  }
-  if (r.pos !== typeSection.length) return;
+  });
   const f = new Reader(functionSection);
   const indices = Array.from({ length: f.u32() }, () => f.u32());
   return {
@@ -79,16 +33,16 @@ export function armTypes(typeSection: Uint8Array, functionSection: Uint8Array) {
     finalDescendants,
     frame(j: number, body: Uint8Array, maxLocals = 50000): FunctionFrame | undefined {
       const signature = indices[j]!;
-      const args = types[signature];
-      if (!args || args.length > maxLocals) return;
-      const locals = args.slice();
+      const called = types[signature];
+      if (called?.form !== "func" || called.params.length > maxLocals) return;
+      const locals = called.params.slice();
       const decls = new Reader(body);
       const params = locals.length,
         groups = decls.u32(),
         first = decls.pos;
       for (let n = groups; n--; ) {
         const size = decls.u32(),
-          type = value(decls);
+          type = readValueType(decls);
         if (locals.length + size > maxLocals) return;
         for (let i = 0; i < size; i++) locals.push(type);
       }
@@ -101,7 +55,7 @@ export function customName(payload: Uint8Array) {
   return new TextDecoder().decode(new Reader(payload).blob());
 }
 
-export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array }[]) {
+export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array }[], renumberLocals = false) {
   return parts.every(({ id, payload }) => {
     if (id !== 0) return true;
     const name = customName(payload);
@@ -110,7 +64,8 @@ export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array
     const r = new Reader(payload);
     r.blob();
     while (r.pos < payload.length) {
-      if (r.byte() === 3) return false;
+      const subsection = r.byte();
+      if (subsection === 3 || (renumberLocals && subsection === 2)) return false;
       r.blob();
     }
     return true;

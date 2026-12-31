@@ -5,10 +5,11 @@
 // vec's internal fields, so `{ ...[5, 6] }` had keys `length,data` and
 // stringified as `{"length":2}`. It now copies the array's index properties
 // "0".."length-1" (holes skipped), integer keys first as #7148 requires.
-// Pinned: each program's output equals V8's on gc native-first, standalone, wasi.
-import { describe, expect, it } from "vitest";
+// Pinned: each program's output equals V8's on standalone and WASI.
+import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { readStandaloneStdout } from "./equivalence/standalone-helpers.js";
+import { runWasiCommand } from "./helpers/wasi-command.js";
 
 const PROGRAMS: Record<string, string> = {
   "spread keys": `const c = { ...[5, 6] };\nconsole.log(Object.keys(c).join());`,
@@ -32,92 +33,39 @@ const PROGRAMS: Record<string, string> = {
   "Object.entries": `const c = { ...[7, 8] };\nconsole.log(Object.entries(c).map((e) => e[0] + "=" + e[1]).join(";"));`,
 };
 
-function runV8(src: string): string[] {
-  const out: string[] = [];
-  new Function("console", src.replace(/: (any|number|string)\[\]/g, ""))({
-    log: (...a: unknown[]) => out.push(a.map(String).join(" ")),
-  });
-  return out;
-}
-
-function runWasi(binary: Uint8Array): string[] {
-  const ref: { mem?: WebAssembly.Memory } = {};
-  const bytes: number[] = [];
-  const wasi = {
-    fd_write(_fd: number, iovs: number, iovsLen: number, nwritten: number): number {
-      const view = new DataView(ref.mem!.buffer);
-      let total = 0;
-      for (let i = 0; i < iovsLen; i++) {
-        const ptr = view.getUint32(iovs + i * 8, true);
-        const len = view.getUint32(iovs + i * 8 + 4, true);
-        for (const b of new Uint8Array(ref.mem!.buffer, ptr, len)) bytes.push(b);
-        total += len;
-      }
-      view.setUint32(nwritten, total, true);
-      return 0;
-    },
-    proc_exit(): void {},
-  };
-  const inst = new WebAssembly.Instance(new WebAssembly.Module(binary), { wasi_snapshot_preview1: wasi });
-  ref.mem = inst.exports.memory as WebAssembly.Memory;
-  const exp = inst.exports as Record<string, () => void>;
-  (exp.__module_init ?? exp._start)?.();
-  return new TextDecoder()
-    .decode(Uint8Array.from(bytes))
-    .split("\n")
-    .filter((l) => l.length > 0);
-}
-
-// On wasi, `console.log(<inline call result>)` prints "[object]" whatever the
-// value (pre-existing, also without `sort`); a bound value prints faithfully.
-const bindLogged = (src: string): string =>
-  src.replace(/console\.log\((.*)\);$/gm, "{ const __o = $1; console.log(__o); }");
-
-async function runWasm(src: string, target: "standalone" | "gc" | "wasi"): Promise<string[]> {
-  if (target === "wasi") src = bindLogged(src);
-  const result = await compile(src, {
-    fileName: /: (any|number|string)\[\]/.test(src) ? "probe.ts" : "probe.js",
-    deferTopLevelInit: true,
-    ...(target === "standalone" ? { target: "standalone" as const, hostBridge: "always" as const } : {}),
-    ...(target === "wasi" ? { target: "wasi" as const } : {}),
-  });
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  if (target === "wasi") return runWasi(result.binary);
-  const out: string[] = [];
-  let exp: Record<string, (...a: number[]) => number>;
-  if (target === "gc") {
-    // The default (native-first) gc lane, run the way scripts/diff-test.ts runs it.
-    const built = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    exp = instance.exports as typeof exp;
-    const origLog = console.log;
-    console.log = (...a: unknown[]) => out.push(a.map(String).join(" "));
-    try {
-      exp.__module_init?.();
-    } finally {
-      console.log = origLog;
-    }
-    return out;
+/** The lines that `run` prints. */
+async function printed(run: () => unknown): Promise<string[]> {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await run();
+    // Lines that belong together may arrive in one call.
+    return log.mock.calls
+      .flat()
+      .join("\n")
+      .split("\n")
+      .filter((line) => line !== "");
+  } finally {
+    log.mockRestore();
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  exp = instance.exports as typeof exp;
-  exp.__module_init?.();
-  const len = exp.__stdout_prepare!() | 0;
-  let sink = "";
-  for (let i = 0; i < len; i++) sink += String.fromCharCode(exp.__stdout_char!(i) & 0xffff);
-  for (const line of sink.split("\n")) if (line.length > 0) out.push(line);
-  return out;
+}
+
+const runV8 = (source: string) => printed(new Function(source.replace(/: (any|number|string)\[\]/g, "")) as () => void);
+
+async function runWasm(source: string, target: "standalone" | "wasi"): Promise<string[]> {
+  const fileName = /: (any|number|string)\[\]/.test(source) ? "probe.ts" : "probe.js";
+  if (target === "wasi")
+    return (await runWasiCommand(source, { compile: { fileName } })).out!.split("\n").filter((line) => line !== "");
+  const result = await compile(source, { fileName, target });
+  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
+  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, result.importObject);
+  return readStandaloneStdout(instance);
 }
 
 describe("#7155 object spread / Object.assign of an array copies its indices", () => {
   for (const target of ["standalone", "wasi"] as const) {
     for (const [name, src] of Object.entries(PROGRAMS)) {
-      // wasi's \`__extern_has_idx\` has no hole arm and its string spread copies
-      // nothing — both pre-existing and independent of the array arm.
-      if (target === "wasi" && (name === "holey array skips holes" || name === "spread string unchanged")) continue;
-      it(`${target === "gc" ? "gc native-first" : target}: ${name}`, async () => {
-        expect(await runWasm(src, target)).toEqual(runV8(src));
+      it(`${target}: ${name}`, async () => {
+        expect(await runWasm(src, target)).toEqual(await runV8(src));
       });
     }
   }

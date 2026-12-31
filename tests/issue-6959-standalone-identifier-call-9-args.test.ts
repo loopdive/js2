@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function runStandalone(source: string, sloppy: boolean): Promise<string> {
+async function runStandalone(source: string): Promise<string> {
   // Read the string result back char by char (a standalone string is a WasmGC
   // value, opaque to JS).
   const program =
@@ -26,7 +26,6 @@ async function runStandalone(source: string, sloppy: boolean): Promise<string> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    ...(sloppy ? { inferModuleStrictArguments: false, runtimeEvalProvider: false } : {}),
   });
   if (!result.success) return `COMPILE FAIL ${result.errors.map((e) => String(e.message)).join(" | ")}`;
   const { instance } = await WebAssembly.instantiate(result.binary, {});
@@ -201,11 +200,9 @@ const CASES: [name: string, body: string, expected: string][] = [
 ];
 
 describe("#6959 standalone 9+-argument call through an untyped local", () => {
-  for (const sloppy of [false, true]) {
-    for (const [name, body, expected] of CASES) {
-      it(`${name} (${sloppy ? "script/sloppy" : "module"})`, async () => {
-        expect(await runStandalone(body.includes("mk()") ? MAKERS + body : body, sloppy)).toBe(expected);
-      });
-    }
+  for (const [name, body, expected] of CASES) {
+    it(name, async () => {
+      expect(await runStandalone(body.includes("mk()") ? MAKERS + body : body)).toBe(expected);
+    });
   }
 });

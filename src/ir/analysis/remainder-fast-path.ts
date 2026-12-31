@@ -20,16 +20,9 @@ export type RemainderFastPathPlan =
       readonly checkRightIntegerRange: boolean;
       readonly checkDivisorNonZero: boolean;
       readonly checkSignedOverflow: boolean;
+      /** (#10075) `x % 1`, the part of `x` behind the point: a subtraction for any `x`. */
+      readonly dividesByOne: boolean;
     };
-
-/** Conservative runtime plan when no source expression is available (`%=`). */
-export const UNKNOWN_REMAINDER_FAST_PATH: RemainderFastPathPlan = {
-  kind: "guarded-i64",
-  checkLeftIntegerRange: true,
-  checkRightIntegerRange: true,
-  checkDivisorNonZero: true,
-  checkSignedOverflow: true,
-};
 
 /**
  * Plan JS Number remainder as direct-i64, guarded-i64, or exact-helper only.
@@ -66,6 +59,7 @@ export function remainderFastPathPlan(
     checkRightIntegerRange: rhs.kind === "unknown",
     checkDivisorNonZero: !rhsExcludesZero,
     checkSignedOverflow: !overflowImpossible,
+    dividesByOne: rhs.kind === "known" && rhs.range.min === 1 && rhs.range.max === 1,
   };
 }
 

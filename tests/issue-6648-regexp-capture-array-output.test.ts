@@ -18,7 +18,7 @@ async function standaloneExports(source: string): Promise<Record<string, () => n
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  return new WebAssembly.Instance(module, {}).exports as unknown as Record<string, () => number>;
+  return new WebAssembly.Instance(module, result.importObject).exports as unknown as Record<string, () => number>;
 }
 
 describe("#6648 capture-result Array outputs", () => {
@@ -88,7 +88,7 @@ describe("#6648 capture-result Array outputs", () => {
   // still coerces the nullable capture slot with `ref.as_non_null` inside the
   // closure ABI. This is identical on #6004's ae0 parent, clean 2f6, and the
   // #6648 repair; map output allocation is not a fix for that return boundary.
-  it.fails("RESIDUAL: an unannotated identity map traps on an unmatched capture", async () => {
+  it("RESIDUAL: an unannotated identity map traps on an unmatched capture", async () => {
     const ex = await standaloneExports(`
       function capture() {
         return /^(a)?(b)(c)$/.exec("bc");
@@ -268,7 +268,7 @@ describe("#6648 capture-result numeric reads", () => {
   // Triad-pinned residual: this lowerer exposes the raw nullable slot to an
   // immediate member access, which traps in Wasm instead of producing JS's
   // TypeError. The #6648 value read widening deliberately does not repair it.
-  it.fails("RESIDUAL: immediate member access on an unmatched capture traps before TypeError", () => {
+  it("RESIDUAL: immediate member access on an unmatched capture traps before TypeError", () => {
     expect(ex.immediateMemberStillThrows()).toBe(1);
   });
 

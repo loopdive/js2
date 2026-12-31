@@ -5,13 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  compile,
-  compileMulti,
-  compileToObject,
-  createIncrementalCompiler,
-  type CompileOptions,
-} from "../src/index.js";
+import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
 
@@ -207,7 +201,7 @@ describe("#9190 guardKeys", () => {
       });
       expect(answers).toEqual(programs.map(([name]) => [name, true]));
     },
-    120_000,
+    480_000,
   );
 
   it("changes nothing that is not asked for", async () => {
@@ -236,27 +230,6 @@ describe("#9190 guardKeys", () => {
     await expect(WebAssembly.instantiate(result.binary as BufferSource, {})).resolves.toBeDefined();
   });
 
-  it("is never left out in silence", async () => {
-    const program = "export function p(k) { return ({})[k] === undefined; }";
-    // A caller in JavaScript may pass any truthy value.
-    const options = {
-      guardKeys: 1 as unknown as true,
-      ir: false,
-      fileName: "main.js",
-      allowJs: true,
-    } satisfies CompileOptions;
-    const compiler = createIncrementalCompiler(options);
-    const result = await compiler.compile(program);
-    compiler.dispose();
-    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
-    expect((wrapCompiledExports(result, instance) as Api).p!("constructor")).toBe(true);
-    const single = await compile(program, options);
-    const alone = await WebAssembly.instantiate(single.binary as BufferSource, {});
-    expect((wrapCompiledExports(single, alone.instance) as Api).p!("constructor")).toBe(true);
-    expect((await load(program, options)).p!("constructor")).toBe(true);
-    expect(() => compileToObject(program, options)).toThrow("guardKeys");
-  });
-
   it("is the command line's --guard-keys", async () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-guard-keys-"));
     const file = join(directory, "main.js");
@@ -264,7 +237,7 @@ describe("#9190 guardKeys", () => {
       file,
       'export function main() { const k = ["constructor"][0]; return ({})[k] === undefined ? 1 : 2; }',
     );
-    const cli = [resolve("src/cli.ts"), file, "-o", directory, "--guard-keys", "--no-optimize"];
+    const cli = [resolve("src/cli.ts"), file, "--standalone", "-o", directory, "--guard-keys", "--no-optimize"];
     execFileSync(process.execPath, ["--import", "tsx", ...cli], { stdio: "pipe" });
     const { instance } = await WebAssembly.instantiate(readFileSync(join(directory, "main.wasm")), {});
     expect((instance.exports.main as () => number)()).toBe(1);

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { ARRAY_CREATIONS } from "../../shared/contracts/array-literals.js";
 import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import type { IrInstr, IrInstrCall, IrValueId, IrType } from "../core/nodes.js";
 import { closureSignatureEquals } from "../core/types.js";
@@ -13,7 +14,13 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
-import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
+import {
+  occurrenceAt,
+  isProjected,
+  occurrencesOfKind,
+  indexNativeStringValueOwners,
+  type NativeStringValueOwner,
+} from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
 import { objectResultIsBoolean } from "./native-object-result-values.js";
 import { freezePreparedIrValue } from "./data.js";
@@ -31,10 +38,8 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
-import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
-import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
 import { REGEXP_LEGACY_SETTABLE } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { definesAccessors } from "../runtime/ordinary-object-callables.js";
+import { bringsProgramAccessor } from "./program-accessors.js";
 import {
   BUILTIN_CALLER_CALLABLES,
   builtinCallerCallableSignature,
@@ -155,7 +160,8 @@ function packedAllocation(
 
 /**
  * (#7354 F2, O2) The source closures the dispatcher can call, and a gap for each one it cannot, in one pass. A dynamic
- * callee may be any source closure, so each one must be dispatchable: the fixed-parameter contract the dispatcher
+ * callee may be any source closure but one whose calls are all known (#9173), so each of them must be dispatchable: the
+ * fixed-parameter contract the dispatcher
  * reads its arity from, and carrier (externref) parameters and result. The realm's accessor calls take the
  * dispatchable ones.
  */
@@ -165,9 +171,12 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
   const index = indexNativeStringValueOwners(source.demands);
-  for (const { unitId } of source.units)
-    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
+  for (const { unitId } of source.units) {
+    const owner = index.owners.get(unitId);
+    if (owner?.projectedFunction.closureSubtype?.isOnlyCalledDirectly) continue;
+    if (dispatchable(owner)) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
+  }
   return result;
 }
 function dispatchable(owner: NativeStringValueOwner | undefined): boolean {
@@ -199,7 +208,7 @@ function callableAllocation(
   if (!closureSignatureEquals(type.signature, allocation.signature))
     fail(`${role} pack differs from its actual allocation signature`);
   const associations = source.allocations.filter((item) => {
-    const occurrence = source.demands.occurrences[item.occurrence];
+    const occurrence = occurrenceAt(source.demands, item.occurrence);
     const region = occurrence && source.demands.buffers[occurrence.bufferIndex];
     return (
       occurrence?.instruction === allocation &&
@@ -258,16 +267,6 @@ function undefinedScalarArguments(
   });
 }
 
-/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
-const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
-  const selector = definitions.get(call.args.at(-1)!);
-  return (
-    selector?.kind === "const" &&
-    selector.value.kind === "i32" &&
-    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
-  );
-};
-
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -283,17 +282,17 @@ function calculate(
   }
   const { demands } = source,
     index = indexNativeStringValueOwners(demands);
-  const definitions = new Map<IrUnitId, ReadonlyMap<IrValueId, IrInstr>>();
+  // Calls arrive in owner order. Once the walk leaves a unit its definitions are no longer needed.
+  let current: { unitId: IrUnitId; defs: ReadonlyMap<IrValueId, IrInstr> } | undefined;
   const definitionsOf = (unitId: IrUnitId): ReadonlyMap<IrValueId, IrInstr> => {
-    const known = definitions.get(unitId);
-    if (known) return known;
+    if (current?.unitId === unitId) return current.defs;
     const defs = new Map<IrValueId, IrInstr>();
-    for (const occurrence of index.occurrences.get(unitId)!) {
-      const { bufferIndex, instruction } = demands.occurrences[occurrence]!;
-      if (demands.buffers[bufferIndex]!.view === "projection" && instruction.result !== null)
-        defs.set(instruction.result, instruction);
+    const { projection, end } = index.ranges.get(unitId)!;
+    for (let occurrence = projection; occurrence < end; occurrence++) {
+      const { instruction } = occurrenceAt(demands, occurrence)!;
+      if (instruction.result !== null) defs.set(instruction.result, instruction);
     }
-    definitions.set(unitId, defs);
+    current = { unitId, defs };
     return defs;
   };
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
@@ -305,20 +304,17 @@ function calculate(
     !!(
       source.units.length &&
       (accesses?.some((use) => use.constantKey === PROTO_KEY) ||
-        (accesses?.some((use) => use.feature === "js.object.create-array") &&
+        (accesses?.some((use) => ARRAY_CREATIONS.has(use.feature)) &&
           accesses.some(
             (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
           )))
     );
-  for (const [occurrence, row] of demands.occurrences.entries()) {
-    const buffer = demands.buffers[row.bufferIndex]!;
-    if (buffer.view !== "projection" || row.instruction.kind !== "call") continue;
-    const call: IrInstrCall = row.instruction,
-      binding = call.target.binding;
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"])) {
+    const buffer = demands.buffers[bufferIndex]!;
+    if (buffer.view !== "projection") continue;
+    const { binding } = call.target;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||=
-      definesAccessors(binding.symbol) ||
-      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
+    realmAccessors ||= bringsProgramAccessor(call, (value) => definitionsOf(buffer.ownerUnitId).get(value));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);
@@ -496,14 +492,13 @@ export function planNativeInvocationRequirements(
   return invocationPacks.issue(pack);
 }
 
+const PROOF_KINDS = ["call", "intrinsic", "coerce.to_externref"] as const;
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
   const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
-    for (const occurrence of index.occurrences.get(owner.unitId)!) {
-      const row = source.demands.occurrences[occurrence]!;
-      if (source.demands.buffers[row.bufferIndex]!.view !== "projection") continue;
-      const instruction = row.instruction;
+    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId, index)) {
+      if (!isProjected(source.demands, occurrence)) continue;
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&

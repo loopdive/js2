@@ -10,8 +10,7 @@
  */
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { replaceTailCalls, type TailCall as TailCallOf } from "../../../wasm/model/tail-calls.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { sameValTypes } from "../../../wasm/physical/function-types.js";
@@ -20,14 +19,25 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { cleanEntries } from "./clean-entries.js";
 import { freeName } from "./function-names.js";
 import { invocationExpression } from "./invocation-scope.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+import {
+  type Packed,
+  type PackedCode,
+  type PackedFunction,
+  packFunction,
+  unpackFunction,
+} from "../../../wasm/physical/packed-code.js";
+
+const RETURN = opNumber("return");
 
 type TailCall = TailCallOf<NeutralInstr>;
-type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
+type Module = Packed<PhysicalModuleStorage<NeutralInstr>> & { invocationContext?: InvocationContextSlots };
 
 export function replaceTailFrames<M extends Module>(mod: M): M {
-  const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(mod.functions[f]!.body)));
+  const { code } = mod;
+  const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(code, mod.functions[f]!.list)));
   if (sources.size === 0) return mod;
-  const functions: WasmFunction<NeutralInstr>[] = [...mod.functions];
+  const functions: PackedFunction[] = [...mod.functions];
   const signatures = indexPhysicalTypes(mod.types).entries;
   const results = (typeIdx: number): readonly ValType[] => {
     const { definition } = signatures[typeIdx]!;
@@ -45,24 +55,22 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     if (!adapters.has(f)) return handle;
     const made = tailForms.get(f);
     if (made !== undefined) return made;
-    const fn = mod.functions[f]!;
-    const index = functions.push(fn) - 1;
+    const fn = unpackFunction(code, mod.functions[f]!);
+    const index = functions.push(mod.functions[f]!) - 1;
     tailForms.set(f, index);
     // A dispatcher whose context became parameters has nothing to restore: its body is the expression. One that is not
     // recognised keeps its restore behind the call, and with it its frame.
     const body = invocationExpression(fn.body, slots!.globals, slots!.constructRecord) ?? fn.body;
-    functions[index] = {
+    functions[index] = packFunction(code, {
       ...fn,
       name: freeName(names, `${fn.name}__tail`),
       exported: false,
       body: replaceTailCalls(body, true, { leaves: () => true, replace: (call) => replacement(fn, call) }),
-    };
+    });
     return index;
   };
-  const replacement = (fn: WasmFunction<NeutralInstr>, call: TailCall): NeutralInstr | undefined => {
+  const replacement = (fn: Pick<PackedFunction, "typeIdx">, call: TailCall): NeutralInstr | undefined => {
     const own = results(fn.typeIdx);
-    // An open module keeps its extern carrier, which Wasmtime 47 lost across `return_call` (codegen/ir-tail-call.ts).
-    if (own.some((type) => type.kind === "externref")) return undefined;
     const fits = (typeIdx: number) => sameValTypes(results(typeIdx), own);
     if (call.op === "function.call") return fits(call.type) ? { op: "function.tail_call", type: call.type } : undefined;
     const callee = physicalFunctionIndex(mod, call.funcIdx);
@@ -72,7 +80,7 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
 
   const leaving = new Set<number>();
   for (const f of sources) {
-    const fn = mod.functions[f]!;
+    const fn = unpackFunction(code, mod.functions[f]!);
     const replace = (call: TailCall) => {
       const replaced = replacement(fn, call);
       if (replaced) leaving.add(f);
@@ -84,30 +92,33 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
       replace,
       throughBranches: true,
     });
-    if (leaving.has(f)) functions[f] = { ...fn, body };
+    if (leaving.has(f)) functions[f] = packFunction(code, { ...fn, body });
   }
   if (leaving.size === 0) return mod;
   // Code that only passes on such a function's result (a class member's value, a guarded method) is in its chain.
-  for (const [f, fn] of mod.functions.entries()) {
-    if (sources.has(f)) continue;
+  const leaves = (callee: number): boolean => leaving.has(physicalFunctionIndex(mod, callee));
+  for (const [f, packed] of mod.functions.entries()) {
+    if (sources.has(f) || !callsOne(code, packed.list, leaves)) continue;
+    const fn = unpackFunction(code, packed);
     let forwards = false;
     const replace = (call: TailCall) => {
-      if (call.op !== "call" || !leaving.has(physicalFunctionIndex(mod, call.funcIdx))) return undefined;
+      if (call.op !== "call" || !leaves(call.funcIdx)) return undefined;
       const replaced = replacement(fn, call);
       forwards ||= replaced !== undefined;
       return replaced;
     };
     const body = replaceTailCalls(fn.body, false, { leaves: () => true, replace });
-    if (forwards) functions[f] = { ...fn, body };
+    if (forwards) functions[f] = packFunction(code, { ...fn, body });
   }
   const complete = { ...mod, functions };
   return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
-function returnsProperly(body: NeutralInstr[]): boolean {
-  let proper = false;
-  walkInstructionDag(body, (op) => {
-    if (op.op === "return" && op.properTail) proper = true;
+const returnsProperly = (code: PackedCode, body: number): boolean =>
+  code.some(body, (row) => code.op[row] === RETURN && code.isMarked(row, "properTail"));
+
+const callsOne = (code: PackedCode, body: number, sought: (callee: number) => boolean): boolean =>
+  code.some(body, (row) => {
+    const callee = code.callee(row);
+    return callee !== undefined && sought(callee);
   });
-  return proper;
-}

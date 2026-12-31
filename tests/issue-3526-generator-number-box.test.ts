@@ -27,31 +27,16 @@
 //     symbol answers the seam, and the seam binds that symbol the only way its
 //     observation path accepts.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import {
-  attachIrGeneratorSupport,
-  collectAttachedGeneratorProviders,
-  irGeneratorNumberBoxDemand,
-  irGeneratorSetReturnNeedsBoxing,
-} from "../src/legacy/ir-bridge/generator-support.js";
-import { prepareIrRuntimeManifest, preparedGeneratorNumberBoxProvider } from "../src/ir/intrinsic-support.js";
+import { irGeneratorSetReturnNeedsBoxing } from "../src/ir/runtime/generator-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
-import {
-  asBlockId,
-  asValueId,
-  forEachInstrDeep,
-  irVal,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-} from "../src/ir/nodes.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
 import {
   GENERATOR_NUMBER_BOX_POLICY_DISABLED,
   GENERATOR_NUMBER_BOX_RUNTIME_FEATURES,
   GENERATOR_NUMBER_BOX_RUNTIME_PROVIDER_IDS,
   NUMBER_BOUNDARY_RUNTIME_PROVIDER_IDS,
-  RUNTIME_PROVIDERS,
   RuntimeManifestBuilder,
   RuntimeManifestInvariantError,
   type GeneratorNumberBoxPolicy,
@@ -114,18 +99,6 @@ function prepare(generatorNumberBox: GeneratorNumberBoxPolicy, demand = true) {
     generatorNumberBoxDemand: demand,
   });
   return prepared;
-}
-
-function boxProvidersOf(fn: IrFunction): (string | undefined)[] {
-  const found: (string | undefined)[] = [];
-  for (const block of fn.blocks) {
-    for (const root of block.instrs) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.kind === "gen.setReturn") found.push(instr.boxProvider?.name);
-      });
-    }
-  }
-  return found;
 }
 
 describe("#3526 F1-S3 generator-number-box policy and providers", () => {
@@ -196,111 +169,7 @@ describe("#3526 F1-S3 generator-number-box policy and providers", () => {
   });
 });
 
-describe("#3526 F1-S3 attachment consumes the manifest's decision", () => {
-  it("derives a RUNTIME-bound ref naming the provider's physical symbol on both arms", () => {
-    for (const arm of [HOST, NATIVE]) {
-      const ref = preparedGeneratorNumberBoxProvider(prepare(arm));
-      expect(ref?.binding.kind).toBe("runtime");
-      expect(ref?.name).toBe("__box_number");
-    }
-  });
-
-  it("follows the manifest's SELECTED PROVIDER, not a symbol spelled at the seam", () => {
-    // The load-bearing assertion for this slice. The catalogue's own canonical
-    // identity check makes a relocated `number.box` record unrepresentable, so
-    // authority is proved the other way: point the host arm's provider at a
-    // different central capability and the attached callable follows it. An
-    // attachment that spells `__box_number` itself passes every byte-parity
-    // cell and fails exactly here.
-    const providers = RUNTIME_PROVIDERS.map((provider) =>
-      provider.id === "host.js.generator.number-box"
-        ? Object.freeze({
-            ...provider,
-            hostCapabilities: Object.freeze(["async.value.undefined" as const]),
-            implementation: Object.freeze({ kind: "host-callable" as const, capability: "async.value.undefined" }),
-          })
-        : provider,
-    );
-    const builder = new RuntimeManifestBuilder(policy(HOST), { providers });
-    builder.requestFeature(FEATURE);
-    const manifest = builder.freeze();
-    const ref = preparedGeneratorNumberBoxProvider({ functions: [], manifest, providers: new Map() });
-    expect(ref?.name).toBe("__get_undefined");
-    expect(ref?.binding.kind).toBe("runtime");
-  });
-
-  it("follows the native arm's runtime symbol the same way", () => {
-    const providers = RUNTIME_PROVIDERS.map((provider) =>
-      provider.id === "native.js.generator.number-box"
-        ? Object.freeze({
-            ...provider,
-            implementation: Object.freeze({ kind: "runtime-callable" as const, symbol: "__box_number_native_alt" }),
-          })
-        : provider,
-    );
-    const builder = new RuntimeManifestBuilder(policy(NATIVE), { providers });
-    builder.requestFeature(FEATURE);
-    const ref = preparedGeneratorNumberBoxProvider({
-      functions: [],
-      manifest: builder.freeze(),
-      providers: new Map(),
-    });
-    expect(ref?.name).toBe("__box_number_native_alt");
-    expect(ref?.binding.kind).toBe("runtime");
-  });
-
-  it("attaches THAT ref as the boxProvider, and observes it alongside the setReturn provider", () => {
-    const ref = irRuntimeFuncRef("__box_number_relocated");
-    const attached = attachIrGeneratorSupport(generatorFunction("g", F64), ref);
-    expect(boxProvidersOf(attached)).toEqual(["__box_number_relocated"]);
-    expect(collectAttachedGeneratorProviders([attached]).map((entry) => entry.name)).toEqual([
-      "__gen_set_return",
-      "__box_number_relocated",
-    ]);
-  });
-
-  it("attaches nothing for an already-externref stash, on either arm", () => {
-    const attached = attachIrGeneratorSupport(generatorFunction("g", EXTERNREF), irRuntimeFuncRef("__box_number"));
-    expect(boxProvidersOf(attached)).toEqual([undefined]);
-    expect(collectAttachedGeneratorProviders([attached]).map((entry) => entry.name)).toEqual(["__gen_set_return"]);
-  });
-
-  it("fails closed when a numeric stash has no manifest-selected provider", () => {
-    expect(() => attachIrGeneratorSupport(generatorFunction("g", F64), undefined)).toThrowError(
-      /no manifest-selected provider/,
-    );
-    // A ref-typed stash needs none, so it is unaffected.
-    expect(() => attachIrGeneratorSupport(generatorFunction("g", EXTERNREF), undefined)).not.toThrow();
-  });
-});
-
 describe("#3526 F1-S3 freeze scan and attachment classify ONE population", () => {
-  // Verification 3, asserted rather than argued: the freeze-time demand scan
-  // and the attachment pass share the `funcKind` gate, the value-type map, the
-  // deep walk and the predicate, so they cannot disagree about which owners
-  // need a provider row.
-  const cases: ReadonlyArray<readonly [string, IrFunction]> = [
-    ["f64 stash", generatorFunction("f64", F64)],
-    ["i32 stash", generatorFunction("i32", I32)],
-    ["externref stash", generatorFunction("ref", EXTERNREF)],
-    ["f64 stash nested in a statement buffer", generatorFunction("nested-f64", F64, "nested")],
-    ["externref stash nested in a statement buffer", generatorFunction("nested-ref", EXTERNREF, "nested")],
-  ];
-
-  for (const [label, fn] of cases) {
-    it(`agrees on ${label}`, () => {
-      const attached = attachIrGeneratorSupport(fn, irRuntimeFuncRef("__box_number"));
-      const attachedDemand = boxProvidersOf(attached).some((name) => name !== undefined);
-      expect(irGeneratorNumberBoxDemand([fn])).toBe(attachedDemand);
-    });
-  }
-
-  it("ignores non-generator owners on both sides", () => {
-    const regular = { ...generatorFunction("regular", F64), funcKind: "regular" } as IrFunction;
-    expect(irGeneratorNumberBoxDemand([regular])).toBe(false);
-    expect(attachIrGeneratorSupport(regular, undefined)).toBe(regular);
-  });
-
   it("keeps the boxing predicate exactly the f64/i32 pair", () => {
     expect(irGeneratorSetReturnNeedsBoxing(F64)).toBe(true);
     expect(irGeneratorSetReturnNeedsBoxing(I32)).toBe(true);

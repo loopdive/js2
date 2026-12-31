@@ -36,6 +36,8 @@ Wasm exception or a trap:
 | `new URL(..)`, `new Headers()` | wrong value or exception | none needed |
 | `fetch(..)` | TypeError `fetch is not a function` | none in Preview 1 |
 
+The two rows of `crypto` work on the IR path since #9387.
+
 `Math.random`, `Date.now`, `performance.now`, `process.exit`,
 `readSync`/`writeSync` on file descriptors and `writeFileSync` work.
 Measured 2026-12-24 at `93444e9a1`, with and without `--emulate node`. Release

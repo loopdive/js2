@@ -9,6 +9,17 @@ import type { FunctionNode } from "./source-index.js";
 export const runsApart = (node: ts.Node): boolean =>
   api.isFunctionLike(node) || api.isPropertyDeclaration(node) || api.isClassStaticBlockDeclaration(node);
 
+/** The innermost such code that `node` is a part of. The computed key of a method or a field runs with what is around it. */
+export function codeAround(node: ts.Node): ts.Node | undefined {
+  let at = node;
+  while (at.parent) {
+    const { parent } = at;
+    if (!api.isComputedPropertyName(at) && runsApart(parent)) return parent;
+    at = parent;
+  }
+  return undefined;
+}
+
 /** The statement at the top of the file that `node` runs with, unless a function or a class runs it. */
 export function statementAtTop(node: ts.Node): ts.Node | undefined {
   for (let at = node; ; at = at.parent) {
@@ -35,7 +46,8 @@ export function isAlwaysRunBy({ body }: FunctionNode, statement: ts.Statement): 
   return !statements.slice(0, statements.indexOf(statement)).some(canReturn);
 }
 
-const canReturn = (node: ts.Node): boolean =>
+/** Whether `node` has a `return` of the function it is in. */
+export const canReturn = (node: ts.Node): boolean =>
   api.isReturnStatement(node) || (!runsApart(node) && api.forEachChild(node, canReturn) === true);
 
 /** Place `index` of `count`. */

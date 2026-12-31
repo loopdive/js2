@@ -16,7 +16,6 @@ import { emptyArray } from "./dynamic-array-like.js";
 import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { carried } from "./dynamic-value-types.js";
 import { errorText } from "./error-text.js";
 
 /**

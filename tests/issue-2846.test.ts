@@ -26,59 +26,7 @@
 // cases guard BigInt round-trips through the codegen.
 
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
-
-import { createEmptyModule, type ValType } from "../src/ir/types.js";
-import { createCodegenContext } from "../src/codegen/index.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
 import { compileAndInstantiate } from "../src/runtime.js";
-
-function makeDummyChecker(): ts.TypeChecker {
-  return {} as unknown as ts.TypeChecker;
-}
-
-describe("#2846 bigint-branded i64 func-type stays distinct in dedup", () => {
-  it("a branded (externref)->i64:big result does NOT dedup onto plain (externref)->i64", () => {
-    const ctx = createCodegenContext(createEmptyModule(), makeDummyChecker());
-    const params: ValType[] = [{ kind: "externref" }];
-    const plain: ValType[] = [{ kind: "i64" }];
-    const branded: ValType[] = [{ kind: "i64", bigint: true } as ValType];
-
-    const plainIdx = addFuncType(ctx, params, plain, "plain_i64");
-    const brandedIdx = addFuncType(ctx, params, branded, "bigint_i64");
-
-    // On unfixed main these collapse to the SAME index (brand-blind key) — the
-    // collision that made getWasmFuncReturnType return a plain i64 for acorn's
-    // stringToBigInt. With the fix they are distinct FuncTypeDefs.
-    expect(brandedIdx).not.toBe(plainIdx);
-
-    // The branded def must actually carry the brand on its result ValType.
-    const brandedDef = ctx.mod.types[brandedIdx];
-    expect(brandedDef?.kind).toBe("func");
-    if (brandedDef?.kind === "func") {
-      expect(brandedDef.results[0]?.kind).toBe("i64");
-      expect((brandedDef.results[0] as { bigint?: boolean }).bigint).toBe(true);
-    }
-  });
-
-  it("re-registering the SAME branded i64 signature is still deduped (idempotent)", () => {
-    const ctx = createCodegenContext(createEmptyModule(), makeDummyChecker());
-    const params: ValType[] = [{ kind: "externref" }];
-    const branded: ValType[] = [{ kind: "i64", bigint: true } as ValType];
-    const a = addFuncType(ctx, params, branded, "b1");
-    const b = addFuncType(ctx, params, branded, "b2");
-    expect(b).toBe(a);
-  });
-
-  it("native plain i64 signatures keep deduping unchanged (no brand growth)", () => {
-    const ctx = createCodegenContext(createEmptyModule(), makeDummyChecker());
-    const params: ValType[] = [{ kind: "i64" }];
-    const plain: ValType[] = [{ kind: "i64" }];
-    const a = addFuncType(ctx, params, plain, "p1");
-    const b = addFuncType(ctx, params, plain, "p2");
-    expect(b).toBe(a);
-  });
-});
 
 describe("#2846 BigInt values round-trip exact (no f64 precision loss)", () => {
   // 9007199254740993 === 2^53 + 1 — the smallest integer float64 cannot

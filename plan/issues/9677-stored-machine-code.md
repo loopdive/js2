@@ -3,8 +3,8 @@ id: 9677
 title: "js2 --cache keeps V8's machine code of a program"
 status: done
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: medium
 feasibility: easy
 reasoning_effort: medium
@@ -46,5 +46,5 @@ Loading and running a stored program, median of seven runs in the executable of 
 | `console.log("hi")` | 3.6 ms | 4.0 ms | none |
 
 So it saves about 10 ms where V8 optimizes much, and nothing in a small program. V8 checks its version, its flags and the
-processor, but not the bytes: with 64 of them changed the process crashed. So a checksum stands before the code, and
-damaged code is made again.
+processor, but not the bytes: with 64 of them changed the process crashed. So `program-cache.ts` puts a checksum
+before everything it keeps, and what is damaged is made again.

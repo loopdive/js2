@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { analyzeSource } from "../src/checker/index.js";
-import { TsCheckerOracle } from "../src/checker/oracle.js";
-import { ts } from "../src/ts-api.js";
-import { literalObjectWriteDeclaration } from "../src/codegen/declarations/object-property-write-target.js";
 
 const controls = [
   [
@@ -57,7 +53,6 @@ describe.each(["host", "standalone"] as const)("#6878 primitive property carrier
       {
         fileName: "issue-6878-property-write-carrier.ts",
         skipSemanticDiagnostics: true,
-        inferModuleStrictArguments: false,
         deferTopLevelInit: true,
         ...(target === "standalone" ? { target: "standalone" as const } : {}),
       },
@@ -73,57 +68,5 @@ describe.each(["host", "standalone"] as const)("#6878 primitive property carrier
     bind?.(instance);
     expect(typeof instance.exports.__module_init).toBe("function");
     (instance.exports.__module_init as () => void)();
-  });
-});
-
-function targets(source: string) {
-  const { sourceFile, checker } = analyzeSource(source, "issue-6878-property-target.ts");
-  const oracle = new TsCheckerOracle(checker);
-  const found: (ts.PropertyAssignment | ts.ShorthandPropertyAssignment | undefined)[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(node.left)
-    ) {
-      found.push(literalObjectWriteDeclaration(oracle, node.left.expression, node.left.name.text));
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(sourceFile, visit);
-  return found;
-}
-
-describe("#6878 exact primitive property write target", () => {
-  it("keeps same-spelled bindings in separate scopes distinct", () => {
-    const found = targets(`
-      var holder: any = { result: 0 }; holder.result = true;
-      function numeric() { var holder = { result: 17 }; holder.result = 23; }
-    `);
-    expect(found).toHaveLength(2);
-    expect(found[0]?.getText()).toBe("result: 0");
-    expect(found[1]?.getText()).toBe("result: 17");
-    expect(found[0]).not.toBe(found[1]);
-  });
-
-  it("resolves literal computed names through receiver and initializer wrappers", () => {
-    const found = targets(`
-      var holder: any = ({ ["result"]: 0 } as any);
-      (holder as any).result = true;
-    `);
-    expect(found).toHaveLength(1);
-    expect(found[0]?.getText()).toBe('["result"]: 0');
-  });
-
-  it.each([
-    ["alias", "var seed = { result: 0 }; var holder = seed; holder.result = true;"],
-    ["parameter", "function write(holder: any) { holder.result = true; }"],
-    ["unknown computed key", "var key: any; var holder = { [key]: 0 }; holder.result = true;"],
-    ["spread", "var seed: any; var holder = { result: 0, ...seed }; holder.result = true;"],
-    ["accessor", "var holder = { get result() { return 0; } }; holder.result = true;"],
-    ["duplicate key", "var holder = { result: 0, result: 1 }; holder.result = true;"],
-    ["ambiguous declaration", "var holder = { result: 0 }; var holder; holder.result = true;"],
-  ])("declines %s receivers", (_name, source) => {
-    expect(targets(source)).toEqual([undefined]);
   });
 });

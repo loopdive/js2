@@ -71,63 +71,57 @@ const PROPERTY_RECEIVER_SOURCE = `
 `;
 
 describe("#3982 — mutable object parameter representation", () => {
-  for (const experimentalIR of [false, true]) {
-    it(`preserves a reassigned object value (IR=${experimentalIR})`, async () => {
-      const result = await compile(SOURCE, {
-        fileName: "issue-3982-reassigned-ref-param.ts",
-        experimentalIR,
-        skipSemanticDiagnostics: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      await expect(WebAssembly.compile(result.binary)).resolves.toBeDefined();
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      const exports = wrapExports(instance, { signatures: result.exportSignatures });
-      expect(exports.probe()).toBe(1);
+  it(`preserves a reassigned object value`, async () => {
+    const result = await compile(SOURCE, {
+      fileName: "issue-3982-reassigned-ref-param.ts",
+      skipSemanticDiagnostics: true,
     });
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    await expect(WebAssembly.compile(result.binary)).resolves.toBeDefined();
+    const imports = buildImports(result.imports, undefined, result.stringPool);
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    imports.setInstance?.(instance);
+    const exports = wrapExports(instance, { signatures: result.exportSignatures });
+    expect(exports.probe()).toBe(1);
+  });
 
-    it(`widens a scalar parameter reused for an object (IR=${experimentalIR})`, async () => {
-      const result = await compile(MIXED_SOURCE, {
-        fileName: "issue-3982-mixed-reassigned-ref-param.ts",
-        experimentalIR,
-        skipSemanticDiagnostics: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      await expect(WebAssembly.compile(result.binary)).resolves.toBeDefined();
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      const exports = wrapExports(instance, { signatures: result.exportSignatures });
-      expect(exports.probe()).toBe(25);
+  it(`widens a scalar parameter reused for an object`, async () => {
+    const result = await compile(MIXED_SOURCE, {
+      fileName: "issue-3982-mixed-reassigned-ref-param.ts",
+      skipSemanticDiagnostics: true,
     });
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    await expect(WebAssembly.compile(result.binary)).resolves.toBeDefined();
+    const imports = buildImports(result.imports, undefined, result.stringPool);
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    imports.setInstance?.(instance);
+    const exports = wrapExports(instance, { signatures: result.exportSignatures });
+    expect(exports.probe()).toBe(25);
+  });
 
-    it(`keeps top-level fnctor prototype methods in the host lane (IR=${experimentalIR})`, async () => {
-      const result = await compile(FNCTOR_PROTOTYPE_SOURCE, {
-        fileName: "issue-3982-fnctor-prototype.ts",
-        experimentalIR,
-        skipSemanticDiagnostics: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      const exports = wrapExports(instance, { signatures: result.exportSignatures });
-      expect(exports.probe()).toBe(7);
+  it(`keeps top-level fnctor prototype methods in the host lane`, async () => {
+    const result = await compile(FNCTOR_PROTOTYPE_SOURCE, {
+      fileName: "issue-3982-fnctor-prototype.ts",
+      skipSemanticDiagnostics: true,
     });
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    const imports = buildImports(result.imports, undefined, result.stringPool);
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    imports.setInstance?.(instance);
+    const exports = wrapExports(instance, { signatures: result.exportSignatures });
+    expect(exports.probe()).toBe(7);
+  });
 
-    it(`keeps an implicit-any property receiver dynamic (IR=${experimentalIR})`, async () => {
-      const result = await compile(PROPERTY_RECEIVER_SOURCE, {
-        fileName: "issue-3982-property-receiver.ts",
-        experimentalIR,
-        skipSemanticDiagnostics: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      const imports = buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      const exports = wrapExports(instance, { signatures: result.exportSignatures });
-      expect(exports.probe()).toBe(1);
+  it(`keeps an implicit-any property receiver dynamic`, async () => {
+    const result = await compile(PROPERTY_RECEIVER_SOURCE, {
+      fileName: "issue-3982-property-receiver.ts",
+      skipSemanticDiagnostics: true,
     });
-  }
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    const imports = buildImports(result.imports, undefined, result.stringPool);
+    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    imports.setInstance?.(instance);
+    const exports = wrapExports(instance, { signatures: result.exportSignatures });
+    expect(exports.probe()).toBe(1);
+  });
 });

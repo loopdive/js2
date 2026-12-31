@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #3527 B2 — compile-once ownership and preserved await ordering. */
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildCompiledImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
@@ -66,7 +65,6 @@ export async function literalTwo(seed: number): Promise<number> {
 
 function expectSuccessful(result: CompileResult): void {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
 }
 
@@ -180,9 +178,6 @@ describe("#3527 generic linear async runtime", () => {
     const result = await compile(SOURCE, {
       fileName: "issue-3527-linear-suspension-runtime.ts",
       target: "standalone",
-      experimentalIR: true,
-      trackFallbacks: true,
-      trackIrOutcomes: true,
       skipSemanticDiagnostics: true,
       emitWat: true,
     });
@@ -195,24 +190,6 @@ describe("#3527 generic linear async runtime", () => {
     // independently reconciles the source await denominator with the emitted
     // canonical frame graph; helper count alone cannot prove this.
     expect(resumeBody!.match(/struct\.set \d+ 0/g) ?? []).toHaveLength(sourceAwaitCount);
-    expect(result.irCompiledFuncs ?? []).toContain("genericChain");
-    expect(result.irCompiledFuncs ?? []).toContain("providerOnly");
-    expect(result.irFirstSkipped ?? []).toContain("genericChain");
-    expect(result.irFirstSkipped ?? []).toContain("providerOnly");
-    expect(
-      result.irCompiledFuncs?.filter((name) => name.startsWith("genericChain__ir_async_state_")).length,
-    ).toBeGreaterThan(0);
-    expect((result.irOutcomes ?? []).find((outcome) => outcome.displayName === "genericChain")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
-    expect((result.irOutcomes ?? []).find((outcome) => outcome.displayName === "providerOnly")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
 
     const providerImports = buildCompiledImports(result);
     const { instance: providerInstance } = await WebAssembly.instantiate(
@@ -244,75 +221,10 @@ describe("#3527 generic linear async runtime", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps newly prepared linear owners off the direct async emitter", async () => {
-    const previous = process.env.JS2WASM_TEST_POISON_DIRECT_ASYNC_BODY;
-    process.env.JS2WASM_TEST_POISON_DIRECT_ASYNC_BODY = "1";
-    try {
-      const result = await compile(SOURCE, {
-        fileName: "issue-3527-linear-direct-poison.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        skipSemanticDiagnostics: true,
-      });
-      expectSuccessful(result);
-      for (const name of ["genericChain", "providerOnly"]) {
-        expect((result.irOutcomes ?? []).find((outcome) => outcome.displayName === name)).toMatchObject({
-          kind: "emitted",
-          legacyBodyEmitted: false,
-          irBodyEmitted: true,
-        });
-      }
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_ASYNC_BODY");
-      else process.env.JS2WASM_TEST_POISON_DIRECT_ASYNC_BODY = previous;
-    }
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("matches the direct engine's value for the same controlled chain", async () => {
-    const [ir, direct] = await Promise.all([
-      compile(SOURCE, {
-        fileName: "issue-3527-linear-ir.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        skipSemanticDiagnostics: true,
-      }),
-      compile(SOURCE, {
-        fileName: "issue-3527-linear-direct.ts",
-        target: "standalone",
-        experimentalIR: false,
-        skipSemanticDiagnostics: true,
-      }),
-    ]);
-    expectSuccessful(ir);
-    expectSuccessful(direct);
-    expect((ir.irOutcomes ?? []).find((outcome) => outcome.displayName === "genericChain")).toMatchObject({
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-
-    const irHarness = await invokeControlled(ir);
-    const directHarness = await invokeControlled(direct);
-    for (const harness of [irHarness, directHarness]) {
-      expect(harness.jobs).toHaveLength(1);
-      harness.jobs.shift()!();
-      await flushMicrotasks();
-      expect(harness.jobs).toHaveLength(1);
-      harness.jobs.shift()!();
-    }
-    await expect(irHarness.promise).resolves.toBe(97);
-    await expect(directHarness.promise).resolves.toBe(97);
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("matches native microtask ordering across settled and pending awaits", async () => {
     const result = await compile(SOURCE, {
       fileName: "issue-3527-linear-native-order.ts",
       target: "standalone",
-      experimentalIR: true,
-      trackIrOutcomes: true,
       skipSemanticDiagnostics: true,
       emitWat: true,
     });
@@ -344,27 +256,9 @@ describe("#3527 generic linear async runtime", () => {
     const result = await compile(STATIC_ONLY_SOURCE, {
       fileName: "issue-3527-linear-static-only.ts",
       target: "standalone",
-      experimentalIR: true,
-      trackIrOutcomes: true,
       skipSemanticDiagnostics: true,
     });
     expectSuccessful(result);
-
-    const outcomes = new Map((result.irOutcomes ?? []).map((outcome) => [outcome.displayName, outcome]));
-    expect(outcomes.get("literalOne")).toMatchObject({
-      kind: "emitted",
-      directBodyEmissions: 0,
-      irBodyEmissions: 1,
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(outcomes.get("literalTwo")).toMatchObject({
-      kind: "emitted",
-      directBodyEmissions: 0,
-      irBodyEmissions: 1,
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
 
     const imports = buildCompiledImports(result);
     const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
@@ -378,105 +272,14 @@ describe("#3527 generic linear async runtime", () => {
     await expect(two).resolves.toBe(85);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("propagates a rejection from either suspension without executing later states", async () => {
-    const result = await compile(REJECTION_SOURCE, {
-      fileName: "issue-3527-linear-rejection.ts",
-      target: "standalone",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      skipSemanticDiagnostics: true,
-      emitWat: true,
-    });
-    expectSuccessful(result);
-    expect(result.irCompiledFuncs ?? []).toEqual(
-      expect.arrayContaining([
-        "rejectFirst",
-        "rejectFirst__ir_async_state_0",
-        "rejectFirst__ir_async_state_1",
-        "rejectSecond",
-        "rejectSecond__ir_async_state_0",
-        "rejectSecond__ir_async_state_1",
-      ]),
-    );
-    const outcomes = new Map((result.irOutcomes ?? []).map((outcome) => [outcome.displayName, outcome]));
-    expect(outcomes.get("rejectFirst")).toMatchObject({ legacyBodyEmitted: false, irBodyEmitted: true });
-    expect(outcomes.get("rejectSecond")).toMatchObject({ legacyBodyEmitted: false, irBodyEmitted: true });
-
-    const invoke = async (name: "rejectFirst" | "rejectSecond", rejectAt: number): Promise<string[]> => {
-      let currentReject: ((reason?: unknown) => void) | undefined;
-      class ControlledPromise<T> extends Promise<T> {
-        constructor(
-          executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: unknown) => void) => void,
-        ) {
-          super((resolve, reject) => {
-            const previous = currentReject;
-            currentReject = reject;
-            try {
-              executor(resolve, reject);
-            } finally {
-              currentReject = previous;
-            }
-          });
-        }
-      }
-
-      const jobs: Array<() => void> = [];
-      const events: string[] = [];
-      let scheduleOrdinal = 0;
-      const setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-        const ordinal = scheduleOrdinal++;
-        const reject = currentReject;
-        events.push(`schedule:${ordinal}:${Number(delay ?? 0)}`);
-        jobs.push(() => {
-          events.push(`fire:${ordinal}`);
-          if (ordinal === rejectAt && reject) reject(`rejected:${ordinal}`);
-          else callback(...args);
-        });
-        return (ordinal + 1) as unknown as ReturnType<typeof globalThis.setTimeout>;
-      }) as typeof globalThis.setTimeout;
-      const imports = buildCompiledImports(result, { setTimeout }, { globalSandbox: { Promise: ControlledPromise } });
-      const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-      imports.setInstance?.(instance);
-      const promise = (instance.exports as unknown as Record<string, Function>)[name](5) as Promise<number>;
-      expect(jobs).toHaveLength(1);
-      jobs.shift()!();
-      await flushMicrotasks();
-      if (rejectAt === 1) {
-        expect(jobs).toHaveLength(1);
-        jobs.shift()!();
-        await expect(promise).rejects.toBe("rejected:1");
-      } else {
-        await expect(promise).rejects.toBe("rejected:0");
-      }
-      expect(jobs).toHaveLength(0);
-      return events;
-    };
-
-    await expect(invoke("rejectFirst", 0)).resolves.toEqual(["schedule:0:1", "fire:0"]);
-    await expect(invoke("rejectSecond", 1)).resolves.toEqual(["schedule:0:1", "fire:0", "schedule:1:1", "fire:1"]);
-  });
-
   it("refuses a branch in the linear source proof without a partial IR body", async () => {
     const result = await compile(
       SOURCE.replace(
         "  const settled = await Promise.resolve(live + 20);",
         "  if (live > 0) live = live + 1;\n  const settled = await Promise.resolve(live + 20);",
       ),
-      {
-        fileName: "issue-3527-linear-control-near-miss.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        skipSemanticDiagnostics: true,
-      },
+      { fileName: "issue-3527-linear-control-near-miss.ts", target: "standalone", skipSemanticDiagnostics: true },
     );
     expectSuccessful(result);
-    expect(result.irCompiledFuncs ?? []).not.toContain("genericChain");
-    expect((result.irOutcomes ?? []).find((outcome) => outcome.displayName === "genericChain")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
   });
 });

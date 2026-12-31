@@ -5,6 +5,7 @@
 import {
   i32Const as n,
   localGet as get,
+  localSet as set,
   localTee as tee,
   objectAs,
   objectIs,
@@ -15,12 +16,16 @@ import {
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { mayReplaceTable, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { codeRows, mayContain, rowsOf, seek } from "../../../wasm/physical/code-columns.js";
+import { opNumber } from "../../../wasm/physical/operation-numbers.js";
+
+const FIELD_READ = opNumber("record.get");
+const FIELD_READS = seek(["record.get"]);
+const FIELD_ACCESSES = seek(["record.get", "record.set"]);
 
 const eqz = { op: "i32.eqz" } as const;
 const miss = { op: "br_if", depth: 0 } as const;
@@ -32,28 +37,45 @@ export type Block = Extract<NeutralInstr, { op: "block" }>;
 /** A record is a subtype of the ordinary object, whose property table is null until it becomes an ordinary object. */
 type TableOwner = Pick<NativeReceiverSlots, "object" | "propMap"> & { readonly record: number };
 
-export type LiveRecord = Pick<NativeReceiverSlots, "object" | "state"> & { readonly record: number };
+export type LiveRecord = Pick<NativeReceiverSlots, "object" | "state"> & {
+  readonly record: number;
+  readonly retireBeforeFlags?: boolean;
+};
 
 /** A miss exits the innermost block before publishing a value or invoking user code. */
 export function guardRecord(d: LiveRecord, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
-  return [
+  const receiverGuard: NeutralInstr[] = [
     get(receiver),
     objectIs(d.record),
     eqz,
     miss,
     get(receiver),
     objectAs(d.record),
+  ];
+  // Without a map test, the caller must prove a nonempty live shape. An
+  // effective flags store first retires that shape. A type test alone is
+  // insufficient since the object keeps its identity after materialization.
+  if (!checkMap && d.retireBeforeFlags) return [...receiverGuard, set(owner), ...realmReady(d)];
+  return [
+    ...receiverGuard,
     ...(checkMap
       ? [tee(owner), recordGet(d.object, O.props), { op: "object.is_null" } as const, eqz, miss, get(owner)]
       : [tee(owner)]),
-    recordGet(d.object, O.flags),
-    miss,
-    { op: "global.get", index: d.state },
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
+    ...extensible(d),
   ];
 }
+
+/** Leaves where the object on the stack is not extensible, or the realm is not complete. */
+const extensible = (d: LiveRecord): NeutralInstr[] => [recordGet(d.object, O.flags), miss, ...realmReady(d)];
+
+const realmReady = (d: LiveRecord): NeutralInstr[] => [
+  { op: "global.get", index: d.state },
+  n(BUILTIN_REALM_INITIALIZED),
+  { op: "i32.ne" },
+  miss,
+];
+
+export const guardExtensible = (d: LiveRecord, owner: number): NeutralInstr[] => [get(owner), ...extensible(d)];
 
 export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number): NeutralInstr[] {
   return guardRecord(d, receiver, owner, true);
@@ -63,23 +85,28 @@ export function guardLiveRecord(d: LiveRecord, receiver: number, owner: number):
  * nextSeq remain up to date, including during reentrant calls from user code. */
 export function mapReaders(
   mod: PhysicalModuleStorage<NeutralInstr>,
-  d: Pick<NativeReceiverSlots, "object" | "grow">,
+  d: Pick<NativeReceiverSlots, "object" | "grow" | "copyOwn">,
+  deferredArray?: number,
 ): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
-    let unknown = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (op.op === "record.get" && op.type === d.object && op.field === O.props) readers.add(i);
-      if (op.op === "record.set" && op.type === d.object && op.field === O.props && i !== d.grow) unknown = true;
-    });
-    if (unknown) return;
+    for (const row of rowsOf(fn.body, FIELD_ACCESSES)) {
+      const { op, operand, detail } = codeRows();
+      if (detail[row] !== O.props) continue;
+      // Array is final. A typed access through the subtype would bypass the
+      // ordinary map barrier, so reject this plan if such an access appears.
+      if (operand[row] === deferredArray) return;
+      if (operand[row] !== d.object) continue;
+      if (op[row] === FIELD_READ) readers.add(i);
+      else if (!mayReplaceTable(d, i)) return;
+    }
   }
   return readers;
 }
 
 /** Retain the ordinary non-null load in place. The slow edge sees the original operand
  * once even if the caller got it via an effectful expression. */
-function mapRead(d: TableOwner, expand: number, base: number, table: number): NeutralInstr[] {
+function mapRead(d: TableOwner, expand: number, base: number, table: number, arrayExpand?: number): NeutralInstr[] {
   return [
     tee(base),
     recordGet(d.object, O.props),
@@ -95,7 +122,7 @@ function mapRead(d: TableOwner, expand: number, base: number, table: number): Ne
           op: "if",
           blockType: { kind: "val", type: nullableRef(d.propMap) },
           then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
-          else: [get(table)],
+          else: arrayExpand === undefined ? [get(table)] : [get(base), { op: "call", funcIdx: arrayExpand }],
         },
       ],
       else: [get(table)],
@@ -109,11 +136,13 @@ export function exposeMap(
   d: TableOwner,
   expand: number,
   children: RewriteChildren,
+  arrayExpand?: number,
 ): WasmFunction<NeutralInstr> {
   const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   const base = arity + fn.locals.length;
-  const read = mapRead(d, expand, base, base + 1);
+  const read = mapRead(d, expand, base, base + 1, arrayExpand);
   function rewrite(a: NeutralInstr[]): NeutralInstr[] {
+    if (!mayContain(a, FIELD_READS)) return a;
     const cached = memo.get(a);
     if (cached) return cached;
     const out: NeutralInstr[] = [];
@@ -163,10 +192,4 @@ export function profileProbe(fast: Block, object: number): Block | undefined {
       ...fast.body.slice(i + 2),
     ],
   };
-}
-
-/** Whether a test for one of these types never answers yes for an object of another type of the module. */
-export function distinctTypes(types: readonly TypeDef[], indices: readonly number[]): boolean {
-  const ids = canonicalTypes(types, new Map(), { id: 0 });
-  return indices.every((index) => ids.indexOf(ids[index]!) === ids.lastIndexOf(ids[index]!));
 }

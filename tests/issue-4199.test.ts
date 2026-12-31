@@ -24,12 +24,9 @@
  * hanging fields on a builtin, then passed as the `Attributes` argument
  * (test262 `15.2.3.6-3-91`, `-253`, and 36 siblings).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { isBuiltinNamespaceExpandoWriteTarget } from "../src/codegen/builtin-write-keeps.js";
 import { compile } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
-
-const EMPTY: ReadonlySet<string> = new Set<string>();
 
 async function runStandalone(source: string): Promise<unknown> {
   const result = await compile(source, { target: "standalone" });
@@ -38,8 +35,8 @@ async function runStandalone(source: string): Promise<unknown> {
   );
   expect(result.imports ?? [], "must stay host-free").toEqual([]);
   expect(WebAssembly.validate(result.binary!), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { main: () => unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
 }
 
 describe("#4199 top-level expando writes on builtin namespace singletons (standalone)", () => {
@@ -129,68 +126,11 @@ describe("#4199 top-level expando writes on builtin namespace singletons (standa
   it("Math.PI = … stays dropped (non-writable own property)", async () => {
     expect(
       await runStandalone(`
-        (Math as any).PI = 3;
+        try { (Math as any).PI = 3; } catch (e) {}
         export function main(): number {
           return Math.PI > 3.14 && Math.PI < 3.15 ? 1 : 0;
         }
       `),
     ).toBe(1);
-  });
-});
-
-/**
- * The remaining scope guards are asserted on the predicate directly rather than
- * end-to-end. A shadowed `Math` cannot be checked through compiled output today:
- * reading `Math.tag` when a user `const Math` shadows the builtin still hits the
- * #1907 builtin-static-value-read refusal, which is a SEPARATE pre-existing
- * defect (it reproduces identically without this change). Asserting the keep
- * predicate keeps this test honest about what #4199 does and does not fix.
- */
-describe("#4199 keep predicate scope", () => {
-  const shadow = { moduleGlobals: EMPTY, topLevelFunctionNames: EMPTY, classSet: EMPTY };
-
-  function lhsOf(code: string): ts.Expression {
-    const sf = ts.createSourceFile("t.ts", code, ts.ScriptTarget.ESNext, true);
-    const stmt = sf.statements[0] as ts.ExpressionStatement;
-    return (stmt.expression as ts.BinaryExpression).left;
-  }
-
-  it.each([
-    ["Math.value = 1;", true],
-    ["JSON.configurable = true;", true],
-    ["Reflect.writable = true;", true],
-    ['JSON["value"] = 1;', true],
-    ["(Math as any).value = 1;", true],
-    // (#6957) a modelled Math METHOD now has a reader — patched-member calls
-    // and value reads consult the carrier the write lands on
-    ["Math.abs = f;", true],
-  ])("keeps %s", (code, want) => {
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf(code), shadow)).toBe(want);
-  });
-
-  it.each([
-    // own static surface — must stay dropped (see the module header)
-    ["Math.PI = 3;", false],
-    ["JSON.stringify = f;", false],
-    ['Math["PI"] = 3;', false],
-    // non-namespace receivers stay owned by the #4176 / #2671 / #3468 arms
-    ["Object.prototype.zzz = 1;", false],
-    ["Array.isArray = f;", false],
-    // (#1472) constructor carriers (`TypeError.thrower = f`) are kept now;
-    // typed-array constructors are still outside the carrier set.
-    ["Uint8Array.thrower = f;", false],
-    ["o.value = 1;", false],
-    // a computed key cannot be decided at compile time
-    ["Math[k] = 1;", false],
-    // the bare namespace itself is not an expando write
-    ["Math = 1;", false],
-  ])("declines %s", (code, want) => {
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf(code), shadow)).toBe(want);
-  });
-
-  it("declines when a user binding shadows the namespace", () => {
-    const shadowed = { moduleGlobals: new Set(["Math"]), topLevelFunctionNames: EMPTY, classSet: EMPTY };
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf("Math.value = 1;"), shadowed)).toBe(false);
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf("JSON.value = 1;"), shadowed)).toBe(true);
   });
 });

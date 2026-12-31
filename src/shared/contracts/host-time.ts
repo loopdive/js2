@@ -21,6 +21,8 @@ export const AGENT_WAIT = "js.object.agent-wait";
  */
 export const AGENT_REST = "js.object.agent-rest";
 
+/** None of the embedder's functions here may call the program: on linear memory its objects could move (#9441). */
+
 /** The capability `clock@1` as an embedder provides it: `() -> f64`, the milliseconds since the epoch. */
 export const EMBEDDER_CLOCK = {
   capabilityId: "clock",

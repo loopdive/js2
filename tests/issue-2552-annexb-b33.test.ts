@@ -9,7 +9,6 @@ async function runStandalone(source: string): Promise<number> {
     allowJs: true,
     fileName: "issue-2552-annexb-b33.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);

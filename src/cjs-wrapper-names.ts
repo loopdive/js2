@@ -5,7 +5,8 @@
 // below the file binds it. A `var` of the file is the parameter itself, as in Node; a function declaration replaces it.
 
 import { argumentsObjectOwner, bindsBelow, resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { identifierWritesOf, isNonReferenceName } from "./shared/binding-writes.js";
+import { moduleAliasAccess, type ModuleAliasAccess } from "./ir/modules/cjs-closed-module-alias.js";
+import { identifierWritesOf, isNonReferenceName, isTypePosition } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 type WrapperName = "require" | "module" | "exports" | "__filename" | "__dirname" | "arguments";
@@ -40,6 +41,8 @@ export interface WrapperNames {
   readonly requires: readonly RequireCall[];
   /** `require` is a value or is called with a computed name, so it can be called with any name. */
   readonly passesRequire: boolean;
+  /** A guarded alias needs the loader, but all its calls have known names. */
+  readonly moduleAlias: ModuleAliasAccess;
   /**
    * With `passesRequire`: the names in calls that may be calls of that value. (#9094) An absolute one is a file of the
    * machine, which such a call reads or runs (`readFileSync("/usr/bin/ldd")`): no module of the program.
@@ -56,8 +59,10 @@ export interface WrapperNames {
   readonly declared: ReadonlySet<string>;
   /** The file reads the global `process`. */
   readonly readsProcess: boolean;
-  /** `require.main`, which is undefined in a program whose entry is an ES module. */
+  /** `require.main`. */
   readonly mainReads: readonly ts.Expression[];
+  /** For `read` in `read === module`, with the wrapper's `module`: true, in `read !== module` false. */
+  readonly comparesModule: (read: ts.Expression) => boolean | undefined;
 }
 
 /** The name of `object.name` and `object["name"]`. */
@@ -107,6 +112,10 @@ export function memberUse(object: ts.Identifier, what: string): UnsupportedUse {
   return { node: isCallee ? (parent as ts.Expression) : object, isCallee, what };
 }
 
+/** `a === b`, `a == b` and their negations. */
+export const isEqualityTest = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText());
+
 class WrapperNamesReader implements WrapperNames {
   readonly requires: RequireCall[] = [];
   readonly passedSpecifiers = new Set<string>();
@@ -116,6 +125,7 @@ class WrapperNamesReader implements WrapperNames {
   readonly mainReads: ts.Expression[] = [];
   readsProcess = false;
   passesRequire = false;
+  readonly moduleAlias: ModuleAliasAccess = "open";
   keepsRequire = false;
   readsModuleRequire = false;
   /** The file's own functions with these names: no use of them is one of the wrapper's. */
@@ -127,8 +137,16 @@ class WrapperNamesReader implements WrapperNames {
     this.readBindings(source);
     for (const name of this.functions) this.replaced.add(name);
     this.readUses(source);
-    if (this.passesModule && this.readsRequireMember)
+    if (this.passesModule && this.readsRequireMember) {
+      if (
+        !this.passesRequire &&
+        !this.replaced.has("module") &&
+        !this.declared.has("require") &&
+        !this.unsupported.length
+      )
+        this.moduleAlias = moduleAliasAccess(source, this.passedSpecifiers);
       this.readsModuleRequire = this.keepsRequire = this.passesRequire = true;
+    }
   }
 
   /** The file's bindings first: what a name means does not depend on the order of the text. */
@@ -146,6 +164,12 @@ class WrapperNamesReader implements WrapperNames {
     return !this.replaced.has(name) && isWrapperName(node, name, this.source);
   }
 
+  readonly comparesModule = ({ parent }: ts.Expression): boolean | undefined => {
+    if (!isEqualityTest(parent)) return undefined;
+    if (!this.is(parent.left, "module") && !this.is(parent.right, "module")) return undefined;
+    return !parent.operatorToken.getText().startsWith("!");
+  };
+
   private readUses(node: ts.Node): void {
     if (ts.isIdentifier(node)) this.readName(node);
     else if (memberName(node) === "require") this.readRequireMember(node as ts.AccessExpression);
@@ -155,7 +179,8 @@ class WrapperNamesReader implements WrapperNames {
   }
 
   private readName(name: ts.Identifier): void {
-    if (name.text === "process") this.readsProcess ||= !isNonReferenceName(name) && !resolvesToSourceBinding(name);
+    if (name.text === "process")
+      this.readsProcess ||= !isNonReferenceName(name) && !isTypePosition(name) && !resolvesToSourceBinding(name);
     if (this.functions.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);

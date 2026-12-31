@@ -21,6 +21,7 @@
 //     before `super()` but invoked after it — must still answer.
 //  5. An object literal's `super.m(args)` is INVOKED with the call-time
 //     receiver, rather than leaving a default where its value belongs.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, { target: "standalone", skipSemanticDiagnostics: true });
   expect(result.errors ?? []).toEqual([]);
   expect(result.imports ?? []).toEqual([]);
-  const instance = await WebAssembly.instantiate(result.binary!, {});
-  const exports = instance.instance.exports as { test?: () => number };
+  const instance = await WebAssembly.instantiate(result.binary!, result.importObject);
+  const exports = wrapCompiledExports(result, instance.instance) as { test?: () => number };
   expect(typeof exports.test).toBe("function");
   return exports.test!();
 }
@@ -689,33 +690,6 @@ class B extends A {
   constructor() {
     let i = 0; let v: any;
     while (true) { if (i === 1) { v = (super.zz as any); break; } (() => { super(); })(); i = 1; }
-    this.b = v === undefined ? 5 : 6;
-  }
-}
-export function test(): number {
-  try { return new B().b; } catch (e) { return e instanceof ReferenceError ? 9 : 10; }
-}
-`),
-    ).toBe(5);
-  });
-
-  it("leaves a super READ inside an arrow before super() unguarded (documented residual)", async () => {
-    // Probe xa8. Node 22 answers 9 for exactly this source: the arrow really
-    // does run before `super()`, so the read throws a ReferenceError and the
-    // catch turns it into 9. This compiler answers 5 and has since r1 — the read
-    // is lowered in the ARROW's function, which neither carries the derived
-    // constructor's flag nor the straight-line throw, and an arrow's textual
-    // position says nothing about when it runs. Pinned at the SHIPPED answer so
-    // a future fix has to change this line deliberately.
-    expect(
-      await runStandalone(`
-class A { a: number; constructor() { this.a = 1; } }
-class B extends A {
-  b: number;
-  constructor() {
-    let v: any;
-    for (let i = 0; i < 1; i++) { const f = () => (super.zz as any); v = f(); }
-    super();
     this.b = v === undefined ? 5 : 6;
   }
 }

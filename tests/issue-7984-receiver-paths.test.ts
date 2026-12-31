@@ -12,12 +12,14 @@ import {
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import {
   compile,
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -37,10 +39,18 @@ const script = `
   report(append(other)); report(calls);
   try { append({ push: null }); } catch (e) { report(e.name); }
   calls = 0;
+  // Include dynamic construction and a compact record so the ordinary factory
+  // also considers secondary receivers after compact allocation.
+  function Point(x) { this.x = x; this.y = 2; this.z = 3; }
+  function allocate(C, x, again) { return again ? allocate(C, x) : new C(x); }
+  var point = new Point(1);
+  report(point.x); report(allocate(Point, 4).y);
   function Holder(data) { this.data = data; }
   ${Array.from({ length: 130 }, (_, i) => `Holder.prototype.h${i} = ${i};`).join("\n")}
-  // A function that calls itself is not copied into its callers, as a small one else is.
-  function unrelated(x, again) { return again ? unrelated(x) : {x:x}; }
+  // The numeric comparison can split sample into variants reached by tail calls.
+  // Observe their actual results in a single recursive function that stays out of line.
+  function observe(x, again) { return again ? observe(x) : x; }
+  function sample(x, again) { return again ? sample(x) : x < 0 ? new Walker() : {x:x}; }
   Holder.prototype.follow = function() {
     return this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf +
            this.data.leaf + this.data.leaf + this.data.leaf + this.data.leaf;
@@ -67,8 +77,43 @@ const script = `
   Object.defineProperty(h, "data", {get: function() { calls++; return calls < 2 ? value : "z"; }});
   report(h.matches(value)); report(h.matches("z")); report(calls);
   var total = 0;
-  for (var i = 0; i < 128; i++) total += unrelated(i).x;
+  for (var i = 0; i < 128; i++) total += observe(sample(i)).x;
   report(total);
+  // Too many fields for a compact record. The shorter prototype should get a private
+  // view only when the program already supports layouts for the large one.
+  function Walker() {
+    this.index = 3; this.base = 4;
+    ${Array.from({ length: 16 }, (_, i) => `this.f${i} = ${i};`).join("\n")}
+  }
+  ${Array.from({ length: 7 }, (_, i) => `Walker.prototype.m${i} = function() { return this.f${i}; };`).join("\n")}
+  Walker.prototype.offset = function(i) { return this.base + i; };
+  Walker.prototype.read = function() { return this.offset(this.index); };
+  Walker.prototype.at = function(i) { return this.base + i; };
+  Walker.prototype.lookup = function(i) { return this.at(i); };
+  var walker = observe(sample(-1)), alias = walker, events = "";
+  // The string-method name is saved before the nested fallback.
+  report("xyz".at(1)); report(walker.lookup(1)); report(walker.lookup(2));
+  Object.defineProperty(alias, "at", {configurable: true, get: function() {
+    report(this === walker); delete this.at; report(walker.lookup(3));
+    return function(i) { return this.index - i; };
+  }});
+  report(walker.lookup(4)); report(walker.lookup(5));
+  report(walker.read()); report(walker.read());
+  alias["index"] = 7; report(walker.read());
+  delete alias.base; Walker.prototype.base = 10; report(walker.read());
+  alias.base = 22; report(walker.read());
+  Object.defineProperty(alias, "offset", {get: function() {
+    events += "M"; alias.base++; return Walker.prototype.offset;
+  }});
+  Object.defineProperty(alias, "index", {get: function() {
+    events += "I"; return alias.offset(2);
+  }, configurable: true});
+  report(walker.read()); report(events);
+  Object.defineProperty(alias, "index", {get: function() {
+    events += "X"; throw 42;
+  }});
+  try { walker.read(); } catch (e) { report(e); }
+  report(events); report(alias === walker);
   function control(obj, again) { return again ? control(obj) : obj.left; }
   var input = {left:4}, sum = 0;
   for (var j = 0; j < 512; j++) sum += control(input);
@@ -98,7 +143,7 @@ async function build(propertyReadProfiling?: PropertyReadProfiling) {
     expect(result.errors.map((e) => e.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing module");
     const mod = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
@@ -110,7 +155,7 @@ async function build(propertyReadProfiling?: PropertyReadProfiling) {
   }
 }
 
-/** Verify the two executed branches and the physical class returned by the unrelated factory. */
+/** Verify the two executed branches and the physical classes returned by the sample factory. */
 function measure(mod: WasmModule) {
   const comparison = mod.functions.find((fn) => fn.name === "__same_read_builtin");
   if (!comparison) throw new Error("Missing builtin identity comparison");
@@ -122,18 +167,18 @@ function measure(mod: WasmModule) {
   });
   const entries = indexPhysicalTypes(mod.types).entries;
   const layout = entries.findIndex((entry) => entry.definition.name === "$MethodReceiver");
-  const factory = mod.functions.find((fn) => fn.name === "unrelated");
-  if (layout < 0 || !factory) throw new Error("Missing receiver layout or record factory");
-  const signature = entries[factory.typeIdx]!.definition;
-  if (signature.kind !== "func" || signature.results.length !== 1) throw new Error("Missing factory signature");
-  const tmp = signature.params.length + factory.locals.length;
-  // Never widen the returned eqref to anyref while instrumenting the factory.
-  factory.locals.push({ name: "observed", type: signature.results[0]! });
+  const observer = mod.functions.find((fn) => fn.name === "observe");
+  if (layout < 0 || !observer) throw new Error("Missing receiver layout or result observer");
+  const signature = entries[observer.typeIdx]!.definition;
+  if (signature.kind !== "func" || signature.results.length !== 1) throw new Error("Missing observer signature");
+  const tmp = signature.params.length + observer.locals.length;
+  // Never widen the returned eqref to anyref while instrumenting the observer.
+  observer.locals.push({ name: "observed", type: signature.results[0]! });
   const plain = counter(mod, "plainRecords"),
     promoted = counter(mod, "promotedRecords");
-  const result = factory.body.findIndex((op) => op.op === "return");
-  if (result < 0) throw new Error("Missing factory return");
-  factory.body.splice(
+  const result = observer.body.findIndex((op) => op.op === "return");
+  if (result < 0) throw new Error("Missing observer return");
+  observer.body.splice(
     result,
     0,
     { op: "local.tee", index: tmp },
@@ -146,11 +191,11 @@ function measure(mod: WasmModule) {
   return (key: string) => (instance.exports[key] as WebAssembly.Global).value;
 }
 
-it("narrows comparisons to read builtin identities without promoting unrelated record factories", async () => {
+it("narrows builtin comparisons and promotes a secondary receiver while keeping unrelated records plain", async () => {
   const plain = await build();
   const hits = measure(structuredClone(plain.captured));
   expect(hits("plainRecords")).toBe(128);
-  expect(hits("promotedRecords")).toBe(0);
+  expect(hits("promotedRecords")).toBe(1);
   expect(hits("sameBuiltin")).toBeGreaterThanOrEqual(2);
   expect(hits("otherValue")).toBeGreaterThanOrEqual(2);
   const profile = collectPropertyReadProfile((await build({ mode: "instrument" })).instance);
@@ -167,7 +212,7 @@ it("leaves a JS import boundary byte-identical", () => {
   mod.imports.push({ name: "read", module: "env", desc: { kind: "func", typeIdx: 0 } });
   mod.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   const control = emitGc(mod);
-  const projected = finalizeInternalGcProgram(mod);
-  expect(projected).toBe(mod);
+  const projected = unpackModule<typeof mod>(finalizeInternalGcProgram(mod, false));
+  expect(projected).toEqual(mod);
   expect(emitGc(projected)).toEqual(control);
 });

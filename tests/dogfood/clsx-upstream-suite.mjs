@@ -77,7 +77,7 @@ export async function runHarness({ quiet = false } = {}) {
   log(`[dogfood] clsx@${packageSetup.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
   for (const filePath of suite.selectedPaths) {
     const file = suite.relativePath(filePath);
-    const generatedPath = join(GENERATED_ROOT, `${basename(filePath, ".js")}.mjs`);
+    const generatedPath = join(GENERATED_ROOT, `${basename(filePath, ".js")}.ts`);
     const transformed = transformClsxTest(readFileSync(filePath, "utf-8"), generatedPath, packageSetup.root);
     const source = `${UPSTREAM_TEST_SHIM}\n${UVU_ASSERT_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
     const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 180_000 });

@@ -18,7 +18,7 @@ describe("#4530 vec-first heterogeneous literal", () => {
          const arr: any = [[fnv], 'world'];
          return String(arr[1]) + ":" + String((arr[0] as unknown[]).length);
        }`,
-      { testRuntime: true, fileName: "issue-4530-vecfirst.ts", skipSemanticDiagnostics: true },
+      { fileName: "issue-4530-vecfirst.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
     const instance = await instantiateWithRuntime(result);
@@ -34,7 +34,7 @@ describe("#4530 vec-first heterogeneous literal", () => {
          const m = [[1, 2], [3, 4]];
          return m[0][1] + m[1][0];
        }`,
-      { testRuntime: true, fileName: "issue-4530-homog.ts", skipSemanticDiagnostics: true },
+      { fileName: "issue-4530-homog.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
     const instance = await instantiateWithRuntime(result);

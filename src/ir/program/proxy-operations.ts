@@ -96,7 +96,7 @@ const ORDINARY_OPERATIONS: InternalMethods = {
   "is-extensible": realmBody("is-extensible"),
   "own-descriptor": (b, instr, object, key) =>
     ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
-  "own-keys": (b, instr, object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
+  "own-keys": (b, instr, object) => ownKeyList(object, "js.object.own-keys"),
   inherits: inheritsFrom,
   "for-in-keys": ordinaryForInKeys,
   "for-in-visits": ordinaryForInVisits,

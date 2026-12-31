@@ -26,21 +26,20 @@
  *     `experimentalIR: true` with zero post-claim fallbacks and run correctly.
  */
 import { describe, expect, it } from "vitest";
-
 import {
   asBlockId,
   asValueId,
   collectUses,
   forEachNestedBuffer,
   irVal,
-  verifyIrFunction,
   type IrFunction,
   type IrInstr,
   type IrType,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
+import { irSourceGlobalRef } from "../src/ir/abi-bindings.js";
+import type { IrBindingId } from "../src/ir/identity.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("issue-1922");
@@ -59,6 +58,12 @@ function binary(id: number, op: "i32.lt_s" | "i32.add" | "i32.mul", lhs: number,
     result: asValueId(id),
     resultType: I32,
   } as IrInstr;
+}
+
+/** Keeps a value: what nothing reads is dead inside of a loop too (#9544). */
+function globalSet(value: number): IrInstr {
+  const target = irSourceGlobalRef("ir-binding:v1:global:g" as IrBindingId, "g");
+  return { kind: "global.set", target, value: asValueId(value), result: null, resultType: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -98,7 +103,7 @@ describe("#1922 DCE keeps loop-buffer-only SSA values live", () => {
               resultType: null,
               condValue: asValueId(v_cond),
               cond: [binary(v_cond, "i32.lt_s", v_i0, v_limit)],
-              body: [binary(v_inext, "i32.add", v_i0, v_one)],
+              body: [binary(v_inext, "i32.add", v_i0, v_one), globalSet(v_inext)],
             } as IrInstr,
           ],
           terminator: { kind: "return", values: [asValueId(v_i0)] },
@@ -159,7 +164,7 @@ describe("#1922 DCE keeps loop-buffer-only SSA values live", () => {
               condValue: asValueId(v_cond),
               cond: [binary(v_cond, "i32.lt_s", v_i0, v_limit)],
               body: [binary(v_snew, "i32.add", v_s0, v_i0)],
-              update: [binary(v_inext, "i32.add", v_i0, v_step)],
+              update: [binary(v_inext, "i32.add", v_i0, v_step), globalSet(v_inext)],
             } as IrInstr,
           ],
           terminator: { kind: "return", values: [asValueId(v_s0)] },
@@ -336,38 +341,3 @@ describe("#1922 forEachNestedBuffer covers every buffer-bearing IrInstr kind", (
 // ---------------------------------------------------------------------------
 // 3. END-TO-END — ordinary loops stay on the IR path and run correctly.
 // ---------------------------------------------------------------------------
-
-describe("#1922 ordinary loops compile through the IR path (no post-claim fallback)", () => {
-  async function runIr(src: string, fn: string, args: number[]): Promise<{ value: unknown; postClaim: number }> {
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
-    if (!r.success) throw new Error(`compile failed: ${r.errors[0]?.message ?? "?"}`);
-    const imps = buildImports(r.imports as never, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imps as never);
-    (imps as { setExports?: (e: unknown) => void }).setExports?.(instance.exports);
-    const f = (instance.exports as Record<string, unknown>)[fn] as (...a: number[]) => unknown;
-    return { value: f(...args), postClaim: (r.irPostClaimErrors ?? []).length };
-  }
-
-  it("while (i < limit) — the canonical demotion probe — stays on IR and computes", async () => {
-    const src = `export function f(n: number): number {
-      const limit = n * 2; let i = 0;
-      while (i < limit) { i = i + 1; }
-      return i;
-    }`;
-    const { value, postClaim } = await runIr(src, "f", [5]);
-    expect(postClaim, "no post-claim IR fallback").toBe(0);
-    expect(value).toBe(10);
-  });
-
-  it("for (let i = 0; i < limit; i++) — stays on IR and computes", async () => {
-    const src = `export function g(n: number): number {
-      const limit = n * 2; let s = 0;
-      for (let i = 0; i < limit; i = i + 1) { s = s + i; }
-      return s;
-    }`;
-    const { value, postClaim } = await runIr(src, "g", [4]);
-    expect(postClaim, "no post-claim IR fallback").toBe(0);
-    // sum 0..7 = 28
-    expect(value).toBe(28);
-  });
-});

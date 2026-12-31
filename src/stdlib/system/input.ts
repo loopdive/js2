@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) `process.stdin`: the part of node's readable streams that programs use for their input. */
 import { Utf8Decoder } from "../encoding/utf8.js";
+import { BYTES_SIZE } from "./memory.js";
 import { READ, readBytes, waitFor } from "./streams.js";
 import { Buffer, type Encoding, decode, encodingOf, joined } from "./text-coding.js";
 
 type Chunk = string | Buffer;
 type Listener = (chunk?: Chunk) => void;
 
-const CHUNK = 0x8000;
 /** For how many milliseconds the program waits for input before it looks after its timers again. */
 const PATIENCE = 10;
 
@@ -22,6 +22,8 @@ export class Input {
   private flows = false;
   private isRunning = false;
   private isAtEnd = false;
+  /** A `read` asked for more than is held. */
+  private isShort = false;
 
   setEncoding(encoding: Encoding): this {
     this.encoding = encodingOf(encoding);
@@ -89,7 +91,11 @@ export class Input {
     if (size === undefined || size === all.length) this.held = [];
     else if (size < all.length) this.held = [all.slice(size) as Chunk];
     else if (this.isAtEnd) this.held = [];
-    else return null;
+    else {
+      this.isShort = true;
+      this.run();
+      return null;
+    }
     this.run();
     return size === undefined || size >= all.length ? all : (all.slice(0, size) as Chunk);
   }
@@ -132,6 +138,7 @@ export class Input {
   /** Hands over what is there. In between the timers and promises of the program have their turn. */
   private turn(): void {
     this.isRunning = false;
+    const takesMore = this.flows || this.held.length === 0 || this.isShort;
     if (this.readableEnded) return;
     if (this.flows && this.held.length > 0) this.emit("data", this.read()!);
     else if (this.isAtEnd) {
@@ -140,20 +147,22 @@ export class Input {
       this.emit("end");
       this.emit("close");
       return;
-    } else if ((this.flows || this.held.length === 0) && waitFor(0, READ, PATIENCE)) this.take(readBytes(0, CHUNK));
-    if (this.flows || (this.listensTo("readable") && this.held.length === 0) || this.isAtEnd) this.run();
+    } else if (takesMore && waitFor(0, READ, PATIENCE)) this.take(readBytes(0, BYTES_SIZE));
+    if (this.flows || (this.listensTo("readable") && (this.held.length === 0 || this.isShort)) || this.isAtEnd)
+      this.run();
   }
 
-  private take(bytes: Uint8Array): void {
+  private take(bytes: Uint8Array<ArrayBuffer>): void {
     this.isAtEnd = bytes.length === 0;
+    this.isShort = false;
     const chunk = this.decoded(bytes);
     if (chunk.length > 0) this.held.push(chunk);
     if (this.flows && chunk.length > 0) this.emit("data", this.read()!);
     else if (this.listensTo("readable")) this.emit("readable");
   }
 
-  private decoded(bytes: Uint8Array): Chunk {
-    if (!this.encoding) return new Buffer(bytes);
+  private decoded(bytes: Uint8Array<ArrayBuffer>): Chunk {
+    if (!this.encoding) return new Buffer(bytes.buffer);
     if (!this.decoder) return decode(bytes, this.encoding);
     return this.isAtEnd ? this.decoder.end() : this.decoder.write(bytes);
   }

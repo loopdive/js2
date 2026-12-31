@@ -19,29 +19,22 @@
 // The first describe fails on the base tree; the controls pass on both.
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 async function evalStandalone(body: string): Promise<string> {
-  const source = `let __s = "";
-export function prepare() {
-  try { __s = "" + ((() => { ${body} })()); } catch (e) { __s = "!" + (e instanceof TypeError ? "TypeError" : e && e.message ? e.message : e); }
-  return __s.length;
-}
-export function at(i) { return __s.charCodeAt(i); }`;
-  const result = (await compile(source, {
+  const source = `
+export function answer() {
+  try { return "" + ((() => { ${body} })()); } catch (e) { return "!" + (e instanceof TypeError ? "TypeError" : e && e.message ? e.message : e); }
+}`;
+  const result = await compile(source, {
     target: "standalone",
-    hostBridge: "off",
     fileName: "/p.ts",
     allowJs: true,
     skipSemanticDiagnostics: true,
-  } as never)) as unknown as { success: boolean; errors?: { message: string }[]; binary?: Uint8Array };
-  expect(result.success, (result.errors ?? []).map((error) => error.message).join("\n")).toBe(true);
-  const instance = await WebAssembly.instantiate(await WebAssembly.compile(result.binary as Uint8Array), {});
-  const exports = instance.exports as unknown as { prepare(): number; at(i: number): number };
-  const length = exports.prepare();
-  let out = "";
-  for (let index = 0; index < Math.min(length, 400); index++) out += String.fromCharCode(exports.at(index));
-  return out;
+  });
+  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  return (wrapCompiledExports(result, instance) as { answer(): string }).answer();
 }
 
 describe("#6651 V10a primitive base reads through its wrapper prototype", () => {

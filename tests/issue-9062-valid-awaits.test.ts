@@ -33,11 +33,14 @@ describe("#9062 valid awaits", { timeout: 240_000 }, () => {
     "class C { m() { await 9; } }",
     "class C { [() => await 9]() {} }",
     "class C { [await 9](a = await 1) {} }",
-    "class C { x = await 1; }",
     "class C { static { class D { [await 9]() {} } } }",
     "function f() { class C { async [await 9]() {} } }",
   ])("refuses %s", async (source) => {
     expect(await refusal(`${source}\nexport {};`, moduleOptions())).toContain("await");
+  });
+
+  it("refuses an await in the value of a class field", async () => {
+    expect(await refusal("class C { x = await 1; }\nexport {};", moduleOptions())).toContain("await");
   });
 
   it.each([

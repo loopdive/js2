@@ -5,7 +5,7 @@
  * line is an identifier, and automatic semicolon insertion ends its statement (§12.10.1, §14.5). TypeScript parses a
  * declaration that goes on after the line break. A `let [` stays the SyntaxError the lookahead of §14.5 makes it.
  */
-import { PositionMap } from "../position-map.js";
+import { blankText } from "../shared/blank-text.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 
@@ -23,20 +23,12 @@ interface Gap {
  */
 export const maskLetStatements = (source: string): string => endLetStatements(source).masked;
 
-/** The same as an insertion, with the map back to `source`. */
-export function insertLetSemicolons(source: string): { source: string; positionMap: PositionMap } {
-  const ends = [...endLetStatements(source).ends].sort((a, b) => a - b);
-  const pieces = [0, ...ends].map((from, index) => source.slice(from, ends[index]));
-  const edits = ends.map((end) => ({ origStart: end, origEnd: end, newLength: 1 }));
-  return { source: pieces.join(";"), positionMap: ends.length ? new PositionMap(edits) : PositionMap.identity() };
-}
-
 /** One `let` for each parse: what TypeScript answers after the first is its recovery. */
 function endLetStatements(source: string): { masked: string; ends: readonly number[] } {
   const ends: number[] = [];
   let masked = source;
   for (let gap = firstLetGap(masked); gap; gap = firstLetGap(masked)) {
-    const blank = masked.slice(gap.start + 1, gap.end).replace(/[^\r\n\u2028\u2029]/g, " ");
+    const blank = blankText(masked.slice(gap.start + 1, gap.end));
     masked = `${masked.slice(0, gap.start)};${blank}${masked.slice(gap.end)}`;
     ends.push(gap.start);
   }

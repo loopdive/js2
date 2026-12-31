@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -37,8 +37,14 @@ it.each(["var missingTarget=1;", "globalThis.missingTarget=1;"])(
   180000,
 );
 
-it("refuses the text where the program replaces eval", async () => {
-  expect(await refusal('globalThis.eval=function(){}; eval("missingTarget += 2;");', runnerOptions())).toMatch(
-    /unresolvable reference|not pristine|no eval provider/,
-  );
-}, 180000);
+it(
+  "calls what the program put in place of eval",
+  () =>
+    agreesWithNode(
+      'var out = ""; globalThis.eval = function (text) { out = text; }; eval("missingTarget += 2;");',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);

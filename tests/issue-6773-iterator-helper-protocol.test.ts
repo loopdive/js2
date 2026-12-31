@@ -22,34 +22,20 @@
 //       undefined).
 //
 // Programs name `Iterator` exactly like the test262 runner's shim
-// (`scripts/test262-iterator-binding.mjs`): a compiled function whose
+// (`tests/test262-iterator-binding.mjs`): a compiled function whose
 // `prototype` is `%IteratorPrototype%` — that shim is also what bootstraps the
 // object runtime the S1 fix has to route around.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
 const SHIM = `function Iterator() {}
 Iterator.prototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
 `;
 
-/** Compile `body` standalone, run its top level, and read back `__r`. */
-async function run(body: string): Promise<string> {
-  const source = `var __r = "";\n${body}\nexport function rlen() { return __r.length; }\nexport function rat(j) { return __r.charCodeAt(j); }\n`;
-  const result = await compile(source, {
-    target: "standalone",
-    fileName: "probe.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    deferTopLevelInit: true,
-  });
-  if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join("; ")}`);
-  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-  const ex = instance.exports as Record<string, (...a: number[]) => number>;
-  ex.__module_init?.();
-  let out = "";
-  const n = ex.rlen!();
-  for (let j = 0; j < n; j++) out += String.fromCharCode(ex.rat!(j));
-  return out;
+/** The text that `body` leaves in `__r`. */
+async function run(body: string): Promise<unknown> {
+  const source = `var __r = "";\n${body}\nexport function result() { return __r; }\n`;
+  return (await js2Exports(source, { fileName: "probe.js", allowJs: true, skipSemanticDiagnostics: true })).result!();
 }
 
 describe("#6773 iterator-helper protocol (standalone)", () => {
@@ -74,7 +60,6 @@ try { var r = new T().map(function (x) { return x * 2; }).next(); s += "T.map:" 
 var q = new Q();
 s += "Q:" + q.next().value + ";";
 __r = s;`);
-    // base: "chunks:no-throw;map:no-throw;T.map:true/undefined;Q:11;"
     expect(out).toBe("chunks:NEXT;map:NEXT;T.map:false/2;Q:11;");
   });
 
@@ -86,7 +71,6 @@ var s = "";
 try { new NullResult().chunks(1).next(); s += "null:no-throw;"; } catch (e) { s += "null:" + (e instanceof TypeError) + ";"; }
 try { new NumResult().windows(1).next(); s += "num:no-throw;"; } catch (e) { s += "num:" + (e instanceof TypeError) + ";"; }
 __r = s;`);
-    // base: "null:no-throw;num:no-throw;"
     expect(out).toBe("null:true;num:true;");
   });
 
@@ -115,8 +99,6 @@ try { ex.next(); ex.return(); s += "exhausted:" + count + ";"; } catch (e) { s +
 var gr = new GetterReturn().chunks(1);
 try { gr.next(); gr.return(); s += "getter:no-throw;"; } catch (e) { s += "getter:" + e.message + ";"; }
 __r = s;`);
-    // base: "r1:called value is not a function;r2:called value is not a function;after:true;
-    //        exhausted:called value is not a function;getter:called value is not a function;"
     expect(out).toBe("r1:true/undefined/1;r2:1;after:true;exhausted:1;getter:GETTER;");
   });
 
@@ -136,7 +118,6 @@ s += "instanceof:" + (w instanceof Iterator) + "/" + (m instanceof Iterator) + "
 s += "isPrototypeOf:" + Iterator.prototype.isPrototypeOf(w) + ";";
 s += "tag:" + hp[Symbol.toStringTag] + ";";
 __r = s;`);
-    // base: `__module_init` throws a wasm exception (`hp` is null, so
     // `hp[Symbol.toStringTag]` throws uncaught).
     expect(out).toBe("hp:true;shared:true;parent:true;instanceof:true/true;isPrototypeOf:true;tag:Iterator Helper;");
   });
@@ -157,7 +138,6 @@ class C { constructor(v) { this.v = v; } }
 var holder = { C: C };
 try { var c = new holder.C(3); s += "C:" + c.v + ";"; } catch (e) { s += "C:threw " + e.message + ";"; }
 __r = s;`);
-    // base: "missing:no-throw;helper:TypeError;classStatic:no-throw;number:TypeError;string:TypeError;boolean:TypeError;C:3;"
     expect(out).toBe(
       "missing:TypeError;helper:TypeError;classStatic:TypeError;number:TypeError;string:TypeError;boolean:TypeError;C:3;",
     );
@@ -175,7 +155,6 @@ var n = 0;
 for (var chunk of g().chunks(2)) n += chunk.length;
 s += "native:" + n + ";";
 __r = s;`);
-    // base: "types:undefined/undefined/undefined;own:false;meta:Cannot access property on null or undefined at 8:22;new:true;native:3;"
     expect(out).toBe("types:function/function/function;own:true;meta:join/1;new:true;native:3;");
   });
 });

@@ -1,18 +1,14 @@
 {
-  "largestSccSize": 693,
+  "largestSccSize": 88,
   "sccCountOver1": 3,
   "twoWayDirEdges": {
-    "backend->ir": 115,
+    "backend->ir": 107,
     "checker->ir": 1,
-    "compiler->deadcode-elide.ts": 1,
-    "deadcode-elide.ts->compiler": 1,
     "frontend->ir": 17,
     "frontend->ts-api.ts": 2,
     "ir->backend": 25,
-    "ir->checker": 7,
+    "ir->checker": 6,
     "ir->frontend": 7,
-    "runtime->timer-capability-contract.ts": 1,
-    "timer-capability-contract.ts->runtime": 1,
     "ts-api.ts->frontend": 1
   }
 }

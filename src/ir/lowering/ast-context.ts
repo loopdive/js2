@@ -9,7 +9,6 @@ import type { ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrSourceMapDerivedSource } from "../../shared/contracts/ir-unit-inventory.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import type { CheckedBounds } from "../analysis/loop-counter.js";
 import type { EmptyArrayElementInference } from "../arrays/array-element-inference.js";
 import type {
   IrCountedStringAppendLoweringPlan,
@@ -27,13 +26,12 @@ import type { IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowerin
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ClassInitializer } from "../classes/class-initializer-units.js";
 import type { IrClassInstanceInitializer } from "../classes/class-instance-initializers.js";
-import type { CounterPlan } from "../control-flow/checked-counter-loop.js";
 import type { ResourceScope } from "../dynamic/dynamic-disposal.js";
 import type { ScopeBinding } from "../from-ast.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import type { FunctionValueLoweringPlans } from "../functions/function-object-lowering.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
-import type { IrClassShape, IrFunction, IrLabelId, IrType } from "../nodes.js";
+import type { IrClassShape, IrFunction, IrLabelId, IrType, IrValueId } from "../nodes.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
 import type { LatticeParamFacts } from "../numeric/lattice-param-facts.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -182,12 +180,14 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
    */
   readonly oracle?: TypeOracle;
   /**
-   * (#3765) Direct-codegen's whole-program proof that an implicit-any local
-   * always contains a number. IR consumes the same proof before rejecting an
-   * unboxed f64 local: the checker type remains `any` for ordinary JavaScript
-   * even when every definition is grounded numeric.
+   * (#2782, #3765) Whether a local whose value lowered to an unboxed scalar surely holds a number, or a boolean where the
+   * scalar is one; only a pipeline that coerces an `any` to a scalar has to ask (`legacy/ir-bridge/scalar-local-proof.ts`).
    */
-  readonly numericLocalScalarForDecl?: (decl: ts.VariableDeclaration) => "number" | undefined;
+  readonly scalarLocalProof?: (
+    declaration: ts.VariableDeclaration,
+    kind: "f64" | "i32",
+    isBound: (name: string) => boolean,
+  ) => boolean;
   /**
    * #1586: module-global allocation-site registry. When supplied, the builder,
    * and that of every lifted closure on the same registry, mints a stable `AllocSiteId` for every value-creating instr (object.new,
@@ -285,10 +285,12 @@ export interface LowerCtx
       | "resolver"
       | "checker"
       | "oracle"
-      | "numericLocalScalarForDecl"
+      | "scalarLocalProof"
       | "hostDynamicClassMethodNames"
       | "allocRegistry"
     > {
+  /** The key already evaluated by the guard of a projected row. */
+  readonly evaluatedKey?: { expression: ts.Expression; value: IrValueId };
   readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;
@@ -341,9 +343,6 @@ export interface LowerCtx
    * observes the promotion. Absent for nested-function / closure contexts.
    */
   readonly i32Slots?: ReadonlySet<ts.VariableDeclaration>;
-  /** (#3760) `i32Slots` and `i32PureNames` under the bounds a loop's copy has checked, and those bounds. */
-  readonly planCounters?: (checked: CheckedBounds) => CounterPlan;
-  readonly checkedBounds?: CheckedBounds;
   /**
    * #3502 conservative ownership proof for string builders. Each symbol is a
    * fresh empty-string `let` whose loop-local uses are discarded `+=` writes

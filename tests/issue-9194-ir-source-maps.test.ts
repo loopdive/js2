@@ -98,8 +98,9 @@ describe("source maps on the IR path (#9194)", () => {
     expect(sources.map((source) => files[source as keyof typeof files])).toEqual(sourcesContent);
     const frames = (await overflow(result)).filter((place) => place !== undefined);
     expect(frames.length).toBeGreaterThan(5);
-    // `twice` may be inlined into `down`, whose frame then shows either line.
-    expect(new Set([...frames, "./other.ts:5"])).toEqual(new Set(["./main.ts:10", "./other.ts:5"]));
+    // The innermost frame is wherever the stack happened to end. `twice` may be inlined into `down`, whose frame then
+    // shows either line.
+    expect(new Set([...frames.slice(1), "./other.ts:5"])).toEqual(new Set(["./main.ts:10", "./other.ts:5"]));
   });
 
   it.each(BACKENDS)("generates the same code with and without a map: %o", async (backend) => {

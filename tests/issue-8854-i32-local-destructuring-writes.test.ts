@@ -8,11 +8,11 @@ import { compile } from "../src/index.js";
 import { collectI32CoercedLocals } from "../src/ir/analysis/i32-coerced-locals.js";
 import { ts } from "../src/ts-api.js";
 
-async function runMain(body: string, experimentalIR?: false): Promise<number> {
+async function runMain(body: string): Promise<number> {
   const source = `export function main(): number { ${body} }`;
-  const result = await compile(source, { fileName: "test.ts", target: "standalone", experimentalIR });
+  const result = await compile(source, { fileName: "test.ts", target: "standalone" });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await WebAssembly.instantiate(result.binary);
   return (instance.exports.main as () => number)();
 }
 
@@ -58,12 +58,10 @@ describe("#8854 — which locals the analysis promotes", () => {
 });
 
 describe("#8854 — a destructuring write keeps a local out of an i32 slot", () => {
-  for (const experimentalIR of [undefined, false] as const) {
-    const pipeline = experimentalIR === false ? "legacy" : "default";
-    for (const [body, expected] of CASES) {
-      it(`${pipeline}: ${body}`, async () => {
-        expect(await runMain(body, experimentalIR)).toBe(expected);
-      });
-    }
+  const pipeline = "default";
+  for (const [body, expected] of CASES) {
+    it(`${pipeline}: ${body}`, async () => {
+      expect(await runMain(body)).toBe(expected);
+    });
   }
 });

@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NONE } from "../packed/packed-function.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type {
-  NativeStringValueBuffer,
-  NativeStringValueDemands,
-  NativeStringValueOwnerIndex,
-  NativeStringValueView,
+import {
+  occurrenceAt,
+  occurrenceBuffer,
+  type NativeStringValueBuffer,
+  type NativeStringValueDemands,
+  type NativeStringValueOwnerIndex,
+  type NativeStringValueView,
 } from "./native-string-value-demands.js";
 
 export interface NativeValueOccurrence {
@@ -30,6 +33,19 @@ export function nativeValueBufferSelected(
   return buffer.root.kind === "block" || buffer.root.kind === asyncRoot;
 }
 
+/** The instruction that produces each value of one owner in one representation. */
+export interface NativeValueDefinitions {
+  get(value: IrValueId): NativeValueOccurrence | undefined;
+}
+
+interface OwnerDefinitions extends NativeValueDefinitions {
+  /** Whether two instructions produce one value. */
+  readonly isAmbiguous: boolean;
+}
+
+/** Asked for the same owner by several requirements, and for each value that one of them has to prove. */
+const known = new WeakMap<NativeStringValueOwnerIndex, Map<string, OwnerDefinitions>>();
+
 /** Index value-producing instructions in one owner's current representation. */
 export function indexNativeValueDefinitions(
   demands: NativeStringValueDemands,
@@ -38,24 +54,64 @@ export function indexNativeValueDefinitions(
   view: NativeStringValueView,
   ambiguous: () => never,
   representation: NativeValueRepresentation = "execution",
-) {
-  const definitions = new Map<IrValueId, NativeValueOccurrence>();
-  for (const occurrence of index.occurrences.get(unit)!) {
-    const row = demands.occurrences[occurrence]!;
-    const region = demands.buffers[row.bufferIndex]!;
-    if (region.view !== view || !nativeValueBufferSelected(index, region, representation)) continue;
-    if (row.instruction.result === null) continue;
-    const value = { instruction: row.instruction, occurrence };
-    if (definitions.has(row.instruction.result)) ambiguous();
-    definitions.set(row.instruction.result, value);
+): NativeValueDefinitions {
+  let ofIndex = known.get(index);
+  if (!ofIndex) known.set(index, (ofIndex = new Map()));
+  const key = `${view}:${representation}:${unit}`;
+  let definitions = ofIndex.get(key);
+  if (!definitions) ofIndex.set(key, (definitions = definitionsOfOwner(demands, index, unit, view, representation)));
+  if (definitions.isAmbiguous) ambiguous();
+  return definitions;
+}
+
+function definitionsOfOwner(
+  demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
+  unit: IrUnitId,
+  view: NativeStringValueView,
+  representation: NativeValueRepresentation,
+): OwnerDefinitions {
+  const values: IrValueId[] = [];
+  const occurrences: number[] = [];
+  let highest = -1;
+  // Neighbouring instructions share their buffer, so the buffer is asked once per run of them.
+  let buffer: NativeStringValueBuffer | undefined,
+    selected = false;
+  const range = index.ranges.get(unit)!;
+  const start = view === "program" ? range.start : range.projection;
+  const end = view === "program" ? range.projection : range.end;
+  for (let occurrence = start; occurrence < end; occurrence++) {
+    const next = occurrenceBuffer(demands, occurrence);
+    if (next !== buffer) {
+      buffer = next;
+      selected = nativeValueBufferSelected(index, buffer, representation);
+    }
+    if (!selected) continue;
+    const { result } = buffer.instructions[demands.occurrences.instructionIndices[occurrence]!]!;
+    if (result === null) continue;
+    values.push(result);
+    occurrences.push(occurrence);
+    if (result > highest) highest = result;
   }
-  return { definitions };
+  /** For each value the occurrence that produces it; numbers, since they stay for all owners of a large program. */
+  const producers = new Int32Array(highest + 1).fill(NONE);
+  let isAmbiguous = false;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row]!;
+    isAmbiguous ||= producers[value] !== NONE;
+    producers[value] = occurrences[row]!;
+  }
+  const get = (value: IrValueId): NativeValueOccurrence | undefined => {
+    const occurrence = producers[value];
+    return occurrence === undefined || occurrence === NONE ? undefined : occurrenceAt(demands, occurrence);
+  };
+  return { isAmbiguous, get };
 }
 
 /** Follow representation erasure only; a storage read or call needs a separate producer proof. */
 export function nativeValueOriginal(
   value: IrValueId,
-  definitions: ReadonlyMap<IrValueId, NativeValueOccurrence>,
+  definitions: NativeValueDefinitions,
   cyclic: () => never,
 ): NativeValueOccurrence | undefined {
   const seen = new Set<IrValueId>();

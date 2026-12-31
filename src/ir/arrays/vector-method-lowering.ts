@@ -7,7 +7,7 @@
  * no callback changes the array.
  */
 import { ts } from "../../ts-api.js";
-import { emitRelativeIndex } from "../array-methods/relative-index.js";
+import { emitRelativeRange } from "../array-methods/relative-index.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { SourceNumberVectors } from "../dynamic/source-number-vectors.js";
@@ -87,7 +87,7 @@ const lowerPush: Lowering = ({ b, vector, args, number, fitsRoom }) => {
   if (fitsRoom()) {
     emitPushInRoom(b, vector, b.emitVecLenI32(vector), value);
   } else {
-    const isFull = b.emitUnary("i32.eqz", callHelper("append", [vector, value], I32, b)!, I32);
+    const isFull = b.emitUnary("i32.eqz", callVectorHelper("append", [vector, value], I32, b)!, I32);
     when(b, isFull, () =>
       b.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(F64)), [vector, b.emitVecLenI32(vector), value], null),
     );
@@ -110,12 +110,12 @@ const lowerSlice: Lowering = (call) => slice(call, ...bounds(call, call.args));
 
 const lowerFill: Lowering = (call) => {
   const value = call.number(call.args[0]!);
-  callHelper("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
+  callVectorHelper("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
   return call.vector;
 };
 
 const lowerReverse: Lowering = ({ b, vector }) => {
-  callHelper("reverse", [vector], null, b);
+  callVectorHelper("reverse", [vector], null, b);
   return vector;
 };
 
@@ -162,8 +162,7 @@ const lowerReduce: Lowering = (call) => {
   const result = b.declareSlot("__reduced", { kind: "f64" });
   const first = args[1] && call.number(args[1]);
   if (first === undefined) {
-    const isEmpty = b.emitUnary("i32.eqz", b.emitVecLenI32(vector), I32);
-    emitThrowTypeErrorIf(b, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
+    throwIfNothingToReduce(b, b.emitUnary("i32.eqz", b.emitVecLenI32(vector), I32));
   }
   b.emitSlotWrite(result, first ?? b.emitVecGet(vector, i32(b, 0), F64, IN_BOUNDS));
   visit(
@@ -173,6 +172,10 @@ const lowerReduce: Lowering = (call) => {
   );
   return b.emitSlotRead(result);
 };
+
+/** For a `reduce` that has no value to start with. */
+export const throwIfNothingToReduce = (b: IrFunctionBuilder, isEmpty: IrValueId): void =>
+  emitThrowTypeErrorIf(b, isEmpty, "Reduce of empty array with no initial value", REALM_TYPE_ERROR);
 
 /** A sort without a comparison function orders the elements as text. */
 const lowerSort: Lowering = (call) => {
@@ -258,23 +261,19 @@ function bounds(
 ): readonly [start: IrValueId, end: IrValueId] {
   // The arguments are evaluated before the method reads the length: one may change the array.
   const [start, end] = args.map(number);
-  const length = b.emitVecLenI32(vector);
-  const placeOf = (index: IrValueId): IrValueId => {
-    const place = emitRelativeIndex(b, index, length);
-    return b.emitSelect(b.emitBinary("i32.lt_s", place, length, I32), place, length, I32);
-  };
-  return [start === undefined ? i32(b, 0) : placeOf(start), end === undefined ? length : placeOf(end)];
+  return emitRelativeRange(b, { start, end }, b.emitVecLenI32(vector));
 }
 
 function slice({ b, vector }: VectorCall, start: IrValueId, end: IrValueId): IrValueId {
-  return callHelper("slice", [vector, start, end], NUMBERS, b)!;
+  return callVectorHelper("slice", [vector, start, end], NUMBERS, b)!;
 }
 
 function copy(call: VectorCall): IrValueId {
   return slice(call, i32(call.b, 0), call.b.emitVecLenI32(call.vector));
 }
 
-function callHelper(
+/** Calls the helper for `operation` on vectors of f64. */
+export function callVectorHelper(
   operation: IrVectorOperation,
   operands: readonly IrValueId[],
   result: IrType | null,

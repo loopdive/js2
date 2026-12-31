@@ -73,6 +73,9 @@ export const OP = {
   i32_shr_s: 0x75,
   i32_shr_u: 0x76,
   i32_clz: 0x67,
+  i32_ctz: 0x68,
+  i32_popcnt: 0x69,
+  i32_rotl: 0x77,
   f64_eq: 0x61,
   f64_ne: 0x62,
   f64_lt: 0x63,
@@ -96,6 +99,29 @@ export const OP = {
   i32_wrap_i64: 0xa7,
   i32_trunc_f64_s: 0xaa,
   i32_trunc_f64_u: 0xab,
+  f32_eq: 0x5b,
+  f32_ne: 0x5c,
+  f32_lt: 0x5d,
+  f32_gt: 0x5e,
+  f32_le: 0x5f,
+  f32_ge: 0x60,
+  f32_abs: 0x8b,
+  f32_neg: 0x8c,
+  f32_ceil: 0x8d,
+  f32_floor: 0x8e,
+  f32_trunc: 0x8f,
+  f32_nearest: 0x90,
+  f32_sqrt: 0x91,
+  f32_add: 0x92,
+  f32_sub: 0x93,
+  f32_mul: 0x94,
+  f32_div: 0x95,
+  f32_copysign: 0x98,
+  f32_convert_i32_s: 0xb2,
+  f32_convert_i32_u: 0xb3,
+  f32_convert_i64_s: 0xb4,
+  f32_convert_i64_u: 0xb5,
+  i32_load16_s: 0x2e,
   f32_demote_f64: 0xb6,
   f64_promote_f32: 0xbb,
   // i64 comparison
@@ -113,6 +139,8 @@ export const OP = {
   // i64 arithmetic
   i64_clz: 0x79,
   i64_ctz: 0x7a,
+  i64_popcnt: 0x7b,
+  i64_rotl: 0x89,
   i64_add: 0x7c,
   i64_sub: 0x7d,
   i64_mul: 0x7e,
@@ -143,6 +171,7 @@ export const OP = {
   ref_is_null: 0xd1,
   ref_eq: 0xd3,
   ref_as_non_null: 0xd4,
+  throw_ref: 0x0a,
   br_on_non_null: 0xd6,
   ref_func: 0xd2,
   call_ref: 0x14,
@@ -156,6 +185,7 @@ export const OP = {
   i64_trunc_sat_f64_u: 0x07,
   /** SIMD prefix byte — all SIMD instructions start with 0xFD */
   simd_prefix: 0xfd,
+  atomic_prefix: 0xfe,
 } as const;
 
 /**
@@ -427,6 +457,7 @@ export const GC = {
   ref_test_null: 0x15,
   ref_cast: 0x16,
   ref_cast_null: 0x17,
+  br_on_cast: 0x18,
   any_convert_extern: 0x1a,
   extern_convert_any: 0x1b,
   ref_i31: 0x1c,
@@ -505,33 +536,4 @@ export const RELOC = {
   // R_WASM_EVENT_INDEX_LEB). This was 11, so a tag relocation written by the
   // emitter was parsed as unknown by `src/link/reader.ts` (which uses 10).
   R_WASM_TAG_INDEX_LEB: 10,
-} as const;
-
-/** Symbol flags for the linking section symbol table */
-export const SYM_FLAGS = {
-  WASM_SYM_BINDING_WEAK: 0x01,
-  WASM_SYM_BINDING_LOCAL: 0x02,
-  WASM_SYM_VISIBILITY_HIDDEN: 0x04,
-  WASM_SYM_UNDEFINED: 0x10,
-  WASM_SYM_EXPORTED: 0x20,
-  WASM_SYM_EXPLICIT_NAME: 0x40,
-  WASM_SYM_NO_STRIP: 0x80,
-} as const;
-
-/** Symbol kinds for the linking section symbol table */
-export const SYMTAB = {
-  SYMTAB_FUNCTION: 0,
-  SYMTAB_DATA: 1,
-  SYMTAB_GLOBAL: 2,
-  SYMTAB_SECTION: 3,
-  SYMTAB_EVENT: 4,
-  SYMTAB_TABLE: 5,
-} as const;
-
-/** Linking section subsection types */
-export const LINKING_SUBSECTION = {
-  WASM_SEGMENT_INFO: 5,
-  WASM_INIT_FUNCS: 6,
-  WASM_COMDAT_INFO: 7,
-  WASM_SYMBOL_TABLE: 8,
 } as const;

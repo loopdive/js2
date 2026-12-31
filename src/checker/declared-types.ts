@@ -6,20 +6,22 @@
  */
 import type { ProvenDeclaration, ProvenType } from "../shared/proven-types.js";
 import { ts } from "../ts-api.js";
+import { withFreshChecker, type OwnProgram } from "./source-program.js";
 
-const KEYWORDS: Readonly<Record<Extract<ProvenType, string>, ts.KeywordTypeSyntaxKind>> = {
-  number: ts.SyntaxKind.NumberKeyword,
-  string: ts.SyntaxKind.StringKeyword,
+const { createArrayTypeNode, createKeywordTypeNode, createTypeReferenceNode } = ts.factory;
+const NODES: Readonly<Record<Extract<ProvenType, string>, () => ts.TypeNode>> = {
+  any: () => createKeywordTypeNode(ts.SyntaxKind.AnyKeyword),
+  number: () => createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+  string: () => createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+  "number[]": () => createArrayTypeNode(NODES.number()),
 };
 
 /** The type's node behind `end`, where it has no text. */
 function typeNodeAt(type: ProvenType, end: number, parent: ts.Node): ts.TypeNode {
-  const node =
-    typeof type === "string"
-      ? ts.factory.createKeywordTypeNode(KEYWORDS[type])
-      : ts.factory.createTypeReferenceNode(type.typedArray);
+  const node = typeof type === "string" ? NODES[type]() : createTypeReferenceNode(type.typedArray);
   // The checker takes a name without text for a missing one.
   if (ts.isTypeReferenceNode(node)) placed(node.typeName, node, end - 1, end);
+  if (ts.isArrayTypeNode(node)) placed(node.elementType, node, end, end);
   return placed(node, parent, end, end);
 }
 
@@ -30,17 +32,14 @@ function placed<T extends ts.Node>(node: T, parent: ts.Node, pos: number, end: n
 
 /** `program` with the declarations of its own files typed as `proven`. The files are the same objects. */
 export function withDeclaredTypes(
-  program: ts.Program,
+  program: OwnProgram,
   host: ts.CompilerHost,
   proven: readonly ProvenDeclaration[],
-): ts.Program {
+): OwnProgram {
   if (proven.length === 0) return program;
   for (const { declaration, type } of proven) {
     const end = ts.isParameter(declaration) ? declaration.name.end : declaration.parameters.end;
     (declaration as { type?: ts.TypeNode }).type = typeNodeAt(type, end, declaration);
   }
-  return ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), {
-    ...host,
-    getSourceFile: (name) => program.getSourceFile(name),
-  });
+  return withFreshChecker(host, program);
 }

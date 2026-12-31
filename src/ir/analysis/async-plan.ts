@@ -15,7 +15,6 @@
  * consume an IrAsyncPlan.
  */
 
-import { bytesDigest } from "../../shared/contracts/text-digest.js";
 import { collectUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import {
@@ -632,30 +631,4 @@ export function createIrAsyncPlan(plan: IrAsyncPlan): IrAsyncPlan {
   const canonical = canonicalPlanInput(plan);
   assertIrAsyncPlan(canonical);
   return clonePlanData(canonical) as IrAsyncPlan;
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "bigint") return `{"$bigint":${JSON.stringify(value.toString(10))}}`;
-  if (typeof value === "number") {
-    if (Object.is(value, -0)) return `{"$number":"-0"}`;
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-    .join(",")}}`;
-}
-
-/** Target-independent serialization used by readiness and differential gates. */
-export function serializeIrAsyncPlan(plan: IrAsyncPlan): string {
-  return canonicalJson(createIrAsyncPlan(plan));
-}
-
-/** Stable content fingerprint (FNV-1a-64; identity aid, not a security hash). */
-export function hashIrAsyncPlan(plan: IrAsyncPlan): string {
-  return `ir-async-plan:v1:${bytesDigest(new TextEncoder().encode(serializeIrAsyncPlan(plan)))}`;
 }

@@ -5,7 +5,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { rangeError, type RealmErrorMessage } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** max(0, `value`) into `result` (NaN gives 0). */
 export function nonNegative(
@@ -25,6 +26,28 @@ export function nonNegative(
       result,
       F64,
     ),
+  ];
+}
+
+/** ToIndex (§7.1.22) with the caller's diagnostic, without requiring the buffer family for BigInt widths. */
+export function checkedIndex(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  result: IrValueId,
+  message: RealmErrorMessage,
+): IrInstr[] {
+  if (value === undefined) return [numberConst(0, result)];
+  const [whole, zero, max, below, above, outside] = Array.from({ length: 6 }, b.fresh);
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    numberConst(0, zero),
+    numberConst(Number.MAX_SAFE_INTEGER, max),
+    booleanOf("f64.lt", whole, zero, below),
+    booleanOf("f64.lt", max, whole, above),
+    booleanOf("i32.or", below, above, outside),
+    statementIf(outside, rangeError({ ...b, carrier: CARRIER }, message)),
+    ...nonNegative(b, whole, result),
   ];
 }
 

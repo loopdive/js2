@@ -29,12 +29,13 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "wasi" });
   expect(r.success).toBe(true);
   // Standalone / WASI Error path requires no host imports — instantiate clean.
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test?: () => number }).test!();
 }
 

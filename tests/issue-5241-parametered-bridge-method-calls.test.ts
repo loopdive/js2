@@ -53,15 +53,38 @@
 // same program must keep working, since the fix DECLINES the extern binding for
 // these names program-wide and lets the runtime-shape dispatch resolve them.
 
-import { describe, expect, it } from "vitest";
+import { describe } from "vitest";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
-import { compileMulti, compileProject, instantiateLinkedProject } from "../src/index.js";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+describe("#5241 builtin-colliding class method names on an any-typed receiver", () => {
+  itAnswersAsNode([
+    [
+      "the single-module lane calls the class method, not the extern builtin",
+      {
+        "/main.js": `import { K } from "./provider";
 
-const PROVIDER_SOURCE = `
-const slots = new WeakMap();
+export function staticZero() { return K.makeStatic(1).zero(); }
+export function staticAdd() { return K.makeStatic(1).add(2); }
+export function staticHas() { return K.makeStatic(1).has(2); }
+export function staticSubtract() { return K.makeStatic(1).subtract(2); }
+export function staticTwo() { return K.makeStatic(1).two(2, 3); }
+export function dynamicZero() { return K.makeDynamic(1).zero(); }
+export function dynamicAdd() { return K.makeDynamic(1).add(2); }
+export function dynamicHas() { return K.makeDynamic(1).has(2); }
+export function dynamicTwo() { return K.makeDynamic(1).two(2, 3); }
+export function staticEquals() { return String(K.makeStatic(1).equals(1)); }
+export function staticBigger() { return String(K.makeStatic(1).bigger(0)); }
+export function typedEquals() { const o = new K(); return String(o.equals(0)); }
+export function newAdd() { const o = new K(); return o.add(2); }
+export function typeofAdd() { return typeof K.makeStatic(1).add; }
+export function plainCollections() {
+  const s = new Set();
+  s.add(7);
+  const m = new Map();
+  m.set("k", 9);
+  return String(s.has(7)) + "/" + String(m.get("k")) + "/" + String(s.size);
+}`,
+        "/provider.js": `const slots = new WeakMap();
 const registry = {};
 function intrinsic(key) { return registry[key]; }
 
@@ -86,131 +109,25 @@ export class K {
   /** The minified-bundle spelling: the class arrives as a VALUE (#5239). */
   static makeDynamic(v) { const C = intrinsic("%K%"); const o = Object.create(C.prototype); slots.set(o, { v: v }); return o; }
 }
-registry["%K%"] = K;
-`;
-
-const CONSUMER_PROBES = `
-export function staticZero() { return K.makeStatic(1).zero(); }
-export function staticAdd() { return K.makeStatic(1).add(2); }
-export function staticHas() { return K.makeStatic(1).has(2); }
-export function staticSubtract() { return K.makeStatic(1).subtract(2); }
-export function staticTwo() { return K.makeStatic(1).two(2, 3); }
-export function dynamicZero() { return K.makeDynamic(1).zero(); }
-export function dynamicAdd() { return K.makeDynamic(1).add(2); }
-export function dynamicHas() { return K.makeDynamic(1).has(2); }
-export function dynamicTwo() { return K.makeDynamic(1).two(2, 3); }
-export function staticEquals() { return String(K.makeStatic(1).equals(1)); }
-export function staticBigger() { return String(K.makeStatic(1).bigger(0)); }
-export function typedEquals() { const o = new K(); return String(o.equals(0)); }
-export function newAdd() { const o = new K(); return o.add(2); }
-export function typeofAdd() { return typeof K.makeStatic(1).add; }
-export function plainCollections() {
-  const s = new Set();
-  s.add(7);
-  const m = new Map();
-  m.set("k", 9);
-  return String(s.has(7)) + "/" + String(m.get("k")) + "/" + String(s.size);
-}
-`;
-
-const EXPECTED: Record<string, unknown> = {
-  staticZero: "Z1",
-  staticAdd: "A3",
-  staticHas: "H3",
-  staticSubtract: "S-1",
-  staticTwo: "T6",
-  dynamicZero: "Z1",
-  dynamicAdd: "A3",
-  dynamicHas: "H3",
-  dynamicTwo: "T6",
-  staticEquals: "true",
-  staticBigger: "true",
-  typedEquals: "true",
-  newAdd: "A2",
-  typeofAdd: "function",
-  plainCollections: "true/9/1",
-};
-
-function readAll(exports: Record<string, unknown>): Record<string, unknown> {
-  const observed: Record<string, unknown> = {};
-  for (const name of Object.keys(EXPECTED)) {
-    try {
-      observed[name] = (exports[name] as (() => unknown) | undefined)?.();
-    } catch (error) {
-      observed[name] = `THREW: ${error instanceof Error ? error.message : String(error)}`;
-    }
-  }
-  return observed;
-}
-
-describe("#5241 — builtin-colliding class method names on an any-typed receiver", () => {
-  it("the single-module lane calls the class method, not the extern builtin", { timeout: 300_000 }, async () => {
-    const entry = "/main.js";
-    const result = await compileMulti(
-      {
-        "/provider.js": PROVIDER_SOURCE,
-        [entry]: `import { K } from "./provider";\n${CONSUMER_PROBES}`,
+registry["%K%"] = K;`,
       },
-      entry,
-      { allowJs: true, skipSemanticDiagnostics: true },
-    );
-    expect(result.success).toBe(true);
-    // No package edge: the defect and the fix are module-linking-independent.
-    expect(result.linkedModules ?? []).toHaveLength(0);
-
-    // Consistency pin, not the base-failing assertion. Measured on the minimal
-    // probe (one `add` call site, the any-receiver one) base exported
-    // `__class_call_plusOne_1` for a same-arity sibling and NOTHING for `add`,
-    // because the extern arm returned before the demand was registered. THIS
-    // file also contains `newAdd()` (a typed `new K()` receiver), which demands
-    // the export by itself — so on base the export is present and only the
-    // VALUES below are wrong. Keep the pin: it fails loudly if the bridge
-    // surface ever stops being emitted for a colliding name.
-    //
-    // Deliberately NOT asserted: absence of the `env.Set_add` import. The
-    // `plainCollections` counter-control uses a genuine `new Set()`, so that
-    // import is legitimately present in this very module — which is the point:
-    // the fix declines the extern binding for the CLASS receiver while the real
-    // Set keeps it.
-    const mod = await WebAssembly.compile(result.binary as unknown as BufferSource);
-    const exportNames = WebAssembly.Module.exports(mod).map((e) => e.name);
-    expect(exportNames).toContain("__class_call_add_1");
-    expect(exportNames).toContain("__class_call_subtract_1");
-
-    const importObject = result.importObject as WebAssembly.Imports & {
-      __setInstance?: (i: WebAssembly.Instance) => void;
-    };
-    const { instance } = await WebAssembly.instantiate(result.binary as unknown as BufferSource, importObject);
-    importObject.__setInstance?.(instance);
-    (instance.exports as { __module_init?: () => void }).__module_init?.();
-    expect(readAll(instance.exports as unknown as Record<string, unknown>)).toEqual(EXPECTED);
-  });
-
-  it("a separately linked provider answers identically", { timeout: 300_000 }, async () => {
-    const root = mkdtempSync(join(tmpdir(), "issue-5241-"));
-    const packageRoot = join(root, "node_modules", "pm5241");
-    mkdirSync(packageRoot, { recursive: true });
-    writeFileSync(
-      join(packageRoot, "package.json"),
-      JSON.stringify({ name: "pm5241", version: "0.0.0", main: "index.js" }),
-    );
-    writeFileSync(join(packageRoot, "index.js"), PROVIDER_SOURCE);
-    const entry = join(root, "main.js");
-    writeFileSync(entry, `import { K } from "pm5241";\n${CONSUMER_PROBES}`);
-
-    const result = await compileProject(entry, {
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      packageCacheDir: join(root, "providers"),
-    });
-    expect(result.success).toBe(true);
-    // Load-bearing: a `bundled` plan would silently re-test the control.
-    expect({ mode: result.linkPlan?.mode, reason: result.linkPlan?.fallbackReason }).toEqual({
-      mode: "separate",
-      reason: undefined,
-    });
-
-    const { instance } = await instantiateLinkedProject(result);
-    expect(readAll(instance.exports as unknown as Record<string, unknown>)).toEqual(EXPECTED);
-  });
+      {
+        staticZero: [],
+        staticAdd: [],
+        staticHas: [],
+        staticSubtract: [],
+        staticTwo: [],
+        dynamicZero: [],
+        dynamicAdd: [],
+        dynamicHas: [],
+        dynamicTwo: [],
+        staticEquals: [],
+        staticBigger: [],
+        typedEquals: [],
+        newAdd: [],
+        typeofAdd: [],
+        plainCollections: [],
+      },
+    ],
+  ]);
 });

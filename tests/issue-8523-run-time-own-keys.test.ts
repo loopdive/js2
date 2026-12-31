@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
-const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
 /** `get` and `define` called through a value, and `key`, which no constant names. */
 const PRELUDE = `var get = [Object.getOwnPropertyDescriptor, Object.keys][0], define = [Object.defineProperty, Object.keys][0];
@@ -126,6 +125,10 @@ var out = [has(Object.prototype, "stack"), has(Object.prototype, "captureStackTr
 define(Function.prototype, "stack", { value: 5, configurable: true });
 out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototype, "stack").value;`,
     ],
+    [
+      "the list of every key of a prototype read off a value",
+      "var out = String(Object.getOwnPropertyNames(Object.getPrototypeOf({ a: 1 })).length);",
+    ],
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it.each([
@@ -133,11 +136,6 @@ out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototy
       "a Function.prototype method the source does not spell",
       'var out = typeof get(Function.prototype, key("ca", "ll"));',
       FUNCTION_PROTOTYPE_OWN,
-    ],
-    [
-      "the list of every key of a prototype read off a value",
-      "var out = String(Object.getOwnPropertyNames(Object.getPrototypeOf({ a: 1 })).length);",
-      ROOT_OWN,
     ],
   ])(
     "ends at the run-time abort for %s",

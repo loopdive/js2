@@ -39,9 +39,14 @@ import {
 } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
-import { declaredClassReads, exportsClass, innerNameReads } from "./class-binding-reads.js";
+import {
+  declaredClassReads,
+  exportsClass,
+  innerNameReads,
+  keepsInnerName,
+  readsAfterDefinition,
+} from "./class-binding-reads.js";
 import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import {
   exportLeavesProgram,
   exportsCarriers,
@@ -80,7 +85,7 @@ export interface ClassValueProgram {
   readonly identity: IrPlanningIdentityContext;
   /** Closures are function objects: the standalone native lane (`source-dynamic-contracts.ts`). */
   readonly functionObjects: boolean;
-  /** The sources that are a literal eval's or `Function` site's text: what they read, no rule here sees. */
+  /** The sources that are a literal eval's or `Function` site's text: how they read a class, no rule here sees. */
   readonly dynamicTexts: ReadonlySet<ts.SourceFile>;
   /** (#8894) What the program's `import()` calls load. */
   readonly imports: DynamicImports;
@@ -89,15 +94,20 @@ export interface ClassValueProgram {
 }
 
 /** (#7840) The first class of `file`, in source order, whose value the path does not make yet. */
-export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFile): LocatedClassRefusal | undefined {
+export function classValueRefusal(
+  program: ClassValueProgram,
+  file: ts.SourceFile,
+  programSources: readonly ts.SourceFile[],
+): LocatedClassRefusal | undefined {
   const classes: ts.ClassLikeDeclaration[] = [];
   const collect = (node: ts.Node): void => {
     if (isClassDefinition(node)) classes.push(node);
     ts.forEachChild(node, collect);
   };
   collect(file);
+  if (!classes.length) return undefined;
   // (#8373) A realm library is a program of its own. An importer may read a class its own source only exports.
-  const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
+  const sources = partOf(programSources, file);
   const alone = sources.length === 1;
   for (const node of classes) {
     const exported = exportsClass(program.checker, node);
@@ -107,6 +117,10 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   }
   return undefined;
 }
+
+/** Whether an identifier of `node` is `name`. */
+const names = (node: ts.Node, name: string): boolean =>
+  (ts.isIdentifier(node) && node.text === name) || (ts.forEachChild(node, (child) => names(child, name)) ?? false);
 
 function classRefusal(
   program: ClassValueProgram,
@@ -119,7 +133,7 @@ function classRefusal(
     code: "class-value-unsupported",
     detail: `class ${name} ${detail}`,
   });
-  const decorator = decoratorRefusal(node, sources);
+  const decorator = decoratorRefusal(node);
   if (decorator)
     return {
       code: "class-definition-evaluation",
@@ -127,12 +141,14 @@ function classRefusal(
     };
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
   const topLevel = ts.isSourceFile(node.parent);
-  // Any text may name a top-level declaration. A nested one is in the scope of direct evals alone, whose own
+  // A text may name a top-level declaration. A nested one is in the scope of direct evals alone, whose own
   // admission refuses the class as a binding it cannot read.
-  if (topLevel && sources.some((source) => program.dynamicTexts.has(source)))
+  if (topLevel && node.name && sources.some((source) => program.dynamicTexts.has(source) && names(source, name)))
     return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
   // Only a sole Script or a module graph gives a declaration a home (`declarationsReadAsValues`).
-  const startup = sources.filter((source) => !program.imports.deferred.has(source));
+  const startup = sources.filter(
+    (source) => !program.imports.deferred.has(source) && !program.dynamicTexts.has(source),
+  );
   const sharing = importingParts(startup, program.imports).find((part) => part.includes(node.getSourceFile()))!;
   if (topLevel && sharing.length > 1 && !sharing.every(ts.isExternalModule))
     return unsupported("is a Script's in a program of more than one source (#7842)");
@@ -141,9 +157,9 @@ function classRefusal(
   const heritage = heritageRefusal(program, node);
   if (heritage) return unsupported(heritage);
   const inner = innerNameReads(program.checker, node);
-  // The class's own name (§15.7.14 step 3) shares the declaration's one home, so a write would show inside too.
-  if (inner.length > 0 && ts.isClassDeclaration(node) && preparedBindingRewritten(program.checker, node.name!))
-    return unsupported("reads its name, whose binding the program writes (#7842)");
+  // Code of a heritage or a key reads the declaration's home, which is in its TDZ then: a later write would show.
+  if (topLevel && inner.some((read) => !readsAfterDefinition(read, node)) && keepsInnerName(program.checker, node))
+    return unsupported("reads its name in its heritage or a key, and the program writes its binding (#7842)");
   if (topLevel && inner.some(isInDecoratorCode) && runsInitializer(node, "static"))
     return unsupported("is read by code of its decorators, which its static elements may run (#7842)");
   if (inner.some((read) => decoratorsOf(node).some((each) => isDescendantOf(read, each))))
@@ -242,16 +258,16 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make, unless a
- * library of the program defines it as a class of JavaScript. `undefined` and any other non-constructor is
+ * (#8441) A heritage the class value does not take: a declared global that is no constructor of the realm, unless a
+ * library of the program defines it as a class of JavaScript. Of a realm constructor whose object `super(…)` does not
+ * make (`Function`, #9317), only that call is the run-time abort. `undefined` and any other non-constructor is
  * ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no `prototype`; where the program gives it
- * one, only `super(…)` is the run-time abort.
+ * one, only `super(…)` aborts too.
  */
 function heritageRefusal({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage || !ts.isIdentifier(heritage)) return undefined;
-  const ctor = realmConstructorId(heritage.text);
-  if (ctor && ctor.family !== "function") return undefined;
+  if (realmConstructorId(heritage.text)) return undefined;
   const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
   return declarations.length > 0 &&
     declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile) &&

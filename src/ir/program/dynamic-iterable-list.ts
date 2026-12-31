@@ -7,7 +7,7 @@
  * general `new`. So the program writes it once, as a shared function ({@link listedOrItself}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { emptyArray } from "./dynamic-array-like.js";
+import { emptyArray, unlessAppendedAtOnce } from "./dynamic-array-like.js";
 import { byIterableKind, iteratorMethodOf, notIterable } from "./dynamic-for-of.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import { forEachIterated, overIterable, type IterableConsumer, type Search } from "./dynamic-iterated-values.js";
@@ -15,7 +15,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import { sharedCall } from "./shared-function-family.js";
 import { ITERABLE_LIST_HELPER } from "./to-primitive-variants.js";
 
@@ -23,10 +23,18 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 
 /** The list of the values `values` yields. */
 export const listOf = (b: ObjectStaticBuilders): IterableConsumer => ({
-  over: (values) => (result) => [
-    ...emptyArray(b, result),
-    ...values((value, index) => [createIndex(result, index, value)]),
-  ],
+  over: (values) => (result) => {
+    const zero = b.fresh();
+    return [
+      ...emptyArray(b, result),
+      numberConst(0, zero),
+      ...values(
+        (value, index) => [createIndex(result, index, value)],
+        (source, end, steps) =>
+          unlessAppendedAtOnce(b, { source, from: zero, to: end, target: result, at: zero }, steps),
+      ),
+    ];
+  },
 });
 
 /** The array-like that {@link listOf} leaves in place of its list, read from the object itself. */
@@ -73,7 +81,8 @@ export const listedOrItself = (
 
 /** The list of `value` for `what`, where one that is not iterable is GetIterator's TypeError. */
 export function listOfIterable(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, what: string): Arm {
-  if (!sharesList(b, value)) return listOf(b).over((step) => forEachIterated(b, instr, value, what, step));
+  if (!sharesList(b, value))
+    return listOf(b).over((...consumer) => forEachIterated(b, instr, value, what, ...consumer));
   // A list is always a new Array, so the value itself, also NaN, is the answer for one without `@@iterator`.
   return (r) => {
     const [list, same] = [b.fresh(), b.fresh()];

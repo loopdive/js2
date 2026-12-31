@@ -7,7 +7,13 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import { arrayLength, arrayLikeObject, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import {
+  arrayLength,
+  arrayLikeObject,
+  lengthOfArrayLike,
+  requireInBounds,
+  requireMutable,
+} from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
 import { nonNegative, relativeMove, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -20,11 +26,11 @@ import { isOrdinaryObject, toObjectKinds, type CarrierKind } from "./dynamic-val
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /**
- * %TypedArray%.prototype.set (§23.2.3.26) of a TypedArray receiver: ToIntegerOrInfinity of the offset, the RangeError
- * where it is negative, (#8168) the TypeError where the receiver is out of bounds, then SetTypedArrayFromTypedArray of
- * a TypedArray source (the TypeError where it is out of bounds) and SetTypedArrayFromArrayLike of any other value,
- * ToObject first: each the RangeError where the source's length from the offset passes the receiver's end, else the
- * copy; the answer is `undefined`.
+ * %TypedArray%.prototype.set (§23.2.3.26) of a TypedArray receiver: (#9725) the TypeError where its buffer is
+ * immutable, ToIntegerOrInfinity of the offset, the RangeError where it is negative, (#8168) the TypeError where the
+ * receiver is out of bounds, then SetTypedArrayFromTypedArray of a TypedArray source (the TypeError where it is out of
+ * bounds) and SetTypedArrayFromArrayLike of any other value, ToObject first: each the RangeError where the source's
+ * length from the offset passes the receiver's end, else the copy; the answer is `undefined`.
  */
 export const typedArraySet =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
@@ -91,6 +97,7 @@ export const typedArraySet =
     };
     // ToIntegerOrInfinity, not ToIndex: an offset past 2^53 - 1 is the RangeError only after the source's length is read.
     return [
+      ...requireMutable(b, receiver),
       ...(offset === undefined ? [numberConst(0, whole)] : truncatedNumber(b, instr, offset, whole)),
       numberConst(0, zero),
       { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },

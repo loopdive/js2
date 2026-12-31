@@ -7,7 +7,7 @@
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
  * loop (`js.closure.argument-list`) asks the caller for each element ({@link listElementTest}), because Get and the
- * key's string are the program's.
+ * key's string are the program's; it reads a dense array itself.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
@@ -30,7 +30,7 @@ import { functionSourceText } from "./dynamic-function-operations.js";
 import { objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
-import { I32, type Arm } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   vectorOf,
@@ -39,6 +39,7 @@ import {
   callSpliced,
   callWithList,
   closureCall,
+  rangeErrorAnswer,
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
@@ -48,12 +49,13 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   crossesRealms,
+  linksFunctionsToProxies,
   holdsOtherFunctionPrototypes,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, I32, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 
@@ -68,11 +70,8 @@ export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
   readonly test: (b: FunctionMethodBuilders, call: CallerCall) => BuiltinMethodTest;
 };
 
-/**
- * The most elements `apply` reads off an array-like; a longer one is the run-time abort (an engine's own limit is
- * above it, and its RangeError is not modelled).
- */
-const LIST_LIMIT = 10_000;
+/** The most elements `apply` reads off an array-like: about V8's own limit, whose RangeError a longer one throws. */
+const LIST_LIMIT = 120_000;
 
 type ReceiverSite = Pick<InPlaceCall, "instr" | "receiver">;
 
@@ -87,7 +86,7 @@ function whereCallable(b: ObjectStaticBuilders, call: ReceiverSite, then: Arm, r
 /** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed: a proxy has no text of its own. */
 export function functionToString(b: ObjectStaticBuilders, site: ReceiverSite, result: IrValueId): IrInstr[] {
   const unknown: Arm = (r) => b.abort(site.instr, "Function.prototype.toString without source", r);
-  return whereCallable(b, site, functionSourceText(b, site.receiver, unknown), result);
+  return whereCallable(b, site, functionSourceText(b, site.instr, site.receiver, unknown), result);
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -149,8 +148,8 @@ function listElementTest(
  * §7.3.19 CreateListFromArrayLike(argArray) as the dispatcher's argument list, then `then` over it: an object's or a
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). A
- * list above {@link LIST_LIMIT} is the run-time abort, as is (#8720) every list where no caller is installed to read its
- * elements.
+ * list above {@link LIST_LIMIT} is a RangeError. (#8720) Where no caller is installed to read the elements, every list
+ * is the run-time abort.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -178,7 +177,7 @@ export function withArgumentList(
       b.branch(
         short,
         (s) => listOf(count, s),
-        (s) => b.abort(instr, `an argument list of more than ${LIST_LIMIT} elements`, s),
+        (s) => rangeErrorAnswer(b, instr, "Maximum call stack size exceeded", s),
         r,
         CARRIER,
       ),
@@ -230,9 +229,10 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
 /**
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's, (#8368) another function kind's or (#9189) a changed one
- * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object or null. Any
- * other prototype is the run-time abort. (#8781) Where the program makes realms, the fresh one's is the reading realm's,
- * so every bound function is linked ({@link linkPrototype}).
+ * needs a link ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, an ordinary object, null or,
+ * (#9756) where functions may inherit from one, a proxy. Any other prototype is the run-time abort. (#8781) Where the
+ * program makes realms, the fresh one's is the reading realm's, so every bound function is linked
+ * ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -248,12 +248,12 @@ function targetPrototype(
   const inherits =
     (bound: IrValueId): Arm =>
     (r) => [linkPrototype(bound, prototype), carried(bound, r)];
-  const unsupported: Arm = (r) =>
-    b.abort(instr, "bind of a function whose [[Prototype]] is no function, ordinary object or null", r);
+  const unsupported: Arm = (r) => b.abort(instr, "bind of a function whose [[Prototype]] the realm cannot link", r);
   const byKind =
     (bound: IrValueId) =>
     (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-      if (kind === "function" || kind === "null") return inherits(bound)(r);
+      const links = kind === "function" || kind === "null" || (kind === "proxy" && linksFunctionsToProxies(b.program));
+      if (links) return inherits(bound)(r);
       if (!IS_OBJECT[kind]) return unsupported(r);
       const ordinary = b.fresh();
       return [
@@ -384,7 +384,9 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
  * tests them).
  */
 export function functionMethodRungs(program: LegalizationProgram): CallerRung[] {
-  const spelled = (name: FunctionPrototypeMethod) => program.objects.prototypeMethodNames.has(name);
+  // A conversion calls another realm's `toString` through its value (#9218).
+  const spelled = (name: FunctionPrototypeMethod) =>
+    program.objects.prototypeMethodNames.has(name) || (name === "toString" && crossesRealms(program));
   const method = (
     name: FunctionPrototypeMethod,
     algorithm: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[],

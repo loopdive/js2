@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 type Lane = "native-first" | "standalone" | "wasi";
 
@@ -41,7 +42,7 @@ async function runNativeFirst(source: string): Promise<unknown> {
 async function runStandalone(source: string): Promise<number> {
   const result = await compileLane(source, "standalone");
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as { test(): number }).test();
 }
 
@@ -149,7 +150,7 @@ describe("#7011 SharedArrayBuffer + Atomics on the native regime", () => {
     expect(await runNativeFirst(SEMANTICS)).toBe(runNode(SEMANTICS));
   });
 
-  it("Atomics.wait validates, coerces, then throws: this agent cannot suspend", async () => {
+  it("Atomics.wait validates before it coerces, and gives up after its time, as in Node", async () => {
     const source = `
       export function test(): number {
         let coerced = 0;
@@ -162,7 +163,7 @@ describe("#7011 SharedArrayBuffer + Atomics on the native regime", () => {
         return r + coerced * 100;
       }
     `;
-    expect(await runStandalone(source)).toBe(111);
+    expect(await runNativeFirst(source)).toBe(runNode(source));
   });
 
   it("BigInt64Array / BigUint64Array Atomics operate in i64 and match Node", async () => {

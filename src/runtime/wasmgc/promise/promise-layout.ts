@@ -9,6 +9,7 @@ export function createNativePromiseShape() {
   return {
     kind: "struct" as const,
     name: "$Promise",
+    role: "js-object" as const,
     fields: [
       { name: "state", type: i32, mutable: true },
       { name: "value", type: extern, mutable: true },

@@ -10,10 +10,13 @@ import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import type { WasmModule } from "../src/ir/types.js";
+import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { importCount, physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,7 +45,17 @@ async function emitted(source: string): Promise<WasmModule> {
   const result = await compileAfterRpc(source, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-  return structuredClone(emission.mock.calls.at(-1)?.[0] as WasmModule);
+  return structuredClone(lastEmitted(emission)!);
+}
+
+function callersOf(mod: WasmModule, callee: string): string[] {
+  const callers = new Set<string>();
+  for (const { name, body } of mod.functions)
+    walkInstructionDag(body, (instr) => {
+      if (instr.op === "call" && mod.functions[physicalFunctionIndex(mod, instr.funcIdx)]?.name.endsWith(callee))
+        callers.add(name);
+    });
+  return [...callers];
 }
 
 const instantiate = (mod: WasmModule) =>
@@ -62,6 +75,10 @@ it(
   "a source constructor takes the layout test and never the held built-in's identity test",
   async () => {
     const mod = await emitted(counted);
+    // The layout test only needs to exclude metadata carriers. It never needs a builtin ordinal.
+    const matchCallers = callersOf(mod, "builtins:match");
+    expect(matchCallers.length).toBeGreaterThan(0);
+    expect(matchCallers.filter((name) => name.endsWith("has-source-closure-layout"))).toEqual([]);
     const entries = (suffix: string) => {
       const fns = mod.functions.filter((fn) => fn.name?.endsWith(suffix));
       expect(fns.map((fn) => fn.name)).toHaveLength(1);
@@ -69,6 +86,7 @@ it(
     };
     entries("has-source-closure-layout");
     entries("%BigInt%:getter");
+    entries("builtins:match");
     expect(mod.functions.some((fn) => fn.name?.includes("%Symbol%"))).toBe(false);
     const exports = instantiate(mod);
     (exports.__module_init as () => void)();
@@ -76,6 +94,34 @@ it(
     // Every `new` tests the layout once; only the callee that is not a source closure (`H`) reads BigInt to compare.
     expect(count("has-source-closure-layout")).toBe(NEWS + 1);
     expect(count("%BigInt%:getter")).toBeLessThanOrEqual(2);
+    expect(count("builtins:match")).toBeLessThan(NEWS);
+  },
+  SLOW,
+);
+
+it(
+  "rejects a matching builtin from another instance when reading function slots",
+  async () => {
+    const mod = await emitted(counted);
+    for (const [name, suffix] of Object.entries({
+      builtin: "%BigInt%:getter",
+      source: "has-source-closure-layout",
+      bag: "builtins:bag",
+    })) {
+      const position = mod.functions.findIndex((fn) => fn.name.endsWith(suffix));
+      expect(position, suffix).toBeGreaterThanOrEqual(0);
+      mod.exports.push({ name, desc: { kind: "func", index: importCount(mod, "func") + position } });
+    }
+    const local = instantiate(mod);
+    const foreign = instantiate(mod);
+    const own = (local.builtin as () => unknown)();
+    const other = (foreign.builtin as () => unknown)();
+    const source = local.source as (v: unknown) => number;
+    const bag = local.bag as (v: unknown) => unknown;
+    expect(source(own)).toBe(0);
+    expect(source(other)).toBe(0);
+    expect(bag(own)).not.toBeNull();
+    expect(() => bag(other)).toThrow(WebAssembly.Exception);
   },
   SLOW,
 );
@@ -92,7 +138,10 @@ it(
   "without BigInt, Symbol, bind or Reflect.construct a program gets no layout test",
   async () => {
     const mod = await emitted(neither);
-    expect(mod.functions.some((fn) => fn.name?.endsWith("has-source-closure-layout"))).toBe(false);
+    // The conversion of a function to a primitive value, which the sum asks for, takes one of its own.
+    expect(callersOf(mod, "has-source-closure-layout").filter((name) => !name.startsWith("__to_primitive"))).toEqual(
+      [],
+    );
     expect(() => (instantiate(mod).__module_init as () => void)()).not.toThrow();
   },
   SLOW,

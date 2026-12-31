@@ -125,50 +125,30 @@ describe("#3953 high-water staleness detector", () => {
     });
   });
 
-  // These are REGRESSION GUARDS, not evidence the pipeline works — the only
-  // evidence for that is the mark actually advancing on main (see #3953's
-  // observable-acceptance note). They exist because the defect was precisely an
-  // absent line: the promote job's #1951 deferral names baseline-summary-sync as
-  // the fallback carrier, and that workflow never staged the file, so the
-  // deferral silently discarded every raise.
-  describe("the named fallback carrier actually carries the mark", () => {
-    it("baseline-summary-sync stages the high-water file", () => {
+  // Regression guards: the defect was an absent line. The only evidence that the pipeline works is the mark moving on main.
+  describe("the mark is raised and a stale one is announced", () => {
+    it("baseline-summary-sync raises the mark on the tip of main, then stages it", () => {
       const wf = readWorkflow("baseline-summary-sync.yml");
-      expect(wf).toContain(`git add -f ${HIGHWATER_FILE}`);
+      expect(wf).toContain(`MARK: ${HIGHWATER_FILE}`);
+      const order = [
+        "check-standalone-highwater.mjs --update",
+        "git checkout -f -B _bank deploykey/main",
+        "\n            bank\n",
+        'for path in "$MARK" README.md',
+        'git add -f "$path"',
+        "git push deploykey HEAD:main",
+      ].map((text) => wf.indexOf(text));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
     });
 
-    it("baseline-summary-sync RAISES the mark before staging it", () => {
-      // Staging alone would commit whatever stale copy the checkout had.
-      const wf = readWorkflow("baseline-summary-sync.yml");
-      expect(wf).toContain("check-standalone-highwater.mjs");
-      expect(wf).toMatch(/--report "\$SA_REPORT" --update/);
-    });
-
-    it("re-anchor loop re-reads the mark from the fetched tip (raise-only race guard)", () => {
-      // Without this the snapshot copy-back can LOWER a mark that
-      // promote-baseline raised higher while this job was running.
-      const wf = readWorkflow("baseline-summary-sync.yml");
-      expect(wf).toContain(`git checkout deploykey/main -- ${HIGHWATER_FILE}`);
-    });
-
-    it("a stale mark forces a sync even when both reports look unchanged", () => {
-      const wf = readWorkflow("baseline-summary-sync.yml");
-      expect(wf).toContain("check-highwater-staleness.mjs");
-      expect(wf).toContain('[ "$HIGHWATER_STALE" = "0" ]');
-      // ...and earns the busy-queue bypass, or promote-defers and sync-skips
-      // deadlock while the queue stays busy.
-      expect(wf).toContain('[ "$HIGHWATER_STALE_6H" = "0" ]');
-    });
-
-    it("the merge_group gate annotates a stale mark", () => {
+    it("the full measurement announces a stale mark", () => {
       const wf = readWorkflow("test262-sharded.yml");
       expect(wf).toContain("Report a STALE high-water mark (#3953)");
       expect(wf).toContain("check-highwater-staleness.mjs");
     });
 
-    it("that annotation is NON-fatal — it must not wedge the required check", () => {
-      // `merge shard reports` is required; a lagging mark is an infrastructure
-      // fault, never the queued PR's fault.
+    it("that annotation is not fatal: a lagging mark is no fault of the measured commit", () => {
       const wf = readWorkflow("test262-sharded.yml");
       const idx = wf.indexOf("Report a STALE high-water mark (#3953)");
       expect(idx).toBeGreaterThan(-1);

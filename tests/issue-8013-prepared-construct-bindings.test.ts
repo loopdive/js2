@@ -6,6 +6,7 @@ import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 function instantiate(binary: Uint8Array) {
   const compiled = new WebAssembly.Module(Uint8Array.from(binary));
@@ -38,7 +39,7 @@ async function compare(source: string, modes: readonly number[]) {
   const wasm = instantiate(result.binary);
   for (const mode of modes) check(wasm, mode);
   const countEntries = (...names: string[]) => {
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     const mod = structuredClone(captured);
     for (const name of names) {

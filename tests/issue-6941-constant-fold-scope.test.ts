@@ -5,16 +5,8 @@
  * `new Map(entries)` makes through `Map.prototype.set` too, because wall-clock limits flake.
  */
 import { expect, it, vi } from "vitest";
-
-import {
-  asBlockId,
-  asValueId,
-  irVal,
-  verifyIrFunction,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-} from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -98,9 +90,11 @@ function mapWrites(fn: IrFunction): number {
   }
 }
 
-it("writes each constant once, however many buffers follow it", () => {
-  expect(mapWrites(pairs(50))).toBe(100);
-  expect(mapWrites(pairs(400))).toBe(800);
+it("writes no table for a buffer, however many constants stand in front of it", () => {
+  // The first run gives numbers to the names, types and operations; behind it, only each new constant takes an entry.
+  mapWrites(pairs(1));
+  expect(mapWrites(pairs(50))).toBe(49);
+  expect(mapWrites(pairs(400))).toBe(350);
 });
 
 it.each([
@@ -143,4 +137,32 @@ it("takes the arm that a constant decides where it is asked to, and retires the 
   expect(constantFold(fn, registry)).toBe(fn);
   expect(constantFold(fn, registry, "take-arm").blocks[0]!.instrs).toEqual([always, taken]);
   expect([taken, dropped].map(({ alloc }) => registry.resolve(alloc)?.id)).toEqual([taken.alloc, undefined]);
+});
+
+it.each([
+  [2, "a"],
+  [0, "b"],
+])("takes the arm of an i32 condition of %i (#9139)", (value, arm) => {
+  const always: IrInstr = { ...constant(CONDITION, 1), value: { kind: "i32", value }, resultType: I32 };
+  const fn = { ...functionOf([always, branch([text(1, "a")], [text(1, "b")])], 2), params: [] };
+  expect(constantFold(fn, undefined, "take-arm").blocks[0]!.instrs).toEqual([always, text(1, arm)]);
+});
+
+it("knows the condition of a branch in its arms, however deep, and not behind it (#9139)", () => {
+  const onOther = (then: IrInstr[]): IrInstr => ({ ...branch(then), cond: asValueId(1) }) as IrInstr;
+  const asked = branch([constant(2, 2)], [constant(3, 3)]);
+  const [inThen, inElse] = [asked, asked].map((nested) => [constant(4, 4), onOther([nested]), nested]);
+  const fn: IrFunction = { ...functionOf([branch(inThen, inElse), asked], 5) };
+  const [first, behind] = constantFold(fn, undefined, "take-arm").blocks[0]!.instrs;
+  const taken = (id: number) => [constant(4, 4), onOther([constant(id, id)]), constant(id, id)];
+  expect(first).toEqual(branch(taken(2), taken(3)));
+  expect(behind).toBe(asked);
+  expect(constantFold(fn)).toBe(fn);
+});
+
+it("does not take an arm that jumps, and still knows the condition behind it (#9139)", () => {
+  const jump = { kind: "br.label", label: 0, mode: "break", result: null, resultType: null } as unknown as IrInstr;
+  const jumps = branch([constant(1, 1), jump]);
+  const fn = functionOf([branch([jumps, branch([constant(2, 2)], [constant(3, 3)])])], 4);
+  expect(constantFold(fn, undefined, "take-arm").blocks[0]!.instrs).toEqual([branch([jumps, constant(2, 2)])]);
 });

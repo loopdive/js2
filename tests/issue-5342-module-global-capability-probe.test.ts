@@ -35,6 +35,7 @@
 // The script-goal control at the bottom is not decoration: it is the half of
 // #4500 this change must NOT take away.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
@@ -106,15 +107,8 @@ describe("#5342 module-scope capability probe over globalThis", () => {
     // the id was boxed as a number and unboxed as a symbol → 0).
     expect((exports.probedSymbolText as () => string)()).toBe("Symbol(a)");
 
-    // Anti-vacuity for C1 — this is the SCOPING proof, and it deliberately
-    // pins behaviour that is still wrong per §16.2.1.6.4: a NON-self-referential
-    // read of the same name keeps #4500 Slice A's answer (the module global), so
-    // `typeof globalThis.symbol` is still "symbol" rather than "undefined".
-    // A broader module-goal gate that fixed that too was measured first and
-    // withdrawn — it moved 31 test262 Temporal rows in the merge_group for no
-    // additional win here. If this row ever flips to "undefined", the gate has
-    // widened beyond the self-referential initializer and needs re-measuring.
-    expect((exports.moduleVarIsNotAGlobalProperty as () => string)()).toBe("symbol");
+    // §16.2.1.6.4: a variable of a module is no property of the global object.
+    expect((exports.moduleVarIsNotAGlobalProperty as () => string)()).toBe("undefined");
     expect((exports.unshadowedGlobalStillReads as () => number)()).toBe(1);
 
     // Anti-vacuity for C2: the same join with a runtime-false condition must
@@ -144,7 +138,7 @@ if (p2 !== 5) { throw new Error('globalThis["p2"] write'); }
     });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    (instance.exports as { __module_init?: () => void }).__module_init?.();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
   });
 });

@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
+const axiosFromDataURI = "tests/unit/fromDataURI.test.js";
+const axiosEstimator = "tests/unit/estimateDataURLDecodedBytes.test.js";
 
 function pin(name: string) {
   return JSON.parse(readFileSync(join(HERE, `${name}-upstream-suite-pin.json`), "utf-8"));
@@ -49,6 +51,9 @@ describe("small npm package upstream suites", () => {
       commit: "1337d6b537afb2d3f501074c8ac4ef4308221197",
       testFileCount: 49,
       registrationSites: 645,
+      nodePlatformFiles: [axiosEstimator],
+      bufferGlobalFiles: [axiosFromDataURI],
+      selectedFiles: expect.arrayContaining([axiosEstimator, axiosFromDataURI]),
     });
     expect(pin("prettier")).toMatchObject({
       tag: "3.8.1",
@@ -109,6 +114,7 @@ describe("small npm package upstream suites", () => {
       commit: "c63de15a992d37f0d6cec03ac7631872838602cb",
       testFileCount: 256,
       registrationSites: 1761,
+      selectedRegistrationSites: 55,
     });
     expect(pin("uuid")).toMatchObject({
       tag: "v14.0.1",
@@ -168,6 +174,14 @@ describe("small npm package upstream suites", () => {
     });
     expect(report.compile).toMatchObject({ modules: 33, succeeded: 33, validated: 33 });
     expect(report.results).toMatchObject({ scored: 231 });
+    for (const [file, count] of [
+      [axiosEstimator, 5],
+      [axiosFromDataURI, 12],
+    ] as const) {
+      const cases = report.results.tests.filter((test: { file: string }) => test.file === file);
+      expect(cases).toHaveLength(count);
+      expect(cases.every((test: { status: string }) => test.status === "passed")).toBe(true);
+    }
     expect(report.results.passed).toBeGreaterThanOrEqual(21);
   });
 
@@ -322,20 +336,33 @@ describe("small npm package upstream suites", () => {
   });
 
   const typescriptHeavy = process.env.DOGFOOD_TYPESCRIPT_UPSTREAM_SUITE === "1" ? it : it.skip;
-  typescriptHeavy("runs TypeScript's original base64 and bigint units", { timeout: 600_000 }, async () => {
+  typescriptHeavy("runs TypeScript's original utility, path, core and semver units", { timeout: 600_000 }, async () => {
     const report = await run("typescript");
     expect(report.extraction).toMatchObject({
       filesSeen: 256,
-      filesSelected: 3,
-      filesDeferred: 253,
-      testsRegistered: 11,
-      nativePassed: 11,
+      filesSelected: 7,
+      filesDeferred: 249,
+      testsRegistered: 731,
+      nativePassed: 731,
       nativeFailed: 0,
     });
-    expect(report.extraction.unavailableInfra).toBe(1750);
-    expect(report.compile).toMatchObject({ modules: 3, succeeded: 3, validated: 3 });
-    expect(report.results).toMatchObject({ scored: 11, passed: 11, failed: 0, runtimeFailed: 0 });
-    expect(report.results.tests).toHaveLength(11);
+    expect(report.extraction.unavailableInfra).toBe(1706);
+    expect(report.compile).toMatchObject({ modules: 7, succeeded: 7, validated: 7 });
+    expect(report.results).toMatchObject({ scored: 731, passed: 731, failed: 0, runtimeFailed: 0 });
+    expect(report.results.tests).toHaveLength(731);
+    const counts = new Map<string, number>();
+    for (const test of report.results.tests) {
+      counts.set(test.file, (counts.get(test.file) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(counts)).toEqual({
+      "src/testRunner/unittests/base64.ts": 1,
+      "src/testRunner/unittests/comments.ts": 3,
+      "src/testRunner/unittests/compilerCore.ts": 11,
+      "src/testRunner/unittests/convertToBase64.ts": 5,
+      "src/testRunner/unittests/parsePseudoBigInt.ts": 5,
+      "src/testRunner/unittests/paths.ts": 14,
+      "src/testRunner/unittests/semver.ts": 692,
+    });
     expect(report.results.tests.every((test: { status: string }) => test.status === "passed")).toBe(true);
   });
 });

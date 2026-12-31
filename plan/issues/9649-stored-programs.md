@@ -3,15 +3,14 @@ id: 9649
 title: "js2 --cache: a program that did not change is not compiled again"
 status: done
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: medium
 feasibility: easy
 reasoning_effort: medium
 task_type: performance
 area: compiler
 goal: performance
-depends_on: [9643]
 related: [9437, 9482]
 ---
 
@@ -24,8 +23,8 @@ one line, several seconds for a file of a few hundred lines.
 
 ## Implementation Plan
 
-- One store: `answersIn(directory)` in `cli-cache-directory.ts` is the reading and writing that the function store and the library
-  store of the command line already have. New there: reading notes the time, and `forget` removes what nobody read for a while.
+- One store: `openContentStore` in `cli-cache-directory.ts` is the reading and writing that the stores of the command line already
+  have. `src/run/program-cache.ts` adds that reading notes the time, and removes what nobody read for a month.
 - `src/run/private-folder.ts`: a folder that only this user can write to, because what is in it is run, and a key that names the
   executable. `warm-compiler.ts` had both of its own and takes them from there.
 - `src/run/stored-builds.ts`: `withStoredBuilds(build)` asks `build` only for programs that are not stored. The key is made from the

@@ -7,4 +7,5 @@ export {
   linkedModule,
   linkedTemporalLibrary,
   moduleFile,
+  temporalGlobalLibrary,
 } from "../../scripts/lib/temporal-library.mjs";

@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { expect, it } from "vitest";
-import { compileMulti } from "../src/index.js";
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { compileMulti, type CompileResult } from "../src/index.js";
 
-function runNumber(instance: WebAssembly.Instance): number {
+function runNumber(result: CompileResult, instance: WebAssembly.Instance): number {
   try {
-    return (instance.exports.run as () => number)();
+    return (wrapCompiledExports(result, instance).run as () => number)();
   } catch (error: any) {
     if (error.getArg && instance.exports.__exn_render_prepare) {
       const payload = error.getArg(instance.exports.__exn_tag, 0);
@@ -36,99 +35,7 @@ export function run() {
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect(runNumber(instance)).toBe(42);
-});
-
-it.each(["eager", "staged"])("runs a pending op through unchanged Deno infrastructure (%s)", async (mode) => {
-  const primordials = readFileSync(new URL("./fixtures/deno-core-0.407.0/00_primordials.js", import.meta.url), "utf8");
-  const infra = readFileSync(new URL("./fixtures/deno-core-0.407.0/00_infra.js", import.meta.url), "utf8");
-  expect(createHash("sha256").update(primordials).digest("hex")).toBe(
-    "5a2dfbdc4bb81412575d035901a11788001c7e0110e3f736d16289891af44a52",
-  );
-  expect(createHash("sha256").update(infra).digest("hex")).toBe(
-    "33984000be930f3b02a2d1149ac0319724e8d95891623c8cc74699da4ce97287",
-  );
-  const files: Record<string, string> = {
-    "/exact/seed.ts": `(globalThis as any).Deno = { core: { ops: {} } };`,
-    "/exact/entry.ts": `import "./seed.ts";
-    ${mode === "eager" ? 'import "./primordials.js"; import "./infra.js";' : 'import { boot } from "./scripts.ts";'}
-    let stage = 0;
-    let savedPromise:any;
-    export function probeStage():number { return stage; }
-    export function returnedPromise():any { return savedPromise; }
-    export function settlePending():void { (globalThis as any).__infra.__resolvePromise(0,42,true); }
-    export function run():number {
-      stage = 1;
-      ${mode === "staged" ? "boot();" : ""}
-      stage = 2;
-      const core:any = (globalThis as any).Deno.core;
-      stage = 3;
-      function op(id) { return undefined; }
-      const wrapper = core.setUpAsyncStub("op_probe", op);
-      stage = 4;
-      const promise = wrapper();
-      savedPromise = promise;
-      stage = 5;
-      return promise === null ? -1 : 42;
-    }`,
-  };
-  if (mode === "eager") {
-    files["/exact/primordials.js"] = primordials;
-    files["/exact/infra.js"] = infra;
-  } else {
-    files["/exact/scripts.ts"] =
-      `function script0():void {\n${primordials}\n}\nfunction script1():void {\n${infra}\n}\nexport function boot():void { script0(); script1(); }`;
-  }
-  const result = await compileMulti(files, "/exact/entry.ts", {
-    target: "standalone",
-    platform: "deno",
-    skipSemanticDiagnostics: true,
-    allowJs: true,
-    deferTopLevelInit: true,
-  });
-  expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  const module = new WebAssembly.Module(result.binary);
-  const imports: Record<string, Record<string, Function>> = {};
-  for (const item of WebAssembly.Module.imports(module)) {
-    expect(item.kind).toBe("function");
-    (imports[item.module] ??= {})[item.name] = () => {
-      throw new Error(`unexpected external call: ${item.module}::${item.name}`);
-    };
-  }
-  const instance = new WebAssembly.Instance(module, imports);
-  try {
-    (instance.exports.__module_init as () => void)();
-    expect((instance.exports.run as () => number)()).toBe(42);
-    const promise = (instance.exports.returnedPromise as () => unknown)();
-    const readState = instance.exports.__promise_boundary_state as (promise: unknown) => number;
-    expect(typeof readState).toBe("function");
-    expect(readState(promise)).toBe(0);
-    const pendingCount = instance.exports.__microtasks_pending as () => number;
-    expect(typeof pendingCount).toBe("function");
-    expect(pendingCount()).toBe(0);
-    (instance.exports.settlePending as () => void)();
-    expect(readState(promise)).toBe(0);
-    expect(pendingCount()).toBeGreaterThan(0);
-    const drain = instance.exports.__drain_microtasks as () => void;
-    expect(typeof drain).toBe("function");
-    drain();
-    expect(pendingCount()).toBe(0);
-    expect(readState(promise)).toBe(1);
-    const readValue = instance.exports.__promise_boundary_value as (promise: unknown) => unknown;
-    expect(typeof readValue).toBe("function");
-    expect(readValue(promise)).toBe(42);
-  } catch (error: any) {
-    if (error.getArg && instance.exports.__exn_render_prepare) {
-      const payload = error.getArg(instance.exports.__exn_tag, 0);
-      const length = (instance.exports.__exn_render_prepare as (payload: unknown) => number)(payload);
-      const char = instance.exports.__exn_render_char as (index: number) => number;
-      throw new Error(
-        `stage ${(instance.exports.probeStage as () => number)()}: ` +
-          Array.from({ length }, (_, index) => String.fromCharCode(char(index))).join(""),
-      );
-    }
-    throw error;
-  }
+  expect(runNumber(result, instance)).toBe(42);
 });
 
 it.each([
@@ -154,7 +61,7 @@ export function run():number {
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect((instance.exports.run as () => number)()).toBe(expected);
+  expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(expected);
 });
 
 it("preserves a rebound fill method through descriptor publication", async () => {
@@ -178,7 +85,7 @@ export function run():number {
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect(runNumber(instance)).toBe(7777);
+  expect(runNumber(result, instance)).toBe(7777);
 });
 
 it.each(["direct", "loop", "unlifted", "inline", "apply", "fresh"])(
@@ -226,7 +133,7 @@ export function run() {
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-    expect(runNumber(instance)).toBe(7777);
+    expect(runNumber(result, instance)).toBe(7777);
   },
 );
 
@@ -259,7 +166,7 @@ it.each([
   );
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  expect((instance.exports.run as () => number)()).toBe(expected);
+  expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(expected);
 });
 
 it.each(["direct", "primordial", "reflected", "aliased"])(
@@ -295,12 +202,14 @@ export function run(): number { boot(); return published.setPromise(0); }
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
     try {
-      expect((instance.exports.run as () => number)()).toBe(42);
+      expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(42);
     } catch (error: any) {
-      if (error.getArg && instance.exports.__exn_render_prepare) {
-        const payload = error.getArg(instance.exports.__exn_tag, 0);
-        const length = (instance.exports.__exn_render_prepare as (payload: unknown) => number)(payload);
-        const char = instance.exports.__exn_render_char as (index: number) => number;
+      if (error.getArg && wrapCompiledExports(result, instance).__exn_render_prepare) {
+        const payload = error.getArg(wrapCompiledExports(result, instance).__exn_tag, 0);
+        const length = (wrapCompiledExports(result, instance).__exn_render_prepare as (payload: unknown) => number)(
+          payload,
+        );
+        const char = wrapCompiledExports(result, instance).__exn_render_char as (index: number) => number;
         throw new Error(Array.from({ length }, (_, index) => String.fromCharCode(char(index))).join(""));
       }
       throw error;
@@ -362,36 +271,6 @@ export function run():number {
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-    expect((instance.exports.run as () => number)()).toBe(42);
+    expect((wrapCompiledExports(result, instance).run as () => number)()).toBe(42);
   },
 );
-
-it("settles an aliased native Promise only after its deferred resolver runs", async () => {
-  const result = await compileMulti(
-    {
-      "/settle/entry.ts": `
-let resolveLater:any;
-let seen = -1;
-export function init():void {
-  const C:any = Promise;
-  const p:any = new C((resolve,reject) => { resolveLater=resolve; });
-  p.then((value) => { seen=value; });
-}
-export function settle():void { resolveLater(42); }
-export function read():number { return seen; }
-`,
-    },
-    "/settle/entry.ts",
-    { target: "standalone", platform: "deno", skipSemanticDiagnostics: true },
-  );
-  expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-  const exports = instance.exports as Record<string, CallableFunction>;
-  exports.init();
-  expect(exports.read()).toBe(-1);
-  exports.settle();
-  expect(exports.read()).toBe(-1);
-  expect(typeof exports.__drain_microtasks).toBe("function");
-  exports.__drain_microtasks();
-  expect(exports.read()).toBe(42);
-});

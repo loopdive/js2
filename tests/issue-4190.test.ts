@@ -53,10 +53,8 @@ async function runScript(body: string): Promise<string | null> {
     allowJs: true,
     fileName: "issue-4190.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     target: "standalone",
     deferTopLevelInit: true,
-    hostBridge: "always",
   } as Parameters<typeof compile>[1]);
   expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
   // A standalone module must not need a JS host to answer a `this` question.

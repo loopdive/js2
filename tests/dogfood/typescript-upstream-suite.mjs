@@ -1,9 +1,12 @@
-// TypeScript 5.9.3 original utility and comment-scanner unit slice.
+// TypeScript 5.9.3 original utility, scanner, core, path and semver units.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import ts from "typescript";
+
+import { setupNpmCompatCatalogPackage } from "./npm-compat-catalog.mjs";
 import { setupTypescriptUpstreamSuite } from "./setup-typescript-upstream-suite.mjs";
 import {
   UPSTREAM_TEST_EXPORTS,
@@ -24,156 +27,177 @@ function moduleSpecifier(fromDirectory, target) {
   return value;
 }
 
-function extractFunction(source, marker) {
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error(`TypeScript utility marker changed: ${marker}`);
-  const open = source.indexOf("{", start);
-  if (open < 0) throw new Error(`TypeScript utility body marker changed: ${marker}`);
-  let depth = 0;
-  let quote = null;
-  let lineComment = false;
-  let blockComment = false;
-  for (let index = open; index < source.length; index++) {
-    const current = source[index];
-    const next = source[index + 1];
-    if (lineComment) {
-      if (current === "\n") lineComment = false;
-      continue;
-    }
-    if (blockComment) {
-      if (current === "*" && next === "/") {
-        blockComment = false;
-        index++;
-      }
-      continue;
-    }
-    if (quote) {
-      if (current === "\\") index++;
-      else if (current === quote) quote = null;
-      continue;
-    }
-    if (current === "/" && next === "/") {
-      lineComment = true;
-      index++;
-      continue;
-    }
-    if (current === "/" && next === "*") {
-      blockComment = true;
-      index++;
-      continue;
-    }
-    if (current === '"' || current === "'" || current === "`") {
-      quote = current;
-      continue;
-    }
-    if (current === "{") depth++;
-    else if (current === "}" && --depth === 0) return source.slice(start, index + 1);
+// Read declaration spans, preserving implementation bodies from the pinned release.
+// Only function implementations enter the projection, never overload signatures.
+function declarations(root, file, names) {
+  const path = join(root, "src", file + ".ts");
+  const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
+  const remaining = new Set(names.split(/\s+/));
+  const result = [];
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && !statement.body) continue;
+    const binding = ts.isVariableStatement(statement) ? statement.declarationList.declarations[0].name : statement.name;
+    if (binding && remaining.delete(binding.text)) result.push(statement.getText(source));
   }
-  throw new Error(`TypeScript utility function is unterminated: ${marker}`);
+  if (remaining.size) throw new Error(`Missing release declarations in ${file}: ${[...remaining].join(", ")}`);
+  return result.join("\n");
 }
 
-function extractLine(source, marker) {
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error(`TypeScript utility marker changed: ${marker}`);
-  const end = source.indexOf("\n", start);
-  return source.slice(start, end < 0 ? source.length : end);
+// These modules import their helpers through the full compiler barrel. Supply
+// the declarations below in its place, without rewriting the code under test.
+function moduleBody(root, file) {
+  const text = readFileSync(join(root, "src/compiler", file + ".ts"), "utf8");
+  const [imports, body] = text.split('from "./_namespaces/ts.js";');
+  if (!imports.startsWith("import {") || !body) throw new Error(`TypeScript imports changed in ${file}`);
+  return body;
 }
 
-function exactTypescriptProjection(utilitiesSource, scannerSource) {
-  utilitiesSource = utilitiesSource.replace(/\r\n/g, "\n");
-  scannerSource = scannerSource.replace(/\r\n/g, "\n");
-  const startMarker = "/**\n * Replace each instance of non-ascii characters";
-  const endMarker = "/** @internal */\nexport function readJsonOrUndefined";
-  const start = utilitiesSource.indexOf(startMarker);
-  const end = utilitiesSource.indexOf(endMarker, start);
-  if (start < 0 || end < 0) throw new Error("TypeScript base64 implementation markers changed");
-  const declarations = utilitiesSource.slice(start, end);
-  const parsePseudoBigInt = extractFunction(utilitiesSource, "export function parsePseudoBigInt");
-  const scannerDeclarations = [
-    extractFunction(scannerSource, "export function isWhiteSpaceLike"),
-    extractFunction(scannerSource, "export function isWhiteSpaceSingleLine"),
-    extractFunction(scannerSource, "export function isLineBreak"),
-    extractLine(scannerSource, "const shebangTriviaRegex"),
-    extractFunction(scannerSource, "function iterateCommentRanges"),
-    extractFunction(scannerSource, "export function reduceEachLeadingCommentRange"),
-    extractFunction(scannerSource, "function appendCommentRange"),
-    extractFunction(scannerSource, "export function getLeadingCommentRanges"),
-    extractFunction(scannerSource, "export function getShebang"),
-  ].join("\n\n");
-  const characterCodes = `const CharacterCodes = {
-  maxAsciiCharacter: 0x7f,
-  lineFeed: 0x0a,
-  carriageReturn: 0x0d,
-  lineSeparator: 0x2028,
-  paragraphSeparator: 0x2029,
-  nextLine: 0x0085,
-  space: 0x20,
-  nonBreakingSpace: 0x00a0,
-  enQuad: 0x2000,
-  zeroWidthSpace: 0x200b,
-  narrowNoBreakSpace: 0x202f,
-  ideographicSpace: 0x3000,
-  mathematicalSpace: 0x205f,
-  ogham: 0x1680,
-  _0: 0x30,
-  _9: 0x39,
-  A: 0x41,
-  B: 0x42,
-  F: 0x46,
-  O: 0x4f,
-  X: 0x58,
-  a: 0x61,
-  b: 0x62,
-  o: 0x6f,
-  x: 0x78,
-  asterisk: 0x2a,
-  slash: 0x2f,
-  formFeed: 0x0c,
-  byteOrderMark: 0xfeff,
-  tab: 0x09,
-  verticalTab: 0x0b,
-} as const;`;
-  const scannerTypes = `interface TextRange { pos: number; end: number; }
-export const SyntaxKind = { SingleLineCommentTrivia: 2, MultiLineCommentTrivia: 3 } as const;
-type CommentKind = typeof SyntaxKind.SingleLineCommentTrivia | typeof SyntaxKind.MultiLineCommentTrivia;
-interface CommentRange extends TextRange { hasTrailingNewLine?: boolean; kind: CommentKind; }`;
-  return `const Debug = { assert(value: boolean, message?: string) { if (!value) throw new Error(message || "Debug assertion failed"); } };\n${characterCodes}\n${scannerTypes}\n${declarations}\n${parsePseudoBigInt}\n${scannerDeclarations}`;
+const debug = `const Debug = {
+  assert(value, message) { if (!value) throw new Error(message || "Debug assertion failed"); },
+  checkDefined(value, message) { if (value == null) throw new Error(message); return value; },
+  assertNever(value) { throw new Error("Illegal value " + value); },
+};`;
+
+// One small implementation module per file keeps the unrelated compiler
+// declarations out of each compile. Node runs the same tests against the
+// unmodified npm package, independently of these projections.
+function releaseSource(root, file) {
+  const compiler = (module, names) => declarations(root, "compiler/" + module, names);
+  const core = (names) => compiler("core", names);
+  const comparison = () => compiler("corePublic", "Comparison");
+  const characters = () => compiler("types", "CharacterCodes");
+  switch (basename(file)) {
+    case "base64.ts":
+      // This file tests operation without a host. Pulling in Buffer here
+      // needlessly compiles the Node library a second time.
+      return [
+        debug,
+        compiler(
+          "utilities",
+          "getExpandedCharCodes base64Digits convertToBase64 getStringFromExpandedCharCodes base64decode",
+        ),
+      ].join("\n");
+    case "convertToBase64.ts":
+      // Compare against the Buffer call from the release's sys.ts, never
+      // against another copy of convertToBase64.
+      return [
+        debug,
+        compiler("utilities", "getExpandedCharCodes base64Digits convertToBase64"),
+        'export const sys = { base64encode: input => Buffer.from(input).toString("base64") };',
+      ].join("\n");
+    case "comments.ts":
+      return [
+        debug,
+        characters(),
+        "export const SyntaxKind = { SingleLineCommentTrivia: 2, MultiLineCommentTrivia: 3 } as const;",
+        compiler(
+          "scanner",
+          "isWhiteSpaceLike isWhiteSpaceSingleLine isLineBreak shebangTriviaRegex iterateCommentRanges reduceEachLeadingCommentRange appendCommentRange getLeadingCommentRanges getShebang",
+        ),
+      ].join("\n");
+    case "parsePseudoBigInt.ts":
+      return [debug, characters(), compiler("utilities", "parsePseudoBigInt")].join("\n");
+    case "compilerCore.ts":
+      return core(
+        "hasOwnProperty equalOwnProperties equateValues createSet unorderedRemoveItemAt contains arrayFrom isArray",
+      );
+    case "paths.ts":
+      return [
+        debug,
+        characters(),
+        comparison(),
+        core(
+          "compareStringsCaseInsensitive compareStringsCaseSensitive compareValues compareComparableValues endsWith equateStringsCaseInsensitive equateStringsCaseSensitive getStringComparer identity equateValues lastOrUndefined some startsWith toLowerCase toFileNameLowerCase fileNameLowerCaseRegExp",
+        ),
+        moduleBody(root, "path"),
+      ].join("\n");
+    case "semver.ts":
+      return [
+        debug,
+        comparison(),
+        core("compareStringsCaseSensitive compareValues compareComparableValues emptyArray every isArray map some"),
+        moduleBody(root, "semver"),
+      ].join("\n");
+    default:
+      throw new Error(`Missing TypeScript implementation for ${file}`);
+  }
 }
 
-function transformTypescriptTest(source, projectionSpecifier) {
-  return source.replace(
-    /^import\s+\*\s+as\s+ts\s+from\s+["']\.\.\/_namespaces\/ts\.js["'];?\s*$/m,
-    `import { base64decode, base64encode, convertToBase64, getLeadingCommentRanges, parsePseudoBigInt, SyntaxKind } from ${JSON.stringify(projectionSpecifier)};\nconst ts = { base64decode, base64encode, convertToBase64, getLeadingCommentRanges, parsePseudoBigInt, SyntaxKind, sys: { base64decode: (input) => base64decode(undefined, input), base64encode: (input) => base64encode(undefined, input) } };`,
-  );
+// TypeScript calls assert as both a function and an object. True and false
+// comparisons must stay strict. A merely truthy value fails assert.isTrue.
+const assertions = `const assert = Object.assign((value, message) => __qunitAssert.ok(value, message), __qunitAssert, {
+  isTrue(value, message) { __qunitAssert.strictEqual(value, true, message); },
+  isFalse(value, message) { __qunitAssert.strictEqual(value, false, message); },
+});`;
+
+function testSource(root, file, implementation) {
+  let source = readFileSync(file, "utf8").replace("../_namespaces/ts.js", implementation);
+  if (basename(file) === "semver.ts") {
+    // Use TypeScript's own table expansion and display names in the test
+    // module so that its it() sees the same registration scope in both lanes.
+    const theory = declarations(root, "harness/util", "theory formatTheoryDatum");
+    source = source.replace(
+      /import \* as Utils from "\.\.\/_namespaces\/Utils\.js";\s*import theory = Utils\.theory;/,
+      () => theory,
+    );
+  }
+  return `${UPSTREAM_TEST_SHIM}\n${assertions}\n${source}\n${UPSTREAM_TEST_EXPORTS}`;
+}
+
+// The shared summarizer walks the native registrations. An extra Wasm test
+// (even a failed one) would otherwise be invisible. Keep the original data
+// for diagnostics and fail the whole file when the two lists cannot be paired.
+export function checkedTypescriptRun(result) {
+  const { native, wasm } = result;
+  if (!wasm || wasm.fatal || native.fatal) return result;
+  const fail = (fatal) => ({ ...result, wasm: { ...wasm, fatal } });
+  if (wasm.count !== native.count) {
+    return fail(`TypeScript registered ${native.count} native tests but ${wasm.count} in Wasm`);
+  }
+  for (const [label, lane] of [
+    ["native", native],
+    ["Wasm", wasm],
+  ]) {
+    for (const key of ["names", "statuses"]) {
+      if (!Array.isArray(lane[key]) || lane[key].length !== lane.count) {
+        return fail(`TypeScript ${label} ${key} do not cover exactly ${lane.count} tests`);
+      }
+    }
+  }
+  for (let i = 0; i < native.count; ++i) {
+    if (typeof native.names[i] !== "string" || wasm.names[i] !== native.names[i]) {
+      return fail(`TypeScript test ${i} differs: native ${native.names[i]}, Wasm ${wasm.names[i]}`);
+    }
+  }
+  return result;
 }
 
 export async function runHarness({ quiet = false } = {}) {
   const log = quiet ? () => {} : (...values) => console.log(...values);
   const suite = setupTypescriptUpstreamSuite();
-  const utilitiesPath = join(suite.root, "src", "compiler", "utilities.ts");
-  const scannerPath = join(suite.root, "src", "compiler", "scanner.ts");
-  const projectionPath = join(GENERATED_ROOT, "release-utilities.ts");
-  mkdirSync(dirname(projectionPath), { recursive: true });
-  writeFileSync(
-    projectionPath,
-    exactTypescriptProjection(readFileSync(utilitiesPath, "utf-8"), readFileSync(scannerPath, "utf-8")),
-  );
+  const release = setupNpmCompatCatalogPackage("typescript");
+  if (release.version !== suite.pin.version) throw new Error("TypeScript unit and package versions differ");
+  mkdirSync(GENERATED_ROOT, { recursive: true });
   const runs = [];
 
   log(`[dogfood] typescript@${suite.pin.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
   for (const filePath of suite.selectedPaths) {
     const file = suite.relativePath(filePath);
     const generatedPath = join(GENERATED_ROOT, file);
-    const original = readFileSync(filePath, "utf-8");
-    const transformed = transformTypescriptTest(original, moduleSpecifier(dirname(generatedPath), projectionPath));
-    const source = `${UPSTREAM_TEST_SHIM}\nconst assert = __qunitAssert;\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
-    const result = await compileAndRunUpstreamModule({
-      generatedPath,
-      source,
-      timeoutMs: 240_000,
-      workerEnv: { DOGFOOD_PLATFORM: "node" },
-    });
+    const projectionPath = join(GENERATED_ROOT, basename(file));
+    writeFileSync(projectionPath, releaseSource(suite.root, file));
+    const sourceFor = (path) => testSource(suite.root, filePath, moduleSpecifier(dirname(generatedPath), path));
+    const result = checkedTypescriptRun(
+      await compileAndRunUpstreamModule({
+        generatedPath,
+        source: sourceFor(projectionPath),
+        nativeSource: sourceFor(release.entryModulePath),
+        timeoutMs: 240_000,
+        workerEnv: { DOGFOOD_PLATFORM: "node" },
+      }),
+    );
     runs.push({ file, result });
+    if (result.wasm?.fatal) log(`[dogfood] ${file}: ${result.wasm.fatal}`);
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +
         `${result.wasm?.statuses.filter(Boolean).length ?? 0}/${result.native.count} Wasm`,
@@ -201,17 +225,30 @@ export async function runHarness({ quiet = false } = {}) {
  * cannot look like an all-green result.
  */
 export function typescriptUpstreamReportSucceeded(report) {
-  const selectedFiles = report?.upstreamSuite?.selectedFiles?.length ?? 0;
+  const selected = report?.upstreamSuite?.selectedFiles;
+  const details = report?.compile?.details;
+  if (!Array.isArray(selected) || !Array.isArray(details)) return false;
+  const measured = new Set(details.map((detail) => detail?.file));
   const registered = report?.extraction?.testsRegistered ?? 0;
   const scored = report?.results?.scored ?? 0;
   const modules = report?.compile?.modules ?? 0;
   return (
-    selectedFiles === 4 &&
-    registered === 14 &&
-    scored === 14 &&
+    selected.length === 7 &&
+    new Set(selected).size === selected.length &&
+    report.extraction?.filesWithoutResult === 0 &&
+    details.length === selected.length &&
+    selected.every((file) => measured.has(file)) &&
+    details.every(
+      (detail) =>
+        detail.success === true &&
+        detail.validates === true &&
+        detail.nativeError === null &&
+        detail.runtimeError === null,
+    ) &&
+    registered === 731 &&
     report.extraction.nativePassed === registered &&
     report.extraction.nativeFailed === 0 &&
-    modules === selectedFiles &&
+    modules === selected.length &&
     report.compile.succeeded === modules &&
     report.compile.validated === modules &&
     scored === registered &&

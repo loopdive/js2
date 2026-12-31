@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9677) Keeps the machine code that V8 made of a program while it ran, so that its next run starts with it. V8 refuses
- * code of another version of itself, of other flags or for another processor; the program then runs as without it. It does
- * not notice damaged code and crashes in it, so a checksum stands before what is stored.
+ * code of another version of itself, of other flags or for another processor; the program then runs as without it.
  */
 import { createHash } from "node:crypto";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
@@ -20,11 +19,11 @@ export interface MachineCode {
 }
 
 /** The compiled `machine-code.cc`. A process can load it only from a file, which stays in `folder` for the next one. */
-export function loadMachineCode(addon: Uint8Array, folder: string): MachineCode {
+export function loadMachineCode(addon: () => Uint8Array, folder: string): MachineCode {
   const file = join(privateFolder(folder), `${executableKey("addon")}.node`);
   if (!existsSync(file)) {
     const unfinished = `${file}.${process.pid}`;
-    writeFileSync(unfinished, addon);
+    writeFileSync(unfinished, addon());
     renameSync(unfinished, file);
   }
   const loaded = { exports: {} };
@@ -32,16 +31,8 @@ export function loadMachineCode(addon: Uint8Array, folder: string): MachineCode 
   return loaded.exports as MachineCode;
 }
 
-const checksum = (bytes: Uint8Array): Buffer => createHash("sha256").update(bytes).digest();
-const CHECKSUM_LENGTH = 32;
-
-const keyOf = (binary: Uint8Array): string => executableKey("machine code", checksum(binary).toString("hex"));
-
-/** Undefined for a damaged file. */
-function undamaged(stored: Buffer): Buffer | undefined {
-  const code = stored.subarray(CHECKSUM_LENGTH);
-  return checksum(code).equals(stored.subarray(0, CHECKSUM_LENGTH)) ? code : undefined;
-}
+const keyOf = (binary: Uint8Array): string =>
+  executableKey("machine code", createHash("sha256").update(binary).digest("hex"));
 
 export function withStoredMachineCode(
   { serialize, offer }: MachineCode,
@@ -49,14 +40,13 @@ export function withStoredMachineCode(
 ): (binary: Uint8Array) => Promise<LoadedProgram> {
   return async (binary) => {
     const key = keyOf(binary);
-    const stored = cache.read(key);
-    const code = stored && undamaged(stored);
+    const code = cache.read(key);
     if (!code) {
       const module = new WebAssembly.Module(binary as BufferSource);
       // Later runs would add little: a function is optimized after it was called often, and the first run knows those.
       const finished = () => {
         const made = serialize(module);
-        if (made.length > 0) cache.write(key, Buffer.concat([checksum(made), made]));
+        if (made.length > 0) cache.write(key, made);
       };
       return { module, finished };
     }

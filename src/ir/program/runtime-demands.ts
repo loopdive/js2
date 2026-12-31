@@ -106,123 +106,6 @@ const stringConcatMany: DemandReader<{ readonly arities: readonly number[] }> = 
 };
 
 /**
- * (#3526 F2-S1) True when any of `fns` performs a string relational compare.
- *
- * The seam carries no `intrinsic` instruction — from-ast emits a plain `call`
- * through the `IR_STRING_COMPARE_FN` sentinel func-ref — so the demand is read
- * off the call population directly, the way `irGeneratorNumberBoxDemand` reads
- * the `gen.setReturn` one. The same predicate answers the freeze request and
- * the owner-local partition below, so the two can never disagree.
- */
-export const irStringCompareDemand = demandOf(stringCompare);
-
-/**
- * (#3526 F2-S3) True when any of `fns` compares two strings for equality.
- *
- * Simpler than `irStringCompareDemand`: `string.eq` IS an instruction kind, so
- * the scan is a plain kind test rather than a walk of the `call` population.
- * The same predicate answers the freeze request and the owner-local partition
- * below, so the two can never disagree.
- */
-export const irStringEqDemand = demandOf(stringEq);
-
-/**
- * (#3526 F2-S4) True when any of `fns` reads a string's `.length`.
- *
- * A plain `string.len` instruction-kind test, the twin of `irStringEqDemand`.
- * The same predicate answers the freeze request and the owner-local partition
- * below, so the two can never disagree — and it is deliberately the same
- * enumeration `prepareStrings`'s `usesStringLen` scan performs, so the freeze
- * cannot request a row for a demand the attachment pass will not find.
- */
-export const irStringLenDemand = demandOf(stringLen);
-
-/**
- * (#3526 F2-S5) Which concat MODES any of `fns` performs.
- *
- * A `string.concat` instruction-kind scan like `irStringLenDemand`, but it
- * returns a PAIR: the seam has two feature rows and the producer maps
- * `concatMode` onto one of two callable symbols
- * (`src/legacy/ir-bridge/string-support.ts`'s `irStringCallableProviderRef`), so this mirrors
- * that mapping exactly — `instr.concatMode ?? "immutable"`. A module with no
- * builder loop then freezes no `owned-append` row at all.
- *
- * The same predicate answers the freeze request and the owner-local partition
- * below, so the two can never disagree.
- */
-export const irStringConcatDemand = demandOf(stringConcat);
-
-/**
- * (#3526 F3-S1) Which host callback MAKER arms any of `fns` crosses.
- *
- * Read off `closure.new`, which is the ONLY lane-free place both arms are
- * visible: `hostOneShot` is set exclusively by `lowerHostVoidCallbackExpression`
- * for a certified void callback that is NOT `standaloneDomReusable`, and
- * `domCallbackAuthority` exclusively for one that is. The maker `call` itself
- * cannot serve as the demand, because on the exact standalone-DOM lane there is
- * no call to find — the packed closure goes straight to the DOM import — and a
- * demand only the host arm can produce would leave the dispatcher lane with no
- * frozen row for the manifest to admit it by.
- *
- * The same predicate answers the freeze request and the owner-local partition
- * below, so the two can never disagree.
- */
-export const irHostCallbackWrapDemand = demandOf(hostCallbackWrap);
-
-/**
- * (#3526 F3-S3) Whether any of `fns` calls the `%Function.prototype%` helper.
- *
- * Exactly the enumeration the preregister scan below repeats, so a demand the
- * freeze requests can never be one the admission then refuses. The seam carries
- * no intrinsic instruction — from-ast emits a plain zero-arg `call` on the
- * runtime symbol — so this is read off `call`, the only place the use is
- * visible before the freeze.
- */
-export const irFunctionPrototypeCallDemand = demandOf(functionPrototypeCall);
-
-/**
- * (#3526 F2-S8) Which literal-storage namespaces any of `fns` needs.
- *
- * TWO producers, exactly the enumeration `prepareStrings`' own literal scan
- * performs: a `string.const` instruction, and an `extern.regex`, whose pattern
- * and flags lower through two `emitStringConst` calls and DO occupy
- * `string_constants` globals on the host lane. Counting the regex is what keeps
- * a regex-only module's frozen `hostCapabilityRecords` truthful about the
- * namespace it imports — even though its two literals still reach emission
- * through the no-storage fallback until that seam carries a `storage` of its
- * own (measured: 2 reaches, REGEX/gc-host, and 0 for `string.const` anywhere).
- *
- * `utf16` is the ONE derivation, `hasLoneSurrogate`, shared with the legacy
- * collector through `src/string-surrogate.ts`. It is a per-literal fact inside
- * the host arm, never an arm of its own — the pair says which feature ROWS the
- * module needs, not which authority answers them.
- */
-export const irStringConstDemand = demandOf(stringConst);
-
-/**
- * (#3526 F2-S7) True when any of `fns` performs a guarded `charCodeAt` read.
- *
- * TWO producers reach WasmGC codegen and BOTH are demand — this is the only
- * scan in the family that is not a single instruction kind:
- *
- *  * a `string.char_code_at` instruction, minted by `from-ast` only with
- *    receiver-encoding evidence; and
- *  * an `intrinsic` `call` whose symbol is the plan-path pair
- *    `__jsstr_charCodeAt` / `__str_charCodeAt` — the SAME enumeration the host
- *    pre-registration scan performs further down, minus the trusted symbol.
- *
- * The proof-licensed symbols (`__jsstr_charCodeAt_trusted`, and the
- * `__str_flatten` + `__str_flat_charCodeAt` preheader pair) are deliberately
- * NOT demand: they are a different, plan-time-decided feature this slice does
- * not govern, so a hoisted char-read loop freezes no row and its arms are
- * untouched.
- *
- * The same predicate answers the freeze request and the owner-local partition
- * below, so the two can never disagree.
- */
-export const irStringCharCodeAtDemand = demandOf(stringCharCodeAt);
-
-/**
  * (#3526 F2-S6) The sorted unique arities any of `fns` concatenates in one
  * batched call.
  *
@@ -237,11 +120,10 @@ export const irStringCharCodeAtDemand = demandOf(stringCharCodeAt);
  */
 export const irStringConcatManyDemand = demandOf(stringConcatMany);
 
-/** Every demand of one function. The generator one needs value types and walks generators only. */
-export function irProgramRuntimeDemands(fn: IrFunction) {
+function runtimeDemands(functions: readonly IrFunction[]) {
   return {
-    generatorNumberBoxDemand: irGeneratorNumberBoxDemand([fn]),
-    ...readBodies([fn], {
+    generatorNumberBoxDemand: irGeneratorNumberBoxDemand(functions),
+    ...readBodies(functions, {
       stringCompareDemand: stringCompare(),
       stringEqDemand: stringEq(),
       stringLenDemand: stringLen(),
@@ -253,6 +135,17 @@ export function irProgramRuntimeDemands(fn: IrFunction) {
       functionPrototypeCallDemand: functionPrototypeCall(),
     }),
   };
+}
+
+// Folding and inlining leave many declarations with no instructions. Use
+// the readers themselves to compute the empty answer once for all of them.
+const emptyDemands = Object.freeze(runtimeDemands([]));
+for (const field of Object.values(emptyDemands)) if (typeof field === "object") Object.freeze(field);
+
+/** Every demand of one function, including instructions in its semantic async states. */
+export function irProgramRuntimeDemands(fn: IrFunction) {
+  if (!fn.asyncPlan && fn.blocks.every((block) => !block.instrs.length)) return emptyDemands;
+  return runtimeDemands([fn]);
 }
 
 /** What the native string setup and (#7709) the stdout sink have to provide for `fns`. */

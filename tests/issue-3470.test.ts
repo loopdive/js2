@@ -38,7 +38,7 @@ import { runTest262File } from "./test262-runner.js";
 const CITED_NAME_TESTS = [
   "annexB/built-ins/Date/prototype/getYear/name.js",
   "annexB/built-ins/RegExp/prototype/compile/name.js",
-  "annexB/built-ins/String/prototype/substr/name.js",
+  "built-ins/String/prototype/substr/name.js",
 ] as const;
 
 // Additional coverage: TypedArray/DataView, which the pre-fix PROTOS list

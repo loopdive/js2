@@ -5,11 +5,11 @@ import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalo
 import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
-import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { ownSources } from "../realm-library/program-parts.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
-import { mayWriteGlobalKey } from "./builtin-global-binding.js";
+import { mayWriteGlobalKey, replacesGlobalFunction } from "./builtin-global-binding.js";
 
 /**
  * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
@@ -20,13 +20,10 @@ import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
   const site = outermostParenthesized(expr);
-  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return isUnderWithObject(expr);
+  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return isInWithBody(expr, true);
   const call = ts.isBinaryExpression(site.parent) ? outermostParenthesized(site.parent).parent : undefined;
   return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
 }
-
-/** Whether a `with` body holds `node`, also through functions, unlike `isInWithBody`. */
-const isUnderWithObject = (node: ts.Node): boolean => enclosingWithStatements(node).length > 0;
 
 /** The global functions whose property and bare name could disagree (`IrModuleInitPlan.globalNames`). */
 export interface DetachedGlobalFunctions {
@@ -59,7 +56,11 @@ export function detachedGlobalFunctions(
   return {
     unseeded: names.filter((name) => declared.has(name)),
     pinned: names.filter(
-      (name) => !declared.has(name) && called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
+      (name) =>
+        !declared.has(name) &&
+        called.has(name) &&
+        !replacesGlobalFunction(checker, sourceFiles, name) &&
+        mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
     ),
   };
 }

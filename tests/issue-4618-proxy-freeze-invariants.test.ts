@@ -18,7 +18,6 @@ import { wrapExports } from "../src/runtime.js";
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-proxy-freeze.ts",
     skipSemanticDiagnostics: true,
   });

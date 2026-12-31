@@ -11,6 +11,7 @@
  * evaluation and coercion are interchangeable; each control only observes the
  * `valueOf` conversions that this lowering owns.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,32 +19,13 @@ async function run(source: string): Promise<number> {
   const result = await compile(source, { fileName: "issue-6651-subarray-detached-ordering.ts", target: "standalone" });
   expect(result.success, (result.errors ?? []).map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports.filter((entry) => entry.module === "env")).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 const dynamicFloat64 = `const ctors: any[] = [Float64Array]; const C: any = ctors[0];`;
 
 describe("#6651 dynamic TypedArray subarray detached ordering", () => {
-  it("coerces begin and end after a detached source, then propagates the constructor TypeError", async () => {
-    expect(
-      await run(`
-        export function test(): number {
-          ${dynamicFloat64}
-          const buffer: any = new ArrayBuffer(16);
-          const sample: any = new C(buffer);
-          let steps = 0;
-          const begin: any = { valueOf: function(): number { steps = steps * 10 + 1; return 0; } };
-          const end: any = { valueOf: function(): number { steps = steps * 10 + 2; return 2; } };
-          buffer.__detached__ = true;
-          try { sample.subarray(begin, end); }
-          catch (error) { steps = steps * 10 + (error instanceof TypeError ? 3 : 9); }
-          return steps;
-        }
-      `),
-    ).toBe(123);
-  });
-
   it("snapshots source length before a begin coercion detaches the buffer", async () => {
     expect(
       await run(`

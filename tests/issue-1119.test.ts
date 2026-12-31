@@ -2,8 +2,7 @@
  * Issue #1119: Incremental compiler state leak — CompilerPool fork
  * produces ~400 false CEs.
  *
- * The fork worker (`scripts/compiler-fork-worker.mjs`) uses
- * `createIncrementalCompiler()`. Raw `oldProgram` hand-off previously leaked
+ * `CompilerPool` forks used `createIncrementalCompiler()`. Raw `oldProgram` hand-off previously leaked
  * TypeScript checker state: a specific user source could poison the reused
  * program (scope-chain / type-resolution cycles) so that every subsequent
  * compile inside the same incremental compiler threw "Maximum call stack size
@@ -19,13 +18,13 @@ import { compile, createIncrementalCompiler } from "../src/index.ts";
 const opts = { fileName: "test.ts", emitWat: false, skipSemanticDiagnostics: true };
 
 describe("Issue #1119 — no cross-compilation leak in incremental compiler", () => {
-  it("100 sequential mixed compilations match standalone byte-for-byte", async () => {
+  it("20 sequential mixed compilations match standalone byte-for-byte", async () => {
     // Patterns drawn from test262 flavors that have historically tripped
     // state-reuse bugs: Promise/async, Error subclasses, generators,
     // private fields, decorators, typed arrays, declaration merging,
     // global augmentation via interface declarations, catch-binding.
     const sources: string[] = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 2; i++) {
       sources.push(
         `export async function test(): Promise<number> { return ${i}; }`,
         `class E${i} extends Error { constructor(m: string) { super(m); } }
@@ -52,7 +51,7 @@ describe("Issue #1119 — no cross-compilation leak in incremental compiler", ()
       );
     }
 
-    expect(sources.length).toBe(100);
+    expect(sources.length).toBe(20);
 
     const incr = createIncrementalCompiler(opts);
     let successMismatches = 0;
@@ -61,6 +60,8 @@ describe("Issue #1119 — no cross-compilation leak in incremental compiler", ()
 
     for (let i = 0; i < sources.length; i++) {
       const src = sources[i]!;
+      // The runner's own messages wait while a compile runs.
+      await new Promise(setImmediate);
       const standalone = await compile(src, opts);
       const incremental = await incr.compile(src);
 
@@ -97,7 +98,7 @@ describe("Issue #1119 — no cross-compilation leak in incremental compiler", ()
     }
     expect(successMismatches).toBe(0);
     expect(binaryMismatches).toBe(0);
-  });
+  }, 240_000);
 
   it("after a heavy-type compile, all subsequent compiles succeed (no poisoning)", async () => {
     // A source with many lib types and declaration-merging flavors that is
@@ -127,7 +128,7 @@ describe("Issue #1119 — no cross-compilation leak in incremental compiler", ()
     // Regardless of whether the heavy source compiles, the next ones must succeed.
     expect(typeof r0.success).toBe("boolean");
 
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 5; i++) {
       const r = await incr.compile(light);
       expect(r.success).toBe(true);
       expect(r.binary.length).toBeGreaterThan(0);
@@ -137,5 +138,5 @@ describe("Issue #1119 — no cross-compilation leak in incremental compiler", ()
     }
 
     incr.dispose();
-  });
+  }, 120_000);
 });

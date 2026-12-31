@@ -17,7 +17,7 @@
 // typed member-call route and does not reproduce it.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * Compile `body` at TOP LEVEL (where `var f = function () {…}` really is a
@@ -36,9 +36,9 @@ async function run(body: string, standalone: boolean): Promise<number> {
   if (standalone) expect(r.imports ?? [], "standalone must stay host-free").toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool) as Record<string, unknown>;
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as never);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  const exports = instance.exports as { __module_init?(): void; test(): number };
+  const exports = wrapCompiledExports(r, instance) as { __module_init?(): void; test(): number };
   exports.__module_init?.();
   return exports.test();
 }
@@ -89,10 +89,10 @@ describe("#4192 `this` through .call/.apply on a variable-held function expressi
     `);
   });
 
-  it("a NULL receiver still yields `undefined` (the spec row that must not move)", async () => {
+  it("a NULL receiver of a function of strict code is `null`", async () => {
     await expectBoth(`
       var g = function () { return typeof this; };
-      __r = g.call(null) === "undefined" ? 1 : 0;
+      __r = g.call(null) === "object" ? 1 : 0;
     `);
   });
 

@@ -8,7 +8,7 @@ import { type IrInstr, type IrValueId, asVal } from "../nodes.js";
 import type { BlockType } from "../types.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
-import { bufferHasBrLabel } from "./buffer-walks.js";
+import { bufferHasBrLabel } from "../core/labels.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
 /**
@@ -99,7 +99,7 @@ export function emitSwitchInstr<S>(
 
   // #1584 (a0-tail): out-of-subset — the dispatch chain embeds raw
   // i32/f64 consts + br_table, so S = Instr[] (same idiom as the
-  // forof.* arms; the bytecode backend rejects `switch` in legality).
+  // forof.* arms).
   requireInstrSink(out);
   const n = instr.bodies.length;
   // Evaluate the discriminant exactly once into its slot (§14.12.9).

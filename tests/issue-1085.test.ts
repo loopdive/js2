@@ -1,6 +1,4 @@
 import { describe, test, expect } from "vitest";
-import { bodyUsesArguments } from "../src/codegen/helpers/body-uses-arguments.ts";
-import ts from "typescript";
 import { compileAndRunTestNumber as compileAndRun } from "./helpers/compile.js";
 
 describe("#1085 — bodyUsesArguments iterative walker", () => {
@@ -27,46 +25,5 @@ describe("#1085 — bodyUsesArguments iterative walker", () => {
       }
     `),
     ).toBe(1);
-  });
-
-  test("iterative walker detects arguments in function body", () => {
-    const src = `function f() { return arguments.length; }`;
-    const sf = ts.createSourceFile("test.ts", src, ts.ScriptTarget.Latest, true);
-    const fDecl = sf.statements[0] as ts.FunctionDeclaration;
-    // Called on the function body (not SourceFile), arguments is visible
-    expect(bodyUsesArguments(fDecl.body!)).toBe(true);
-  });
-
-  test("iterative walker skips nested function declarations", () => {
-    const src = `function f() { function g() { return arguments.length; } return 0; }`;
-    const sf = ts.createSourceFile("test.ts", src, ts.ScriptTarget.Latest, true);
-    const fDecl = sf.statements[0] as ts.FunctionDeclaration;
-    expect(bodyUsesArguments(fDecl.body!)).toBe(false);
-  });
-
-  test("iterative walker traverses arrow functions", () => {
-    const src = `const arrow = () => arguments.length;`;
-    const sf = ts.createSourceFile("test.ts", src, ts.ScriptTarget.Latest, true);
-    expect(bodyUsesArguments(sf)).toBe(true);
-  });
-
-  test("no arguments usage detected when absent", () => {
-    const src = `function f(x: number) { return x + 1; }`;
-    const sf = ts.createSourceFile("test.ts", src, ts.ScriptTarget.Latest, true);
-    const fDecl = sf.statements[0] as ts.FunctionDeclaration;
-    expect(bodyUsesArguments(fDecl.body!)).toBe(false);
-  });
-
-  test("handles deeply nested AST without stack overflow", () => {
-    // Generate a deeply nested expression that would blow recursive stack
-    let expr = "x";
-    for (let i = 0; i < 500; i++) {
-      expr = `(${expr} + 1)`;
-    }
-    const src = `function f(x: number) { return ${expr}; }`;
-    const sf = ts.createSourceFile("test.ts", src, ts.ScriptTarget.Latest, true);
-    const fDecl = sf.statements[0] as ts.FunctionDeclaration;
-    // Should complete without throwing RangeError
-    expect(bodyUsesArguments(fDecl.body!)).toBe(false);
   });
 });

@@ -6,7 +6,10 @@ import {
   buildSourceObjectInheritsDefinition,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
-import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  buildBuiltInNameDefinition,
+  buildSourceClosureLayoutDefinition,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
   buildSourceFunctionIsConstructorDefinition,
@@ -61,6 +64,12 @@ export function sourceFunctionRows(
       signature: { params: [EXTERNREF], results: [EXTERNREF] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), false),
     },
+    // (#9741) The name a built-in function was made with, which a store to its `name` keeps; null for any other value.
+    "js.object.built-in-name": {
+      signature: { params: [EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) =>
+        buildBuiltInNameDefinition(nativeBuiltinFunctionOperands(tx, kernel), kernel.functions.initialName.handle),
+    },
     "js.object.link-function-prototype": {
       signature: { params: [EXTERNREF], results: [] },
       body: ({ layouts }) => buildFunctionPrototypeLinkDefinition(layouts.object.typeIndex),
@@ -78,10 +87,7 @@ export function sourceFunctionRows(
     },
     "js.object.has-source-closure-layout": {
       signature: { params: [EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => ({
-        locals: [],
-        body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
-      }),
+      body: ({ kernel }, tx) => buildSourceClosureLayoutDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.is-constructor": {
       signature: { params: [EXTERNREF], results: [I32] },
@@ -93,7 +99,16 @@ export function sourceFunctionRows(
     },
     "js.object.function-inherits": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-      body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), true),
+      body: ({ kernel }, tx) =>
+        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), { fromFunction: true }),
+    },
+    "js.object.closes-cycle": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+      body: ({ kernel }, tx) =>
+        buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel), {
+          fromFunction: true,
+          endsAtProxy: true,
+        }),
     },
     "js.object.init-ascii-method": {
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },

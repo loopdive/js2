@@ -1,3 +1,4 @@
+import { expectScriptCompletes } from "./helpers/answers-as-node.js";
 import { describe, it, expect } from "vitest";
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
@@ -107,40 +108,25 @@ describe("#3430 strict compound/logical assignment [[Set]] failure throws", () =
     expect(exports.test!()).toBe("TypeError:a");
   });
 
-  it("sloppy `obj.prop %= v` on a non-writable data property silently no-ops (regression guard)", async () => {
-    const exports = await compileToWasm(
-      `
-      function fn(obj: any): number {
+  it("sloppy `obj.prop %= v` on a non-writable data property silently no-ops (regression guard)", () =>
+    expectScriptCompletes(`
+      function fn(obj) {
         Object.defineProperty(obj, "prop", { value: 7, writable: false, enumerable: true, configurable: true });
         obj.prop += 100;
         return obj.prop;
       }
-      export function test(): number { return fn({}); }
-    `,
-      { inferModuleStrictArguments: false },
-    );
-    expect(exports.test!()).toBe(7);
-  });
+      if (fn({}) !== 7) throw new Error("written");
+    `));
 
-  it("sloppy `obj.prop ||= v` adding a new key to a non-extensible object does not throw (regression guard)", async () => {
-    // (Deliberately does not assert `"newProp" in obj` afterward — that
-    // specific query has its own pre-existing, unrelated gap for this
-    // any-typed-parameter receiver shape. #3430's regression guard is
-    // narrowly about NOT throwing in sloppy mode; the no-throw contract is
-    // what this test protects.)
-    const exports = await compileToWasm(
-      `
-      function fn(obj: any): number {
+  it("sloppy `obj.prop ||= v` adding a new key to a non-extensible object does not throw (regression guard)", () =>
+    expectScriptCompletes(`
+      function fn(obj) {
         Object.preventExtensions(obj);
         obj.newProp ||= 20;
-        return 1;
+        return "newProp" in obj;
       }
-      export function test(): number { return fn({}); }
-    `,
-      { inferModuleStrictArguments: false },
-    );
-    expect(exports.test!()).toBe(1);
-  });
+      if (fn({})) throw new Error("added");
+    `));
 
   it("writable property compound-assign still works normally under strict mode (no over-throw)", async () => {
     const exports = await compileToWasm(`

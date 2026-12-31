@@ -16,7 +16,8 @@ import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { arrayIndexOfKey } from "../../../shared/contracts/array-index.js";
+import { literalName } from "./literal-property-key.js";
 import { recordSlots, shapeKey, type RecordLayout } from "./compact-record-storage.js";
 
 const edgeBits = 9,
@@ -28,15 +29,31 @@ export const LOOKUP_ONLY_ORDINAL = -1;
 
 // A shared row may outlive every instance using it. Admit only references already
 // rooted by immutable globals. The hash selects candidates, never proves membership.
+// Array indices come before all names in a list of keys, so without them the slots of
+// a shape have the order of the list. No known program brings one here.
 function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOffset: number) {
+  // Every nonempty shape comes from a verified transition or reuses its
+  // exact edge. Identity proves absence only for a unique spelling in this
+  // pool. Count even candidates that might lose a collision during insertion.
+  const first = new Map<string, number>();
+  const unique = new Set<number>();
   const keys = globals.flatMap((key, index) => {
     const { type, init } = key;
     const hash = init.at(-hashOffset);
-    return literalPropertyKey(key, d.hashedString) &&
-      (type.kind === "ref" || type.kind === "ref_null") &&
-      hash?.op === "i32.const"
-      ? [{ index, hash: hash.value }]
-      : [];
+    const text = literalName(key, d);
+    if (
+      text === undefined ||
+      arrayIndexOfKey(text) !== undefined ||
+      (type.kind !== "ref" && type.kind !== "ref_null") ||
+      hash?.op !== "i32.const"
+    )
+      return [];
+    const previous = first.get(text);
+    if (previous === undefined) {
+      first.set(text, index);
+      unique.add(index);
+    } else unique.delete(previous);
+    return [{ index, hash: hash.value }];
   });
   const bits = Math.min(13, Math.max(4, Math.ceil(Math.log2(keys.length * 2))));
   const size = 1 << bits;
@@ -50,7 +67,7 @@ function literalPool(d: RecordLayout, globals: GlobalDef<NeutralInstr>[], hashOf
       break;
     }
   }
-  return { bits, pool };
+  return { bits, pool, unique };
 }
 
 function probe(
@@ -177,7 +194,6 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           else: [get(0), shapeKey(d, i)],
         },
       ]),
-      ...(d.appendWitness ? [n(0)] : []),
       { op: "record.new", type: d.shape },
       tee(at.candidate),
       { op: "sequence.set", type: edges },
@@ -193,7 +209,7 @@ export function installRecordShapes(
   stringFields: number,
 ) {
   const literals = edges + 1;
-  const { bits, pool } = literalPool(d, globals, stringFields - HASHED_STRING_HASH_FIELD + 1);
+  const { bits, pool, unique } = literalPool(d, globals, stringFields - HASHED_STRING_HASH_FIELD + 1);
   types.push(
     { kind: "array", name: "$RecordTransitions", element: nullableRef(d.shape), mutable: true },
     { kind: "array", name: "$RecordLiterals", element: { kind: "eqref" }, mutable: false },
@@ -208,7 +224,6 @@ export function installRecordShapes(
       objectNull(d.hashedString),
       n(0),
       ...recordSlots.map(() => objectNull(d.hashedString)),
-      ...(d.appendWitness ? [n(0)] : []),
       { op: "record.new", type: d.shape },
     ],
   });
@@ -229,11 +244,12 @@ export function installRecordShapes(
   );
   if (d.leftShape !== d.emptyShape) globals.push(keyless("leftRecordShape"));
   functions.push(transition(d, edges, literals, bits));
-  return () =>
+  const initialShape = () =>
     globals.push({
       name: "initialShape" + globals.length,
       type: ref(d.shape),
       mutable: true,
       init: [globalGet(d.emptyShape)],
     }) - 1;
+  return { initialShape, unique };
 }

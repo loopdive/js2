@@ -6,8 +6,6 @@
 // Every program is checked against node twice: the right answer returns, a wrong one throws.
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -35,10 +33,6 @@ afterEach(async () => {
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compile(source, options());
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();

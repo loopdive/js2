@@ -25,14 +25,18 @@ function helperBody(body: Uint8Array, plan: ColdArmPlan, locals: Uint8Array[]) {
     out.u32(1);
     out.bytes(locals[id]!);
   });
+  // The inner block replaces the caller's exit label. The outer one
+  // joins normal completion (0) and an early exit (1) before live-outs.
+  if (plan.resume !== undefined) out.bytes([2, 0x7f, 2, 0x40]);
   let pos = plan.start;
   for (const { off, end, op, index } of plan.accesses) {
     out.bytes(body.subarray(pos, off));
     out.byte(op);
-    out.u32(ids.get(index)!);
+    out.u32(op === 12 || op === 13 ? index : ids.get(index)!);
     pos = end;
   }
   out.bytes(body.subarray(pos, plan.end));
+  if (plan.resume !== undefined) out.bytes([0x41, 0, 12, 1, 11, 0x41, 1, 11]);
   for (const id of plan.outputs) {
     out.byte(0x20);
     out.u32(ids.get(id)!);
@@ -75,7 +79,7 @@ function rewrite(
   pool: ReturnType<typeof helperPool>,
 ) {
   const out = new WasmEncoder(),
-    removed = new Set<number>();
+    sources: (number | null)[] = [];
   let pos = 0,
     branch = 0;
   for (const plan of plans) {
@@ -91,14 +95,19 @@ function rewrite(
       out.byte(0x21);
       out.u32(plan.outputs[i]!);
     }
-    while (branch < fn.offsets.length && fn.offsets[branch]! < plan.end) {
-      if (fn.offsets[branch]! >= plan.start) removed.add(branch);
-      branch++;
+    while (branch < fn.offsets.length && fn.offsets[branch]! < plan.start) sources.push(branch++);
+    while (branch < fn.offsets.length && fn.offsets[branch]! < plan.end) branch++;
+    if (plan.resume !== undefined) {
+      // Restore both exits' live locals before transferring control.
+      out.byte(13);
+      out.u32(plan.resume);
+      sources.push(null);
     }
     pos = plan.end;
   }
   out.bytes(fn.body.subarray(pos));
-  return { body: out.finish(), removed };
+  while (branch < fn.offsets.length) sources.push(branch++);
+  return { body: out.finish(), sources };
 }
 
 function extend(out: WasmEncoder, bytes: Uint8Array, size: number) {
@@ -174,7 +183,7 @@ export function outlineColdArms(binary: Uint8Array, code: Code, masks: ReadonlyM
   );
   const pool = helperPool(types.count, code.functions.length);
   const bodies = code.functions.map((f) => f.body);
-  const removed = new Map<number, Set<number>>();
+  const sources = new Map<number, (number | null)[]>();
   for (const [j, mask] of masks) {
     const fn = code.functions[j]!,
       locals = types.frame(j, fn.body)?.locals;
@@ -185,7 +194,7 @@ export function outlineColdArms(binary: Uint8Array, code: Code, masks: ReadonlyM
     if (!plans.length) continue;
     const result = rewrite(fn, plans, locals, pool);
     bodies[j] = result.body;
-    removed.set(j, result.removed);
+    sources.set(j, result.sources);
   }
-  if (pool.helpers.length) return { binary: emit(binary, code, pool, bodies), removed };
+  if (pool.helpers.length) return { binary: emit(binary, code, pool, bodies), sources };
 }

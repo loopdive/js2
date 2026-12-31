@@ -11,6 +11,7 @@ const lane: OrdinaryObjectAccessLane = {
   returnsDynamic: () => false,
   needsDynamicCarrier: () => false,
   realmOwnsLiterals: false,
+  isStruct: () => false,
 };
 function prepare(source: string, extra: Record<string, string> = {}, name?: string) {
   const ast = analyzeMultiSource({ "./entry.ts": source, ...extra }, "./entry.ts");

@@ -3,13 +3,17 @@
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { projectMethodSubtypes } from "../src/backend/wasmgc/program/method-subtypes.js";
 import * as propertyReads from "../src/backend/wasmgc/program/fused-property-read.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { unpackModule } from "../src/wasm/physical/packed-code.js";
 import { walkChildren } from "../src/wasm/model/instruction-walk.js";
+import { inColumns, inGcForm } from "./helpers/gc-module.js";
+import type { NeutralModule } from "./helpers/neutral-programs.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -108,12 +112,16 @@ async function compileReader() {
       (exports.__module_init as () => void)();
       expect((exports["run" + mode] as () => number)(), "mode " + mode).toBe(expected);
     }
-    const [original, closed, , finalize] = call;
+    const [original, closed, , , , finalize] = call;
     // Each observation changes a copy of the module before its reads are fused, so the fusion judges that change.
     return (change: (mod: WasmModule) => void) => {
-      const mod = structuredClone(closed) as WasmModule;
-      change(mod);
-      return propertyReads.fusePropertyReads(original, mod, undefined, finalize) as WasmModule;
+      const mod = structuredClone(closed) as NeutralModule;
+      change(mod as unknown as WasmModule);
+      // The types of the fused code fit together again only behind the steps for values and methods.
+      const fused = projectMethodSubtypes(
+        propertyReads.fusePropertyReads(original, mod, inColumns, (packed) => packed, undefined, finalize),
+      );
+      return inGcForm(unpackModule(fused)) as unknown as WasmModule;
     };
   } finally {
     fusion.mockRestore();
@@ -223,7 +231,7 @@ it("shares live receiver descriptors with the scanner and declines mismatched ke
   expect(valid.knownSlow).toBe(cold.knownSlow);
   expect(valid.parentSlow).toBe(cold.parentSlow);
   expect(valid.knownSlow).toBeGreaterThan(0);
-  expect(valid.own).toBe(0);
+  expect(valid.own).toBe(cold.own);
   expect(valid.parentSlow).toBeGreaterThan(0);
   expect(valid.parent).toBe(cold.parent);
   const mismatch = observedReads(fuse, "key");
@@ -234,7 +242,7 @@ it("shares live receiver descriptors with the scanner and declines mismatched ke
   const changedMethod = observedReads(fuse, "method");
   expect(changedMethod.scans).toBe(2);
   expect(changedMethod.own).toBeGreaterThan(0);
-  expect(changedMethod.knownSlow + changedMethod.ownSlow).toBe(valid.knownSlow + 1);
+  expect(changedMethod.knownSlow + changedMethod.ownSlow).toBe(valid.knownSlow + valid.ownSlow + 1);
   expect(changedMethod.parentSlow).toBe(valid.parentSlow + 1);
   const differentParent = observedReads(fuse, "parent");
   expect(differentParent.parent).toBeGreaterThan(valid.parentSlow);

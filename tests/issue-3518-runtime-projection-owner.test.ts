@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import * as oldManifest from "../src/ir/runtime-program-manifest.js";
 import * as manifest from "../src/ir/program/runtime-manifest.js";
-import * as oldProjection from "../src/ir/program-runtime-validation.js";
 import * as projection from "../src/ir/program/runtime-validation.js";
 import { irProgramRuntimeDemands } from "../src/ir/program/runtime-demands.js";
 import { preparedIrDraftAbiLookup } from "../src/ir/program/draft-abi-lookup.js";
@@ -112,16 +110,6 @@ function changeClock(change: (body: readonly IrInstr[]) => readonly IrInstr[]): 
 }
 
 describe("canonical whole-program runtime projection owners", () => {
-  it("forwards manifest producer and projection validators by identity", () => {
-    expect(oldManifest.prepareWholeProgramRuntimeManifest).toBe(manifest.prepareWholeProgramRuntimeManifest);
-    expect(oldManifest.checkFunctionPopulation).toBe(manifest.checkFunctionPopulation);
-    expect(oldManifest.locatedFailure).toBe(locatedFailure);
-    expect(oldManifest.invariant).toBe(manifest.invariant);
-    expect(oldProjection.assertPreparedIrRuntimeProjection).toBe(projection.assertPreparedIrRuntimeProjection);
-    expect(oldProjection.assertPreparedIrSemanticRuntimeSeparation).toBe(
-      projection.assertPreparedIrSemanticRuntimeSeparation,
-    );
-  });
   it("reconstructs genuine provider projections for both backends", () => {
     expect(sqrt.runtime).toHaveLength(2);
     for (const runtime of sqrt.runtime)

@@ -3,6 +3,8 @@
  * What the shared functions of module evaluation read of the program: (#8894) the modules its `import()` calls reach,
  * and (#9209) its graph of modules that await, with the unit that stores the `undefined` its globals start from.
  */
+import { grouped } from "../analysis/grouped.js";
+import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
@@ -14,6 +16,15 @@ import type { ImportCallPlan } from "../modules/import-call-lowering.js";
 import type { SourceUnitLowering } from "./program-source-units.js";
 
 type SourceGlobal = SourceUnitLowering["globals"][number];
+
+/** Each module sees its own declarations in program order. Site order also assigns the global homes. */
+export function moduleDeclarations({ declarationValues, blockFunctions, homeSites }: ProgramDynamicContracts) {
+  return {
+    valuesIn: grouped(declarationValues, (node) => node.getSourceFile()),
+    blocksIn: grouped(blockFunctions, ({ declaration }) => declaration.getSourceFile()),
+    sitesIn: grouped(homeSites, (site) => site.getSourceFile()),
+  };
+}
 
 export const sourceIndex = (
   { inventory, sourceIdBySourceFile }: SourceUnitLowering["identity"],
@@ -49,8 +60,10 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
           const evaluates = { graphFrom: indexOf(imports.evaluator!), deferred: below(module) };
           return { ...names(target), namespace: homeOf(imports.deferredNamespaces.get(module)!), evaluates };
         }
-        const evaluates = graph ? { graphFrom: indexOf(module) } : imports.evaluationOrder(module).map(indexOf);
-        return { ...names(target), namespace: homeOf(module), evaluates };
+        const evaluates = graph?.modules.includes(module)
+          ? { graphFrom: indexOf(module) }
+          : imports.evaluationOrder(module).map(indexOf);
+        return { ...names(target), namespace: homeOf(target.sourceBinding ?? module), evaluates };
       });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },

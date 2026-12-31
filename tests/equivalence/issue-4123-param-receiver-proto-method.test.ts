@@ -19,28 +19,14 @@
 // where no numeric coercion hides the wrong value behind a plausible-looking
 // number.
 //
-// These run STANDALONE on purpose. `assertEquivalent` compiles the JS-host
-// lane, which cannot express `K.prototype.k = fn` dispatch at all yet — even
-// with a locally-bound receiver — so it would fail here for an unrelated,
-// pre-existing reason. The comparison against native JS is kept: each case is
-// evaluated with `evaluateAsJs` and the two answers must agree.
 import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs } from "./standalone-helpers.js";
+import { js2Exports } from "../helpers/both-answers.js";
+import { evaluateAsJs } from "./standalone-helpers.js";
 
 /** Compile `source` standalone, run `main`, and assert it equals native JS. */
 async function assertStandaloneEquivalent(source: string): Promise<void> {
-  const result = await compile(source, {
-    fileName: "issue-4123.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-  });
-  expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, () => unknown>;
-  exports.__module_init?.();
-  const jsExports = evaluateAsJs(source);
-  expect(exports.main!()).toBe(jsExports.main!());
+  const { main } = await js2Exports(source, { fileName: "issue-4123.js" });
+  expect(main!()).toBe(evaluateAsJs(source).main!());
 }
 
 const K = `function K() {} K.prototype.k = function () { return 3; };\n`;

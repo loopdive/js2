@@ -31,22 +31,21 @@ const tintStyle = ([name, { track, fill, text }]) => `
   .track.${name} .fill { background: ${fill}; }`;
 
 export const BAR_STYLE = `
-  .bar { display: grid; grid-template-columns: 1fr 6ch; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
+  .bar { display: grid; grid-template-columns: 6ch 1fr; gap: 14px; align-items: center; font-family: var(--mono, monospace); font-size: 13px; }
   .track { position: relative; height: 22px; border-radius: 4px; }
   .fill { height: 100%; border-radius: 4px; animation: grow 1.2s ease-out; }
   .track::after {
     content: ""; position: absolute; top: -5px; bottom: -5px; left: ${percent(BASELINE)}; width: 2px; margin-left: -1px;
     background: rgba(255, 255, 255, 0.78); box-shadow: 0 0 0 1px rgba(6, 10, 20, 0.6);
   }
-  .value { text-align: right; }
   .none { color: var(--fg-faint); }
-  .scale { position: relative; height: 20px; font-size: 11px; color: var(--fg-faint); }
+  .scale { grid-column: 2; position: relative; height: 20px; font-size: 11px; color: var(--fg-faint); }
   .scale span { position: absolute; bottom: 0; transform: translateX(-50%); white-space: nowrap; }
   .scale span:first-child { color: var(--fg-soft); }
   ${Object.entries(SPEED_TINTS).map(tintStyle).join("")}
   @keyframes grow { from { width: 0; } }
   @media (prefers-reduced-motion: reduce) { .fill { animation: none; } }
-  @media (max-width: 860px) { .bar { grid-template-columns: 1fr 5.4ch; gap: 8px; font-size: 12px; } }
+  @media (max-width: 860px) { .bar { grid-template-columns: 5.4ch 1fr; gap: 8px; font-size: 12px; } }
 `;
 
 export function element(tag, className, ...children) {
@@ -56,18 +55,18 @@ export function element(tag, className, ...children) {
   return node;
 }
 
-/** The bar of one speed and its figure. `kind` is cold or warm; a speed of null was not measured. */
+/** The bar of one speed, after its figure: behind the bar the figure would seem to belong to the next column (#10130). `kind` is cold or warm; a speed of null was not measured. */
 export function speedBar(kind, speed) {
   const track = element("div", `track ${kind}`);
   if (speed === null) {
     const none = element("span", "value none", "–");
     none.title = "Not measured yet";
-    return element("div", "bar", track, none);
+    return element("div", "bar", none, track);
   }
   const fill = element("div", "fill");
   fill.style.width = percent(barLength(speed));
   track.append(fill);
-  return element("div", "bar", track, element("span", "value", `${speed.toFixed(speed < 10 ? 2 : 1)}×`));
+  return element("div", "bar", element("span", "value", `${speed.toFixed(speed < 10 ? 2 : 1)}×`), track);
 }
 
 /** The scale above a column of bars. */

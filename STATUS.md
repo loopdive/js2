@@ -1,34 +1,31 @@
 # Project status
 
-**Stage: early-stage research prototype / technical demo.** `js2wasm` is an
-experimental ahead-of-time compiler from JavaScript and TypeScript to
-WebAssembly GC. It is under active development, has incomplete language and
-standard-library coverage, known bugs, and breaking changes between versions.
-It is not production-ready and should be treated as something to evaluate and
-experiment with, not to deploy.
-
-The Test262 figures in the next section are **generated** from
-`benchmarks/results/test262-current.json` and
-`benchmarks/results/test262-standalone-highwater.json` by
-`scripts/sync-conformance-numbers.mjs`, and CI fails when they drift
-(`pnpm run sync:conformance:check`). No other conformance figure is typed into
-prose anywhere in the repo.
+js2 is an experimental ahead-of-time compiler. Its JavaScript and TypeScript
+pipeline targets WebAssembly with WasmGC or linear memory. Language coverage
+is incomplete and APIs can change. Start with the [compiler tour](docs/compiler.md)
+to build and run the same function on both backends.
 
 ## Test262 conformance
 
+The first figure comes from the [standalone high-water mark](benchmarks/results/test262-standalone-highwater.json).
+The [regression check](scripts/check-standalone-highwater.mjs) uses that record
+to catch cumulative losses. Its `sha` and `generated_at` identify the measurement.
+A new commit can have a different result.
+
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,560 / 48,232 (88.2 %)
+**standalone (host-free) test262 conformance**: 48,621 / 48,621 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
-The standalone line is the live figure, re-measured on every merge. Every
-environment compiles with the same native semantic core; a JavaScript
-environment adds only the value adapter, explicit capabilities and named
-accelerators (`--host-accelerator`). The line below is the **retired JS-host
-lane**, frozen when its CI lane was retired on 2026-10-12 (#6979) and kept for
-history only — it is not re-measured. The per-area table further down is read
-from that same frozen snapshot.
+For a particular run, check the [standalone summary](benchmarks/results/test262-standalone-current.json)
+for the revision and date. To attribute a score to the IR path, check the
+[separate IR results](#how-to-read-the-results). The high-water mark alone
+cannot tell you which path executed each test.
+
+The following score and area breakdown come from the [retired JS-host
+lane](benchmarks/results/test262-current.json), frozen on 2026-10-12. Use them
+for historical comparisons only.
 
 <!-- AUTO:conformance-start -->
 
@@ -38,7 +35,7 @@ from that same frozen snapshot.
 
 <!-- AUTO:conformance-scope-start -->
 
-Both figures are scored against the same **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B). The 503 TC39 proposal-stage tests are excluded.
+The JS-host figure is scored against **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B); the standalone figure against **48,621**. The 503 TC39 proposal-stage tests are excluded.
 
 <!-- AUTO:conformance-scope-end -->
 
@@ -69,16 +66,21 @@ Selected built-ins:
 
 <!-- AUTO:conformance-areas-end -->
 
-## Where the other live numbers live
+## How to read the results
 
-| What | Live source |
-|------|-------------|
-| Test262 pass rate (overall + per category/edition) | The conformance dashboard on the [landing page](https://js2wasm.loopdive.com/) and the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html). The underlying data is published to the [`loopdive/js2wasm-baselines`](https://github.com/loopdive/js2wasm-baselines) repo (`test262-current.json`) and refreshed by CI on every merge. |
-| Module size & cold-start characteristics | The benchmark charts on the [landing page](https://js2wasm.loopdive.com/) (size and cold-start panels), regenerated from `benchmarks/results/` on every merge. |
-| Per-feature support detail | The feature tables and [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html), which break results down by language feature and edition. |
+1. Open the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html)
+   and select the target and edition. Compare runs with the same test set.
+2. Check the [published standalone IR status](https://js2wasm.loopdive.com/benchmarks/results/test262-standalone-ir-status.json).
+   For a verified IR run, look for `compilerPathVerified: true` and
+   `executionCompilerPath: "ir"`. If the status says `unavailable`, read its
+   `reason`. The [site builder](scripts/build-pages.js) handles measured and
+   unavailable runs separately. The checkout can contain a placeholder.
+3. For module size and startup time, use the [benchmark charts](https://js2wasm.loopdive.com/).
+   Check the workload and host before comparing two timings.
 
-If a number you see quoted elsewhere disagrees with the generated section above
-or these sources, they win.
+The [conformance generator](scripts/sync-conformance-numbers.mjs) maintains
+the figures on this page. Run `pnpm run sync:conformance:check` to check them
+against the committed records.
 
 ## What Test262 does and does not measure
 
@@ -103,10 +105,11 @@ drop-in-compatibility guarantee.
 
 ## What works today (high-level shape)
 
-This is the qualitative shape only; the per-area pass rates are the generated
-table above, and the per-feature detail is in the sources linked above.
+The examples below summarize common uses. The historical table above
+cannot establish current support for a feature. Check the relevant tests
+and run a small example with the target you intend to use.
 
-**Broadly works:**
+### Common cases
 
 - arithmetic, comparison, and scalar operations
 - functions, closures, recursion, and most control-flow forms
@@ -116,38 +119,26 @@ table above, and the per-feature detail is in the sources linked above.
 - `try` / `catch` / `finally` and `throw`
 - `async` / `await`, generators, and iterators
 
-**Partial (common cases work, with gaps):**
+### Cases to check individually
 
-- standard-library built-ins — many implemented, but not the full surface
-- `Map`, `Set`, `RegExp`, `JSON` — present but not fully spec-complete
-- getters/setters and other highly dynamic patterns — limited
-
-**Gaps (implemented to a degree, not spec-complete — measured per area in the
-generated table above):**
-
-- runtime `eval` and dynamic `Function` construction — constant strings are
-  compiled away; runtime strings go through a `dynamicCode` policy (an isolated
-  evaluator in a JS host; an interpreter-based runtime-eval provider
-  standalone). See [docs/js-host-eval-isolation.md](./docs/js-host-eval-isolation.md)
-  and [docs/architecture/runtime-eval-interpreter.md](./docs/architecture/runtime-eval-interpreter.md)
-- `Proxy` / `Reflect`, `Temporal`, `SharedArrayBuffer` / `Atomics`, `WeakRef` /
-  `FinalizationRegistry` — present, with the gaps shown in that table
-- dropping in an arbitrary npm package unchanged — not guaranteed
+- Built-in methods, including those on `Map`, `Set`, `RegExp` and `JSON`.
+- Getters, setters, proxies, reflection and calls that can mutate an object.
+- Runtime `eval` and dynamic `Function` construction. The IR compiler can
+  handle some [known sets of strings](tests/issue-9378-texts-passed-to-eval.test.ts)
+  ahead of time. A call on other text can throw at runtime even when the
+  program compiles. On the IR path [`runtimeEvalProvider` has no effect](src/ir-option/options.ts).
+- `Temporal`, `SharedArrayBuffer`, `Atomics`, `WeakRef` and `FinalizationRegistry`.
+  Test the operations your package uses on the intended host.
 
 ## Output characteristics
 
-`js2wasm` emits WasmGC modules with no embedded JavaScript interpreter or engine
-in the output. Because there is no bundled runtime, modules are small relative
-to interpreter-based and engine-embedding approaches, and there is no
-runtime-initialization step before application code can run. The compiled
-output uses several post-MVP WebAssembly proposals (GC, typed function
-references, exception handling, tail calls); see the README for the exact host
-flags and minimum runtime versions. Current measured sizes and cold-start times
-for representative examples are on the landing-page benchmark panels linked
-above.
+The compiler emits Wasm functions and includes runtime helpers as needed.
+A numeric function can have no imports. Code that uses platform services may
+require host imports, and the generated loader can handle values that cross the
+JavaScript boundary. Inspect `WebAssembly.Module.imports(module)` before choosing
+a host. See [Running outside Node](docs/running-outside-node.md).
 
----
-
-_Apart from the generated Test262 section, this document is intentionally
-qualitative. For any other number, follow the links to the live sources — they
-are authoritative and current; this page is not._
+Measure compiler time, Wasm module compilation, instantiation, program
+initialization and warm calls separately. A smaller module can cost more to
+initialize or execute. The [speed guard](benchmarks/speed-guard/time.mjs) measures repeated calls
+after module construction and setup.

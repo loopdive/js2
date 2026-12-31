@@ -197,11 +197,6 @@ export function isStringSurfaceMethod(method: string): boolean {
   return stringMethodRow(method) !== undefined;
 }
 
-/** Whether `symbol` names a WasmGC string-method helper (the resolver materialises them on demand). */
-export function isStringMethodHelper(symbol: string): boolean {
-  return Object.values(ROWS).some((row) => row.helpers.wasmgc === symbol || row.asciiHelper === symbol);
-}
-
 type StaticStringMethodArgument = "undefined" | "null" | "true" | "false";
 
 /**

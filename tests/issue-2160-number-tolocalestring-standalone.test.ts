@@ -1,5 +1,7 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #2160 — Number.prototype.toLocaleString() (no arguments) for standalone / WASI.
 //
@@ -21,8 +23,8 @@ async function compileStandalone(src: string) {
 async function runStandalone(src: string): Promise<number> {
   const r = await compileStandalone(src);
   if (!r.success) throw new Error("compile failed: " + (r.errors[0]?.message ?? "unknown"));
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 describe("#2160 Number.prototype.toLocaleString() standalone", () => {
@@ -35,17 +37,6 @@ describe("#2160 Number.prototype.toLocaleString() standalone", () => {
     const r = await compileStandalone(`export function test(): number { return (1234).toLocaleString().length; }`);
     expect(r.success).toBe(true);
     expect(r.imports.map((i) => i.name)).not.toContain("__extern_toLocaleString");
-  });
-
-  it("integer formats as base-10 ToString (no locale grouping standalone)", async () => {
-    const ret = await runStandalone(`
-      export function test(): number {
-        const s = (1234).toLocaleString();
-        if (s.length !== 4) return -1;
-        return (s.charCodeAt(0) === 49 && s.charCodeAt(1) === 50 &&
-                s.charCodeAt(2) === 51 && s.charCodeAt(3) === 52) ? 1 : 0;
-      }`);
-    expect(ret).toBe(1);
   });
 
   it('negative integer → "-5"', async () => {
@@ -84,4 +75,19 @@ describe("#2160 Number.prototype.toLocaleString() standalone", () => {
     expect(r.success).toBe(true);
     expect(r.imports.map((i) => i.name)).toContain("__extern_toLocaleString");
   });
+});
+
+describe("#2160 Number.prototype.toLocaleString() standalone", () => {
+  itAnswersAsNode([
+    [
+      "integer formats as base-10 ToString (no locale grouping standalone)",
+      `export function test(): number {
+  const s = (1234).toLocaleString();
+  if (s.length !== 4) return -1;
+  return (s.charCodeAt(0) === 49 && s.charCodeAt(1) === 50 &&
+          s.charCodeAt(2) === 51 && s.charCodeAt(3) === 52) ? 1 : 0;
+}`,
+      { test: [] },
+    ],
+  ]);
 });

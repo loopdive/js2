@@ -1,20 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
- * #1472 Phase A — `--target standalone` must not leak dynamic-shape
- * object/property JS-host imports (`env::__extern_*`, `env::__object_*`,
- * `env::__for_in_*`, `env::__defineProperty*`, `env::__hasOwnProperty`,
- * `env::__getOwn*`, `env::__delete_property`, `env::__new_plain_object`,
- * `env::__get_builtin`, `env::__proto_method_call`, `env::__register_*`,
- * `env::__proxy_*`). Open-object usage instead fails at compile time with a
- * message pointing at Phase B; Proxy usage fails with the explicit standalone
- * diagnostic from Phase C. Closed-shape struct access (typed object literals /
- * class instances) still compiles to struct.get/struct.set with zero host
- * calls.
- *
- * Phase B (the Wasm-native open-object runtime) is a follow-up.
+ * #1472: programs that use objects by names known only at run time, prototypes, accessors, Proxy and Reflect need no
+ * import from a JavaScript host.
  */
 
 const BANNED_IMPORTS: ReadonlyArray<RegExp> = [
@@ -146,76 +137,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(46);
   });
 
-  it("Phase B Blocker B: Object.keys + indexed read over an open `any` lowers native (no host imports, validates)", async () => {
-    // #1472 Phase B Blocker B — the native $ObjVec build/iterate foundation.
-    // For an `any`-typed receiver that TypeScript cannot narrow to a closed
-    // struct shape (a bare function parameter), `Object.keys(o)` lowers to the
-    // native __object_keys helper (walks the $Object PropMap → fresh $ObjVec),
-    // and an all-`any` indexed read `(ks as any)[i]` lowers to the native
-    // __extern_get_idx ($ObjVec[i]). Both must appear as DEFINED Wasm functions
-    // (not env::* imports), the module must validate, and zero object/array
-    // host imports may leak.
-    //
-    // NOTE: a runtime *value* assertion through Object.keys is intentionally
-    // NOT made here — standalone has no JS host to hand in an open object, and
-    // a locally-built `{}` is narrowed by TS to a closed struct (routed to the
-    // struct fast path, not this runtime). Exercising the end-to-end value path
-    // depends on the open-`any` receiver-dispatch work (Blocker A) + the
-    // enumeration-consumer slice (for-of / string[] coercion / `.length`
-    // routing). This test pins the foundation: the helpers emit, validate, and
-    // stay host-free.
-    const source = `
-        export function run(o: any): number {
-          const ks: any = Object.keys(o);
-          const first: any = (ks as any)[0];
-          return first === null ? -1 : 7;
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    // No host array bridge leaked either (the $ObjVec is the array).
-    expect(r.imports.some((i) => i.module === "env" && i.name.startsWith("__array_from"))).toBe(false);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    // The native runtime helpers are emitted as defined functions, not imports.
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_keys\b/);
-    expect(wat).toMatch(/\(func \$__objvec_new\b/);
-    expect(wat).toMatch(/\(func \$__objvec_push\b/);
-    expect(wat).toMatch(/\(func \$__extern_get_idx\b/);
-    expect(wat).toMatch(/\(func \$__extern_length\b/);
-    // And the module instantiates with an empty import object (pure Wasm).
-    await WebAssembly.instantiate(r.binary, {});
-  });
-
-  it("Phase B Blocker A Half 1: Object.isFrozen/isSealed/isExtensible lower native (no host imports, validates)", async () => {
-    // #1472 Phase B Blocker A Half 1 — the three object-integrity predicates
-    // gain Wasm-native readers (__object_isFrozen/isSealed/isExtensible read the
-    // $Object.flags field). An externref-typed receiver routes to the native
-    // helper instead of the JS-host import, so the standalone module carries
-    // zero env::__object_* imports and validates. (The execution-order-blind
-    // compile-time fast paths are also gated off in standalone — see the gc
-    // regression test below — but their observable effect needs the freeze SET
-    // path, which is Half 2.)
-    const source = `
-        export function chk(o: any): number {
-          const a = Object.isFrozen(o) ? 1 : 0;
-          const b = Object.isExtensible(o) ? 1 : 0;
-          const c = Object.isSealed(o) ? 1 : 0;
-          return a * 100 + b * 10 + c;
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_isFrozen\b/);
-    expect(wat).toMatch(/\(func \$__object_isSealed\b/);
-    expect(wat).toMatch(/\(func \$__object_isExtensible\b/);
-    await WebAssembly.instantiate(r.binary, {});
-  });
-
   it("Phase B Blocker A Half 1: gc-mode static fast path for isFrozen/isSealed is unchanged", async () => {
     // Regression guard: the `!ctx.standalone` gate must NOT disturb the default
     // (gc) target. A local known-frozen at compile time still folds isFrozen to
@@ -255,79 +176,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     await WebAssembly.instantiate(r.binary, {});
   });
 
-  it("Phase B Blocker B Slice 2: .length on an any value routes to native __extern_length", async () => {
-    const source = `
-        export function m(o: any): number {
-          const ks: any = Object.keys(o);
-          return (ks.length as number);
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__extern_length\b/);
-    await WebAssembly.instantiate(r.binary, {});
-  });
-
-  // NOTE on test shape: a `const o: any = {}` whose property *names* are all
-  // statically known (`o.a = 1`) lets the compiler shape-infer `o` into a closed
-  // WasmGC struct, which bypasses the open-object runtime entirely (the writes
-  // become struct.set and Object.keys reads the struct field list). To force the
-  // genuine native $Object open-hash-map path these tests write through
-  // *computed* keys (`o[k] = v`), which defeats shape inference and routes
-  // __new_plain_object / __extern_set / __object_* through object-runtime.ts.
-
-  it("Phase B Slice 3: Object.values(any) lowers native and counts enumerable own values", async () => {
-    // #1472 Phase B Slice 3 — Object.values(o) on an open `any` lowers to the
-    // native __object_values helper (walks the $Object PropMap → fresh $ObjVec of
-    // boxed values). The result is a $ObjVec, so its `.length` reads back through
-    // the native __extern_length. Zero object/array host imports; runs under an
-    // empty import object.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          const ka = "a"; const kb = "b"; const kc = "c";
-          o[ka] = 1; o[kb] = 2; o[kc] = 3;
-          const vs: any = Object.values(o);
-          return (vs.length as number);
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__object_values")).toBe(false);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_values\b/);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(3);
-  });
-
-  it("Phase B Slice 3: Object.entries(any) lowers native; entry is a 2-element $ObjVec", async () => {
-    // #1472 Phase B Slice 3 — Object.entries(o) builds a $ObjVec of 2-element
-    // $ObjVecs ([key, value]). `.length` of the outer vec = number of enumerable
-    // own props. Native __object_entries appears as a defined fn; no host imports.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          const ka = "a"; const kb = "b";
-          o[ka] = 10; o[kb] = 20;
-          const es: any = Object.entries(o);
-          return (es.length as number);
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_entries\b/);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(2);
-  });
-
   it("Phase B Slice 3: Object.values elements round-trip through a typed for-of consumer", async () => {
     // The values $ObjVec stores boxed numbers; iterating it as a typed
     // `number[]` for-of (the Blocker B Slice 2 consumer path) unboxes each
@@ -352,68 +200,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(30);
   });
 
-  it("Phase B Blocker A Half 2: Object.freeze/seal/preventExtensions lower native SET path (no host imports)", async () => {
-    // #1472 Phase B Blocker A Half 2 — the freeze/seal WRITE path.
-    const source = `
-        export function run(o: any): any {
-          Object.preventExtensions(o);
-          Object.seal(o);
-          return Object.freeze(o);
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_freeze\b/);
-    expect(wat).toMatch(/\(func \$__object_seal\b/);
-    expect(wat).toMatch(/\(func \$__object_preventExtensions\b/);
-    await WebAssembly.instantiate(r.binary, {});
-  });
-
-  it("Phase B Blocker A Half 2: gc-mode Object.freeze still routes to the JS-host import", async () => {
-    // Regression guard: standalone-only coercion must NOT disturb the gc target.
-    const source = `
-        export function run(o: any): any {
-          return Object.freeze(o);
-        }
-      `;
-    const r = await compile(source, {}); // default gc target
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__object_freeze")).toBe(true);
-  });
-
-  it("Phase B Slice 3: Object.assign copies own enumerable props natively (no host array imports)", async () => {
-    // #1472 Phase B Slice 3 — Object.assign(target, ...sources). The variadic
-    // sources list is built with the native $ObjVec builders (not the JS-host
-    // __js_array_new/__js_array_push), and __object_assign iterates the $ObjVec,
-    // copying each source's enumerable own props into target via the native
-    // __extern_set. Reads back the merged value; runs under empty imports.
-    const source = `
-        export function run(): number {
-          const ka = "a"; const kb = "b";
-          const t: any = {};
-          const s1: any = {}; s1[ka] = 5;
-          const s2: any = {}; s2[kb] = 7; s2[ka] = 11;  // later source wins on 'a'
-          Object.assign(t, s1, s2);
-          return (t[ka] as number) + (t[kb] as number);  // 11 + 7 = 18
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    // The JS-host array builders must NOT leak — standalone builds a $ObjVec.
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__js_array_new")).toBe(false);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__js_array_push")).toBe(false);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__object_assign")).toBe(false);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_assign\b/);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(18);
-  });
-
   it("Phase B Slice 3: object spread {...src} uses native $ObjVec assign in standalone", async () => {
     // The all-spread object-literal fallback (compileObjectLiteralAsExternref)
     // also routes the sources list through the native $ObjVec builders. Validates
@@ -433,30 +219,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(9);
-  });
-
-  it("Phase B Slice 3: __extern_has_idx resolves to a native defined function (no host import)", async () => {
-    // __extern_has_idx is the array-like HasProperty(O, ToString(idx)) helper used
-    // by array-method callback loops (filter/map over array-likes) to skip holes.
-    // It mirrors __extern_get_idx exactly over a $ObjVec (present iff
-    // 0 <= i32(idx) < len). An array-method call over an `any` array-like pulls it
-    // in; under standalone it must resolve to the native defined function, never an
-    // env::__extern_has_idx host import. (The `in` operator on an object is a
-    // *different* helper, __extern_has, which is out of scope for this slice; and
-    // the surrounding array-like consumer machinery has independent standalone
-    // gaps, so this asserts the helper resolution, not whole-module validity.)
-    const source = `
-        export function run(o: any): number {
-          const out = Array.prototype.filter.call(o, (x: number) => x > 0);
-          return (out as any).length as number;
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    // The helper is provided natively — no env::__extern_has_idx host import leaks.
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__extern_has_idx")).toBe(false);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__extern_has_idx\b/);
   });
 
   it("Phase C: `key in obj` routes to native __extern_has (own + proto) and runs", async () => {
@@ -530,26 +292,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(8);
   });
 
-  it("Phase C: getPrototypeOf of a bare open object yields the null prototype", async () => {
-    // A bare `{}` open object has a null $proto in standalone (no built-in
-    // Object.prototype graph). Object.getPrototypeOf returns null → 5.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["x"] = 1;
-          const p: any = Object.getPrototypeOf(o);
-          return p === null ? 5 : 0;
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__getPrototypeOf")).toBe(false);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(5);
-  });
-
   it("Slice 7: Object.setPrototypeOf writes $proto native; getPrototypeOf reads it + inherited read", async () => {
     // #1888 Slice 7 — Object.setPrototypeOf(o, proto) writes $Object.$proto
     // (field 0) under standalone (was a proto-dropping stub in all modes).
@@ -597,28 +339,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(5);
-  });
-
-  it("Slice 7: Object.setPrototypeOf refuses a self-cycle (no infinite proto walk)", async () => {
-    // §10.1.2.1 step: a [[SetPrototypeOf]] that would create a cycle returns
-    // false and performs NO write. Standalone refuses silently (no throw). After
-    // `Object.setPrototypeOf(o, o)` the chain must stay acyclic: getPrototypeOf(o)
-    // is still null (the write was refused), so a subsequent walk terminates.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["x"] = 1;
-          Object.setPrototypeOf(o, o); // self-cycle → refused, $proto stays null
-          const p: any = Object.getPrototypeOf(o);
-          return p === null ? 7 : 0; // refused write ⇒ null proto ⇒ 7
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(7);
   });
 
   it("Slice 7: default target (gc) Object.setPrototypeOf keeps the host stub (returns obj)", async () => {
@@ -706,51 +426,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
   });
 
-  it("Proxy.revocable fails explicitly in standalone mode without leaking proxy host imports", async () => {
-    for (const source of [
-      `
-        export function revokeLater(target: any): any {
-          return Proxy.revocable(target, {});
-        }
-      `,
-      `
-        export function revokeLater(target: any): any {
-          return Proxy.revocable(target);
-        }
-      `,
-    ]) {
-      const r = await compile(source, { target: "standalone" });
-      expect(r.success).toBe(false);
-      const joined = r.errors.map((e) => e.message).join("\n");
-      expect(joined).toMatch(/Proxy not supported in standalone mode/);
-      expect(joined).toMatch(/#1472 Phase C/);
-      assertNoHostObjectImports(r.imports);
-    }
-  });
-
-  it("Phase C: Reflect.ownKeys routes to native __object_keys in standalone (no host import)", async () => {
-    // #1472 Phase C — Reflect.ownKeys(o) on an open `any` lowers to the native
-    // __object_keys helper (string own keys of the $Object hash-map). Computed
-    // keys defeat shape inference and force the genuine open-object path.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          const ka = "a"; const kb = "b";
-          o[ka] = 1; o[kb] = 2;
-          const ks: any = Reflect.ownKeys(o);
-          return (ks.length as number);
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__object_keys\b/);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(2);
-  });
-
   it("Phase C: Reflect descriptor and prototype methods now run natively without __reflect_* imports", async () => {
     const r = await compile(
       `export function run(): number {
@@ -775,48 +450,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(1);
-  });
-
-  it("Phase C: Reflect.apply still refuses explicitly without leaking __reflect_apply", async () => {
-    const r = await compile(
-      `export function f(fn: any, receiver: any, args: any): any {
-        return Reflect.apply(fn, receiver, args);
-      }`,
-      { target: "standalone" },
-    );
-    expect(r.success).toBe(false);
-    const joined = r.errors.map((e) => e.message).join("\n");
-    expect(joined).toMatch(/Reflect\.apply not supported in standalone mode/);
-    expect(joined).toMatch(/#1472 Phase C/);
-    assertNoHostObjectImports(r.imports);
-  });
-
-  it("default target (gc) still routes Reflect.* through the JS-host __reflect_* imports", async () => {
-    // Regression guard: the standalone Phase C refusal must not disturb the gc
-    // target, which keeps the host Reflect MOP bridge.
-    const r = await compile(
-      `
-        export function f(o: any): boolean {
-          return Reflect.has(o, "k");
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__reflect_has")).toBe(true);
-  });
-
-  it("default target (gc) still allows Proxy via the JS-host runtime", async () => {
-    const r = await compile(
-      `
-        export function wrap(target: any): any {
-          return new Proxy(target, {});
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__proxy_create")).toBe(true);
   });
 
   it("default target (gc) still uses the JS-host object machinery", async () => {
@@ -901,30 +534,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect((instance.exports as Record<string, () => number>).run()).toBe(5);
   });
 
-  it("Phase 5: getOwnPropertyDescriptor on an externref receiver routes to the native helper (no host import)", async () => {
-    // The dynamic getOwnPropertyDescriptor path (non-struct/non-literal receiver)
-    // routes to the native `__getOwnPropertyDescriptor` runtime helper under
-    // standalone instead of leaking the `env::__getOwnPropertyDescriptor` host
-    // import — it reads the $PropEntry back and builds a descriptor $Object. This
-    // pins the runtime layer (helper emits as a DEFINED function, host-free); it
-    // is not yet reached for accessor *stores* (the call-site routing that
-    // compiles getter/setter as host-free closures is a #329-gated follow-up).
-    const r = await compile(
-      `
-        export function f(o: any, k: string): any {
-          return Object.getOwnPropertyDescriptor(o, k);
-        }
-      `,
-      { target: "standalone" },
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__getOwnPropertyDescriptor")).toBe(false);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const wat = (r as unknown as { wat?: string }).wat ?? "";
-    expect(wat).toMatch(/\(func \$__getOwnPropertyDescriptor\b/);
-  });
-
   // ── #1888 S5b — accessor LIVE get/set (the ~2.7k lever) ────────────────────
   //
   // Builds on the Slice-5 runtime layer: the call-site now compiles getter/setter
@@ -955,27 +564,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     // Both the define and the get run native — no JS-host bridge.
     expect(r.imports.some((i) => i.module === "env" && i.name === "__defineProperty_accessor")).toBe(false);
     expect(r.imports.some((i) => i.module === "env" && i.name === "__make_getter_callback")).toBe(false);
-    expect(WebAssembly.validate(r.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports as Record<string, () => number>).run()).toBe(42);
-  });
-
-  it("S5b: getter-only accessor — assignment is a sloppy no-op, does not create a data prop", async () => {
-    // §10.1.5.3: writing to an own accessor with no setter is a sloppy no-op;
-    // the subsequent get still routes through the getter (returns its constant),
-    // NOT a freshly-written data value.
-    const source = `
-        export function run(): number {
-          const o: any = {};
-          o["seed"] = 0;
-          Object.defineProperty(o, "ro", { get() { return 42; }, configurable: true });
-          o.ro = 99;            // no setter → sloppy no-op (NOT a data write)
-          return o.ro as number; // getter still returns 42
-        }
-      `;
-    const r = await compile(source, { target: "standalone" });
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoHostObjectImports(r.imports);
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
@@ -1097,22 +685,6 @@ describe("#1472 — --target standalone object/Proxy host-import refusal", () =>
     expect(WebAssembly.validate(r.binary)).toBe(true);
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as Record<string, () => number>).run()).toBe(42);
-  });
-
-  it("default target (gc) still routes accessor defineProperty through the host import", async () => {
-    // Regression guard: standalone is opt-in. Default (gc) mode keeps the
-    // JS-host descriptor sidecar for accessor descriptors.
-    const r = await compile(
-      `
-        export function f(o: any): any {
-          Object.defineProperty(o, "x", { get() { return 1; } });
-          return o;
-        }
-      `,
-      {},
-    );
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__defineProperty_accessor")).toBe(true);
   });
 });
 
@@ -1327,18 +899,6 @@ describe("#1888 Slice 3 — standalone Type.prototype.<m>.call borrowed dispatch
     expect((instance.exports as NumExports).run()).toBe(1);
   });
 
-  it("Array.prototype.push.call on a dynamic receiver refuses loudly instead of trapping", async () => {
-    const r = await compile(
-      `export function run(): number { const a: any = []; Array.prototype.push.call(a, 5); return 1; }`,
-      STD,
-    );
-    expect(r.success).toBe(false);
-    const joined = r.errors.map((e) => e.message).join("\n");
-    expect(joined).toMatch(/#1888 Slice 3\/4/);
-    expect(joined).toMatch(/Array brand arm rides on #2177/);
-    assertNoHostObjectImports(r.imports);
-  });
-
   it("Object.prototype.isPrototypeOf.call routes native (prototype-chain helper)", async () => {
     const r = await compile(
       `export function run(): number {
@@ -1356,10 +916,38 @@ describe("#1888 Slice 3 — standalone Type.prototype.<m>.call borrowed dispatch
     const { instance } = await WebAssembly.instantiate(r.binary, {});
     expect((instance.exports as NumExports).run()).toBe(1);
   });
+});
 
-  it("default target (gc) still uses the host __proto_method_call bridge (dual-mode unchanged)", async () => {
-    const r = await compile(`export function run(): number { return String.prototype.indexOf.call("abc", "b"); }`, {});
-    expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(r.imports.some((i) => i.module === "env" && i.name === "__proto_method_call")).toBe(true);
-  });
+describe("#1472 target standalone object/Proxy host-import refusal", () => {
+  itAnswersAsNode([
+    [
+      "Array.prototype.push.call on a dynamic receiver refuses loudly instead of trapping",
+      "export function run(): number { const a: any = []; Array.prototype.push.call(a, 5); return 1; }",
+      { run: [] },
+    ],
+    [
+      "the prototype of an object literal, and a cycle of prototypes",
+      `export function prototype() { const o: any = { x: 1 }; return Object.getPrototypeOf(o) === Object.prototype; }
+       export function cycle() { const o: any = { x: 1 }; Object.setPrototypeOf(o, o); }
+       export function longerCycle() { const o: any = {}, p = Object.create(o); Object.setPrototypeOf(o, p); }`,
+      { prototype: [], cycle: [], longerCycle: [] },
+    ],
+    [
+      "an assignment to an accessor without a setter throws in a module",
+      `const o: any = {};
+       Object.defineProperty(o, "ro", { get() { return 42; }, configurable: true });
+       export function assign() { o.ro = 99; }
+       export function read() { return o.ro; }`,
+      { assign: [], read: [] },
+    ],
+    [
+      "Proxy, Proxy.revocable, Reflect.has and Reflect.apply",
+      `export function proxy() { return new Proxy({ a: 1 } as any, { get: (_t, key) => String(key) + "!" }).b; }
+       export function revoked() { const { proxy, revoke } = Proxy.revocable({} as any, {}); revoke(); return proxy.a; }
+       export function has() { return Reflect.has({ k: 1 }, "k") && !Reflect.has({}, "k"); }
+       export function apply() { return Reflect.apply(function (this: any, x) { return this.n + x; }, { n: 2 }, [3]); }
+       export function frozen() { return Object.isFrozen(Object.freeze({ a: 1 })); }`,
+      { proxy: [], revoked: [], has: [], apply: [], frozen: [] },
+    ],
+  ]);
 });

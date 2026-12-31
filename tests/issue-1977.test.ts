@@ -9,17 +9,19 @@
 // record in the old header) plus forwarding resolution and bounds/length
 // semantics in __arr_push / __arr_get / __arr_set / __arr_len.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(source: string, fn = "test"): Promise<unknown> {
   const r = await compile(source, { target: "linear" });
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
   }
-  const { instance } = await WebAssembly.instantiate(r.binary, { env: {} });
-  return (instance.exports as any)[fn]();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as any)[fn]();
 }
 
 describe("#1977 — linear array growth and bounds", () => {
@@ -69,7 +71,7 @@ describe("#1977 — linear array growth and bounds", () => {
     expect(out).toBe(609);
   });
 
-  it("the gap created by store-beyond-length reads as undefined (0)", async () => {
+  it("the gap created by store-beyond-length reads as undefined", async () => {
     const out = await run(`
       export function test(): number {
         const a = [1];
@@ -77,17 +79,7 @@ describe("#1977 — linear array growth and bounds", () => {
         return a[2];
       }
     `);
-    expect(out).toBe(0);
-  });
-
-  it("out-of-bounds and negative reads yield the undefined sentinel", async () => {
-    const out = await run(`
-      export function test(): number {
-        const a = [1, 2, 3];
-        return a[10] + a[-1];
-      }
-    `);
-    expect(out).toBe(0);
+    expect(out).toBeNaN();
   });
 
   it("stress: 1000 pushes with interleaved allocations stay consistent", async () => {
@@ -122,4 +114,17 @@ describe("#1977 — linear array growth and bounds", () => {
     `);
     expect(out).toBe(61);
   });
+});
+
+describe("#1977 linear array growth and bounds", () => {
+  itAnswersAsNode([
+    [
+      "out-of-bounds and negative reads yield the undefined sentinel",
+      `export function test(): number {
+  const a = [1, 2, 3];
+  return a[10] + a[-1];
+}`,
+      { test: [] },
+    ],
+  ]);
 });

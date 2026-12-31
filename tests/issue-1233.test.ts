@@ -19,7 +19,6 @@
 // a typed param.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -27,10 +26,10 @@ interface InstantiateResult {
   exports: Record<string, unknown>;
 }
 
-async function compileAndInstantiate(source: string, experimentalIR: boolean): Promise<InstantiateResult> {
-  const r = await compile(source, { fileName: "test.ts", experimentalIR });
+async function compileAndInstantiate(source: string): Promise<InstantiateResult> {
+  const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
   const built = buildImports(r.imports as never, undefined, r.stringPool);
   const inst = await WebAssembly.instantiate(r.binary, built as never);
@@ -51,9 +50,7 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       function consume(arr: number[], x: number): number { arr.push(x); return arr.length; }
       export function test(): number { return consume(build(), 30); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(3);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(3);
   });
 
@@ -63,9 +60,7 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       function consume(arr: number[]): number { return arr.pop() as number; }
       export function test(): number { return consume(build()); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(30);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(30);
   });
 
@@ -76,11 +71,8 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       export function found(): number { return consume(build(), 30); }
       export function missing(): number { return consume(build(), 99); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.found as () => number)()).toBe(2);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.found as () => number)()).toBe(2);
-    expect((legacy.exports.missing as () => number)()).toBe(-1);
     expect((ir.exports.missing as () => number)()).toBe(-1);
   });
 
@@ -91,11 +83,8 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       export function found(): number { return consume(build(), 2); }
       export function missing(): number { return consume(build(), 99); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.found as () => number)()).toBe(1);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.found as () => number)()).toBe(1);
-    expect((legacy.exports.missing as () => number)()).toBe(0);
     expect((ir.exports.missing as () => number)()).toBe(0);
   });
 
@@ -105,9 +94,7 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       function consume(arr: number[]): number { return arr.slice(1, 3).length; }
       export function test(): number { return consume(build()); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(2);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(2);
   });
 
@@ -117,9 +104,7 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       function consume(arr: number[]): number { return arr.join(",").length; }
       export function test(): number { return consume(build()); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(5); // "1,2,3"
+    const ir = await compileAndInstantiate(source); // "1,2,3"
     expect((ir.exports.test as () => number)()).toBe(5);
   });
 
@@ -130,9 +115,7 @@ describe("#1233 — Array prototype methods through IR (number[])", () => {
       function consume(a: number[], b: number[]): number { return a.concat(b).length; }
       export function test(): number { return consume(buildA(), buildB()); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(5);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(5);
   });
 });
@@ -148,9 +131,7 @@ describe("#1233 — Array prototype methods through IR (string[])", () => {
       function consume(arr: string[], x: string): number { arr.push(x); return arr.length; }
       export function test(): number { return consume(build(), "c"); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(3);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(3);
   });
 
@@ -160,9 +141,7 @@ describe("#1233 — Array prototype methods through IR (string[])", () => {
       function consume(arr: string[], x: string): number { return arr.indexOf(x); }
       export function test(): number { return consume(build(), "b"); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(1);
+    const ir = await compileAndInstantiate(source);
     expect((ir.exports.test as () => number)()).toBe(1);
   });
 
@@ -172,9 +151,7 @@ describe("#1233 — Array prototype methods through IR (string[])", () => {
       function consume(arr: string[]): number { return arr.join(",").length; }
       export function test(): number { return consume(build()); }
     `;
-    const legacy = await compileAndInstantiate(source, false);
-    const ir = await compileAndInstantiate(source, true);
-    expect((legacy.exports.test as () => number)()).toBe(5); // "a,b,c"
+    const ir = await compileAndInstantiate(source); // "a,b,c"
     expect((ir.exports.test as () => number)()).toBe(5);
   });
 });
@@ -199,7 +176,7 @@ describe("#1233 — pseudo-extern Array registry has all 7 target methods", () =
     ["concat", `export function f(a: number[], b: number[]): number { return a.concat(b).length; }`],
   ] as const) {
     it(`${method}: IR compile succeeds`, async () => {
-      const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+      const r = await compile(src, { fileName: "test.ts" });
       expect(r.success).toBe(true);
     });
   }

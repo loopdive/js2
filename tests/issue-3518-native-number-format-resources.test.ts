@@ -128,11 +128,10 @@ describe("complete formatter resource ownership", () => {
   });
 
   for (const operation of ["inventory", "freeze"] as const)
-    // (#8117) The three `inventory` rows already failed on main before this file was touched (#8181 only repoints its
-    // imports): expected to fail until triaged.
-    (operation === "inventory" ? it.fails : it).each(["signature", "table", "name"] as const)(
-      `reauthenticates actual %s descriptors at independent ${operation}`,
-      (mutation) => {
+    for (const mutation of ["signature", "table", "name"] as const) {
+      // (#8117) The type token now authenticates the table immediately. Function changes still wait for freeze.
+      const check = operation === "inventory" && mutation !== "table" ? it.fails : it;
+      check(`reauthenticates actual ${mutation} descriptors at independent ${operation}`, () => {
         const { tx, strings } = fixture();
         const pack = reserveNativeNumberFormatResources(tx, input, strings);
         expect(nativeNumberFormatReservationInventory(tx, pack)).toHaveLength(18);
@@ -142,8 +141,8 @@ describe("complete formatter resource ownership", () => {
         if (operation === "inventory")
           expect(() => nativeNumberFormatReservationInventory(tx, pack)).toThrow(/altered/);
         else expect(() => tx.freezeReservations()).toThrow(/altered/);
-      },
-    );
+      });
+    }
 });
 
 // This observes the real source-produced support body and resource closure,

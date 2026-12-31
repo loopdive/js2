@@ -7,6 +7,7 @@
 // function as its binding) and `oe(t)` compiled as a direct `call $oe` into
 // stylis's string-typed body — "call param types must match" under wasm-opt.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
@@ -59,7 +60,7 @@ async function runProgram(main: string, target: "standalone" | "gc"): Promise<nu
     result.binary,
     target === "standalone" ? {} : (result.importObject as WebAssembly.Imports),
   );
-  return (instance.exports.run as () => number)();
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 describe("#6669 — cross-module variable shadowing a foreign function name", () => {

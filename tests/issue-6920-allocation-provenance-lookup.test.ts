@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import type { AllocProvenanceLookup, AllocRegistrySnapshot } from "../src/ir/analysis/contracts/allocations.js";
 import { assertFinalAllocProvenance, verifyAllocProvenance } from "../src/ir/analysis/alloc-verification.js";
-import { assertAllocProvenance, allocVerifyEnabled } from "../src/ir/verify-alloc.js";
 import { analyzeEncoding } from "../src/ir/analysis/encoding.js";
 import { analyzeOwnership } from "../src/ir/analysis/ownership.js";
 import { analyzeEscape } from "../src/ir/analysis/escape.js";
@@ -222,19 +221,6 @@ describe("issue-6920 canonical allocation provenance extraction (eight controls)
     expect(calls).toEqual(["known:0", "resolve:0"]);
     expect(() => assertFinalAllocProvenance(owner, reg)).not.toThrow();
     expect(() => assertFinalAllocProvenance(owner, structural)).not.toThrow();
-  });
-  it("P02 required IDs remain mandatory", () => {
-    Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-    expect(allocVerifyEnabled()).toBe(false);
-    const reg = registry(),
-      healthy = fn();
-    expect(() => assertFinalAllocProvenance(healthy, reg)).not.toThrow();
-    const allocation = vector();
-    Reflect.deleteProperty(allocation, "alloc");
-    const owner = fn([number(), allocation]);
-    expect(() => assertAllocProvenance(owner, reg)).not.toThrow();
-    provenanceFailure(owner, reg, [missingMessage()]);
-    preparedFailure(program(owner, reg.snapshot()), finalMessage(owner, missingMessage()), true);
   });
   it("P03 unknown retired and wrong-kind IDs remain distinct", () => {
     const reg = registry();

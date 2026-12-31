@@ -27,7 +27,6 @@ async function run(files: Record<string, string>, entry: string): Promise<unknow
     allowJs: true,
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: true,
     emitWat: false,
   } as Parameters<typeof compileMulti>[2]);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

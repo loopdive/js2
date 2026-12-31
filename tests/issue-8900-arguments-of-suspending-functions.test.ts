@@ -5,7 +5,6 @@
 // node does, a settled promise with the number of its microtask (`TICKS`).
 import { afterEach, it, vi } from "vitest";
 import { TICKS, printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -77,13 +76,8 @@ on("expression", (async function () { var arguments; await 0; return arguments.l
 ticks(6);`,
 );
 
-it(
-  "a binding that is written and that an arrow names stops the function",
-  () =>
-    abortsAtRunTime(
-      `function f() { arguments = 3; return (() => arguments)(); } f();`,
-      runnerOptions(),
-      undefined,
-    ).then(() => undefined),
-  SLOW,
+agrees(
+  "a binding that is written and that an arrow names",
+  `function f() { arguments = 3; return (() => arguments)(); } print(f());
+async function g(x) { var a = () => arguments; arguments = 4; await 0; return a(); } on("async", g(1));`,
 );

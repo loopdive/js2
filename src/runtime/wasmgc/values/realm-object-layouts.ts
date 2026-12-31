@@ -11,9 +11,6 @@ import {
 } from "./primitive-wrapper-layouts.js";
 import { createClosureCaptureType } from "./closure-capture-layouts.js";
 
-export const REALM_STATE_PROTOTYPE_FIELD = 0;
-export const REALM_STATE_IDENTITY_FIELD = 1;
-
 /** The allocation identifies a realm. Structural type equality is not realm identity. */
 export function createRealmIdentityDeclaration(): NativeDeclaredType {
   return { kind: "struct", name: "$RealmIdentity", fields: [] };

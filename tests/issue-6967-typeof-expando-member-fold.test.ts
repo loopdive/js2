@@ -24,8 +24,6 @@ async function runStandalone(src: string): Promise<unknown> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
   } as never);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, {});

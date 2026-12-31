@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile, compileMulti } from "../src/index.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 
 interface Outcome {
   readonly stdout: string;
@@ -63,6 +64,7 @@ function runCommand(binary: Uint8Array): Outcome {
 }
 
 async function run(source: string, fileName = "input.ts"): Promise<Outcome> {
+  await yieldToRpc();
   const result = await compile(source, { fileName, target: "wasi", allowJs: fileName.endsWith(".js") });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   return runCommand(result.binary);
@@ -161,14 +163,18 @@ describe("#8917 top-level await", () => {
 
   it("ends with 13 when nothing can settle the promise", async () => {
     const source = `console.log("a"); await new Promise(() => {}); console.log("b"); export {};`;
-    expect(await run(source)).toEqual({ ...prints("a"), exitCode: 13 });
+    expect(await run(source)).toEqual({
+      ...prints("a"),
+      stderr: expect.stringContaining("unsettled top-level await"),
+      exitCode: 13,
+    });
   });
 });
 
 describe("#8917 unhandled rejections", () => {
   const rejected = (reason: string, ...lines: string[]): Outcome => ({
     stdout: lines.map((line) => `${line}\n`).join(""),
-    stderr: `Unhandled promise rejection: ${reason}\n`,
+    stderr: `${reason}\n`,
     exitCode: 1,
   });
 
@@ -184,7 +190,7 @@ describe("#8917 unhandled rejections", () => {
     const source = `async function f() { return JSON.parse("{"); } f(); console.log("x");`;
     const { stderr, ...rest } = await run(source);
     expect(rest).toEqual({ stdout: "x\n", exitCode: 1 });
-    expect(stderr).toMatch(/^Unhandled promise rejection: SyntaxError: /);
+    expect(stderr).toMatch(/^SyntaxError: /);
   });
 
   it("ends the program before the next timer", async () => {

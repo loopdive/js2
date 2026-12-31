@@ -1,55 +1,52 @@
-import { describe, test, expect } from "vitest";
-import { compile } from "./standalone-helpers.js";
+import { describe, expect, test } from "vitest";
+import { compile, compileToWasm, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
-describe("Temporal Dead Zone (TDZ) detection (#428)", () => {
-  test("let: use before declaration in prior statement", async () => {
-    const result = await compile("x; let x;", { allowJs: true });
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error" && e.message.includes("before initialization"))).toBe(true);
-  });
+/** Programs that read or write a name before its declaration at top level. */
+const TOO_EARLY = {
+  "let: use in a prior statement": "x; let x;",
+  "let: self-reference in the initializer": "let x = x + 1;",
+  "const: use in a prior statement": "x; const x = 1;",
+  "const: self-reference in the initializer": "const x = x + 1;",
+  "let: assignment before the declaration": "x = 1; let x;",
+};
 
-  test("let: self-reference in initializer", async () => {
-    const result = await compile("let x = x + 1;", { allowJs: true });
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error" && e.message.includes("before initialization"))).toBe(true);
-  });
+/** The same in a function that reports the error it caught. */
+const CAUGHT = {
+  "in a block": "x; let x = 1;",
+  "in the initializer": "let x: number = x + 1;",
+  "assignment before the declaration": "x = 1; let x: number;",
+};
 
-  test("const: use before declaration in prior statement", async () => {
-    const result = await compile("x; const x = 1;", { allowJs: true });
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error" && e.message.includes("before initialization"))).toBe(true);
-  });
+const VALID = {
+  "var is hoisted": "x = 1; var x = 2; export function test(): number { return x; }",
+  "a function reads the name later":
+    "function f() { return x; } let x = 5; export function test(): number { return f(); }",
+  "use after the declaration": "let x = 5; const y = x + 1; export function test(): number { return y; }",
+};
 
-  test("const: self-reference in initializer", async () => {
-    const result = await compile("const x = x + 1;", { allowJs: true });
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error" && e.message.includes("before initialization"))).toBe(true);
-  });
+describe("a name read before its declaration throws (#428)", () => {
+  for (const [name, source] of Object.entries(TOO_EARLY)) {
+    test(name, async () => {
+      expect(() => evaluateAsJs(source)).toThrow(ReferenceError);
+      const result = await compile(source, { allowJs: true });
+      expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
+      await expect(instantiateWithRuntime(result)).rejects.toThrow();
+    });
+  }
 
-  test("var: hoisting is valid (no TDZ)", async () => {
-    const result = await compile("x = 1; var x = 2; export function f(): number { return x; }");
-    expect(result.success).toBe(true);
-  });
+  for (const [name, statements] of Object.entries(CAUGHT)) {
+    test(`caught, ${name}`, async () => {
+      const source = `export function test(): number {
+        try { ${statements} return 0; } catch (error) { return error instanceof ReferenceError ? 1 : 2; }
+      }`;
+      expect(evaluateAsJs(source).test!()).toBe(1);
+      expect((await compileToWasm(source)).test!()).toBe(1);
+    });
+  }
 
-  test("let: reference inside nested function is valid (not direct TDZ)", async () => {
-    const result = await compile("function f() { return x; } let x = 5; export function g(): number { return f(); }");
-    expect(result.success).toBe(true);
-  });
-
-  test("let: normal usage after declaration is valid", async () => {
-    const result = await compile("let x = 5; const y = x + 1; export function f(): number { return y; }");
-    expect(result.success).toBe(true);
-  });
-
-  test("TDZ in block scope", async () => {
-    const result = await compile("export function f(): number { { x; let x = 1; } return 0; }");
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error" && e.message.includes("before initialization"))).toBe(true);
-  });
-
-  test("assignment to let before declaration", async () => {
-    const result = await compile("x = 1; let x;", { allowJs: true });
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.severity === "error")).toBe(true);
-  });
+  for (const [name, source] of Object.entries(VALID)) {
+    test(name, async () => {
+      expect((await compileToWasm(source)).test!()).toBe(evaluateAsJs(source).test!());
+    });
+  }
 });

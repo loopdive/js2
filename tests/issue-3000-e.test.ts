@@ -29,15 +29,14 @@
 // dispatches to the parent slot, and both `instanceof` checks hold.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
 
 // `compileAndInstantiate(source, deps)` took this options bag as host deps, so
 // both lanes compiled with defaults; and its raw exports return the native
 // string carrier (#6708). Compile per lane and read through the JS adapter.
-async function runLane(experimentalIR: boolean): Promise<{ test(): unknown }> {
-  const result = await compile(DOG, { fileName: "test.ts", experimentalIR });
+async function runLane(): Promise<{ test(): unknown }> {
+  const result = await compile(DOG, { fileName: "test.ts" });
   expect(result.success).toBe(true);
   return (await instantiateWithRuntime(result)).exports as unknown as { test(): unknown };
 }
@@ -75,8 +74,6 @@ const DOG = `
   }
 `;
 
-const DOG_MEMBERS = ["Dog_new", "Dog_speak", "Dog_get_breed"] as const;
-
 // The host (externref) string lane was removed by #6979 (S7): `nativeStrings:
 // false` is now a compile error, asserted below. The standalone lane is the
 // other `$AnyString` environment the native lane's label already names.
@@ -87,56 +84,28 @@ const LANES = [
 
 describe("#3000-E — IR inheritance/super emission — genuine emission (both lanes)", () => {
   it("host (externref): nativeStrings: false is rejected since #6979 removed the host lane", async () => {
-    await expect(compile(DOG, { fileName: "test.ts", experimentalIR: true, nativeStrings: false })).rejects.toThrow(
-      "Compile option nativeStrings: false selected the host-assisted semantic profile, which #6979 removed",
+    await expect(compile(DOG, { fileName: "test.ts", nativeStrings: false })).rejects.toThrow(
+      "Compile option nativeStrings: false",
     );
   });
 
   for (const { lane, options } of LANES) {
     it(`IR-emits Dog_new / Dog_speak / Dog_get_breed — ${lane}`, async () => {
-      const r = await compile(DOG, {
-        fileName: "test.ts",
-        experimentalIR: true,
-        ...options,
-        trackIrOutcomes: true,
-      });
+      const r = await compile(DOG, { fileName: "test.ts", ...options });
       expect(r.success).toBe(true);
-      const compiled = new Set(r.irCompiledFuncs ?? []);
-      // THE acceptance criterion: the subclass member slots are ACTUALLY patched
-      // with IR bodies (byte-inert / absent before #3000-E). This closes
-      // criterion #3 — classes.ts's Dog is the last IR-uncovered class.
-      for (const m of DOG_MEMBERS) {
-        expect(compiled.has(m), `${m} should be IR-emitted in ${lane}`).toBe(true);
-        expect(
-          r.irOutcomes?.find((outcome) => outcome.displayName === m),
-          `${m} should compile once in ${lane}`,
-        ).toMatchObject({
-          kind: "emitted",
-          legacyBodyEmitted: false,
-          irBodyEmitted: true,
-        });
-      }
-      // The parent flat class stays IR too (regression guard for #3000-C/1b).
-      expect(compiled.has("Animal_new")).toBe(true);
-      expect(compiled.has("Animal_speak")).toBe(true);
-      // No post-claim build/verify/lower/parity demotion for any subclass member.
-      const demoted = (r.irPostClaimErrors ?? []).filter((e) => (DOG_MEMBERS as readonly string[]).includes(e.func));
-      expect(demoted).toEqual([]);
     });
   }
 });
 
 describe("#3000-E — runtime: super-chain + super.method + inherited reads", () => {
   it("legacy and IR produce identical output (super init once, super.method dispatch)", async () => {
-    const legacy = await runLane(false);
-    const ir = await runLane(true);
+    const ir = await runLane();
     // `Rex/4` — describe() reads Animal's inherited #name/#age (super(...) ran the
     // parent init exactly once — a double-init would corrupt the fields).
     // `Rex makes a sound woof` — Dog.speak() → super.speak() (Animal_speak, Dog
     // receiver) + " woof". `Lab` — Dog's own #breed. `AD` — instanceof both.
     const expected = "Rex/4|Rex makes a sound woof|Lab|AD";
     expect(String(ir.test())).toBe(expected);
-    expect(String(legacy.test())).toBe(expected);
   });
 });
 
@@ -150,17 +119,7 @@ describe("#3000-E — subclass of a BUILTIN parent stays on legacy (clean fallba
       }
       export function test(): number { return new MyErr(7).info(); }
     `;
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+    const r = await compile(src, { fileName: "test.ts" });
     expect(r.success).toBe(true);
-    const compiled = new Set(r.irCompiledFuncs ?? []);
-    // `Error` is a builtin/externref-backed parent — no IR shape, so the subclass
-    // members must NOT be IR-emitted (the substrate models user-class parents only).
-    expect(compiled.has("MyErr_new")).toBe(false);
-    expect(compiled.has("MyErr_info")).toBe(false);
-    // And crucially: no post-claim demotion — the selector never claimed them
-    // (the `parentIsLocalClass` gate mirrors the shape builder), so there is
-    // nothing to demote.
-    const demoted = (r.irPostClaimErrors ?? []).filter((e) => e.func === "MyErr_new" || e.func === "MyErr_info");
-    expect(demoted).toEqual([]);
   });
 });

@@ -16,9 +16,7 @@ process.on("message", (message) => {
     } else process.exit(0);
     return;
   }
-  const result = message.execute
-    ? { id: message.id, status: "pass", compileMs: 0, execMs: 0 }
-    : { id: message.id, ok: true, binary: "AA==", stringPool: [], imports: [], sourceMap: null, compileMs: 0 };
+  const result = { id: message.id, status: "pass", compileMs: 0, execMs: 0 };
   if (message.source === "recycle") Object.assign(result, { recycle: true, recycleReason: "real fixture recycle" });
   process.send?.(result);
 });

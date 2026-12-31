@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ValType, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   i32Const as i32,
@@ -21,7 +21,7 @@ import {
   NATIVE_STR_FIELD_LEN,
   type NativeStringLayout,
 } from "./string-layouts.js";
-import { copyFlat } from "./string-unit-copy.js";
+import { copyFlat, flatOr } from "./string-unit-copy.js";
 
 function flattenConsBody(
   layout: NativeStringLayout,
@@ -35,46 +35,6 @@ function flattenConsBody(
   // (#3673) Interned "" literal — the memoization writes it into `right`.
   const emptyInstrs: NeutralInstr[] = [{ op: "global.get", index: emptyLiteralGlobalIndex }];
   return [
-    // (#3673) Memoized-cons fast path: a previously-flattened cons was
-    // rewritten in place to (left=flat, right=""). Return the flat left
-    // without re-copying. Also catches a natural `x + ""` whose left is
-    // already flat.
-    { op: "local.get", index: 0 },
-    { op: "object.is", type: consTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        // right.len == 0 ?
-        { op: "local.get", index: 0 },
-        { op: "object.as", type: consTypeIdx },
-        { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_RIGHT },
-        { op: "record.get", type: anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
-        { op: "i32.eqz" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            // left is flat ?
-            { op: "local.get", index: 0 },
-            { op: "object.as", type: consTypeIdx },
-            { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_LEFT },
-            { op: "object.is", type: strTypeIdx },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [
-                { op: "local.get", index: 0 },
-                { op: "object.as", type: consTypeIdx },
-                { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_LEFT },
-                { op: "object.as", type: strTypeIdx },
-                { op: "return" },
-              ],
-            },
-          ],
-        },
-      ],
-    },
     // len = s.len (field 0 of AnyString)
     { op: "local.get", index: 0 },
     { op: "record.get", type: anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
@@ -288,10 +248,10 @@ export function buildStringCopyTreeDefinition(
     ],
   };
 }
-/** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
-export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): NeutralInstr[] {
+/** The flat string of param `index`, a primitive string carried as `externref`: what a realm string adapter reads. */
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle, index = 0): NeutralInstr[] {
   return [
-    { op: "local.get", index: 0 },
+    { op: "local.get", index },
     { op: "value.to_object" },
     { op: "object.as", type: anyStrTypeIdx },
     { op: "call", funcIdx: flatten },
@@ -303,30 +263,39 @@ export interface StringFlattenResources {
   readonly utf8Decoder: { readonly kind: "absent" } | { readonly kind: "present"; readonly handle: FuncHandle };
 }
 
-/** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
-function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): NeutralInstr[] {
-  const typeIdx = layout.nativeStrTypeIdx;
+/** (#3673) Returns the units a joined string keeps from an earlier flattening: its left side, with nothing at its right. */
+function returnKeptUnits({ consStrTypeIdx, nativeStrTypeIdx, anyStrTypeIdx }: NativeStringLayout): NeutralInstr[] {
+  const [LEFT, RIGHT] = [1, 2];
+  const side = (field: number): NeutralInstr[] => [
+    { op: "local.get", index: 0 },
+    { op: "object.as", type: consStrTypeIdx },
+    { op: "record.get", type: consStrTypeIdx, field },
+  ];
+  const when = (then: NeutralInstr[]): NeutralInstr => ({ op: "if", blockType: { kind: "empty" }, then });
   return [
     { op: "local.get", index: 0 },
-    { op: "object.is", type: typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref", typeIdx } },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "object.as", type: typeIdx },
-      ],
-      else: nonFlat,
-    },
+    { op: "object.is", type: consStrTypeIdx },
+    when([
+      ...side(RIGHT),
+      { op: "record.get", type: anyStrTypeIdx, field: 0 },
+      { op: "i32.eqz" },
+      when([
+        ...side(LEFT),
+        { op: "object.is", type: nativeStrTypeIdx },
+        when([...side(LEFT), { op: "object.as", type: nativeStrTypeIdx }, { op: "return" }]),
+      ]),
+    ]),
   ];
 }
 
+/** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
 export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): NeutralFunction {
   return {
     locals: [],
-    body: flattenEntryBody(layout, [
+    body: flatOr(0, layout.nativeStrTypeIdx, [
+      ...returnKeptUnits(layout),
       { op: "local.get", index: 0 },
-      { op: "call", funcIdx: nonFlat },
+      { op: "call", funcIdx: nonFlat, keptByArgument: true },
     ]),
   };
 }
@@ -370,13 +339,4 @@ export function buildStringFlattenNonFlatDefinition(
     ],
     body,
   };
-}
-
-/** The direct backend uses the original single-function definition. */
-export function buildStringFlattenDefinition(
-  layout: NativeStringLayout,
-  resources: StringFlattenResources,
-): NeutralFunction {
-  const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
-  return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
 }

@@ -5,14 +5,17 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { unlabelled } from "../../shared/function-labels.js";
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
   isResourceDeclarationList,
+  isResourceStatement,
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
@@ -47,7 +50,6 @@ import {
   isStatementPosition,
   isStrictMode,
   LINE_TERMINATOR,
-  isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
 import {
@@ -452,8 +454,7 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
     // labels. `l1: l2: function f(){}` at top level is legal sloppy Annex B.
     if (parent && !ts.isLabeledStatement(parent) && isStatementPosition(parent, node)) {
       // Check if the innermost statement (through label nesting) is a function/class declaration
-      let inner: ts.Statement = node.statement;
-      while (ts.isLabeledStatement(inner)) inner = inner.statement;
+      const inner = unlabelled(node);
       if (ts.isFunctionDeclaration(inner)) {
         ctx.addError(node, "Function declaration in a labeled statement within iteration/if body is a SyntaxError");
       }
@@ -575,8 +576,7 @@ on([ts.SyntaxKind.ForInStatement], (ctx, node) => {
             }
           }
         }
-        // for-in/for-of with multiple lexical bindings is always a SyntaxError
-        if (isLexical && init.declarations.length > 1) {
+        if (init.declarations.length > 1) {
           ctx.addError(node, "Only a single declaration is allowed in a for-in statement");
         }
         // ES spec: It is a Syntax Error if BoundNames of ForDeclaration
@@ -629,7 +629,8 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
     }
     // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError; `for await (async of ...)` is none
     if (!node.awaitModifier && !ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
-      if (node.initializer.text === "async") {
+      // Spelled with an escape it is no `async` token.
+      if (node.initializer.getText(ctx.sourceFile) === "async") {
         ctx.addError(node.initializer, "'async' is not allowed as a left-hand side identifier in for-of");
       }
     }
@@ -766,7 +767,9 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
       if (!isPropertyKeyName(node)) {
-        if (node.text === "await" && isInsideAsyncFunction(node)) {
+        // The name of a declaration is bound outside of its function.
+        const scope = ts.isFunctionDeclaration(parent) && parent.name === node ? parent : node;
+        if (node.text === "await" && isInsideAsyncFunction(scope)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
         if (node.text === "yield" && isInYieldParamContext(node)) {
@@ -794,7 +797,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
           (ts.isContinueStatement(parent) && parent.label === node));
       if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
-        // or as a shorthand property (IdentifierReference context)
+        // or as a reference, also as a shorthand property (IdentifierReference context)
         const isBinding =
           parent &&
           ((ts.isVariableDeclaration(parent) && parent.name === node) ||
@@ -807,7 +810,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
             isImportedBindingName(node) ||
             // Shorthand property in object literal: {implements} — IdentifierReference
             (ts.isShorthandPropertyAssignment(parent) && parent.name === node));
-        if (isBinding) {
+        if (isBinding || (isValueReference(node) && !ts.isImportOrExportSpecifier(parent))) {
           ctx.addError(node, `'${node.text}' is a reserved word in strict mode and cannot be used as an identifier`);
         }
       }
@@ -974,14 +977,11 @@ on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
 // ── 'let' as binding name in lexical declarations ──────────────
 // ES spec: It is a SyntaxError if BoundNames of LetOrConst contains "let".
 on([ts.SyntaxKind.VariableDeclaration], (ctx, node) => {
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "let") {
-    const declList = node.parent;
-    if (ts.isVariableDeclarationList(declList)) {
-      if (!isVarDeclarationList(declList)) {
-        ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
-      }
-    }
-  }
+  if (!ts.isVariableDeclaration(node) || !ts.isVariableDeclarationList(node.parent)) return;
+  if (isVarDeclarationList(node.parent)) return;
+  const names = new Set<string>();
+  collectBindingNames(node.name, names);
+  if (names.has("let")) ctx.addError(node.name, "'let' is disallowed as a lexically bound name");
 });
 
 // ── for loop head lexical var conflict ─────────────────────────
@@ -1546,27 +1546,8 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    const isReserved = reservesAwait(node);
-    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+    if (reservesAwait(node) && ts.isIdentifier(operand) && operand.text === "") {
       ctx.addError(node, "'await' is not allowed as an identifier in this context");
-    }
-    // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
-    // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
-    // — the trailing colon there is the ternary's, not a label colon (mirrors the
-    // identical yield-as-label guard below).
-    if (isReserved) {
-      const endPos = node.end;
-      const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
-      if (afterText.startsWith(":")) {
-        const isInTernary =
-          node.parent &&
-          (ts.isConditionalExpression(node.parent) ||
-            // Also check grandparent for nested parens: (await x) ? await y : await z
-            (ts.isParenthesizedExpression(node.parent) && ts.isConditionalExpression(node.parent.parent)));
-        if (!isInTernary) {
-          ctx.addError(node, "'await' is not allowed as a label identifier in this context");
-        }
-      }
     }
     refuseMisplacedAwait(ctx, node, "'await'");
   }
@@ -1714,7 +1695,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
 on([ts.SyntaxKind.ReturnStatement], (ctx, node) => {
   if (ts.isReturnStatement(node)) {
     if (!isInsideFunction(node)) {
-      ctx.addError(node, "A 'return' statement can only be used within a function body");
+      if (!ctx.isFunctionBody) ctx.addError(node, "A 'return' statement can only be used within a function body");
     } else if (isInsideClassStaticBlock(node)) {
       ctx.addError(node, "A 'return' statement is not allowed in a class static initialization block");
     }
@@ -1722,55 +1703,12 @@ on([ts.SyntaxKind.ReturnStatement], (ctx, node) => {
 });
 
 // ── yield-as-label (TS parses yield: as YieldExpression in generators)
-// Only flag if the colon is a label colon, not a ternary operator colon.
-// A ternary colon is preceded by `?` somewhere before it. Check if the
-// yield is the consequent/alternate of a ConditionalExpression.
+// The label is a statement of its own: any other colon after `yield` is one of a conditional or of a `case`.
 on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
-  if (ts.isYieldExpression(node) && isInsideGeneratorFunction(node)) {
-    const endPos = node.end;
-    const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
-    if (afterText.startsWith(":")) {
-      // Don't flag if the yield is inside a ConditionalExpression (ternary ? yield : ...)
-      const isInTernary =
-        node.parent &&
-        (ts.isConditionalExpression(node.parent) ||
-          // Also check grandparent for nested parens: (yield) ? yield : yield
-          (ts.isParenthesizedExpression(node.parent) && ts.isConditionalExpression(node.parent.parent)));
-      if (!isInTernary) {
-        ctx.addError(node, "'yield' is not allowed as a label identifier in a generator function");
-      }
-    }
-  }
-});
-
-// ── Escaped 'let' keyword ─────────────────────────────────────
-// \u006Cet is not valid as a keyword
-on([ts.SyntaxKind.Identifier], (ctx, node) => {
-  if (ts.isIdentifier(node) && node.text === "let") {
-    // (#5139) A PROPERTY NAME is an IdentifierName, not an Identifier, and
-    // IdentifierName explicitly permits UnicodeEscapeSequence — `class C {
-    // let() {} }` is legal and defines the key "let". Only a keyword-position
-    // `let` may not be escaped.
-    const parent = node.parent;
-    const isPropertyName =
-      parent !== undefined &&
-      ((ts.isMethodDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-        (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isMethodSignature(parent) && parent.name === node) ||
-        (ts.isPropertySignature(parent) && parent.name === node) ||
-        (ts.isEnumMember(parent) && parent.name === node) ||
-        (ts.isBindingElement(parent) && parent.propertyName === node));
-    if (isPropertyName) return;
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 10);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
+  if (ts.isExpressionStatement(node.parent) && isInsideGeneratorFunction(node)) {
+    const afterText = ctx.sourceFile.text.substring(node.end, node.end + 5).trimStart();
+    if (afterText.startsWith(":"))
+      ctx.addError(node, "'yield' is not allowed as a label identifier in a generator function");
   }
 });
 
@@ -1970,7 +1908,7 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 
 // ── 'using' / 'await using' placement restrictions ───────────────
 on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
-  if (isUsingDeclarationStatement(node)) {
+  if (isResourceStatement(node)) {
     const parent = node.parent;
     if (parent && (ts.isCaseClause(parent) || ts.isDefaultClause(parent))) {
       ctx.addError(node, "Using declarations cannot appear directly in switch case/default statement lists");

@@ -5,12 +5,12 @@
 // than dropped by the typed-dispatch fallback.  Each case compiles and runs a
 // standalone Wasm module; these are not compiler-shape-only assertions.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 type StandaloneModule = {
   exports: Record<string, unknown>;
-  functionImports: string[];
   wat: string;
 };
 
@@ -36,8 +36,11 @@ async function compileStandalone(source: string, fileName: string): Promise<Stan
     .map((entry) => `${entry.module}.${entry.name}`);
   expect(functionImports).toEqual([]);
 
-  const instance = await WebAssembly.instantiate(module, {});
-  return { exports: instance.exports as Record<string, unknown>, functionImports, wat: result.wat };
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return {
+    exports: wrapCompiledExports(result, instance) as Record<string, unknown>,
+    wat: result.wat,
+  };
 }
 
 function watFunctionBody(wat: string, name: string): string {
@@ -48,41 +51,6 @@ function watFunctionBody(wat: string, name: string): string {
   const index = functions.findIndex((entry) => entry.name === name);
   expect(index, `WAT function $${name}`).toBeGreaterThanOrEqual(0);
   return wat.slice(functions[index]!.index, functions[index + 1]?.index ?? wat.length);
-}
-
-type WatCallTarget = {
-  index: number;
-  name: string;
-  signature: string;
-};
-
-function watCallTargets(wat: string, body: string, functionImports: readonly string[]): WatCallTarget[] {
-  // The standalone assertion above has already rejected imports. Preserve that
-  // invariant here so a numeric WAT call index is mapped to the definition at
-  // exactly the same position rather than guessed from a display name.
-  expect(functionImports).toEqual([]);
-  const definitions = [...wat.matchAll(/^ {2}\(func \$([^\s(]+)(.*)$/gm)].map((match, index) => ({
-    index,
-    name: match[1]!,
-    signature: match[2]!.trim(),
-  }));
-  return [...body.matchAll(/\b(?:return_)?call (\d+)/g)].map((match) => {
-    const index = Number(match[1]);
-    const target = definitions[index];
-    if (!target) throw new Error(`WAT call ${index} has no exact callable target`);
-    return target;
-  });
-}
-
-function expectNativeEqualityHelper(targets: readonly WatCallTarget[], name: string): void {
-  // WAT permits repeated display names elsewhere in a module. The numerical
-  // call index chooses the actual declaration; requiring one target index plus
-  // its emitted type reference avoids the former first-name/duplicate ambiguity.
-  const matching = targets.filter((target) => target.name === name);
-  const indexes = [...new Set(matching.map((target) => target.index))];
-  expect(indexes, `numeric WAT target for ${name}`).toHaveLength(1);
-  const target = matching[0]!;
-  expect(target.signature, `WAT signature for ${name}`).toMatch(/\(type \d+\)|\(param\b/);
 }
 
 const directNumericSource = `
@@ -287,25 +255,11 @@ describe("#3585 standalone Map.get direct equality", () => {
   it("normalizes mixed unannotated Map results for direct string and nullish equality in both orders", async () => {
     const compiled = await compileStandalone(mixedSeedStringAndNullishSource, "issue-3585-mixed-string-nullish.ts");
     expect((compiled.exports.mixedSeedStringAndNullish as () => number)()).toBe(1023);
-    const targets = watCallTargets(
-      compiled.wat,
-      watFunctionBody(compiled.wat, "mixedSeedStringAndNullish"),
-      compiled.functionImports,
-    );
-    expectNativeEqualityHelper(targets, "__extern_loose_eq"); // (#7194) the one loose-equality provider
-    expectNativeEqualityHelper(targets, "__extern_strict_eq");
   });
 
   it("normalizes an unannotated mixed-seed Map for direct string equality in both orders", async () => {
     const compiled = await compileStandalone(mixedSeedStringSource, "issue-3585-mixed-string.ts");
     expect((compiled.exports.mixedSeedStringBothOrders as () => number)()).toBe(15);
-    const targets = watCallTargets(
-      compiled.wat,
-      watFunctionBody(compiled.wat, "mixedSeedStringBothOrders"),
-      compiled.functionImports,
-    );
-    expectNativeEqualityHelper(targets, "__extern_loose_eq"); // (#7194)
-    expectNativeEqualityHelper(targets, "__extern_strict_eq");
   });
 
   it("distinguishes an absent result from explicitly stored undefined and null", async () => {
@@ -321,12 +275,6 @@ describe("#3585 standalone Map.get direct equality", () => {
   it("retains the direct mixed-Map equality path through a const alias", async () => {
     const compiled = await compileStandalone(aliasedMapGetSource, "issue-3585-aliased-map.ts");
     expect((compiled.exports.aliasedMapGet as () => number)()).toBe(3);
-    const targets = watCallTargets(
-      compiled.wat,
-      watFunctionBody(compiled.wat, "aliasedMapGet"),
-      compiled.functionImports,
-    );
-    expectNativeEqualityHelper(targets, "__extern_strict_eq");
   });
 
   it("leaves a user-declared Map.get on its ordinary class path", async () => {

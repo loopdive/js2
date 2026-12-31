@@ -4,6 +4,7 @@
 // eight-byte header, whose first word holds the type's number. Strings have the places of quickjs-ng's `JSString`;
 // any other record is laid out field by field, a subtype behind its parent.
 
+import { NATIVE_STRING_MAX_LENGTH } from "../../shared/contracts/longest-string.js";
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
 import {
@@ -44,7 +45,12 @@ export interface SequenceLayout {
   readonly elements: FieldLayout;
   readonly elementSize: number;
   readonly length: FieldLayout;
+  /** The most elements. A longer text than on WasmGC stops the program here too. */
+  readonly longest: number;
 }
+
+/** The most bytes of elements: `__alloc` takes less than 2 GiB. */
+const MAX_ELEMENT_BYTES = 0x7ffffff8;
 
 const SIZES: Readonly<Record<Storage, number>> = {
   i8: 1,
@@ -103,11 +109,13 @@ export class Layouts {
 
   sequence(type: number): SequenceLayout {
     const storage = this.#storage(this.#types.sequence(type).element);
+    const elementSize = SIZES[storage];
     const characters = this.#types.role(type) === "string-data";
     return {
       elements: { storage, offset: characters ? JS_STRING.size : 0 },
-      elementSize: SIZES[storage],
+      elementSize,
       length: characters ? STRING_LENGTH : HEADER_COUNT,
+      longest: characters ? NATIVE_STRING_MAX_LENGTH : Math.floor(MAX_ELEMENT_BYTES / elementSize),
     };
   }
 
@@ -200,12 +208,17 @@ export function store({ storage, offset }: FieldLayout): Instr[] {
  * Traps unless `[start, start + count)` lies in the sequence. Null needs no test of its own: its length is zero, which
  * only an empty range at zero passes, or lies outside of memory.
  */
-export function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
+export function checkRange(
+  sequence: number,
+  start: number,
+  count: number | { constant: number },
+  layout: SequenceLayout,
+): Instr[] {
   const wide = op("i64.extend_i32_u");
   return [
     get(start),
     wide,
-    get(count),
+    typeof count === "number" ? get(count) : i32(count.constant),
     wide,
     op("i64.add"),
     get(sequence),

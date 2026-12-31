@@ -1,24 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { mapNestedBuffers, type IrFuncRef, type IrFunction, type IrInstr } from "../core/nodes.js";
+import type { IrFuncRef, IrFunction, IrInstr } from "../core/nodes.js";
+import { replaceInstruction } from "../packed/edits.js";
+import { onPacked } from "../packed/reading.js";
 
 type IrCall = Extract<IrInstr, { kind: "call" }>;
 
-/** Replace every call of `fn` (nested buffers included) for which `replace` answers another; `fn` itself without one. */
-export function replaceCalls(fn: IrFunction, replace: (call: IrCall) => IrCall | undefined): IrFunction {
-  let changed = false;
-  const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
-    const mapped = buffer.map((instr) => {
-      const nested = mapNestedBuffers(instr, mapBuffer);
-      const replaced = nested.kind === "call" ? replace(nested) : undefined;
-      if (replaced === undefined) return nested;
+/**
+ * Replace every call of `fn` (nested buffers included) for which `replace` answers another; `fn` itself without one.
+ * The blocks of `fn` are in order, as the builder makes them.
+ */
+export const replaceCalls = (fn: IrFunction, replace: (call: IrCall) => IrCall | undefined): IrFunction =>
+  onPacked(fn, (packed) => {
+    let changed = false;
+    packed.forEachInstruction((instr) => {
+      const call = packed.sources[instr]!;
+      const replaced = call.kind === "call" ? replace(call) : undefined;
+      if (replaced === undefined) return;
+      replaceInstruction(packed, instr, replaced);
       changed = true;
-      return replaced;
     });
-    return mapped.every((instr, index) => instr === buffer[index]) ? buffer : mapped;
-  };
-  const blocks = fn.blocks.map((block) => ({ ...block, instrs: mapBuffer(block.instrs) }));
-  return changed ? { ...fn, blocks } : fn;
-}
+    return changed;
+  });
 
 /** Give every call of `fn` whose target `retarget` answers another for that target. */
 export const retargetCalls = (fn: IrFunction, retarget: (target: IrFuncRef) => IrFuncRef | undefined): IrFunction =>

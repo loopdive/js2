@@ -34,7 +34,7 @@ import { compile } from "../src/index.js";
 
 /** Compile + run `test()` in standalone; returns its number result. */
 async function runStandalone(src: string): Promise<number> {
-  const r = await compile(src, { fileName: "test.ts", target: "standalone", hostBridge: "always" });
+  const r = await compile(src, { fileName: "test.ts", target: "standalone" });
   expect(r.success, r.success ? undefined : r.errors?.[0]?.message).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, {});
   return (instance.exports.test as () => number)();

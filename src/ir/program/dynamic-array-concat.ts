@@ -2,12 +2,12 @@
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, copyPresent, lengthOfArrayLike, setLength, speciesElement } from "./dynamic-array-like.js";
+import { arrayLikeReceiver, copyElements, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { createIndexOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { closureCall, typeError } from "./dynamic-realm-calls.js";
-import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
+import { mayDefineUnder, readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -16,7 +16,8 @@ const METHOD = "concat";
 /**
  * §23.1.3.2.1 IsConcatSpreadable(`item`): an object's `@@isConcatSpreadable` decides by ToBoolean unless it is
  * `undefined`, then IsArray does, (#8254) after the Get, which may revoke the proxy `item`; a primitive is never spread.
- * Where the program holds no Symbol (then it holds no proxy either) no property has the key, and IsArray decides.
+ * (#9842) Where the program cannot reach that symbol (then it holds no proxy either) no property has the key, and IsArray
+ * decides.
  */
 function concatSpreadable(
   b: ObjectStaticBuilders,
@@ -24,7 +25,7 @@ function concatSpreadable(
   item: IrValueId,
 ): { readonly instrs: IrInstr[]; readonly spread: IrValueId } {
   const spread = b.fresh();
-  if (!b.admitted.includes("symbol")) return { instrs: isArrayValue(b, instr, item, spread), spread };
+  if (!mayDefineUnder(b, "isConcatSpreadable")) return { instrs: isArrayValue(b, instr, item, spread), spread };
   const object = (r: IrValueId): IrInstr[] => {
     const [key, flag, absent] = Array.from({ length: 3 }, b.fresh);
     return [
@@ -79,9 +80,13 @@ export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: 
           ),
           statementIf(
             spread,
-            indexLoop(b, "concat source index", zero, count, (index) =>
-              copyPresent(b, item, index, out, { op: "f64.add", by: start }, speciesElement(b, instr)),
-            ),
+            copyElements(b, instr, "concat source index", {
+              source: item,
+              from: zero,
+              to: count,
+              target: out,
+              at: start,
+            }),
             createIndexOrThrow(b, instr, out, start, item),
           ),
           writeSlot(position, next),

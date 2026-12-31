@@ -18,6 +18,6 @@ it("#9275 reads a global function the console library calls, and the library kee
   expect(success, errors[0]?.message).toBe(true);
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
   const lines: string[] = [];
-  drainAndCaptureNativeStdout(exports, [], (line: string) => lines.push(line));
+  drainAndCaptureNativeStdout(exports, (line: string) => lines.push(line));
   expect(lines).toEqual(["function { a: 1 }", "12 7"]);
 }, 120_000);
