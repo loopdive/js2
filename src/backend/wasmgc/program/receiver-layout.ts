@@ -27,7 +27,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { lowerReceiverFieldStorage, objectSubclasses } from "./receiver-field-storage.js";
 import { lowerModuleFieldStorage, type ModuleFieldStorage } from "./module-field-storage.js";
 import { specializeModuleFields } from "./module-field-reads.js";
@@ -66,6 +66,8 @@ const STATE_WRITES = seek(["global.set", "record.set", "sequence.set", "sequence
 // Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
 const MIN_READS = 8;
+/** (#9698) The later passes also serve the reads outside methods, most of a program whose methods run on structs. */
+const MIN_OTHER_READS = 64;
 type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
 type CursorProof = { marker: number; plan: NonNullable<ReturnType<typeof cursorDescriptorSites>>; ops: NeutralInstr[] };
@@ -421,6 +423,21 @@ function canRetireParents(
   return true;
 }
 
+/** Whether the program calls `reader` at `count` places or more. */
+function hasReads(mod: PhysicalModuleStorage<NeutralInstr>, reader: number | undefined, count: number): boolean {
+  const matches = directCallMatcher(mod);
+  let found = 0;
+  return (
+    reader !== undefined &&
+    mod.functions.some((fn) => {
+      walkInstructionDag(fn.body, (op) => {
+        if (matches(op, reader)) found++;
+      });
+      return found >= count;
+    })
+  );
+}
+
 /** Only the closed GC projection reaches this pass. No host code can obtain a descriptor
  * or supply a forged subtype. Bail out if structural type equivalence breaks that privacy. */
 function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -452,7 +469,8 @@ function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
     const method = planReceiverReads(mod, slots, search, prologue, fn, type.params, frequencies, nested);
     if (method) methods.set(i, method);
   }
-  if ([...frequencies.values()].reduce((a, b) => a + b, 0) < MIN_READS) return;
+  const reads = [...frequencies.values()].reduce((a, b) => a + b, 0);
+  if (reads < MIN_READS && !hasReads(mod, targets.fused, MIN_OTHER_READS)) return;
   const writers = structuralWriters(mod, slots);
   if (!writers || writers.has(slots.createWithPrototype)) return;
   const viewMap = types.length;

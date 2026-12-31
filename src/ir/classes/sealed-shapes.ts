@@ -9,6 +9,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IrClassId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { irClassTypeRef } from "../abi-bindings.js";
 import {
   IR_CLASS_SHAPE_CELL,
@@ -27,8 +28,6 @@ import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sea
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
-
-export const slotOf = (key: string): string => `.${key}`;
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
@@ -294,7 +293,7 @@ export function sealedShapes(
     for (const [key, slot] of parent.slots)
       slots.set(key, { ...slot, declaredBy: slot.declaredBy ?? parent.shape, field: own.get(key) ?? slot.field });
     for (const [key, field] of own) if (!slots.has(key)) slots.set(key, { field, storage: storage(field.type) });
-    const descriptors = [...slots].map(([key, slot]) => ({ name: slotOf(key), type: slot.storage.type }));
+    const descriptors = [...slots].map(([key, slot]) => ({ name: propertySlot(key), type: slot.storage.type }));
     shapes.set(target, { shape: shapeOf(classIds.get(target)!, name, [HEADER, ...descriptors], parent.shape), slots });
   };
   for (const family of families) addShape(family, "SealedFamily", [...family.fields.values()], family.parent);

@@ -6,6 +6,8 @@
 import type { IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ScopeBinding } from "../from-ast.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { referenceStorage } from "../classes/sealed-values.js";
 
 /** The resolver (or host) answer the lane predicates read. */
 export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
@@ -30,11 +32,21 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
 
 /** What a native probe ahead of the source statements asks about the function it is emitted into. */
 export interface SpeculativeHost {
+  readonly builder: IrFunctionBuilder;
   readonly resolver?: LaneResolver;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
   readonly sourceMap?: unknown;
   readonly noEarlyReturn?: boolean;
   readonly objectEnvironment?: unknown;
+}
+
+/** (#9698) What stands for `this` where a probe looks at it as a general object: nothing where it is a struct. */
+export function receiverToProbe({
+  builder,
+  scope,
+}: Pick<SpeculativeHost, "builder" | "scope">): ScopeBinding | undefined {
+  const receiver = scope.get("this");
+  return receiver?.kind === "local" && referenceStorage(builder, receiver.value) ? undefined : receiver;
 }
 
 /**
@@ -43,7 +55,7 @@ export interface SpeculativeHost {
  */
 export function speculativeReceiver(host: SpeculativeHost): IrValueId | undefined {
   if (host.sourceMap || host.noEarlyReturn || !onPreparedDynamicLane(host.resolver)) return;
-  const receiver = host.scope.get("this");
+  const receiver = receiverToProbe(host);
   if (receiver?.kind === "local" && receiver.type.kind === "dynamic") return receiver.value;
 }
 

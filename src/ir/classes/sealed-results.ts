@@ -60,11 +60,11 @@ export function chainedResults(
       chains.set(member, chain);
     }
   };
-  for (const [callable, { calls }] of facts.bodies) {
+  for (const [callable, { calls, callees }] of facts.bodies) {
     if (ts.isClassLike(callable.fn)) continue; // the code of its fields returns nothing
     for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
-      // It runs no function of the program, so that the frame does not matter to it.
-      if (ts.isCallExpression(call) && isOperator(call)) continue;
+      // The language gives the result, so that no function of the program runs in the place of the frame.
+      if (ts.isCallExpression(call) && (isOperator(call) || callees.isAnswering(call.expression))) continue;
       const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;
       if (isOneOfSeveral(call)) chainOf(callable).isJoined = true;

@@ -7,7 +7,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
-import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
+import { type LaneResolver, onPreparedDynamicLane, receiverToProbe } from "../functions/prepared-lane.js";
 import { binary, propertyRead, thisRead } from "../analysis/property-patterns.js";
 import type { ScopeBinding } from "../from-ast.js";
 
@@ -44,7 +44,7 @@ export function lowerArrayTailRead(
   if (!onPreparedDynamicLane(host.resolver)) return ordinaryRead();
   const field = planArrayTailRead(expression);
   if (!field) return ordinaryRead();
-  const receiver = host.scope.get("this");
+  const receiver = receiverToProbe(host);
   if (receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return ordinaryRead();
   if (forcesMiss()) return ordinaryRead();
   const b = host.builder;

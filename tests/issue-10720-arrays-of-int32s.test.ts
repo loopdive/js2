@@ -163,3 +163,13 @@ describe("#10720 which arrays are of int32s", TIMEOUT, () => {
     expect(wordArraysIn(source)).toBe(0);
   });
 });
+
+describe("#10720 a number that is mostly an int32", TIMEOUT, () => {
+  it.each([
+    ["methods", "Number.prototype.twice = function () { return 't' + this * 2; };", "n.twice() + (n * 3).twice()"],
+    ["values", "Number.prototype.kind = new P(7, 8);", "n.kind.who()"],
+  ])("has the %s that the program gives all numbers", async (_, change, read) => {
+    const source = `${CONSTRUCTORS} ${change} function test() { var a = [1, 2, 3], n = a.length + 1; return ${read}; }`;
+    expect((await answerAndTextOf(source, "test")).answer).toBe(engineAnswerOf(source));
+  });
+});

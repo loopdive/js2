@@ -20,6 +20,19 @@ function identity(input: unknown): PreparedCallProfileIdentity {
   return { unitId: input.unitId, sourceId: input.sourceId, sourceSha256: input.sourceSha256 };
 }
 
+const counterNames = (module: WebAssembly.Module, includeCallbacks: boolean): string[] =>
+  WebAssembly.Module.exports(module)
+    .filter(
+      (e) =>
+        e.kind === "global" &&
+        (e.name.startsWith(guardedHitPrefix) || (includeCallbacks && e.name.startsWith(callbackHitPrefix))),
+    )
+    .map((e) => e.name);
+
+/** Whether an instrumented build has calls to count. Where the types are known, every call may be direct. */
+export const countsCalls = (binary: Uint8Array): boolean =>
+  counterNames(new WebAssembly.Module(Uint8Array.from(binary)), true).length > 0;
+
 /** Run only external training inputs. Each gets its own instance, and
  * initialization and the first call are excluded from the profile. */
 export function recordGuardedCalls(
@@ -29,13 +42,7 @@ export function recordGuardedCalls(
   includeCallbacks = false,
 ): CallTargetProfile {
   const module = new WebAssembly.Module(Uint8Array.from(binary));
-  const names = WebAssembly.Module.exports(module)
-    .filter(
-      (e) =>
-        e.kind === "global" &&
-        (e.name.startsWith(guardedHitPrefix) || (includeCallbacks && e.name.startsWith(callbackHitPrefix))),
-    )
-    .map((e) => e.name);
+  const names = counterNames(module, includeCallbacks);
   assert(names.length, "expected an instrumented guarded call module");
   const counts = new Map<string, bigint>();
   for (const run of workloads) {
@@ -81,8 +88,8 @@ export function recordGuardedCalls(
   return { schema: "prepared-call-targets-v1", sites };
 }
 
-/** The mixed CLI must never silently write a single-lane profile. */
-export function mixedCallCoverage(profile: CallTargetProfile) {
+/** How many calls of each kind the workloads made. */
+export function callCoverage(profile: CallTargetProfile) {
   let guarded = 0;
   let callbacks = 0;
   for (const site of profile.sites) {
@@ -90,6 +97,12 @@ export function mixedCallCoverage(profile: CallTargetProfile) {
     if (site.kind === "guarded") guarded++;
     else if (site.kind === undefined) callbacks++;
   }
+  return { guarded, callbacks };
+}
+
+/** The mixed CLI must never silently write a single-lane profile. */
+export function mixedCallCoverage(profile: CallTargetProfile) {
+  const { guarded, callbacks } = callCoverage(profile);
   assert(guarded && callbacks, `expected warm hits in both lanes (guarded=${guarded}, callbacks=${callbacks})`);
   return { guarded, callbacks };
 }
