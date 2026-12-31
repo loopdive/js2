@@ -23,9 +23,11 @@ enters a wrapper that performs the same test. In a pair of Lodash calls,
 1.44 million invocations took the same accessor path.
 
 - In buildBuiltinFunctionCallDefinition in builtin-function-bodies.ts,
-  call the algorithm of each matched entry directly. Preserve the ordinal
+  call the algorithm of each matched entry directly in single-realm programs. Preserve the ordinal
   test, rejection path and the guard on independently called wrappers.
-  Drop the unused lifted type index from native-builtin-functions.ts.
+  For a program that can make realms, keep calling the wrapper stored
+  on the matched object. Check the home realm of a prototype setter in
+  issue-8686-error-stack-accessor.test.ts and the standalone edition gate.
 - In issue-3518-native-builtin-functions.test.ts check the relationship
   between the match, selected algorithms and independent wrapper guards.
   Exercise getters, setters, exceptions and both memory models.
@@ -61,3 +63,14 @@ Native was faster in 28 of 30 pairs and Linear in 25. WasmGC had no
 consistent difference. Native executables shrank by 132,704 to 149,328
 bytes. On Zod the GC module grew by 2,469 bytes. The paired median for
 the first request including startup improved on all three native builds.
+
+## Realm copies
+
+The standalone edition check exposed a recursion in the cross-realm
+Error.prototype.stack setter. An ordinal is shared across copies, so
+calling the local algorithm for a foreign setter selected the wrong
+prototype. The stored wrapper selects its own realm. The reduced
+two-realm test and the original case both failed before this correction
+and passed afterwards. The whole Error.prototype.stack directory passed
+35/35 in standalone IR. The targeted suite including second realms
+passed 199 tests in twelve files, and type checking passed.
