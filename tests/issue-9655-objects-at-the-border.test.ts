@@ -1,7 +1,10 @@
 // #9655 — boxes in one memory: an object is shared, handed over or copied, and no box changes one of another.
 import { describe, expect, it } from "vitest";
 
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { keepObjectsApart, type SharedMemoryOptions } from "../src/isolate/merged/index.js";
+import { ts } from "../src/ts-api.js";
 
 /** What the package and the function `f` of the app do; `copies` and `handedOver` as they stand in the source. */
 type Case = readonly [title: string, pkg: string, app: string, expected: string | Expected];
@@ -340,13 +343,73 @@ describe("#9655 objects between boxes in one memory", () => {
         "an array that a view takes the memory of",
         "class V extends Uint8Array {} export function change(o) { new V(o.buffer)[0] = 7; }",
         APP(bytes),
-        { copies: ["o"], handedOver: ["new V(o.buffer)"] },
+        { copies: ["o"] },
       ],
       [
         "a buffer that the package makes a view of",
         "export function change(b) { new Uint8Array(b)[0] = 7; }",
         APP("const o = new Uint8Array([3]); change(o.buffer); return o[0];"),
         "an object of the type ArrayBuffer",
+      ],
+      [
+        "a buffer of the package",
+        "const t = new Uint8Array([3]); export const change = () => t.buffer;",
+        APP("new Uint8Array(change())[0] = 7;"),
+        "an object of the type ArrayBuffer",
+      ],
+      [
+        "a DataView of the package",
+        "const d = new DataView(new ArrayBuffer(1)); export const change = () => d;",
+        APP("change().setInt8(0, 7);"),
+        "an object of the type DataView",
+      ],
+      [
+        "a view of the class of the package on the memory of the app",
+        "export class change extends DataView { set() { this.setInt8(0, 7); } }",
+        APP("const o = new Uint8Array([3]); new change(o.buffer).set(); return o[0];"),
+        changed,
+      ],
+      [
+        "`buffer` through `super`",
+        "class V extends Uint8Array { m() { return super.buffer; } } export function change(o) { new Uint8Array(V.prototype.m.call(o))[0] = 7; }",
+        APP(bytes),
+        { copies: ["o"] },
+      ],
+      [
+        "the memory that a clone takes over",
+        "export function change(o) { structuredClone(0, { transfer: [o.buffer] }); }",
+        APP(bytes),
+        "a copy does not help",
+      ],
+      [
+        "a pattern without names that takes values",
+        "export function change(o) { [,] = o; }",
+        APP("const o = [1, 2].values(); change(o); return [...o];"),
+        "an iterator",
+      ],
+      [
+        "a method that takes the values of an unknown iterator",
+        "export function change(o) { o.forEach(() => {}); }",
+        APP("const o = JSON.parse('[1]').values(); change(o); return [...o];"),
+        { copies: ["o"] },
+      ],
+      [
+        "`Object.groupBy` of an iterator",
+        "export function change(o) { Object.groupBy(o, () => 1); }",
+        APP("const o = [1, 2].values(); change(o); return [...o];"),
+        "an iterator",
+      ],
+      [
+        "an object that inherits from one of the package",
+        "export const proto = {}; export function change(o) { o.x = 7; }",
+        `import { change, proto } from "./pkg.js"; export function f() { const o = Object.create(proto); o.x = 3; change(o); return o.x; }`,
+        "an instance of a class",
+      ],
+      [
+        "the methods of a class that extends one of the package",
+        "export class change { constructor() { Object.getPrototypeOf(this).m = () => 7; } }",
+        `class D extends change { m() { return 3; } } ${APP("return new D().m();")}`,
+        changed,
       ],
       [
         "a method taken from a typed array",
@@ -379,6 +442,16 @@ describe("#9655 objects between boxes in one memory", () => {
         changed,
         { boxOf: (file) => file.split("/")[0]! },
       ));
+  });
+
+  it("knows without boxes that a generator function which others have gets values from them", () => {
+    const source = `function* g(p) { use(p); } g.prototype.a = 1; g.prototype.b = 2;
+      function use(q) { return q; } export const h = { g };`;
+    const options = { allowJs: true, skipSemanticDiagnostics: true };
+    const { entryFile, checker } = analyzeMultiSource({ "a.js": source }, "a.js", undefined, options);
+    const use = entryFile.statements.filter(ts.isFunctionDeclaration).find(({ name }) => name!.text === "use")!;
+    const given = (use.body!.statements[0] as ts.ReturnStatement).expression!;
+    expect(knownTypes(entryFile, checker).expression(given).open?.reason).toBe("value from outside the file");
   });
 
   it("gives copies that run like the original", async () => {
