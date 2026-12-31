@@ -14,6 +14,8 @@ interface Given {
   readonly clients?: readonly ClientStep[][];
   /** What the program reads of its standard input. */
   readonly input?: string;
+  /** Whether it may start itself as a child process. */
+  readonly startsItself?: boolean;
 }
 
 interface Finished {
@@ -30,7 +32,7 @@ interface Finished {
  */
 export async function runOnWasiAndNode(
   source: string,
-  { clients, input = "" }: Given = {},
+  { clients, input = "", startsItself }: Given = {},
 ): Promise<{ readonly wasi: Finished; readonly node: Finished }> {
   const folder = mkdtempSync(join(tmpdir(), "js2-wasi-and-node-"));
   const file = join(folder, "program.mjs");
@@ -39,7 +41,12 @@ export async function runOnWasiAndNode(
   const script = fileURLToPath(new URL("run-on-wasi.ts", import.meta.url));
   const preload = clients ? ["--no-warnings", "--import", new URL("real-clients.ts", import.meta.url).href] : [];
   const flags = ["--no-warnings", "--stack-size=8000", "--max-old-space-size=4500", "--import", "tsx"];
-  const env = { ...process.env, JS2WASM_VALIDATE_PREPARED: "0", [CLIENTS]: clients && JSON.stringify(clients) };
+  const env = {
+    ...process.env,
+    JS2WASM_VALIDATE_PREPARED: "0",
+    [CLIENTS]: clients && JSON.stringify(clients),
+    JS2_TEST_STARTS_ITSELF: startsItself ? "1" : undefined,
+  };
   const run = async (options: string[], root: string): Promise<Finished> => {
     const child = spawn(process.execPath, options, { env, cwd: options.includes(script) ? undefined : root });
     child.stdin.end(input);

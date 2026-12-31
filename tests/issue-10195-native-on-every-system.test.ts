@@ -80,7 +80,8 @@ describe("#10195: a program for this machine", { timeout: 600_000 }, () => {
         "-o",
         folder,
       ];
-      expect(await run(process.cwd(), process.execPath, "--import", "tsx", ...command)).toMatchObject({ status: 0 });
+      const built = await run(process.cwd(), process.execPath, "--import", "tsx", ...command);
+      expect(built.status, built.stderr).toBe(0);
       const given = ["ä b", 'say "so"', "back\\slash\\"];
       const own = await run(folder, join(folder, `app${PROGRAM_SUFFIX}`), ...given);
       expect(own).toEqual(await run(folder, process.execPath, "app.mjs", ...given));

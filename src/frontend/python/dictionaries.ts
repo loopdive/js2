@@ -13,7 +13,7 @@ import { DICTIONARIES_MODULE, type InternalCall, SETS_MODULE } from "./library.j
 import { callsTo } from "./library-calls.js";
 import { isInstance } from "./classes.js";
 import { type InstanceValue, readField } from "./instances.js";
-import { isOptionalValue, mapped } from "./optionals.js";
+import { isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
 import { eachArm, heldBy, isUnionValue } from "./unions.js";
 import type { CollectionType } from "./collection-type.js";
@@ -168,7 +168,7 @@ export function newParts(body: PythonBody, parts: TupleType, numbers: readonly (
 
 /** A new dictionary. That of a `defaultdict` gets `maker`, the parts of its holder that say how to make a value. */
 export function newDict(body: PythonBody, type: DictType, maker: readonly PythonValue[] = []): DictValue {
-  const parts = { type: type.parts, id: newParts(body, type.parts, [[], [], [], [], [0, 0]]) };
+  const parts = { type: type.parts, id: newParts(body, type.parts, [[], [], [], [], [0, 0, 0]]) };
   return { type, id: type.holder ? newTuple(body, [parts, ...maker]).id : parts.id };
 }
 
@@ -244,6 +244,22 @@ function hashOfFields(body: PythonBody, instance: InstanceValue, at: Node): Pyth
   return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right), intConstant(body, 0));
 }
 
+/** That of CPython since 3.12, where it shows in the order of a set. */
+const HASH_OF_NONE = 0xfca86420;
+
+export const hashOfOptional = (
+  body: PythonBody,
+  key: OptionalValue,
+  hash: (inside: PythonValue) => PythonValue,
+): PythonValue =>
+  mapped(
+    body,
+    key,
+    "int",
+    (inside) => hash(inside).id,
+    () => intConstant(body, HASH_OF_NONE).id,
+  );
+
 /** Equal values have the same one, also those of two types. */
 export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
   if (isTupleValue(key)) {
@@ -252,14 +268,7 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
     return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right));
   }
   if (isLongTupleValue(key)) return body.callLibrary(DICTIONARIES_MODULE, "_hash_of_each", [elementsIn(key)], at)!;
-  if (isOptionalValue(key))
-    return mapped(
-      body,
-      key,
-      "int",
-      (inside) => hashOf(body, inside, at).id,
-      () => intConstant(body, 0).id,
-    );
+  if (isOptionalValue(key)) return hashOfOptional(body, key, (inside) => hashOf(body, inside, at));
   if (isUnionValue(key)) return eachArm(body, key, "int", (inside) => hashOf(body, inside, at).id);
   if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);

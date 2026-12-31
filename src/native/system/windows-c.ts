@@ -63,6 +63,7 @@ COLD char *narrow(const wchar_t *text) {
 
 /* Memories */
 COLD u8 *memory_range(u64 length) { return VirtualAlloc(0, length, MEM_RESERVE, PAGE_NOACCESS); }
+COLD int memory_move(u8 *to, const u8 *from, u64 length) { return (void)to, (void)from, (void)length, -1; }
 COLD int memory_open(u8 *at, u64 length) { return VirtualAlloc(at, length, MEM_COMMIT, PAGE_READWRITE) ? 0 : -1; }
 `;
 

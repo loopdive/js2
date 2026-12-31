@@ -25,7 +25,7 @@ import { IR_DYN_ITERATOR_OPEN_SINGLE } from "../../shared/contracts/dynamic-for-
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { getIndex } from "./dynamic-index-operations.js";
+import { denseElement, getIndex } from "./dynamic-index-operations.js";
 import { iteratedLength, type IndexedFamily } from "./dynamic-array-like.js";
 import { getIterator, type Iterated, type IteratedFamily } from "./dynamic-for-of.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
@@ -322,7 +322,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     readSlot(slots.index, index),
     ...(family === "array" && !forcesMiss()
       ? [
-          realmCall("js.object.dense-element", [object, index], element),
+          ...denseElement(b, object, index, element),
           { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN } as const,
           statementIf(missed, specified, came(element)),
         ]
