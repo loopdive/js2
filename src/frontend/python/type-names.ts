@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names of types in the messages of a running program. */
+import { isLambda } from "./lambda-type.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
@@ -33,4 +34,14 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
 
 /** The name of `type` without those of its elements. */
 export const nameOf = (type: ValueType): string =>
-  isTuple(type) ? "tuple" : isList(type) ? "list" : isDict(type) ? "dict" : isSet(type) ? type.name : `${type}`;
+  isTuple(type)
+    ? "tuple"
+    : isList(type)
+      ? "list"
+      : isDict(type)
+        ? "dict"
+        : isSet(type)
+          ? type.name
+          : isLambda(type)
+            ? "function"
+            : `${type}`;
