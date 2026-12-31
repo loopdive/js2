@@ -6,13 +6,19 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "assert/strict",
   "async_hooks",
   "buffer",
+  "child_process",
   "constants",
   "crypto",
+  "dgram",
   "diagnostics_channel",
+  "dns",
+  "dns/promises",
   "events",
   "fs",
   "fs/promises",
   "http",
+  "http2",
+  "https",
   "net",
   "os",
   "path",
@@ -31,15 +37,30 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "test",
   "timers",
   "timers/promises",
+  "tls",
   "tty",
   "url",
   "util",
   "util/types",
+  "v8",
+  "vm",
+  "worker_threads",
   "zlib",
 ]);
 
 /** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */
-const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises", "http", "net", "test"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  "child_process",
+  "dgram",
+  "fs",
+  "fs/promises",
+  "http",
+  "http2",
+  "https",
+  "net",
+  "test",
+  "tls",
+]);
 
 /** Those that Node knows only by their name with `node:`. */
 const WITH_SCHEME: ReadonlySet<string> = new Set(["test"]);

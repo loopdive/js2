@@ -98,7 +98,8 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
   const taskQueues = "internal/process/task_queues";
   if (taskQueues in library.builtins) requireBuiltin(taskQueues).setupTaskQueue();
 
-  library.enter = (part) => {
+  /** Runs `part`, which calls the program once, and what that leaves in its queues. */
+  library.call = (part) => {
     if (hasEnded) return;
     run(() => {
       try {
@@ -110,6 +111,10 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
       library.loadedBindings.task_queue?.exports.endEntry();
     });
     library.runThrough(runQueues);
+  };
+  /** The same for all that the system does at once; the program ends after it if it waits for nothing. */
+  library.enter = (part) => {
+    library.call(part);
     if (!isIdle()) return;
     run(() => {
       emit("beforeExit", exitCode ?? 0);

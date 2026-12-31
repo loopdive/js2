@@ -58,8 +58,9 @@ function loadBuiltin(library, id) {
     if (compiled === undefined) runPart(library, id, standIn, module);
     else
       compiled(module.exports, library.require, module, library.process, library.internalBinding, library.primordials);
-    // Node does this before a program starts (`internal/process/pre_execution.js`).
+    // Node does these before a program starts (`internal/process/pre_execution.js`).
     if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(library.process.env.NODE_DEBUG);
+    if (id === "internal/dns/utils") module.exports.initializeDns();
     module.loaded = true;
   } finally {
     module.loading = false;
@@ -86,7 +87,7 @@ module.exports = function createLoader(library, builtinIds) {
   library.modules.process = { exports: library.process, loaded: true };
   // `entry.js` does more here for a program that Node's modules run as a whole.
   library.runThrough = (part) => part();
-  library.enter = (part) => {
+  library.call = library.enter = (part) => {
     part();
     library.loadedBindings.task_queue?.exports.endEntry();
   };

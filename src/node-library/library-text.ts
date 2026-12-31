@@ -209,8 +209,9 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
 const ownPart = (library: LibraryFiles, parts: readonly string[]): OwnPart => ({
   texts: [
-    // `runtime/loader.js` calls it when the module has loaded.
+    // `runtime/loader.js` calls them when their module has loaded.
     { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
+    { name: "loader", text: 'requireBuiltin("internal/dns/utils").initializeDns;' },
     ...parts.map((name) => ({ name, text: library.runtime(name)! })),
   ],
   process: library.runtime("process")!,

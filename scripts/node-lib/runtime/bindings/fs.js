@@ -14,9 +14,13 @@ const STATFS_FIELDS = 8;
 const { BLOCK_SIZE } = nodes;
 
 Object.assign(binding, { FSReqCallback, kUsePromises });
-// Most programs watch no file.
+// Most programs watch no file and open none with promises.
 Object.defineProperty(binding, "StatWatcher", {
   get: () => requireBuiltin.library.internalBinding("fs/watching").StatWatcher,
+  enumerable: true,
+});
+Object.defineProperty(binding, "FileHandle", {
+  get: () => requireBuiltin.library.internalBinding("fs/file-handle").FileHandle,
   enumerable: true,
 });
 
@@ -236,28 +240,6 @@ binding.readFileUtf8 = (file, flags) =>
   });
 binding.writeFileUtf8 = (file, text, flags, mode) =>
   withOpen(file, flags, mode, (descriptor) => void binding.writeString(descriptor, text, null, "utf8"));
-
-/** What `fs.promises.open` gives a descriptor to; Node closes it too when the object is collected. */
-binding.FileHandle = class FileHandle {
-  constructor(descriptor) {
-    this.fd = descriptor;
-  }
-  getAsyncId() {
-    return 0;
-  }
-  close() {
-    const descriptor = this.releaseFD();
-    return binding.close(descriptor, kUsePromises);
-  }
-  closeSync() {
-    binding.close(this.releaseFD());
-  }
-  releaseFD() {
-    const { fd } = this;
-    this.fd = -1;
-    return fd;
-  }
-};
 
 binding.kFsStatsFieldsNumber = STATS_FIELDS;
 // Twice: `fs.watchFile` compares two states of a file.
