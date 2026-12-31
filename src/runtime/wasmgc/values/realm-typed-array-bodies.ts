@@ -271,10 +271,14 @@ export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: nu
 const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
+  ...isInWindow(d, view, place),
+  { op: "i32.and" },
+];
+/** {@link isValidPlace} on a TypedArray that is not out of bounds. */
+export const isInWindow = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...place,
   ...elementCount(d, view),
   { op: "i32.lt_u" },
-  { op: "i32.and" },
 ];
 
 /**
@@ -296,7 +300,7 @@ export const elementStart = (
 ): NeutralInstr[] => elementStartAt(d, view, [...index, { op: "i32.trunc_sat_f64_u" }], size);
 
 /** The locals of an access of one element: the TypedArray's carrier, the element's index and its first byte's position. */
-interface ElementLocals {
+export interface ElementLocals {
   readonly view: number;
   readonly place: number;
   readonly start: number;
@@ -330,7 +334,7 @@ const missPast = (place: number, limit: NeutralInstr[], invalid?: NeutralInstr[]
 
 /** The full reader receives a valid index. At a numeric site the view's byte bound
  * already covers one-byte elements. Wider elements need the tighter bound before the load. */
-const readElement = (
+export const readElement = (
   d: RealmTypedArrayOperands,
   at: ElementLocals,
   site?: SomeElements & { byteLength: number },
@@ -349,11 +353,11 @@ const readElement = (
   );
 
 const PLACE: LocalDef = { name: "place", type: I32 };
-const START: LocalDef = { name: "start", type: I32 };
-const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
+export const START: LocalDef = { name: "start", type: I32 };
+export const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
 
 /** Leaves with `answer` where the TypedArray carrier in the local `view` holds BigInts, in a realm that has such. */
-const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
+export const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
   d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
     ? [...holdsBigInts(d, [get(view)]), { op: "if", blockType: empty, then: [answer, { op: "return" }] }]
     : [];
@@ -368,12 +372,13 @@ export const buildElementReadDefinition = (d: RealmTypedArrayOperands): Definiti
 };
 
 /** Leaves with `invalid` where the i32 `place` is no valid index of the TypedArray carrier in the local `view`. */
-const unlessValidPlace = (
+export const unlessValidPlace = (
   d: RealmTypedArrayOperands,
   { view, place }: Pick<ElementLocals, "view" | "place">,
   invalid: NeutralInstr[],
+  isValid = isValidPlace,
 ): NeutralInstr[] => [
-  ...isValidPlace(d, [get(view)], [get(place)]),
+  ...isValid(d, [get(view)], [get(place)]),
   { op: "i32.eqz" },
   { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
 ];
@@ -498,7 +503,7 @@ export function buildReadNumberContract(d: NumberElementOperands): Definition {
  */
 export function buildWriteNumberDefinition(d: NumberElementOperands): Definition {
   const at = { number: 2, view: 3, place: 4, start: 5, bits: 6 };
-  const { number, view, start, bits } = at;
+  const { view } = at;
   return {
     locals: [carrierLocal(d, "view"), PLACE, START, BITS],
     body: [
@@ -506,15 +511,22 @@ export function buildWriteNumberDefinition(d: NumberElementOperands): Definition
       ...unlessValidPlace(d, at, [i32(0)]),
       ...unlessNumbers(d, view, i32(0)),
       ...whereViewsImmutable(d, [get(view)], [i32(0), { op: "return" }]),
-      ...elementArms(d, at, empty, ({ size, encode }) => [
-        ...encode(number),
-        set(bits),
-        ...writeBits(d, view, start, size, bits, LITTLE_ENDIAN),
-      ]),
+      ...writeElement(d, at),
       i32(1),
     ],
   };
 }
+
+/** Writes the Number in the local `number` to the element at the valid index `place`. */
+export const writeElement = (
+  d: RealmTypedArrayOperands,
+  at: ElementLocals & { readonly number: number; readonly bits: number },
+): NeutralInstr[] =>
+  elementArms(d, at, empty, ({ size, encode }) => [
+    ...encode(at.number),
+    set(at.bits),
+    ...writeBits(d, at.view, at.start, size, at.bits, LITTLE_ENDIAN),
+  ]);
 
 /**
  * `js.object.typed-array-write-number`: {@link buildWriteNumberDefinition}, or 0 at once for an ordinary array. The

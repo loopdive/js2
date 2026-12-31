@@ -40,15 +40,24 @@ def _zip1(first):
 
 def _zip2(first, second):
     while True:
-        if not _advance(first) or not _advance(second):
+        if not _advance(first):
             raise StopIteration
-        yield _current(first), _current(second)
+        one = _current(first)
+        if not _advance(second):
+            raise StopIteration
+        yield one, _current(second)
 
 def _zip3(first, second, third):
     while True:
-        if not _advance(first) or not _advance(second) or not _advance(third):
+        if not _advance(first):
             raise StopIteration
-        yield _current(first), _current(second), _current(third)
+        one = _current(first)
+        if not _advance(second):
+            raise StopIteration
+        two = _current(second)
+        if not _advance(third):
+            raise StopIteration
+        yield one, two, _current(third)
 
 def _map1(function, iterable):
     for each in iterable:
@@ -56,9 +65,12 @@ def _map1(function, iterable):
 
 def _map2(function, first, second):
     while True:
-        if not _advance(first) or not _advance(second):
+        if not _advance(first):
             raise StopIteration
-        yield function(_current(first), _current(second))
+        one = _current(first)
+        if not _advance(second):
+            raise StopIteration
+        yield function(one, _current(second))
 
 def filter(function, iterable):
     for each in iterable:

@@ -27,11 +27,15 @@ const FIXTURES = [
   "library-arguments",
   "own-exceptions",
   "sets",
+  "math-functions",
+  "itertools-functions",
+  "lambdas",
   "known-values",
   "library",
   "numbers",
   "optionals",
   "tuples",
+  "long-tuples",
   "unions",
 ];
 const NODE = `class Node:

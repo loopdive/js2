@@ -8,6 +8,8 @@ import { joined } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
+import { isLambda } from "./lambda-type.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
@@ -22,6 +24,7 @@ import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
+import { LISTS_MODULE } from "./library.js";
 
 const REPR = ["__repr__"];
 const STR = ["__str__", ...REPR];
@@ -41,11 +44,16 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isOptionalValue(value)) return mapped(body, value, "str", inner, () => body.builder.emitStringConst("None")).id;
   if (isUnionValue(value)) return eachArm(body, value, "str", inner).id;
   if (isTupleValue(value)) return tupleText(body, value, at);
+  if (isLongTupleValue(value)) {
+    requireText(body, value.type.element, at);
+    return body.callLibrary(LISTS_MODULE, "_text_as_tuple", [elementsIn(value)], at)!.id;
+  }
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
   if (isOpen(type)) return refuse("nothing tells the type of this value yet", at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
+  if (isLambda(type)) return refuse("the text of a function is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
   requireText(body, type.element, at);
   return body.callListPrelude("_list_text", { ...value, type }).id;

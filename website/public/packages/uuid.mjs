@@ -14,12 +14,17 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 const file = new URL("./uuid.wasm", import.meta.url);
-const bytes =
-  file.protocol === "file:"
-    ? await (await import("node:fs/promises")).readFile(file)
-    : await (await fetch(file)).arrayBuffer();
-const module = await WebAssembly.compile(bytes);
+const module = await compileFile();
 let wasm = (await WebAssembly.instantiate(module)).exports;
+
+async function compileFile() {
+  if (file.protocol === "file:") return WebAssembly.compile(await (await import("node:fs/promises")).readFile(file));
+  const response = await fetch(file);
+  // A browser keeps the machine code for the next visit only when it compiles the response itself.
+  return response.headers.get("content-type") === "application/wasm"
+    ? WebAssembly.compileStreaming(response)
+    : WebAssembly.compile(await response.arrayBuffer());
+}
 
 /** Calls a function of the module. Arguments and result are plain data and cross as JSON. */
 function call(name, args) {

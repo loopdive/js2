@@ -10,10 +10,13 @@ const largeGraphs = new Set([
   "ws",
   "eslint",
   "find-up", // The linked private Node library exceeds 1.5 GiB during Prepared codegen (#10292).
+  "glob", // With Node's file modules the codegen alone needs over 120 s (#10693).
+  "iconv-lite", // As postcss, the static driver ran out of its 120 s in codegen (#10693).
   "jest",
   "jsdom",
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
   "lodash",
+  "postcss",
   "readable-stream", // Both drivers still in Prepared codegen at 120 s (#10278).
   "stylelint",
   "source-map", // Including the private fs graph reached 119.45 s before timing (#10279).
