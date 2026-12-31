@@ -46,13 +46,16 @@ same question and were not examined here.
 
 ## Result
 
-Native build, best of alternating runs, 2026-12-31, on 29944d1795 (before, after):
+Native build, median of four alternating runs, 2026-12-31, against main 29944d1795 and later:
 
-| Program                             | Before  | After   |
-| ----------------------------------- | ------- | ------- |
-| `map.has(key)`                      | 13.7 ns | 11.2 ns |
-| new scope, one `set`, one `get`     | 39.7 ns | 34.9 ns |
-| small interpreter (`interpret.js`)  | 11.0 ms | 10.2 ms |
+| Program                            | Before  | After   |
+| ---------------------------------- | ------- | ------- |
+| `map.has(key)`                     | 13.9 ns | 11.1 ns |
+| new scope, one `set`, one `get`    | 40.7 ns | 35.5 ns |
+| small interpreter (`interpret.js`) | 11.3 ms | 10.4 ms |
+
+`check:speed` compiles seven of its eight programs to the same code. Octane's crypto gets the read for the `add` of its
+big numbers, because the web library that it links holds Maps. Seven comparisons of the same two builds gave 1.00 to 1.01 times the time of main five times, and once each 1.06 and 1.12.
 
 Where the read of the prototype misses, its tests are lost time. One million `has` or `get` calls in one loop, native,
 best of 9, the same in three alternating runs:
