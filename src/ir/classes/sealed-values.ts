@@ -193,9 +193,13 @@ function fromOptionalNumber(
   return value;
 }
 
+/** The null reference of a type. */
+const nullOf = (builder: IrFunctionBuilder, type: IrType): IrValueId =>
+  builder.emitConst({ kind: "null", ty: type }, type);
+
 /** The dynamic value null. */
 export const emitNull = (builder: IrFunctionBuilder): IrValueId =>
-  builder.emitBox(builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER), irDynamic());
+  builder.emitBox(nullOf(builder, CARRIER), irDynamic());
 
 /** A site's value, which is a number or what `absent` says, as the f64 whose hole stands for that. */
 function intoOptionalNumber(
@@ -274,7 +278,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
       return builder.emitVecNewFixed([], storage.element, storage.type);
     case "object":
     case "numbers":
-      return builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
+      return nullOf(builder, storage.type);
     case "int32":
       return builder.emitConst({ kind: "i32", value: 0 }, storage.type);
     case "boolean":
@@ -282,9 +286,7 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
     case "string":
       return builder.emitStringConst("");
     case "reference":
-      return storage.absent === "both"
-        ? undefinedInstance(builder, storage)
-        : builder.emitConst({ kind: "null", ty: storage.type }, storage.type);
+      return storage.absent === "both" ? undefinedInstance(builder, storage) : nullOf(builder, storage.type);
     case "dynamic":
       return builder.emitCoerceToExternref(builder.emitDynUndefined());
   }
@@ -294,12 +296,9 @@ export function emptyContent(builder: IrFunctionBuilder, storage: SlotStorage | 
 function undefinedInstance(builder: IrFunctionBuilder, storage: ReferenceStorage): IrValueId {
   const { shape, slots } = storage.target();
   const contents = [...slots.values()].map(({ storage: slot }) =>
-    slot.kind === "reference"
-      ? builder.emitConst({ kind: "null", ty: slot.type }, slot.type)
-      : emptyContent(builder, slot),
+    slot.kind === "reference" ? nullOf(builder, slot.type) : emptyContent(builder, slot),
   );
-  const prototype = builder.emitConst({ kind: "null", ty: CARRIER }, CARRIER);
-  const made = builder.emitClassNew(shape, [prototype, ...contents]);
+  const made = builder.emitClassNew(shape, [nullOf(builder, CARRIER), ...contents]);
   return builder.emitFrameHeld(builder.emitCoerceToExternref(made), storage.type);
 }
 
