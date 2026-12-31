@@ -38,12 +38,13 @@ other walks over all functions (#10711), never lets the answers go.
 - `internal-gc-carriers.ts`: call it where the pass before wrote most of the code anew: behind the invocation context,
   before the steps in columns, and where the code is packed for good.
 - `regexp-literal-support.ts`: `constructorSelectors` calls `forgetManyAnswers()` between two functions. Its check of one
-  call moves to `selectorOf`.
+  call moves to `selectorOf`; whether the target is the genuine constructor is now asked for all calls of a function
+  before their selectors, so a function with both faults is refused with the other message.
 
 ### Acceptance criteria
 
 - The emitted bytes stay the same.
-- After the call nothing holds the code that was asked about before; a small program still has its table.
+- After the call the table no longer holds the code that was asked about before; a small program still has its table.
 - Quality: no new state and no second way to forget.
 
 ## Result
@@ -56,8 +57,12 @@ lodash (1.5 million rows), live after a forced collection, in MB:
 | before the steps in columns | 583 | 567 | 157 | 41 |
 | behind them | 608 | 582 | 215 | 69 |
 
-The figures come from a trial that forgot at each of these places. The compile takes as long as before (78.0 s, then 78.9
-to 80.3 s in three runs, within the noise of this machine) and gives the same bytes, as do the 805 programs of
-`scripts/prepared-byte-identity.mts`. webpack has about seven times as many rows.
+The figures come from a trial that forgot at the places in the table, whatever the number of rows. What lands forgets
+only from a million rows on, for lodash once: after the invocation context, where most is gained. webpack has about seven
+times as many rows and gets there again. A test covers the function; that the passes call it is covered by these
+measurements only.
+
+The bytes of lodash and of the 805 programs of `scripts/prepared-byte-identity.mts` are the same as before. lodash takes
+84.3 and 83.5 s before, 84.9 and 84.7 s after (two compiles at a time, in turns).
 
 Holding fewer forms in the variables of the passes themselves was tried too: it saves 7 MB for lodash and was left out.
