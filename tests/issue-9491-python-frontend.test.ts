@@ -16,6 +16,8 @@ const FIXTURES = [
   "algorithms",
   "angles",
   "classes",
+  "data-classes",
+  "deques",
   "dictionaries",
   "exceptions",
   "iteration-rules",
@@ -142,7 +144,7 @@ it("refuses what it would not run as Python does", () => {
     "print(len('😀'))": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,
-    "class A:\n    def __eq__(self, other: 'A') -> bool:\n        return True": /'__eq__' is not supported/,
+    "class A:\n    def __ne__(self, other: 'A') -> bool:\n        return True": /'__ne__' is not supported/,
     "class A:\n    def __init__(self, n: int):\n        if n:\n            self.x = n":
       /'self.x' may have no value here/,
     "class A:\n    def __init__(self):\n        self.show()\n        self.x = 1\n    def show(self):\n        print(self.x)":
@@ -157,7 +159,7 @@ it("refuses what it would not run as Python does", () => {
     "class A:\n    def f(self) -> int:\n        return __g()": /the function '_A__g' is not defined or not supported/,
     "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
     "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
-      /'list' can be the method of the class here/,
+      /'list' can be a member of the class here/,
     "list = 3\nx: list[int] = [1]": /the program gives 'list' another meaning/,
     "class A:\n    'a' if print('hi') else 'b'": /code in a class is not supported/,
     [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,

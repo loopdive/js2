@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules of Python's own library that are here as Python. */
+import { TYPING } from "./typing-names.js";
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { DATACLASSES } from "./dataclass-code.js";
+import { DEQUES } from "./deque-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { HEAPS } from "./heap-code.js";
@@ -27,6 +30,9 @@ export const DICTIONARIES_MODULE = "<dictionaries>";
 /** The name of `set-code.ts`. */
 export const SETS_MODULE = "<sets>";
 
+/** The name of `deque-code.ts`. */
+export const DEQUES_MODULE = "<deques>";
+
 /** The name of `text-code.ts`. */
 export const TEXTS_MODULE = "<texts>";
 
@@ -48,6 +54,16 @@ export const RANDOM_MODULE = "<random>";
 /** The name of `any-code.ts`. */
 export const ANY_MODULE = "<any>";
 
+export const DATACLASSES_MODULE = "dataclasses";
+
+export const COLLECTIONS_MODULE = "collections";
+
+/** The classes, for the names alone: a call of one is translated by itself (`deque-methods.ts`). */
+const COLLECTIONS = `
+def deque(iterable=(), maxlen=None):
+    pass
+`;
+
 interface OwnModule {
   readonly code: string;
   /** The numbers that it gives a name. */
@@ -64,6 +80,8 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [ITERABLES_MODULE, { code: ITERABLES, usesIterators: true }],
   [DICTIONARIES_MODULE, { code: DICTIONARIES }],
   [SETS_MODULE, { code: SETS }],
+  [DEQUES_MODULE, { code: DEQUES }],
+  [COLLECTIONS_MODULE, { code: COLLECTIONS }],
   [ANY_MODULE, { code: ANY }],
   [RANDOM_MODULE, { code: RANDOM }],
   [MATH_MODULE, { code: MATH, numbers: new Map(Object.entries(MATH_NUMBERS)), usesIterators: true }],
@@ -71,6 +89,7 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [HEAPS_MODULE, { code: HEAPS, usesIterators: true, hasGenerators: true }],
   [FORMATS_MODULE, { code: FORMATS }],
   [TEXTS_MODULE, { code: TEXTS }],
+  [DATACLASSES_MODULE, { code: DATACLASSES }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
   ["json", { code: JSON_MODULE }],
   ["textwrap", { code: TEXTWRAP_MODULE }],
@@ -90,7 +109,7 @@ export const libraryNumber = (module: string, name: string): number | undefined 
 
 export const usesIterators = (module: string): boolean => !!OWN.get(module)?.usesIterators;
 
-type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
+export type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
 
 /** What the call `at` of `name` stands for if it is one of `calls`, which only the code of `module` can use. */
 export const internalCalls =
@@ -102,9 +121,6 @@ export const internalCalls =
   };
 
 export const isOwnCode = (name: string): boolean => OWN.has(name);
-
-/** The modules whose names stand for types alone. */
-export const TYPING: ReadonlySet<string> = new Set(["typing", "collections.abc"]);
 
 /** Other bundled original sources use the staged evaluator's import machinery. */
 const typedSource = (name: string) =>

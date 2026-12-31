@@ -16,11 +16,13 @@ export const hasNoSymbol = (instance: AbstractObject): boolean =>
 
 /**
  * (#10199) Whether a conversion finds its methods from the prototype on (`program/sealed-method-holder.ts`): the
- * instance has none of its own, and no built-in one reads the properties of the instance.
+ * instance has none of its own, no getter runs, which would get the prototype as `this`, and no built-in one reads the
+ * properties of the instance.
  */
 export function convertsByPrototype(instance: AbstractObject, { flow }: KnownTypes): boolean {
   const own = instance.namesBesideElements();
   const isInherited = (name: string): boolean => {
+    if (instance.runsCode(name)) return false;
     const { types, open } = flow.read(only(instance), name, instance.origin.at as ts.Node);
     const isKnown = [...types].every(
       (type) => typeof type === "string" || !type.isBuiltIn || BUILT_IN.has(type.origin.at),

@@ -11,6 +11,7 @@ import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { forgetManyAnswers } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
@@ -290,6 +291,7 @@ export function irNumberFormatDemandOwners(
   if (preparedValidationEnabled()) assertExecutableBodies(functions);
   const entryOf = numberFormatEntries(inventory);
   const owners = functions.filter((fn) => {
+    forgetManyAnswers();
     const uses = functionContents(fn).callables.filter(({ ref }) => entryOf(ref));
     if (uses.some(({ instr }) => instr.kind !== "call"))
       invalidSupport("formatter support requires a direct canonical call");

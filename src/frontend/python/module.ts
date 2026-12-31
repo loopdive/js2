@@ -5,12 +5,13 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
+import { withoutDecorator } from "./dataclasses.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
 import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
-import { isOwnCode, libraryNumber, replacedIn, TYPING } from "./library.js";
+import { COLLECTIONS_MODULE, isOwnCode, libraryNumber, replacedIn } from "./library.js";
 import { longTupleOf } from "./long-tuples.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
@@ -29,12 +30,13 @@ import type {
   Statement,
 } from "./syntax.js";
 import { lengthened } from "./open-types.js";
-import type { OptionalType, OptionalTypes } from "./optionals.js";
+import { isOptional, type OptionalType, type OptionalTypes, withoutNothing } from "./optionals.js";
 import { hasOpenPlaces, typeOfPlace } from "./places.js";
 import type { UnionTypes } from "./unions.js";
 import type { DictType, DictTypes } from "./dictionaries.js";
+import type { DequeType, DequeTypes } from "./deques.js";
 import type { SetName, SetType, SetTypes } from "./sets.js";
-import { ITERATORS } from "./parser.js";
+import { offersType, TYPING } from "./typing-names.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, keyOf, listOf, OBJECT, type ResultType, unique, type ValueType, holdsObjects } from "./types.js";
@@ -90,6 +92,7 @@ export interface ModuleStorage {
   readonly unions: UnionTypes;
   readonly dicts: DictTypes;
   readonly sets: SetTypes;
+  readonly deques: DequeTypes;
   readonly exceptions: Exceptions;
   /** The type of a value whose type only the run knows. */
   readonly any: OptionalType;
@@ -156,6 +159,8 @@ export class PythonModule {
   private readonly exceptions = new Map<string, string>();
   /** The numbers of the library that it imports, by the names they have here. */
   private readonly numbers = new Map<string, number>();
+  /** The names of types that it imports from the modules that only have such. */
+  private readonly typing = new Set<string>();
   private readonly lambdas = new Map<string, LambdaType>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
@@ -250,11 +255,19 @@ export class PythonModule {
 
   private importTypes({ module, names }: ImportedNames): void {
     for (const { name, local, position } of names) {
-      if (!ITERATORS.has(name) && name !== "Any") refuse(`${module}.${name} is not supported`, { position });
+      if (!offersType(module, name)) refuse(`${module}.${name} is not supported`, { position });
       if (local !== name) refuse(`another name for ${module}.${name} is not supported`, { position });
       if (this.givesMeaning(name)) refuse(`'${name}' is defined twice`, { position });
+      this.typing.add(name);
       this.knowsAny ||= name === "Any";
     }
+  }
+
+  /** Whether an import gives the type that an annotation calls `written` its name. */
+  private hasImported(written: string): boolean {
+    const [module, name] = written.split(".");
+    if (name) return this.imports.get(module!) === module;
+    return this.typing.has(written) || this.generics.get(written)?.module.name === COLLECTIONS_MODULE;
   }
 
   /** Functions, aliases such as bisect = bisect_right and constants of a library. */
@@ -431,7 +444,8 @@ export class PythonModule {
     return made;
   }
 
-  private define(definition: Definition, name = definition.name): void {
+  private define(given: Definition, name = given.name): void {
+    const definition = given.kind === "class" ? withoutDecorator(this, given) : given;
     if (this.isOwnFunction(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
     if (definition.kind === "function")
@@ -456,8 +470,8 @@ export class PythonModule {
    * without types: its calls say what these are. The same holds for a class whose `__init__` has such.
    */
   requireAll(): void {
-    const requireFunction = (name: string, { foreign }: FunctionDefinition): void => {
-      if (!foreign && !this.isUntyped(name)) this.function(name);
+    const requireFunction = (name: string, { foreign, isWritten }: FunctionDefinition): void => {
+      if (!foreign && !isWritten && !this.isUntyped(name)) this.function(name);
     };
     for (const [name, definition] of this.definitions)
       if (definition.kind === "function") {
@@ -547,6 +561,8 @@ export class PythonModule {
   }
 
   private written(annotation: Annotation, element?: ValueType): ValueType {
+    const { imported } = annotation;
+    if (imported && !this.hasImported(imported)) refuse(`'${imported}' is not imported`, annotation);
     switch (annotation.kind) {
       case "other":
         return refuse(annotation.detail, annotation);
@@ -557,10 +573,13 @@ export class PythonModule {
       case "optional": {
         const type = this.typeOf(annotation.type, element);
         // Every instance can be None.
-        return isInstance(type) ? type : this.storage.optionals.of(type);
+        return isInstance(type) || isOptional(type) ? type : this.optionalOf(type);
       }
-      case "union":
-        return this.unionOf(annotation.types.map((each) => this.typeOf(each, element)));
+      case "union": {
+        const types = annotation.types.map((each) => this.typeOf(each, element));
+        const type = this.unionOf(types.map(withoutNothing));
+        return types.some(isOptional) && !isInstance(type) ? this.optionalOf(type) : type;
+      }
       case "iterator":
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":
@@ -576,6 +595,8 @@ export class PythonModule {
         if (this.givesMeaning(name)) refuse(`the program gives '${name}' another meaning`, annotation);
         return this.asContainer(this.setOf(name, this.typeOf(annotation.element, element), annotation), annotation);
       }
+      case "deque":
+        return this.asContainer(this.dequeOf(this.typeOf(annotation.element, element)), annotation);
       case "list": {
         if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
         return this.asContainer(listOf(this.typeOf(annotation.element, element)), annotation);
@@ -585,7 +606,7 @@ export class PythonModule {
         if (element && name === "T") return element;
         const type = this.class(name);
         if (type) return type;
-        if (name === "Any" && this.knowsAny) return this.any;
+        if (name === "Any" && (this.knowsAny || imported)) return this.any;
         if (!this.givesMeaning(name)) {
           if (isScalar(name)) return name;
           if (this.objects && isObjectType(name)) return OBJECT;
@@ -611,6 +632,10 @@ export class PythonModule {
 
   setOf(name: SetName, element: ValueType, at: Node): SetType {
     return this.storage.sets.of(name, element, at);
+  }
+
+  dequeOf(element: ValueType): DequeType {
+    return this.storage.deques.of(element);
   }
 
   dictOf(key: ValueType, value: ValueType, at: Node): DictType {

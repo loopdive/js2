@@ -18,17 +18,25 @@ import { type ArrayTest, arrayTestAt } from "./proven-array-tests.js";
 import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
-import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import {
+  type FieldType,
+  holdsNumber,
+  type SealedLayouts,
+  sealedLayouts,
+} from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
+import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
+import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText } from "./sealed-addends.js";
 import {
   codeOf,
   fieldKey,
+  isNothing,
   type CodeFacts,
   type SealedCallable,
   sealedCallables,
@@ -140,6 +148,8 @@ export interface SealedView {
   /** (#9664) The calls of the console that print structs. */
   readonly prints: ReadonlyMap<ts.CallExpression, SealedPrint>;
   typeOf(expression: ts.Expression): FieldType;
+  /** (#9690) The reads that a global answers. */
+  readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
@@ -155,6 +165,8 @@ export interface SealedFacts extends SealedView {
   readonly constructors: readonly SealedConstructor[];
   /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
+  /** (#9658) The names that need a global, because those functions close over them. */
+  readonly oneRun: readonly NameOfOneRun[];
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
@@ -179,19 +191,25 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
+const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 const NONE_RUNS: Running = new Map();
 
-/** `isVector`: as for `provenArrays`. */
+/** `isVector`: as for `provenArrays`. `hasGlobals`: whether names can get globals (`names-of-one-run.ts`). */
 export function sealedFacts(
-  known: KnownTypes,
+  types: KnownTypes,
   isVector: (allocation: ts.NewExpression) => boolean,
   replacesBody: CodeFacts["replacesBody"] = () => false,
+  hasGlobals = true,
 ): SealedFacts {
-  const arrays = provenArrays(known, isVector);
-  const layouts = sealedLayouts(known, arrays);
+  const arrays = provenArrays(types, isVector);
+  const layouts = sealedLayouts(types, arrays);
+  const oneRun = hasGlobals ? namesOfOneRun(types, layouts) : [];
+  const inGlobals = new Set<ts.Declaration>(oneRun.flatMap(({ declarations }) => declarations));
+  const isAtTop = (declaration: ts.Declaration): boolean => inGlobals.has(declaration) || types.isAtTop(declaration);
+  const known: KnownTypes = { ...types, isAtTop };
   const places = placesIn(...known.sources);
-  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody };
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
@@ -207,10 +225,44 @@ interface Analysis {
   /** The instances that nothing reaches any more when the function around their `new` ends. */
   readonly temporary: ReadonlySet<AbstractObject>;
   readonly replacesBody: CodeFacts["replacesBody"];
+  readonly oneRun: readonly NameOfOneRun[];
+}
+
+/** What the places of a program say of proven arrays, in the context that runs. */
+function arrayPlaces(known: Analysis["known"], arrays: ProvenArrays, layouts: SealedLayouts) {
+  const arrayOf = (value: Known): SealedArray | undefined => {
+    const kind = arrays.kindOf(value);
+    if (!kind || kind.form === "typed") return undefined;
+    return {
+      ...kind,
+      element: layouts.typeOfValue(arrays.elementOf(value)),
+      leastLength: arrays.leastLength(value),
+      mayBeNullish: [...value.types].some(isNullish),
+    };
+  };
+  const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
+    const value = known.expression(node);
+    const kind = arrays.kindOf(value);
+    if (kind?.form !== "typed") return undefined;
+    return { element: kind.elements, mayBeNullish: [...value.types].some(isNullish) };
+  };
+  const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
+  const arrayOfPart = ({ parent }: ts.BindingElement) => {
+    const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
+    return whole && arrayOf(whole);
+  };
+  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
+  const arrayCallAt = (call: ts.CallExpression) => {
+    const method = arrays.methodAt(call);
+    const array = method && arrayAt((call.expression as Access).expression);
+    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
+    return array && { ...array, method, made: arrayMadeAt(call), read };
+  };
+  return { arrayOf, memoryAt, arrayAt, arrayOfPart, arrayMadeAt, arrayCallAt };
 }
 
 function factsWith(
-  { known, arrays, layouts, places, temporary, replacesBody }: Analysis,
+  { known, arrays, layouts, places, temporary, replacesBody, oneRun }: Analysis,
   privateNames: PrivateNames,
 ): SealedFacts {
   const { flow } = known;
@@ -336,34 +388,7 @@ function factsWith(
     if (receivers.length === 0) return undefined;
     return { ...own, receivers, hasOtherReceivers: open !== undefined || receivers.length < types.size };
   };
-  const arrayOf = (value: Known): SealedArray | undefined => {
-    const kind = arrays.kindOf(value);
-    if (!kind || kind.form === "typed") return undefined;
-    return {
-      ...kind,
-      element: layouts.typeOfValue(arrays.elementOf(value)),
-      leastLength: arrays.leastLength(value),
-      mayBeNullish: [...value.types].some(isNullish),
-    };
-  };
-  const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
-    const value = known.expression(node);
-    const kind = arrays.kindOf(value);
-    if (kind?.form !== "typed") return undefined;
-    return { element: kind.elements, mayBeNullish: [...value.types].some(isNullish) };
-  };
-  const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
-  const arrayOfPart = ({ parent }: ts.BindingElement) => {
-    const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
-    return whole && arrayOf(whole);
-  };
-  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
-  const arrayCallAt = (call: ts.CallExpression) => {
-    const method = arrays.methodAt(call);
-    const array = method && arrayAt((call.expression as Access).expression);
-    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
-    return array && { ...array, method, made: arrayMadeAt(call), read };
-  };
+  const { arrayOf, memoryAt, arrayAt, arrayOfPart, arrayMadeAt, arrayCallAt } = arrayPlaces(known, arrays, layouts);
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -400,8 +425,17 @@ function factsWith(
     return object && constructors.of(object);
   };
 
+  const keptRead = keptReads(known);
   const instanceTestAt = sealedInstanceTests(known, constructors);
 
+  /** (#9674) Whether no call gives the parameter a value. The stores alone do not say then what it starts with. */
+  const isNeverGiven = (local: ts.VariableDeclaration | ts.ParameterDeclaration): boolean => {
+    if (!api.isParameter(local)) return false;
+    const { parent: fn } = local;
+    const index = fn.parameters.indexOf(local);
+    const given = (): Known => (functions.isReached(fn) ? functions.activation(fn).parameters[index]! : only());
+    return contexts.each(fn, given).every(isNothing);
+  };
   const viewIn = (context: Context | undefined, places: Places): SealedView => {
     const { accesses, parts, fields, constructions, literals, calls, addends, instanceTests } = places;
     const here =
@@ -451,8 +485,9 @@ function factsWith(
           here((call) => arrayTestAt(call, known, arrays, arrayOf)),
         ),
       },
+      keptReads: found(accesses, here(keptRead)),
       typeOf,
-      typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
+      typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
     };
@@ -498,9 +533,10 @@ function factsWith(
     fixedElements: arrays.fixedElements,
     constructors: constructors.all,
     bodies,
+    oneRun,
     holdsScalar(local) {
-      const { kind, nullable } = all.typeOfLocal(local);
-      return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
+      const type = all.typeOfLocal(local);
+      return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
     areWorthStructs,

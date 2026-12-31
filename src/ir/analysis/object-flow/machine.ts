@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of the language, as `built-ins.ts` and its tables describe them, can do to a program.
+import type { StartUpRun } from "./start-up.js";
 import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
@@ -29,10 +30,13 @@ export interface Machine {
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known;
   /** The same without the undefined of a property that is not there. */
   stored(of: Known, key: Key, at: ts.Node): Known;
+  /** What a property of the object itself is, whatever its prototypes have, or undefined. */
+  owned(of: Known, key: Key, at: ts.Node): Known;
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
+  runByStartUp(node: ts.Node): StartUpRun;
   ownKey(key: Key): Key;
   /** Whether a key that the file does not spell can be this one. */
   isGiven(key: LeadingKey): boolean;

@@ -4,12 +4,15 @@ import { commonType } from "./common-types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { isDict, newDict, setItem } from "./dictionaries.js";
+import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
+import { COLLECTIONS_MODULE } from "./library.js";
+import { functionOfLibrary } from "./library-calls.js";
 import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
 import { lengthened } from "./open-types.js";
 import { isOptional, NONE, nothingOf, withoutNothing } from "./optionals.js";
-import { isSet, isSetName } from "./sets.js";
+import { isSet, isSetName, type SetName } from "./sets.js";
 import { elementsOf, type TupleValue } from "./tuples.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isList, listOf, type ValueType } from "./types.js";
@@ -20,30 +23,44 @@ export const MAX_ELEMENTS = 10_000;
 
 /** The expressions that can need a type from the context. */
 const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "set", "tuple", "none"]);
-export const isLiteral = (expression: Expression): boolean => LITERALS.has(expression.kind) || isEmptySet(expression);
+export const isLiteral = (body: PythonBody, expression: Expression): boolean =>
+  LITERALS.has(expression.kind) || emptyCallOf(body, expression) !== undefined;
 
-/** `set()` or `frozenset()` */
-export const isEmptySet = (expression: Expression): expression is ExpressionOf<"call"> =>
-  expression.kind === "call" &&
-  expression.callee.kind === "name" &&
-  isSetName(expression.callee.name) &&
-  !expression.args.length &&
-  !expression.keywords.length;
+/** The class that a call makes an empty value of: `set()`, `frozenset()` or `deque(maxlen=n)`. */
+export function emptyCallOf(body: PythonBody, expression: Expression): SetName | "deque" | undefined {
+  if (expression.kind !== "call" || expression.args.length) return undefined;
+  const { callee, keywords } = expression;
+  if (callee.kind === "name") {
+    const { name } = callee;
+    if (isSetName(name)) return keywords.length || body.isOwnName(name) ? undefined : name;
+    if (body.isVariable(name)) return undefined;
+  } else if (callee.kind !== "attribute") return undefined;
+  const generic = callee.kind === "name" ? body.module.generic(callee.name) : functionOfLibrary(body, callee);
+  const isDequeClass = generic?.module.name === COLLECTIONS_MODULE && generic.definition.name === "deque";
+  return isDequeClass && keywords.every(({ name }) => name === "maxlen") ? "deque" : undefined;
+}
 
-export const isEmpty = (expression: Expression): boolean =>
+export const isEmpty = (body: PythonBody, expression: Expression): boolean =>
   (expression.kind === "list" && !expression.elements.length) ||
   (expression.kind === "dict" && !expression.entries.length) ||
-  isEmptySet(expression);
+  emptyCallOf(body, expression) !== undefined;
+
+/** The types of what makes a literal of a kind or a call of a class. */
+const KINDS: Readonly<Partial<Record<string, (type: ValueType) => boolean>>> = {
+  list: isList,
+  dict: isDict,
+  set: isSet,
+  frozenset: isSet,
+  deque: isDeque,
+};
 
 /** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
-export function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
-  if (isOptional(type)) return typeWithin(expression, type.element);
+export function typeWithin(body: PythonBody, expression: Expression, type: ValueType): ValueType | undefined {
+  if (isOptional(type)) return typeWithin(body, expression, type.element);
   if (!isUnion(type)) return type;
-  const isWanted = isEmptySet(expression)
-    ? isSet
-    : { list: isList, dict: isDict, set: isSet }[expression.kind as string];
+  const isWanted = KINDS[emptyCallOf(body, expression) ?? expression.kind];
   const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
-  return others.length && !isEmpty(expression) ? undefined : wanted;
+  return others.length && !isEmpty(body, expression) ? undefined : wanted;
 }
 
 /** The type of what `lower` gives, whose code is thrown away. */
@@ -58,7 +75,7 @@ export function typeOfOther(
   lower: (value: Expression) => PythonValue,
 ): ValueType | undefined {
   const isNone = (value: Expression): boolean => nothingOf(body, value) === NONE;
-  const isOpen = (value: Expression): boolean => isNone(value) || isEmpty(value);
+  const isOpen = (value: Expression): boolean => isNone(value) || isEmpty(body, value);
   const [open, other] = isOpen(first) ? [first, second] : [second, first];
   if (!isOpen(open) || isNone(other)) return undefined;
   const type = typeBy(body, () => lower(other));
@@ -67,7 +84,7 @@ export function typeOfOther(
 
 /** The one type for all lists and dictionaries that the program writes next to each other, whose elements can differ. */
 function sharedType(body: PythonBody, expressions: readonly Expression[]): ValueType | undefined {
-  const nested = expressions.filter((each) => (each.kind === "list" || each.kind === "dict") && !isEmpty(each));
+  const nested = expressions.filter((each) => (each.kind === "list" || each.kind === "dict") && !isEmpty(body, each));
   return nested.length > 1
     ? merged(
         body,
@@ -124,10 +141,10 @@ class Alike {
   next(): void {
     const { expected } = this;
     const expression = this.expressions[this.given.length]!;
-    const isOpen = !expected && (expression.kind === "none" || isEmpty(expression));
+    const isOpen = !expected && (expression.kind === "none" || isEmpty(this.body, expression));
     const value = isOpen
       ? undefined
-      : this.body.value(expression, expected ?? (isLiteral(expression) ? this.hint : undefined));
+      : this.body.value(expression, expected ?? (isLiteral(this.body, expression) ? this.hint : undefined));
     this.given.push(value);
     this.hint ??= value?.type;
   }

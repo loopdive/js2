@@ -15,6 +15,26 @@ Try it in a browser: <https://js2.loopdive.com/demos/edge/>
 | `entry.js` | the functions that the host calls |
 | `host.mts` | the host: moves bytes between TCP and the module, and knows no HTTP |
 
+## As a program of its own
+
+js2 also makes a native program of `server.cjs`, without Node's `http`: it takes js2's own lean one, which has the
+functions that most servers use. It gets the listening socket from the process that starts it, as file descriptor 3.
+
+```bash
+npx tsx src/cli.ts examples/http-server/server.cjs --native -o out
+systemd-socket-activate -l 8080 out/server
+```
+
+`GET /products` with one core for the server, on 2026-12-31 on a cloud machine with 4 cores (#10699):
+
+| | First answer | 64 connections | Memory |
+| --- | --- | --- | --- |
+| Node 24.24.0 | 30 ms | 53,900 requests/s | 73 MB |
+| `server.cjs` | 8 ms | 44,400 requests/s | 23 MB |
+| the same without Node's `Buffer` | 6 ms | 50,300 requests/s | 12 MB |
+
+The rest of this page is about the build with Node's original files.
+
 ## Run it
 
 It needs Node 24. The build takes about 6 minutes and 9 GB of memory.

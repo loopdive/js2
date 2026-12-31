@@ -15,6 +15,7 @@ import {
   type IrClassFieldDescriptor,
   type IrClassShape,
   type IrType,
+  PROTOTYPE_SLOT,
   irDynamic,
   irVal,
   irVec,
@@ -27,12 +28,11 @@ import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
 
-/** The header's one slot. No field slot has this name: theirs start with a dot. */
-export const PROTOTYPE_SLOT = "[[Prototype]]";
 export const slotOf = (key: string): string => `.${key}`;
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
+export const I64 = irVal({ kind: "i64" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
 export const CARRIER = irVal({ kind: "externref" });
@@ -93,6 +93,8 @@ export interface SealedShape extends StructShape {
 
 export interface SealedShapes {
   readonly header: IrClassShape;
+  /** Every sealed instance, known by nothing but the header. */
+  readonly root: SealedShape;
   readonly of: ReadonlyMap<SealedConstructor, SealedShape>;
   /** The arrays of a kind (`proven-array-forms.ts`). */
   arrayOf(kind: ArrayKind): StructShape;
@@ -134,7 +136,7 @@ function storageOf(type: FieldType, targetOf: (layouts: readonly SealedLayout[])
   return { kind: "dynamic", type: CARRIER };
 }
 
-const referenceTo = (
+export const referenceTo = (
   classId: IrClassId,
   target: () => StructShape,
   absent: FieldType["nullable"],
@@ -287,6 +289,7 @@ export function sealedShapes(
   for (const maker of constructors) addShape(maker, maker.layout.name, maker.layout.fields, familyOf([maker]));
   return {
     header,
+    root,
     of: new Map(constructors.map((maker) => [maker, shapes.get(maker)!])),
     arrayOf,
     storageOf: storage,

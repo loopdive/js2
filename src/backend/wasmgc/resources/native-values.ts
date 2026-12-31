@@ -287,7 +287,7 @@ export function fillNativeValueResources(
   tx.fillGlobal(reservations.globals.undefined, buildUndefinedInitializer(anyValue.typeIndex));
   tx.fillFunction(reservations.functions.boxNumber, {
     locals: buildBoxNumberLocals(),
-    body: buildBoxNumberBody(boxedNumber.typeIndex),
+    body: buildBoxNumberBody(boxedNumber.typeIndex, tx.physicalIndex(reservations.globals.undefined)),
   });
   tx.fillFunction(reservations.functions.unboxNumber, {
     locals: [],

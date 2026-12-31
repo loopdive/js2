@@ -145,13 +145,16 @@ export interface ComprehensionClause {
 
 export type ExpressionOf<K extends Expression["kind"]> = Extract<Expression, { readonly kind: K }>;
 
-export type Annotation = Node &
-  (
+export type Annotation = Node & {
+  /** What an import has to give a meaning: `Optional`, `deque`, `typing.List`. */
+  readonly imported?: string;
+} & (
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
     /** `isLong`: `tuple[X, ...]`, with any number of the only element. */
     | { readonly kind: "tuple"; readonly elements: readonly Annotation[]; readonly isLong?: boolean }
+    | { readonly kind: "deque"; readonly element: Annotation }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
@@ -180,6 +183,8 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** `standard` makes a new value for each call. */
+  readonly isMade?: boolean;
   /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
   readonly changes?: boolean;
 }
@@ -218,6 +223,8 @@ export interface FunctionDefinition extends Node, DefinitionName {
   /** There is a `yield` in its code. */
   readonly isGenerator?: boolean;
   readonly isAsync?: boolean;
+  /** Python writes it, for whoever uses it. Its code can need more than the types have. */
+  readonly isWritten?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {
@@ -232,6 +239,18 @@ export interface ClassDefinition extends Node, DefinitionName {
   readonly classKeywords?: ExpressionOf<"call">["keywords"];
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
+  /** Present for a `@dataclass`, whose methods are among the others (`dataclasses.ts`). */
+  readonly data?: {
+    readonly isFrozen: boolean;
+    /** Python writes the four methods for its order. */
+    readonly isOrdered: boolean;
+    /** Python writes `__init__`. */
+    readonly isInitialized: boolean;
+    /** The fields that its hash comes from; undefined if it has none. */
+    readonly hashed: readonly string[] | undefined;
+    /** The fields to which the class assigns something: inside of it, that is what their names mean. */
+    readonly assigned: readonly string[];
+  };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;

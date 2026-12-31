@@ -1,20 +1,24 @@
 {
   "generated": "2026-12-31",
   "threshold": 1500,
-  "totalCeiling": 674353,
+  "totalCeiling": 737316,
   "files": {
     "src/compiler/early-errors/node-checks.ts": 1968,
     "src/frontend/python/staged/numpy/generated/sources.ts": 7118,
-    "src/ir/builder.ts": 1963,
-    "src/ir/core/nodes.ts": 2412,
-    "src/ir/from-ast.ts": 15698,
+    "src/ir/builder.ts": 1960,
+    "src/ir/core/nodes.ts": 2422,
+    "src/ir/from-ast.ts": 15699,
     "src/ir/modules/module-bindings.ts": 2421,
-    "src/ir/prepared-program/program-source.ts": 1572,
     "src/ir/propagate.ts": 1517,
     "src/ir/runtime/manifest.ts": 2252,
-    "src/node-library/generated/node-files.ts": 2156,
-    "src/runtime/contracts/native-realm-catalog.ts": 2271,
+    "src/node-library/generated/node-files.ts": 2457,
+    "src/runtime/contracts/native-realm-catalog.ts": 2275,
     "src/stdlib/generated/intl-library.ts": 1589,
-    "src/stdlib/generated/python-library.ts": 5196
+    "src/stdlib/generated/python-dataclasses.ts": 1818,
+    "src/stdlib/generated/python-imports.ts": 2582,
+    "src/stdlib/generated/python-library.ts": 5232,
+    "src/stdlib/generated/python-logging.ts": 5826,
+    "src/stdlib/generated/python-processes.ts": 4872,
+    "src/stdlib/generated/python-threading.ts": 1660
   }
 }
