@@ -58,9 +58,13 @@ void js2_pytorch_gelu(const memory *m, unsigned to, unsigned x, int count) {
 });
 
 it("prints every character, and an exception on the other stream", { timeout: 60_000 }, () => {
-  const text = 'print("a\u00fc\u20ac")\nraise ValueError("n\u00f6")\n';
+  const text = 'print("a\u00fc\u20ac🚀\u{10000}\u{10ffff}")\nraise ValueError("n\u00f6")\n';
   const program = nativeProgram(compilePython(text, { backend: "linear" }), {}, PYTHON_MAIN);
   const { stdout, stderr, status } = program.run();
   program.remove();
-  expect([String(stdout), stderr, status]).toEqual(["a\u00fc\u20ac\n", "ValueError: n\u00f6\n", 1]);
+  expect([String(stdout), stderr, status]).toEqual([
+    "a\u00fc\u20ac🚀\u{10000}\u{10ffff}\n",
+    "ValueError: n\u00f6\n",
+    1,
+  ]);
 });

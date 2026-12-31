@@ -83,8 +83,19 @@ views. Byte buffers share one implementation of indexing and slice
 normalization with ordinary sequences. Array writes and view release
 participate in the evaluator's heap tracking. A view and its read-only
 or sliced children share the exporter and have independent lifetimes.
-Resizing requires explicit release of all views. The evaluator does not
-model automatic reference destruction, other element formats or addresses
+Issue 10623 follows active exports through names and containers, including
+sequence iterators. Resizing raises BufferError for a live view and succeeds
+after the last provable reference goes away. Ambiguous lifetimes still stop
+compilation. The evaluator does not model general finalization, other
+element formats or addresses
 in a view's repr. The new tests cover mutation through aliases, invalid
 input, and the difference between codec callbacks receiving the original
 argument and those receiving a temporary read-only view.
+
+The staged evaluator keeps known integers exact across the scalar
+boundary. Bit operations, products, divmod and decimal accumulation
+can return a wide value. A small result rejoins the scalar representation.
+True division rounds the exact quotient to the nearest float, breaking
+ties toward an even significand. These operations support the integer
+cookies of CPython's text streams. Runtime parameters with an explicit
+int type keep their existing bounds.

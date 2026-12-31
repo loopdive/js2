@@ -71,7 +71,12 @@ it("separates resolution, initialization, missing lookups and API results", asyn
     ["p/__init__.py", "base = 6"],
     ["p/sub.py", "from . import base\nvalue = base * 7"],
     ["broken.py", "raise ValueError('bad')"],
-    ["unsupported.py", "async def f(): pass"],
+    ["coroutine.py", "async def f(): pass"],
+    ["groups.py", "try: pass\nexcept* ValueError: pass"],
+    ["generic.py", "class Box[T]: pass"],
+    ["template.py", "x = t'hello'"],
+    ["future.py", "from __future__ import barry_as_FLUFL; value = 2 <> 3"],
+    ["unsupported.py", "compile('assert False', 'x', 'exec', optimize=1)"],
     ["placeholder.py", "import _unavailable"],
     ["colorsys.py", "raise ValueError('wrong source')"],
     ["bisect.py", read("../third_party/cpython/Lib/bisect.py")],
@@ -86,6 +91,11 @@ it("separates resolution, initialization, missing lookups and API results", asyn
   });
   expect(await check("p/sub.py", "43\n")).toMatchObject({ status: "initialized", matched: false, actual: "42\n" });
   expect(await check("broken.py")).toMatchObject({ status: "failed", error: "ValueError: bad" });
+  expect(await check("coroutine.py")).toMatchObject({ status: "initialized" });
+  expect(await check("groups.py")).toMatchObject({ status: "initialized" });
+  expect(await check("generic.py")).toMatchObject({ status: "initialized" });
+  expect(await check("template.py")).toMatchObject({ status: "initialized" });
+  expect(await check("future.py", "True\n")).toMatchObject({ status: "initialized", matched: true });
   expect(await check("unsupported.py")).toMatchObject({ status: "refused" });
   expect(await check("placeholder.py")).toMatchObject({ status: "initialized", missing: ["_unavailable"] });
   expect(await tryImport("tag.py", "x = 0", () => ({ name: "tag.py", text: "x = 1" }), "linear")).toMatchObject({

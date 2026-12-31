@@ -53,7 +53,7 @@ export function openCacheDirectory(cacheDir: string, kind: string, commandLine =
 }
 
 /** A store whose keys already identify all inputs, including the compiler. */
-function openContentStore(directory: string, sharesAnswers: boolean) {
+export function openContentStore(directory: string, sharesAnswers = false) {
   // Many functions have the same relocatable body. Keep small stage answers for this build only (at most 1 MiB).
   const recent = sharesAnswers ? new Map<string, Buffer>() : undefined;
   const remember = (file: string, answer: string | Uint8Array) => {
@@ -65,6 +65,7 @@ function openContentStore(directory: string, sharesAnswers: boolean) {
   const fileOf = (question: string | Uint8Array) =>
     join(directory, createHash("sha256").update(question).digest("hex"));
   return {
+    fileOf,
     read(question: string | Uint8Array): Buffer | undefined {
       try {
         const file = fileOf(question);

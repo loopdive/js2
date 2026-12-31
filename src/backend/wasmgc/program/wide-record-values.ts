@@ -54,19 +54,6 @@ export const storeWideValue = (d: WideLayout, owner: number, slot: number, value
   { op: "call", funcIdx: d.store },
 ];
 
-export const loadRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...valuesOf(d, owner),
-  ...row,
-  { op: "sequence.get", type: d.values },
-];
-
-export const storeRow = (d: WideLayout, owner: number, row: readonly NeutralInstr[], value: number): NeutralInstr[] => [
-  ...valuesOf(d, owner),
-  ...row,
-  get(value),
-  { op: "sequence.set", type: d.values },
-];
-
 export function getFixed(d: WideLayout, fixed: number): NeutralInstr {
   const field = d.expected?.get(fixed);
   return field ? { op: "call", funcIdx: field.read } : recordGet(d.record, d.fixedField + fixed);
@@ -93,7 +80,12 @@ export const wideLoad = (d: WideLayout, typeIdx: number): WasmFunction<NeutralIn
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => [get(0), getFixed(d, i)]), ...loadRow(d, 0, rowOf(1))],
+  body: [
+    ...bySlot(1, (i) => [get(0), getFixed(d, i)]),
+    ...valuesOf(d, 0),
+    ...rowOf(1),
+    { op: "sequence.get", type: d.values },
+  ],
 });
 
 /** (record, slot, value) */
@@ -102,7 +94,13 @@ export const wideStore = (d: WideLayout, typeIdx: number): WasmFunction<NeutralI
   typeIdx,
   exported: false,
   locals: [],
-  body: [...bySlot(1, (i) => setFixed(d, 0, i, get(2))), ...storeRow(d, 0, rowOf(1), 2)],
+  body: [
+    ...bySlot(1, (i) => setFixed(d, 0, i, get(2))),
+    ...valuesOf(d, 0),
+    ...rowOf(1),
+    get(2),
+    { op: "sequence.set", type: d.values },
+  ],
 });
 
 /** The record becomes an ordinary object for good. The table is published last. */

@@ -35,12 +35,20 @@ describe("Python at a prompt", () => {
     expect(answers).toEqual(recorded);
   });
 
+  it("keeps integers exact across prompt commands", () => {
+    const enter = started();
+    expect(enter("2 ** 64")).toBe("18446744073709551616\n");
+    expect(enter("9007199254740993")).toBe("9007199254740993\n");
+  });
+  it("uses the full titlecase mapping on supplementary characters", () => {
+    const enter = started();
+    expect(enter("'\u{1f600}'.title()")).toBe("'\u{1f600}'\n");
+    expect(enter("'\u{10428}abc'.title()")).toBe("'\u{10400}abc'\n");
+  });
   it.each([
-    ["2 ** 64", "an int beyond 2**53 - 1 is not supported"],
-    ["9007199254740993", "an int beyond 2**53 - 1 is not supported"],
     ["{100, 1, 50}", "the order of this set is not supported: use sorted()"],
     ["import json\njson.dumps(1)", "the module 'json' is not supported"],
-    ["'\u{1f600}'.title()", "this method with a character beyond U+FFFF is not supported"],
+    ["'\u{1f600}'.center(4)", "this method with a character beyond U+FFFF is not supported"],
   ])("says what js2 does not support, and goes on: %s", (command, message) => {
     const enter = started();
     expect(enter(command)).toContain(`!js2: `);
@@ -64,14 +72,15 @@ describe("Python at a prompt", () => {
     expect(started()(command)).toBe(expected);
   });
 
-  it("does not call a value that is too large a recursion", () => {
+  it("formats 150 places and distinguishes the precision limit from recursion", () => {
     const enter = started();
-    expect(enter("def f(x): return f'{x:.150f}'\nf(1.5)")).toMatch(/^!js2: /);
+    expect(enter("def f(x): return f'{x:.150f}'\nf(1.5)")).toBe("'1.5" + "0".repeat(149) + "'\n");
+    expect(enter("def f(x): return f'{x:.1001f}'\nf(1.5)")).toMatch(/^!js2: .*numeric format is too large/);
   });
 
   it("refuses a generator again that it has refused", () => {
     const enter = started();
-    enter("def g():\n    yield 2 ** 64\nit = g()");
+    enter("def g():\n    yield 1 << 1000000000\nit = g()");
     const [first, second] = [enter("next(it)"), enter("next(it)")];
     expect(first).toMatch(/^!js2: /);
     expect(second).toBe(first);

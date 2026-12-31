@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's lexical analysis: names, numbers, strings, operators, and the indentation as tokens of its own. */
-import { type PythonPosition, refuse } from "./diagnostics.js";
+import { stringEnd } from "./string-bounds.js";
+export { UNTERMINATED_TEXT } from "./string-bounds.js";
+import { decodeEscapes } from "./escapes.js";
+import { invalid, type PythonPosition, refuse } from "./diagnostics.js";
 
 export type Token = { readonly position: PythonPosition } & (
   | { readonly kind: "name" | "operator"; readonly text: string }
   | {
-      readonly kind: "int" | "float";
+      readonly kind: "int" | "float" | "imaginary";
       readonly value: number;
       readonly text: string;
     }
@@ -14,6 +17,7 @@ export type Token = { readonly position: PythonPosition } & (
   /** `source` is the text between the quotes, with its escapes, which starts at `inside`. */
   | {
       readonly kind: "format";
+      readonly template?: boolean;
       readonly inside: PythonPosition;
       readonly source: string;
       readonly raw: boolean;
@@ -25,31 +29,17 @@ export type Token = { readonly position: PythonPosition } & (
     }
 );
 
-const NAME = /[A-Za-z_][A-Za-z_0-9]*/y;
+// Consume the original spelling, including combining marks. Keyword recognition
+// precedes identifier normalization, and token offsets use the source width.
+const NAME = /[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*/y;
 const NUMBER =
-  /0[xX](?:_?[0-9a-fA-F])+|0[bB](?:_?[01])+|0[oO](?:_?[0-7])+|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?/y;
-const STRING_START = /([rRfFbBuU]{0,2})("""|'''|"|')/y;
+  /0[xX](?:_?[0-9a-fA-F])+|0[bB](?:_?[01])+|0[oO](?:_?[0-7])+|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?[jJ]?/y;
+const STRING_START = /([tT][rR]?|[rR][tT]|[rRfFbBuU]{0,2})("""|'''|"|')/y;
 const OPERATOR =
-  /\*\*=|\/\/=|<<=|>>=|\.\.\.|\*\*|\/\/|<<|>>|<=|>=|==|!=|->|:=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|@=|[-+*\/%@&|^~<>()[\]{},:.;=]/y;
-const ESCAPES: Readonly<Record<string, string>> = {
-  "\n": "",
-  "\\": "\\",
-  "'": "'",
-  '"': '"',
-  a: "\x07",
-  b: "\b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  v: "\v",
-};
-
-/** Python's message for a text in triple quotes that has no end yet. */
-export const UNTERMINATED_TEXT = "unterminated triple-quoted string literal";
+  /\*\*=|\/\/=|<<=|>>=|\.\.\.|\*\*|\/\/|<<|>>|<=|>=|==|!=|<>|->|:=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|@=|[-+*\/%@&|^~<>()[\]{},:.;=]/y;
 
 /** Two characters in Python, but one in the UTF-16 of the tree. */
-const ESCAPED_PAIR = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F]/;
+const ESCAPED_PAIR = /\\(?:u|U0000)[dD][89abAB][0-9a-fA-F]{2}\\(?:u|U0000)[dD][c-fC-F]/;
 
 /** The position after `text`, which starts at `position`. */
 export function behind({ line, column }: PythonPosition, text: string): PythonPosition {
@@ -62,20 +52,9 @@ export function behind({ line, column }: PythonPosition, text: string): PythonPo
 export function unescaped(source: string, position: PythonPosition, bytes = false): string {
   if (!bytes && ESCAPED_PAIR.test(source))
     refuse("the two halves of a surrogate pair as escapes are not supported", { position });
-  return source.replace(
-    /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([0-7]{1,3})|([\s\S]))/g,
-    (all, hex, unit, octal, single) => {
-      if (bytes && (unit || single === "u" || single === "N" || single === "U")) return all;
-      if (hex ?? unit) return String.fromCharCode(Number.parseInt(hex ?? unit, 16));
-      if (octal) {
-        const value = Number.parseInt(octal, 8);
-        return String.fromCharCode(bytes ? value & 255 : value);
-      }
-      if (single === "N" || single === "U" || single === "x" || single === "u")
-        refuse(`the escape '${all}' is not supported`, { position });
-      return ESCAPES[single] ?? all;
-    },
-  );
+  return decodeEscapes(source, bytes ? "bytes" : "text", true, (_start, _end, reason) =>
+    invalid(reason, { position }),
+  )[0];
 }
 
 class Lexer {
@@ -87,9 +66,12 @@ class Lexer {
   /** The next character is the first of a logical line. */
   private startsLine = true;
   /** Inside brackets a line break means nothing. */
-  private depth = 0;
-
-  constructor(private readonly source: string) {}
+  constructor(
+    private readonly source: string,
+    private depth = 0,
+  ) {
+    this.startsLine = depth === 0;
+  }
 
   run(): readonly Token[] {
     while (this.offset < this.source.length) {
@@ -189,6 +171,10 @@ class Lexer {
       refuse("leading zeros in decimal integer literals are not permitted", this);
     if (/[A-Za-z_0-9]/.test(this.source[this.offset + text.length] ?? ""))
       refuse(`invalid number literal '${text}${this.source[this.offset + text.length]}'`, this);
+    if (/[jJ]$/.test(digits)) {
+      this.take({ kind: "imaginary", value: Number(digits.slice(0, -1)), text });
+      return;
+    }
     const isFloat = !/^0[xXbBoO]/.test(digits) && /[.eE]/.test(digits);
     this.take({ kind: isFloat ? "float" : "int", value: Number(digits), text });
   }
@@ -198,20 +184,22 @@ class Lexer {
     const bytes = prefix.includes("b");
     if (bytes && !["b", "br", "rb"].includes(prefix)) refuse("invalid bytes literal prefix", this);
     const start = this.offset + prefix.length + quote.length;
-    let end = start;
-    while (!this.source.startsWith(quote, end)) {
-      if (end >= this.source.length || (quote.length === 1 && this.source[end] === "\n"))
-        refuse(quote.length === 3 ? UNTERMINATED_TEXT : "unterminated string literal", this);
-      end += this.source[end] === "\\" ? 2 : 1;
-    }
+    const end = stringEnd(this.source, start, quote, prefix, position);
     const source = this.source.slice(start, end);
     const text = this.source.slice(this.offset, end + quote.length);
     const raw = prefix.includes("r");
     if (bytes && source.includes("\0")) refuse("source code cannot contain null bytes", this);
     if (bytes && /\P{ASCII}/u.test(source)) refuse("bytes can only contain ASCII literal characters", this);
     this.take(
-      prefix.includes("f")
-        ? { kind: "format", inside: behind(position, this.source.slice(this.offset, start)), source, raw, text }
+      prefix.includes("f") || prefix.includes("t")
+        ? {
+            kind: "format",
+            template: prefix.includes("t"),
+            inside: behind(position, this.source.slice(this.offset, start)),
+            source,
+            raw,
+            text,
+          }
         : {
             kind: bytes ? "bytes" : "str",
             value: raw ? source : unescaped(source, position, bytes),
@@ -221,4 +209,5 @@ class Lexer {
   }
 }
 
-export const tokenize = (source: string): readonly Token[] => new Lexer(source.replace(/\r\n?/g, "\n")).run();
+export const tokenize = (source: string, inField = false): readonly Token[] =>
+  new Lexer(source.replace(/\r\n?/g, "\n"), inField ? 1 : 0).run();
