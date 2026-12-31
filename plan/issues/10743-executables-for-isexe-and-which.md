@@ -31,6 +31,7 @@ the programs of the machine.
   of `privateFs` hold text only.
 - `which` gets its directory as an option and looks for `sh` and `ls`, which every Unix has in `/bin`. Before it looked
   for `node` and `npm` in the `PATH` of the machine, which a program in memory does not have.
+- `scripts/lib/npm-compat-limits.mjs`: both get the time of the other packages with Node's file modules.
 
 ### Acceptance criteria
 
