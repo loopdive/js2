@@ -94,7 +94,8 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
     if (pid === undefined) return;
     processes.set(pid, child);
     const [ending, piped] = [first + kinds.length, kinds.flatMap((kind, index) => (kind === "pipe" ? [index] : []))];
-    for (const index of piped) serve(first + index, stdio[index] as Socket);
+    const sockets = piped.map((index) => stdio[index] as Socket);
+    piped.forEach((index, place) => serve(first + index, sockets[place]!));
     const [feed, lifeline] = stdio.slice(kinds.length) as [Socket, Socket];
     // It may end before it has read all.
     for (const stream of [feed, lifeline]) stream.on("error", () => {});
@@ -106,7 +107,9 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
         const served = streams.get(first + index);
         if (served) served.isLeft = true;
       }
-      tell({ at: ending, bytes: new TextEncoder().encode(JSON.stringify({ status, signal })) });
+      // As the system tells who writes to it: with EPIPE.
+      const leftInput = sockets.some(({ writableLength, errored }) => writableLength > 0 || errored != null);
+      tell({ at: ending, bytes: new TextEncoder().encode(JSON.stringify({ status, signal, leftInput })) });
       tell({ at: ending, outcome: "end" });
     });
     tell({ pid });

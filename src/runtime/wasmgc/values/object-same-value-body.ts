@@ -16,13 +16,12 @@ interface PrimitiveEqualityResources {
   readonly unboxBoolIdx: FuncHandle;
   /**
    * (#7354 D1) The number rule of the native carriers, whose families are disjoint: SameValue's (equal bit patterns,
-   * every NaN equal), or IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`). Absent: SameValue
-   * over the direct code generator's carriers, tested pair by pair.
+   * every NaN equal), or IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`).
    */
-  readonly numberEquality?: "same-value" | "number-equal";
+  readonly numberEquality: "same-value" | "number-equal";
   /** The issued native Number boxing uses i31 for exact signed integers. */
   readonly i31NumberEquality?: true;
-  /** Reserved native JS object roots, including their declared subtypes. Read only with `numberEquality`. */
+  /** Reserved native JS object roots, including their declared subtypes. */
   readonly identityCarriers?: { readonly ordinary: TypeHandle; readonly closure: TypeHandle };
   /** Only the native AnyString provider checks lengths before it needs flat storage. */
   readonly stringInputs?: "any";
@@ -58,19 +57,6 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
     get(index),
     { op: "object.is", type: typeIdx },
   ];
-  const bothTag = (tagIdx: FuncHandle): NeutralInstr[] => [
-    ...callValue(0, tagIdx),
-    ...callValue(1, tagIdx),
-    { op: "i32.and" },
-  ];
-  // The anyref temporaries are materialized before the string and identity comparisons.
-  const refEqual = (): NeutralInstr[] => [
-    get(2),
-    { op: "object.as", type: COMPARABLE_OBJECT },
-    get(3),
-    { op: "object.as", type: COMPARABLE_OBJECT },
-    { op: "object.same" },
-  ];
   const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
   const choose = (then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
     op: "if",
@@ -78,12 +64,6 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
     then,
     else: alternate,
   });
-  const refIdentityArm: NeutralInstr[] = [
-    ...testRef(2, COMPARABLE_OBJECT),
-    ...testRef(3, COMPARABLE_OBJECT),
-    { op: "i32.and" },
-    choose(refEqual(), [constant(0)]),
-  ];
   // The native comparator accepts ropes and slices. Check their UTF-16 lengths
   // before requesting the content comparison. Other providers need flat inputs.
   const compareStrings: NeutralInstr[] | undefined =
@@ -121,13 +101,20 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
     { op: "value.to_object" },
     { op: "local.set", index: 3 },
   ];
+  // (#10769) One reference for both, or null for both. Only a value of a foreign host cannot be compared.
+  const eachComparable = (op: "object.is" | "object.as"): NeutralInstr[] =>
+    [2, 3].flatMap((index) => [get(index), { op, type: COMPARABLE_OBJECT, nullable: true }]);
+  const identical: NeutralInstr[] = [
+    ...eachComparable("object.is"),
+    { op: "i32.and" },
+    choose([...eachComparable("object.as"), { op: "object.same" }], [constant(0)]),
+  ];
   const bigintEqual = ({ bigint }: BigIntEqualityArm): NeutralInstr[] =>
     bigint.kind === "carrier"
       ? [get(0), { op: "value.to_object" }, get(1), { op: "value.to_object" }, { op: "call", funcIdx: bigint.equalIdx }]
       : [...callValue(0, bigint.toBigIdx), ...callValue(1, bigint.toBigIdx), { op: "i64.eq" }];
   const boolEqual: NeutralInstr[] = [...callValue(0, unboxBoolIdx), ...callValue(1, unboxBoolIdx), { op: "i32.eq" }];
   const numberEqual: NeutralInstr[] = [...callValue(0, unboxNumIdx), ...callValue(1, unboxNumIdx), { op: "f64.eq" }];
-  const isNull = (index: number): NeutralInstr[] => [get(index), { op: "object.is_null" }];
 
   // SameValue numbers: compare f64 bit patterns (NaN==NaN, +0!=-0).
   const sameValueNumbers: NeutralInstr[] = [
@@ -149,71 +136,44 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
     { op: "i32.and" },
     { op: "i32.or" },
   ];
-  if (resources.numberEquality !== undefined) {
-    const answerWhen = (test: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] => [
-      ...test,
-      { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }] },
-    ];
-    // Native carrier families are disjoint, so a mismatched second operand is unequal.
-    const family = (left: NeutralInstr[], right: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] =>
-      answerWhen(left, [...right, choose(answer, [constant(0)])]);
-    const taggedFamily = (test: FuncHandle, answer: NeutralInstr[]): NeutralInstr[] =>
-      family(callValue(0, test), callValue(1, test), answer);
-    return [
-      ...answerWhen(isNull(0), isNull(1)),
-      ...materialize,
-      // Native string identity skips only the private flatten memoization.
-      ...(stringEqual
-        ? family(testRef(2, anyStrTypeIdx), testRef(3, anyStrTypeIdx), [
-            ...refEqual(),
-            choose([constant(1)], stringEqual),
-          ])
-        : []),
-      // Only a pair of i31s is comparable by payload identity. The normal
-      // number comparison still handles mixed boxes, NaN and signed zero.
-      ...(resources.i31NumberEquality
-        ? answerWhen([...testRef(2, SMALL_INTEGER), ...testRef(3, SMALL_INTEGER), { op: "i32.and" }], refEqual())
-        : []),
-      // Objects compare only by identity, even when the right value is from another carrier family.
-      ...(resources.identityCarriers
-        ? family(
-            [
-              ...testRef(2, resources.identityCarriers.ordinary),
-              ...testRef(2, resources.identityCarriers.closure),
-              { op: "i32.or" },
-            ],
-            testRef(3, COMPARABLE_OBJECT),
-            refEqual(),
-          )
-        : []),
-      ...taggedFamily(typeofNumIdx, resources.numberEquality === "number-equal" ? numberEqual : sameValueNumbers),
-      ...taggedFamily(typeofBoolIdx, boolEqual),
-      ...(resources.bigint === undefined ? [] : taggedFamily(resources.typeofBigIdx, bigintEqual(resources))),
-      ...refIdentityArm,
-    ];
-  }
-
-  const identityArm: NeutralInstr[] = [
-    ...materialize,
-    ...(stringEqual
-      ? [
-          ...testRef(2, anyStrTypeIdx),
-          ...testRef(3, anyStrTypeIdx),
-          { op: "i32.and" } as const,
-          choose(stringEqual, refIdentityArm),
-        ]
-      : refIdentityArm),
+  const answerWhen = (test: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] => [
+    ...test,
+    { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }] },
   ];
-  const pair = (test: FuncHandle, equal: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr[] => [
-    ...bothTag(test),
-    choose(equal, alternate),
-  ];
-  const bigintOrIdentity =
-    resources.bigint === undefined ? identityArm : pair(resources.typeofBigIdx, bigintEqual(resources), identityArm);
+  // Native carrier families are disjoint, so a mismatched second operand is unequal.
+  const family = (left: NeutralInstr[], right: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] =>
+    answerWhen(left, [...right, choose(answer, [constant(0)])]);
+  const taggedFamily = (test: FuncHandle, answer: NeutralInstr[]): NeutralInstr[] =>
+    family(callValue(0, test), callValue(1, test), answer);
   return [
-    ...isNull(0),
-    ...isNull(1),
-    { op: "i32.and" },
-    choose([constant(1)], pair(typeofNumIdx, sameValueNumbers, pair(typeofBoolIdx, boolEqual, bigintOrIdentity))),
+    ...materialize,
+    // What is most often equal is one value. Only NaN differs from itself.
+    ...answerWhen(
+      identical,
+      resources.numberEquality === "number-equal"
+        ? [...callValue(0, typeofNumIdx), choose(numberEqual, [constant(1)])]
+        : [constant(1)],
+    ),
+    ...answerWhen([get(0), { op: "object.is_null" }], [constant(0)]),
+    ...(stringEqual ? family(testRef(2, anyStrTypeIdx), testRef(3, anyStrTypeIdx), stringEqual) : []),
+    // The normal number comparison still handles mixed boxes and signed zero.
+    ...(resources.i31NumberEquality
+      ? answerWhen([...testRef(2, SMALL_INTEGER), ...testRef(3, SMALL_INTEGER), { op: "i32.and" }], [constant(0)])
+      : []),
+    // Objects compare only by identity.
+    ...(resources.identityCarriers
+      ? answerWhen(
+          [
+            ...testRef(2, resources.identityCarriers.ordinary),
+            ...testRef(2, resources.identityCarriers.closure),
+            { op: "i32.or" },
+          ],
+          [constant(0)],
+        )
+      : []),
+    ...taggedFamily(typeofNumIdx, resources.numberEquality === "number-equal" ? numberEqual : sameValueNumbers),
+    ...taggedFamily(typeofBoolIdx, boolEqual),
+    ...(resources.bigint === undefined ? [] : taggedFamily(resources.typeofBigIdx, bigintEqual(resources))),
+    constant(0),
   ];
 }

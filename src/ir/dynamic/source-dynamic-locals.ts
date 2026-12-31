@@ -25,6 +25,7 @@
 import { ts } from "../../ts-api.js";
 import type { JsTag } from "../../checker/oracle.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
+import type { JsValueType } from "../analysis/ir-operand-family.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isStoredBeforeRead } from "../analysis/object-flow/first-store.js";
 import { localOf } from "../analysis/object-flow/locals.js";
@@ -47,8 +48,8 @@ export interface SourceDynamicLocals {
   readonly widened: (declaration: LocalDeclaration) => boolean;
   /** (#10144) The local has no initializer, and all that a read finds in it are numbers. */
   readonly holdsLateNumbers: (declaration: LocalDeclaration) => boolean;
-  /** (#9382) A store may be of another type than `first`, the type the initializer turned out to have. */
-  readonly storesOther: (declaration: LocalDeclaration, first: JsTag) => boolean;
+  /** (#9382) A store may not fit the slot of `first`, the type the initializer turned out to have. */
+  readonly storesOther: (declaration: LocalDeclaration, first: JsValueType) => boolean;
 }
 
 /**
@@ -130,7 +131,10 @@ export function sourceDynamicLocals(
     widened: (declaration) => isUnannotated(declaration) && widens(declaration),
     holdsLateNumbers: (declaration) =>
       isUnannotated(declaration) && storesNumbersFirst(declaration) && !widens(declaration),
-    storesOther: (declaration, first) => laterStores(declaration)?.some((write) => storeRetypes(first, write)) ?? true,
+    storesOther: (declaration, first) =>
+      isSlotless(first)
+        ? dynamicCarrier && isUnannotated(declaration) && laterStores(declaration)?.length !== 0
+        : (laterStores(declaration)?.some((write) => storeRetypes(first, write)) ?? true),
   };
 }
 
@@ -145,5 +149,9 @@ function slotlessInitializer(checker: ts.TypeChecker, initializer: ts.Expression
   // (#9232) `c ? "a" : "b"` has a type of its own for each text.
   return (type.isUnion() ? type.types : [type]).every(({ flags }) => (flags & SLOTLESS) !== 0);
 }
+
+/** The same of the type that the lowered initializer turned out to have, where the checker knows none. */
+const isSlotless = (first: JsValueType): first is "string" | "undefined" | "null" =>
+  first === "string" || first === "undefined" || first === "null";
 
 const SLOTLESS = ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void;
