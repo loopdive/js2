@@ -1,0 +1,123 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Trace Python ownership independently of snapshots and the evaluator's undo log. */
+import { closureTuple } from "./closures.js";
+import type { Evaluator } from "./evaluator.js";
+import type { Cells, Stored, Value } from "./values.js";
+
+export function rootsOf(run: Evaluator): References {
+  const refs = new References();
+  for (const frame of run.frames) refs.cells(frame.cells);
+  refs.cells(run.modules);
+  for (const err of run.handled) {
+    refs.keep(err.value);
+    for (const arg of err.args ?? []) refs.keep(arg);
+  }
+  return refs;
+}
+
+/** Trace the roots iteratively so cycles and deeply nested tuples are safe. */
+class References {
+  private readonly seen = new Set<Stored>();
+  private readonly visited = new Set<Cells>();
+  private readonly pending: Stored[] = [];
+
+  uncertain = false;
+
+  cells(source?: Cells): void {
+    if (!source || this.visited.has(source)) return;
+    this.visited.add(source);
+    for (const value of source.values()) this.pending.push(value);
+  }
+  keep(...values: (Value | undefined)[]): void {
+    for (const v of values) if (v) this.pending.push(v);
+  }
+
+  reaches(test: (value: Stored) => boolean): boolean {
+    while (this.pending.length) {
+      const value = this.pending.pop()!;
+      if (this.seen.has(value)) continue;
+      this.seen.add(value);
+      if (test(value)) return true;
+      this.follow(value);
+    }
+    return false;
+  }
+
+  /** Reference counting cannot collect a disconnected cycle until cyclic GC runs. */
+  cycleThrough(target: Value): boolean {
+    const edges = new References();
+    edges.follow(target);
+    return edges.reaches((value) => value === target) || edges.uncertain;
+  }
+
+  private follow(value: Stored): void {
+    switch (value.kind) {
+      case "list":
+      case "module":
+        this.cells(value.cells);
+        break;
+      case "instance":
+        this.cells(value.cells);
+        this.cells(value.slotValues);
+        this.cells(value.descriptorSlots);
+        this.keep(value.type, value.tupleValue, value.container);
+        break;
+      case "class":
+        this.cells(value.cells);
+        this.keep(value.metaclass, ...value.bases);
+        break;
+      case "dict":
+      case "set":
+      case "frozenset":
+        this.cells(value.cells);
+        this.cells(value.attributes);
+        this.cells(value.factory);
+        for (const [name, key] of value.keys) if (value.cells.peek(name)) this.keep(key);
+        break;
+      case "tuple":
+        for (const v of value.items) this.pending.push(v);
+        break;
+      case "slice":
+        this.keep(value.start, value.stop, value.step);
+        break;
+      case "view":
+        this.keep(value.of);
+        break;
+      case "method":
+        this.keep(value.self, value.callee);
+        break;
+      case "super":
+        this.keep(value.self, value.owner);
+        break;
+      case "builtin":
+        this.keep(value.self);
+        break;
+      case "descriptor":
+        this.keep(value.callee, value.setter, value.deleter, value.metadata?.get("__doc__"));
+        break;
+      case "cell":
+        {
+          const captured = value.bindings.peek(value.key);
+          if (captured) this.pending.push(captured);
+        }
+        break;
+      case "function":
+        this.cells(value.cells);
+        this.cells(value.properties);
+        this.keep(value.owner);
+        for (const v of value.defaultsFor().values()) this.pending.push(v);
+        this.cells(value.scope.module.cells);
+        if (value.scope.outer) this.keep(closureTuple(value));
+        break;
+      case "iterator":
+        if (value.retained) this.keep(value.retained());
+        else this.uncertain = true;
+        break;
+      case "unclear":
+        // Suspended generators and values blurred by branch joins
+        // can hide references in state the evaluator cannot inspect.
+        this.uncertain = true;
+        break;
+    }
+  }
+}

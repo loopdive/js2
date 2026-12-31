@@ -5,6 +5,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import * as knownTypes from "../src/ir/analysis/object-flow/known-types.js";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import { type BuildPreference, buildLimits } from "../src/shared/contracts/build-preference.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 
 vi.mock("../src/ir/analysis/object-flow/known-types.js", { spy: true });
@@ -19,10 +20,15 @@ const TWO_FILES = {
 const ONE_FILE = { "main.js": `${POINTS}\nexport function run() { return show("[1]"); }` };
 
 /** Compiles the program and answers which files each analysis was asked about. */
-async function analysed(files: Record<string, string>, entry: string): Promise<Record<string, string[]>> {
+async function analysed(
+  files: Record<string, string>,
+  entry: string,
+  prefer?: BuildPreference,
+): Promise<Record<string, string[]>> {
   const result = await compileMulti(files, entry, {
     ...laneOptions("wasmgc"),
     allowJs: true,
+    prefer,
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   expect(result.errors).toEqual([]);
@@ -42,7 +48,7 @@ it("analyses the program again where there was an answer", async () => {
 
 // The search for layouts asks about the whole of a one-file program by itself, without the record.
 it.each([
-  ["two files", TWO_FILES, "main.ts", ["main.ts"], ["points.js", LIBRARY]],
+  ["two files", TWO_FILES, "main.ts", ["main.ts"], ["points.js", "main.ts", LIBRARY]],
   ["one file", ONE_FILE, "main.js", ["main.js", "main.js"], ["main.js", LIBRARY]],
 ])(
   "asks the questions about %s no second time where the analysis gives up",
@@ -52,3 +58,16 @@ it.each([
     expect(await analysed(files, entry)).toEqual({ whole, alone });
   },
 );
+
+it.each(["two files", "one file"])("(#10686) follows fewer calls in a quick build of %s", async (name) => {
+  const [files, entry] = name === "one file" ? [ONE_FILE, "main.js"] : [TWO_FILES, "main.ts"];
+  const limits = () => [
+    ...vi.mocked(knownTypes.knownTypesWhile).mock.calls.map(([, , , assumptions]) => assumptions?.mostCalls),
+    ...vi.mocked(knownTypes.knownTypesInTime).mock.calls.map(([, , assumptions]) => assumptions.mostCalls),
+  ];
+  await analysed(files, entry, "quick-build");
+  expect(new Set(limits())).toEqual(new Set([buildLimits("quick-build").analyzedCalls]));
+  vi.clearAllMocks();
+  await analysed(files, entry);
+  expect(new Set(limits())).toEqual(new Set([buildLimits(undefined).analyzedCalls]));
+});

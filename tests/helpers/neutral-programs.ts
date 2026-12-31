@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { lowerToLinearMemory } from "../../src/backend/linear/module-lowering.js";
 import { widenNonDefaultableTypes } from "../../src/compiler/output.js";
 import { emitBinary } from "../../src/emit/binary.js";
+import { unpacked } from "../../src/emit/finished-module.js";
 import { createEmptyModule } from "../../src/ir/types.js";
 import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../../src/wasm/model/instructions.js";
@@ -12,8 +13,10 @@ import type { NeutralInstr } from "../../src/wasm/model/neutral-instructions.js"
 import type { RecordRole } from "../../src/wasm/model/record-roles.js";
 import { forgetCode } from "../../src/wasm/physical/code-columns.js";
 import { neutralProgram } from "../../src/wasm/physical/neutral-program.js";
+import { gcProgram } from "../../src/wasm/physical/neutral-to-gc.js";
 import { type Packed, unpackModule } from "../../src/wasm/physical/packed-code.js";
 import { toGcModule } from "../../src/wasm/physical/packed-gc-form.js";
+import type { StartModule } from "../../src/wasm/physical/started-module.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import { inColumns, inGcForm } from "./gc-module.js";
 
@@ -49,6 +52,10 @@ export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
 }
 export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(toGcModule(inColumns(program)));
 
+/** `program` as linear memory has it, with what the whole program shows (#9617). A start runs only if `start` runs it. */
+export const inLinearMemory = (program: NeutralModule, start: StartModule = () => undefined) =>
+  gcProgram(unpacked(lowerToLinearMemory(program, { start, keepsPositions: true })));
+
 /** The module a backend makes of the program `build` writes into a ledger. */
 export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {
   const module = createEmptyModule();
@@ -57,7 +64,7 @@ export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) 
   tx.seal();
   widenNonDefaultableTypes(module);
   const program = neutralProgram(module);
-  return backend === "linear" ? lowerToLinearMemory(program) : inGcForm(program);
+  return backend === "linear" ? inLinearMemory(program) : inGcForm(program);
 }
 /** The exports of the same module. */
 export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {

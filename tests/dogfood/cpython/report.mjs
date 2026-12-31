@@ -7,16 +7,30 @@ const INVENTORY = "612957eae9257544d846bdb2ec72232b4dd802c076ad16e0299c534cc270d
 const MARKER = "\nJS2-CPYTHON ";
 const EVENTS = ["failures", "errors", "skipped", "expectedFailures", "unexpectedSuccesses"];
 
-function record(output, name) {
+/** Interpret CPython's -M units before starting a guest, then verify its own reading. */
+export function memoryBytes(limit) {
+  if (limit === undefined) return undefined;
+  const match = /^(\d+(?:\.\d+)?)([kmgt])b?$/i.exec(limit);
+  if (match) {
+    const shift = 10 * ("kmgt".indexOf(match[2].toLowerCase()) + 1);
+    const bytes = Math.trunc(Number(match[1]) * 2 ** shift);
+    if (Number.isSafeInteger(bytes) && bytes >= 2 ** 31 - 1) return bytes;
+  }
+  throw new Error("Invalid CPython memory limit");
+}
+
+function record(output, name, memlimit) {
   const parts = output.split(MARKER);
   if (parts.length !== 2) throw new Error("Missing or repeated CPython report");
   const row = JSON.parse(parts[1]);
   if (row.module !== name || row.version !== VERSION) throw new Error("Wrong module or CPython version");
+  if (row.memlimit !== memlimit || row.memoryBytes !== memoryBytes(memlimit))
+    throw new Error("Missing or wrong CPython memory limit");
   return row;
 }
 
-export function selection(output, requested) {
-  const { modules } = record(output, "");
+export function selection(output, requested, memlimit) {
+  const { modules } = record(output, "", memlimit);
   if (!Array.isArray(modules) || createHash("sha256").update(modules.join("\n")).digest("hex") !== INVENTORY)
     throw new Error("Incomplete CPython test inventory");
   if (new Set(requested).size !== requested.length) throw new Error("Repeated module");
@@ -42,9 +56,9 @@ function outcome(row) {
   return row.ran ? "passed" : "empty";
 }
 
-export async function measure(run, name) {
+export async function measure(run, name, memlimit) {
   try {
-    const row = record(await run(name), name);
+    const row = record(await run(name, memlimit), name, memlimit);
     return { ...row, status: outcome(row) };
   } catch (error) {
     return { module: name, status: error.message === "timeout" ? "timeout" : "runner-error", error: error.message };

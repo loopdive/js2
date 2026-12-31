@@ -49,7 +49,11 @@ export const hintedLookupFeatures = new Set<string>([
 ]);
 
 /** The intrinsics of the methods that `specializeArrayReads` reads from Array.prototype. */
-export const arrayMethodFeatures = new Set<string>(["js.object.try-array-push-one", "js.object.try-array-pop"]);
+export const arrayMethodFeatures = new Set<string>([
+  "js.object.try-array-push-one",
+  "js.object.try-array-pop",
+  "js.object.try-array-unshift-one",
+]);
 
 /** Methods can reach ordinary Get even when no dedicated array intrinsic survived. */
 export const arrayMethodNames: ReadonlySet<string> = new Set(NATIVE_ARRAY_PROTOTYPE_ALGORITHMS);

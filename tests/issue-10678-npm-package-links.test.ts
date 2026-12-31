@@ -52,6 +52,10 @@ it("keeps the card usable without matching references", async () => {
     { "acorn@0.0.0": { types: "javascript:alert(1)", test: "https://github.com.invalid/" } },
   ]) {
     const [card] = await cards(packages, links);
+    if (!links)
+      expect(card!.ownerDocument.querySelector("#benchmark-sources a")?.getAttribute("href")).toBe(
+        "./npm-package-links.json",
+      );
     expect(card!.querySelector(".source-link")).toBeNull();
     expect(card!.querySelector(".entry")?.textContent).toBe("index.js");
   }
@@ -83,4 +87,36 @@ it("shares references with the sample-call table without blocking the results (#
   expect(root.textContent).toContain("Related project test");
   expect(root.textContent).toContain("Type test");
   expect(root.querySelectorAll(".calls")[0]?.textContent).toBe("1 of 1");
+});
+
+it("links each benchmark and helper to its own pinned sources (#10684)", async () => {
+  const dom = new JSDOM(read("public/npm-compat.html"), { runScripts: "outside-only" });
+  windows.push(dom);
+  dom.window.fetch = async () => Response.json(sources);
+  dom.window.eval(read("components/npm-package-links.js"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const rows = Array.from(dom.window.document.querySelectorAll("#benchmark-sources li"));
+  const names = rows.map((row) => row.querySelector("code")?.textContent);
+  expect(names.sort()).toEqual([
+    "acorn@8.19.2",
+    "esbuild@0.28.2 (helper)",
+    "eslint@10.17.0",
+    "lodash@4.18.1",
+    "marked@18.4.4",
+    "path-browserify@1.0.1 (helper)",
+    "prettier@3.10.3",
+    "react-dom@19.3.1",
+    "react@19.3.1",
+    "typescript@5.9.3",
+    "zod@4.6.7",
+  ]);
+  for (const row of rows) {
+    const [source, types, test] = Array.from(row.querySelectorAll("a"), (a) => a.href);
+    expect(source).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[0-9a-f]{40}\//);
+    expect(test).toMatch(/^https:\/\/github\.com\//);
+    expect(test?.split("/").slice(0, 7)).toEqual(source?.split("/").slice(0, 7));
+    expect(types).toMatch(/^https:\/\/unpkg\.com\/.+@\d+\.\d+\.\d+\/.+\.[cm]?ts$/);
+    if (row.textContent?.startsWith("typescript@")) expect(test).toMatch(/\/programApi\.ts$/);
+    if (row.textContent?.startsWith("zod@")) expect(types).toMatch(/\/index\.d\.ts$/);
+  }
 });

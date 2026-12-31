@@ -57,7 +57,7 @@ export const loadWideRecord = (d: WideLayout, owner: number, shape: number): Neu
 
 /** Try the last two rows against the current shape. A different receiver
  * may share the row, but the payload always comes from that receiver. */
-export function cachedRows(d: WideLayout, place: number, first: number, shape: number) {
+export function cachedRows(d: WideLayout, place: number, first: number, receiver: { owner: number; shape: number }) {
   const { at: own, locals } = localSlotTable(first, {
     keys: { name: "keys", type: nullableRef(d.values) },
     row: i32Local("row"),
@@ -73,25 +73,30 @@ export function cachedRows(d: WideLayout, place: number, first: number, shape: n
       miss,
       get(own.keys),
       get(own.row),
-      { op: "sequence.get", type: d.values },
+      { op: "sequence.get", type: d.values, inBounds: true },
       comparable,
       ...matchesReference(1),
       eqz,
       miss,
       ...hit,
     ]);
-  return {
-    locals,
-    row: own.row,
-    /** Runs `hit`, which returns, with the row in `row` if one of the two is the key's. */
-    tryRows: (hit: readonly NeutralInstr[]): NeutralInstr[] => [
-      get(shape),
+  // childShape adds one key per non-fixed row. Append and fill provide
+  // all those values before publishing the shape, and conversion clears
+  // the shape. Access the same receiver immediately after matching its key.
+  const access = (done: readonly NeutralInstr[], value?: number): NeutralInstr[] => {
+    const hit: NeutralInstr[] = [get(receiver.owner), recordGet(d.record, d.valuesField), get(own.row)];
+    if (value === undefined) hit.push({ op: "sequence.get", type: d.values, inBounds: true });
+    else hit.push(get(value), { op: "sequence.set", type: d.values, inBounds: true });
+    hit.push(...done);
+    return [
+      get(receiver.shape),
       recordGet(d.shape, SHAPE.keys),
       set(own.keys),
       tryPlace(PLACE.last, hit),
       tryPlace(PLACE.before, hit),
-    ],
+    ];
   };
+  return { locals, access };
 }
 
 /** The code that asks the place in parameter `place` for the row of the key in parameter 1 of the object in parameter 0. */
