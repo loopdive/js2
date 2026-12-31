@@ -8,13 +8,12 @@
 //   without being told (`memory-regions.ts`);
 // - makes a record that may be in an older block (#9205, #9568), which would go on referring to what goes here.
 
-import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { CallGraph } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import type { FreeRecords } from "./free-records.js";
-import { storesIn } from "./kept-objects.js";
+import { storesOf } from "./kept-objects.js";
 
 export function tidyFunctions(
   program: PhysicalModuleStorage<NeutralInstr>,
@@ -22,33 +21,14 @@ export function tidyFunctions(
   calls: CallGraph,
   free: FreeRecords,
 ): ReadonlySet<number> {
-  const indices = program.functions.map((_, index) => index);
-  const untidy = calls.reaching(
-    indices.filter((index) => {
-      const { body } = program.functions[index]!;
-      return (
-        someInstruction(body, (instr) => isUntidy(instr, free)) ||
-        storesIn(body, program, types).some(({ creates }) => !creates)
-      );
-    }),
+  const untidy = calls.reachingWhere(
+    (facts) =>
+      facts.jumps ||
+      facts.loops.length > 0 ||
+      free.mayServe(facts) ||
+      storesOf(facts, program, types).some(({ creates }) => !creates),
   );
-  return new Set(
-    indices.filter((index) => !untidy.has(index) && !types.returnsReference(program.functions[index]!.typeIdx)),
-  );
-}
-
-function isUntidy(instr: NeutralInstr, free: FreeRecords): boolean {
-  switch (instr.op) {
-    case "throw":
-    case "try_table":
-    case "return_call":
-    case "function.tail_call":
-      return true;
-    case "loop":
-      return instr.ofProgram === true;
-    case "record.new":
-      return free.mayServe(instr);
-    default:
-      return false;
-  }
+  const isTidy = ({ typeIdx }: { typeIdx: number }, index: number): boolean =>
+    !untidy.has(index) && !types.returnsReference(typeIdx);
+  return new Set(program.functions.flatMap((fn, index) => (isTidy(fn, index) ? [index] : [])));
 }

@@ -236,7 +236,7 @@ import {
   knownNullish,
   nullishTest,
   numberOf,
-  sameReference,
+  sameKnown,
   resultOfCall,
   unboxed,
   valueType,
@@ -3490,8 +3490,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
 
 /**
  * (#9382) The dynamic value of a local that later takes a value of another type. `widensLocalToDynamic` finds such a
- * local where the types in the source show it; here the lowered value has one, as in `let t = b + 5; t = "s"` with a
- * boolean `b`, or (#10694) in `let t = { a: 1 }; t = 0` where the analysis gave up and the checker has no types.
+ * local where the checker shows it; here the lowered value has a type, as in `let t = b + 5; t = "s"` with a boolean
+ * `b`, or (#10694, #10766) in `let t = { a: 1 }; t = 0` or `let t = null; t = 0` where the analysis gave up.
  */
 function boxedForOtherStores(
   declaration: LocalDeclaration,
@@ -14389,7 +14389,7 @@ function tryLowerDynamicEq(
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 
-  const same = sameReference(cx.builder, lhs, rhs, loose);
+  const same = sameKnown(cx.builder, lhs, rhs, loose);
   if (same !== undefined) return negate ? cx.builder.emitUnary("i32.eqz", same, IR_BOOL) : same;
 
   const host = functionObjectLoweringHost(cx);

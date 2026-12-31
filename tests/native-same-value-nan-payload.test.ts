@@ -7,7 +7,7 @@ import { buildObjectSameValueBody } from "../src/runtime/wasmgc/values/object-sa
 import { buildBoxNumberType } from "../src/runtime/wasmgc/values/primitive-layouts.js";
 import type { ValType, Instr } from "../src/wasm/model/instructions.js";
 it.each([
-  ["SameValue", undefined, Object.is],
+  ["SameValue", "same-value", Object.is],
   ["strict equality", "number-equal", (a: number, b: number) => a === b],
 ] as const)("%s follows the numeric NaN and signed-zero rule", (_label, numberEquality, equal) => {
   const module = createEmptyModule(),
@@ -50,7 +50,7 @@ it.each([
       typeofBigIdx: no.handle,
       unboxNumIdx: unbox.handle,
       unboxBoolIdx: no.handle,
-      ...(numberEquality ? { numberEquality } : {}),
+      numberEquality,
       bigint: { kind: "carrier", equalIdx: bigEq.handle },
       anyStrTypeIdx: -1,
       strFlattenIdx: undefined,

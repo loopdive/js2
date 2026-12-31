@@ -2,10 +2,9 @@
 //
 // (#9205) The records that a function made and that nothing reaches any more, one list for each type (`heap.ts`).
 
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
-import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
+import { type CodeFacts, factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32, I32, readGlobal, writeGlobal } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -15,17 +14,6 @@ interface FreeList {
   readonly read: Instr;
   readonly write: Instr;
 }
-
-/** The types of the records that `code` gives back, and whether it gives back JavaScript objects. */
-const temporariesIn = rememberedByCode((code: readonly NeutralInstr[]) => {
-  const records = new Set<number>();
-  let objects = false;
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "record.new" && instr.isTemporary) records.add(instr.type);
-    objects ||= instr.op === "object.temporary";
-  });
-  return { records, objects };
-});
 
 export class FreeRecords {
   readonly #lists = new Map<number, FreeList>();
@@ -43,17 +31,17 @@ export class FreeRecords {
       const index = sink.addGlobal({ name: `__free_${type}`, type: I32, mutable: true, init: [i32(0)] });
       this.#lists.set(type, { read: readGlobal(index), write: writeGlobal(index) });
     };
-    const temporaries = functions.map(({ body }) => temporariesIn(body));
-    for (const { records } of temporaries) records.forEach(add);
-    this.object = temporaries.some(({ objects }) => objects)
+    const facts = functions.map(({ body }) => factsOf(body));
+    for (const { temporaries } of facts) temporaries.forEach(add);
+    this.object = facts.some(({ freesObjects }) => freesObjects)
       ? types.objects().find((type) => types.role(type) === "object")
       : undefined;
     if (this.object !== undefined) add(this.object);
   }
 
-  /** Whether what `instr` makes may be in an older block. */
-  mayServe({ type, isTemporary }: Extract<NeutralInstr, { op: "record.new" }>): boolean {
-    return isTemporary === true || type === this.object;
+  /** Whether one of the records that code makes may be in an older block. */
+  mayServe({ newRecords, temporaries }: CodeFacts): boolean {
+    return temporaries.size > 0 || (this.object !== undefined && newRecords.has(this.object));
   }
 
   of(type: number): FreeList {

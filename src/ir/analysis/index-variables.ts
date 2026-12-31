@@ -15,13 +15,21 @@ import { readingOf, usersIn } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
+/** The two f64s that `test` tells to be equal, by their value or (#10720) by their bits. */
+export function comparedNumbers(test: IrValueId, defs: Definitions): readonly [IrValueId, IrValueId] | undefined {
+  const sides = [defs.operandOf(test, 0), defs.operandOf(test, 1)] as const;
+  if (defs.operationOf(test) === Op["f64.eq"]) return sides;
+  if (defs.operationOf(test) !== Op["i64.eq"]) return undefined;
+  const [left, right] = sides.map((side) => defs.operandUnder(Op["i64.reinterpret_f64"], side));
+  return left === undefined || right === undefined ? undefined : [left, right];
+}
+
 /** The conversion of `f64(i32(key)) == key`, the test that `key` is an int32, if that is what `test` tells. */
 export function testedConversion(test: IrValueId, defs: Definitions): IrValueId | undefined {
-  if (defs.operationOf(test) !== Op["f64.eq"]) return undefined;
-  const conversion = defs.operandUnder(Op["f64.convert_i32_s"], defs.operandOf(test, 0));
+  const [back, key] = comparedNumbers(test, defs) ?? [];
+  const conversion = back === undefined ? undefined : defs.operandUnder(Op["f64.convert_i32_s"], back);
   if (conversion === undefined) return undefined;
-  const key = defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion);
-  return key === defs.operandOf(test, 1) ? conversion : undefined;
+  return defs.operandUnder(Op["i32.trunc_sat_f64_s"], conversion) === key ? conversion : undefined;
 }
 
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
@@ -38,12 +46,18 @@ class UsesWhereExact extends IndexUses {
     );
   }
 
-  /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
+  /**
+   * `user` is the test, or a comparison that counts only together with it. Neither does more than answer. The test may
+   * have the bits of the number that the conversion gives, so there are two steps to it.
+   */
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
-    const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
+    const isUnary = packed.kindOf(user) === Kind.unary;
+    const isAnswer = isUnary || comparisonOf(packed.operationOf(user)) !== undefined;
     const result = packed.result[user]! as IrValueId;
-    return isAnswer && this.isOnlyUsedWhere(result, (own) => this.isJoinedWithTest(own, conversion));
+    const isTested = (own: number): boolean =>
+      this.isJoinedWithTest(own, conversion) || (isUnary && this.isPartOfTest(own, conversion));
+    return isAnswer && this.isOnlyUsedWhere(result, isTested);
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {
