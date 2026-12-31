@@ -114,7 +114,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   dict: lowerDict,
   ellipsis: unsupported("'...' is"),
   named: unsupported("':=' is"),
-  starred: unsupported("'*' in front of a value is"),
+  starred: unsupported("'*' in front of anything but a variable with a tuple is"),
   slice: unsupported("a slice outside of [ ] is"),
   comprehension: (body, at, expected) =>
     isGenerator(at)

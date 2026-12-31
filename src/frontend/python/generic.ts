@@ -5,13 +5,16 @@
  */
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { boundArguments } from "./arguments.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
+import { sliced } from "./containers.js";
 import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
 import { isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
+import { isListValue } from "./lists.js";
+import { isAnyTuple, tupleFrom } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { constantInteger } from "./numbers.js";
@@ -86,6 +89,7 @@ export function callGeneric(
   const written = boundArguments(name, parameters, withRest(parameters, at), (value, index) => {
     const { rest, annotation, name: parameter } = parameters[index]!;
     if (rest && value.kind === "tuple") return newTuple(body, value.elements.map(lower));
+    if (rest && value.kind === "starred") return tupleOf(body, lower(value.value), value);
     if (USING_NOW[module.name]?.has(name)) noteUsedNow(value);
     const arg = argumentOf(body, value, lower);
     const isConstant = annotation?.kind === "name" && annotation.name === "Constant";
@@ -95,6 +99,12 @@ export function callGeneric(
     "id" in arg ? given(forParameter(body, module, parameters[index]!, arg), index) : arg,
   );
   return callInstance(body, { module, definition }, besideLists(body, parameters, args), at);
+}
+
+/** The values of the list or tuple `all`, which the program gives a function with `*` in front. */
+function tupleOf(body: PythonBody, all: PythonValue, at: Node): PythonValue {
+  if (isListValue(all)) return tupleFrom(sliced(body, all, [], at) as ListValue);
+  return isAnyTuple(all.type) ? all : refuse("'*' in a call is only supported in front of a list or a tuple", at);
 }
 
 /** The parameters of the library with which its code only counts, where it writes no type. */
@@ -132,7 +142,9 @@ function withRest(parameters: readonly Parameter[], at: ExpressionOf<"call">): E
   if (start < 0) return at;
   const { position } = at;
   const elements = at.args.slice(start);
-  const rest: Expression = elements.length ? { kind: "tuple", elements, position } : { kind: "none", position };
+  const [first] = elements;
+  const all: Expression = first?.kind === "starred" ? first : { kind: "tuple", elements, position };
+  const rest: Expression = first ? all : { kind: "none", position };
   return { ...at, args: [...at.args.slice(0, start), rest] };
 }
 

@@ -5,6 +5,7 @@ import { ANY } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
+import { HEAPS } from "./heap-code.js";
 import { ITERABLES } from "./iterables.js";
 import { ITERTOOLS } from "./itertools-code.js";
 import { JSON_MODULE } from "./json-code.js";
@@ -35,6 +36,9 @@ export const FORMATS_MODULE = "<formats>";
 /** The name of `list-code.ts`. */
 export const LISTS_MODULE = "<lists>";
 
+/** The name of `heap-code.ts`. */
+const HEAPS_MODULE = "<heaps>";
+
 /** The name of `math-code.ts`. */
 export const MATH_MODULE = "math";
 
@@ -62,12 +66,17 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [RANDOM_MODULE, { code: RANDOM }],
   [MATH_MODULE, { code: MATH, numbers: new Map(Object.entries(MATH_NUMBERS)), usesIterators: true }],
   [LISTS_MODULE, { code: LISTS }],
+  [HEAPS_MODULE, { code: HEAPS, usesIterators: true }],
   [FORMATS_MODULE, { code: FORMATS }],
   [TEXTS_MODULE, { code: TEXTS }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
   ["json", { code: JSON_MODULE }],
   ["textwrap", { code: TEXTWRAP_MODULE }],
 ]);
+
+/** The module with our own function in place of `name` from CPython's file `module`; undefined if that one is good. */
+export const replacedIn = (module: string, name: string): string | undefined =>
+  module === "heapq" && name === "merge" ? HEAPS_MODULE : undefined;
 
 /** The number that `name` is in the module `module`. */
 export const libraryNumber = (module: string, name: string): number | undefined => OWN.get(module)?.numbers?.get(name);

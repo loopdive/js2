@@ -34,13 +34,15 @@ function elements(
   const values: PythonValue[] = [];
   for (let value = start; value < stop; value++) {
     body.constants.set(name, { kind: "number", value });
-    values.push(...(elements(body, inner, lower) ?? refuse("this number has to be a constant", inner[0]!.iterable)));
+    const found = elements(body, inner, lower);
+    body.constants.delete(name);
+    if (!found) return undefined;
+    values.push(...found);
   }
-  body.constants.delete(name);
   return values;
 }
 
-/** `call` with the elements of the tuple `values` for `*values`. */
+/** `call` with the elements of the tuple `values` for `*values`; one of any length stays, for a function that takes such. */
 export function withoutStars(body: PythonBody, call: ExpressionOf<"call">): ExpressionOf<"call"> {
   if (!call.args.some(({ kind }) => kind === "starred")) return call;
   const lengths: number[] = [];
@@ -48,8 +50,10 @@ export function withoutStars(body: PythonBody, call: ExpressionOf<"call">): Expr
     if (arg.kind !== "starred") return [arg];
     const { value: object, position } = arg;
     const type = object.kind === "name" ? body.typeOf(object.name) : undefined;
-    if (!type || !isTuple(type))
+    if (!type || !isTuple(type)) {
+      if (call.args.length === 1) return [arg];
       return refuse("'*' in a call is only supported in front of a variable with a tuple", arg);
+    }
     lengths.push(type.elements.length);
     return type.elements.map(
       (_, value): Expression => ({ kind: "index", object, index: { kind: "int", value, position }, position }),
