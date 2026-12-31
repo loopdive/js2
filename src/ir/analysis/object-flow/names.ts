@@ -3,6 +3,7 @@
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
 import { isTopLevelClass } from "../../../shared/class-syntax.js";
+import { isPrivateName } from "../../eval/written-names.js";
 import { isUnheldGlobalName, realmOwnsGlobal } from "../../program/builtin-prototype-keys.js";
 import {
   isConstantDeclarationList,
@@ -327,9 +328,12 @@ export class Names {
     this.#writing.changed();
   }
 
-  /** No declaration, or only one in the types of a host, which the import of a `node:` module brings. */
+  /**
+   * No declaration, or only one in the types of a host, which the import of a `node:` module brings. Names of js2 itself,
+   * such as the entry that makes a realm, have the value that it supplies.
+   */
   isMissing(symbol: ts.Symbol | undefined, name: string): boolean {
-    return symbol === undefined || isUnheldGlobalName(name);
+    return (symbol === undefined && !isPrivateName(name)) || isUnheldGlobalName(name);
   }
 
   /**

@@ -4,18 +4,13 @@
 // objects lie in one memory, where an engine or LLVM must assume that a write to an element changes the field as well.
 // It would read the address of the elements again in every pass and make no vector code of the loop.
 
-import { rememberedByCode } from "../../wasm/model/code-answers.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { type CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
+import { factsOf, type Field } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { assignedIn } from "./local-facts.js";
 
-interface Field {
-  readonly type: number;
-  readonly field: number;
-}
 /** A field of the record that a variable refers to. */
 export interface FieldOfLocal extends Field {
   readonly local: number;
@@ -28,17 +23,12 @@ export type WriterAnswers = readonly { readonly field: Field; readonly isWritten
 export const keyOfField = ({ local, type, field }: FieldOfLocal): string => `${local}:${type}:${field}`;
 
 export class LoopFields {
-  readonly #types: DeclaredTypes;
-  readonly #calls: CallGraph;
-  /** What each function writes itself. */
-  readonly #written: readonly (readonly Field[])[];
   readonly #writers = new Map<string, Writers>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
-    this.#types = types;
-    this.#calls = calls;
-    this.#written = program.functions.map(({ body }) => writesIn(body));
-  }
+  constructor(
+    private readonly types: DeclaredTypes,
+    private readonly calls: CallGraph,
+  ) {}
 
   /**
    * The fields that the loop reads from variables, if neither a variable nor its field changes in the loop. One more
@@ -57,11 +47,11 @@ export class LoopFields {
     });
     const candidates = [...reads.values()].filter(({ local }) => !assigned.has(local));
     if (!candidates.length) return [];
-    const written = writesIn(loop);
-    const calls = this.#calls.calls(loop);
+    const written = factsOf(loop).writtenFields;
+    const calls = this.calls.calls(loop);
     return candidates.filter(
       (read) =>
-        !this.#types.record(read.type).fields[read.field]!.mutable ||
+        !this.types.record(read.type).fields[read.field]!.mutable ||
         !(this.#hasWriteTo(written, read) || mayReach(calls, this.#writersOf(read))),
     );
   }
@@ -71,8 +61,8 @@ export class LoopFields {
     const key = `${read.type}:${read.field}`;
     let writers = this.#writers.get(key);
     if (!writers) {
-      const direct = this.#written.flatMap((fields, index) => (this.#hasWriteTo(fields, read) ? [index] : []));
-      this.#writers.set(key, (writers = { field: read, functions: this.#calls.reaching(direct) }));
+      const functions = this.calls.reachingWhere(({ writtenFields }) => this.#hasWriteTo(writtenFields, read));
+      this.#writers.set(key, (writers = { field: read, functions }));
     }
     return writers.functions;
   }
@@ -86,23 +76,13 @@ export class LoopFields {
    * which one.
    */
   agrees(answers: WriterAnswers): boolean {
-    return answers.every(
-      ({ field, isWritten }) => this.#written.some((fields) => this.#hasWriteTo(fields, field)) === isWritten,
-    );
+    return answers.every(({ field, isWritten }) => this.#writersOf(field).isEmpty !== isWritten);
   }
   /** An object of one type is seen as another only if one of the two is a subtype of the other. */
   #hasWriteTo(fields: readonly Field[], { type, field }: Field): boolean {
     return fields.some(
       (write) =>
-        write.field === field && (this.#types.isSubtype(write.type, type) || this.#types.isSubtype(type, write.type)),
+        write.field === field && (this.types.isSubtype(write.type, type) || this.types.isSubtype(type, write.type)),
     );
   }
 }
-
-const writesIn = rememberedByCode((code: readonly NeutralInstr[]): readonly Field[] => {
-  const fields: Field[] = [];
-  walkInstructionDag(code, (instr) => {
-    if (instr.op === "record.set") fields.push(instr);
-  });
-  return fields;
-});

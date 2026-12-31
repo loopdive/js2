@@ -3,11 +3,11 @@
 // What a function does with the memory that it and its calls have allocated, when it ends.
 
 import { strongComponents } from "../../shared/contracts/strong-components.js";
-import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import type { CallGraph } from "./call-graph.js";
+import { factsOf } from "./code-facts.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 type ProgramFunction = PhysicalModuleStorage<NeutralInstr>["functions"][number];
@@ -69,8 +69,7 @@ function withMuchMemory(
   recursive: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const loops = ({ ofProgram, body }: ProgramFunction): boolean =>
-    ofProgram === true &&
-    someInstruction(body, (instr) => instr.op === "loop" && instr.ofProgram === true && allocating.has(instr.body));
+    ofProgram === true && factsOf(body).loops.some((loop) => allocating.has(loop));
   const found = new Set([...recursive, ...program.functions.flatMap((fn, index) => (loops(fn) ? [index] : []))]);
   // The set grows while the loop runs, and a loop over a set comes to what was added.
   for (const index of found)
