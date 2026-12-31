@@ -72,3 +72,34 @@ it("reports an indivisible frame without hiding other errors", async () => {
   expect(() => build("Invalid string length")).toThrow("exceeds the host string limit");
   expect(() => build("bad operand")).toThrow("bad operand");
 });
+
+it("bounds repeated direct calls only within a large split caller", async () => {
+  const { frame } = translateModule(await input(), { names: ["_start"] });
+  const fast = "  call fastcc void @helper()";
+  const tail = "  %v = call tailcc i32 @second.0()";
+  const leaf = "  call fastcc void @leaf()";
+  const nested = "  call fastcc void @leaf()\n  ret void";
+  const helpers = [
+    "define hidden fastcc void @helper() {\n" + nested + "\n}",
+    "define hidden tailcc i32 @second.0() {\n" + leaf + "\n  ret i32 1\n}",
+    "define hidden fastcc void @leaf() {\n  ret void\n}",
+    "declare hidden fastcc void @external()",
+  ];
+  const repeat = (call: string, n = 4096) => (call + "\n").repeat(n);
+  const hits = repeat(fast) + Array.from({ length: 4096 }, (_, i) => tail.replace("%v", "%v." + i) + "\n").join("");
+  const other = repeat(leaf) + repeat("  call fastcc void @external()") + repeat("  call fastcc void %p()");
+  const padding = "  ; padding\n".repeat(90000);
+  const caller = (body: string) => "define hidden fastcc void @large(ptr %p) {\n" + body + "  ret void\n}";
+  const sibling = "define hidden fastcc void @small() {\n" + fast + "\n  ret void\n}";
+  const suffix = other + fast + " alwaysinline\n  tail call fastcc void @helper()\n";
+  const large = caller(padding + hits + suffix);
+  const text = frame([...helpers, large, sibling]);
+  expect(text.match(/ noinline$/gm)).toHaveLength(8192);
+  expect(text).toContain(fast + " noinline\n");
+  expect(text).toContain(tail.replace("%v", "%v.4095") + " noinline\n");
+  expect(text).toContain(sibling);
+  expect(text).toContain(fast + " alwaysinline\n  tail call fastcc void @helper()\n");
+  expect(frame([...helpers, caller(padding + repeat(fast, 4095) + suffix), sibling])).not.toContain(" noinline");
+  expect(frame([...helpers, caller(hits)])).not.toContain(" noinline");
+  expect(frame([...helpers, large.replace("define hidden", "define internal")])).not.toContain(" noinline");
+});
