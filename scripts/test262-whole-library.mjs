@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+/** What the library of `wholeRealmLibraries` is called and defines. */
+export const wholeLibrary = ({ library }) => ({ ...library, name: "temporal-intl", globals: ["Temporal", "Intl"] });
+
 /**
  * (#9333) What a run with compiled libraries supplies: one library with Temporal and with every member of Intl, because a
  * program can be on one compiled library, and tests of `intl402/Temporal` name both. The bundler renames what both texts
@@ -27,6 +30,5 @@ export async function wholeRealmLibraries({ TEMPORAL_LIBRARY, wholeIntlLibraryTe
     charset: "utf8",
     plugins: [plugin],
   });
-  const library = { ...TEMPORAL_LIBRARY.library, name: "temporal-intl", globals: ["Temporal", "Intl"] };
-  return [{ library, text: `${outputFiles[0].text}export {};\n` }];
+  return [{ library: wholeLibrary(TEMPORAL_LIBRARY), text: `${outputFiles[0].text}export {};\n` }];
 }

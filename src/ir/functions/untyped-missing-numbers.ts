@@ -17,16 +17,18 @@ export interface UntypedNumberProgram extends Pick<
 
 export function untypedMissingNumbers({ declarationOf, ...program }: UntypedNumberProgram): MissingNumbers {
   const valueDeclarationOf = (node: ts.Node) => (ts.isIdentifier(node) ? declarationOf(node) : undefined);
+  const oracle: MissingNumberProgram["oracle"] = {
+    valueDeclarationOf,
+    aliasedValueDeclarationOf: valueDeclarationOf,
+    variableDeclarationOf: (node) => {
+      const declaration = valueDeclarationOf(node);
+      return declaration && ts.isVariableDeclaration(declaration) ? declaration : undefined;
+    },
+  };
   return missingNumbers({
     ...program,
-    oracle: {
-      valueDeclarationOf,
-      aliasedValueDeclarationOf: valueDeclarationOf,
-      variableDeclarationOf: (node) => {
-        const declaration = valueDeclarationOf(node);
-        return declaration && ts.isVariableDeclaration(declaration) ? declaration : undefined;
-      },
-    },
+    oracle,
+    ranges: { oracle },
     isInitializedLocal: (variable): variable is InitializedLocal =>
       isInitializedLexical(variable) && enclosingFunctionBody(variable) !== undefined,
     findsElement: () => false,

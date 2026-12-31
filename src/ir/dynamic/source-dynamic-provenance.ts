@@ -444,7 +444,7 @@ function provenanceWith(
             structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
-            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),
+            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker, moduleExports),
             isPristineGlobal: pristine,
             convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }

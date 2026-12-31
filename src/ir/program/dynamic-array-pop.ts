@@ -50,7 +50,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
         ),
       ];
     };
-  return unlessAnsweredByRealm(b, "js.object.try-array-pop", call.receiver, (r) =>
+  return unlessAnsweredByRealm(b, "js.object.try-array-pop", [call.receiver], (r) =>
     arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
   )(result);
 }

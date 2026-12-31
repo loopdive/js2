@@ -8,6 +8,7 @@ import { addCellWrites, cellUpdates, writtenRow, type Write } from "./projected-
 import { binary, singleStatement } from "../analysis/property-patterns.js";
 import { detectCountedLoopSafeIndex } from "../control-flow/fixed-literal-loop-proof.js";
 import { type NamedFunction, calledFunction } from "../functions/calls-in-sight.js";
+import type { ModuleVariables } from "./module-number-buffers.js";
 import { MAX_TABLE_LENGTH } from "./number-memory-allocations.js";
 import { type Row, numericColumn, privateTable } from "./projected-tables.js";
 import type { NumberVectorProgram } from "./source-number-vectors.js";
@@ -122,7 +123,7 @@ function count(row: Row, texts: ReadonlySet<string>) {
 }
 
 export function projectedScans(
-  program: NumberVectorProgram,
+  program: NumberVectorProgram & ModuleVariables,
   numeric: (key: ts.Expression) => boolean,
   pristine: () => boolean,
 ) {
