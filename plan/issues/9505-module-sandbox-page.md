@@ -4,7 +4,7 @@ title: "A page that shows the module sandbox, with separate and with merged modu
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 completed: 2026-12-25
 priority: medium
 horizon: s
@@ -54,8 +54,8 @@ Node 22.24, median of nine fresh processes, 2026-12-25, a sum over 1,000 payment
 
 ## Not done
 
-- A getter of a class (`get total()`) is not inlined: about 36 ns a read, against 0.6 ns for an accessor function that
-  returns a number.
+- A getter of a class (`get total()`) was not inlined: about 36 ns a read, against 0.6 ns for an accessor function that
+  returns a number. It is since #9512 (#9650).
 - A call between boxes costs about 1.5 µs, nearly all of it the message.
 - Without `guardKeys`, a computed store through `__proto__` in a program that does not otherwise use `Object.prototype`
   stops with "it may name a built-in member the realm did not hold".
