@@ -24,9 +24,9 @@ async function emitted(source: string) {
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
   const caller = watFunction(wat, CALLER);
-  const shared = (names: readonly string[]) => names.filter((name) => name.startsWith(SHARED)).sort();
+  const shared = (names: readonly string[]) => names.filter((name) => name.startsWith(SHARED));
   return {
-    functions: shared(watFunctionNames(wat)),
+    functions: shared(watFunctionNames(wat)).sort(),
     called: shared(watCallTargets(wat, caller)),
     lines: caller.split("\n").length,
   };
@@ -63,6 +63,16 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
   );
 
   it(
+    "tests constructors and detached statics before prototype methods (#10691)",
+    async () => {
+      const { called } = await emitted(holding(["[].push", "Object.keys", "Object"]));
+      const names = ["Object", "Object.keys", "Array.prototype.push"].map((id) => `${SHARED}%${id}%`);
+      expect(called.filter((name) => names.includes(name))).toEqual(names);
+    },
+    SLOW,
+  );
+
+  it(
     "is answered by one shared function, and the caller holds no algorithm",
     async () => {
       const few = await emitted(holding(["Array.isArray"]));
@@ -75,7 +85,7 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
           .concat(["String.prototype.concat", "String.prototype.lastIndexOf"])
           .map((name) => `${SHARED}%${name}%`),
       );
-      expect(many.called).toEqual(added);
+      expect([...many.called].sort()).toEqual(added);
       // An identity test and a call per built-in; each of the six algorithms is longer.
       expect(many.lines - few.lines).toBeLessThan(40 * added.length);
     },
