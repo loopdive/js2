@@ -2,7 +2,7 @@
 //
 // #9288 — the facts about locals live in a map whose forks share what neither has changed.
 import { describe, expect, it } from "vitest";
-import { ForkingMap } from "../src/backend/wasmgc/program/forking-map.js";
+import { ForkingMap } from "../src/wasm/model/forking-map.js";
 import { Rng } from "./fuzz/generator.js";
 
 type Cell = { readonly n: number };

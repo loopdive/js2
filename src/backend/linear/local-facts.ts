@@ -4,6 +4,7 @@
 // cast it, often several times in a row; V8 removes the repeated casts of a WasmGC module, but sees only loads and
 // compares in linear memory. An object never changes its type, so a fact ends only where the variable is assigned.
 
+import { ForkingMap } from "../../wasm/model/forking-map.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { DeclaredTypes } from "./declared-types.js";
@@ -24,11 +25,11 @@ export interface Outcome {
   readonly whenFalse: readonly Fact[];
 }
 /** The facts at one point; `undefined` where control does not get. */
-export type State = ReadonlyMap<number, Known> | undefined;
+export type State = ForkingMap<Known> | undefined;
 
 export class LocalFacts {
   readonly #types: DeclaredTypes;
-  #state: Map<number, Known> | undefined = new Map();
+  #state: State = ForkingMap.empty();
   readonly #versions = new Map<number, number>();
 
   constructor(types: DeclaredTypes) {
@@ -55,21 +56,17 @@ export class LocalFacts {
   }
 
   snapshot(): State {
-    return this.#state && new Map(this.#state);
+    return this.#state?.fork();
   }
   /** Control goes on with `state`. */
   resume(state: State): void {
-    this.#state = state && new Map(state);
+    this.#state = state?.fork();
   }
   /** Control goes on from any of `states`: only what holds in each of them is known. */
   join(states: readonly State[]): void {
-    const [first, ...others] = states.filter((state) => state !== undefined);
-    this.resume(first);
-    for (const [local, known] of first ?? []) {
-      const join = (known: Known, state: ReadonlyMap<number, Known>) =>
-        joinKnown(this.#types, known, state.get(local) ?? {});
-      this.#state!.set(local, others.reduce(join, known));
-    }
+    const joined = (a: State, b: State): State =>
+      a && b ? ForkingMap.joined(a, b, (left, right) => joinKnown(this.#types, left, right)) : (a ?? b);
+    this.resume(states.reduce(joined, undefined));
   }
   /** Control may come back here after `body`, or leave it anywhere. */
   forgetAssigned(body: readonly NeutralInstr[]): void {
