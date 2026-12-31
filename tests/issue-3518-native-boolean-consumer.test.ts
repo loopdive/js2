@@ -12,7 +12,7 @@ import {
 import {
   collectNativeStringValueDemands,
   occurrencesOfKind,
-  projectedIntrinsics,
+  projectedOfKind,
 } from "../src/ir/program/native-string-value-demands.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
@@ -115,7 +115,9 @@ describe("actual native Boolean boundary through the public consumer", () => {
         const accepted = acceptPreparedIrProgram(program, { ...replayOptions("wasmgc", "standalone"), utf8Storage });
         if (accepted.kind !== "accepted") throw new Error(JSON.stringify(accepted));
         const demands = collectNativeStringValueDemands(program, accepted.runtime);
-        const box = [...projectedIntrinsics(demands)].filter(({ instruction }) => instruction.id === "js.boolean.box");
+        const box = [...projectedOfKind(demands, ["intrinsic"])].filter(
+          ({ instruction }) => instruction.id === "js.boolean.box",
+        );
         expect(box).toHaveLength(1);
         expect(box[0]!.instruction.provider).toMatchObject({
           kind: "callable",

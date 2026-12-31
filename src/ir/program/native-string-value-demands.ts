@@ -215,9 +215,12 @@ export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
   }
 }
 
-/** The intrinsics that a backend lowers. */
-export function* projectedIntrinsics(demands: NativeStringValueDemands) {
-  for (const row of occurrencesOfKind(demands, ["intrinsic"])) if (isProjected(demands, row.occurrence)) yield row;
+/** {@link occurrencesOfKind} of the projection, which is what a backend lowers. */
+export function* projectedOfKind<Kind extends IrInstr["kind"]>(
+  demands: NativeStringValueDemands,
+  ...where: [kinds: readonly Kind[], unitId?: IrUnitId, index?: NativeStringValueOwnerIndex]
+) {
+  for (const row of occurrencesOfKind(demands, ...where)) if (isProjected(demands, row.occurrence)) yield row;
 }
 
 /**

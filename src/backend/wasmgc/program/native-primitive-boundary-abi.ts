@@ -21,7 +21,7 @@ import {
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import {
-  projectedIntrinsics,
+  projectedOfKind,
   occurrenceAt,
   type NativeStringValueDemands,
 } from "../../../ir/program/native-string-value-demands.js";
@@ -48,7 +48,7 @@ function same(actual: unknown, expected: unknown, detail: string): void {
 }
 /** The projection's uses of each intrinsic. */
 function intrinsicDemands(demands: NativeStringValueDemands) {
-  const rows = rowsByKey([...projectedIntrinsics(demands)], ({ instruction }) => instruction.id);
+  const rows = rowsByKey([...projectedOfKind(demands, ["intrinsic"])], ({ instruction }) => instruction.id);
   return (id: IntrinsicId) => rows.get(id) ?? [];
 }
 
@@ -274,7 +274,7 @@ export function nativeNumberBinding(
   const { projection } = input.demands;
   if (direction === "box" && projection.prepared.manifest.policy.numberBoundary.box !== "native") return undefined;
   const feature = direction === "box" ? "js.number.box" : "js.number.unbox";
-  const demands = [...projectedIntrinsics(input.demands)].filter(({ instruction }) => instruction.id === feature);
+  const demands = intrinsicDemands(input.demands)(feature);
   if (!demands.length) return undefined;
   const canonical = NUMBER_BOUNDARY_RUNTIME_PROVIDERS.filter((row) => row.id === `native.${feature}`);
   if (canonical.length !== 1) nativeInvalid(`canonical ${direction} provider is not unique`);

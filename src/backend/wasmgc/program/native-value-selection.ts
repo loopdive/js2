@@ -3,8 +3,7 @@ import { closureInvocationKind } from "../../../ir/core/closure-invocation-calla
 import type { IrInstr } from "../../../ir/core/nodes.js";
 import type { NativeRealmDescription } from "../../../ir/program/native-realm-requirements.js";
 import {
-  occurrencesOfKind,
-  isProjected,
+  projectedOfKind,
   nativeStringsReachCarrier,
   type NativeStringValueDemands,
 } from "../../../ir/program/native-string-value-demands.js";
@@ -72,9 +71,7 @@ export function selectNativeValueResources(
   invokes: boolean,
   realm: Pick<NativeRealmDescription, "features" | "intrinsics"> = { features: [], intrinsics: [] },
 ): NativeValueSelection {
-  const executable: IrInstr[] = [];
-  for (const { occurrence, instruction } of occurrencesOfKind(demands, VALUE_KINDS))
-    if (isProjected(demands, occurrence)) executable.push(instruction);
+  const executable = Array.from(projectedOfKind(demands, VALUE_KINDS), ({ instruction }) => instruction);
   const performs = (kind: "string.eq" | "string.len") => executable.some((instruction) => instruction.kind === kind);
   const calls = invokes || executable.some(callsClosure);
   const generatorFrames = demandsGeneratorFrames(demands);

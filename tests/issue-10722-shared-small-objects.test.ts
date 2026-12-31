@@ -2,7 +2,7 @@
 //
 // (#10722) What all instructions of an intrinsic or an allocation have in common is one object, not one for each.
 import { afterEach, expect, it } from "vitest";
-import { collectNativeStringValueDemands, projectedIntrinsics } from "../src/ir/program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, projectedOfKind } from "../src/ir/program/native-string-value-demands.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -21,7 +21,7 @@ it("shares the provider of an intrinsic and the evidence of a literal", async ()
   });
   expect(result.success).toBe(true);
   const demands = collectNativeStringValueDemands(program!, program!.runtime[0]!);
-  const intrinsics = [...projectedIntrinsics(demands)].map(({ instruction }) => instruction);
+  const intrinsics = [...projectedOfKind(demands, ["intrinsic"])].map(({ instruction }) => instruction);
   const used = new Set(intrinsics.map(({ id }) => id));
   expect(intrinsics.length).toBeGreaterThan(used.size);
   expect(new Set(intrinsics.map(({ provider }) => provider)).size).toBe(used.size);

@@ -32,9 +32,12 @@ has 344,880 rows, 43,692 rows of intrinsics and 36,430 literals.
 
 - `attachmentsOf` (`src/ir/runtime/intrinsic-preparation.ts`) gives one attachment for each intrinsic. The functions that
   attach take it instead of the providers and the capability records.
-- `NativeStringValueDemands.intrinsics` goes. `projectedIntrinsics` answers what its two users ask, from the columns.
+- `NativeStringValueDemands.intrinsics` goes. `projectedOfKind` answers what its two users ask, from the
+  columns, and three other loops over the projection.
 - `evidence` remembers its answer for each allocation.
-- `irNumberFormatDemandOwners` calls `forgetManyAnswers` (#10711) between two functions.
+- `irNumberFormatDemandOwners` and the two walks of the validation behind it call `forgetManyAnswers` (#10711) between two
+  functions. The review found the two: they would have read every function again. Other walks over all functions still
+  fill the tables, which the next call empties.
 
 ## Acceptance criteria
 

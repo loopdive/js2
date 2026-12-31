@@ -14,7 +14,7 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
-import { collectNativeStringValueDemands, projectedIntrinsics } from "../src/ir/program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, projectedOfKind } from "../src/ir/program/native-string-value-demands.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { EXTERNREF_TO_F64_INTRINSIC_SIGNATURE } from "../src/ir/core/intrinsics.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
@@ -80,7 +80,9 @@ async function execute(
     expect(accepted.kind).toBe("accepted");
     if (accepted.kind !== "accepted") throw new Error(JSON.stringify(accepted));
     const demands = collectNativeStringValueDemands(program, accepted.runtime);
-    const unboxes = [...projectedIntrinsics(demands)].filter(({ instruction }) => instruction.id === "js.number.unbox");
+    const unboxes = [...projectedOfKind(demands, ["intrinsic"])].filter(
+      ({ instruction }) => instruction.id === "js.number.unbox",
+    );
     expect(unboxes.length).toBeGreaterThan(0);
     for (const entry of unboxes)
       expect(entry.instruction.provider).toEqual({
