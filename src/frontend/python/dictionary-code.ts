@@ -189,6 +189,9 @@ def _text(d) -> str:
         text += repr(key) + ": " + repr(value)
     return text + "}"
 
+def _hash_of_instance(value) -> int:
+    return 0 if value is None else _hash_fields(value)
+
 def _hash_of_each(items) -> int:
     # The same as that of a tuple with the types of its elements.
     total = _hash(items[0]) if len(items) > 0 else 0

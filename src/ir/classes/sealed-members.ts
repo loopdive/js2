@@ -8,9 +8,10 @@
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
 import type ts from "typescript";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
 import { throwUnlessInstance } from "./present-values.js";
@@ -19,7 +20,7 @@ import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -42,7 +43,7 @@ type Place = Slot | { readonly shape: IrClassShape; readonly accessor: SealedCal
 
 /** A slot's content as the site's value. */
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
-  fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
+  fromContent(builder, builder.emitClassGet(instance, propertySlot(key), storage.type), storage);
 
 /** Who has homes: a constructor of structs, or (#9698) the code of one that `new` runs directly on general objects. */
 export type HomeOwner = SealedConstructor | SealedSource;
@@ -71,7 +72,7 @@ export function kept(
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type);
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type, undefined, true);
 }
 
 /** Where an access finds its key. `count`: how many classes to tell apart, one where all have the key in one place. */
@@ -232,7 +233,7 @@ export class SealedMember implements MemberSite {
           return;
         }
         const content = intoContent(builder, value, place.storage);
-        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), slotOf(key), content);
+        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), propertySlot(key), content);
       };
       if (isLast) {
         own();

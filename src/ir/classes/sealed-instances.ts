@@ -4,6 +4,7 @@
  * F's struct, and a member access of an instance reads or writes its slot (`sealed-members.ts`). Outside these modules
  * an instance is a dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
  */
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
@@ -49,14 +50,7 @@ import {
   SealedMember,
 } from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
-import {
-  BOOLEAN,
-  slotOf,
-  type SealedShape,
-  type SealedShapes,
-  type SealedSlot,
-  type SlotStorage,
-} from "./sealed-shapes.js";
+import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
@@ -121,7 +115,7 @@ export function allocateSealedInstance(
   const make = () => firstInstance(builder, { ...site, isTemporary: false }, readPrototype(), NO_CONTENTS);
   const isThere = (value: IrValueId) => builder.emitClassInstanceOf(value, shape);
   const model = instanceOf(builder, kept(builder, prototypeHome, make, isThere), shape);
-  const own = new Map([...given].map(([key, content]) => [slotOf(key), content]));
+  const own = new Map([...given].map(([key, content]) => [propertySlot(key), content]));
   const contents = shape.fields.map(({ name, type }) => own.get(name) ?? builder.emitClassGet(model, name, type));
   return builder.emitBox(builder.emitClassNew(shape, contents, site.isTemporary), irDynamic());
 }

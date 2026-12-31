@@ -180,6 +180,8 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** `standard` makes a new value for each call. */
+  readonly isMade?: boolean;
   /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
   readonly changes?: boolean;
 }
@@ -218,6 +220,8 @@ export interface FunctionDefinition extends Node, DefinitionName {
   /** There is a `yield` in its code. */
   readonly isGenerator?: boolean;
   readonly isAsync?: boolean;
+  /** Python writes it, for whoever uses it. Its code can need more than the types have. */
+  readonly isWritten?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {
@@ -232,6 +236,18 @@ export interface ClassDefinition extends Node, DefinitionName {
   readonly classKeywords?: ExpressionOf<"call">["keywords"];
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
+  /** Present for a `@dataclass`, whose methods are among the others (`dataclasses.ts`). */
+  readonly data?: {
+    readonly isFrozen: boolean;
+    /** Python writes the four methods for its order. */
+    readonly isOrdered: boolean;
+    /** Python writes `__init__`. */
+    readonly isInitialized: boolean;
+    /** The fields that its hash comes from; undefined if it has none. */
+    readonly hashed: readonly string[] | undefined;
+    /** The fields to which the class assigns something: inside of it, that is what their names mean. */
+    readonly assigned: readonly string[];
+  };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;

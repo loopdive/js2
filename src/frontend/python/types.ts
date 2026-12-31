@@ -90,6 +90,11 @@ export abstract class ReferenceType {
     return false;
   }
 
+  /** Whether a field with such a value has a part in the hash of its instance. */
+  get hasHash(): boolean {
+    return this.canBeKey;
+  }
+
   /** The same for no other type, as its text can be for two classes with one name. */
   abstract readonly key: string;
   abstract toString(): string;
@@ -172,6 +177,7 @@ const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
 };
 
 export const canBeKey = (type: ValueType): boolean => typeof type === "string" || type.canBeKey;
+export const hasHash = (type: ValueType): boolean => typeof type === "string" || type.hasHash;
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 

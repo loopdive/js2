@@ -14,6 +14,7 @@ import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { isPropertySlot } from "../../../shared/contracts/property-slots.js";
 import { callOperands, type CallOperands } from "./call-operands.js";
 import { type Holder, keptFieldReader, keptFieldSetter } from "./kept-field-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -169,7 +170,10 @@ function fieldReads(mod: Module, siteAt: SiteAt): Iterable<FieldReads> {
   return all.values();
 }
 
-/** The fields worth it: read often, of a type without subtypes whose supertypes do not have the field. */
+/**
+ * The fields worth it: a property of a class of the program, read often, of a type without subtypes whose supertypes do
+ * not have the field. Later passes still make structs of the runtime's own, with the fields that those have now.
+ */
 function holdersOf(mod: Module, { types: entries }: CallOperands, siteAt: SiteAt): Holder[] {
   const parentOf = (index: number) => {
     const { definition } = entries[index]!;
@@ -188,7 +192,7 @@ function holdersOf(mod: Module, { types: entries }: CallOperands, siteAt: SiteAt
     const { definition } = entries[type]!;
     const total = [...keys.values()].reduce((sum, count) => sum + count, 0);
     if (total < MIN_READS || definition.kind !== "struct" || parents.has(type)) continue;
-    if (!isOwnField(type, field)) continue;
+    if (!isPropertySlot(definition.fields[field]!.name) || !isOwnField(type, field)) continue;
     const start = next.get(type) ?? definition.fields.length;
     const chosen = [...keys].sort((one, other) => other[1] - one[1]).slice(0, MAX_KEYS);
     holders.push({ type, field, entries: new Map(chosen.map(([key], index) => [key, start + index])) });

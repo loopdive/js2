@@ -197,7 +197,7 @@ describe("genuine preparation and decoded population", () => {
           row.instruction.kind === "string.const" ? [occurrence] : [],
         );
         expect(result.literals.map((row) => row.occurrence)).toEqual(expectedLiterals);
-        expect(result.intrinsics).toEqual([]);
+        expect([...occurrencesOfKind(result, ["intrinsic"])]).toEqual([]);
         if (strings)
           expect(expectedOccurrences.map((row) => row.instruction.kind)).toEqual(["string.const", "string.const"]);
         else {
@@ -364,8 +364,9 @@ describe("ordered borrowed buffers and occurrences", () => {
       "intrinsic",
       "intrinsic",
     ]);
-    expect(result.intrinsics.map((row) => row.occurrence)).toEqual([1, 2, 4, 5]);
-    result.intrinsics.forEach((row) => {
+    const intrinsics = [...occurrencesOfKind(result, ["intrinsic"])];
+    expect(intrinsics.map((row) => row.occurrence)).toEqual([1, 2, 4, 5]);
+    intrinsics.forEach((row) => {
       expect(row.instruction).toBe(instruction);
       expect(row.instruction.provider).toBe(provider);
       if (row.instruction.provider?.kind === "callable") expect(row.instruction.provider.target).toBe(provider.target);
@@ -465,7 +466,7 @@ describe("ordered borrowed buffers and occurrences", () => {
     const fixture = data([owner([intrinsic, regex])]),
       r = collect(fixture.program);
     expect(censusRows(r)).toHaveLength(4);
-    expect(r.intrinsics.map((d) => d.instruction)).toEqual([intrinsic, intrinsic]);
+    expect([...occurrencesOfKind(r, ["intrinsic"])].map((d) => d.instruction)).toEqual([intrinsic, intrinsic]);
     expect(r.literals.map((d) => (d.kind === "extern.regex" ? [d.occurrence, d.part, d.value] : null))).toEqual([
       [1, "pattern", "a.*"],
       [1, "flags", "gi"],

@@ -18,7 +18,7 @@ it("refuses what it would not run as Python does", () => {
     "print((1, 2) < 3)": /'<' between tuple\[int, int\] and int/,
     "tuple = 3\ndef f(t: tuple[int, int]) -> None:\n    pass": /the program gives 'tuple' another meaning/,
     "class A:\n    def tuple(self) -> int:\n        return 1\n    def f(self) -> tuple[int, int]:\n        return 1, 2":
-      /'tuple' can be the method of the class here/,
+      /'tuple' can be a member of the class here/,
   };
   for (const [source, reason] of Object.entries(refused)) expect(() => pythonProgram(source, "m.py")).toThrow(reason);
 });

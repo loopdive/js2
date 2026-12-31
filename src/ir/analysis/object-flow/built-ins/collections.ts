@@ -45,6 +45,7 @@ export const COLLECTIONS: Record<string, Row> = {
   "WeakMap.prototype.set": set,
   "Set.prototype.add": add,
   "Set.prototype.forEach": each(() => UNDEFINED, elementsOf),
+  "Set.prototype.keys": iterates(elementsOf),
   "Set.prototype.values": iterates(elementsOf),
   "Set.prototype.entries": pairs(elementsOf),
   "WeakSet.prototype.add": add,

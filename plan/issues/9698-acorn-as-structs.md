@@ -92,7 +92,8 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms, before th
 **What the WasmGC passes do (`src/backend/wasmgc/program/`)**
 
 - `kept-field-entries.ts` with `kept-field-bodies.ts` (new): a struct that holds a general object keeps the entries of it
-  that are read often.
+  that are read often. Only the structs of the program's classes do (`property-slots.ts`): the entry of a property table
+  can hold such an object too, but later passes still make entries, with the fields that they have without this.
 - `receiver-layout.ts`: the pass also runs where few methods read general objects through `this`, but the program has many
   such reads elsewhere. The records' memory of a prototype chain without setters comes from this pass.
 - `compact-record-sites.ts`: finds the constructor of a record behind the direct construction.

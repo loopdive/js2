@@ -138,6 +138,16 @@ export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filt
 
 export const isArray = (type: Type): boolean => typeof type !== "string" && type.name === ARRAY && !type.isBuiltIn;
 
+/**
+ * An object can inherit from an array without being one: what a literal or `new` on a function makes stays an ordinary
+ * object with any prototype. Typed arrays, Sets and `arguments` do not even inherit.
+ */
+export const canBeArray = (type: Type): boolean => {
+  if (typeof type === "string" || !type.inheritsFrom("Array.prototype")) return false;
+  const { at } = type.origin;
+  return isArray(type) || typeof at === "string" || !(api.isFunctionLike(at) || api.isObjectLiteralExpression(at));
+};
+
 /** The objects that the file creates. */
 export const ownObjects = (known: Known): AbstractObject[] => objectsOf(known).filter(({ isBuiltIn }) => !isBuiltIn);
 

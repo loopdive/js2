@@ -10,26 +10,26 @@ import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ENVIRONMENT, EXIT_COMMAND, MEMORY, PLACES, STREAMS, TEXT } from "../stdlib/generated/system-library.js";
 import type { LibraryFiles } from "./library-file.js";
 
-/** Each call of WASI as a function of its own: only a call by the name itself reaches the host. */
-const CALLS = Object.entries(HOST_CALL_PARAMETERS)
-  .filter(([name]) => hostModule(name) === WASI)
-  .map(([name, types]) => {
-    const parameters = types.map((_, index) => `p${index}`).join(", ");
-    return `${name}: (${parameters}) => ${VALUE_BRIDGE_PREFIX}${name}(${parameters}),\n`;
-  });
+/**
+ * Each call of WASI as a function of its own: only a call by the name itself reaches the host. `calls` has them once more
+ * for `fs`, which hands some on as values.
+ */
+const CALLS = Object.entries(HOST_CALL_PARAMETERS).filter(([name]) => hostModule(name) === WASI);
+const CALL_NAMES = CALLS.map(([name]) => name).join(", ");
+const FUNCTIONS = CALLS.map(([name, types]) => {
+  const parameters = types.map((_, index) => `p${index}`).join(", ");
+  return `const ${name} = (${parameters}) => ${VALUE_BRIDGE_PREFIX}${name}(${parameters});\n`;
+});
 
 const BINDING = `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
 ${MEMORY}${TEXT}${STREAMS}${PLACES}${ENVIRONMENT}${EXIT_COMMAND}
-module.exports = {
-calls: {
-${CALLS.join("")}},
-load: (address) => ${VALUE_BRIDGE_PREFIX}load(address),
-loadWord: (address) => ${VALUE_BRIDGE_PREFIX}load_word(address),
-WORDS, BYTES, BYTES_SIZE, loadBytes, storeNumber, storeBytes,
-ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode, Buffer,
+${FUNCTIONS.join("")}const calls = { ${CALL_NAMES} };
+const load = (address) => ${VALUE_BRIDGE_PREFIX}load(address);
+const loadWord = (address) => ${VALUE_BRIDGE_PREFIX}load_word(address);
+module.exports = { calls, ${CALL_NAMES}, load, loadWord, WORDS, BYTES, BYTES_SIZE, loadBytes, storeNumber, storeBytes,
+loadText, storeText, ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode, Buffer,
 programArguments, programEnvironment, exitCommand,
-CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK,
-};
+CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK };
 `;
 
 export const WASI_PARTS = "wasi/";

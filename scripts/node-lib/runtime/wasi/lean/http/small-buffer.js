@@ -3,6 +3,6 @@
 // The bytes that a program gets which names nothing of Node's `Buffer`: those of js2's standard input.
 const { Buffer, encode } = internalBinding("wasi");
 
-const encoded = (text, encoding) => Buffer.from(encode(text, encoding));
+const encoded = (text, encoding) => new Buffer(encode(text, encoding));
 
 module.exports = { encoded };

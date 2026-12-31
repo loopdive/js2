@@ -315,6 +315,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       checkParts(name, value, viewsAt(nodes[index]!, context));
       return value;
     },
+    /** (#10699) The same for the head of a `for-of`, of what each turn gives. */
+    *apartInTurn(index: number, values: Iterable<unknown>, context?: Context): Generator {
+      for (const value of values) yield this.apart(index, value, context);
+    },
     constructing(index: number): void {
       running.push(nodes[index]!);
     },
@@ -360,6 +364,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer)
       mark(node, node.initializer, "apart");
+    if (ts.isForOfStatement(node) && !node.awaitModifier && ts.isVariableDeclarationList(node.initializer)) {
+      const [head] = node.initializer.declarations;
+      if (ts.isObjectBindingPattern(head!.name)) mark(head!, node.expression, "apartInTurn");
+    }
     if (ts.isAccessExpression(node)) {
       const last = ts.isPrivateIdentifier((node as ts.PropertyAccessExpression).name ?? node)
         ? `,(each)=>each.${keyOf(node)}`

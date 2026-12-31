@@ -12,6 +12,7 @@ import { Answer, Fact, Growth } from "./facts.js";
 import {
   isNothing,
   join,
+  keep,
   type Known,
   NONE,
   objectsOf,
@@ -200,6 +201,7 @@ export class AbstractObject {
   /** Values stored under a key the file does not spell. */
   readonly #others: Cell;
   readonly prototypes: Cell;
+  readonly #firstParents = new Set<AbstractObject>();
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
@@ -607,6 +609,8 @@ export class AbstractObject {
     }
     this.#state.read();
     for (const cell of this.#held(key)) found.add(cell);
+    // (#10715) The language gives it to a class for good.
+    if (key === "prototype" && this.code?.isClass) return;
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
@@ -622,7 +626,7 @@ export class AbstractObject {
       // Where even the name is unknown, as on the global object, it can be a prototype's.
       if (!inherent.open && ![this, ...others].some((each) => each.isRemoved(key as string))) return;
     }
-    const above = objectsOf(this.prototypes);
+    const above = this.#parentsWith(key);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
     const unknown = openPart(this.prototypes);
     found.add(this.progress.audit?.propertyOf(unknown, key) ?? unknown);
@@ -672,6 +676,35 @@ export class AbstractObject {
     this.#state.read();
     if (this.#anyHandedOut) this.#anyHandedOut.#addChain(found);
     for (const type of this.prototypes.types) if (typeof type !== "string") type.#addChain(found);
+  }
+
+  /** The chain without the object, and without what code outside the file may have stored in it. */
+  inherited(): readonly AbstractObject[] {
+    return [...this.chain()].filter((each) => each !== this && each !== this.#anyHandedOut);
+  }
+
+  /**
+   * The prototypes on which a read looks for the property. (#10715) An open cell does not list what other code has. That
+   * code cannot call private methods, which are found on the prototype that the object was made with.
+   */
+  #parentsWith(key: Key): readonly AbstractObject[] {
+    const known = objectsOf(this.prototypes);
+    return isPrivate(key) && this.prototypes.open ? [...new Set([...known, ...this.#firstParents])] : known;
+  }
+
+  /** It is made with this prototype, or with one of these. */
+  inherit(prototype: Known): void {
+    for (const each of objectsOf(prototype)) {
+      if (this.#firstParents.has(each)) continue;
+      this.#firstParents.add(each);
+      this.#state.changed();
+    }
+    this.addPrototype(prototype);
+  }
+
+  /** What is no object and not null leaves an object the prototype that it has. */
+  addPrototype(value: Known): void {
+    this.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
   }
 
   /** Whether each object of the chain has one known prototype for good, or none. */
