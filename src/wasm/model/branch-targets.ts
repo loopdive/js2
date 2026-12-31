@@ -37,6 +37,7 @@ export function leaves(op: AnyInstr, depth: number): boolean {
       return op.defaultDepth >= depth || op.targets.some((target) => target >= depth);
     case "return":
     case "return_call":
+    case "return_call_indirect":
     case "function.tail_call":
     case "try_table":
     case "rethrow":
