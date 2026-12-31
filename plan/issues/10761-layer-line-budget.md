@@ -119,9 +119,10 @@ that shrinks does not pay for one that grows.
   `regressions-allow`. No new parser.
 - `listSrcFiles`, `relPath` and `isSrcTs` were copied in the line gate and the
   function gate; both now use `scripts/lib/sources.mjs`.
-- The line gate, the function gate and the two allowance readers each walked
-  the changed issue files with their own loop; `issueFilesAmong` is the one
-  loop, with `allowancesIn` and `numericAllowancesIn` as the pure readers.
+- The two allowance readers each walked the changed issue files with their
+  own loop, and each gate asked git for the change-set twice (sources, then
+  issue files); `issueFilesAmong` is the one loop, with `allowancesIn` and
+  `numericAllowancesIn` as the pure readers of a change-set read once.
 - The line gate's `--update-on-decrease` mode had no caller (the hourly
   writer reseeds with `--update`); it and `bankDecreases` are removed.
 - The line gate measured the whole tree on every run. It now reads only the
@@ -167,7 +168,9 @@ that shrinks does not pay for one that grows.
   (best of six on the same box), although it now loads the TypeScript parser:
   it reads the change-set with one diff instead of two and no longer reads the
   tree. Counting the code lines of the largest merge in the sample (76 files)
-  takes 0.46 s. `scripts/check-func-budget.mjs` is 50 lines shorter.
+  takes 0.46 s. `scripts/check-loc-budget.mjs` is 77 lines shorter with the
+  new rule in it (369 to 292), `scripts/check-func-budget.mjs` 31 (474 to
+  443).
 
 ### Left for later
 
