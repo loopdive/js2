@@ -2,7 +2,8 @@
 "use strict";
 /**
  * Node's C++ over OpenSSL (`src/crypto/`), as far as js2 has it: hashes and codes, random numbers, derived and secret
- * keys, ciphers, key pairs, signatures. Certificates, DSA and Diffie-Hellman groups are absent, and say so by their names.
+ * keys, ciphers, key pairs, signatures, certificates, and what TLS connections have in common. DSA and Diffie-Hellman
+ * groups are absent, and say so by their names.
  */
 const { library } = requireBuiltin;
 const { hashNames, requireDigest } = library.internalBinding("crypto/digests");
@@ -81,7 +82,7 @@ Object.assign(
     getCachedMacAliases: () => ({ __proto__: null }),
     getFipsCrypto: () => 0,
     getFipsCryptoGeneration: () => 0,
-    getOpenSSLSecLevelCrypto: () => 1,
+    getOpenSSLSecLevelCrypto: () => 2,
     isKeyAlgorithmAvailable: (name) => ["Ed25519", "Ed448", "X25519", "X448"].includes(name),
     secureHeapUsed: () => undefined,
     secureBuffer: (size) => new Uint8Array(size),
@@ -123,8 +124,18 @@ addLate(
   () => library.internalBinding("crypto/signed-requests"),
   ...["certExportChallenge", "certExportPublicKey", "certVerifySpkac"],
 );
-// Those of TLS, which js2 does not have.
-module.exports.startLoadingCertificatesOffThread = () => {};
+addLate(() => library.internalBinding("tls/secure-context"), "SecureContext");
+addLate(
+  () => library.internalBinding("tls/roots"),
+  ...["getBundledRootCertificates", "getExtraCACertificates", "getSystemCACertificates", "getUserRootCertificates"],
+  "resetRootCertStore",
+);
+Object.assign(module.exports, {
+  getSSLCiphers: () => library.internalBinding("tls-protocol/suites").SUITES.map(({ name }) => name),
+  getCertificateCompressionAlgorithms: () => [],
+  /** They are read when a connection needs one. */
+  startLoadingCertificatesOffThread: () => {},
+});
 absent(module.exports, [
   "DhKeyPairGenJob",
   "DiffieHellman",
@@ -134,15 +145,7 @@ absent(module.exports, [
   "KEMEncapsulateJob",
   "KangarooTwelveJob",
   "Mac",
-  "SecureContext",
   "TurboShakeJob",
-  "getBundledRootCertificates",
-  "getCertificateCompressionAlgorithms",
-  "getExtraCACertificates",
-  "getSSLCiphers",
-  "getSystemCACertificates",
-  "getUserRootCertificates",
   "parsePKCS12",
-  "resetRootCertStore",
   "setFipsCrypto",
 ]);

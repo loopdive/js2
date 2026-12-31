@@ -3,7 +3,7 @@
 import { equalBytes } from "../cryptography/equal-bytes.js";
 import { hashOf } from "../cryptography/hmac.js";
 import { sha256 } from "../cryptography/sha256.js";
-import { checkSigned, chooseCredential } from "./authentication.js";
+import { checkSigned, chooseOwn } from "./authentication.js";
 import type { Choice } from "./authentication.js";
 import type { Steps } from "./channel.js";
 import type { KeyShare } from "./extensions.js";
@@ -13,7 +13,7 @@ import { shareIn } from "./groups.js";
 import { CURVE_BY_NAME, Keys12, badRenegotiation, masterOf, signedShare } from "./keys12.js";
 import { refuseAnother } from "./later12.js";
 import type { ServerHello } from "./messages.js";
-import { message, readCertificates, writeCertificates, writeSigned } from "./messages.js";
+import { message, readCertificates, readStatus, writeCertificates, writeSigned } from "./messages.js";
 import { ALERT, EXTENSION, MESSAGE, TLS12 } from "./numbers.js";
 import type { Offer } from "./offer.js";
 import { heardProtocol } from "./offer.js";
@@ -26,6 +26,7 @@ export function* finishClient12(state: State, offer: Offer, hello: ServerHello):
   heardProtocol(state, offer, extensions);
   const renegotiation = extensions.get(EXTENSION.renegotiation);
   if (renegotiation !== undefined && (renegotiation.length !== 1 || renegotiation[0] !== 0)) throw badRenegotiation();
+  state.isStatusWanted = extensions.has(EXTENSION.status);
   const isExtended = extensions.has(EXTENSION.extendedSecret);
   const takesTicket = extensions.has(EXTENSION.ticket);
   const isKept = session?.version === TLS12 && session.id.length > 0 && equalBytes(session.id, sessionId);
@@ -50,17 +51,27 @@ export function* finishClient12(state: State, offer: Offer, hello: ServerHello):
 
 function* exchange(state: State, isExtended: boolean): Steps<Keys12> {
   const { channel } = state;
-  state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false);
+  state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false).chain;
   if (state.chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
-  const { group, key } = readServerShare(state, (yield* channel.expect(MESSAGE.serverKeyExchange)).body);
+  let told = yield* channel.expect(
+    MESSAGE.serverKeyExchange,
+    ...(state.isStatusWanted ? [MESSAGE.certificateStatus] : []),
+  );
+  let status: Uint8Array | undefined;
+  if (told.kind === MESSAGE.certificateStatus) {
+    status = readStatus(told.body);
+    told = yield* channel.expect(MESSAGE.serverKeyExchange);
+  }
+  const { group, key } = readServerShare(state, told.body);
   let next = yield* channel.expect(MESSAGE.certificateRequest, MESSAGE.serverHelloDone);
   let choice: Choice | undefined;
   const isAsked = next.kind === MESSAGE.certificateRequest;
   if (isAsked) {
-    choice = chooseCredential(state.settings.credentials, TLS12, readRequest(next.body));
+    choice = chooseOwn(state, TLS12, readRequest(next.body));
     next = yield* channel.expect(MESSAGE.serverHelloDone);
   }
   new WireReader(next.body).end();
+  if (state.settings.asksForStatus) state.host.statusCame(status);
   const share = shareIn(group);
   state.group = group;
   if (isAsked) {

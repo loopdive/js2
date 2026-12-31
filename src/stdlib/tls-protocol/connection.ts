@@ -12,7 +12,7 @@ export class Connection {
   readonly state: State;
   readonly #steps: Steps;
   #waitsFor: Wait | undefined;
-  #hasStarted = false;
+  hasStarted = false;
   /** Whether this side said that nothing follows. */
   #isClosed = false;
   #hasFailed = false;
@@ -23,7 +23,7 @@ export class Connection {
   }
 
   start(): void {
-    this.#hasStarted = true;
+    this.hasStarted = true;
     this.state.host.started();
     this.advance();
   }
@@ -33,7 +33,7 @@ export class Connection {
   }
   /** Goes on as far as what came and the program allow. Throws a `TlsFailure` where the connection cannot go on. */
   advance(): void {
-    if (!this.#hasStarted || this.#hasFailed) return;
+    if (!this.hasStarted || this.#hasFailed) return;
     try {
       while (this.#canGoOn()) this.#waitsFor = this.#steps.next().value as Wait;
     } catch (failure) {
@@ -51,13 +51,23 @@ export class Connection {
     return true;
   }
 
-  /** Data of the program; only after the handshake. */
+  get hasOutput(): boolean {
+    return this.state.channel.hasOutput;
+  }
+  /** Whether nothing can be sent any more. */
+  get isOver(): boolean {
+    return this.#isClosed || this.#hasFailed;
+  }
+  get canSend(): boolean {
+    return this.state.isDone && !this.isOver;
+  }
+  /** Data of the program, where that can be sent. */
   send(bytes: Uint8Array): void {
     this.state.channel.sayData(bytes);
   }
-  /** Says that nothing follows. */
+  /** Says that nothing follows, once there was a handshake. */
   close(): void {
-    if (this.#isClosed || this.#hasFailed || !this.#hasStarted) return;
+    if (!this.canSend) return;
     this.#isClosed = true;
     this.state.channel.sayAlert(ALERT.close);
   }

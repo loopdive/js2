@@ -307,7 +307,8 @@ const ownPart = (
 const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
 const KEY_PAIR_JOBS = ["keygen", "rsa", "ec", "cfrg"].map((name) => `internal/crypto/${name}`);
 const RSA_CIPHERS = ["publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt"];
-const CERTIFICATES = ["internal/crypto/x509", "internal/crypto/certificate"];
+const TLS = ["internal/tls/common"];
+const CERTIFICATES = ["internal/crypto/x509", "internal/crypto/certificate", ...TLS];
 /** What can hold a key of two parts. */
 const KEY_PAIRS = [
   ...CERTIFICATES,
@@ -320,7 +321,10 @@ const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
   ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
   ["crypto/cipher-jobs", SECRET_KEY_JOBS],
-  ["crypto/certificates", ["internal/crypto/x509"]],
+  ["crypto/certificates", ["internal/crypto/x509", ...TLS]],
+  ...["tls-protocol/suites", "tls/bundled-roots", "tls/roots", "tls/secure-context"].map(
+    (name) => [name, TLS] as const,
+  ),
   ["crypto/signed-requests", ["internal/crypto/certificate"]],
   ["crypto/key-documents", KEY_PAIRS],
   ["crypto/key-pair-jobs", KEY_PAIR_JOBS],

@@ -59,6 +59,8 @@ export class Channel {
   /** 0 before both sides chose one. */
   version = 0;
   takesData = false;
+  /** So many bytes stand in a record at most. */
+  longest = LONGEST;
   readonly #arrivals: Arrivals;
   readonly #input = new ByteQueue();
   #header: Header | undefined;
@@ -76,6 +78,9 @@ export class Channel {
 
   // What goes out.
 
+  get hasOutput(): boolean {
+    return this.#output.length > 0;
+  }
   /** What must be sent, since the last call. */
   takeOutput(): Uint8Array[] {
     const output = this.#output;
@@ -87,7 +92,7 @@ export class Channel {
     this.#output.push(together([recordHeader(shown, contents.length), contents]));
   }
   #records(kind: number, bytes: Uint8Array): void {
-    for (let at = 0; at < bytes.length; at += LONGEST) this.#record(kind, bytes.subarray(at, at + LONGEST));
+    for (let at = 0; at < bytes.length; at += this.longest) this.#record(kind, bytes.subarray(at, at + this.longest));
   }
   /** Messages that belong together, in as few records as they need. */
   say(...messages: readonly Message[]): void {

@@ -67,11 +67,11 @@ const keys = {
 const isBlocked = ({ key }) => BLOCKED_KEYS.has(hexOf(hashOf(digestNamed("sha256").make, key)));
 
 /** The chain of the first certificate as far as it is known, and what speaks against it. */
-function verify([leaf, ...given], { store, revocations, allowsPartial, isForServer }) {
+function verify([leaf, ...given], { store, ...trust }) {
   const now = Math.floor(Date.now() / 1000);
-  const verdict = verifyChain(leaf, given, { issuersNamed: (key) => store.issuersNamed(key), revocations, allowsPartial, isForServer, now, keys }); // prettier-ignore
+  const verdict = verifyChain(leaf, given, { ...trust, issuersNamed: (key) => store.issuersNamed(key), now, keys });
   const seen = verdict.failure === undefined ? verdict.chain : [...verdict.chain, leaf, ...given];
   return seen.some(isBlocked) ? { chain: verdict.chain, failure: "CERT_REVOKED" } : verdict;
 }
 
-module.exports = { TrustStore, verify };
+module.exports = { TrustStore, keyChecks: keys, verify };

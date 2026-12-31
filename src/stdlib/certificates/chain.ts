@@ -26,6 +26,8 @@ export interface Trust {
   readonly revocations: readonly RevocationList[];
   /** Whether a certificate below a root may be trusted on its own. */
   readonly allowsPartial: boolean;
+  /** So many bits of work each key and signature must withstand. */
+  readonly leastStrength: number;
   /** Whether the certificate must be one for a server, or one for a client. */
   readonly isForServer: boolean;
   /** In seconds since 1970. */
@@ -34,8 +36,6 @@ export interface Trust {
 }
 
 const MOST = 100;
-/** As many bits as RSA with 2,048 has: level 2 of OpenSSL, which is that of Node. */
-const LEAST_STRENGTH = 112;
 
 /** Extensions that are read here, or only say something that a chain without policies does not ask. */
 const KNOWN = new Set([
@@ -176,11 +176,11 @@ function checkUses(chain: readonly Certificate[], { isForServer, keys }: Trust, 
   }
 }
 
-function checkStrength(chain: readonly Certificate[], keys: KeyChecks, fail: OnFailure): void {
+function checkStrength(chain: readonly Certificate[], { keys, leastStrength }: Trust, fail: OnFailure): void {
   for (const [depth, certificate] of chain.entries()) {
-    if (depth > 0 && keys.strengthOfKey(certificate) < LEAST_STRENGTH) fail("CA_KEY_TOO_SMALL");
+    if (depth > 0 && keys.strengthOfKey(certificate) < leastStrength) fail("CA_KEY_TOO_SMALL");
     // Nobody relies on the signature of what is trusted already.
-    if (depth < chain.length - 1 && keys.strengthOfSignature(certificate) < LEAST_STRENGTH) fail("CA_MD_TOO_WEAK");
+    if (depth < chain.length - 1 && keys.strengthOfSignature(certificate) < leastStrength) fail("CA_MD_TOO_WEAK");
   }
 }
 
@@ -248,11 +248,11 @@ export interface Verdict {
 export function verifyChain(leaf: Certificate, given: readonly Certificate[], trust: Trust): Verdict {
   const failures: ChainFailure[] = [];
   const fail: OnFailure = (failure) => failures.push(failure);
-  if (trust.keys.strengthOfKey(leaf) < LEAST_STRENGTH) fail("EE_KEY_TOO_SMALL");
+  if (trust.keys.strengthOfKey(leaf) < trust.leastStrength) fail("EE_KEY_TOO_SMALL");
   const { chain, failure } = findPath(leaf, given, trust);
   if (failure !== undefined) fail(failure);
   checkUses(chain, trust, fail);
-  checkStrength(chain, trust.keys, fail);
+  checkStrength(chain, trust, fail);
   checkRevocations(chain, trust, fail);
   checkSignatures(chain, trust, fail);
   checkNames(chain, fail);

@@ -19,6 +19,7 @@ export const MESSAGE = {
   certificateVerify: 15,
   clientKeyExchange: 16,
   finished: 20,
+  certificateStatus: 22,
   keyUpdate: 24,
   /** Stands in the transcript for a first hello that the server did not take. */
   helloHash: 254,
@@ -26,6 +27,7 @@ export const MESSAGE = {
 
 export const EXTENSION = {
   serverName: 0,
+  status: 5,
   groups: 10,
   pointFormats: 11,
   schemes: 13,

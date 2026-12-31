@@ -17,15 +17,15 @@ export interface Choice {
   readonly scheme: number;
 }
 
-/** The first of `credentials` whose key signs as the other side can check it. */
+/** The best scheme that one of `credentials` can sign by; `schemes` are those that both sides know, the best first. */
 export function chooseCredential(
   credentials: readonly Credential[],
   version: number,
-  offered: readonly number[],
+  schemes: readonly number[],
 ): Choice | undefined {
-  for (const credential of credentials) {
-    const scheme = credential.schemesIn(version).find((one) => offered.includes(one));
-    if (scheme !== undefined) return { credential, scheme };
+  for (const scheme of schemes) {
+    const credential = credentials.find((one) => one.schemesIn(version).includes(scheme));
+    if (credential !== undefined) return { credential, scheme };
   }
   return undefined;
 }
@@ -33,6 +33,12 @@ export function chooseCredential(
 /** What the other side says it can check. */
 export const offeredSchemes = (extensions: Extensions): number[] | undefined =>
   readExtension(extensions, EXTENSION.schemes, readNumbers);
+
+/** For a client: answers the server's wish for a certificate, whose list of schemes is `offered`. */
+export function chooseOwn(state: State, version: number, offered: readonly number[]): Choice | undefined {
+  state.sharedSchemes = offered.filter((one) => state.settings.schemes.includes(one));
+  return chooseCredential(state.settings.credentials, version, state.sharedSchemes);
+}
 
 export function checkSigned(
   { host, chain, settings }: State,
@@ -60,7 +66,8 @@ const proofText = (isServer: boolean, hash: Uint8Array): Uint8Array =>
 export function showCertificate(state: State, choice: Choice | undefined): void {
   const { channel } = state;
   state.shown = choice?.credential.chain ?? [];
-  channel.say(writeCertificates(state.shown, new Uint8Array(0)));
+  const { status } = state.isServer && state.isStatusWanted ? state.settings : {};
+  channel.say(writeCertificates(state.shown, { context: new Uint8Array(0), status }));
   if (choice === undefined) return;
   const bytes = proofText(state.isServer, channel.transcript.hash());
   const signature = choice.credential.sign(choice.scheme, bytes);

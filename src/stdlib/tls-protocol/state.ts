@@ -34,6 +34,8 @@ export class State {
   /** The schemes that both sides can. */
   sharedSchemes: readonly number[] = [];
   isResumed = false;
+  /** Whether the client asked for the status of the certificate, and in TLS 1.2 whether the server tells it. */
+  isStatusWanted = false;
   isDone = false;
   /** What each side sent last in the handshake, by which others can bind to this connection. */
   ownFinished = new Uint8Array(0) as Uint8Array;
@@ -72,6 +74,12 @@ export class State {
     this.isDone = true;
     this.channel.takesData = true;
     this.host.finished();
+  }
+  /** What a program may keep of this connection; before it can start another one, that starts none. */
+  kept(): Session {
+    const nothing = new Uint8Array(0);
+    const own = { secret: nothing, isExtended: true, id: nothing, ticket: nothing, ageOffset: 0, lifetime: 0 };
+    return this.session ?? this.sessionWith(own);
   }
   /** What to keep of this connection. */
   sessionWith(own: OwnPart): Session {

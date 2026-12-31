@@ -9,7 +9,7 @@ export interface Credential {
   readonly chain: readonly Uint8Array[];
   /** The type of the key, as the suites of TLS 1.2 name it. */
   readonly signer: "rsa" | "ecdsa";
-  /** How the key signs in a version, the best first. */
+  /** How the key signs in a version. */
   schemesIn(version: number): readonly number[];
   sign(scheme: number, bytes: Uint8Array): Uint8Array;
 }
@@ -31,6 +31,9 @@ export interface Settings {
   needsCertificate: boolean;
   /** The names of those whose certificates the server takes, as DER. */
   authorities: readonly Uint8Array[];
+  /** What the issuer says now of the certificate (RFC 6960): for a client whether it asks, for a server the answer. */
+  asksForStatus: boolean;
+  status: Uint8Array | undefined;
   /** For a client: whom it wants to reach, and what it kept from there. */
   serverName: string | undefined;
   session: Session | undefined;
@@ -57,6 +60,9 @@ export interface Host {
   keylog(line: string): void;
   /** The program may keep it for a later connection. */
   sessionMade(session: Session): void;
+  // For a client.
+  /** What the server had of the certificate's status, where the client asked for that. */
+  statusCame(status: Uint8Array | undefined): void;
   // For a server.
   /** What a client asks for; the settings may still change. */
   helloCame(hello: ClientHello, serverName: string | undefined): IsReady;

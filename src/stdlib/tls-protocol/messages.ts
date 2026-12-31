@@ -6,7 +6,8 @@ import { bytesOfText } from "../cryptography/number-bytes.js";
 import { sha256 } from "../cryptography/sha256.js";
 import type { Extension, Extensions } from "./extensions.js";
 import { readExtensions, writeExtensions } from "./extensions.js";
-import { MESSAGE, TLS12 } from "./numbers.js";
+import { TlsFailure } from "./failures.js";
+import { ALERT, EXTENSION, MESSAGE, TLS12 } from "./numbers.js";
 import { WireReader, number, numbers, vector } from "./wire.js";
 
 export interface Message {
@@ -84,25 +85,51 @@ export function readServerHello(body: Uint8Array): ServerHello {
   return { version, random, sessionId, suite, extensions };
 }
 
-/** Certificates, the own one first. TLS 1.3 says beside each what else is known of it. */
-export const writeCertificates = (chain: readonly Uint8Array[], context?: Uint8Array): Message =>
-  context === undefined
-    ? message(MESSAGE.certificate, vector(3, ...chain.map((one) => vector(3, one))))
-    : message(
-        MESSAGE.certificate,
-        vector(1, context),
-        vector(3, ...chain.flatMap((one) => [vector(3, one), number(0, 2)])),
-      );
-export function readCertificates(body: Uint8Array, hasContext: boolean): Uint8Array[] {
+/** What an issuer says now of a certificate (RFC 6066): the only kind there is, and its bytes. */
+const OCSP = 1;
+const statusBody = (status: Uint8Array): Uint8Array => together([number(OCSP, 1), vector(3, status)]);
+export function readStatus(body: Uint8Array): Uint8Array {
   const reader = new WireReader(body);
-  if (hasContext) reader.vector(1);
+  if (reader.number(1) !== OCSP) throw new TlsFailure(ALERT.decodeError, "bad extension");
+  const status = reader.vector(3).slice();
+  reader.end();
+  return status;
+}
+export const writeStatus = (status: Uint8Array): Message => message(MESSAGE.certificateStatus, statusBody(status));
+/** The wish for it, of whomever and with nothing further. */
+export const STATUS_WISH: Extension = [EXTENSION.status, together([number(OCSP, 1), number(0, 4)])];
+
+/** What only TLS 1.3 says beside the certificates. */
+interface Beside {
+  readonly context: Uint8Array;
+  /** Of the first one. */
+  readonly status: Uint8Array | undefined;
+}
+/** Certificates, the own one first. */
+export function writeCertificates(chain: readonly Uint8Array[], beside?: Beside): Message {
+  if (beside === undefined) return message(MESSAGE.certificate, vector(3, ...chain.map((one) => vector(3, one))));
+  const { context, status } = beside;
+  const furtherOf = (place: number): Extension[] =>
+    place === 0 && status !== undefined ? [[EXTENSION.status, statusBody(status)]] : [];
+  const parts = chain.flatMap((one, place) => [vector(3, one), writeExtensions(furtherOf(place))]);
+  return message(MESSAGE.certificate, vector(1, context), vector(3, ...parts));
+}
+interface Shown {
+  readonly chain: Uint8Array[];
+  readonly status: Uint8Array | undefined;
+}
+export function readCertificates(body: Uint8Array, isBeside: boolean): Shown {
+  const reader = new WireReader(body);
+  if (isBeside) reader.vector(1);
+  let status: Uint8Array | undefined;
   const chain = reader.inside(3).all((one) => {
-    const certificate = one.vector(3);
-    if (hasContext) one.vector(2);
-    return certificate.slice();
+    const certificate = one.vector(3).slice();
+    const further = isBeside ? readExtensions(one).get(EXTENSION.status) : undefined;
+    if (further !== undefined) status ??= readStatus(further);
+    return certificate;
   });
   reader.end();
-  return chain;
+  return { chain, status };
 }
 
 export interface Signed {

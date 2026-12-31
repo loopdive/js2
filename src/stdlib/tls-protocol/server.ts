@@ -18,6 +18,7 @@ export function* accept(state: State): Steps {
   state.clientRandom.set(hello.random);
   state.serverName = readExtension(hello.extensions, EXTENSION.serverName, readServerName);
   yield* waitFor(state.host.helloCame(hello, state.serverName));
+  state.isStatusWanted = hello.extensions.has(EXTENSION.status);
   const { oldest, newest } = state.settings;
   const version = versionsOf(hello)
     .filter((one) => one >= oldest && one <= newest)

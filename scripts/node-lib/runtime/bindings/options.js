@@ -52,7 +52,7 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
     "--test-timeout": 0,
     "--test-update-snapshots": false,
     "--throw-deprecation": false,
-    "--tls-cipher-list": undefined,
+    "--tls-cipher-list": requireBuiltin.library.internalBinding("tls/default-ciphers"),
     "--tls-keylog": "",
     "--tls-max-v1.2": false,
     "--tls-max-v1.3": false,

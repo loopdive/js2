@@ -9,7 +9,7 @@ import type { OwnShare } from "./groups.js";
 import { shareIn } from "./groups.js";
 import { binderOf } from "./keys13.js";
 import type { Message } from "./messages.js";
-import { writeClientHello } from "./messages.js";
+import { STATUS_WISH, writeClientHello } from "./messages.js";
 import { ALERT, EXTENSION, TLS12, TLS13 } from "./numbers.js";
 import type { Session } from "./sessions.js";
 import { isFresh } from "./sessions.js";
@@ -92,6 +92,7 @@ export class Offer {
     extensions.push(numberList(EXTENSION.groups, settings.groups), numberList(EXTENSION.schemes, settings.schemes));
     if (settings.usesTickets && settings.oldest <= TLS12)
       extensions.push([EXTENSION.ticket, this.session?.version === TLS12 ? this.session.ticket : NOTHING]);
+    if (settings.asksForStatus) extensions.push(STATUS_WISH);
     if (settings.protocols.length > 0) extensions.push(protocolList(settings.protocols));
     if (this.share === undefined) return extensions;
     const versions = settings.oldest === TLS13 ? [TLS13] : [TLS13, TLS12];

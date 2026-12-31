@@ -20,6 +20,7 @@ const REASONS = {
   "missing sigalgs extension": 112,
   "missing supported groups extension": 209,
   "no application protocol": 235,
+  "no protocols available": 191,
   "no renegotiation": 339,
   "no shared cipher": 193,
   "no suitable key share": 101,

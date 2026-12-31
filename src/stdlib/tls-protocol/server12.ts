@@ -13,7 +13,14 @@ import { shareIn } from "./groups.js";
 import { CURVE_BY_NAME, Keys12, badRenegotiation, masterOf, signedShare } from "./keys12.js";
 import { refuseAnother } from "./later12.js";
 import type { ClientHello, Message } from "./messages.js";
-import { message, readCertificates, writeCertificates, writeServerHello, writeSigned } from "./messages.js";
+import {
+  message,
+  readCertificates,
+  writeCertificates,
+  writeServerHello,
+  writeSigned,
+  writeStatus,
+} from "./messages.js";
 import { ALERT, EXTENSION, MESSAGE, TLS12 } from "./numbers.js";
 import type { Session } from "./sessions.js";
 import { writeTicket } from "./sessions.js";
@@ -120,6 +127,7 @@ function sayHello(
   if (renegotiation !== undefined || suites.includes(KNOWS_RENEGOTIATION))
     own.push([EXTENSION.renegotiation, vector(1)]);
   if (isExtended) own.push([EXTENSION.extendedSecret, NOTHING]);
+  if (state.isStatusWanted && !state.isResumed && state.settings.status) own.push([EXTENSION.status, NOTHING]);
   if (givesTicket) own.push([EXTENSION.ticket, NOTHING]);
   if (extensions.has(EXTENSION.pointFormats) && !state.isResumed)
     own.push([EXTENSION.pointFormats, vector(1, number(0, 1))]);
@@ -134,14 +142,16 @@ function* exchange(state: State, choice: Choice, group: number, isExtended: bool
   state.shown = credential.chain;
   const words = together([number(CURVE_BY_NAME, 1), number(group, 2), vector(1, share.key)]);
   const signature = credential.sign(scheme, signedShare(state, words));
+  const { status } = state.isStatusWanted ? settings : {};
   channel.say(
     writeCertificates(credential.chain),
+    ...(status ? [writeStatus(status)] : []),
     message(MESSAGE.serverKeyExchange, words, writeSigned({ scheme, signature })),
     ...(settings.asksForCertificate ? [request(state)] : []),
     message(MESSAGE.serverHelloDone),
   );
   if (settings.asksForCertificate) {
-    state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false);
+    state.chain = readCertificates((yield* channel.expect(MESSAGE.certificate)).body, false).chain;
     demandCertificate(state, ALERT.handshakeFailure);
   }
   const reader = new WireReader((yield* channel.expect(MESSAGE.clientKeyExchange)).body);

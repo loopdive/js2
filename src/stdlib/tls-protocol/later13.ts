@@ -57,7 +57,7 @@ export function giveTickets(state: State, secretOf: SecretOf, count: number): vo
   for (let index = 0; index < count; index++) {
     const nonce = number(index, 8);
     const [ageBytes, lifetime] = [fillRandomly(new Uint8Array(4)), settings.sessionLifetime];
-    const id = settings.usesTickets ? NOTHING : fillRandomly(new Uint8Array(32));
+    const id = fillRandomly(new Uint8Array(32));
     const ageOffset = new WireReader(ageBytes).number(4);
     const session = state.sessionWith({
       secret: secretOf(nonce),
@@ -67,7 +67,7 @@ export function giveTickets(state: State, secretOf: SecretOf, count: number): vo
       ageOffset,
       lifetime,
     });
-    if (!settings.usesTickets) host.sessionMade(session);
+    host.sessionMade(session);
     const ticket = settings.usesTickets ? writeTicket(settings.ticketKeys, session) : id;
     channel.sayAside(
       message(MESSAGE.ticket, number(lifetime, 4), ageBytes, vector(1, nonce), vector(2, ticket), writeExtensions([])),

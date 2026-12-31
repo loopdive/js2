@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The client's side of TLS 1.3 after the server's hello. */
 import { equalBytes } from "../cryptography/equal-bytes.js";
-import { checkProof, chooseCredential, offeredSchemes, showCertificate } from "./authentication.js";
+import { checkProof, chooseOwn, offeredSchemes, showCertificate } from "./authentication.js";
 import type { Steps } from "./channel.js";
 import { readExtension, readExtensions, readShare } from "./extensions.js";
 import { TlsFailure } from "./failures.js";
@@ -37,7 +37,7 @@ export function* finishClient13(state: State, offer: Offer, hello: ServerHello):
   keys.prepareData();
   channel.sayCipherChange();
   keys.write();
-  if (asked !== undefined) showCertificate(state, chooseCredential(state.settings.credentials, TLS13, asked));
+  if (asked !== undefined) showCertificate(state, chooseOwn(state, TLS13, asked));
   state.sayFinished(keys.ownFinished());
   const secretOf = keys.secretsForLater();
   keys.writeData();
@@ -69,8 +69,10 @@ function* hearCertificate(state: State): Steps<number[] | undefined> {
     reader.end();
     message = yield* channel.expect(MESSAGE.certificate);
   }
-  state.chain = readCertificates(message.body, true);
+  const { chain, status } = readCertificates(message.body, true);
+  state.chain = chain;
   if (state.chain.length === 0) throw new TlsFailure(ALERT.decodeError, "peer did not return a certificate");
   yield* checkProof(state);
+  if (state.settings.asksForStatus) state.host.statusCame(status);
   return asked;
 }

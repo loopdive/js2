@@ -22,7 +22,13 @@ export function stdlibBinding(name: string): string | undefined {
   if (!folder || !existsSync(path)) return undefined;
   const options = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext };
   const script = ts.transpileModule(readFileSync(path, "utf8"), { compilerOptions: options }).outputText;
-  const exported = [...script.matchAll(/^export (?:const|class|function) (\w+)/gm)].map(([, member]) => member);
+  // `export const [FIRST, SECOND] = …` exports two.
+  const exported = [...script.matchAll(/^export (?:const|class|function\*?) (?:(\w+)|\[([\w, ]+)\])/gm)].map(
+    ([, member, members]) => member ?? members,
+  );
+  // TypeScript writes `export {};` for a file of types.
+  const all = script.match(/^export (?!\{\})/gm) ?? [];
+  if (exported.length !== all.length) throw new Error(`${path} exports in a way unknown here`);
   const text = script
     .replace(/^export (?=const|class|function)/gm, "")
     .replace(

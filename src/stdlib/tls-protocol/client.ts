@@ -18,6 +18,8 @@ import type { Suite } from "./suites.js";
 
 export function* connect(state: State): Steps {
   const { channel } = state;
+  if (state.settings.oldest > state.settings.newest)
+    throw new TlsFailure(ALERT.internalError, "no protocols available");
   const offer = new Offer(state);
   channel.say(offer.hello());
   let [message, hello] = yield* serverHello(state);

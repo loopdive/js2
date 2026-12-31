@@ -5,7 +5,15 @@ import { checkProof, chooseCredential, demandCertificate, offeredSchemes, showCe
 import type { Steps } from "./channel.js";
 import { answers, hearHello, noSharedCipher, shared, sharedSuites, shownSession } from "./choices.js";
 import type { Extension, KeyShare } from "./extensions.js";
-import { numberList, readExtension, readNumbers, readShare, writeExtensions, writeShare } from "./extensions.js";
+import {
+  numberList,
+  readExtension,
+  readNumbers,
+  readServerName,
+  readShare,
+  writeExtensions,
+  writeShare,
+} from "./extensions.js";
 import { TlsFailure } from "./failures.js";
 import { shareIn } from "./groups.js";
 import { Keys13, binderOf } from "./keys13.js";
@@ -68,8 +76,8 @@ export function* answer13(state: State, first: ClientHello, firstMessage: Messag
   yield* state.hearFinished(keys.peerFinished());
   const secretOf = keys.secretsForLater();
   keys.readData();
-  giveTickets(state, secretOf, session ? 1 : 2);
   state.open();
+  giveTickets(state, secretOf, session ? 1 : 2);
   yield* hearMore13(state, keys, secretOf);
 }
 
@@ -107,6 +115,8 @@ function* helloWithShare(state: State, first: ClientHello, { bytes }: Message, s
   const [message, hello] = yield* hearHello(state);
   const [peerShare, ...others] = sharesOf(hello);
   const isSame = equalBytes(hello.random, first.random) && hello.suites.includes(suite.number);
+  if (readExtension(hello.extensions, EXTENSION.serverName, readServerName) !== state.serverName)
+    throw new TlsFailure(ALERT.illegalParameter, "callback failed");
   if (!isSame || peerShare?.group !== group || others.length > 0)
     throw new TlsFailure(ALERT.illegalParameter, "bad key share");
   return { hello, bytes: message.bytes, peerShare };
@@ -160,7 +170,7 @@ function request({ settings }: State): Message {
 }
 function* hearCertificate(state: State): Steps {
   const { body } = yield* state.channel.expect(MESSAGE.certificate);
-  state.chain = readCertificates(body, true);
+  state.chain = readCertificates(body, true).chain;
   demandCertificate(state, ALERT.certificateRequired);
   if (state.chain.length > 0) yield* checkProof(state);
 }

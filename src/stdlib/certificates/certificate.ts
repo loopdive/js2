@@ -25,6 +25,8 @@ export interface Certificate extends Signed {
   readonly serial: string;
   readonly issuer: Name;
   readonly subject: Name;
+  /** The same as the document that others compare. */
+  readonly subjectBytes: Uint8Array;
   /** Seconds since 1970, or undefined where it is no time. */
   readonly from: number | undefined;
   readonly to: number | undefined;
@@ -119,7 +121,8 @@ function readContents(reader: DerReader, checkAlgorithm: () => void): Omit<Certi
   checkAlgorithm();
   const issuer = readName(reader.sequence());
   const [from, to] = reader.sequence().exactly((validity) => [readTime(validity), readTime(validity)]);
-  const subject = readName(reader.sequence());
+  const subjectBytes = reader.whole();
+  const subject = readName(DerReader.outer(subjectBytes));
   const key = reader.whole();
   DerReader.outer(key).exactly((document) => {
     algorithmIdentifier(document.whole());
@@ -130,7 +133,7 @@ function readContents(reader: DerReader, checkAlgorithm: () => void): Omit<Certi
   const further = reader.has(3)
     ? reader.numbered(3).exactly((one) => readExtensions(one.sequence()))
     : { extensions: new Map<string, Uint8Array>(), critical: [] };
-  return { version: parseInt(version, 16) + 1, serial, issuer, subject, from, to, key, ...further };
+  return { version: parseInt(version, 16) + 1, serial, issuer, subject, subjectBytes, from, to, key, ...further };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

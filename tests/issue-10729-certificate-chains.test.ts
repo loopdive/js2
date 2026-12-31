@@ -36,7 +36,8 @@ function ours({ shown, trusted, revocations = [], allowsPartial = false, isClien
   for (const one of trusted) store.add(readCertificate(new Uint8Array(one)));
   const lists = revocations.map((one) => readRevocationList(new Uint8Array(one)));
   const chain = shown.map((one) => readCertificate(new Uint8Array(one)));
-  return verify(chain, { store, revocations: lists, allowsPartial, isForServer: !isClient }).failure;
+  return verify(chain, { store, revocations: lists, allowsPartial, leastStrength: 112, isForServer: !isClient })
+    .failure;
 }
 
 async function theirs({ shown, key = make.KEYS.privateKey, trusted, revocations, allowsPartial, isClient }: Case) {
