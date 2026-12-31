@@ -6,8 +6,9 @@ import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../..
 import { ts as api } from "../../../ts-api.js";
 import { isValueBridgeName } from "../../../shared/contracts/value-bridge-abi.js";
 import { isAssignmentOperatorKind } from "../../bindings/assignment-statement-shape.js";
+import { isEqualityOperator } from "../operand-admissibility.js";
 import type { ArrayCopy } from "./array-copies.js";
-import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-methods.js";
+import { type ArrayMethod, isChanging, isCopying, isSearching, isVisiting } from "./array-methods.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, onlyHolds, type Type } from "./known.js";
 import { type AbstractObject, oneObject } from "./objects.js";
@@ -51,6 +52,8 @@ export class ArrayUses {
   readonly changed = new Set<AbstractObject>();
   /** Objects whose `length` some code sets, or that lose their last element. */
   readonly shortened = new Set<AbstractObject>();
+  /** (#10758) The code whose arrays some other code tells from one another. */
+  readonly #compared = new Set<ts.Node | string>();
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
@@ -84,6 +87,18 @@ export class ArrayUses {
     this.#add(flow.takenApart);
   }
 
+  /** Whether some code can tell two arrays that `maker` made from each other. */
+  isCompared(maker: ts.Expression): boolean {
+    return this.#compared.has(maker);
+  }
+
+  /** Notes what can have made both values, which some code compares. */
+  #compare(one: Known, other: Known): void {
+    const [makers, others] = [one, other].map((value) => new Set(objectsOf(value).map(({ origin }) => origin.at)));
+    for (const at of makers!) if (other.open || others!.has(at)) this.#compared.add(at);
+    if (one.open) others!.forEach((at) => this.#compared.add(at));
+  }
+
   readonly #arguments = new Set<AbstractObject>();
   /** The `arguments` of a call that no code asks for. */
   #isUnusedArguments(object: AbstractObject): boolean {
@@ -96,6 +111,8 @@ export class ArrayUses {
     else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
+    if (api.isBinaryExpression(node) && isEqualityOperator(node.operatorToken.kind))
+      this.#compare(this.known.expression(node.left), this.known.expression(node.right));
     if (api.isArrayLiteralExpression(node) && !isPattern(node))
       for (const { expression } of node.elements.filter(api.isSpreadElement))
         this.#copy(node, this.known.expression(expression));
@@ -168,6 +185,9 @@ export class ArrayUses {
       this.skipped.push(receiver);
     if (isCopying(method)) this.#copy(call, receiver);
     if (method === "concat") this.#added(call);
+    if (isSearching(method))
+      for (const object of objectsOf(receiver))
+        this.#compare(this.known.expression(call.arguments[0]!), object.indexed());
     if (method && !isChanging(method)) return;
     for (const object of objectsOf(receiver)) {
       this.changed.add(object);

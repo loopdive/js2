@@ -34,6 +34,19 @@ COLD u8 *memory_range(u64 length) {
   return base == MAP_FAILED ? NULL : base;
 }
 COLD int memory_open(u8 *at, u64 length) { return mprotect(at, length, PROT_READ | PROT_WRITE); }
+/* The pages of the file are read when they are used, and copied when they are written. */
+COLD int memory_move(u8 *to, const u8 *from, u64 length) {
+#if defined(__linux__)
+  u64 page = (u64)sysconf(_SC_PAGESIZE);
+  if (((uintptr_t)to | (uintptr_t)from | length) % page) return -1;
+  if (mremap((void *)from, length, length, MREMAP_MAYMOVE | MREMAP_FIXED, to) == MAP_FAILED) return -1;
+  if (memory_open(to, length)) trap("out of memory");
+  return 0;
+#else
+  (void)to, (void)from, (void)length;
+  return -1;
+#endif
+}
 
 /* Faults: the address tells an access outside a memory from an exhausted stack. */
 static PER_THREAD u8 fault_stack[65536];

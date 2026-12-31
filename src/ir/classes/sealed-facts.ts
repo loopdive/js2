@@ -93,6 +93,12 @@ export type SealedArray = ListKind & {
   readonly mayBeNullish: boolean;
 };
 
+/** An array that some code makes. */
+export type MadeArray = SealedArray & {
+  /** (#10758) Whether the code can hand out one array each time it runs: nothing changes it or compares two of them. */
+  readonly canBeShared: boolean;
+};
+
 export type SealedArrayCall = SealedArray & {
   readonly method: ArrayMethod;
   /** (#9848) The array that a copying method makes, where it is one of these too. */
@@ -120,7 +126,7 @@ export interface SealedArrays {
   /** (#10028) The memory that the typed array `node` is. */
   memoryOf(node: ts.Expression): SealedMemory | undefined;
   /** The array that `node` makes, other than by a method. */
-  madeAt(node: ts.Expression): SealedArray | undefined;
+  madeAt(node: ts.Expression): MadeArray | undefined;
   /** The array whose elements a loop (#9848) or a literal (#9888) reads in turn. */
   iterated(list: ts.Expression): SealedArray | undefined;
   /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */

@@ -18,6 +18,9 @@ export const PROCESS_MODULES: readonly string[] = Object.values(STREAM_PARTS).fl
 export const usesProcess = (modules: ReadonlySet<string> | ModuleUses): boolean =>
   COMMAND_PROCESS_USERS.some((id) => modules.has(id));
 
+/** Modules that start a child with a channel to it. */
+const CHANNEL_USERS = ["child_process", "cluster"];
+
 /** js2's own parts (`scripts/node-lib/runtime/`) that a library needs for this. */
 export interface CommandProcess {
   readonly parts: readonly string[];
@@ -43,18 +46,32 @@ export function commandProcess(uses: ModuleUses): CommandProcess | undefined {
       members === "all" || streams.some((name) => members?.has(name) || (stdout && name === "stdout")),
   );
   const makers = streams.map(([part]) => part);
+  // A process that another one forked talks with that one from its start.
+  const channel = CHANNEL_USERS.some((id) => uses.has(id)) ? ["process/channel"] : [];
   // The parts say themselves what they take of them.
   const modules = streams.flatMap(([, { modules }]) => modules);
   return {
-    parts: ["entry", "process/environment", "process/ending", ...timerSetup.parts, "process/streams", ...makers],
-    modules: new Map([...timerSetup.modules, ...modules.map((id) => [id, new Set<string>()] as const)]),
+    parts: [
+      "entry",
+      "process/environment",
+      "process/ending",
+      ...timerSetup.parts,
+      "process/streams",
+      ...makers,
+      ...channel,
+    ],
+    modules: new Map([
+      ...timerSetup.modules,
+      ...modules.map((id) => [id, new Set<string>()] as const),
+      ...(channel.length > 0 ? [["child_process", new Set(["_forkChild"])] as const] : []),
+    ]),
     setUp: (library, load) => {
       const made = makers.map((part) => `...${own(library, part)}(${load})`).join(", ");
       return `${own(library, "process/environment")}(${load});
 ${own(library, "process/ending")}(${load}, ${own(library, "entry")});
 ${timerSetup.setUp(library, load)}
 ${own(library, "process/streams")}(${load}, { ${made} });
-`;
+${channel.map((part) => `${own(library, part)}(${load});\n`).join("")}`;
     },
   };
 }
