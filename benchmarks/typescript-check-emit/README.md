@@ -95,3 +95,39 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot
   on Node and Bun after the timed calls. Compare like memory metrics only.
+
+## Measure the field order separately from LLVM training
+
+Field training ranks eligible own properties by observed successful reads.
+LLVM training uses execution counts to optimize the native code. These are
+independent choices. Build all four variants from one clean commit on the
+same machine. Keep each directory so an expensive ranking pass can be reused.
+
+```sh
+driver=benchmarks/typescript-check-emit/run.mjs
+node --max-old-space-size=12288 --import tsx "$driver" rank .tmp/ts-fields
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-static
+node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-ranked .tmp/ts-fields
+node "$driver" compare .tmp/ts-field-report .tmp/ts-static .tmp/ts-ranked
+```
+
+The first command compiles an instrumented Linear module and takes a snapshot
+after one complete checker run, before the driver reads back the result. It
+then verifies every UTF-16 code unit. The third command verifies the training
+module hash, compiler commit, driver files and host, repeats the run and
+requires exactly the saved ranking. Only the resulting names are supplied to
+the new compile. The compiler checks field eligibility again. A missing or
+empty profile fails the ranking step. Measured modules must have no field
+counter exports.
+
+Each build produces a plain executable and one trained with LLVM. The ranking
+run is a separate build cost. Its time and module size appear in
+`fields.json` and in the ranked build's `training` record. Charge this cost
+once for a fresh ranked build. Keep the two LLVM variants separate when
+comparing the effect of field order. Both training passes exercise the
+benchmark input, so this measures repeated use of that workload.
+
+For a small integration check use `fixture-rank .tmp/fields-small` and
+`fixture .tmp/check-small .tmp/fields-small` with the same Node options.
+The fixture changes a property into a getter and still returns the original
+four-code-unit answer. It is rejected by `compare`.

@@ -15,7 +15,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { conversionsFrom, savedConversions, type Conversion } from "../analysis/counter-conversions.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
-import { CopyBudget, sizeOf } from "../analysis/loop-copies.js";
+import { CopyBudget, valuesReadOutside, sizeOf } from "../analysis/loop-copies.js";
 import { outlives, slotsWrittenIn } from "../analysis/loop-slots.js";
 import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa, unguarded } from "../analysis/slot-ssa.js";
 import { stringFillOf } from "../analysis/string-fill.js";
@@ -28,7 +28,7 @@ import {
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
-import { readingOf, usersIn } from "../packed/reading.js";
+import { usersIn } from "../packed/reading.js";
 import { areFinite, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
 import { withChecks, type CheckedLoop, type UnprovenLoop } from "./checked-loop-copies.js";
 import { countInstrs } from "./inline-small.js";
@@ -212,7 +212,8 @@ class LoopChoice {
     if (!new CopyBudget().allows(size) || !this.examined.take(size)) return undefined;
     const contents: LoopContents = { loop, inside: instructionsOf(loop), written: slotsWrittenIn(loop) };
     const unproven = unprovenBoundsOf(contents, this.ranges);
-    if (!unproven || this.isUsedOutside(contents, unproven)) return undefined;
+    if (!unproven || valuesReadOutside(this.fn, contents.inside, new Set(unproven.computations)).length > 0)
+      return undefined;
     const conversions = conversionsFrom(unproven.counters.keys(), [...contents.inside]);
     if (conversions.length === 0) return undefined;
     const labels = labelsIn(contents);
@@ -227,19 +228,6 @@ class LoopChoice {
     const plain = [...written].filter((slot) => isPlainSlot[slot]);
     const variables = plain.map((slot) => [slot, outlives(slot, loop, inside, this.fn, this.ssa)] as const);
     return new Map(variables.filter(([, isHandedBack]) => !(isHandedBack && keepsShared)));
-  }
-
-  /**
-   * Whether code behind a loop uses a value from inside it, which only one of the copies would define: the condition
-   * runs in any case, so that code may read what it computed. The computations of the bounds leave the loop.
-   */
-  private isUsedOutside({ inside }: LoopContents, { computations }: UnprovenBounds): boolean {
-    const { users, isPassedOn } = usersIn(this.fn);
-    const { sources } = readingOf(this.fn);
-    const isRead = (value: IrValueId): boolean =>
-      isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
-    const moved = new Set(computations);
-    return [...inside].some((instr) => instr.result !== null && !moved.has(instr) && isRead(instr.result));
   }
 }
 

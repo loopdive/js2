@@ -182,25 +182,8 @@ jobs:
       - name: Fetch main history without blobs (#7563)
         if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name != 'push'))
         # Root tests cover every PR ahead of this one since the merge base with fresh main.
-        # The issue checks and ratchets also need the history. Fetching just commits and trees
-        # cut these transfers from 126 s to 30 s (#7563). Never select tests with missing history.
-        run: |
-          set -euo pipefail
-          fetch_history() {
-            local output rc=0
-            local -a fetch=(git fetch --no-tags --filter=blob:none "$@")
-            output=$("${fetch[@]}" 2>&1) || rc=$?
-            printf '%s\n' "$output"
-            if (( rc != 0 )) && [[ "$output" == *"bad pack header"* || "$output" == *"early EOF"* ]]; then
-              echo "::warning::Git transfer interrupted. Retrying once."
-              sleep 3
-              "${fetch[@]}"
-            else
-              return "$rc"
-            fi
-          }
-          fetch_history --depth=200 origin +refs/heads/main:refs/remotes/origin/main
-          fetch_history --deepen=200 origin "$GITHUB_SHA"
+        # The issue checks and ratchets also need the history.
+        run: scripts/fetch-main-history.sh "$GITHUB_SHA"
 
       - name: Select changed root test files (#3008/#7558)
         id: root_tests

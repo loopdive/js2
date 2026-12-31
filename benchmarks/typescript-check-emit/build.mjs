@@ -29,17 +29,41 @@ export async function fullProgram() {
 function tinyProgram() {
   const wrapper = readFileSync(join(here, "entry.mjs"), "utf8");
   const program = typedEntryProgram(wrapper, signature);
-  program.files["workload.mjs"] = 'export default function run(){return "OK🌐"}';
+  // Give the fixture real eligible reads without adding synthetic accesses to TypeScript.
+  const fields = Array.from({ length: 24 }, (_, i) => "this.f" + i + "=" + i + ";").join("");
+  program.files["workload.mjs"] = `function Row(n){this.x=n; this.y=n+2; ${fields}}
+    function total(seed, change) {
+      const a = new Row(seed), b = new Row(seed+1);
+      const rows = [a, b];
+      a.x = 1; b.x = 2;
+      if (change) Object.defineProperty(a, 'x', {get() { return 2; }});
+      let t = 0;
+      for (let i = 0; i < 8; i++) { const o = rows[i % 2]; t += o.x + o.y; }
+      return t;
+    }
+    export default function run() { return total(1, false) === 40 && total(1, true) === 44 ? "OK🌐" : "error"; }`;
   return program;
 }
 
-function checkWasm(bytes, expected) {
+export async function checkWasm(bytes, expected, training = false) {
+  // A control build can use a compiler revision predating field training.
+  const collect =
+    training && (await import("../../src/backend/wasmgc/program/wide-field-profile.ts")).collectWideFieldProfile;
   const module = new WebAssembly.Module(bytes);
   assert.deepEqual(WebAssembly.Module.imports(module), []);
+  const instrumented = WebAssembly.Module.exports(module).some((e) => e.name.startsWith("__js2_pgo_wide_"));
+  assert.equal(instrumented, training, "unexpected field instrumentation");
   for (const n of [1, 2]) {
-    const run = new WebAssembly.Instance(module).exports[entry];
+    const instance = new WebAssembly.Instance(module);
+    const run = instance.exports[entry];
     assert.equal(run(n, 1), n * expected.length);
+    // Take the snapshot before inspecting the answer, then require that entire answer.
+    const profile = collect && collect(instance);
     for (let i = 0; i < expected.length; i++) assert.equal(run(0, i), expected.charCodeAt(i), "Wasm result at " + i);
+    if (profile) {
+      assert(profile.wideFields.length, "no successful own field reads");
+      return profile;
+    }
   }
 }
 
@@ -103,13 +127,15 @@ function nativePair(bytes, dir, tool, length) {
   return metrics;
 }
 
-export async function buildPair(dir, expected, fixture) {
-  const tool = selectClang(process.env.CC);
+export async function compileModule(dir, expected, fixture, fieldOrderProfile) {
+  const ranking = fieldOrderProfile?.wideFields === "instrument";
+  const tool = ranking ? undefined : selectClang(process.env.CC);
   const options = { ...NATIVE_COMPILE, unsupportedCode: "throw" };
   const start = performance.now();
   const program = fixture ? tinyProgram() : await fullProgram();
   const graphMs = performance.now() - start;
-  const built = await compileInOwnProcess(program, options, {
+  const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
+  const built = await compileInOwnProcess(program, settings, {
     lane: "typescript-check-emit",
     timeoutMs: 7200000,
     nodeArgs: ["--max-old-space-size=12288", "--stack-size=4000", "--heap-growing-percent=15", "--import", "tsx"],
@@ -119,7 +145,7 @@ export async function buildPair(dir, expected, fixture) {
   assert.equal(built.target, "linear");
   assert.equal(built.optimized, false);
   const compilerProcessMs = performance.now() - start - graphMs;
-  checkWasm(built.binary, expected);
+  const profile = await checkWasm(built.binary, expected, ranking);
   writeFileSync(join(dir, "raw.wasm"), built.binary, { flag: "wx" });
   return {
     options,
@@ -128,6 +154,6 @@ export async function buildPair(dir, expected, fixture) {
     graphFiles: Object.keys(program.files).length,
     compileMs: built.compileMs,
     abortSites: built.abortSites.length,
-    native: nativePair(built.binary, dir, tool, expected.length),
+    ...(profile ? { profile } : { native: nativePair(built.binary, dir, tool, expected.length) }),
   };
 }

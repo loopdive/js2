@@ -661,7 +661,7 @@ function present(
     libraries: [],
     writtenOver: new Map(),
   };
-  const givenUp = new GivenUp();
+  const givenUp = new GivenUp(options.prefer);
   const analyze = (graph: Record<string, string>, holdsEvals = analysis.writtenOver.size > 0) => {
     const ofTarget: AnalyzeOptions = standalone
       ? standaloneSourceAnalysis(
