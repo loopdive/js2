@@ -31,6 +31,19 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Half of a character beyond U+FFFF, which the code in Python takes for two. */
+const SEARCH = new Set([
+  "translate",
+  "count",
+  "find",
+  "rfind",
+  "index",
+  "rindex",
+  "startswith",
+  "endswith",
+  "removeprefix",
+  "removesuffix",
+  "replace",
+]);
 const HALF = /[\ud800-\udfff]/;
 
 export function textMethod(run: Evaluator, self: Scalar, name: string): Builtin | undefined {
@@ -43,9 +56,9 @@ export function textMethod(run: Evaluator, self: Scalar, name: string): Builtin 
     const named = ({ name: parameter }: FunctionObject["parameters"][number], index: number) =>
       [parameter, [self, ...values][index] ?? keywords.get(parameter)] as const;
     for (const [parameter, value] of method.parameters.map(named)) {
-      if (!value) continue;
+      if (!value || parameter === "table") continue;
       requireType(name, parameter, value, at);
-      requireWhole(value, at);
+      requireWhole(value, at, SEARCH.has(name));
     }
     return run.call(method, { values: [self, ...values], keywords }, at);
   };
@@ -67,16 +80,27 @@ function requireType(method: string, parameter: string, value: Value, at: Node):
 }
 
 /** Only what is known now, in characters that are one each. */
-function requireWhole(value: Value, at: Node): void {
+function requireWhole(value: Value, at: Node, unicode: boolean): void {
   if (value.kind === "tuple") {
     for (const item of value.items)
-      if (typeName(item) === "str") requireWhole(item, at);
+      if (typeName(item) === "str") requireWhole(item, at, unicode);
       else refuse(`a ${typeName(item)} among the texts is not supported`, at);
   } else if (value.kind !== "none" && !isConstant(value)) {
     refuse("only a text known at compile time is supported here", at);
-  } else if (value.kind === "str" && HALF.test(value.value)) {
+  } else if (value.kind === "str" && !unicode && HALF.test(value.value)) {
     refuse("this method with a character beyond U+FFFF is not supported", at);
   }
+}
+
+/** Python offsets count code points. A low or high surrogate alone must
+ * never match the middle of a supplementary character. */
+function search(text: string, part: string, start: number, last = false): number {
+  if (!HALF.test(text)) return last ? text.lastIndexOf(part, start) : text.indexOf(part, start);
+  const chars = [...text],
+    needle = [...part];
+  for (let i = last ? Math.min(chars.length, start) : start; i >= 0 && i <= chars.length; i += last ? -1 : 1)
+    if (needle.every((c, j) => chars[i + j] === c)) return i;
+  return -1;
 }
 
 type Part = string | number;
@@ -84,15 +108,17 @@ type Part = string | number;
 /** What the typed frontend has in `runtime-calls.ts`. */
 const PARTS: Readonly<Record<string, (...args: never[]) => Part | boolean | Scalar>> = {
   _code_at: (text: string, place: number) => text.charCodeAt(place),
-  _index_of: (text: string, part: string, start: number) => text.indexOf(part, start),
-  _last_index_of: (text: string, part: string, start: number) => text.lastIndexOf(part, start),
+  _index_of: (text: string, part: string, start: number) => search(text, part, start),
+  _last_index_of: (text: string, part: string, start: number) => search(text, part, start, true),
   _lower: (text: string) => text.toLowerCase(),
   _number_of: (text: string) => float(Number(text)),
   _with_sign: (value: number, sign: number) =>
     float(sign < 0 || Object.is(sign, -0) ? -Math.abs(value) : Math.abs(value)),
-  _part_of: (text: string, start: number, stop: number) => text.slice(start, stop),
+  _part_of: (text: string, start: number, stop: number) =>
+    HALF.test(text) ? [...text].slice(start, stop).join("") : text.slice(start, stop),
   _repeat: (text: string, count: number) => text.repeat(count),
-  _starts_with: (text: string, part: string, place: number) => text.startsWith(part, place),
+  _starts_with: (text: string, part: string, place: number) =>
+    HALF.test(text) ? search(text, part, place) === place : text.startsWith(part, place),
   _upper: (text: string) => text.toUpperCase(),
   _alpha: () => BORDERS.alpha,
   _decimal: () => BORDERS.decimal,

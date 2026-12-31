@@ -6,6 +6,12 @@ import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { type Slice, typeName, type Value } from "./values.js";
 
+/** Py_ssize_t on the 32-bit Python target. Slice endpoints are clipped separately. */
+export const MAX_SSIZE = 0x7fff_ffff;
+export function ssize(n: number, at: Node, message = "Python int too large to convert to C ssize_t"): number {
+  return n < -MAX_SSIZE - 1 || n > MAX_SSIZE ? raise("OverflowError", message, at) : n;
+}
+
 /** What stands for an integer as an index or a bound. */
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
   run.special(value, "__index__", [], at) ?? value;
@@ -22,6 +28,7 @@ export const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
 
 /** The index in a list or text with `length` parts that `index` means. */
 export function position(index: Value, length: number, what: string, at: Node): number {
+  if (index.kind === "wide") return raise("IndexError", "cannot fit 'int' into an index-sized integer", at);
   if (index.kind !== "int" && index.kind !== "bool") {
     const [kinds, given] =
       what === "string" ? ["integers", `'${typeName(index)}'`] : ["integers or slices", typeName(index)];
@@ -41,9 +48,13 @@ export function placesOf({ start, stop, step }: Slice, length: number, at: Node)
       ? otherwise
       : value.kind === "int" || value.kind === "bool"
         ? Number(value.value)
-        : value.kind === "dynamic"
-          ? refuse("a slice with bounds known only at run time is not supported here", at)
-          : raise("TypeError", "slice indices must be integers or None or have an __index__ method", at);
+        : value.kind === "wide"
+          ? value.value < 0n
+            ? -Number.MAX_SAFE_INTEGER
+            : Number.MAX_SAFE_INTEGER
+          : value.kind === "dynamic"
+            ? refuse("a slice with bounds known only at run time is not supported here", at)
+            : raise("TypeError", "slice indices must be integers or None or have an __index__ method", at);
   const by = bound(step, 1);
   if (by === 0) return raise("ValueError", "slice step cannot be zero", at);
   // Backwards the places go from the last to the one before the first.

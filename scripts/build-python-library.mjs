@@ -4,6 +4,7 @@
  * unchanged, as texts by the names of their modules. `--check` only tells whether it is up to date.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { pythonStreams } from "./python-streams.mjs";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,8 +38,35 @@ ${modules.map((pair) => `  ${JSON.stringify(pair)},\n`).join("")}]);
 export const pythonLibrary = (name: string): string | undefined =>
   Object.hasOwn(LINES, name) ? LINES[name]!.join("") : undefined;
 `;
-if (!process.argv.includes("--check")) writeFileSync(TARGET, text);
-else if (readFileSync(TARGET, "utf8") !== text) {
-  console.error("python-library.ts is out of date: run node scripts/build-python-library.mjs");
-  process.exitCode = 1;
+const streams = pythonStreams(path("third_party/cpython/interpreter-library.json.br"), linesOf);
+for (const [target, output] of [
+  [TARGET, text],
+  [path("src/stdlib/generated/python-re.ts"), streams.re],
+  [path("src/stdlib/generated/python-re-parser.ts"), streams.reParser],
+  [path("src/stdlib/generated/python-re-compiler.ts"), streams.reCompiler],
+  [path("src/stdlib/generated/python-ast.ts"), streams.ast],
+  [path("src/stdlib/generated/python-annotationlib.ts"), streams.annotations],
+  [path("src/stdlib/generated/python-collections.ts"), streams.collections],
+  [path("src/stdlib/generated/python-platform.ts"), streams.platform],
+  [path("src/stdlib/generated/python-processes.ts"), streams.processes],
+  [path("src/stdlib/generated/python-imports.ts"), streams.imports],
+  [path("src/stdlib/generated/python-logging.ts"), streams.logging],
+  [path("src/stdlib/generated/python-threading.ts"), streams.threading],
+  [path("src/stdlib/generated/python-dataclasses.ts"), streams.dataclasses],
+  [path("src/stdlib/generated/python-introspection.ts"), streams.introspection],
+  [path("src/stdlib/generated/python-containers.ts"), streams.containers],
+  [path("src/stdlib/generated/python-paths.ts"), streams.paths],
+  [path("src/stdlib/generated/python-warnings.ts"), streams.warnings],
+  [path("src/stdlib/generated/python-unpickle.ts"), streams.unpickle],
+  [path("src/stdlib/generated/python-wide-utf.ts"), streams.wideUtf],
+  [path("src/stdlib/generated/python-koi8.ts"), streams.encodings],
+  [path("src/stdlib/generated/python-pickle.ts"), streams.pickle],
+  [path("src/stdlib/generated/python-streams.ts"), streams.binary],
+  [path("src/stdlib/generated/python-text-io.ts"), streams.text],
+]) {
+  if (!process.argv.includes("--check")) writeFileSync(target, output);
+  else if (readFileSync(target, "utf8") !== output) {
+    console.error(target + " is out of date: run node scripts/build-python-library.mjs");
+    process.exitCode = 1;
+  }
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Exceptions that the evaluated program raises at compile time. */
 import type { Node } from "../syntax.js";
-import type { Instance, Value } from "./values.js";
+import type { Instance, Scalar, Value } from "./values.js";
 
 /** Control surely ends here with this exception. */
 export class Raised extends Error {
@@ -13,6 +13,8 @@ export class Raised extends Error {
     readonly value?: Instance,
     /** What it is made with, if that is not the text. */
     readonly args?: readonly Value[],
+    /** Only uncaught Python exceptions need a display string. */
+    readonly describe?: () => Scalar,
   ) {
     super(`${exception}: ${text}`);
   }

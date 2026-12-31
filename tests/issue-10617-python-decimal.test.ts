@@ -281,10 +281,37 @@ Can only resize to positive sizes, got -1
     expect(await runPython(binary)).toMatchObject({ output, error: undefined });
     expect(() =>
       compileEvaluatedPython(
-        { name: "active.py", text: "a = bytearray()\nv = memoryview(a)\na.append(1)\nprint(len(v))\n" },
+        { name: "active.py", text: "a = bytearray()\nv = [memoryview(a)]\nv.append(v)\ndel v\na.append(1)\n" },
         () => undefined,
         { backend },
       ),
     ).toThrow(/possibly active memoryviews/);
   },
 );
+
+it.each(["linear", "wasmgc"] as const)("keeps large integers exact during evaluation on %s", async (backend) => {
+  const text = String.raw`n = 2 ** 80 + 19
+print(n, type(n).__name__, isinstance(n, int), n.bit_length())
+print(divmod(n, 1 << 64), divmod(-n, 1 << 64), divmod(n, -(1 << 64)))
+print(n == int(str(n)), n == 1208925819614629174706195, n > 2.0**80)
+print(n << 129 | n, n >> 78, (~n) & 255)
+print(9007199254740991+3, -9007199254740991*3)
+print({n:"ok"}[n], {(1<<80):1}[2.0**80])
+print(Ellipsis is ...)
+h=1<<40000
+print((666*h+(h>>1))/h, h/(-h), 1/h, 0/(-h), h//-h)
+print(1/(1<<1074), 1/(1<<1075), 3/(1<<1075))
+print((h+1)//h, sum([2**52,2**52,1]),abs(-h).bit_length())
+print(bin(-n), oct(n),hex(n),n.bit_count())
+print([1,2,3][-h:h])
+for x in [h, -h]:
+    try:
+        print(float(x))
+    except OverflowError as e:
+        print(str(e))
+`;
+  const output =
+    "1208925819614629174706195 int True 81\n(65536, 19) (-65537, 18446744073709551597) (-65537, -18446744073709551597)\nTrue True True\n822752278660603021077497522008618248154188466871486968041046035 4 236\n9007199254740994 -27021597764222973\nok 1\nTrue\n666.5 -1.0 0.0 -0.0 -1\n5e-324 0.0 1e-323\n1 9007199254740993 40001\n-0b100000000000000000000000000000000000000000000000000000000000000000000000000010011 0o400000000000000000000000023 0x100000000000000000013 4\n[1, 2, 3]\nint too large to convert to float\nint too large to convert to float\n";
+  const binary = compileEvaluatedPython({ name: "widecase.py", text }, () => undefined, { backend });
+  expect(await runPython(binary)).toMatchObject({ output, error: undefined });
+});

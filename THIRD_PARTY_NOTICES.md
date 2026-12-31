@@ -676,6 +676,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## CPython 3.14
 
+`src/stdlib/generated/python-collections.ts` uses selected definitions
+from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
+`Lib/enum.py`, `Lib/contextlib.py` and `Lib/inspect.py` as well as the full
+`Lib/copy.py` and `Lib/__future__.py`. The generator adapts imports and uses the staged library's base classes.
+`src/stdlib/generated/python-library.ts` includes CPython 3.14.6's unmodified
+`Lib/string/templatelib.py`. The Python Software Foundation license
+is in `third_party/cpython/interpreter.LICENSE`.
+
+`src/stdlib/generated/python-warnings.ts` includes adapted sections of
+CPython 3.14.6's `Lib/_py_warnings.py` and `Lib/linecache.py`. The staged
+compiler supplies frame and source lookup and warning filter patterns.
+The Python Software Foundation license is in `third_party/cpython/interpreter.LICENSE`.
+
+The lexer and staged Python compiler use the Unicode 16.0 and 3.2 tables and algorithms from CPython 3.14.6 in
+`src/stdlib/generated/python-unicode.ts`. The inputs are `Modules/unicodedata.c`, `Objects/unicodeobject.c`,
+`Objects/unicodectype.c` and their generated data headers. The two Python Unicode escape codecs in
+`src/stdlib/generated/python-koi8.ts` come from the same release. The PSF license is in
+`third_party/cpython/interpreter.LICENSE`. See also the Unicode license above.
+
+The staged Python compiler uses the elementary operations from
+`Objects/complexobject.c` in `src/stdlib/generated/python-complex.ts`.
+The build script and C bridge are in `scripts/cpython-objects/`.
+The same operations can be linked into emitted programs as Wasm functions.
+The PSF license is in `third_party/cpython/objects.LICENSE`.
+
 Used by: `third_party/cpython/objects.wasm` and `integers.wasm`, compiled by `scripts/cpython-objects/build.sh` from the C source of CPython 3.14.6. A Python program
 with values whose types are not known contains the parts that it uses. Copyright (c) 2001 Python Software Foundation; All Rights Reserved. The
 license is in `third_party/cpython/objects.LICENSE`. The changes are in `scripts/cpython-objects/`: functions that take the place of CPython's, and calls
@@ -904,6 +929,10 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## musl
+
+The Unicode database in `src/stdlib/generated/python-unicode.ts` uses string and memory routines from WASI SDK 29.
+The complex arithmetic module in `src/stdlib/generated/python-complex.ts`
+also links math functions from WASI SDK 29's wasi-libc.
 
 Used by: `src/frontend/python/staged/torch/generated/pytorch-kernels.ts`, `expf`, `expm1f`, `erff`, `tanhf`, `log1p`, `sin` and
 `cos` of WASI's C library, compiled to WebAssembly.

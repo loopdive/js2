@@ -1,18 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The texts of values: `str`, `repr`, f-strings and `%`. */
+import { typeText } from "./generics.js";
+import { machineOf } from "./suspension.js";
+import { escapedCode } from "../escapes.js";
 import { refuse } from "../diagnostics.js";
-import { percentParts } from "../percent.js";
+import { aligned, complexText, floatText, fixed, numericText } from "./numeric-text.js";
+import { FORMATS_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { elementsOf, elementsOfView } from "./iteration.js";
 import { calledLater } from "./scalars.js";
 import {
+  type Builtin,
   type Arguments,
   type Dynamic,
-  int,
   isConstant,
   isScalar,
+  isType,
+  type LaterComplex,
   type LaterList,
   ListObject,
   type Scalar,
@@ -21,27 +27,40 @@ import {
   type Value,
 } from "./values.js";
 
+const printers = new WeakMap<Evaluator, Map<Builtin, Builtin>>();
+/** Dispatch tables such as pprint's key their printers by the unbound method. */
+export function builtinRepr(run: Evaluator, owner: Builtin): Builtin {
+  let representations = printers.get(run);
+  if (!representations) printers.set(run, (representations = new Map()));
+  const known = representations.get(owner);
+  if (known) return known;
+  const method: Builtin = {
+    kind: "builtin",
+    name: "__repr__",
+    call: ({ values, keywords }, at) => {
+      if (values.length !== 1 || keywords.size) return raise("TypeError", "__repr__() takes one argument", at);
+      const self = values[0]!;
+      const plain = self.kind === "instance" ? (self.container ?? self.scalarValue ?? self.tupleValue ?? self) : self;
+      if (
+        typeName(plain) !== owner.name &&
+        !(plain.kind === "dict" && ["OrderedDict", "defaultdict"].includes(owner.name))
+      )
+        return raise("TypeError", "descriptor '__repr__' requires a '" + owner.name + "' object", at);
+      return reprOf(run, plain, at);
+    },
+  };
+  representations.set(owner, method);
+  return method;
+}
+
 const isText = (value: Value | undefined): value is Scalar =>
   value?.kind === "str" || (value?.kind === "dynamic" && value.type === "str");
-
-/** The shortest text that reads as the same float, as Python writes it. */
-export function floatText(value: number): string {
-  if (Number.isNaN(value)) return "nan";
-  if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
-  if (Object.is(value, -0)) return "-0.0";
-  const [digits, exponent] = value.toExponential().split("e") as [string, string];
-  const power = Number(exponent);
-  if (power < -4 || power >= 16) return `${digits}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
-  const plain = /e/.test(String(value))
-    ? value.toFixed(-power + digits.replace(/[-.]/g, "").length - 1)
-    : String(value);
-  return plain.includes(".") ? plain : `${plain}.0`;
-}
 
 export function textOf(run: Evaluator, value: Value, at: Node): Scalar {
   if (isText(value)) return value;
   if (isScalar(value) && !isConstant(value)) return laterText(run, value);
   if (value.kind === "instance") {
+    if (value.strValue && value.type.find("__str__") === run.object.find("__str__")) return value.strValue;
     const own = run.special(value, "__str__", [], at);
     if (isText(own)) return own;
     if (own) return raise("TypeError", `__str__ returned non-string (type ${typeName(own)})`, at);
@@ -54,7 +73,25 @@ const laterText = (run: Evaluator, value: Dynamic): Scalar =>
     run.residual.hold("str", run.residual.call("str", [run.residual.of(value)])),
   );
 
+function complexLater({ residual }: Evaluator, z: LaterComplex, spec: string): Scalar {
+  const values = [residual.of(z.real), residual.of(z.imag)];
+  if (spec) values.push(residual.of(str(spec)));
+  return residual.hold("str", residual.callIn(FORMATS_MODULE, spec ? "complex_format" : "complex_repr", values));
+}
+
 export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
+  if (value.kind === "instance" || value.kind === "iterator") {
+    const machine = machineOf(value);
+    if (machine || (value.kind === "instance" && value.type === run.object)) {
+      const address = run.identities.id(value, at);
+      const label =
+        !machine || (value.kind === "iterator" && value.name !== "generator")
+          ? ""
+          : (machine.fn?.qualifiedName ?? "<genexpr>") + " ";
+      if (address.kind === "int")
+        return str("<" + typeName(value) + " object " + label + "at 0x" + address.value.toString(16) + ">");
+    }
+  }
   const several = (items: readonly Value[], open: string, close: string): Scalar =>
     joined(run, [
       str(open),
@@ -62,12 +99,28 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       str(close),
     ]);
   switch (value.kind) {
+    case "generic":
+    case "annotation":
+      return typeText(run, value, at);
     case "str":
       return str(quoted(value.value));
     case "bytes":
       return str("b" + quoted(value.value, true));
     case "bytearray":
       return str("bytearray(b" + quoted(value.value, true) + ")");
+    case "later complex":
+      return complexLater(run, value, "");
+    case "complex":
+      return str(complexText(value, "", at));
+    case "split integer":
+      return run.residual.hold(
+        "str",
+        run.residual.callIn(FORMATS_MODULE, "split_integer_text", [
+          run.residual.of(value.hi),
+          run.residual.of(value.lo),
+        ]),
+      );
+    case "wide":
     case "int":
       return str(String(value.value));
     case "float":
@@ -86,7 +139,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "dict": {
       const [open, close] = value.attributes ? ["OrderedDict(", ")"] : ["", ""];
       if (open && !value.cells.size) return str(open + close);
-      return joined(run, [
+      const rendered = joined(run, [
         str(`${open}{`),
         ...value
           .entries()
@@ -98,7 +151,23 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
           ]),
         str(`}${close}`),
       ]);
+      const factory = value.factory?.get("default_factory");
+      return factory
+        ? joined(run, [str("defaultdict("), reprOf(run, factory, at), str(", "), rendered, str(")")])
+        : rendered;
     }
+    case "method":
+      if (value.callee.kind === "function") {
+        const name = value.callee.properties.get("__qualname__") ?? str(value.callee.qualifiedName);
+        if (name.kind === "str")
+          return joined(run, [str("<bound method " + name.value + " of "), reprOf(run, value.self, at), str(">")]);
+      }
+      break;
+    case "ellipsis":
+      return str("Ellipsis");
+    case "builtin":
+      if (isType(value)) return str(`<class '${value.name}'>`);
+      break;
     case "NotImplementedType":
       return str("NotImplemented");
     case "set":
@@ -116,6 +185,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
       if (value.type === "str") return calledLater(run.residual, "str", "repr", [value]);
       break;
     case "class": {
+      if (run.builtins.get(value.name) === value) return str("<class '" + value.name + "'>");
       const module = value.find("__module__");
       if (module?.kind === "str") return str(`<class '${module.value}.${value.name}'>`);
       if (!value.isFromLibrary) return str(`<class '__main__.${value.name}'>`);
@@ -124,6 +194,7 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "instance": {
       const own = run.special(value, "__repr__", [], at);
       if (isText(own)) return own;
+      if (!own && value.scalarValue) return reprOf(run, value.scalarValue, at);
       if (own) return raise("TypeError", `__repr__ returned non-string (type ${typeName(own)})`, at);
     }
   }
@@ -134,14 +205,20 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
 
 const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
 
-function quoted(text: string, asciiOnly = false): string {
+const escapeCodePoint = (char: string) => escapedCode(char.codePointAt(0)!);
+
+export function asciiOf(run: Evaluator, value: Value, at: Node): Scalar {
+  const repr = reprOf(run, value, at);
+  if (repr.kind !== "str") return refuse("ascii() requires a known representation", at);
+  return str(repr.value.replace(/\P{ASCII}/gu, escapeCodePoint));
+}
+
+export function quoted(text: string, asciiOnly = false): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
   const escaped = [...text].map((char) => {
     if (char === "\\" || char === quote) return `\\${char}`;
     if (asciiOnly ? char >= " " && char <= "~" : char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
-    const code = char.codePointAt(0)!;
-    const [mark, size] = code < 0x100 ? ["x", 2] : code < 0x10000 ? ["u", 4] : ["U", 8];
-    return SHORT_ESCAPES[char] ?? `\\${mark}${code.toString(16).padStart(size as number, "0")}`;
+    return SHORT_ESCAPES[char] ?? escapeCodePoint(char);
   });
   return quote + escaped.join("") + quote;
 }
@@ -166,11 +243,20 @@ const SPEC = /^(?:(.)?([<>^]))?([+ ])?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?$
 export function formatted(run: Evaluator, value: Value, spec: string, at: Node): Scalar {
   const own = run.special(value, "__format__", [str(spec)], at);
   if (isText(own)) return own;
-  if (!spec) return textOf(run, value, at);
+  if (own) return raise("TypeError", `__format__ must return a str, not ${typeName(own)}`, at);
+  if (!spec || (value.kind === "wide" && spec === "d")) return textOf(run, value, at);
+  if (value.kind === "wide" && ["x", "X", "b", "o"].includes(spec)) {
+    const rendered = value.value.toString(spec === "b" ? 2 : spec === "o" ? 8 : 16);
+    return str(spec === "X" ? rendered.toUpperCase() : rendered);
+  }
+  if (value.kind === "instance" && value.scalarValue) value = value.scalarValue;
+  if (value.kind === "later complex") return complexLater(run, value, spec);
+  if (value.kind === "complex") return str(complexText(value, spec, at));
   if (!isScalar(value)) return refuse(`a format of a ${typeName(value)} is not supported`, at);
   if (!isConstant(value)) return laterFormatted(run, value, spec);
   const [, fill = " ", align, sign = "", zero, width, separator, precision, type] =
     SPEC.exec(spec) ?? refuse(`the format '${spec}' is not supported`, at);
+  if (Number(precision) > 1000 || Number(width) > 1000000) return refuse("numeric format is too large", at);
   if (zero && separator) refuse("zeros with a separator are not supported", at);
   const body = formattedNow(
     value,
@@ -185,10 +271,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (zero && !align)
     return str(signed.replace(/^([-+ ]?)(.*)$/, (_, first, rest) => first + rest.padStart(size - first.length, "0")));
   const side = align ?? (value.kind === "str" ? "<" : ">");
-  if (side === "<") return str(signed.padEnd(size, fill));
-  if (side === ">") return str(signed.padStart(size, fill));
-  const before = Math.floor(Math.max(0, size - signed.length) / 2);
-  return str((fill.repeat(before) + signed).padEnd(size, fill));
+  return str(aligned(signed, size, fill, side));
 }
 
 /** The program that is left does it (`formats.ts`). */
@@ -218,6 +301,15 @@ function formattedNow(
     separator ? text.replace(/^-?\d+/, (digits) => digits.replace(/\B(?=(\d{3})+$)/g, separator)) : text;
   if (type === undefined && precision === undefined && value.kind !== "float") return grouped(String(number));
   switch (type) {
+    case "b":
+    case "o":
+    case "x":
+    case "X": {
+      if (value.kind === "float" || precision !== undefined || separator === ",") break;
+      const digits = number.toString(type === "b" ? 2 : type === "o" ? 8 : 16);
+      const text = type === "X" ? digits.toUpperCase() : digits;
+      return separator ? text.replace(/\B(?=(?:[0-9a-fA-F]{4})+$)/g, separator) : text;
+    }
     case "d":
       if (value.kind !== "float") return grouped(String(number));
       break;
@@ -225,42 +317,25 @@ function formattedNow(
     case "%":
       return grouped(fixed(type === "%" ? number * 100 : number, precision ?? 6)) + (type === "%" ? "%" : "");
     case "e":
-      return exponential(number, precision ?? 6, at);
+    case "E":
+    case "F":
+    case "g":
+    case "G":
+      return grouped(numericText(number, type, precision ?? 6));
   }
   return refuse(`the format '${spec}' is not supported`, at);
-}
-
-/** 50 digits behind those of the result that lie in the middle between two results. */
-const TIE = /50{49}$/;
-
-function exponential(value: number, digits: number, at: Node): string {
-  if (!Number.isFinite(value)) return floatText(value);
-  if (digits > 50 || TIE.test(value.toExponential(digits + 50).replace(/e.*$/, "")))
-    return refuse("this format of this number is not supported", at);
-  return value.toExponential(digits).replace(/e([-+])(\d)$/, "e$10$2");
-}
-
-/** With the digits of the exact value, of which `toFixed` gives as many as it is asked for. */
-export const fixed = (value: number, digits: number): string =>
-  Number.isFinite(value) ? (Object.is(value, -0) ? "-" : "") + roundedHalfEven(value, digits) : floatText(value);
-
-/** `toFixed` rounds a tie away from zero, Python to the even digit. */
-function roundedHalfEven(value: number, digits: number): string {
-  // From here on `toFixed` answers with an exponent.
-  if (Math.abs(value) >= 1e21) return String(BigInt(value)) + (digits ? `.${"0".repeat(digits)}` : "");
-  const rounded = value.toFixed(digits);
-  if (digits > 50) return rounded;
-  const exact = value.toFixed(Math.min(100, digits + 50));
-  const tail = exact.slice(exact.length - 50);
-  if (!TIE.test(tail)) return rounded;
-  const shorter = exact.slice(0, exact.length - 50).replace(/\.$/, "");
-  return /[02468]$/.test(shorter) ? shorter : rounded;
 }
 
 const FIELD = /\{\{|\}\}|\{(\w*)(?:!([rs]))?(?::([^{}]*))?\}|[{}]/g;
 
 /** `text.format(...)` with fields that are a name, a number or nothing. */
-export function filled(run: Evaluator, text: string, { values, keywords }: Arguments, at: Node): Scalar {
+export function filled(
+  run: Evaluator,
+  text: string,
+  { values, keywords }: Arguments,
+  at: Node,
+  field?: (name: string) => Value,
+): Scalar {
   const parts: Scalar[] = [];
   let [end, next] = [0, 0];
   for (const match of text.matchAll(FIELD)) {
@@ -271,8 +346,9 @@ export function filled(run: Evaluator, text: string, { values, keywords }: Argum
     else if (name === undefined) refuse("this field in a text for format() is not supported", at);
     else {
       const isNumber = /^\d*$/.test(name);
+      if (isNumber && field) return raise("ValueError", "Format string contains positional fields", at);
       if (isNumber && name && next) refuse("fields with and without a number are not supported together", at);
-      const value = isNumber ? values[name ? Number(name) : next++] : keywords.get(name);
+      const value = isNumber ? values[name ? Number(name) : next++] : field ? field(name) : keywords.get(name);
       if (!value && !isNumber) return run.raiseText("KeyError", str(quoted(name)), at, { args: [str(name)] });
       if (!value)
         return raise("IndexError", `Replacement index ${name || next - 1} out of range for positional args tuple`, at);
@@ -281,21 +357,4 @@ export function filled(run: Evaluator, text: string, { values, keywords }: Argum
     }
   }
   return joined(run, [...parts, str(text.slice(end))]);
-}
-
-/** `text % values` */
-export function percentFormatted(run: Evaluator, text: string, value: Value, at: Node): Scalar {
-  const values = value.kind === "tuple" ? [...value.items] : [value];
-  const parts = percentParts(text, at).map((part) => {
-    if (typeof part === "string") return str(part);
-    const given = values.shift() ?? refuse("not enough arguments for format string", at);
-    const { code, spec } = part;
-    const isNumeral = code !== "s" && code !== "r";
-    const next = (isNumeral && run.special(given, code === "d" ? "__int__" : "__float__", [], at)) || given;
-    if (!isNumeral) return formatted(run, (code === "s" ? textOf : reprOf)(run, next, at), spec, at);
-    const isInt = next.kind === "float" && spec.endsWith("d");
-    return formatted(run, isInt ? int(Math.trunc(next.value)) : next, spec, at);
-  });
-  if (values.length) refuse("not all arguments converted during string formatting", at);
-  return joined(run, parts);
 }
