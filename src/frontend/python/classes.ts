@@ -7,12 +7,15 @@ import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { EXTERNREF, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+import { EXTERNREF, hasHash, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+
+/** They take the instance and another one. */
+const COMPARISONS: readonly string[] = ["__eq__", "__lt__", "__le__", "__gt__", "__ge__"];
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 export const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__init__", "None"],
-  ["__lt__", "bool"],
+  ...COMPARISONS.map((name) => [name, "bool"] as const),
   ["__str__", "str"],
   ["__repr__", "str"],
   ...NUMBER_METHODS,
@@ -60,6 +63,20 @@ export class InstanceType extends ReferenceType {
   /** Its instances only hold the object of another language that they stand for. */
   get isForeign(): boolean {
     return this.definition.isForeign === true;
+  }
+
+  private isAsked = false;
+
+  /** Whether its class and all fields that count have a hash; an instance in one of its own fields says nothing new. */
+  override get canBeKey(): boolean {
+    const { hashed } = this.definition.data ?? {};
+    if (!hashed || this.isAsked) return this.isAsked;
+    this.isAsked = true;
+    try {
+      return hashed.every((name) => hasHash(this.field(name)!));
+    } finally {
+      this.isAsked = false;
+    }
   }
 
   knows(field: string): boolean {
@@ -120,9 +137,9 @@ export class InstanceType extends ReferenceType {
       (typeof returns === "string" || definition.returns)
     )
       refuse(`${name} has to return ${result}`, definition);
-    if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
+    if (COMPARISONS.includes(name) && (parameters.length !== 2 || parameters[1] !== this))
       refuse(`${name} takes the instance and another ${this}`, definition);
-    if (name !== "__init__" && name !== "__lt__" && parameters.length > 1)
+    if (name !== "__init__" && !COMPARISONS.includes(name) && parameters.length > 1)
       refuse(`${name} takes the instance alone`, definition);
   }
 

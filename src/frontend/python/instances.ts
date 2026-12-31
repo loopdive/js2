@@ -4,8 +4,9 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
-import { truthConstant } from "./constants.js";
+import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
+import { DATACLASSES_MODULE } from "./library.js";
 import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
 import { isCounted, isList, ownStorage, type ValueType } from "./types.js";
@@ -27,9 +28,9 @@ export const present = (body: PythonBody, value: InstanceValue): InstanceValue =
   id: structOf(body.builder, value.id, value.type),
 });
 
-/** `value` after a check; `failure` raises what Python says about the attribute `name` of None. */
-function checked(body: PythonBody, value: InstanceValue, failure: string, name: string): InstanceValue {
-  if (!isPresent(body, value)) body.failIf(body.builder.emitRefIsNull(value.id), failure, name);
+/** `value` after a check; for None, `failure` raises what Python says `about` it, such as the name of an attribute. */
+export function checked(body: PythonBody, value: InstanceValue, failure: string, about: string): InstanceValue {
+  if (!isPresent(body, value)) body.failIf(body.builder.emitRefIsNull(value.id), failure, about);
   return present(body, value);
 }
 
@@ -64,7 +65,15 @@ export function readField(body: PythonBody, object: PythonValue, name: string, a
   return { ...body.shared(type, id), place: instance.type.placeOf(name) };
 }
 
-export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
+/** `isOwn`: the `__init__` that Python writes does it, also for a class whose instances do not change. */
+export function writeField(
+  body: PythonBody,
+  object: PythonValue,
+  name: string,
+  value: PythonValue,
+  at: Node,
+  isOwn = false,
+): void {
   const { instance, type } = fieldOf(body, object, name, at);
   const { isForeign } = instance.type;
   const held = isForeign ? forTypeScript(value, type) : value;
@@ -73,6 +82,10 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   if (isForeign) {
     const setter = instance.type.accessor("set", name) ?? refuse(`'${name}' cannot be changed`, at);
     body.call(setter, [owner, held], at);
+    return;
+  }
+  if (instance.type.definition.data?.isFrozen && !isOwn) {
+    body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);
     return;
   }
   const { builder } = body;

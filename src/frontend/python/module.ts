@@ -5,6 +5,7 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
+import { withoutDecorator } from "./dataclasses.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
 import type { LambdaType } from "./lambda-type.js";
@@ -431,7 +432,8 @@ export class PythonModule {
     return made;
   }
 
-  private define(definition: Definition, name = definition.name): void {
+  private define(given: Definition, name = given.name): void {
+    const definition = given.kind === "class" ? withoutDecorator(this, given) : given;
     if (this.isOwnFunction(name)) refuse(`'${name}' is defined twice`, definition);
     this.definitions.set(name, definition);
     if (definition.kind === "function")

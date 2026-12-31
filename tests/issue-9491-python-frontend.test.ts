@@ -16,6 +16,7 @@ const FIXTURES = [
   "algorithms",
   "angles",
   "classes",
+  "data-classes",
   "dictionaries",
   "exceptions",
   "iteration-rules",

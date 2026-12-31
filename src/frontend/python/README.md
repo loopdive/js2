@@ -55,12 +55,12 @@ line and the reason. Known differences:
 - The code has to be valid Python; not every syntax error is reported.
 
 Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+classes with `__init__`, `__str__`, `__repr__`, `__eq__`, `__lt__` and its siblings, and methods; `@dataclass`; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
 generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
+other decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -658,9 +658,16 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
+| `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `KW_ONLY`, `metadata`, a base class |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+
+A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it
+(`dataclasses.ts`), before any type is known, so its speed is that of a class written by hand. A `default_factory` is a function that a call without that argument asks. With
+`frozen=True` (or `unsafe_hash=True`) its instances can be keys of a dictionary and elements of a set, if its fields can; such a set has an order of its
+own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of `__init__` and cannot have a variable with the
+name of another field.
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.

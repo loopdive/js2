@@ -180,6 +180,8 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** `standard` makes a new value for each call. */
+  readonly isMade?: boolean;
   /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
   readonly changes?: boolean;
 }
@@ -232,6 +234,15 @@ export interface ClassDefinition extends Node, DefinitionName {
   readonly classKeywords?: ExpressionOf<"call">["keywords"];
   /** All of its code, in order. */
   readonly body?: readonly Statement[];
+  /** Present for a `@dataclass`, whose methods are among the others (`dataclasses.ts`). */
+  readonly data?: {
+    readonly isFrozen: boolean;
+    /** Python wrote the four methods for its order, or `__init__`. */
+    readonly isOrdered: boolean;
+    readonly isInitialized: boolean;
+    /** The fields that its hash comes from; undefined if it has none. */
+    readonly hashed: readonly string[] | undefined;
+  };
 }
 
 export type Definition = FunctionDefinition | ClassDefinition;

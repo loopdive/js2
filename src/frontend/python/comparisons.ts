@@ -9,7 +9,7 @@ import { truthConstant } from "./constants.js";
 import { ITERABLES_MODULE } from "./library.js";
 import { isListValue } from "./lists.js";
 import { refuse } from "./diagnostics.js";
-import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
+import { type InstanceValue, isInstanceValue, isNotNone, isPresent, isSame, present } from "./instances.js";
 import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
@@ -27,7 +27,7 @@ import { comparedExactly } from "./objects/integers.js";
 import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf } from "./type-names.js";
-import { irTypeOf, isInt, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
+import { irTypeOf, isInt, isList, isNumeric, OBJECT, partsOf, type ValueType } from "./types.js";
 
 export function comparison(
   body: PythonBody,
@@ -90,14 +90,15 @@ function equal(
   const isNegated = operator === "!=";
   if (hasAnyOutside(body, left, right)) return unless(body, isNegated, askAny(body, "_same", [left, right], at).id);
   if (left.type === "str" && right.type === "str") return body.builder.emitStringEq(left.id, right.id, isNegated);
-  // Without __eq__, two instances are equal if they are the same.
   if (isInstanceValue(left) && left.type === right.type)
-    return unless(body, isNegated, isSame(body, left, { ...right, type: left.type }));
+    return unless(body, isNegated, equalInstances(body, left, { ...right, type: left.type }, at));
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   const tuples = alikeTuples(body, left, right);
   if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
-  if (isListValue(left) && left.type === right.type)
+  if (isListValue(left) && left.type === right.type) {
+    requireEquality(body, left.type.element, at);
     return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
+  }
   if (isListValue(left) && isListValue(right))
     return unless(body, isNegated, body.callLibrary(ITERABLES_MODULE, "_have_same", [left, right], at)!.id);
   if (isDictValue(left) && isDictValue(right))
@@ -149,8 +150,10 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   const value = isDict(type) || isList(type) ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
-  if (isListValue(container) && value.type === container.type.element)
+  if (isListValue(container) && value.type === container.type.element) {
+    requireEquality(body, value.type, at);
     return body.callListPrelude("_contains", container, value).id;
+  }
   if (container.type === "str" && value.type === "str") return body.callPrelude("_text_contains", container, value).id;
   if (isTupleValue(container)) {
     const element = elementsOf(body, container);
@@ -228,7 +231,7 @@ function orderedElements(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
-  const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator);
+  const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator).some(Boolean);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
   raiseForOperator(body, "_no_order", operator, [left, right], at);
   return truthConstant(body, false).id;
@@ -247,11 +250,38 @@ function kindOf(type: ValueType): string {
   return isInstance(type) ? "instance" : nameOf(type);
 }
 
-/** The method that can answer `operator` for two instances of `type`. */
-const orderOf = (type: InstanceType, operator: OrderComparison): PythonFunction | undefined =>
-  operator === "<" || operator === ">" ? type.special("__lt__") : undefined;
+/** The prelude compares the elements of lists, at no place in the program: here is the one that needs it. */
+function requireEquality(body: PythonBody, type: ValueType, at: Node): void {
+  const method = isInstance(type) && type.special("__eq__");
+  if (method) body.useOfCallee(method, at);
+  else if (!isInstance(type)) for (const each of partsOf(type)) requireEquality(body, each, at);
+}
 
-/** The order of two instances; undefined if their class has none. */
+/** Without `__eq__`, two instances are equal if they are the same. None leaves the answer to the other one. */
+function equalInstances(body: PythonBody, left: InstanceValue, right: InstanceValue, at: Node): IrValueId {
+  const method = left.type.special("__eq__");
+  if (!method) return isSame(body, left, right);
+  const ask = (one: InstanceValue, other: InstanceValue): IrValueId =>
+    callSpecial(body, method, [present(body, one), other], at).id;
+  const unlessNone = (one: InstanceValue, other: InstanceValue, otherwise: () => IrValueId): IrValueId =>
+    isPresent(body, one)
+      ? ask(one, other)
+      : body.choose("bool", isNotNone(body, one), () => ask(one, other), otherwise).id;
+  return unlessNone(left, right, () => unlessNone(right, left, () => truthConstant(body, true).id));
+}
+
+const METHODS = {
+  "<": ["__lt__", "__gt__"],
+  "<=": ["__le__", "__ge__"],
+  ">": ["__gt__", "__lt__"],
+  ">=": ["__ge__", "__le__"],
+} as const satisfies Record<OrderComparison, readonly [string, string]>;
+
+/** The methods of the left and of the right one of two instances that can answer `operator`. */
+const orderOf = (type: InstanceType, operator: OrderComparison): readonly (PythonFunction | undefined)[] =>
+  METHODS[operator].map((name) => type.special(name));
+
+/** The order of two instances; undefined if their class has none. Python asks the right one if the left one cannot tell. */
 function ordered(
   body: PythonBody,
   operator: OrderComparison,
@@ -259,13 +289,26 @@ function ordered(
   right: InstanceValue,
   at: Node,
 ): IrValueId | undefined {
-  const method = orderOf(left.type, operator);
-  if (!method) return undefined;
-  // Without `__gt__`, Python asks the right one whether it is less.
-  const [asked, other] = operator === "<" ? [left, right] : [right, left];
-  if (!isPresent(body, asked))
-    body.rarely(body.builder.emitRefIsNull(asked.id), () =>
-      raiseForOperator(body, "_no_order", operator, [left, right], at),
-    );
-  return callSpecial(body, method, [present(body, asked), other], at).id;
+  const [ofLeft, ofRight] = orderOf(left.type, operator);
+  if (!ofLeft && !ofRight) return undefined;
+  const requirePresent = (value: InstanceValue): void => {
+    if (!isPresent(body, value))
+      body.rarely(body.builder.emitRefIsNull(value.id), () =>
+        raiseForOperator(body, "_no_order", operator, [left, right], at),
+      );
+  };
+  const ask = (method: PythonFunction, one: InstanceValue, other: InstanceValue): IrValueId =>
+    callSpecial(body, method, [present(body, one), other], at).id;
+  const askRight = (): IrValueId => {
+    requirePresent(right);
+    return ask(ofRight!, right, left);
+  };
+  if (!ofLeft) return askRight();
+  const isOfPython = left.type.definition.data?.isOrdered;
+  if (ofRight && !isOfPython && !isPresent(body, left))
+    return body.choose("bool", isNotNone(body, left), () => ask(ofLeft, left, right), askRight).id;
+  requirePresent(left);
+  // The methods that Python writes take no None.
+  if (isOfPython) requirePresent(right);
+  return ask(ofLeft, left, right);
 }

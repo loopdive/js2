@@ -48,7 +48,7 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
             const { initialization, self } = own;
             const { type } = initialization;
             if (!type.knows(name)) defineField(type, name, value.type, target);
-            storeField(body, self, name, value, target);
+            storeField(body, self, name, value, target, true);
             body.bind(initialization.keyOf(name));
           },
         };
@@ -77,8 +77,15 @@ function defineField(type: InstanceType, name: string, first: ValueType, at: Nod
   else type.defineField(name, first, at);
 }
 
-function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
-  writeField(body, object, name, fieldValue(body, object.type, name, value), at);
+function storeField(
+  body: PythonBody,
+  object: PythonValue,
+  name: string,
+  value: PythonValue,
+  at: Expression,
+  isOwn = false,
+): void {
+  writeField(body, object, name, fieldValue(body, object.type, name, value), at, isOwn);
 }
 
 function fieldValue(body: PythonBody, owner: ValueType, name: string, value: PythonValue): PythonValue {
