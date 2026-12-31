@@ -55,3 +55,8 @@ the second row 12.4 ms, so the loop is in the library now. The small command gre
 
 The shared memory does not exist while a start runs ahead (#10749), so a module that makes a text of bytes while it loads stops
 the start there.
+
+The speed guard of the merge queue stopped the first version: Octane's crypto took 1.27 times as long. Not the decoder did
+that. The stored web library had not been written again since #10718 put `drawBelow`, which counts in BigInt, beside
+`fillRandomly`; writing it for this change brought BigInt into every program that asks for random bytes. `drawBelow` is a
+module of its own now (`src/stdlib/cryptography/random-number.ts`), and crypto compiles to the same bytes as on main.
