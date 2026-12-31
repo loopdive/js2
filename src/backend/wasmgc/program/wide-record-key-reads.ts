@@ -25,9 +25,12 @@ import {
 } from "./wide-record-places.js";
 import { firstTableRead, tableKeyRead } from "./wide-record-tables.js";
 
-/** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
+/**
+ * A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. A probe
+ * takes neither, and its null leaves the read to the Get behind it.
+ */
 interface GeneralRead extends GeneralAccess {
-  readonly kind: "fused" | "get";
+  readonly kind: "fused" | "get" | "probe";
 }
 
 const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
@@ -76,11 +79,12 @@ export function wideKeyFallback(
   const ask = (funcIdx: number): NeutralInstr[] => [
     get(OBJECT),
     get(KEY),
-    general.kind === "fused" ? n(0) : get(OBJECT),
+    ...(general.kind === "probe" ? [] : [general.kind === "fused" ? n(0) : get(OBJECT)]),
     { op: "call", funcIdx },
   ];
   const table = tableKeyRead(d, 3 + locals.length);
-  const access = { kind: "get", get: calls.get, receiver: OBJECT } as const;
+  const isProbe = general.kind === "probe";
+  const access = isProbe ? ({ kind: "probe" } as const) : ({ kind: "get", get: calls.get, receiver: OBJECT } as const);
   return {
     name: "__module_cold_chunk_wide_key",
     typeIdx,
@@ -99,7 +103,7 @@ export function wideKeyFallback(
         ]),
       ],
       ask(general.index),
-      [table.body, ...ask(general.ordinary)],
+      isProbe ? ask(general.ordinary) : [table.body, ...ask(general.ordinary)],
     ),
   };
 }
@@ -123,6 +127,7 @@ export const placedRead = (
   },
   keyOf: (code) => (row, start) => {
     const [object, key, last] = [row - 3, row - 2, row - 1];
+    if (kind === "probe") return last >= start ? last : undefined;
     if (kind === "fused") return key >= start && code.is(last, "i32.const") ? key : undefined;
     return object >= start && code.sameLocal(object, last) ? key : undefined;
   },

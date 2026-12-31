@@ -9,6 +9,7 @@ import type { GlobalVariableSlots } from "./global-variable-cells.js";
 import { globalVariableSlots } from "./global-variable-slots.js";
 import { stringMethodSlots } from "./string-method-slots.js";
 import { layoutOpportunities } from "./layout-opportunities.js";
+import { recordOperations } from "./record-operations.js";
 import type { NativeReceiverSlots, RecordField } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -288,6 +289,7 @@ interface Population {
   readonly closurePlan: NativeClosureDeclarationPlan;
   readonly sourceTypes?: NativeSourceClosureTypes;
 }
+export type RealmKernel = ReturnType<typeof reserveKernelResources>;
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly input: NativeStringValueReservationInput;
@@ -296,7 +298,7 @@ interface Owner {
   readonly requirements: NativeRealmRequirements;
   readonly strings: NativeStringValueReservations;
   population?: Population;
-  kernel?: ReturnType<typeof reserveKernelResources>;
+  kernel?: RealmKernel;
   /** The reserved realm's enumeration, which its completed slots report. */
   inventory?: ReturnType<typeof nativeRealmReservationInventory>;
   phase: "foundation" | "reserving-kernel" | "reserved" | "filling" | "complete" | "failed";
@@ -1232,34 +1234,24 @@ export function requireCompletedNativeRuntimeSlots(
       createWithPrototype: tx.physicalIndex(k.storage.createWithPrototype),
     };
   const set = intrinsicIndex("js.object.set");
-  const constructible = intrinsicIndex("js.object.is-constructor");
-  const dynamic = number?.dynamicValues;
-  const construction =
-    k && values && constructible !== undefined && dynamic?.isFunction && dynamic.isString && dynamic.isUndefined
-      ? {
-          constructible,
-          closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
-          isOrdinary: intrinsicIndex("js.object.is-ordinary-carrier"),
-          isFunction: tx.physicalIndex(dynamic.isFunction),
-          isUndefined: tx.physicalIndex(dynamic.isUndefined),
-          primitive: new Set(
-            tx.physicalIndices([dynamic.isString, values.functions.isNumber, k.booleans.isBoolean, k.bigints.isBigInt]),
-          ),
-        }
-      : undefined;
   const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const ownElements = (listed: RecordField) => {
     const helper = k && nativeSourceObjectHelper(tx, k.sourceObjects, OWN_ELEMENTS[listed]);
     return helper && tx.physicalIndex(helper);
   };
+  const operations = k && recordOperations(tx, pack, k, intrinsicIndex);
   const records =
-    create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
+    operations &&
+    create !== undefined &&
+    set !== undefined &&
+    initFunctions.length > 0 &&
+    prototypeKey?.kind === "global"
       ? {
+          ...operations,
           create,
           fresh,
           initFunctions,
-          construction,
           closure: k &&
             sourceTypes?.closures && {
               root: sourceTypes.closures.root.typeIndex,
@@ -1267,15 +1259,8 @@ export function requireCompletedNativeRuntimeSlots(
               source: sourceClosureOrdinal(k.kernel),
             },
           prototypeKey: tx.physicalIndex(prototypeKey.global),
-          copy: intrinsicIndex("js.object.try-copy-own-data"),
-          copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
-          replace: intrinsicIndex("js.object.try-replace-data-pair"),
-          fieldRead: intrinsicIndex("js.object.try-element-field-read"),
-          ownWrite: intrinsicIndex("js.object.try-write-own-data"),
           ownElements: { keys: ownElements("keys"), values: ownElements("values") },
           set,
-          define: element,
-          undefinedGlobal: tx.physicalIndex(values.globals.undefined),
           objectPrototype: k && tx.physicalIndex(k.kernel.globals.objectPrototype),
         }
       : undefined;
@@ -1291,6 +1276,7 @@ export function requireCompletedNativeRuntimeSlots(
   const batchElement = recordsOnly ? element : undefined;
   const usesLayout =
     (receiver && (methods || records || cursors.length > 0)) ||
+    operations?.parser !== undefined ||
     hintedLookups.length > 0 ||
     intrinsicIndices(arrayMethodFeatures).length > 0 ||
     (k?.arrays && pack?.requirements.description.intrinsics.some(isArrayMethod));
@@ -1325,7 +1311,8 @@ export function requireCompletedNativeRuntimeSlots(
               fields: firstSlot(k.layouts.object),
               element: batchElement,
               boxNumber: values && tx.physicalIndex(values.functions.boxNumber),
-              undefinedValue: dynamic?.undefinedValue && tx.physicalIndex(dynamic.undefinedValue),
+              undefinedValue:
+                number?.dynamicValues?.undefinedValue && tx.physicalIndex(number?.dynamicValues.undefinedValue),
               stringWrapper: k.wrappers?.layouts.types.String.typeIndex,
               keyLists: layouts?.keyLists,
             },
@@ -1352,6 +1339,7 @@ export function requireCompletedNativeRuntimeSlots(
       usesLayout && {
         receiverLayout: {
           records: receiver ? records : undefined,
+          recordOperations: receiver || operations?.parser ? operations : undefined,
           collectionSizes: k.collections && collectionSizeSlots(tx, k.kernel, k.collections),
           recordsOnly,
           ...(hintedLookups.length > 0 && { hintedLookups }),

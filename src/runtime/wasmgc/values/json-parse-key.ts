@@ -1,14 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#9239) The property names of a JSON text. Most texts repeat a few names, so one parse keeps the strings it made, each
- * in the place its hash gives, and a name it finds again costs no new string and no second hash.
- *
- * (#9623) A parse starts with the program's own literals in these places. An object's key is then the very string by
- * which the program reads it, so the read compares two references instead of two texts and uses the key's place in the table.
- */
-import { NAME_HASH, nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+/** (#9239, #9623) How a parse reads a name, with the strings of `json-names.ts`. */
+import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
 import { NO_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
@@ -27,55 +20,32 @@ import {
   recordSet,
 } from "./emit-idioms.js";
 import { JSON_CURSOR_FIELD } from "./json-parse-bodies.js";
-import {
-  HASHED_STRING_HASH_FIELD,
-  NATIVE_STR_FIELD_DATA,
-  NATIVE_STR_FIELD_LEN,
-  type NativeStringLayout,
-} from "./string-layouts.js";
 
-/** A power of two. */
-const KEPT_NAMES = 64;
+import { type JsonNames, KEPT_NAMES, type NameStrings } from "./json-names.js";
+
 const QUOTE = 34;
 const BACKSLASH = 92;
-
-/** Hashed strings all, but the type of a literal's global says only that it is a flat one. */
-export const createJsonNamesType = (nativeStrTypeIdx: TypeHandle): TypeDef => ({
-  kind: "array",
-  name: "$JsonNames",
-  element: nullableRef(nativeStrTypeIdx),
-  mutable: true,
-});
-
-/** The global whose names a parse starts with; `literals` are the program's texts with their global, the first ones first. */
-export function programNames(
-  strings: Pick<NativeStringLayout, "nativeStrTypeIdx">,
-  names: TypeHandle,
-  literals: Iterable<readonly [text: string, global: number]>,
-): NeutralInstr[] {
-  const places = new Map<number, number>();
-  for (const [text, global] of literals) {
-    const place = nativeStringLiteralHash(text) & (KEPT_NAMES - 1);
-    if (!places.has(place)) places.set(place, global);
-  }
-  return [
-    ...Array.from({ length: KEPT_NAMES }, (_, place): NeutralInstr => {
-      const global = places.get(place);
-      return global === undefined
-        ? { op: "object.null", type: strings.nativeStrTypeIdx }
-        : { op: "global.get", index: global };
-    }),
-    { op: "sequence.new_fixed", type: names, length: KEPT_NAMES },
-  ];
-}
-
+/** Longer names are not kept: a program would hold on to texts that it no longer needs. */
+const LONGEST_KEPT = 64;
+/**
+ * Keeping a name costs more than making it, so a text whose names never come again must not replace the kept ones. A name
+ * found again earns one, and a name that is kept costs `price`. After `retry` names that were not kept there is `start`
+ * again.
+ */
+export const NAME_CREDIT = { start: 512, most: 512, price: 8, retry: -256 } as const;
 /** `(cursor) -> string`: the name at the cursor, which goes behind it. `string` reads a name with an escape or an error. */
 export function buildJsonParseKey(d: {
   readonly cursor: TypeHandle;
-  readonly namesField: number;
-  readonly names: TypeHandle;
-  readonly programNames: number;
-  readonly strings: Pick<NativeStringLayout, "hashedStrTypeIdx" | "nativeStrDataTypeIdx">;
+  readonly hashesType: TypeHandle;
+  /** Begins with {@link noKeptNames}. */
+  readonly kept: JsonNames;
+  /** {@link programNames}. */
+  readonly spelled: JsonNames;
+  /** The global that begins with {@link NAME_CREDIT}. */
+  readonly credit: number;
+  readonly strings: NameStrings;
+  /** {@link buildJsonNameTest}. */
+  readonly isName: FuncHandle;
   readonly string: FuncHandle;
 }): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { hashedStrTypeIdx: hashed, nativeStrDataTypeIdx: units } = d.strings;
@@ -88,8 +58,7 @@ export function buildJsonParseKey(d: {
     unit: i32Local("unit"),
     hash: i32Local("hash"),
     length: i32Local("length"),
-    index: i32Local("index"),
-    names: { name: "names", type: nullableRef(d.names) },
+    place: i32Local("place"),
     known: { name: "known", type: nullableRef(hashed) },
     text: { name: "text", type: nullableRef(units) },
   });
@@ -99,7 +68,6 @@ export function buildJsonParseKey(d: {
     ...index,
     { op: "sequence.get_unsigned", type: units },
   ];
-  const place: NeutralInstr[] = [get(at.names), get(at.hash), n(KEPT_NAMES - 1), { op: "i32.and" }];
   /** Leaves the block `depth` blocks out unless a code unit is left, which goes to `unit`. */
   const next = (depth: number): NeutralInstr[] => [
     get(at.position),
@@ -157,48 +125,87 @@ export function buildJsonParseKey(d: {
     { op: "i32.or" },
     set(at.hash),
   ];
-  const inText: NeutralInstr[] = [get(at.start), get(at.index), { op: "i32.add" }];
-  const whileInside = (depth: number): NeutralInstr[] => [
-    get(at.index),
-    get(at.length),
-    { op: "i32.ge_u" },
-    { op: "br_if", depth },
+  /** The two places of a hash among the kept names. */
+  const first: NeutralInstr[] = [get(at.hash), n(KEPT_NAMES - 1), { op: "i32.and" }];
+  const second: NeutralInstr[] = [...first, n(1), { op: "i32.xor" }];
+  const hashAt = ({ hashes }: JsonNames, place: readonly NeutralInstr[]): NeutralInstr[] => [
+    { op: "global.get", index: hashes },
+    ...place,
+    { op: "sequence.get", type: d.hashesType },
   ];
-  const kept: NeutralInstr = {
-    op: "block",
-    blockType: { kind: "empty" },
-    body: [
-      ...place,
-      { op: "sequence.get", type: d.names },
-      { op: "object.as", type: hashed, nullable: true },
-      tee(at.known),
-      { op: "object.is_null" },
-      { op: "br_if", depth: 0 },
-      get(at.known),
-      recordGet(hashed, HASHED_STRING_HASH_FIELD),
-      get(at.hash),
-      { op: "i32.ne" },
-      get(at.known),
-      recordGet(hashed, NATIVE_STR_FIELD_LEN),
-      get(at.length),
-      { op: "i32.ne" },
-      { op: "i32.or" },
-      { op: "br_if", depth: 0 },
-      get(at.known),
-      recordGet(hashed, NATIVE_STR_FIELD_DATA),
-      set(at.text),
-      blockLoop<NeutralInstr>([
-        ...whileInside(1),
-        ...unitAt(at.text, [get(at.index)]),
-        ...unitAt(at.data, inText),
-        { op: "i32.ne" },
-        { op: "br_if", depth: 2 },
-        ...increment(at.index),
-        { op: "br", depth: 0 },
+  const nameAt = ({ type, global }: JsonNames, place: readonly NeutralInstr[]): NeutralInstr[] => [
+    { op: "global.get", index: global },
+    ...place,
+    { op: "sequence.get", type },
+  ];
+  const keep = (
+    place: readonly NeutralInstr[],
+    name: readonly NeutralInstr[],
+    hash: readonly NeutralInstr[],
+  ): NeutralInstr[] => [
+    ...[{ op: "global.get", index: d.kept.global } as const, ...place, ...name],
+    { op: "sequence.set", type: d.kept.type },
+    ...[{ op: "global.get", index: d.kept.hashes } as const, ...place, ...hash],
+    { op: "sequence.set", type: d.hashesType },
+  ];
+  const remember: NeutralInstr[] = [
+    ...keep(second, nameAt(d.kept, first), hashAt(d.kept, first)),
+    ...keep(first, [get(at.known)], [get(at.hash)]),
+  ];
+  const knownName: NeutralInstr[] = [get(at.known), { op: "object.non_null" }];
+  /** Answers the name of `names` at `place`, whose hash is the sought one, if it is the name. */
+  const answerName = (names: JsonNames, place: readonly NeutralInstr[], before: readonly NeutralInstr[]) => [
+    ...nameAt(names, place),
+    { op: "object.as", type: hashed, nullable: true } as const,
+    ...[tee(at.known), get(at.data), get(at.start), get(at.length), { op: "call", funcIdx: d.isName } as const],
+    ifEmpty<NeutralInstr>([...before, ...answer(knownName)]),
+  ];
+  const credit: NeutralInstr = { op: "global.get", index: d.credit };
+  const setCredit: NeutralInstr = { op: "global.set", index: d.credit };
+  const earn: NeutralInstr[] = [
+    ...[credit, credit, n(NAME_CREDIT.most), { op: "i32.lt_s" } as const, { op: "i32.add" } as const],
+    setCredit,
+  ];
+  const spend = (amount: number): NeutralInstr[] => [credit, n(amount), { op: "i32.sub" }, setCredit];
+  const pay: NeutralInstr[] = [
+    ...[credit, n(0), { op: "i32.gt_s" } as const],
+    ...[get(at.length), n(LONGEST_KEPT), { op: "i32.le_u" } as const, { op: "i32.and" } as const],
+    ifEmpty<NeutralInstr>(
+      [...spend(NAME_CREDIT.price), ...remember],
+      [
+        ...spend(1),
+        ...[credit, n(NAME_CREDIT.retry), { op: "i32.lt_s" } as const],
+        ifEmpty<NeutralInstr>([n(NAME_CREDIT.start), setCredit]),
+      ],
+    ),
+  ];
+  const kept = [first, second].flatMap((place): NeutralInstr[] => [
+    ...hashAt(d.kept, place),
+    ...[get(at.hash), { op: "i32.eq" } as const],
+    ifEmpty<NeutralInstr>(answerName(d.kept, place, earn)),
+  ]);
+  const spelled: NeutralInstr[] = [
+    get(at.hash),
+    set(at.place),
+    blockLoop<NeutralInstr>([
+      ...hashAt(d.spelled, [
+        get(at.place),
+        { op: "global.get", index: d.spelled.hashes },
+        { op: "sequence.length" },
+        n(1),
+        { op: "i32.sub" },
+        { op: "i32.and" },
+        tee(at.place),
       ]),
-      ...answer([get(at.known), { op: "object.non_null" }]),
-    ],
-  };
+      tee(at.unit),
+      { op: "i32.eqz" },
+      { op: "br_if", depth: 1 },
+      ...[get(at.unit), get(at.hash), { op: "i32.eq" } as const],
+      ifEmpty<NeutralInstr>(answerName(d.spelled, [get(at.place)], remember)),
+      ...increment(at.place),
+      { op: "br", depth: 0 },
+    ]),
+  ];
   const made: NeutralInstr[] = [
     get(at.length),
     { op: "sequence.new_default", type: units },
@@ -208,7 +215,6 @@ export function buildJsonParseKey(d: {
     get(at.start),
     get(at.length),
     { op: "sequence.copy", to: units, from: units },
-    ...place,
     get(at.length),
     n(0),
     get(at.text),
@@ -219,9 +225,9 @@ export function buildJsonParseKey(d: {
     { op: "object.null", type: NO_OBJECT },
     { op: "object.null", type: NO_OBJECT },
     { op: "record.new", type: hashed },
-    tee(at.known),
-    { op: "sequence.set", type: d.names },
-    ...answer([get(at.known), { op: "object.non_null" }]),
+    set(at.known),
+    ...pay,
+    ...answer(knownName),
   ];
   return {
     locals,
@@ -238,27 +244,7 @@ export function buildJsonParseKey(d: {
       {
         op: "block",
         blockType: { kind: "empty" },
-        body: [
-          ...scan,
-          ...cursorField(d.namesField),
-          tee(at.names),
-          { op: "object.is_null" },
-          ifEmpty<NeutralInstr>([
-            get(at.cursor),
-            n(KEPT_NAMES),
-            { op: "sequence.new_default", type: d.names },
-            tee(at.names),
-            recordSet(d.cursor, d.namesField),
-            get(at.names),
-            n(0),
-            { op: "global.get", index: d.programNames },
-            n(0),
-            n(KEPT_NAMES),
-            { op: "sequence.copy", to: d.names, from: d.names },
-          ]),
-          kept,
-          ...made,
-        ],
+        body: [...scan, ...kept, ...spelled, ...made],
       },
       get(0),
       { op: "call", funcIdx: d.string },

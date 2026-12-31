@@ -242,7 +242,8 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
             else if (boxNumber !== undefined && calls(value, boxNumber)) placed.numeric = "f64";
           }
         }
-        out.pop();
+        // The place stands for the receiver or the mark behind the key. A probe has neither.
+        if (keyRow !== row - 1) out.pop();
         const call: NeutralInstr = { op: "call", funcIdx };
         out.push(globalGet(placed.place), atPosition(call, code.position(row)));
       }

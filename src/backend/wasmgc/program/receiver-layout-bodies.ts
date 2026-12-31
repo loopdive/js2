@@ -40,37 +40,50 @@ export interface ReceiverReadTargets {
 /** What the list of a compact record's fields can hold. */
 export type RecordField = "keys" | "values";
 
-export interface NativeReceiverSlots {
-  readonly records?: {
-    readonly create: number;
-    /** The initializer of object literals of three fields, where the program holds one. */
-    readonly fresh?: number;
-    /** What makes a new closure a source function object. */
-    readonly initFunctions: readonly number[];
-    readonly prototypeKey: number;
-    readonly construction?: {
-      readonly constructible: number;
-      readonly closureLayout?: number;
-      readonly isOrdinary?: number;
-      readonly isFunction: number;
-      readonly isUndefined: number;
-      readonly primitive: ReadonlySet<number>;
-    };
-    /** The function objects of source closures. `match` answers `source` for exactly these. */
-    readonly closure?: { readonly root: number; readonly match: number; readonly source: number };
-    readonly copy?: number;
-    readonly copyFour?: number;
-    readonly replace?: number;
-    readonly fieldRead?: number;
-    readonly ownWrite?: number;
-    /** What answers the elements of a list of keys or values (`plain-own-lists.ts`). */
-    readonly ownElements: Readonly<Partial<Record<RecordField, number>>>;
-    readonly set: number;
-    /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
-    readonly define?: number;
-    readonly undefinedGlobal: number;
-    readonly objectPrototype?: number;
+/** The operations of the realm that know an object with fixed fields, as far as the program holds them. */
+export interface RecordOperations {
+  /** What makes the new object of a constructor. */
+  readonly create?: number;
+  readonly set?: number;
+  /** What JSON.parse makes its objects with, and how each gets a property. */
+  readonly parser?: { readonly create: number; readonly define: number; readonly objectPrototype: number };
+  readonly construction?: {
+    readonly constructible: number;
+    readonly closureLayout?: number;
+    readonly isOrdinary?: number;
+    readonly isFunction: number;
+    readonly isUndefined: number;
+    readonly primitive: ReadonlySet<number>;
   };
+  readonly copy?: number;
+  readonly copyFour?: number;
+  readonly replace?: number;
+  readonly fieldRead?: number;
+  readonly ownWrite?: number;
+  /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
+  readonly define?: number;
+  readonly undefinedGlobal: number;
+}
+
+/** The same in a program with constructors. */
+export interface ConstructorRecords extends RecordOperations {
+  readonly create: number;
+  readonly set: number;
+  /** The initializer of object literals of three fields, where the program holds one. */
+  readonly fresh?: number;
+  /** What makes a new closure a source function object. */
+  readonly initFunctions: readonly number[];
+  readonly prototypeKey: number;
+  /** The function objects of source closures. `match` answers `source` for exactly these. */
+  readonly closure?: { readonly root: number; readonly match: number; readonly source: number };
+  /** What answers the elements of a list of keys or values (`plain-own-lists.ts`). */
+  readonly ownElements: Readonly<Partial<Record<RecordField, number>>>;
+  readonly objectPrototype?: number;
+}
+
+export interface NativeReceiverSlots {
+  readonly records?: ConstructorRecords;
+  readonly recordOperations?: RecordOperations;
   readonly recordsOnly?: boolean;
   /** Present for collection storage. Weak collections have no size reader. */
   readonly collectionSizes?: readonly { readonly type: number; readonly singleton: number; readonly read: number }[];

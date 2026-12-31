@@ -44,6 +44,16 @@ export const UNCERTAIN = -2;
 const MAX_KEYS = 64;
 const MAX_CHILDREN = 64;
 const MAX_SHAPES = 1 << 14;
+/** What {@link wideStep} leaves to others: it makes a shape while there are fewer children and more shapes left. */
+export interface ShapeLimits {
+  readonly children: number;
+  readonly left: number;
+}
+export const PROGRAM_SHAPES: ShapeLimits = { children: MAX_CHILDREN, left: 0 };
+/** The keys of a text can be any, and must not use up the shapes for the objects that the program writes down. */
+export const PARSED_SHAPES: ShapeLimits = { children: MAX_CHILDREN / 2, left: MAX_SHAPES / 2 };
+/** A child found behind so many others goes to the front. */
+const NEAR = 4;
 /** Prototypes with a root. The objects of any further one, and those with a long chain, start as ordinary objects. */
 const MAX_ROOTS = 32;
 
@@ -151,9 +161,15 @@ export function wideSlot(d: WideLayout, typeIdx: number, table: number): WasmFun
 }
 
 /** (shape, key, hash): the shape with one key more, null where there would be too many. */
-export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals): WasmFunction<NeutralInstr> {
+export function wideStep(
+  d: WideLayout,
+  typeIdx: number,
+  globals: ShapeGlobals,
+  limits: ShapeLimits,
+): WasmFunction<NeutralInstr> {
   const { at, locals } = localSlotTable(3, {
     child: { name: "child", type: nullableRef(d.shape) },
+    before: { name: "before", type: nullableRef(d.shape) },
     keys: { name: "keys", type: nullableRef(d.values) },
     count: i32Local("count"),
     slot: i32Local("slot"),
@@ -172,6 +188,11 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
     get(at.child),
     recordSet(d.shape, SHAPE[field]),
   ];
+  const moveToFront: NeutralInstr[] = [
+    ...[get(at.before), ...shapeField(d, at.child, "sibling"), recordSet(d.shape, SHAPE.sibling)],
+    ...[get(at.child), ...shapeField(d, 0, "first"), recordSet(d.shape, SHAPE.sibling)],
+    ...remember("first"),
+  ];
   return {
     name: "__wide_step",
     typeIdx,
@@ -186,20 +207,27 @@ export function wideStep(d: WideLayout, typeIdx: number, globals: ShapeGlobals):
         brIf(1),
         ...shapeField(d, at.child, "key"),
         ...matchesReference(1),
-        ifEmpty<NeutralInstr>([...remember("last"), get(at.child), ret]),
+        ifEmpty<NeutralInstr>([
+          ...[get(at.count), n(NEAR), { op: "i32.gt_u" } as const, ifEmpty<NeutralInstr>(moveToFront)],
+          ...remember("last"),
+          ...[get(at.child), ret],
+        ]),
         ...increment(at.count),
+        get(at.child),
+        set(at.before),
         ...shapeField(d, at.child, "sibling"),
         set(at.child),
       ]),
       get(at.count),
-      n(MAX_CHILDREN),
+      n(limits.children),
       { op: "i32.ge_u" },
       ...shapeField(d, 0, "count"),
       n(MAX_KEYS),
       { op: "i32.ge_u" },
       { op: "i32.or" },
       globalGet(globals.left),
-      { op: "i32.eqz" },
+      n(limits.left),
+      { op: "i32.le_u" },
       { op: "i32.or" },
       ifEmpty<NeutralInstr>([objectNull(d.shape), ret]),
       globalGet(globals.left),
