@@ -9,7 +9,10 @@ const settledElements = (call: Call): Known =>
   call.in.machine.settled(call.in.machine.iterate(first(call), call.at), call.at);
 
 /** What a promise can be rejected with. */
-const rejection = ({ at, in: builtIns }: Call): Known => join(builtIns.machine.thrown, builtIns.error(at));
+const rejection = ({ at, in: builtIns }: Call): Known => {
+  const { machine } = builtIns;
+  return join(machine.thrown, builtIns.error(at), machine.audit?.shared(at) ?? NONE);
+};
 
 /** What `then` gives: the result of either callback, or the value itself. */
 function afterwards(call: Call, fulfilled: Known, rejected: Known): Known {

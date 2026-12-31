@@ -30,3 +30,6 @@ export const FORMAT_DIRECTIVES: readonly string[] = ["%s", "%d", "%i", "%f", "%j
 
 export const holdsFormatDirective = (text: string): boolean =>
   FORMAT_DIRECTIVES.some((directive) => text.includes(directive));
+
+/** (#9664) The key of the function that shows the console structs, in the object that such a call has for its `this`. */
+export const STRUCT_VIEW = "js2:structs";

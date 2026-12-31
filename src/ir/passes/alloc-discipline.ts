@@ -15,7 +15,7 @@
 // site) rather than sharing the original's id.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { type AllocSiteId, type IrInstr, forEachNestedBuffer } from "../nodes.js";
+import { type AllocSiteId, type IrFunction, type IrInstr, forEachNestedBuffer } from "../nodes.js";
 
 /** Walk an instr + nested bodies, yielding every `alloc` id present. */
 export function* allocIdsIn(instr: IrInstr): Iterable<AllocSiteId> {
@@ -37,4 +37,8 @@ export function* allocIdsIn(instr: IrInstr): Iterable<AllocSiteId> {
 export function retireAllocsIn(instr: IrInstr, registry: AllocSiteRegistry | undefined): void {
   if (!registry) return;
   for (const id of allocIdsIn(instr)) registry.retire(id);
+}
+
+export function retireAllocsOf(fn: IrFunction, registry: AllocSiteRegistry | undefined): void {
+  for (const { instrs } of fn.blocks) for (const instr of instrs) retireAllocsIn(instr, registry);
 }

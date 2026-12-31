@@ -7,7 +7,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import type { RealmLibrary } from "../ir/realm-library/demand.js";
-import { ownSources } from "../ir/realm-library/program-parts.js";
+import { isLargeProgram, ownSources } from "../ir/realm-library/program-parts.js";
 import { isNodeLibraryFile, LIBRARY_FILE } from "../shared/contracts/node-library-files.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
@@ -25,20 +25,15 @@ import { mayPrintObjects, printObjects } from "./console-uses.js";
 import type { SourceSupply } from "./realm-library-supply.js";
 
 /**
- * From how many characters on a program is compiled with the library at once, unless the first compile may be kept. The
- * first compile takes about 70 s for a megabyte of code, the library about half a megabyte of the binary.
- */
-const LARGE_PROGRAM = 250_000;
-
-/**
  * The console aborts of a compile without the library. It is only kept if the program runs to its end while compiling,
  * where such an abort would have stopped it. A program that starts later, exports something or prints objects cannot do
  * that: its compile ends at the first abort.
  */
 export class ConsoleAborts {
   /**
-   * (#9942) Whether to try the compile without the library at all. In a large program some value of unknown type almost always reaches the
-   * console, and to learn that takes a large part of a compile. If none does, the library is in the binary for nothing.
+   * (#9942) Whether to try the compile without the library at all. In a large program some value of unknown type almost
+   * always reaches the console, and to learn that takes a large part of a compile, about 70 s for a megabyte of code. If
+   * none does, the library's half megabyte is in the binary for nothing.
    */
   readonly trialPays: boolean;
   /** Whether the compile has met one. */
@@ -49,8 +44,7 @@ export class ConsoleAborts {
     const own = ownSources(sourceFiles);
     const exported = checker.getSymbolAtLocation(entryFile)?.exports?.size;
     this.#mayBeKept = !startsLater && !exported && !printObjects(own, checker);
-    const size = own.reduce((sum, { isDeclarationFile, text }) => sum + (isDeclarationFile ? 0 : text.length), 0);
-    this.trialPays = this.#mayBeKept || size < LARGE_PROGRAM;
+    this.trialPays = this.#mayBeKept || !isLargeProgram(own);
   }
 
   /** Answers whether `reason` is that of a console abort, and ends a compile that cannot be kept. */

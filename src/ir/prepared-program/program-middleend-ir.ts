@@ -31,6 +31,7 @@ import { type GvnCounters } from "../passes/gvn-core.js";
 import { scalarArguments } from "../passes/scalar-arguments.js";
 import { projectStringLengths } from "../passes/project-string-length.js";
 import { guessParameters, type GuessedModule } from "../passes/guess-parameters.js";
+import { wholeNumberVersions } from "../passes/whole-number-versions.js";
 import { localCallbacks } from "../passes/inline-callbacks.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { mathOfIntegers } from "../passes/integer-math.js";
@@ -248,8 +249,9 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
       allocations,
       pipeline.standalone ? passes.validate : undefined,
     );
-    replaceFunctions(functions, guessed.functions);
-    for (const unit of guessed.derivedUnits) derived.add(unit);
+    const whole = wholeNumberVersions(guessed.functions, exported, allocations);
+    replaceFunctions(functions, whole.functions);
+    for (const unit of [...guessed.derivedUnits, ...whole.derivedUnits]) derived.add(unit);
     return { truthTells, directStringIdentities: guessed.directStringIdentities };
   }
   return { truthTells };

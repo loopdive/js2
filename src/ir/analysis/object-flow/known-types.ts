@@ -53,6 +53,7 @@ export interface Assumptions {
   readonly guardsKeys?: boolean;
   readonly suppliedGlobals?: readonly string[];
   readonly hasLibrary?: boolean;
+  readonly keepsBuiltIns?: boolean;
   readonly audit?: Audit;
   /** How many calls the analysis follows before it gives up. */
   readonly mostCalls?: number;
@@ -74,6 +75,7 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
  * (#9512) `guardsKeys`: a key that the source does not spell finds no built-in, but undefined (`CompileOptions.guardKeys`).
  * (#9755) `suppliedGlobals`: what code outside the analysis has defined on the global object before the program runs.
  * (#10151) `hasLibrary`: a library's code runs with the file, and may store in the objects that it gets.
+ * (#9664) `keepsBuiltIns`: it is proven that such code leaves the built-ins of the language as they are.
  */
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => () => true, source, checker, assumptions)!;
@@ -152,13 +154,15 @@ function knownTypesOf(
     guardsKeys = false,
     suppliedGlobals = [],
     hasLibrary = false,
+    keepsBuiltIns = !hasLibrary,
     audit,
     limit,
     work,
   }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
-  const refine = (node: ts.Node, value: Known): Known => {
+  const refine = (node: ts.Node, found: Known): Known => {
+    const value = audit ? audit.seen(node, found) : found;
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
@@ -179,6 +183,7 @@ function knownTypesOf(
   );
   const { flow, names } = evaluation;
   flow.outside.mayStore = hasLibrary;
+  flow.outside.keepsBuiltIns = keepsBuiltIns;
   work?.startOver();
   flow.work = work;
   const functions = index.nodes.filter(isFunction);
@@ -222,10 +227,10 @@ function knownTypesOf(
   for (let isFull = false; ; ) {
     const before = flow.growth.count;
     if (!settle(isFull)) return undefined;
-    if (isFull && before === flow.growth.count) break;
+    if (isFull && before === flow.growth.count && !audit?.settle()) break;
     isFull = runFromOutside();
     if (limit.left <= 0) return undefined;
-    if (isFull && audit && evaluation.tested.hasAll) break;
+    if (isFull && audit && evaluation.tested.hasAll && !audit.settle()) break;
     evaluation.tested.hasAll ||= isFull;
   }
   return {
