@@ -4,6 +4,7 @@
  * its own, which is typed as if the program declared these. Where that cannot be, the version for CPython's objects
  * takes any arguments. `PythonModule` keeps the versions beside its other functions.
  */
+import { PythonCompileError } from "./diagnostics.js";
 import type { PythonBody } from "./body.js";
 import { derived } from "./derived.js";
 import { returnsValue } from "./names.js";
@@ -26,6 +27,22 @@ export function codeOfVersion(definition: FunctionDefinition, key: string): Func
   let found = versions.get(key);
   if (!found) versions.set(key, (found = structuredClone(definition)));
   return found;
+}
+
+/** Whether `value` is a call that surely returns None, whose types can still be found out. */
+export function givesNothing(body: PythonBody, value: Expression | undefined): boolean {
+  if (value?.kind !== "call") return false;
+  let isNothing = false;
+  try {
+    body.builder.dryRun(() => {
+      isNothing = body.ownership.within(() => body.callFunction(value)) === undefined;
+    });
+  } catch (thrown) {
+    // Only an object can stand for the value all the same. Without one, a second try would double the time at each level of
+    // functions that return a call.
+    if (!body.objects || (thrown !== UNFINISHED && !(thrown instanceof PythonCompileError))) throw thrown;
+  }
+  return isNothing;
 }
 
 /** The types of what a version returns, as far as they do not depend on a function that is being found out. */

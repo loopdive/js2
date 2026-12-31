@@ -117,7 +117,7 @@ export class LoopConditions {
     const arrays = [store, other] as const;
     if (!irTypeEquals(elementTypeOf(store), elementTypeOf(other)) || arrays.every((array) => this.#isKnown(array)))
       return;
-    // The program has no value that is this buffer, so the other array is none.
+    // The program stores to no value that is this buffer, so the other array is none that matters.
     if (arrays.some((array) => isBuffer(array) && !array.isValue)) return;
     this.#distinct.set(arrays.map(nameOf).sort().join(), arrays);
   }

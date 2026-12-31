@@ -161,6 +161,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
       members: [...words, ...words.map((word) => word.toLowerCase())],
     })),
   ],
+  ["internal/child_process", [{ name: "internal/child_process/serialization", members: ["fork", "ipc", "cluster"] }]],
   [
     "net",
     [

@@ -37,9 +37,12 @@ export abstract class IndexUses {
     return !this.#uses.isPassedOn[value] && this.#uses.users.of(value).every(counts);
   }
 
-  /** Whether what holds in the first arm of `branch` holds behind it as well. */
-  protected holdsBehind(_branch: number): boolean {
-    return false;
+  /** (#9479) Whether what holds in the first arm of `branch` holds behind it as well, as the other way jumps away. */
+  #holdsBehind(branch: number): boolean {
+    const { packed } = this;
+    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
+    const last = packed.lastOf(packed.bufferOf(branch, 1));
+    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
   }
 
   /** 1 for those of `conversions` that nothing else is done with. */
@@ -67,7 +70,7 @@ export abstract class IndexUses {
         this.#visit(packed.firsts[buffer]!);
         if (buffer === start) this.#count(known, -1);
       }
-      if (known.length === 0 || !this.holdsBehind(instr)) continue;
+      if (known.length === 0 || !this.#holdsBehind(instr)) continue;
       this.#count(known, 1);
       behind.push(...known);
     }

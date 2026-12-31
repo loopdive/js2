@@ -458,7 +458,7 @@ const HAS_ENGINE =
   "The module contains QuickJS (0.5 MB, and as much of js2's runtime): this eval or Function may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
 
 const STARTS_AT_RUN_TIME =
-  "The top-level code still runs at each start: it asks the host for something, throws, never ends or belongs to a WASI command (docs/cli.md, --evaluate-start).";
+  "The top-level code still runs at each start: it asks the host for something, throws, never ends or belongs to a WASI command on WasmGC (docs/cli.md, --evaluate-start).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {

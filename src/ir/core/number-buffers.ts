@@ -17,7 +17,10 @@ export interface IrNumberBuffer {
   readonly length: number;
   /** What the elements start with, as the element type holds it; zeros where absent. */
   readonly contents?: readonly number[];
-  /** (#9472) The program has a vector of these elements too (`buffer.value`), which reads and stores them unseen. */
+  /**
+   * (#9472) The program has a vector of these elements too (`buffer.value`), which reads and stores them unseen. (#10758)
+   * A value that nothing stores to does not count.
+   */
   readonly isValue?: boolean;
 }
 
