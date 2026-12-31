@@ -14,15 +14,14 @@ area: compiler
 language_feature: native-programs
 goal: performance
 parent: 9038
-related: [8635, 9862, 10012, 10137, 10145, 10160, 10183, 10756]
+related: [8635, 9862, 10012, 10137, 10145, 10160, 10183]
 ---
 
 # #10767: Native programs on a runtime that is compiled once
 
 ## Problem
 
-A native program that prints one object is built in about 20 s (27 s before #10756). Nearly all of that is js2's runtime,
-which is the same in every program: js2 compiles it, lowers it to linear memory, translates it to LLVM and gives it to
+A native program that prints one object is built in 21 s, 11 s of them in clang. Nearly all of that is js2's runtime, which is the same in every program: js2 compiles it, lowers it to linear memory, translates it to LLVM and gives it to
 clang each time.
 
 ## Measurements
@@ -48,6 +47,9 @@ Where js2's time goes for a program of four lines (warm, `compile` in one proces
 | linear memory without the library, all passes | 8,400 |
 
 So the library's object alone makes no build shorter. The 8 s between the first two rows have to go too.
+
+`wasm-opt` before clang stays: with the native one that js2 ships it takes 1 to 2 s and saves clang more than that
+(21.5 s against 22.8 s without it; Splay 7.3 against 7.9 s, navier-stokes 9.9 against 10.5 s, one run each).
 
 ## Implementation Plan
 
