@@ -5,6 +5,7 @@ import { NPM_COMPAT_ALL_PACKAGE_NAMES } from "./dogfood/npm-compat-catalog.mjs";
 import { downloads, popularNames, declarationsOnly } from "./dogfood/popular/setup.mjs";
 import { packagePerfLimits } from "../scripts/lib/npm-compat-limits.mjs";
 import { packageEntryCompileOptions, PACKAGE_ENTRY_LIMITS } from "./dogfood/package-entry-harness.mjs";
+import { buildNpmCompatPerfDriver } from "./dogfood/npm-compat-perf-specs.mjs";
 import { popularSpecs } from "./dogfood/popular/operations.mjs";
 import { compareSamples, sampleEvidence } from "./dogfood/popular/evidence.mjs";
 const json = (name: string) => JSON.parse(readFileSync(new URL("./dogfood/popular/" + name, import.meta.url), "utf8"));
@@ -39,6 +40,16 @@ describe("npm popular packages", () => {
     expect(packagePerfLimits("source-map")).toEqual(PACKAGE_ENTRY_LIMITS);
     expect(packageEntryCompileOptions("source-map")).toMatchObject(options);
     expect(packageEntryCompileOptions("semver")).not.toHaveProperty("privateFs");
+  });
+  it("gives isexe and which programs to find in the file system of the driver (#10743)", () => {
+    for (const name of ["isexe", "which"]) {
+      const spec = popularSpecs[name];
+      expect(spec).toMatchObject({ platform: "node", privateFs: true });
+      const driver = buildNpmCompatPerfDriver(spec, "x", "standalone-dynamic");
+      expect(driver).toContain('writeFileSync("/bin/sh", "", { mode: 0o755 });');
+      expect(driver).toContain('writeFileSync("/bin/ls", "", { mode: 0o755 });');
+    }
+    expect(buildNpmCompatPerfDriver(popularSpecs.ms, "x", "standalone-dynamic")).not.toContain("node:fs");
   });
   it("catches mismatches that cancel out and traps without crediting blocked calls", () => {
     const node = (seed: number) => seed;
