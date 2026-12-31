@@ -73,6 +73,23 @@ describe("#10749 commands that start ahead", () => {
     expect(Buffer.from((await command(files)).binary).includes(Buffer.from("v5997", "utf16le"))).toBe(true);
   });
 
+  it("gives the program the same passes", async () => {
+    // Objects with so many names from constructors chosen at run time are wide records.
+    const names = Array.from({ length: 140 }, (_, i) => `k${i}`);
+    const files = {
+      "./library.js": `${LIBRARY}
+        function A(kind) { this.kind = kind; ${names.map((name) => `this.${name} = kind;`).join(" ")} }
+        function B(kind) { this.kind = kind + 1; }
+        const kinds = [() => A, () => B];
+        export const create = (kind) => new (kinds[kind % 2]())(kind);`,
+      "./main.js": `import { create } from "./library.js"; console.log(create(+process.argv[2]).kind, create(4).k139);`,
+    };
+    const { binary, startedWhileCompiling } = await command(files);
+    expect(startedWhileCompiling).toBe(true);
+    expect(Buffer.from(binary).includes("__create_wide_record")).toBe(true);
+    expect((await runWasiModule(binary, { args: ["command", "7"] })).out).toBe("8 4\n");
+  });
+
   it("leaves random numbers to the host", async () => {
     const files = {
       "./library.js": LIBRARY,

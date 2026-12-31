@@ -58,3 +58,10 @@ no program changes. `tsc` gives the same output and files as in Node.
 
 `performance.timeOrigin` asked the host for the date when its library loaded, in front of the program's own modules. TypeScript
 names it for `--extendedDiagnostics`, so nothing of `tsc` ran ahead (12-31). It is an accessor now and asks at the first read.
+
+### The passes were lost
+
+The first version added a type to the program for the function that runs the next part. The passes find what they know about a
+program by its list of types (`registerPropertyReadSlots` and others), so a command with `--evaluate-start` got none of them:
+no wide or compact records, no fused reads. Now that function has the type of the start, and a global tells whether it ran a
+part. A test looks for wide records in such a command.
