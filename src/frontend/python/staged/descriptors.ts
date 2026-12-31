@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The wrapped functions of property, classmethod, staticmethod and their subclasses. */
+import { raise } from "./errors.js";
+import type { Call } from "./builtins.js";
+import type { Signature } from "./signatures.js";
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { findAttribute } from "./attributes.js";
@@ -8,6 +11,35 @@ import { classWith } from "./objects.js";
 import { isKnownTrue } from "./operators.js";
 import { checkArguments, takes } from "./signatures.js";
 import { bool, Cells, type ClassObject, type Descriptor, Instance, NONE, type Value } from "./values.js";
+
+export function descriptor(role: Descriptor["role"]): Signature<Call> {
+  if (role !== "property") return takes(1, (_, values) => ({ kind: "descriptor", role, callee: values[0]! }));
+  const params = ["fget", "fset", "fdel", "doc"];
+  return takes(
+    [0, 4],
+    (run, values, at, keywords) => {
+      for (let i = 0; i < values.length; i++)
+        if (keywords.has(params[i]!))
+          return raise(
+            "TypeError",
+            `argument for property() given by name ('${params[i]}') and position (${i + 1})`,
+            at,
+          );
+      const [callee = NONE, setter, deleter, doc] = params.map((key, i) => values[i] ?? keywords.get(key));
+      const text = doc && doc.kind !== "none" ? doc : (findAttribute(run, callee, "__doc__", at) ?? NONE);
+      return {
+        kind: "descriptor",
+        role,
+        callee,
+        setter,
+        deleter,
+        getterDoc: !doc || doc.kind === "none",
+        metadata: new Cells([["__doc__", text]]),
+      };
+    },
+    ...params,
+  );
+}
 
 export function descriptorOf(value: Value | undefined): Descriptor | undefined {
   const wrapped = value?.kind === "instance" ? value.descriptorSlots?.get("wrapped") : value;
@@ -56,7 +88,8 @@ export function descriptorAttribute(
 ): Value | undefined {
   const wrapped = descriptorOf(object);
   if (!wrapped) return undefined;
-  const { role, callee, setter, deleter, doc } = wrapped;
+  const { role, callee, setter, deleter } = wrapped;
+  const doc = wrapped.metadata?.get("__doc__") ?? NONE;
   if (name === "__isabstractmethod__") {
     const abstract = (fn: Value | undefined) => {
       const marker = fn && findAttribute(run, fn, name, at);
@@ -66,13 +99,24 @@ export function descriptorAttribute(
   }
   if (role !== "property") {
     if (name === "__func__" || name === "__wrapped__") return callee;
-    if (name === "__name__" || name === "__qualname__") return findAttribute(run, callee, name, at);
+    if (
+      [
+        "__name__",
+        "__qualname__",
+        "__module__",
+        "__doc__",
+        "__annotations__",
+        "__annotate__",
+        "__type_params__",
+      ].includes(name)
+    )
+      return findAttribute(run, callee, name, at);
     return undefined;
   }
   if (name === "fget") return callee;
   if (name === "fset") return setter ?? NONE;
   if (name === "fdel") return deleter ?? NONE;
-  if (name === "__doc__" && doc) return doc;
+  if (name === "__doc__") return doc;
   const index = ["getter", "setter", "deleter"].indexOf(name);
   if (index === -1) return undefined;
   return {
@@ -81,7 +125,7 @@ export function descriptorAttribute(
     self: object,
     call: (args, node) => {
       checkArguments(name, takes(1, undefined), args, node);
-      const values = [callee, setter ?? NONE, deleter ?? NONE, doc ?? NONE];
+      const values = [callee, setter ?? NONE, deleter ?? NONE, wrapped.getterDoc ? NONE : doc];
       values[index] = args.values[0]!;
       const type = object.kind === "instance" ? object.type : run.builtins.get(role)!;
       return run.call(type, { values, keywords: new Map() }, node);
