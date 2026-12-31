@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { bindRequireResultsAsVariables } from "../checker/ordinary-require.js";
+import { bindCommonJsAsOrdinaryNames } from "../checker/ordinary-require.js";
 import { hideNamesFromGlobals } from "../checker/private-script-names.js";
 import { ts } from "../ts-api.js";
 import { ownChecker } from "../checker/own-checker.js";
@@ -37,8 +37,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
     // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
     jsDocIsComment: true,
     prepareSource: (source, isEntry) => {
-      // (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
-      bindRequireResultsAsVariables(source);
+      // (#8573) No CommonJS loader exists: `require`, `module` and `exports` are names like any other.
+      bindCommonJsAsOrdinaryNames(source);
       if (!isEntry || !goal.globalNames) return;
       declareOnly(source, goal.globalNames);
       hideNamesFromGlobals(source);
