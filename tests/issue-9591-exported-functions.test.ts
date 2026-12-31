@@ -67,4 +67,33 @@ describe("#9591 calls of exported functions", { timeout: 120_000 }, () => {
     expect((await run(source)).answer).toBe("6");
     expect(directCalls()).toEqual(["new A(3).two", "this.one"]);
   });
+
+  // Such an answer is a number or undefined: a sum and a variable that hold plain numbers take it as they take NaN.
+  it.each([
+    ["added to a sum", "let sum = 0; for (let i = 0; i < n; i++) sum += at(i); return sum;"],
+    ["added in place", "let sum = 0; for (let i = 0; i < n; i++) sum = sum + at(i); return sum;"],
+    ["kept in a module's variable", "return [first, first + 1, missing, missing === undefined].join();"],
+    [
+      "kept in a variable that gets more",
+      "let last = 0; for (let i = 0; i < n; i++) last = at(i); return [last, last === undefined].join();",
+    ],
+  ])("can give an element of a typed array that is not there, %s", (_, body) =>
+    agrees(
+      `const a = new Float64Array(2); a[0] = 1.5; const entry = new Entry(1); export function at(i) { return a[i]; }`,
+      `import { at } from "./list.mjs"; const first = at(0); const missing = at(7);
+       function use(n) { ${body} } export function test() { return [use(2), use(3)].join(); }`,
+      ["at", "use"],
+    ),
+  );
+
+  // The read of the method and the call share the receiver, though its box is made late (`?.` tests the number itself).
+  it.each(["", "var l = [1.5, 2]; l.push(3);"])("can be a field whose method an optional chain calls %s", (list) =>
+    checkModules(
+      {
+        "main.mjs": `${ENTRY} export function test() { ${list} const a = new Entry(1); const b = new Entry(undefined); const { n } = a;
+          return [a.n?.toFixed(2), b.n?.toFixed(2), a.n.toFixed?.(1), a.n?.toString(), n?.valueOf()].join(); }`,
+      },
+      ["Entry"],
+    ),
+  );
 });
