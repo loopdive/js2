@@ -158,11 +158,21 @@ export class Evaluation {
     for (const { statements } of this.modules.sources)
       for (const statement of statements) {
         if (!this.#walks.has(statement)) this.#walks.set(statement, new Walk());
-        walkIfDue(this.#walks.get(statement)!, () => this.statements.atTop(statement));
+        walkIfDue(this.#walks.get(statement)!, () => {
+          this.flow.at = statement;
+          this.statements.atTop(statement);
+        });
       }
     for (const fn of functions)
       if (isFunction(fn))
-        contexts.each(fn, () => reached.whenReached(fn, (walk) => walkIfDue(walk, () => this.definitions.body(fn))));
+        contexts.each(fn, () =>
+          reached.whenReached(fn, (walk) =>
+            walkIfDue(walk, () => {
+              this.flow.at = fn;
+              this.definitions.body(fn);
+            }),
+          ),
+        );
   }
 
   within<T>(place: Place, walk: () => T): T {

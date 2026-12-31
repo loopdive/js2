@@ -272,7 +272,8 @@ export class BuiltIns {
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
     this.#iterators.set(iterator, generator);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (self, args) => {
+      const call: Code["call"] = (self, args, from) => {
+        machine.audit?.iterating(self, from);
         const step = this.#step(method, self, args, at);
         return generator?.isAsync ? this.promise(at, step) : step;
       };
@@ -475,6 +476,7 @@ export class BuiltIns {
       call,
       create: (at) => this.make(path, at),
       construct: (self, args, at) => {
+        this.machine.audit?.running(`new ${path}`, NONE, args, at);
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
@@ -546,6 +548,7 @@ export class BuiltIns {
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
+    this.machine.audit?.running(path, self, args, at);
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (path === GET_FLAGS) return this.runs.run(path, call, regExpFlags);
     if (this.machine.audit && RUNS_TEXT.has(path))
@@ -643,7 +646,8 @@ export class BuiltIns {
       at,
       (callbacks, passed) => machine.call(callbacks, machine.outside.anything, passed, at),
     );
-    return join(machine.audit ? made : NONE, open(`result of the built-in ${path}`, at, from));
+    const result = open(`result of the built-in ${path}`, at, from);
+    return join(machine.audit ? made : NONE, result);
   }
 
   /** The constructors of the file that `path` makes its result with. */

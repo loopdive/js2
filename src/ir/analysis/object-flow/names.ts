@@ -322,8 +322,9 @@ export class Names {
    * and nothing creates such a global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
+    const { outside, builtIns, audit } = this.flow;
     if (this.isCompiled && this.isMissing(symbol, at.text) && !this.suppliedGlobals.has(at.text))
-      return this.inherited(at);
+      return this.inherited(at, audit?.tracksObjects ? join(outside.anyObject, builtIns.globalObject) : undefined);
     return open(Reason.name, at, at.text === "require" ? From.loader : From.host);
   }
 

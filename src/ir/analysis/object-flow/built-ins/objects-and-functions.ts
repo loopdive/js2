@@ -274,7 +274,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open(Reason.json, at, From.given), revived);
+    const read = open(Reason.json, at, From.given);
+    const isPlain = args.listed.length < 2 && !args.more;
+    return join((isPlain && machine.audit?.fresh(read, at)) || read, revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);

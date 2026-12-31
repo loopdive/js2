@@ -87,3 +87,49 @@ name and message. A function with any number of parameters takes at most eight a
 
 So a program differs from ordinary JavaScript where boxes share an object and change it, or pass callbacks. Boxes that
 import each other in a circle are refused, because one could be entered again in the middle of a call.
+
+## Boxes in one memory
+
+`keepObjectsApart` (`src/isolate/merged/`, #9655) is for a program that is compiled as a whole, where a call to a package
+costs nothing and objects are shared. It works on the sources, before they are compiled with `freezeBuiltIns` and
+`guardKeys`, and sees to it that no box changes an object that another box made:
+
+| What the program shows | What happens |
+|---|---|
+| No box changes an object of another | The object is shared |
+| A box changes it, and the one that made it has passed or returned it as the last thing it does with it | The object belongs to the other box from then on |
+| A box changes it, and the one that made it uses it again | The other box gets a copy at the call. With `refusesCopies` this is an error |
+| A copy is not possible: a function, an instance of a class, a Map, or an object that comes on another way than an argument or a result | An error, with file and line |
+
+An example, where `describe` of the package sets `order.price`: the app reads the price afterwards, so
+`describe(order)` becomes `describe(copy(order))`.
+
+The proof comes from the object-flow analysis with `BoxAudit` (`src/ir/analysis/object-flow/box-audit.ts`). An object
+belongs to the box that makes it and to the boxes of its classes: where a class of the app extends one of the package,
+the package may change its instances. A value without known objects, such as a typed array,
+belongs to every box whose code had it, and to all boxes where the analysis does not follow where it comes from. A
+function of the language counts as changing what it gets, unless a list says that it does not. So does storing an object of
+another box in a value that is not known, such as the result of `JSON.parse`. So what the analysis does
+not know leads to a copy or an error. After the copies are in, the analysis runs again: what is still changed by another
+box is an error.
+
+What it does not protect against: a mistake in the analysis, in the rule for handing over (`handover.ts`), in the list of
+harmless functions, or in the compiler. Boxes with a memory each do not depend on any of these.
+
+Limits:
+
+- **A copy changes what a program does that means to be changed.** Where a package fills or sorts a list of the app in
+  place, or lends the app's callback an object to change, the change stays in the copy and the app does not see it. The
+  result lists all copies; with `refusesCopies` each is an error instead.
+- A copy holds plain data: numbers, strings, booleans, bigints, arrays, plain objects and typed arrays. A function, an
+  instance of a class or a Map is an error at compile time where the program shows it, and otherwise a `TypeError` when
+  the copy is made. So are an object without a prototype, one with properties under symbols, and an array with holes or
+  with properties besides its elements. A copy is another object: `===` and the keys of a WeakMap tell them apart.
+- An error where a box takes values from an iterator of another box, matches with its regular expression (which keeps
+  `lastIndex`), or changes a field of an instance whose class belongs to the other box only.
+- An anonymous default export gets the name `js2$default`, which its property `name` shows.
+- An error where the analysis does not follow a value that a box changes: through a proxy, a reviver or replacer of JSON,
+  `yield*`, a function reached through a namespace (`import * as name`), or a function of the other box that is called by
+  one of the language, as in `list.forEach(describe)`. A namespace cannot go to another box.
+- The box that made an object may still change it, and those that read it see that.
+- At most 24 boxes.

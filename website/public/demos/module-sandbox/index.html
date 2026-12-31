@@ -118,8 +118,9 @@
             module has one memory, so it depends on the compiler.
           </li>
           <li>
-            In the merged module the app and the package share the objects that they hand each other. Between boxes only
-            copies of plain data cross, and no functions or instances of classes.
+            In the merged module the app and the package share an object as long as neither changes one of the other. If
+            the compiler finds such a change, it copies the object where it is handed over, unless the giver does not
+            use it again. Between boxes only copies of plain data cross, and no functions or instances of classes.
           </li>
           <li>
             The compiler does not put every accessor into the caller. A function with default parameters, for example,
