@@ -39,7 +39,7 @@ function emitWordOperation<S>(instr: BinaryInstr, word: WordOperation, ctx: IrBo
     ctx.emitValue(operand, out);
     if (isI32(ctx.tryTypeOf(operand))) return;
     ctx.coerceToF64ForBitwise(operand, out);
-    emitWasmInt32Coercion(ctx.requireInstrSink(out), ctx.ensureJsBitwiseI64Scratch());
+    emitWasmInt32Coercion(ctx.requireInstrSink(out), ctx.ensureBitwiseScratch());
   };
   emitWord(instr.lhs);
   // `x | 0` is how a program says ToInt32, and 0 changes no bit in `x ^ 0` either (#3733).

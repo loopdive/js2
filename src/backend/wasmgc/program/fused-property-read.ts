@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { FieldOrderProfile } from "./profiled-field-order.js";
 import { primitiveBaseMiss } from "./record-shadowing.js";
 import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
@@ -73,12 +74,18 @@ export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readon
   if (slots) registerPropertyReadSlots(copy, slots);
 }
 
+export interface RecordOptions {
+  readonly compactRecordParentCache?: boolean;
+  readonly wideFields?: FieldOrderProfile["wideFields"];
+}
+
 function preparePropertyReads<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   original: M,
   lifted: M,
   isTraining: boolean,
+  wideFields: RecordOptions["wideFields"],
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
 ) {
   const slots = slotsByTypes.get(original.types);
@@ -122,7 +129,7 @@ function preparePropertyReads<
     const module = receivers?.module ?? consumed;
     const recorded =
       layout?.records && fast?.op === "block" && guardsOrdinaryBase(fast, layout.object)
-        ? wideRecords(module, layout, { get: slots.get }, fast, slots.numbers)
+        ? wideRecords(module, layout, { get: slots.get }, fast, slots.numbers, false, wideFields)
         : { module, placeKeys: undefined };
     const outlined = outlineBackwardArrayScans(
       outlineCursorSliceMisses(
@@ -135,7 +142,8 @@ function preparePropertyReads<
       ),
       layout?.cursor?.arrayScan,
     );
-    return withoutSites(receivers?.lowerReads(outlined) ?? outlined, recorded.placeKeys);
+    const lowered = receivers?.lowerReads(outlined) ?? outlined;
+    return withoutSites(shareEmptyElements(lowered, layout?.arrays), recorded.placeKeys);
   };
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
@@ -286,7 +294,7 @@ export function fusePropertyReads<
   populate: (module: Packed<M>) => Packed<M>,
   training?: PropertyReadTrainingRequest<Packed<M>>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
-  compactRecordParentCache = false,
+  { compactRecordParentCache = false, wideFields }: RecordOptions = {},
   targetProfile?: CallTargetPlan,
   inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
 ): Packed<M> {
@@ -295,7 +303,7 @@ export function fusePropertyReads<
     const fingerprint = (baseline: M) => training.fingerprint(project(baseline));
     return project(profileOwnDataReads(module, { ...training, fingerprint }, sites));
   };
-  const prepared = preparePropertyReads(original, lifted, !!training, finalize);
+  const prepared = preparePropertyReads(original, lifted, !!training, wideFields, finalize);
   const fill = (
     module: Packed<M>,
     placeKeys?: (module: Packed<M>, projection?: number) => Packed<M>,
@@ -336,6 +344,7 @@ export function fusePropertyReads<
     fast,
     slots.numbers,
     compactRecordParentCache ? receivers?.retireParents : undefined,
+    wideFields,
   );
   const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
   const paired = recorded.specializeWrites ? recorded.specializeWrites(bound) : bound;
@@ -491,7 +500,7 @@ export function fusePropertyReads<
       arrayScan === undefined ? undefined : moved?.cursors.get(arrayScan),
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
-    const shared = layout?.arrays ? shareEmptyElements(lowered, layout.arrays) : lowered;
+    const shared = shareEmptyElements(lowered, layout?.arrays);
     const switches = forwardI32SwitchCalls(pack(shared), moved?.direct, numberProjection);
     const proven = inlineHeat && (new Map() as InlinedGuardSites);
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat, moved?.adapted);

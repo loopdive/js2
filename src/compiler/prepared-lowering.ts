@@ -199,11 +199,22 @@ function optimizeProgram(
   finish: FinishProgram,
 ): Packed<NeutralProgram> {
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
+  const order =
+    fieldOrderProfile?.schema === "wasmgc-field-order-v1" &&
+    Array.isArray(fieldOrderProfile.layouts) &&
+    request?.mode !== "instrument" &&
+    options.truthinessProfiling?.mode !== "map"
+      ? fieldOrderProfile
+      : undefined;
   let passed = finalizeInternalGcProgram(
     program,
     keepsPositions,
     request && { request, fingerprint: (baseline) => artifactHash(emitBinary(finish(baseline))) },
-    { compactRecordParentCache: options.experimentalCompactRecordParentCache !== false, backend },
+    {
+      compactRecordParentCache: options.experimentalCompactRecordParentCache !== false,
+      backend,
+      wideFields: order?.wideFields,
+    },
   );
   // These two still take the program as objects.
   const pack = (neutral: NeutralProgram) => packModule(neutral, keepsPositions, "neutral");
@@ -214,13 +225,8 @@ function optimizeProgram(
     const raw = finish(passed, "before-start");
     passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, raw)));
   }
-  if (
-    fieldOrderProfile &&
-    !passed.imports.length &&
-    request?.mode !== "instrument" &&
-    options.truthinessProfiling?.mode !== "map"
-  )
-    passed = pack(orderProfiledFields(unpackModule<NeutralProgram>(passed), fieldOrderProfile));
+  if (order?.layouts.length && !passed.imports.length)
+    passed = pack(orderProfiledFields(unpackModule<NeutralProgram>(passed), order));
   return passed;
 }
 

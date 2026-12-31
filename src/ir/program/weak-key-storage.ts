@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#10059) Where the startup loader proved a permanent, empty weak collection, it gave that collection one
-// private field keyed by itself. The field record is an identity token. It has no reference back to the
+// (#10059, #10670) A weak collection can have one private field keyed by itself, installed at startup or
+// when allocating a private map. The field is an identity token. It has no reference back to the
 // collection. Neither a source class nor a property can name it.
 import type { KeyedCollection } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -10,6 +10,28 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, i32Const } from "./dynamic-value-types.js";
+
+/** A single field at index zero. A holder that cannot take the field keeps the ordinary storage. */
+function addField(b: ObjectStaticBuilders, object: IrValueId, owner: IrValueId, value: IrValueId) {
+  const [index, count, added] = [b.fresh(), b.fresh(), b.fresh()];
+  const code = [
+    i32Const(0, index),
+    i32Const(1, count),
+    realmCall("js.object.private-field-add", [object, owner, index, count, value], added),
+  ];
+  return { code, added };
+}
+
+/** Install the token before the first entry. Its value must not retain the map. */
+export function privateWeakMap(b: ObjectStaticBuilders, instr: IrInstr, create: Arm, result: IrValueId): IrInstr[] {
+  const [map, value] = [b.fresh(), b.fresh()];
+  return [
+    ...create(map),
+    b.intrinsic(instr, "js.value.undefined", [], value),
+    ...addField(b, map, map, value).code,
+    carried(map, result),
+  ];
+}
 
 /**
  * A private one-key store uses the same lookup, update and deletion algorithms. Its lifetime follows the
@@ -38,12 +60,11 @@ export function weakKeyStorage(
   const create =
     (token: IrValueId): Arm =>
     (r) => {
-      const [index, count, store, added] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      const store = b.fresh();
+      const { code, added } = addField(b, key, token, store);
       return [
-        i32Const(0, index),
-        i32Const(1, count),
         ...b.selectorCall("js.object.create-collection", [], realmConstructorId(collection.name)!.selector, store),
-        realmCall("js.object.private-field-add", [key, token, index, count, store], added),
+        ...code,
         b.branch(added, (s) => [carried(store, s)], ordinary, r, CARRIER),
       ];
     };

@@ -24,6 +24,30 @@ export function profileConflict(
   if (!input?.isFile()) return `expected a merged LLVM profile at ${path}`;
 }
 
+const generate = ["-fprofile-generate"];
+const use = (file: string) => `-fprofile-use=${resolve(file)}`;
+
+/** Serial and parallel builds train once and reject mismatches in exactly the same way. */
+export function trainingStages(tool: Pick<ClangTool, "compiler" | "version">, folder: string, train: Train) {
+  const program = join(folder, "training" + PROGRAM_SUFFIX);
+  return {
+    program,
+    generate,
+    collect() {
+      const profiles = train(program, folder);
+      if (!profiles.length) throw new NativeBuildError("no training profiles");
+      const merged = join(folder, "training.profdata");
+      run(profileReader(tool), ["merge", "-o", merged, ...profiles]);
+      return [
+        use(merged),
+        "-Werror=backend-plugin",
+        "-Werror=profile-instr-out-of-date",
+        "-Werror=profile-instr-unprofiled",
+      ];
+    },
+  };
+}
+
 /** Manual builds stop after one stage. Only an explicit training callback can run the program. */
 export function linkWithProfile(
   tool: Pick<ClangTool, "compiler" | "version">,
@@ -33,21 +57,10 @@ export function linkWithProfile(
   profile: NativeProfile | undefined,
   build: (program: string, flags: string[], log?: string) => string | undefined,
 ) {
-  const generate = ["-fprofile-generate"];
-  const use = (file: string) => `-fprofile-use=${resolve(file)}`;
   if (train) {
-    const instrumented = join(folder, "training" + PROGRAM_SUFFIX);
-    build(instrumented, generate);
-    const profiles = train(instrumented, folder);
-    if (!profiles.length) throw new NativeBuildError("no training profiles");
-    const merged = join(folder, "training.profdata");
-    run(profileReader(tool), ["merge", "-o", merged, ...profiles]);
-    return build(output, [
-      use(merged),
-      "-Werror=backend-plugin",
-      "-Werror=profile-instr-out-of-date",
-      "-Werror=profile-instr-unprofiled",
-    ]);
+    const stage = trainingStages(tool, folder, train);
+    build(stage.program, stage.generate);
+    return build(output, stage.collect());
   }
   if (!profile) return build(output, []);
   // Separate invocations have different temporary directories. Match local functions by module basename.

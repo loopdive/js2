@@ -620,35 +620,9 @@ export function anchorArm(operands: Operands, eol: boolean): NeutralInstr[] {
   // line terminator (the unit at sp is a LT). The neighbour read is guarded
   // by an in-bounds check so it can never trap. `\r\n` is two terminators, so
   // an anchor between them still matches. Mirrors anchorArm in regex/vm.ts.
-  //
-  // matched = baseEq || (a != 0 && multilineEq)
-  return [
-    // baseEq: sp == (eol ? slen : 0)
-    { op: "local.get", index: SP },
-    eol ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
-    { op: "i32.eq" },
-    // | (a != 0 && multilineEq)
-    { op: "local.get", index: A },
-    { op: "i32.const", value: 0 },
-    { op: "i32.ne" },
-    ...multilineAnchorMatch(operands, eol),
-    { op: "i32.and" },
-    { op: "i32.or" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: PC },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: PC },
-      ],
-      else: [
-        { op: "i32.const", value: 1 },
-        { op: "local.set", index: FAILED },
-      ],
-    },
-  ];
+  const boundary = eq(get(SP), eol ? get(SLEN) : c(0));
+  const multiline = and(ne(get(A), c(0)), multilineAnchorMatch(operands, eol));
+  return assertionResult(or(boundary, multiline));
 }
 
 /**
@@ -1001,9 +975,17 @@ export function readProg(type: TypeHandle, offset: number, pc = PC): NeutralInst
   return [...get(PROG), ...(offset ? add(base, c(offset)) : base), { op: "sequence.get", type }];
 }
 
+const assertionResult = (matches: NeutralInstr[]) => if_(matches, inc(PC), set(FAILED, c(1)));
+const assertionIndex = (flags: NeutralInstr[]) => shrU(flags, c(LOOKAROUND_INDEX_SHIFT));
+
 /** The assertion chooses its own direction, independent of its parent. */
 const lookBehind = (): NeutralInstr[] => and(get(B), c(2));
 const negatedAssertion = (): NeutralInstr[] => and(get(B), c(1));
+
+function assertionCall(operands: Operands, slots: NeutralInstr[], pc: NeutralInstr[], direction: NeutralInstr[]) {
+  const subject = [SDATA, SOFF, SLEN, SP, CAPS].map(get);
+  return call(operands.runFuncIdx, get(PROG), get(CTAB), slots, ...subject, pc, direction);
+}
 
 /** A private stack makes the assertion atomic. Only positive success keeps sub-captures. */
 function recursiveLookaround(operands: Operands): NeutralInstr[] {
@@ -1011,11 +993,10 @@ function recursiveLookaround(operands: Operands): NeutralInstr[] {
   // stack and budget and reads the original subject at the original position.
   const readOnly = and(get(B), c(LOOKAROUND_READ_ONLY));
   const slots = operands.inlineLiteralAssertions === false ? get(NSLOTS) : sel(I32, readOnly, c(0), get(NSLOTS));
-  const args = [get(PROG), get(CTAB), slots, ...[SDATA, SOFF, SLEN, SP, CAPS, A].map(get)];
   const direction = sel(I32, lookBehind(), c(-1), c(1));
   return [
     ...snapshotCaps(operands, slots),
-    ...set(TMPI, call(operands.runFuncIdx, ...args, direction)),
+    ...set(TMPI, assertionCall(operands, slots, get(A), direction)),
     ...if_(
       xor(get(TMPI), negatedAssertion()),
       [...if_(negatedAssertion(), restoreCaps(operands, slots)), ...inc(PC)],
@@ -1037,15 +1018,31 @@ export function lookaroundArm(operands: Operands): NeutralInstr[] {
     ...set(TMPI, choiceUnitMatches(operands)),
     ...or(eqz(get(TMPI)), eq(next, c(ReOp.MATCH))),
   ]);
-  // The compiler only indexes forward SPLITs. Keep non-ASCII units
-  // and the end sentinel on the ordinary path, including any $ arm.
-  const offset = shrU(get(B), c(LOOKAROUND_INDEX_SHIFT));
+  const offset = assertionIndex(get(B));
+  const known = sel(I32, offset, [...set(TMPI, c(0)), ...indexedMiss(operands, offset)], decided);
+  return if_(known, assertionResult(xor(get(TMPI), negatedAssertion())), fallback);
+}
+
+// Only forward assertions can have an index. Leave non-ASCII units
+// and the end sentinel to ordinary matching, including any $ arm.
+function indexedMiss(operands: Operands, offset: NeutralInstr[]) {
   const index = add(sub(offset, c(1)), shrU(get(CH), c(5)));
   const bits: NeutralInstr[] = [...get(CTAB), ...index, { op: "sequence.get", type: operands.i32ArrayTypeIdx }];
   const ascii = geU(c(127), tee(CH, neighbourUnit(operands, true)));
-  const miss = andThen(ascii, eqz(and(shrU(bits, get(CH)), c(1))));
-  const known = sel(I32, offset, [...set(TMPI, c(0)), ...miss], decided);
-  return if_(known, if_(xor(get(TMPI), negatedAssertion()), inc(PC), set(FAILED, c(1))), fallback);
+  return andThen(ascii, eqz(and(shrU(bits, get(CH)), c(1))));
+}
+
+/** An indexed assertion is forward and read-only. Decide it once, before
+ * saving a choice. A table hit still needs the entire assertion body. */
+export function preferredAssertion(operands: Operands) {
+  if (operands.inlineLiteralAssertions === false) return [];
+  const word = (offset: number) => readProg(operands.i32ArrayTypeIdx, offset, A);
+  const flags = tee(EXIT_PC, word(2));
+  const indexed = andThen(eq(get(OP), c(ReOp.LOOKAROUND)), tee(EXIT_UNIT, assertionIndex(flags)));
+  const match = andThen(eqz(indexedMiss(operands, get(EXIT_UNIT))), assertionCall(operands, c(0), word(1), c(1)));
+  const passed = xor(match, and(get(EXIT_PC), c(1)));
+  const reject = [...set(PC, get(B)), ...set(FAILED, c(1))];
+  return if_(indexed, [...inc(STEPS), ...if_(passed, inc(PC), reject)]);
 }
 
 // Grow STACK if TOP == CAP_USED: double capacity, array.copy old -> new.
