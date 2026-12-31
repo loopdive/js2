@@ -7,7 +7,7 @@
 const { library } = requireBuiltin;
 const { HostStream } = library.internalBinding("net/host-stream");
 const { denySpawn } = library.internalBinding("process/denial");
-const { UV_ENOENT, UV_ENOTSUP } = library.internalBinding("uv");
+const { UV_ENOENT, UV_ENOTSUP, UV_EOF } = library.internalBinding("uv");
 const { readBytes, writeBytes, encode, decode, BYTES_SIZE } = library.internalBinding("wasi");
 
 /** What the host answers. */
@@ -65,19 +65,29 @@ class Ending {
   }
 }
 
+/** The number and the first descriptor of a new process, or the number of an error. */
+function askToStart(options, streams) {
+  const { file, args, envPairs } = options;
+  const isPossible = canStart(options);
+  if (file !== library.process.execPath) return UV_ENOENT;
+  if (!isPossible || streams.includes(undefined)) return UV_ENOTSUP;
+  const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams });
+  if (denied) denySpawn(file);
+  return error || { pid, first };
+}
+
 module.exports = {
   startChild(options, ended) {
-    const { file, args, envPairs, stdio } = options;
-    const isPossible = canStart(options);
-    if (file !== library.process.execPath) return UV_ENOENT;
-    const streams = stdio.map(kindOf);
-    if (!isPossible || streams.includes(undefined)) return UV_ENOTSUP;
-    const { pid, error, first, denied } = ask({ file, args: args.map(String), envPairs, streams });
-    if (denied) denySpawn(file);
-    if (error) return error;
-    stdio.forEach(({ handle }, index) => {
-      if (streams[index] === "pipe") handle.open(first + index);
-    });
+    const streams = options.stdio.map(kindOf);
+    const pipes = options.stdio.flatMap(({ handle }, index) => (streams[index] === "pipe" ? [{ handle, index }] : []));
+    const started = askToStart(options, streams);
+    if (typeof started === "number") {
+      // As in Node the program can read from them all the same, and finds their end.
+      for (const { handle } of pipes) handle.finish(UV_EOF);
+      return started;
+    }
+    const { pid, first } = started;
+    for (const { handle, index } of pipes) handle.open(first + index);
     new Ending(first + streams.length, ended);
     return { pid, kill: (signal) => ask({ kill: pid, signal }).error };
   },
