@@ -10,6 +10,7 @@ import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
+import { isAlwaysRunBy, runsInOrder, type StartUpRun, statementOf } from "./start-up.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -162,8 +163,7 @@ export class ProgramFlow implements Machine {
       roles.set(role, new AbstractObject({ at, site, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
-    if (shape.prototype)
-      object.prototypes.add(keep(shape.prototype, (type) => typeof type !== "string" || type === "null"));
+    if (shape.prototype) object.inherit(shape.prototype);
     return object;
   }
 
@@ -405,9 +405,9 @@ export class ProgramFlow implements Machine {
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
-      if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
+      if (isPrototype) object.addPrototype(value);
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
-      if (key !== "__proto__") object.store(key, value, runOn?.(self));
+      if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
       else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
@@ -433,6 +433,21 @@ export class ProgramFlow implements Machine {
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
     if (into.open) this.audit?.giving(fn, at);
+  }
+
+  /**
+   * Whether the start-up code evaluates `node` for certain and once, as all that a statement does. "elsewhere": `node` is
+   * not in such code, or only part of what a statement there does.
+   */
+  runByStartUp(node: ts.Node): StartUpRun {
+    const statement = statementOf(node);
+    if (!statement) return "elsewhere";
+    if (runsInOrder(statement.parent)) return "certain";
+    const context = this.contexts.at(node);
+    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return "elsewhere";
+    const isCertain =
+      statementOf(context.call)?.parent === context.statement.parent && this.functions.isRunOnce(context);
+    return isCertain ? "certain" : "uncertain";
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */
@@ -596,7 +611,9 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }): Known => {
       if (!code?.construct) return NONE;
       const made = code.create ? only(code.create(at)) : NONE;
-      return join(made, objectPart(code.construct(made, args, at)));
+      const result = code.construct(made, args, at);
+      const isReplaced = code.ignoresThis && !result.open && ![...result.types].some(isPrimitive);
+      return join(isReplaced ? NONE : made, objectPart(result));
     });
     if (isElsewhere(callee)) {
       const made = open(Reason.made, at);

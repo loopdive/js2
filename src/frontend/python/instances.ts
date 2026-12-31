@@ -4,8 +4,9 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
-import { truthConstant } from "./constants.js";
+import { textConstant, truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
+import { DATACLASSES_MODULE } from "./library.js";
 import type { Node } from "./syntax.js";
 import { isStruct, structOf } from "./structs.js";
 import { isCounted, isList, ownStorage, type ValueType } from "./types.js";
@@ -27,9 +28,9 @@ export const present = (body: PythonBody, value: InstanceValue): InstanceValue =
   id: structOf(body.builder, value.id, value.type),
 });
 
-/** `value` after a check; `failure` raises what Python says about the attribute `name` of None. */
-function checked(body: PythonBody, value: InstanceValue, failure: string, name: string): InstanceValue {
-  if (!isPresent(body, value)) body.failIf(body.builder.emitRefIsNull(value.id), failure, name);
+/** `value` after a check; for None, `failure` raises what Python says `about` it, such as the name of an attribute. */
+export function checked(body: PythonBody, value: InstanceValue, failure: string, about: string): InstanceValue {
+  if (!isPresent(body, value)) body.failIf(body.builder.emitRefIsNull(value.id), failure, about);
   return present(body, value);
 }
 
@@ -81,6 +82,17 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   const before = isCounted(type) && builder.emitClassGet(owner.id, name, storage);
   builder.emitClassSet(owner.id, name, id);
   if (before) body.ownership.release(before);
+}
+
+/** The same for code of the program outside of `__init__`: the instances of a frozen class do not change. */
+export function changeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
+  if (!isInstanceValue(object) || !object.type.definition.data?.isFrozen) {
+    writeField(body, object, name, value, at);
+    return;
+  }
+  const { instance } = fieldOf(body, object, name, at);
+  checked(body, instance, "_no_attribute_to_set", name);
+  body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);
 }
 
 /** The instance whose method `name` is called: Python looks it up before it evaluates the arguments. */

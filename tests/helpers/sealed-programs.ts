@@ -25,6 +25,8 @@ const structs = {
   calls: [] as string[],
   named: [] as string[],
   makers: [] as string[],
+  /** (#9702) The accesses that run a getter or setter with a direct call, by their texts. */
+  accessors: [] as string[],
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
@@ -69,6 +71,10 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   );
   structs.calls = [...new Set(others)].sort();
   structs.named = [...new Set(named)].sort();
+  const running = views.flatMap((view) =>
+    [...view.accesses].filter(([, { getters, setters }]) => getters.size + setters.size > 0),
+  );
+  structs.accessors = [...new Set(running.map(([node]) => node.getText()))].sort();
   const tests = new Map<string, Set<string>>();
   for (const { instanceTests } of views)
     for (const [node, { passing, others }] of instanceTests) {
@@ -112,6 +118,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.literals = [];
   structs.calls = [];
   structs.named = [];
+  structs.accessors = [];
   structs.tests = {};
   structs.hasArrays = false;
   const result = await compiling();
@@ -185,6 +192,12 @@ export async function checkScript(source: string, sealed: readonly string[]): Pr
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   (exports.__module_init as (() => void) | undefined)?.();
   expect(structs.names).toEqual(sealed);
+}
+
+/** (#9702) The program answers as in the JS engine, and exactly these `accesses` run accessors with direct calls. */
+export async function checkAccessors(source: string, accesses: readonly string[]): Promise<void> {
+  expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
+  expect(structs.accessors).toEqual([...accesses].sort());
 }
 
 /** The program answers as in the JS engine, with the objects of exactly these `literals` as structs. */

@@ -142,7 +142,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     isNumber,
     isUnbox,
     isPrimitiveTest,
-    returnNumber: (local: number, read: "plain" | "quiet") =>
+    returnNumber: (local: number, read: "number" | "quiet") =>
       returnNumberCarriers(slots.boxedNumber, () => [get(local)], read),
     /** Whether a body can test a value for being a Number or box one. */
     testsOrBoxes: code.holding((row) => names(row, slots.isNumber, boxNumber)),

@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9083) The shape of start-up code: the statements that run one after the other, and what they do for certain.
+//
+// (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them.
 import type ts from "typescript";
+import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { forEachOwnScopeUse } from "../../../shared/body-references-own-this.js";
 import { ts as api } from "../../../ts-api.js";
 import type { FunctionNode } from "./source-index.js";
 
@@ -20,11 +24,60 @@ export function codeAround(node: ts.Node): ts.Node | undefined {
   return undefined;
 }
 
-/** The statement at the top of the file that `node` runs with, unless a function or a class runs it. */
+/** The call of `fn` where it is written, as in `(function () { … })()`. */
+export function callInPlace(fn: ts.Expression): ts.CallExpression | undefined {
+  const callee = outermostParenthesized(fn);
+  return api.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : undefined;
+}
+
+/** Whether that call runs the code of `node` at once, and nothing else can call the function. */
+export const isOnlyCalledInPlace = (node: ts.Node): node is ts.FunctionExpression =>
+  api.isFunctionExpression(node) &&
+  !node.name &&
+  !node.asteriskToken &&
+  !node.modifiers?.length &&
+  callInPlace(node) !== undefined &&
+  !usesArguments(node);
+
+/** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
+const usesArguments = ({ parameters, body }: ts.FunctionExpression): boolean =>
+  forEachOwnScopeUse(
+    [...parameters, body],
+    (node) => api.isIdentifier(node) && node.text === "arguments",
+    () => true,
+  ) === true;
+
+/** The body of the function that `statement` does nothing but call, where only that call runs it, and to its end. */
+export function bodyRunBy(statement: ts.Node): ts.Block | undefined {
+  const call = api.isExpressionStatement(statement) && skipOuterExpressions(statement.expression);
+  const fn = call && api.isCallExpression(call) ? skipOuterExpressions(call.expression) : undefined;
+  return fn && isOnlyCalledInPlace(fn) && !canReturn(fn.body) ? fn.body : undefined;
+}
+
+/** What the start-up code does with some code: runs it once for certain, perhaps or more than once, or has none of it. */
+export type StartUpRun = "certain" | "uncertain" | "elsewhere";
+
+const inOrder = new WeakMap<ts.Block, boolean>();
+
+/** Whether the statements of `node` are start-up code, which runs once and in their order. */
+export function runsInOrder(node: ts.Node): node is ts.SourceFile | ts.Block {
+  if (!api.isBlock(node) || !api.isFunctionExpression(node.parent)) return api.isSourceFile(node);
+  if (!inOrder.has(node)) {
+    const statement = api.findAncestor(node.parent, api.isStatement)!;
+    inOrder.set(node, runsInOrder(statement.parent) && bodyRunBy(statement) === node);
+  }
+  return inOrder.get(node)!;
+}
+
+/** All start-up statements among `statements`, in their order. */
+export const startUpStatements = (statements: readonly ts.Statement[]): readonly ts.Statement[] =>
+  statements.flatMap((statement) => [statement, ...startUpStatements(bodyRunBy(statement)?.statements ?? [])]);
+
+/** The start-up statement that `node` runs with, unless a function or a class runs it. */
 export function statementAtTop(node: ts.Node): ts.Node | undefined {
   for (let at = node; ; at = at.parent) {
     if (runsApart(at)) return undefined;
-    if (api.isSourceFile(at.parent)) return at;
+    if (runsInOrder(at.parent)) return at;
   }
 }
 
