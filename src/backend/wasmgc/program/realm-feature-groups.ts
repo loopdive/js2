@@ -5,6 +5,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
+import { REGEXP_TEST_PROBES } from "../../../shared/contracts/regexp-test-probes.js";
 
 /** The scanner steps over a string cursor. */
 export const stringCursorFeatures = new Set<string>([
@@ -43,8 +44,7 @@ export const sourceTextFeatures = new Set<string>([
 
 /** The intrinsics whose method lookup starts at a remembered slot. */
 export const hintedLookupFeatures = new Set<string>([
-  "js.object.try-regexp-test",
-  "js.object.plain-regexp-test",
+  ...REGEXP_TEST_PROBES,
   "js.object.regexp-start",
   "js.object.try-regexp-line-terminator-range",
 ]);

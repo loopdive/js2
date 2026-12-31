@@ -56,7 +56,7 @@ export function emitAsciiRadixReduction(
 ): boolean {
   const plan = planAsciiRadixLoop(loop, checker);
   if (!plan) return false;
-  const receiver = receiverToProbe(scope);
+  const receiver = receiverToProbe({ builder: b, scope });
   const radix = scope.get(plan.radix);
   const length = scope.get(plan.length);
   const gate = plan.gate && scope.get(plan.gate);

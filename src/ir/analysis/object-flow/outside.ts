@@ -346,6 +346,7 @@ export class Outside {
     for (const object of this.flow.conversions.runGetters()) clock.at(object.born, () => this.touch(only(object)));
     runEach(this.#touched, (object) => this.#runAccessors(object));
     const holdersOf = this.#holders();
+    this.flow.conversions.giveHeldTexts();
     const converted = this.flow.conversions.reached();
     const canConvert = (object: AbstractObject): boolean =>
       object.isBuiltIn || object.isHandedOut || converted.has(object);

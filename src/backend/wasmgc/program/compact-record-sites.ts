@@ -237,47 +237,44 @@ const mostlyRecords = (
   return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length + sealed;
 };
 
-// Collect the source closure registrations and allocations together. A closure
-// global can have an undefined placeholder before its single initialization.
-export function specializeRecordAllocations(
+/**
+ * What a program's functions say of its constructors and of the objects made with them, collected together. The global
+ * of a constructor can have an undefined placeholder before its single initialization.
+ */
+function constructionSites(
   mod: PhysicalModuleStorage<NeutralInstr>,
+  calls: CallOperands,
   slots: NativeReceiverSlots,
   source: RecordSlots,
   getter: number,
   fused: number,
-  functions: WasmFunction<NeutralInstr>[],
-  creator: WasmFunction<NeutralInstr>,
-  children: Children,
 ) {
-  const calls = callOperands(mod);
+  /** The functions that read several properties, and those that replace a record. */
   const readers = new Set<number>();
-  const seenRead = new WeakSet<NeutralInstr[]>();
   const replacements = new Set<number>();
+  /** The entry of the only constructor that a global holds, or `null`. */
   const constructors = new Map<number, number | null>();
-  const fixed = fixedStartupLayout(mod);
-  const registered = fixed && new Map<number, number>();
+  /** The function that registers a constructor, by the constructor's entry. */
+  const registered = new Map<number, number>();
   const captures = new Map<number, (field: number) => number | undefined>();
-  /** The global of the constructor whose `prototype` a global keeps. */
-  const keptPrototypes = new Map<number, number>();
   const candidates = new Map<number, Allocation[]>();
+  /** The global of the constructor whose `prototype` a global keeps, and the allocations with such a prototype. */
+  const keptPrototypes = new Map<number, number>();
+  const withKept: { readonly index: number; readonly site: Site; readonly home: number }[] = [];
   /** The allocations of a function that takes their constructor as its first parameter, by function. */
   const shared = new Map<number, Allocation[]>();
+  const add = (all: Map<number, Allocation[]>, index: number, allocation: Allocation): void =>
+    void all.set(index, [...(all.get(index) ?? []), allocation]);
+  const seenRead = new WeakSet<NeutralInstr[]>();
   const sought = seek(["global.set"], mod, {
     calls: [...source.initFunctions, source.create, source.replace, fused],
   });
-  const kept: [number, Allocation, number][] = [];
-  /** The global of the function whose `prototype` the call at the site reads. */
-  const prototypeReadAt = ([ops, at]: Site, origin: LocalOrigins["origin"]): number | undefined => {
+  const isCallOf = (op: NeutralInstr | undefined, index: number): boolean => op?.op === "call" && op.funcIdx === index;
+  /** The value whose `prototype` the call at the site reads. */
+  const prototypeOwner = ([ops, at]: Site): NeutralInstr | undefined => {
     const key = ops[at - 2];
-    const callee = ops[at];
-    if (
-      (target(mod, callee) !== getter && !(callee?.op === "call" && callee.funcIdx === fused)) ||
-      key?.op !== "global.get" ||
-      key.index !== source.prototypeKey
-    )
-      return undefined;
-    const base = origin(ops, at - 3);
-    return base?.op === "global.get" ? base.index : undefined;
+    const isRead = target(mod, ops[at]) === getter || isCallOf(ops[at], fused);
+    return isRead && key?.op === "global.get" && key.index === source.prototypeKey ? ops[at - 3] : undefined;
   };
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
@@ -290,7 +287,7 @@ export function specializeRecordAllocations(
       if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
       if (callee === source.create) allocations.push([ops, i]);
       if (source.replace !== undefined && callee === source.replace) replacements.add(index);
-      if (op.op === "call" && op.funcIdx === fused) {
+      if (isCallOf(op, fused)) {
         // Number projections and local copies can separate reads of the same record.
         if (seenRead.has(ops)) readers.add(index);
         else seenRead.add(ops);
@@ -304,8 +301,8 @@ export function specializeRecordAllocations(
       if (write.op !== "global.set") continue;
       const made = originSite(ops, i - 1);
       const value = resolve(made);
-      const constructor = made && prototypeReadAt(made, origin);
-      if (constructor !== undefined) keptPrototypes.set(write.index, constructor);
+      const owner = made && prototypeOwner(made) && origin(made[0], made[1] - 3);
+      if (owner?.op === "global.get") keptPrototypes.set(write.index, owner.index);
       if (value?.op === "call") {
         const body = mod.functions[target(mod, value)!]!.body,
           first = body[0];
@@ -316,54 +313,60 @@ export function specializeRecordAllocations(
       const closure = value?.op === "record.new" && initialized.has(value) && value.sourceClosure;
       const entry = closure && !constructors.has(write.index) ? physicalFunctionIndex(mod, closure.target) : null;
       constructors.set(write.index, entry);
-      if (entry !== null) registered?.set(entry, index);
-      if (entry != null) captures.set(entry, heldGlobals(calls, made!, origin));
+      if (entry === null) continue;
+      registered.set(entry, index);
+      captures.set(entry, heldGlobals(calls, made!, origin));
     }
-    for (const [ops, i] of allocations) {
-      const keep = resolve(originSite(ops, i - 1));
-      if (keep?.op === "if") {
-        const home = origin(keep.then, keep.then.length - 1);
-        if (home?.op !== "global.get") continue;
-        kept.push([index, { site: [ops, i], bindings: [] }, home.index]);
+    for (const site of allocations) {
+      const [ops, i] = site;
+      const prototype = resolve(originSite(ops, i - 1));
+      if (prototype?.op === "if") {
+        const home = origin(prototype.then, prototype.then.length - 1);
+        if (home?.op === "global.get") withKept.push({ index, site, home: home.index });
         continue;
       }
-      const site = definition(ops[i - 1]);
-      if (!site) continue;
-      const [a, k] = site,
-        base = a[k - 3],
-        key = a[k - 2],
-        owner = a[k - 1];
-      if (
-        target(mod, a[k]) !== getter ||
-        key?.op !== "global.get" ||
-        key.index !== source.prototypeKey ||
-        base?.op !== "local.get" ||
-        owner?.op !== "local.get" ||
-        base.index !== owner.index
-      )
-        continue;
+      const read = definition(ops[i - 1]);
+      const base = read && prototypeOwner(read);
+      const receiver = read?.[0][read[1] - 1];
+      if (base?.op !== "local.get" || receiver?.op !== "local.get" || base.index !== receiver.index) continue;
       const named = definition(base),
         callee = resolve(named);
       if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
-      const sites = candidates.get(index) ?? [];
-      const allocation: Allocation = {
-        site: [ops, i],
-        bindings: [callee?.op === "global.get" ? callee.index : undefined],
-      };
-      sites.push(allocation);
-      candidates.set(index, sites);
-      if (named === undefined && base.index === 0) shared.set(index, [...(shared.get(index) ?? []), allocation]);
+      const allocation: Allocation = { site, bindings: [callee?.op === "global.get" ? callee.index : undefined] };
+      add(candidates, index, allocation);
+      if (named === undefined && base.index === 0) add(shared, index, allocation);
     }
   }
-  for (const [index, allocation, home] of kept) {
-    const constructor = keptPrototypes.get(home);
-    if (constructor === undefined) continue;
-    allocation.bindings = [constructor];
-    candidates.set(index, [...(candidates.get(index) ?? []), allocation]);
+  for (const { index, site, home } of withKept) {
+    const binding = keptPrototypes.get(home);
+    if (binding !== undefined) add(candidates, index, { site, bindings: [binding] });
   }
   for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
     for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
+  return { readers, replacements, constructors, registered, captures, candidates };
+}
+
+export function specializeRecordAllocations(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  source: RecordSlots,
+  getter: number,
+  fused: number,
+  functions: WasmFunction<NeutralInstr>[],
+  creator: WasmFunction<NeutralInstr>,
+  children: Children,
+) {
+  const calls = callOperands(mod);
+  const fixed = fixedStartupLayout(mod);
+  const { readers, replacements, constructors, registered, captures, candidates } = constructionSites(
+    mod,
+    calls,
+    slots,
+    source,
+    getter,
+    fused,
+  );
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const { recordsOnly, sealedAllocations = 0 } = slots;
   // The few records left would give every generic access of the program a cache.
@@ -405,7 +408,7 @@ export function specializeRecordAllocations(
       // Preserve ordinary allocation at a constructor's registration site
       // when the scanner can bind its fixed startup row. Other callers of
       // that constructor remain eligible for compact records.
-      if (fixed && entries.length === 1 && registered!.get(entries[0]!) === index && fixed(keysOf(entries[0]!)!))
+      if (fixed && entries.length === 1 && registered.get(entries[0]!) === index && fixed(keysOf(entries[0]!)!))
         continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));

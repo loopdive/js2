@@ -44,7 +44,7 @@ export function lowerArrayTailRead(
   if (!onPreparedDynamicLane(host.resolver)) return ordinaryRead();
   const field = planArrayTailRead(expression);
   if (!field) return ordinaryRead();
-  const receiver = receiverToProbe(host.scope);
+  const receiver = receiverToProbe(host);
   if (receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return ordinaryRead();
   if (forcesMiss()) return ordinaryRead();
   const b = host.builder;

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ARRAY_CREATIONS } from "../../shared/contracts/array-literals.js";
+import { REGEXP_TEST_PROBES } from "../../shared/contracts/regexp-test-probes.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { occurrencesOfKind } from "./native-string-value-demands.js";
 import {
@@ -788,8 +789,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.regexp-recompiles",
       "js.object.regexp-disown",
       "js.object.regexp-global",
-      "js.object.try-regexp-test",
-      "js.object.plain-regexp-test",
+      ...REGEXP_TEST_PROBES,
       "js.object.own-regexp-method",
       "js.object.regexp-start",
       ...REGEXP_MATCH_CONTRACTS,
@@ -804,10 +804,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         },
         {
           name: "RegExp",
-          creates: (use) =>
-            ["js.object.try-regexp-test", "js.object.plain-regexp-test", "js.object.own-regexp-method"].includes(
-              use.feature,
-            ),
+          creates: (use) => REGEXP_TEST_PROBES.has(use.feature) || use.feature === "js.object.own-regexp-method",
           always: ["test", "exec"],
         },
       ]),

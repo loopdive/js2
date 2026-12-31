@@ -2,10 +2,8 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { propertyRead } from "../analysis/property-patterns.js";
 import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
-import { throwIfNullish } from "../classes/present-values.js";
 import {
   allocateSealedInstance,
   constructedBy,
@@ -696,32 +694,13 @@ function constructSealed(
 
 /** (#9045) A call whose function the facts know, or undefined where they do not. */
 export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId | undefined {
-  const direct = cx.sealedSites?.call(expr, cx.builder, {
+  return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
     numbers: cx.lowerExpression,
     readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
     callFunction: (callee, args) => callWithoutThis(cx.builder, callee, args),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
-  return direct ?? lowerCallWithSelf(expr, cx);
-}
-
-/** (#9698) `f.call(self, …)` of a function of the program: the call that `Function.prototype.call` makes. */
-function lowerCallWithSelf(
-  { expression: callee, arguments: [self, ...others] }: ts.CallExpression,
-  cx: FunctionObjectLoweringHost,
-): IrValueId | undefined {
-  const { builder, sealedSites } = cx;
-  if (!self || ts.isSpreadElement(self) || ts.isOptionalChain(callee) || propertyRead(callee, "none")?.key !== "call")
-    return undefined;
-  const { expression } = callee as ts.PropertyAccessExpression;
-  if (!sealedSites?.callees.isOwn(expression) || !sealedSites.callees.isOnly(callee, "Function.prototype.call"))
-    return undefined;
-  const value = (source: ts.Expression) =>
-    builder.made(functionObjectDynamicValue(cx.lowerExpression(source), source, cx));
-  const read = value(expression);
-  const fn = builder.made(throwIfNullish(builder, read, () => void namedMemberRead(builder, read, "call")));
-  return nativeClosureCall(fn, value(self), others, cx);
 }
 
 /**
@@ -1164,7 +1143,7 @@ export function nativeClosureCall(
   return callFunctionObject(builder, callee, receive(), args, prototypeMethod);
 }
 
-function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
+export function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
   const key = builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
   return builder.emitDynMemberGet(receiver, key);
 }

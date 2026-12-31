@@ -86,10 +86,16 @@ const NUMERIC = only("number", "bigint");
 /** The keys that lead from an ordinary object to one of the language. */
 export const LEADING_KEYS = ["__proto__", "constructor"] as const;
 export type LeadingKey = (typeof LEADING_KEYS)[number];
-/** (#9698) The type that a text has beside "string" where it can be one of them, and which it is. */
-const LEADING_TEXTS: ReadonlyMap<Type, LeadingKey> = new Map(LEADING_KEYS.map((key) => [`"${key}"`, key]));
-export const leadingText = (key: LeadingKey): Known => only("string", `"${key}"`);
-export const leadingKeyOf = (type: Type): LeadingKey | undefined => LEADING_TEXTS.get(type);
+/** (#9698) What such a key and a text can have to do with each other: the text is all of it, has more around it, or less. */
+export type Share = "all" | "around" | "piece";
+/** The types that a text has beside "string" where it can be one of these. */
+const LEADING_TEXTS: ReadonlyMap<Type, { readonly key: LeadingKey; readonly share: Share }> = new Map(
+  LEADING_KEYS.flatMap((key) =>
+    (["all", "around", "piece"] as const).map((share) => [`${share} "${key}"`, { key, share }]),
+  ),
+);
+export const leadingText = (key: LeadingKey, share: Share = "all"): Known => only("string", `${share} "${key}"`);
+export const leadingOf = (type: Type) => LEADING_TEXTS.get(type);
 export const isText = (type: Type): boolean => type === "string" || LEADING_TEXTS.has(type);
 /** What is known of the value, where nobody asks which text it is. */
 export const withoutLeadingTexts = (known: Known): Known =>

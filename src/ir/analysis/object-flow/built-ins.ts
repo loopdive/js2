@@ -64,6 +64,7 @@ import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
+import { textOfNames } from "./listed-names.js";
 import type { Machine } from "./machine.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
@@ -196,12 +197,17 @@ export class BuiltIns {
 
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
 
-  /** What every function has. */
-  get functionShape(): Shape {
+  /** What every function has. `code`: the one of the program that it is. */
+  functionShape(code?: ts.Declaration): Shape {
+    const nameOf = (): Known => {
+      const name = code && api.getNameOfDeclaration(code);
+      const isSpelled = name && (api.isIdentifier(name) || api.isStringLiteralLike(name));
+      return isSpelled ? this.machine.leadingKeys.ofText(name.text) : STRING;
+    };
     return {
       name: "Function",
       prototype: this.prototype("Function"),
-      inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
+      inherent: (name) => (name === "name" ? nameOf() : name === "length" ? NUMBER : undefined),
       // Before Node 25, V8 gives a sloppy function the first two itself.
       inherentNames: ["arguments", "caller", "name", "length"],
     };
@@ -209,7 +215,7 @@ export class BuiltIns {
 
   /** A function that the language makes. */
   function(at: ts.Node, role: string, code: Code): Known {
-    return only(this.machine.objectAt(at, role, { ...this.functionShape, code }));
+    return only(this.machine.objectAt(at, role, { ...this.functionShape(), code }));
   }
 
   object(at: ts.Node, role: string): AbstractObject {
@@ -310,17 +316,24 @@ export class BuiltIns {
     return step;
   }
 
+  /** The keys of a copy of `object`. (#9698) Of one that the file does not spell, nothing says that it is a leading one. */
+  keysFrom(object: AbstractObject): readonly Key[] {
+    const names = object.names();
+    if (!names) this.machine.leadingKeys.lose(textOfNames(only(object), this.machine));
+    return names ?? UNKNOWN_KEYS;
+  }
+
   /** Stores the own properties of `from`, as a spread does. */
   copy(from: Known, into: Known, at: ts.Node): void {
     this.machine.list(from, "copy of its properties", at);
     for (const object of objectsOf(from))
-      for (const key of object.names() ?? UNKNOWN_KEYS)
-        this.machine.store(into, key, this.machine.read(only(object), key, at));
+      for (const key of this.keysFrom(object)) this.machine.store(into, key, this.machine.read(only(object), key, at));
     for (const object of objectsOf(from).filter(isGlobalObject)) {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }
 
@@ -476,6 +489,7 @@ export class BuiltIns {
       create: (at) => this.make(path, at),
       construct: (self, args, at) => {
         this.#convert(path, NONE, args, at);
+        this.machine.conversions.giveTexts(path, NONE, args, self);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
@@ -534,6 +548,7 @@ export class BuiltIns {
     const made = constructorAt(owner);
     if (!made) return open(`object for a ${type}`, at, From.given);
     const box = only(this.make(owner, at));
+    this.machine.leadingKeys.lose(only(type));
     this.#fill(made, { self: box, args: { listed: [] }, at, in: this });
     return box;
   }
@@ -545,6 +560,12 @@ export class BuiltIns {
 
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
+    const result = this.#answer(path, call);
+    this.machine.conversions.giveTexts(path, call.self, call.args, result);
+    return result;
+  }
+
+  #answer(path: string, call: Call): Known {
     const { self, args, at } = call;
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (path === GET_FLAGS) return this.runs.run(path, call, regExpFlags);
@@ -587,7 +608,6 @@ export class BuiltIns {
         this.#running.push(at);
         const result = this.runs.run(path, call, (each) => this.#result(path, each));
         this.#running.pop();
-        this.machine.conversions.makeText(join(self, argumentsFrom(args, 0)), result);
         return result;
       },
       path.startsWith("Promise.") ? undefined : clock.stores,

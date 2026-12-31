@@ -9,7 +9,7 @@ const scanner = (prepare = "") => String.raw`
 function isWord(code, later) { return code < 65 ? code === 36 : code < 91 ? true : code < 97 ? code === 95 : code < 123; }
 function isNewLine(code) { return code === 10 || code === 13 || code === 0x2028 || code === 0x2029; }
 var Scanner = function (input) { this.input = input; this.pos = 0; this.lines = 0; };
-var pp = Scanner.prototype;
+var pp = Scanner.prototype, reads = 0;
 pp.codeAt = function (at) { return this.input.charCodeAt(at); };
 pp.code = function () { return this.codeAt(this.pos); };
 pp.word = function () {
@@ -51,7 +51,9 @@ var quotes = [39, 34, 92, 10, 233, NaN, 39.5, -1, 65575, 128, 98];
 export function run() {
   ${prepare}
   var hash = 7;
-  function add(value) { hash = (hash * 31 + (value === value ? value * 8 : 5)) % 1000003; }
+  function add(value) {
+    hash = (hash * 31 + (value - value === 0 ? value * 8 : value === value ? 3 : 5)) % 1000003;
+  }
   for (var i = 0; i < inputs.length; i++) for (var j = 0; j < starts.length; j++) {
     var one = new Scanner(inputs[i] + (j % 2 ? " end" : ""));
     one.pos = +starts[j];
@@ -63,8 +65,14 @@ export function run() {
       add(two.text(+quotes[k])); add(two.pos); add(two.lines);
     }
   }
+  add(reads);
   return hash;
 }`;
+
+/** The same method, from a getter that counts its reads. */
+const getter = (holder: string, name: string): string =>
+  `var original = ${holder}.${name};
+  Object.defineProperty(${holder}, "${name}", { get: function () { reads++; return original; } });`;
 
 const TARGETS: readonly ProgramTarget[] = ["standalone", "linear"];
 
@@ -74,6 +82,8 @@ describe.each(TARGETS)("#9698 scans of a struct's text on %s", { timeout: 60_000
     ["with another charCodeAt", "String.prototype.charCodeAt = function (i) { return i > 4 ? 39 : 97; };", false],
     ["with another method of the reader", "pp.code = function () { return 32; };", true],
     ["with a method of its own", "Scanner.prototype.codeAt = function (at) { return at ? 92 : 65; };", true],
+    ["with a getter of the reader", getter("pp", "code"), true],
+    ["with a getter of charCodeAt", getter("String.prototype", "charCodeAt"), false],
     ["with an input that is no text", "inputs = [{ length: 3, charCodeAt: function (i) { return 97 + i; } }];", false],
   ])("move the cursor %s", async (_, prepare, scans) => {
     const source = prepare.includes("inputs")
@@ -81,7 +91,9 @@ describe.each(TARGETS)("#9698 scans of a struct's text on %s", { timeout: 60_000
       : scanner(prepare);
     const program = typedEntryProgram(source, [{ name: "run", arity: 0 }]);
     const { values, binary } = await runProgram(program, ["run"], { target });
-    expect(values).toEqual([expected(source)]);
+    const hash = expected(source);
+    expect(hash).toSatisfy(Number.isFinite);
+    expect(values).toEqual([hash]);
     expect(binary.includes("scan-ascii")).toBe(scans);
   });
 });

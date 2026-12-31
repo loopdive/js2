@@ -29,6 +29,7 @@ import {
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
 import { type LocalBinding, readLocal } from "../functions/entry-lexical-cells.js";
+import { referenceStorage } from "../classes/sealed-values.js";
 import { receiverToProbe } from "../functions/prepared-lane.js";
 import type { SealedSites } from "../classes/sealed-instances.js";
 import { emitTypedScan, indexOf } from "./typed-scan.js";
@@ -146,7 +147,7 @@ export function emitAsciiWordEntryAt(statement: ts.Statement, cx: ScanHost): voi
   if (!body || !ts.isBlock(body) || body.statements[0] !== statement) return;
   const scanner = planAsciiWordEntry(body);
   if (!scanner || scope.has(scanner.prefix.predicate)) return;
-  const receiver = readCarrier(b, receiverToProbe(scope));
+  const receiver = readCarrier(b, receiverToProbe({ builder: b, scope }));
   if (receiver !== undefined) emitWordEntry(b, scanner, receiver, returnType);
 }
 
@@ -189,7 +190,7 @@ export function emitAsciiPrefixPlan(
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
-  if (receiver.isStruct) {
+  if (referenceStorage(b, receiver.value)) {
     const scan = emitTypedScan(b, resolver?.sealedSites, receiver.value, plan.cursor, {
       accepted: plan.bitmap,
       stops: plan.exit,
@@ -258,7 +259,7 @@ function emitAsciiTokenRegion(
   scope: ReadonlyMap<string, ScopeBinding>,
   host: () => FunctionObjectLoweringHost,
 ): void {
-  const binding = receiverToProbe(scope);
+  const binding = receiverToProbe({ builder: b, scope });
   const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
   if (receiver === undefined || context === undefined || forcesMiss()) return;
@@ -358,8 +359,7 @@ function unitOf(b: IrFunctionBuilder, binding: ScopeBinding | undefined): IrValu
   if (binding?.kind !== "local" && binding?.kind !== "slot") return undefined;
   const value = readLocal(binding, b);
   if (asVal(b.typeOf(value))?.kind !== "f64") return undefined;
-  const { index, isIndex } = indexOf(b, value);
-  return b.emitSelect(isIndex, index, b.emitConst({ kind: "i32", value: ASCII_SCAN_NO_TERMINATOR }, IR_I32), IR_I32);
+  return indexOf(b, value, ASCII_SCAN_NO_TERMINATOR).index;
 }
 
 /** A successful native scan has the same continuation as the source break. */
@@ -393,10 +393,11 @@ export function emitAsciiTerminatedFor(
     return;
   }
   const self = scope.get("this");
-  if (self?.kind === "local" && self.isStruct) {
+  if (self?.kind === "local" && referenceStorage(b, self.value)) {
     const terminator = forcesMiss() ? undefined : unitOf(b, scope.get(plan.terminator));
     const sets = { accepted: plan.bitmap, stops: [0, 0, 0, 0], terminator, endsAtEnd: false };
-    const scan = terminator && emitTypedScan(b, resolver?.sealedSites, self.value, plan.cursor, sets);
+    const scan =
+      terminator === undefined ? undefined : emitTypedScan(b, resolver?.sealedSites, self.value, plan.cursor, sets);
     if (scan) b.emitIfStmt({ cond: scan.isDone, then: [], else: b.collectBodyInstrs(ordinary) });
     else ordinary();
     return;
@@ -420,13 +421,13 @@ export function emitAsciiTerminatedFor(
 /** A proved exit bypasses the original condition after the runtime publishes the cursor. */
 export function lowerAsciiSwitchPlan(
   { builder: b, resolver }: Pick<ScanHost, "builder" | "resolver">,
-  { value: receiver, isStruct }: LocalBinding,
+  { value: receiver }: LocalBinding,
   plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
   original: () => IrValueId,
 ): IrValueId {
   if (forcesMiss()) return original();
   const never = () => b.emitConst({ kind: "bool", value: false }, IR_BOOL);
-  if (isStruct) {
+  if (referenceStorage(b, receiver)) {
     const sets = { accepted: plan.consume, stops: plan.exit, endsAtEnd: true };
     const scan = emitTypedScan(b, resolver?.sealedSites, receiver, plan.cursor, sets);
     return scan ? b.emitIfElseValue(scan.isDone, never, original, IR_BOOL) : original();

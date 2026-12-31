@@ -35,11 +35,11 @@ const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
 const BOOLEAN = irBool();
 
-/** The number as an index, and whether it is one or a negative int32. */
-export function indexOf(b: IrFunctionBuilder, value: IrValueId) {
-  const index = b.made(b.emitUnary("i32.trunc_sat_f64_s", value, I32));
-  const isIndex = b.emitBinary("f64.eq", b.emitUnary("f64.convert_i32_s", index, F64), value, BOOLEAN);
-  return { index, isIndex };
+/** The number as an int32 that is not negative, else `other`; and whether it is one. */
+export function indexOf(b: IrFunctionBuilder, value: IrValueId, other: number) {
+  const int = b.made(b.emitUnary("i32.trunc_sat_f64_s", value, I32));
+  const isIndex = b.made(b.emitBinary("f64.eq", b.emitUnary("f64.convert_i32_u", int, F64), value, BOOLEAN));
+  return { index: b.emitSelect(isIndex, int, b.emitConst({ kind: "i32", value: other }, I32), I32), isIndex };
 }
 
 /** Moves the cursor of `receiver`; whether the loop is done, and whether it moved. Undefined where a fact is missing. */
@@ -54,9 +54,11 @@ export function emitTypedScan(
   const text = sites?.member(input);
   if (!sites || !cursor || !text) return undefined;
   if (sites.primitiveOf(position) !== "number" || sites.primitiveOf(input) !== "string") return undefined;
-  if (![...runs].every(([callee, target]) => sites.callees.isOnly(callee, target))) return undefined;
+  if (![...runs].every(([callee, target]) => sites.callees.isAlways(callee, target))) return undefined;
   const int = (value: number) => b.emitConst({ kind: "i32", value }, I32);
-  const { index: start, isIndex } = indexOf(b, b.made(cursor.read(b, receiver)));
+  // From any other position, the loop runs as it is: neither done nor moved.
+  const { index, isIndex } = indexOf(b, b.made(cursor.read(b, receiver)), 0);
+  const start = b.made(index);
   const scan = () =>
     b.emitCall(
       irIntrinsicFuncRef("js.object.scan-ascii"),

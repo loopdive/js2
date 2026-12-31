@@ -56,21 +56,27 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 **What the analysis knows (`src/ir/analysis/object-flow/`)**
 
 - An accessor has a moment like a value (`clock.ts`, `objects.ts`): one that the start-up code certainly defines before
-  any instance exists is part of the prototype. `Functions.runsAtStart` answers for `Object.defineProperty` and
+  any instance exists is part of the prototype, unless a later definition can change it or take it away. `Functions.runsAtStart` answers for `Object.defineProperty` and
   `defineProperties`, whose descriptors can be a table that later statements fill.
 - `leading-keys.ts` (new; the rule was split over `keys.ts` and `program-flow.ts`): the texts `"constructor"` and
   `"__proto__"` have a type of their own beside `"string"`, which goes where the text goes. A computed key reaches
-  `Object.prototype.constructor` only where its type says so. Before, one such text anywhere gave it to every key. A text
-  made of such a one (`+`, a template, any function of the language) gives it to every key, as before. The type does not
-  leave the analysis (`KnownTypes` strips it). As before (#9943), a text that the program puts together from other pieces
-  or cuts out of a longer one is not followed.
+  `Object.prototype.constructor` only where its type says so. Before, one such text anywhere in the program gave it to
+  every key. A text that has more around the name and one that is a piece of it have a type, too: a sum or a template of
+  them can be the name again, and where another function of the language makes a text of one, every key can be the name
+  from then on, as before. The types do not leave the analysis (`KnownTypes` strips them). An analysis that may not follow
+  exact keys any more (`CallLimit`) gives the name to every key at once and is the old one.
+- What this does not see, where the program also has the whole text and main therefore gave the name to every key: the
+  name in a text that comes from outside or is converted there, in one that is put together from single characters or
+  character codes, and in one that is cut out of a text with blanks (`"a constructor".slice(2)`). The first is what a
+  parser needs. Where the program does not have the whole text, main does not follow these either (#9943); the names of
+  functions and the sources of patterns are new. `tests/issue-9698-leading-texts.test.ts` lists both kinds.
 - `tested-values.ts`: code behind a condition that nothing passes adds nothing.
 - `whole-program.ts`: an audit that gives up says nothing about `constructor`, instead of everything.
 
 **What the lowering does with it (`src/ir/classes/`, `src/ir/strings/`)**
 
 - `known-callees.ts` (new): the questions about a callee that several lowerings ask.
-- `f.call(self, …)` of a function of the program calls it (`function-object-lowering.ts`).
+- `calls-with-self.ts` (new): `f.call(self, …)` of a function of the program calls it.
 - A function runs directly although it has a name of its own that it does not use, and through its object where it reads
   general objects through `this`, as the backends remember their layouts only there (`forCall`).
 - `general-constructions.ts` (new): `new F(…)` runs F's code directly on a general object with F's prototype.
@@ -81,7 +87,8 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 
 **What the WasmGC passes do (`src/backend/wasmgc/program/`)**
 
-- `kept-field-entries.ts` (new): a struct that holds a general object keeps the entries of it that are read often.
+- `kept-field-entries.ts` with `kept-field-bodies.ts` (new): a struct that holds a general object keeps the entries of it
+  that are read often.
 - `receiver-layout.ts`: the pass also runs where few methods read general objects through `this`, but the program has many
   such reads elsewhere. The records' memory of a prototype chain without setters comes from this pass.
 - `compact-record-sites.ts`: finds the constructor of a record behind the direct construction.

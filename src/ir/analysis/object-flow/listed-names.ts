@@ -4,7 +4,18 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNothing, isNullish, isPrimitive, join, type Known, LEADING_KEYS, leadingText, STRING } from "./known.js";
+import {
+  isNothing,
+  isNullish,
+  isPrimitive,
+  join,
+  type Known,
+  LEADING_KEYS,
+  leadingText,
+  objectsOf,
+  STRING,
+} from "./known.js";
+import type { Machine } from "./machine.js";
 import { INDEX, isIndex, type Key } from "./objects.js";
 
 /** Every key that `for … in` can give, or undefined where the file does not spell them all; `INDEX` for the indexes. */
@@ -28,9 +39,16 @@ export function enumerated(value: Known): Set<Key> | undefined {
   return visit(value) ? keys : undefined;
 }
 
-/** (#9698) The texts that code gets which goes through `names`, or through some that the file does not spell. */
-export const textsOf = (names: ReadonlySet<Key> | undefined): Known =>
-  join(STRING, ...LEADING_KEYS.filter((key) => names?.has(key)).map(leadingText));
+/** (#9698) What the names of these objects are where code goes through them. `isAll`: also those that `for … in` leaves out. */
+export function textOfNames(holders: Known, { leadingKeys }: Pick<Machine, "leadingKeys">, isAll = false): Known {
+  const objects = objectsOf(holders);
+  const held = LEADING_KEYS.filter((key) => holders.open || objects.some((object) => object.isNamed(key, isAll)));
+  return join(STRING, ...leadingKeys.apart(held).map((key) => leadingText(key)));
+}
+
+/** The objects, and all that they inherit from. */
+export const withPrototypes = (value: Known): Known =>
+  join(value, ...objectsOf(value).flatMap((object) => [...object.chain()].map(({ prototypes }) => prototypes)));
 
 const LISTS_NAMES: ReadonlySet<ts.Node | string> = new Set(["Object.keys", "Object.getOwnPropertyNames"]);
 

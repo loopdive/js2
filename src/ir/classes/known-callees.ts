@@ -5,9 +5,12 @@ import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, isNumber, onlyHolds, type Type } from "../analysis/object-flow/known.js";
 
+/** The functions of the language that end by calling the one they get. */
+const HAND_ON: ReadonlySet<unknown> = new Set(["Function.prototype.call", "Function.prototype.apply", "Reflect.apply"]);
+
 export interface KnownCallees {
   /** Whether the callee is always this one function: one of the program, or the built-in one at the path. */
-  isOnly(callee: ts.Expression, target: ts.Node | string): boolean;
+  isAlways(callee: ts.Expression, target: ts.Node | string): boolean;
   /** Whether the callee is always a function of the program, whichever, or undefined or null. */
   isOwn(callee: ts.Expression): boolean;
   /** Whether the callee is always a function of the language that does not end by calling another one. */
@@ -26,11 +29,10 @@ export function knownCallees(
 ): KnownCallees {
   const { flow } = known;
   const isOwnFunction = (type: Type): boolean => typeof type === "object" && !type.isBuiltIn && type.code !== undefined;
-  const isAnswer = (type: Type): boolean =>
-    typeof type === "object" && type.isBuiltIn && !/\.(call|apply)$/.test(String(type.origin.at));
+  const isAnswer = (type: Type): boolean => typeof type === "object" && type.isBuiltIn && !HAND_ON.has(type.origin.at);
   const isPattern = (type: Type): boolean => typeof type === "object" && type.name === "RegExp" && !type.isBuiltIn;
   return {
-    isOnly: here((callee, target) => {
+    isAlways: here((callee, target) => {
       const value = known.expression(callee);
       if (typeof target === "string") return onlyBuiltIn(value) === target;
       return (

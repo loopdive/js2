@@ -336,13 +336,13 @@ export class AbstractObject {
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
-  /** `since`: the moment from which on the object certainly has the accessor. */
+  /** `since`: the moment from which on the object certainly has the accessor `fn`, where that is one. */
   define(accessor: Accessor, key: Key, fn: Known, at: ts.Node, since: number): void {
-    if (isNothing(fn)) return;
     const name = typeof key === "string" ? key : "";
+    this.#accessorsSince.set(name, Math.max(since, this.#accessorsSince.get(name) ?? since));
+    if (isNothing(fn)) return;
     const cell = this.#cellIn(this.#accessors[accessor], name);
     cell.add(fn);
-    this.#accessorsSince.set(name, Math.max(since, this.#accessorsSince.get(name) ?? since));
     this.progress.work?.defines(cell, fn, key, at);
   }
 
@@ -664,6 +664,18 @@ export class AbstractObject {
     return isNothing(this.#others) && others && !names.includes("")
       ? [...names, ...others].filter((name) => name === SYMBOL || !name.startsWith("@@"))
       : undefined;
+  }
+
+  /**
+   * (#9698) Whether the file spells `name` for a property of the object itself. `isAll`: or the language gives it one,
+   * which `for … in` leaves out.
+   */
+  isNamed(name: string, isAll: boolean): boolean {
+    this.#state.read();
+    const { get, set } = this.#accessors;
+    const isStored = this.#properties.get(name) !== undefined || get.has(name) || set.has(name);
+    if (isAll) return isStored || this.shape.inherent?.(name) !== undefined;
+    return isStored && !this.isBuiltIn && !(this.isPrototype && name === "constructor");
   }
 
   /**

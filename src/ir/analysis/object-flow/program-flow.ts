@@ -110,7 +110,7 @@ export class ProgramFlow implements Machine {
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
   readonly #runningThen: { elements: Cell; object: AbstractObject }[] = [];
-  readonly leadingKeys = new LeadingKeys(this.growth);
+  readonly leadingKeys: LeadingKeys;
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -126,6 +126,7 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
+    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit);
     this.at = source;
     this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -260,6 +261,7 @@ export class ProgramFlow implements Machine {
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
+      if (typeof key !== "string" || isIndexName(key)) this.leadingKeys.lose(only(type));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -398,8 +400,10 @@ export class ProgramFlow implements Machine {
     const values = [openPart(value)];
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
-      if (type === "string") values.push(STRING);
-      else if (typeof type === "string")
+      if (type === "string") {
+        values.push(STRING);
+        this.leadingKeys.lose(value);
+      } else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
         const iterable = only(type);

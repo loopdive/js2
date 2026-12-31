@@ -6,6 +6,7 @@ import { AFTER_THE_FILE } from "../clock.js";
 import {
   BOOLEAN,
   From,
+  isNothing,
   join,
   type Known,
   NONE,
@@ -19,7 +20,7 @@ import {
   STRING,
   Reason,
 } from "../known.js";
-import { textsOf } from "../listed-names.js";
+import { textOfNames } from "../listed-names.js";
 import type { Machine } from "../machine.js";
 import {
   type AbstractObject,
@@ -70,6 +71,9 @@ function definedSince({ at, in: { machine } }: Call, target: Known): number {
   return isDefine && oneObject(present(target)) && functions.runsAtStart(at) ? clock.stores : AFTER_THE_FILE;
 }
 
+const offersAbove = (object: AbstractObject, name: string): boolean =>
+  [...object.chain()].some((each) => each.offers(name));
+
 function defineProperty({ at, in: { machine } }: Call, { target, key, since }: Defined, descriptor: Known): void {
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
@@ -79,6 +83,8 @@ function defineProperty({ at, in: { machine } }: Call, { target, key, since }: D
   for (const accessor of ["get", "set"] as const) {
     const fn = machine.read(descriptor, accessor, at);
     const own = present(fn);
+    // One that the descriptor does not name stays as it is. `undefined` takes it away.
+    if (isNothing(own) && !objectsOf(descriptor).some((each) => offersAbove(each, accessor))) continue;
     const isCertain = !fn.open && own.types.size === fn.types.size;
     machine.defineAccessor(target, key, accessor, own, at, isCertain ? since : AFTER_THE_FILE);
   }
@@ -88,7 +94,7 @@ function defineAll(call: Call, target: Known, descriptors: Known): void {
   const since = definedSince(call, target);
   const one = oneObject(descriptors);
   for (const object of objectsOf(descriptors))
-    for (const key of object.names() ?? UNKNOWN_KEYS) {
+    for (const key of call.in.keysFrom(object)) {
       const isCertain = object === one && typeof key === "string" && object.isAlways(key) && !object.isFixed(key);
       const defined: Defined = { target, key, since: isCertain ? since : AFTER_THE_FILE };
       defineProperty(call, defined, call.in.machine.read(only(object), key, call.at));
@@ -163,10 +169,7 @@ function descriptor(call: Call, keys: readonly Key[]): Known {
 }
 
 const ownValues = (call: Call): Known => property(call, ANY);
-const names =
-  (namesOf: (object: AbstractObject) => ReadonlySet<Key> | undefined): Row =>
-  (call) =>
-    call.in.array(call.at, join(...objectsOf(first(call)).map((object) => textsOf(namesOf(object))), STRING));
+const names = (call: Call, isAll?: boolean): Known => textOfNames(first(call), call.in.machine, isAll);
 
 /** Later stores can fail. */
 const freeze = (call: Call): Known => {
@@ -262,16 +265,17 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.getOwnPropertyDescriptors": (call) => {
     const made = only(call.in.object(call.at, "descriptors"));
+    call.in.machine.leadingKeys.lose(names(call, true));
     for (const key of UNKNOWN_KEYS) call.in.machine.define(made, key, descriptor(call, [key]));
     return made;
   },
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
-  "Object.keys": names((object) => object.spelledKeys()),
-  "Object.getOwnPropertyNames": names((object) => object.ownKeys()),
+  "Object.keys": (call) => call.in.array(call.at, names(call)),
+  "Object.getOwnPropertyNames": (call) => call.in.array(call.at, names(call, true)),
   "Object.getOwnPropertySymbols": (call) => call.in.array(call.at, only("symbol")),
   "Object.values": (call) => call.in.array(call.at, ownValues(call)),
-  "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, STRING, ownValues(call))),
+  "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, names(call), ownValues(call))),
   "Object.fromEntries": (call) => {
     const { machine } = call.in;
     const made = only(call.in.object(call.at, "from entries"));
@@ -297,7 +301,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     return join(...keys.map((key) => property(call, key, call.args.listed[2])));
   },
   "Reflect.getPrototypeOf": getPrototype,
-  "Reflect.ownKeys": (call) => call.in.array(call.at, only("string", "symbol")),
+  "Reflect.ownKeys": (call) => call.in.array(call.at, names(call, true), only("symbol")),
   "Reflect.set": (call) => {
     // The fourth argument gets the value instead.
     if (call.args.listed.length > 3 || call.args.more)

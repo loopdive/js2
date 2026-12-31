@@ -188,18 +188,21 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
     ]);
   }
   const indexed = d.indexed ? [indexedTest(d.indexed)] : [];
-  const known: NeutralInstr[] = [
+  const known = (): NeutralInstr[] => [
     ...external(0),
     { op: "object.as", type: d.regexpType },
     { op: "local.set", index: at.regexp },
+    ...indexed,
   ];
+  // A plain RegExp needs the checks only for where another search than the indexed one begins.
+  const [before, after] = d.isPlain ? [known(), []] : [[], indexed];
   return {
     locals,
     body: [
-      ...(d.isPlain ? [...known, ...indexed] : []),
+      ...before,
       unlessMissed([
         ...checks,
-        ...(d.isPlain ? [] : indexed),
+        ...after,
         get(0),
         get(1),
         ...start,

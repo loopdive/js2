@@ -207,7 +207,7 @@ export class Functions {
     const start: Start = { parameters, body };
     const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
-      ...this.flow.builtIns.functionShape,
+      ...this.flow.builtIns.functionShape(fn),
       prototype: this.flow.builtIns.prototype(kind),
       code: isConstructor ? { call, construct: call, create, start } : { call },
     });
@@ -237,7 +237,7 @@ export class Functions {
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),
     };
-    const shape = this.flow.builtIns.functionShape;
+    const shape = this.flow.builtIns.functionShape(node);
     const object: AbstractObject = this.flow.objectAt(node, "function", {
       ...shape,
       prototype: parent ? objectPart(parent) : shape.prototype,

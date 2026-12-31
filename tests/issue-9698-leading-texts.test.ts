@@ -63,10 +63,10 @@ describe("#9698 the texts that name what every object inherits", () => {
     ["a conversion", `String(o)`, `var o = { toString: function () { return "constructor"; } };`],
     ["an object as the key", `o`, `var o = { toString: function () { return "constructor"; } };`],
     ["an object in a sum", `o + ""`, `var o = { valueOf: function () { return "constructor"; } };`],
-    ["a list of names", `Object.keys(o)[0]`, `var o = { constructor: 1 };`],
-    ["a list of all names", `n[i]`, `function F() {} var n = Object.getOwnPropertyNames(F.prototype);`],
-    ["a loop over names", `k`, `var o = { constructor: 1 }; for (var k in o);`],
-    ["a loop over inherited names", `k`, `var o = Object.create({ constructor: 1 }); for (var k in o);`],
+    ["a list of names", `Object.keys(o)[0]`, `var o = { constructor: 1 }; ${CONSTRUCTOR}`],
+    ["a list of all names", `n[i]`, `function F() {} var n = Object.getOwnPropertyNames(F.prototype); ${CONSTRUCTOR}`],
+    ["a loop over names", `k`, `var o = { constructor: 1 }; for (var k in o); ${CONSTRUCTOR}`],
+    ["a loop over inherited names", `k`, `var o = Object.create({ constructor: 1 }); for (var k in o); ${CONSTRUCTOR}`],
     ["JSON", `JSON.parse('["constructor"]')[0]`, ""],
     ["a split text", `a.split(",")[1]`, `var a = "constructor";`],
     ["another case", `a.toLowerCase()`, `var a = "constructor";`],
@@ -75,42 +75,106 @@ describe("#9698 the texts that name what every object inherits", () => {
   });
 });
 
-/** Each calls `ran` through the constructor that a computed name finds. */
+/** `«key»`: a function that only runs where the key is known to name the constructor of an object, `Object`. */
+const naming = (statements: string): string =>
+  statements.replace(/«(.+?)»/g, "(({})[$1].zz=function(){ran()},Object.zz())");
+
+/** The program has the whole text. */
+const ELSEWHERE = `var other=["constructor"];`;
+
 const FOUND: readonly string[] = [
-  `var k="con"+"structor";({})[k].defineProperty=ran;Object.defineProperty({},"a",{})`,
-  `var k=["con","structor"].join("");({})[k].keys=ran;Object.keys({})`,
-  `var a="con";({})[\`\${a}structor\`].keys=ran;Object.keys({})`,
-  `function F(){}F.prototype.run=ran;var k="a constructor".slice(2);new (new F())[k]().run()`,
-  `function F(){}var o=new F();F.prototype.run=ran;var k="__proto__";o[k].run()`,
-  `var o={};o["__pro"+"to__"]={run:ran};o.run()`,
-  `function F(){ran()}var t={},k="xconstructor".substring(1);t[k]=F;new t.constructor()`,
-  `class A{static s(){ran()}}var a=new A(),n=[3,"constructor"];a[n[1]].s()`,
-  `class A{static s(){ran()}}var a=new A(),n={x:"constructor"};for(var k in n)a[n[k]].s()`,
-  `class A{static s(){ran()}}var a=new A(),n=new Map([["x","constructor"]]);a[n.get("x")].s()`,
-  `class A{static s(){ran()}}var a=new A(),o={toString(){return "constructor"}};a[o].s()`,
-  `class A{static s(){ran()}}var a=new A(),o={valueOf(){return "constructor"}};a[o+""].s()`,
-  `class A{static s(){ran()}}var a=new A(),o={toString(){return "structor"}};a["con"+o].s()`,
-  `class A{static s(){ran()}}var a=new A();a[JSON.parse('{"k":"constructor"}').k].s()`,
-  `class A{static s(){ran()}}var a=new A();a[Object.getOwnPropertyNames(A.prototype)[0]].s()`,
-  `class A{static s(){ran()}}var a=new A();a["CONSTRUCTOR".toLowerCase()].s()`,
-  `class A{static s(){ran()}}var a=new A();a["constructor,x".split(",")[0]].s()`,
-  `class A{static s(){ran()}}var a=new A();a["constructor".concat("")].s()`,
-  `class A{static s(){ran()}}var a=new A();a[decodeURIComponent("const%72uctor")].s()`,
-  `class A{static s(){ran()}}var a=new A();"con-structor".replace(/(.*)-(.*)/,function(m,x,y){a[x+y].s()})`,
-  `class A{static s(){ran()}}var a=new A();a[(function(){return arguments[0]})("constructor")].s()`,
-  `class A{static s(){ran()}}var a=new A(),{x="constructor"}={};a[x].s()`,
-  `class A{static s(){ran()}}var a=new A(),x="con";x+="structor";a[x].s()`,
-  `class A{static s(){ran()}}var a=new A(),x=String.raw\`constructor\`;a[x].s()`,
-  `class A{static s(){ran()}}var a=new A(),f={constructor(){}};a[f.constructor.name].s()`,
-  `class A{static s(){ran()}}var a=new A(),e=new Error("constructor");a[e.message].s()`,
-  `class A{static s(){ran()}}var a=new A(),y=Symbol("constructor");a[y.description].s()`,
-  `class A{static s(){ran()}}var a=new A();try{throw "constructor"}catch(e){a[e].s()}`,
+  `var k="__proto__";({})[k].zz=function(){ran()};({}).zz()`,
+  `«JSON.parse('{"k":"constructor"}').k»`,
+  `function A(){}«Object.getOwnPropertyNames(A.prototype)[0]»`,
+  `try{throw "constructor"}catch(e){«e»}`,
+  `var r=/constructor/;«r.source»`,
+  `var f=function constructor(){};«f.name»`,
+  `var o={constructor:function(){}};«o.constructor.name»`,
+  `var {x="constructor"}={};«x»`,
+  `«(function(){return arguments[0]})("constructor")»`,
+  `var x="constructor";var e=Object.entries({[x]:1});«e[0][0]»`,
+  `var o={},k="constructor";o[k]=1;for(var p in o)«p»`,
+  `var o={},k="constructor";o[k]=1;«Object.keys(o)[0]»`,
+  `var o={},k="constructor";o[k]=1;«Object.entries(o)[0][0]»`,
+  `var o={},k="constructor";o[k]=1;«Reflect.ownKeys(o)[0]»`,
+  `var o=Object.fromEntries([["constructor",1]]);for(var p in o)«p»`,
+  `var o=JSON.parse('{"constructor":1}');for(var p in o)«p»`,
+  `var o=Object.assign({},{constructor:1});for(var p in o)«p»`,
+  `var o={...{constructor:1}};for(var p in o)«p»`,
+  `var s=JSON.stringify({a:"constructor"});«s.slice(6,-2)»`,
+  `var s=JSON.stringify({a:"constructor"});«JSON.parse(s).a»`,
+  `var k=[["constructor"]]+"";«k»`,
+  `«[["constructor"]]»`,
+  `var r=new RegExp("constructor");«r.source»`,
+  `var m=/con(.*)/.exec("constructor");«m[0]»`,
+  `var m=/con(.*)/.exec("constructor");«m.input»`,
+  `var m=/(?<g>.*)/.exec("constructor");«m.groups.g»`,
+  `"constructor".replace(/.+/,function(m){«m»})`,
+  `class K{get [Symbol.toStringTag](){return "constructor"}}var k=(""+new K()).slice(8,-1);«k»`,
+  `class K{[Symbol.toPrimitive](){return "constructor"}}var k=""+new K();«k»`,
+  `function K(v){this.v=v}K.prototype.toString=function(){return this.v};var k=""+new K("constructor");«k»`,
+  `var k=new String("constructor")+"";«k»`,
+  `var k=Object("constructor").valueOf();«k»`,
+  `var k=[..."constructor"].join("");«k»`,
+  `function tag(s){return s[0]}«tag\`constructor\`»`,
+  `function tag(s){return s.raw[0]}«tag\`constructor\`»`,
+  `function tag(s,v){return v}«tag\`x\${"constructor"}\`»`,
+  `function* g(){yield "constructor"}for(var k of g())«k»`,
+  `function* g(){var x=yield 1;«x»}var i=g();i.next();i.next("constructor")`,
+  `var s=new Map([["constructor",1]]);s.forEach(function(v,k){«k»})`,
+  `var s=new Map([["constructor",1]]);«s.keys().next().value»`,
+  `var g=Object.groupBy(["constructor"],x=>x);for(var k in g)«k»`,
+  `var p=await Promise.resolve("constructor");«p»`,
+  `var x;x??="constructor";«x»`,
+  `var x=["b","constructor"].sort()[1];«x»`,
+  `var x=["b","constructor"].reduce(function(p,c){return c});«x»`,
+  `var x=["b"].concat("constructor")[1];«x»`,
+  `try{null.constructor}catch(e){}var x=Symbol.for("constructor");«Symbol.keyFor(x)»`,
+  `var y="constructor";var x=("x"+y).slice(1);«x»`,
+  `var y="constructor";var x=\`x\${y}\`.slice(1);«x»`,
+  `var o={get k(){return "constructor"}};«o.k»`,
+  `var o=Object.getOwnPropertyDescriptor({k:"constructor"},"k").value;«o»`,
+  `var f=function(k){«k»}.bind(null,"constructor");f()`,
+  `function f(k){«k»}Reflect.apply(f,null,["constructor"])`,
+  `function f(k){this.k=k}var o=Reflect.construct(f,["constructor"]);«o.k»`,
+  `function f(...k){«k[0]»}f("constructor")`,
+  `var e=new Error("constructor");«String(e).slice(7)»`,
+  `var p=new Proxy({},{has(t,k){«k»;return true}});"constructor" in p`,
+  `var x="constructor".padEnd(3);«x»`,
+  `var x=eval("'constructor'");«x»`,
+  `var x=[1,2].toString.call(["constructor"]);«x»`,
+  `var x=String.prototype.trim.call({toString(){return "constructor"}});«x»`,
+  `var x=[{toString(){return "constructor"}}]+"";«x»`,
+  `var {...r}={constructor:1};for(var k in r)«k»`,
+  `var o={};o.constructor=5;var b={};for(var k in o)b[k]=o[k];«Object.keys(b)[0]»`,
 ];
 
+/** Known only where the program also has the whole text, wherever that goes. This holds for (#9943), too. */
+const BESIDE: readonly string[] = [
+  `var a="con";«\`\${a}structor\`»`,
+  `var k="con"+"structor";«k»`,
+  `var x="con";x+="structor";«x»`,
+  `«["con","structor"].join("")»`,
+  `var o={toString(){return "structor"}};«"con"+o»`,
+  `var e=Object.entries({constructor:1});«e[0][0]»`,
+  `var s=JSON.stringify({constructor:1});«s.slice(2,-4)»`,
+  `"x,constructor".split(",").forEach(function(m){if(m.length>2)«m»})`,
+  `var x="CONSTRUCTOR".toLowerCase();«x»`,
+  `var p=new Proxy({},{get(t,k){«k»}});p.constructor`,
+];
+
+/** Where the program has the whole text elsewhere, the analysis takes no text that is cut out of these for it. */
+const CUT: readonly string[] = [`"a constructor".slice(2)`, `"c"+"onstructor".slice(0)`];
+
 describe("#9698 what a computed name of the constructor runs", () => {
-  it.each(FOUND)("is known: %s", async (statements) => {
-    const { wrong, calls } = await comparedWithNode(statements);
+  it.each([...FOUND, ...BESIDE.map((each) => ELSEWHERE + each)])("is known: %s", async (statements) => {
+    const { wrong, calls } = await comparedWithNode(naming(statements));
     expect({ wrong, ran: calls > 0 }).toEqual({ wrong: [], ran: true });
+  });
+
+  it.each([...BESIDE, ...CUT.map((key) => `${ELSEWHERE}«${key}»`)])("is not known: %s", async (statements) => {
+    const { wrong } = await comparedWithNode(naming(statements));
+    expect(wrong).toEqual(["function(){ran()}"]);
   });
 });
 

@@ -60,7 +60,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
-    return { ...real, calls: new Map(), constructions, bodies };
+    return { ...real, calls: new Map(), constructions, generalConstructions: new Map(), bodies };
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);

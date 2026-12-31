@@ -28,6 +28,7 @@ import {
   lowerAmbientIntrinsicValue,
   resolveForWrite,
 } from "./realm/script-property-reference.js";
+import { lowerCallWithSelf } from "./functions/calls-with-self.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
@@ -2167,8 +2168,6 @@ type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
 export type ScopeBinding =
   | {
       kind: "local";
-      /** (#9698) `this` of a body for direct calls, where it is a struct. */
-      readonly isStruct?: boolean;
       value: IrValueId;
       type: IrType;
       stringEncoding?: Encoding;
@@ -4039,7 +4038,8 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
 function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const called = vectorMethodCall(expr);
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
-  return functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const host = functionObjectLoweringHost(cx);
+  return functionObjects.lowerSealedCall(expr, host) ?? lowerCallWithSelf(expr, host);
 }
 
 /** (#9115) A proven array or an immediate choice from it where no number vector stands for it. */
@@ -15145,8 +15145,7 @@ function liftSealedBody(
   builder.openBlock();
   scaffoldBinding(sourceScope, fn, () => {
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
-    const isStruct = signature.self?.kind === "reference";
-    if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic(), isStruct });
+    if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
     if (before) runBody(builder, before, self, parameters);
     bindSealedParameters(fn, signature, parameters, inner, mutableParameter);
   });

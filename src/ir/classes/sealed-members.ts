@@ -46,10 +46,10 @@ export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
   fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
 
-/** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
 /** Who has homes: a constructor of structs, or (#9698) the code of one that `new` runs directly on general objects. */
 export type HomeOwner = SealedConstructor | SealedSource;
 
+/** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
 export interface SealedHomes {
   prototype(maker: HomeOwner): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;

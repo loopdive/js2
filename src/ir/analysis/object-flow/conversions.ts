@@ -5,7 +5,8 @@
 import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { isArray, join, keep, type Known, NONE, objectsOf, STRING, type Type } from "./known.js";
+import { isPrimitive, isText, join, keep, type Known, NONE, objectsOf, only, type Type } from "./known.js";
+import { textOfNames } from "./listed-names.js";
 import {
   type AbstractObject,
   ANY,
@@ -125,6 +126,19 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   return join(likeArrays(self), indexes);
 }
 
+/** (#9698) A number, a boolean or nothing: no text. */
+const isAnswer = ({ types, open }: Known): boolean =>
+  !open && [...types].every((type) => isPrimitive(type) && !isText(type) && type !== "symbol");
+
+/** (#9698) From these answers a program can put the text together again. */
+const TELLS_CODES = /^String\.prototype\.(charCodeAt|codePointAt)$/;
+
+/** (#9698) These make one text of several. */
+const PUTS_TOGETHER = /^(Array\.prototype\.join|String\.prototype\.concat|String\.raw)$/;
+
+/** (#9698) The message of these has the type of the text that they get (`fillError`). */
+const KEEPS_MESSAGE = /^(?!Suppressed)\w*Error$/;
+
 /** The conversion methods of these answer a text of their own, whatever the object holds. */
 const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Function.prototype"]);
 
@@ -135,6 +149,8 @@ export class Conversions {
   readonly #given: Cell;
   /** What such a function gets that can also convert what it holds. */
   readonly #unpacked: Cell;
+  /** (#9698) What such a function makes something of that can have the texts which that holds. */
+  readonly #opened: Cell;
   /** The function that a bound one calls. */
   readonly #targets = new Map<AbstractObject, Known>();
 
@@ -143,6 +159,7 @@ export class Conversions {
     this.#operands = new Cell(flow.growth);
     this.#given = new Cell(flow.growth);
     this.#unpacked = new Cell(flow.growth);
+    this.#opened = new Cell(flow.growth);
   }
 
   /** `builtIn`: the path of the built-in function that gets them. */
@@ -153,26 +170,37 @@ export class Conversions {
     if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
   }
 
-  /** (#9698) The language makes `result` of the values: `LeadingKeys.makeText`. */
-  makeText(values: Known, result: Known = STRING, sum?: ts.BinaryExpression): void {
-    this.flow.leadingKeys.makeText(this.#partsOf(values), join(result, this.#elementsOf(result)), sum);
+  /**
+   * (#9698) The built-in function at `path` gave `result`. Unless it only hands on what it gets or answers a question about
+   * that, it can have made another text of a leading one.
+   */
+  giveTexts(path: string, self: Known, args: Arguments, result: Known): void {
+    if (KEEPS.test(asOfArray(path)) || KEEPS_MESSAGE.test(path) || (isAnswer(result) && !TELLS_CODES.test(path)))
+      return;
+    const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self));
+    this.flow.leadingKeys.lose(texts, PUTS_TOGETHER.test(path));
+    if (path === "JSON.stringify") this.#opened.add(texts);
+    else if (!LEAVES_HELD.some((each) => each.test(path)))
+      this.#opened.add(
+        keep(convertedBy(path, self, args), (type) => typeof type !== "string" && type.name !== "RegExp"),
+      );
   }
 
-  #elementsOf(values: Known): Known {
-    return join(
-      ...objectsOf(values)
-        .filter(isArray)
-        .map((array) => array.indexed()),
-    );
-  }
-
-  /** What such a text can have of the values: the elements of an array, and what a conversion method of the file gives. */
-  #partsOf(values: Known): Known {
-    const objects = objectsOf(values).filter(({ isBuiltIn }) => !isBuiltIn);
-    const methods = objects.flatMap((object) =>
-      [...CONVERTING, SYMBOL].flatMap((name) => objectsOf(object.added(name))),
-    );
-    return join(values, this.#elementsOf(values), ...methods.map((method) => this.#resultsOf(method)));
+  /** (#9698) The same for the texts that objects hold where they are converted, or a built-in can take them apart. */
+  giveHeldTexts(): void {
+    const { leadingKeys } = this.flow;
+    if (leadingKeys.apart().length === 0) return;
+    const give = (values: Known): void => leadingKeys.lose(values);
+    const converted = closure(new Set(objectsOf(join(this.#roots, this.#operands))), heldInText);
+    for (const object of converted) {
+      give(heldInText(object));
+      for (const name of [...CONVERTING, SYMBOL])
+        for (const method of objectsOf(object.added(name))) give(this.#resultsOf(method));
+    }
+    for (const object of this.#withHeld(new Set(objectsOf(this.#opened)))) {
+      give(object.isBuiltIn ? object.indexed() : join(object.held(), this.#resultsOf(object)));
+      if (!object.code) give(textOfNames(only(object), this.flow));
+    }
   }
 
   /** Each of the functions gives what `target` gives. */
@@ -214,11 +242,8 @@ export class Conversions {
   becomeText(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
     const others = (values: Known): Known => keep(values, (type) => typeof type === "string" || !isApart(type));
     const found = new Set(objectsOf(join(this.#roots, this.flow.thrown, others(this.#operands))));
-    return closure(found, (object) => {
-      if (object.isBuiltIn || !convertsHeld(object)) return NONE;
-      // The text of an array is that of its elements, which it converts as an operator does.
-      return object.isIterable ? others(heldByChain(object)) : heldByChain(object);
-    });
+    // The text of an array is that of its elements, which it converts as an operator does.
+    return closure(found, (object) => (object.isIterable ? others(heldInText(object)) : heldInText(object)));
   }
 
   /** Those of them whose getters a conversion can run, which no read in the file tells. */
@@ -266,6 +291,10 @@ function convertsHeld(object: AbstractObject): boolean {
 /** What the object and those above it hold. */
 const heldByChain = (object: AbstractObject): Known =>
   join(...[...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn).map((each) => each.held()));
+
+/** What of that can be part of its text. */
+const heldInText = (object: AbstractObject): Known =>
+  object.isBuiltIn || !convertsHeld(object) ? NONE : heldByChain(object);
 
 /** `found`, and all that `taken` gives for one of them. */
 function closure(found: Set<AbstractObject>, taken: (object: AbstractObject) => Known): ReadonlySet<AbstractObject> {

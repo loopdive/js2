@@ -2,15 +2,28 @@
 /**
  * (#9943) Which keys that the program does not spell can be one of those that lead from an ordinary object to one of the
  * language. (#9698) A text of the program that is one of them has a type of its own (`leadingText`), which goes where the
- * text goes: `keywords[word]` finds `Object.prototype.constructor` only where `word` can be that text. Of a text that
- * is made of it, the types say nothing any more, so every key can be that one from then on.
+ * text goes: `keywords[word]` finds `Object.prototype.constructor` only where `word` can be that text. So has one that is
+ * a piece of it or has more around it. Where the language makes a text of one in a way that the types do not follow, every
+ * key can be that one from then on.
  */
 import type ts from "typescript";
 import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import type { CallLimit } from "./call-limit.js";
 import { Fact, type Growth } from "./facts.js";
-import { type Known, LEADING_KEYS, leadingKeyOf, type LeadingKey } from "./known.js";
+import {
+  isPrimitive,
+  isText,
+  join,
+  type Known,
+  LEADING_KEYS,
+  type LeadingKey,
+  leadingOf,
+  leadingText,
+  type Share,
+  STRING,
+} from "./known.js";
 
 /**
  * The keys that can be one of them: all; (#10163) those of a JSON text, once the program parses one; or only those that
@@ -18,16 +31,30 @@ import { type Known, LEADING_KEYS, leadingKeyOf, type LeadingKey } from "./known
  */
 type Reach = "all" | "JSON" | "open";
 
-/** (#9943) Those that the text can be later, itself or as a JSON text, where it is not only compared or spells one here. */
-export function leadingKeysIn(
-  text: ts.StringLiteralLike,
-): { readonly keys: readonly LeadingKey[]; readonly reach: Exclude<Reach, "all"> } | undefined {
-  const own = LEADING_KEYS.filter((key) => text.text === key);
-  const keys = own.length > 0 ? own : LEADING_KEYS.filter((key) => text.text.includes(`"${key}"`));
-  if (keys.length === 0) return undefined;
-  const { parent } = outermostParenthesized(text);
-  const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
-  return isUsedHere ? undefined : { keys, reach: own.length > 0 ? "open" : "JSON" };
+/** What a text of the program has to do with the key. One with blanks is there to be read, not to be a name. */
+function shareOf(text: string, key: LeadingKey): Share | undefined {
+  if (text === key) return "all";
+  if (text.length > 1 && key.includes(text)) return "piece";
+  return text.toLowerCase().includes(key) && !/\s/.test(text) ? "around" : undefined;
+}
+
+const canHaveText = ({ types, open }: Known): boolean =>
+  open !== undefined || [...types].some((type) => isText(type) || !isPrimitive(type));
+
+/** The text that the language puts together from `parts`; `canBe`: whether what the program spells of it allows the key. */
+function textOfParts(parts: readonly Known[], canBe: (key: LeadingKey) => boolean): Known {
+  const found = parts.flatMap(({ types }) => [...types].map(leadingOf));
+  const isOfTexts = parts.every(canHaveText);
+  const of = (key: LeadingKey): readonly Known[] => {
+    const shares = new Set(found.filter((each) => each?.key === key).map((each) => each!.share));
+    const hasPiece = shares.has("piece");
+    const texts: Known[] = [];
+    if (isOfTexts && (hasPiece || shares.has("all")) && canBe(key)) texts.push(leadingText(key));
+    if (shares.has("all") || shares.has("around")) texts.push(leadingText(key, "around"));
+    if (hasPiece) texts.push(leadingText(key, "piece"));
+    return texts;
+  };
+  return join(STRING, ...LEADING_KEYS.flatMap(of));
 }
 
 /** Whether the text of `key` can begin, or with "endsWith" end, with what `+` adds at that side of `node`. */
@@ -35,15 +62,29 @@ function canBeAt(side: "startsWith" | "endsWith", node: ts.Expression, key: Lead
   const part = skipOuterExpressions(node);
   if (api.isConditionalExpression(part))
     return [part.whenTrue, part.whenFalse].some((each) => canBeAt(side, each, key));
+  if (api.isBinaryExpression(part) && part.operatorToken.kind === api.SyntaxKind.PlusToken)
+    return canBeAt(side, side === "startsWith" ? part.left : part.right, key);
   return !api.isStringLiteralLike(part) || key[side](part.text);
 }
+
+/** What `sum` gives for `parts` where that is a text. */
+export const textOfSum = (parts: readonly Known[], { left, right }: ts.BinaryExpression): Known =>
+  textOfParts(parts, (key) => canBeAt("startsWith", left, key) && canBeAt("endsWith", right, key));
+
+export const textOfTemplate = (parts: readonly Known[], { head, templateSpans }: ts.TemplateExpression): Known =>
+  textOfParts(parts, (key) => key.startsWith(head.text) && key.endsWith(templateSpans.at(-1)!.literal.text));
 
 export class LeadingKeys {
   readonly #given: Record<Reach, Set<LeadingKey>> = { all: new Set(), JSON: new Set(), open: new Set() };
   readonly #changed: Fact;
   #parsesJson = false;
 
-  constructor(growth: Growth) {
+  /** `followsTexts`: not in an audit, which asks for itself which keys lead on. */
+  constructor(
+    growth: Growth,
+    private readonly limit: CallLimit,
+    private readonly followsTexts: boolean,
+  ) {
     this.#changed = new Fact(growth);
   }
 
@@ -53,10 +94,15 @@ export class LeadingKeys {
     return this.#given.all.has(key) || (this.#parsesJson && this.#given.JSON.has(key));
   }
 
-  /** What a key can be that the analysis knows nothing of, or that is the text of an object. */
-  ofUnknown(): readonly LeadingKey[] {
-    this.#changed.read();
-    return [...this.#given.open];
+  /**
+   * Those of `keys` that count apart from a key which the program does not spell: none that it never has as a text, nor
+   * one that such a key stands for. It does for all in an analysis that may not follow them, as one that did found no end.
+   */
+  apart(keys: readonly LeadingKey[] = LEADING_KEYS): readonly LeadingKey[] {
+    const apart = keys.filter((key) => !this.canBe(key) && this.#given.open.has(key));
+    if (apart.length === 0 || this.limit.followKey()) return apart;
+    for (const key of apart) this.give(key, "all");
+    return [];
   }
 
   give(key: LeadingKey, reach: Reach): void {
@@ -66,22 +112,41 @@ export class LeadingKeys {
     this.#changed.changed();
   }
 
+  /**
+   * The language makes a text of these, and the types do not say which. `fromPieces`: it can also put pieces together.
+   * What is cut out of a piece is not followed.
+   */
+  lose({ types }: Known, fromPieces = false): void {
+    for (const type of types) {
+      const { key, share } = leadingOf(type) ?? {};
+      if (key && (fromPieces || share !== "piece")) this.give(key, "all");
+    }
+  }
+
   parseJson(): void {
     if (this.#parsesJson) return;
     this.#parsesJson = true;
     if (this.#given.JSON.size > 0) this.#changed.changed();
   }
 
+  /** The value of a text in the program. One that is only compared or spells a key right there leads nowhere. */
+  ofLiteral(node: ts.StringLiteralLike): Known {
+    const { parent } = outermostParenthesized(node);
+    const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
+    return isUsedHere ? STRING : this.ofText(node.text);
+  }
+
   /**
-   * The language gives `result`, where that has a text a new one, for `parts`. Its types then do not say which it is.
-   * `sum`: the `+` that does so.
+   * The same for a part of a template, the source of a pattern and the name of a function. Only where the program has the
+   * whole key as a text, those near it count.
    */
-  makeText(parts: Known, result: Known, sum?: Pick<ts.BinaryExpression, "left" | "right">): void {
-    if (!result.types.has("string")) return;
-    for (const type of parts.types) {
-      const key = leadingKeyOf(type);
-      if (!key || result.types.has(type)) continue;
-      if (!sum || (canBeAt("startsWith", sum.left, key) && canBeAt("endsWith", sum.right, key))) this.give(key, "all");
-    }
+  ofText(text: string): Known {
+    if (!this.followsTexts) return STRING;
+    for (const key of LEADING_KEYS)
+      if (text === key) this.give(key, "open");
+      else if (text.includes(`"${key}"`)) this.give(key, "JSON");
+    // Where a key that is not spelled stands for this one, nobody asks for the type.
+    const known = this.apart(LEADING_KEYS.filter((key) => shareOf(text, key)));
+    return join(STRING, ...known.map((key) => leadingText(key, shareOf(text, key))));
   }
 }

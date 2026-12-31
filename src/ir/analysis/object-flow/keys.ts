@@ -4,7 +4,7 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { leadingKeyOf, type Type } from "./known.js";
+import type { Type } from "./known.js";
 import { ANY, INDEX, type Key, SYMBOL } from "./objects.js";
 import { spelledMethodNames } from "./passed-names.js";
 
@@ -45,6 +45,6 @@ export function keysOfType(type: Type): readonly Key[] {
     case "boolean":
       return ["true", "false"];
     default:
-      return [leadingKeyOf(type) ?? ANY];
+      return [ANY];
   }
 }

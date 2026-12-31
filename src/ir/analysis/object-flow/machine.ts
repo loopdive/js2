@@ -37,7 +37,7 @@ export interface Machine {
   /** `since`: the moment from which on the objects certainly have it; without one, they never do for certain. */
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node, since?: number): void;
   ownKey(key: Key): Key;
-  readonly leadingKeys: Pick<LeadingKeys, "canBe" | "parseJson">;
+  readonly leadingKeys: Pick<LeadingKeys, "apart" | "canBe" | "lose" | "ofText" | "parseJson">;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
@@ -58,7 +58,7 @@ export interface Machine {
   readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
-  readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "makeText">;
+  readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "giveTexts">;
   readonly outside: Pick<
     Outside,
     "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"
