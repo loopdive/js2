@@ -5,6 +5,7 @@ import type ts from "typescript";
 import { hasDynamicScope } from "../../../shared/binding-writes.js";
 import { sourceDirectEvalCallees, sourceDynamicCodeReferences } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
+import { builtInEvalRuns, isBuiltInEvalCapture } from "../../eval/captured-eval.js";
 import { type FunctionNode, isFunction } from "./source-index.js";
 import { codeAround } from "./start-up.js";
 
@@ -39,7 +40,9 @@ export function functionsWithDynamicCode(
   };
   for (const source of sources) {
     if (hasDynamicScope(source)) visit(source);
-    found.push(...(isScript ? sourceDynamicCodeReferences : sourceDirectEvalCallees)(source));
+    // (#10736) The compiler reads `eval` at the start of the program for code elsewhere. Only that can run a text.
+    const references = (isScript ? sourceDynamicCodeReferences : sourceDirectEvalCallees)(source);
+    found.push(...references.filter((each) => !isBuiltInEvalCapture(each)), ...builtInEvalRuns(source));
   }
   const around = [...new Set(found.map(codeAround))];
   return around.length > 0 && around.every(isFunction) ? around : undefined;
