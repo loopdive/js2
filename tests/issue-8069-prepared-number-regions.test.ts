@@ -14,7 +14,12 @@ import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
-import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import {
+  type NeutralInstr,
+  type PlainInstr,
+  COMPARABLE_OBJECT,
+  SMALL_INTEGER,
+} from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 import { lastEmitted } from "./helpers/emitted-module.js";
 
@@ -157,6 +162,12 @@ function numberBoxFixture() {
     { kind: "func", params: [ext], results: [i32] },
     { kind: "func", params: [i32], results: [f64] },
   );
+  base.globals.push({
+    name: "undefined",
+    type: { kind: "eqref" },
+    mutable: false,
+    init: [{ op: "object.null", type: COMPARABLE_OBJECT }],
+  });
   const input = { op: "local.get", index: 0 } as const;
   const isSmall = [input, { op: "value.to_object" }, { op: "object.is", type: SMALL_INTEGER }] as const;
   base.functions.push(
@@ -165,7 +176,7 @@ function numberBoxFixture() {
       typeIdx: 1,
       exported: false,
       locals: buildBoxNumberLocals(),
-      body: buildBoxNumberBody(0),
+      body: buildBoxNumberBody(0, 0),
     },
     {
       name: "unbox",

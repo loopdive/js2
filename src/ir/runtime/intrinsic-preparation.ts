@@ -119,6 +119,25 @@ function valueTypesOf(fn: IrFunction): ReadonlyMap<IrValueId, IrType> {
   return result;
 }
 
+type AttachmentOf = (id: IrInstrIntrinsic["id"]) => IrIntrinsicProvider;
+
+/** (#10722) One frozen attachment for all instructions of an intrinsic: a large program has millions of those. */
+function attachmentsOf(
+  providers: ReadonlyMap<IrInstrIntrinsic["id"], RuntimeProviderPlan>,
+  capabilityRecords: readonly RuntimeHostCapabilityRecord[],
+): AttachmentOf {
+  const attachments = new Map<IrInstrIntrinsic["id"], IrIntrinsicProvider>();
+  return (id) => {
+    let attachment = attachments.get(id);
+    if (!attachment) {
+      const provider = providers.get(id);
+      if (!provider) throw new Error(`IR intrinsic ${id} is absent from the frozen runtime manifest`);
+      attachments.set(id, (attachment = providerAttachment(id, provider, capabilityRecords)));
+    }
+    return attachment;
+  };
+}
+
 function providerAttachment(
   id: IrInstrIntrinsic["id"],
   provider: RuntimeProviderPlan,
@@ -237,18 +256,12 @@ function sameProvider(left: IrIntrinsicProvider, right: IrIntrinsicProvider): bo
   );
 }
 
-function attachProvidersToBuffer(
-  buffer: readonly IrInstr[],
-  providers: ReadonlyMap<IrInstrIntrinsic["id"], RuntimeProviderPlan>,
-  capabilityRecords: readonly RuntimeHostCapabilityRecord[],
-): readonly IrInstr[] {
+function attachProvidersToBuffer(buffer: readonly IrInstr[], attachmentOf: AttachmentOf): readonly IrInstr[] {
   const mapBuffer = (nestedBuffer: readonly IrInstr[]): readonly IrInstr[] => mapArray(nestedBuffer, mapInstr);
   const mapInstr = (instr: IrInstr): IrInstr => {
     const nested = mapNestedBuffers(instr, mapBuffer);
     if (nested.kind !== "intrinsic") return nested;
-    const provider = providers.get(nested.id);
-    if (!provider) throw new Error(`IR intrinsic ${nested.id} is absent from the frozen runtime manifest`);
-    const attachment = providerAttachment(nested.id, provider, capabilityRecords);
+    const attachment = attachmentOf(nested.id);
     if (nested.provider) {
       if (!sameProvider(nested.provider, attachment)) {
         throw new Error(`IR intrinsic ${nested.id} already carries a different prepared provider`);
@@ -260,14 +273,9 @@ function attachProvidersToBuffer(
   return mapBuffer(buffer);
 }
 
-function attachProviders(
-  fn: IrFunction,
-  providers: ReadonlyMap<IrInstrIntrinsic["id"], RuntimeProviderPlan>,
-  capabilityRecords: readonly RuntimeHostCapabilityRecord[],
-  projectClocks = false,
-): IrFunction {
+function attachProviders(fn: IrFunction, attachmentOf: AttachmentOf, projectClocks: boolean): IrFunction {
   const blocks = mapArray(fn.blocks, (block) => {
-    const attached = attachProvidersToBuffer(block.instrs, providers, capabilityRecords);
+    const attached = attachProvidersToBuffer(block.instrs, attachmentOf);
     const instrs = projectClocks ? mapArray(attached, projectStandaloneAsyncStateInstr) : attached;
     return instrs === block.instrs ? block : { ...block, instrs };
   });
@@ -586,6 +594,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
   for (const use of manifest.intrinsicUses) {
     providers.set(use.id, builder.resolveProvider(INTRINSIC_DEFINITIONS[use.id].feature));
   }
+  const attachmentOf = attachmentsOf(providers, manifest.hostCapabilityRecords);
   const attachAsyncRuntime = (fn: IrFunction): IrFunction => {
     const plan = asyncPlans.get(fn.unitId);
     if (!plan) return fn;
@@ -622,7 +631,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     }
     const states = Object.freeze(
       plan.states.map((state) => {
-        const attached = attachProvidersToBuffer(state.body, providers, manifest.hostCapabilityRecords);
+        const attached = attachProvidersToBuffer(state.body, attachmentOf);
         const body = nativeProjection ? mapArray(attached, projectStandaloneAsyncStateInstr) : attached;
         return body === state.body ? state : Object.freeze({ ...state, body });
       }),
@@ -667,9 +676,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     // trust: it is not prepared data.
     functions: input.functions.map((fn) => {
       try {
-        const attached = attachAsyncRuntime(
-          attachProviders(fn, providers, manifest.hostCapabilityRecords, projectClocks),
-        );
+        const attached = attachAsyncRuntime(attachProviders(fn, attachmentOf, projectClocks));
         if (input.builtinDemands) assertNativeAsyncRuntimeCallables(attached);
         return attached;
       } catch (error) {

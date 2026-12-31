@@ -724,7 +724,8 @@ const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   },
   Float64: {
     size: ELEMENT_SIZE.Float64,
-    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }],
+    // Any bits can lie in a buffer. The addition makes a NaN quiet, so none is read as the marker of `undefined`.
+    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }, f64(-0), { op: "f64.add" }],
     encode: (number) => [get(number), { op: "i64.reinterpret_f64" }],
   },
   Uint8Clamped: uint8Clamped,

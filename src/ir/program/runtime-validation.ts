@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forgetManyAnswers } from "../analysis/function-answers.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { assertPreparedIrAsyncRuntimeCurrent } from "../runtime/async-attachment.js";
 import { forEachNestedBuffer, type IrInstr } from "../core/nodes.js";
@@ -15,6 +16,7 @@ import { type PreparedIrProgram, type PreparedIrProgramRuntimeProjection } from 
 /** The shared IR owns meaning; provider and runtime attachments belong only to projections. */
 export function assertPreparedIrSemanticRuntimeSeparation(program: Pick<PreparedIrProgram, "ir">): void {
   for (const fn of program.ir.functions) {
+    forgetManyAnswers();
     if (fn.asyncRuntime)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",

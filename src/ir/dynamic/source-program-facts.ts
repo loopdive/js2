@@ -9,7 +9,9 @@ import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { hasDynamicScope, isNonReferenceName } from "../../shared/binding-writes.js";
+import { lazily } from "../../shared/lazily.js";
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import { isDirectMathCallee } from "../realm/math-method-table.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -21,6 +23,7 @@ import { runsAfterUnseenCode, sourceRunsDynamicCode } from "../../shared/intrins
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
+import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import {
   functionSources,
   literalDynamicCodeCallees,
@@ -115,6 +118,9 @@ interface ProgramAbsences {
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
 
+/** What the analysis of objects proves of the built-ins. */
+type KeptMethods = Pick<ProgramObjectFacts, "objectMethods" | "keptMathMethods" | "keepsConsoleMethods">;
+
 /**
  * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
  * leaves its global unchanged. (#8373) Each part of the program is asked alone.
@@ -125,27 +131,30 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
-  keepsObjectKeys: boolean | undefined,
-  realmConsole?: { readonly keepsMethods: boolean },
+  { objectMethods, keptMathMethods, keepsConsoleMethods }: KeptMethods = {},
+  hasRealmConsole = false,
 ): ProgramAbsences {
   const pristine = pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals);
-  const folds = foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, keepsObjectKeys);
+  const folds = foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, objectMethods?.keys);
+  // Code made from text, or in a scope that text can change, is outside of what the program's flow proves.
+  const runsUnseenCode = lazily(() =>
+    sourceFiles.some((file) => runsAfterUnseenCode(file) || sourceRunsDynamicCode(file) || hasDynamicScope(file)),
+  );
   // A library can install its own console for formatting objects. Its writes are analyzed apart from the program.
-  // Never apply the program's proof across that boundary or across code made from text.
-  let seesAll: boolean | undefined;
-  const foldsMember = (node: ts.Identifier) => {
-    if (node.text !== "console") return folds(node);
-    if (!realmConsole) return false;
-    seesAll ??= !sourceFiles.some(
-      (file) =>
-        standsApart(file) ||
-        isCompiledAhead(file) ||
-        runsAfterUnseenCode(file) ||
-        sourceRunsDynamicCode(file) ||
-        hasDynamicScope(file),
-    );
-    return seesAll && (folds(node) || (realmConsole.keepsMethods && pristine(node)));
-  };
+  const hasLibrary = lazily(() => sourceFiles.some((file) => standsApart(file) || isCompiledAhead(file)));
+  const foldsConsole = (node: ts.Identifier): boolean =>
+    hasRealmConsole &&
+    !hasLibrary() &&
+    !runsUnseenCode() &&
+    (folds(node) || (keepsConsoleMethods === true && pristine(node)));
+  const callsKeptMath = ({ parent }: ts.Identifier): boolean =>
+    ts.isPropertyAccessExpression(parent) &&
+    isDirectMathCallee(parent) &&
+    keptMathMethods?.has(parent.name.text) === true;
+  const foldsMember = (node: ts.Identifier): boolean =>
+    node.text === "console"
+      ? foldsConsole(node)
+      : folds(node) || (callsKeptMath(node) && pristine(node) && !runsUnseenCode());
   const globals: SurveyedGlobals = {
     isPristineGlobal: pristine,
     foldsBuiltinMember: foldsMember,

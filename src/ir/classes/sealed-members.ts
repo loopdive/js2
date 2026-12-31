@@ -7,12 +7,14 @@
  * for null and undefined. Where the facts exclude every other receiver, one that is there all the same ends the program
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
+import type ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
+import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
@@ -24,7 +26,6 @@ import {
   instanceOf,
   intoContent,
   isInstance,
-  isReference,
   provenInstance,
   unboxed,
   valueType,
@@ -50,6 +51,9 @@ const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, 
 export interface SealedHomes {
   prototype(maker: SealedConstructor): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
+  property(property: KeptProperty): KeptHome | undefined;
+  /** The home of the property that the assignment to `access` gives a value. */
+  stored(access: ts.Node): KeptHome | undefined;
 }
 
 /** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
@@ -59,14 +63,15 @@ export function kept(
   make: () => IrValueId,
   isThere: (value: IrValueId) => IrValueId = (value) =>
     builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: true }),
+  type: IrType = irDynamic(),
 ): IrValueId {
-  const value = builder.emitGlobalGet(home, irDynamic());
+  const value = builder.emitGlobalGet(home, type);
   const makeOnce = () => {
     const first = make();
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type);
 }
 
 /** Where an access finds its key. `count`: how many classes to tell apart, one where all have the key in one place. */
@@ -120,8 +125,7 @@ export class SealedMember implements MemberSite {
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, getters, hasOtherReceivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
-    if (this.seesNullish(builder, receiver))
-      return this.present().read(builder, throwIfNullish(builder, receiver, get));
+    if (this.isNullishOrProven()) return this.present().read(builder, this.instance(builder, receiver, get));
     const { places, count } = this.placesOf(getters);
     const own = places.map((place, index) => this.alternativeAt(builder, receiver, place, this.isLast(index, count)));
     const found = own.length > 0 ? own : this.inherited(builder, receiver);
@@ -181,8 +185,8 @@ export class SealedMember implements MemberSite {
     const { key, setters } = this.access;
     const set = (target: IrValueId) =>
       builder.emitDynMemberSet(target, namedKey(builder, key), boxed(builder, value), sloppy);
-    if (this.seesNullish(builder, receiver)) {
-      const present = throwIfNullish(builder, receiver, () => set(receiver));
+    if (this.isNullishOrProven()) {
+      const present = this.instance(builder, receiver, () => set(receiver));
       this.present().write(builder, present, value, sloppy);
       return;
     }
@@ -214,10 +218,15 @@ export class SealedMember implements MemberSite {
     from(0);
   }
 
-  /** Whether the receiver can be null or undefined and is known as a reference, so that a test here shows it. */
-  private seesNullish(builder: IrFunctionBuilder, receiver: IrValueId): boolean {
+  /** Whether the receiver can be null or undefined, but nothing else that is no instance. */
+  private isNullishOrProven(): boolean {
     const { mayBeNullish, hasOtherReceivers } = this.access;
-    return mayBeNullish && !hasOtherReceivers && isReference(builder, receiver);
+    return mayBeNullish && !hasOtherReceivers;
+  }
+
+  /** The receiver, once `operation` has thrown for null and undefined. */
+  private instance(builder: IrFunctionBuilder, receiver: IrValueId, operation: () => void): IrValueId {
+    return throwUnlessInstance(builder, receiver, this.shapes.commonOf(this.access.receivers), operation);
   }
 
   /** The access of a receiver that is neither. */

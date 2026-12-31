@@ -4,9 +4,11 @@
 import type ts from "typescript";
 import { decoratorsOf, isClassConstructor } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
+import { runsInOrder } from "./start-up.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
 /** `new Token(…)` gives a Token, where `Token` is a function or a variable that holds one. */
@@ -52,6 +54,7 @@ export class Definitions {
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
       const { current } = contexts;
       if (current?.fn === fn && current.statement) clock.inOrder(fn.body.statements, current.turn, statement);
+      else if (runsInOrder(fn.body)) fn.body.statements.forEach(this.evaluation.statements.atTop);
       else statement(fn.body);
       if ((fn.flags & api.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
     });
@@ -138,7 +141,7 @@ export class Definitions {
     const isCertain = keys.length === 1;
     for (const object of objectsOf(target))
       for (const name of names) {
-        object.definesItself(name, isCertain);
+        object.definesItself(name, isCertain ? BEFORE_THE_FILE : AFTER_THE_FILE);
         object.defineOnce(name, "several");
         if (isAlways && isCertain) object.always(name);
       }

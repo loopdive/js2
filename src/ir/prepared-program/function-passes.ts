@@ -25,6 +25,7 @@ import { repeatComparisons } from "../passes/repeat-comparisons.js";
 import { searchInRuns } from "../passes/search-in-runs.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { plainSlotsToValues, slotsToValues } from "../passes/slots-to-values.js";
+import { splitVariables } from "../passes/split-variables.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { unwrapNumbers } from "../passes/unwrap-numbers.js";
@@ -79,7 +80,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
   const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
-    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(splitVariables(prepare(fn)))) : fn;
   /** What is left of functions whose tests are folded: numbers without boxes, and no flags of what they are. */
   const withKnownNumbers = (functions: readonly IrFunction[], unboxBoolean: boolean): readonly IrFunction[] =>
     specializePreparedKindTests(functions, unboxBoolean, unwrapNumbers).map((fn) =>

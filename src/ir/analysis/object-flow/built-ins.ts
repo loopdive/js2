@@ -63,7 +63,7 @@ import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
-import { convertedBy, joinedBy } from "./conversions.js";
+import { accessedBy, convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
@@ -72,22 +72,6 @@ import { isPrintCall } from "./printing.js";
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
-
-/**
- * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
- * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
- */
-const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
-  "Function.prototype.call",
-  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
-    `Object.${name}`,
-    `Reflect.${name}`,
-  ]),
-  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
-    (name) => `Object.${name}`,
-  ),
-  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
-]);
 
 /** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
 const JOINS_ARRAYS = "Array.prototype.concat";
@@ -588,7 +572,7 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     const { outside } = this.machine;
-    if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
+    outside.touch(accessedBy(path, self, args));
     if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
     else {
       // The console can be the library's, which runs methods and accessors of all that it prints.

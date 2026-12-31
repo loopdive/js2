@@ -98,9 +98,9 @@ export function makeProvenArray(
   }
   const counted = countedArray(node);
   if (counted) return makeCounted(builder, counted, array, shapes, source);
-  const [argument] = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
-  if (!argument) return make([]);
-  const length = source.value(argument);
+  const args = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
+  if (args.length !== 1) return make(args.map((element) => into(source.value(element))));
+  const length = source.value(args[0]!);
   const longest = word(builder, array.form === "dense" ? 0 : VECTOR_LIMIT);
   const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true), longest);
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));

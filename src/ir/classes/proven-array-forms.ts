@@ -31,7 +31,7 @@ import {
   word,
 } from "./proven-array-keys.js";
 import type { SealedArray } from "./sealed-facts.js";
-import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
+import { CARRIER, ELEMENTS_SLOT, F64, I32, I64, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, provenInstance, unboxed } from "./sealed-values.js";
 
 export const when = (
@@ -188,15 +188,16 @@ export class GrowingArray extends ProvenArray {
 
   override length(): IrValueId {
     const { builder } = this;
-    const length = this.vectorLength();
+    const length = builder.emitUnary("f64.convert_i32_s", builder.emitVecLenI32(this.vector), F64);
     return this.#ofOthers(
       F64,
       (others) => {
         // One call, and not the code that a dynamic read has at its place: a function around it can then be inlined.
         const get = irIntrinsicFuncRef("js.object.get");
         const given = unboxed(builder, builder.emitCall(get, [others, lengthKey(builder), others], irDynamic())!, F64);
-        // `>>> 0` keeps the number. It tells the range analysis that this is a uint32, as every length is (#9400).
-        const other = builder.emitBinary("js.shr_u", given, number(builder, 0), F64);
+        // A length is a uint32, so its 32 low bits as one are the same number. It tells the range analysis that (#9400).
+        const bits = builder.emitUnary("i32.wrap_i64", builder.emitUnary("i64.trunc_f64_s", given, I64), I32);
+        const other = builder.emitBinary("js.shr_u", bits, word(builder, 0), F64);
         return builder.emitSelect(builder.emitBinary("f64.gt", other, length, I32), other, length, F64);
       },
       () => length,

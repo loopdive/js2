@@ -121,6 +121,24 @@ function utf8BytesOf(text) {
   return bytes;
 }
 
+/** How many bytes `utf8BytesOf` gives. */
+function utf8LengthOf(text) {
+  const units = "" + text;
+  const end = units.length;
+  let length = end;
+  for (let i = 0; i < end; i++) {
+    const unit = units.charCodeAt(i);
+    if (unit < 0x80) continue;
+    if (unit < 0x800) length++;
+    // Two units that are one character of four bytes.
+    else if (unit < 0xdc00 && unit >= 0xd800 && (units.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      length += 2;
+      i++;
+    } else length += 2;
+  }
+  return length;
+}
+
 function ucs2BytesOf(text) {
   const bytes = [];
   for (let i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8);
@@ -287,7 +305,7 @@ module.exports = {
   base64Write: (view, text, offset, length) => write(view, text, offset, length, base64BytesOf, 1),
   base64urlWrite: (view, text, offset, length) => write(view, text, offset, length, base64BytesOf, 1),
 
-  byteLengthUtf8: (text) => utf8BytesOf(text).length,
+  byteLengthUtf8: utf8LengthOf,
   stringLengthUtf8: (value) => utf8Of(contentOf(value)).length,
   isAscii: (value) => contentOf(value).every((byte) => byte < 128),
   isUtf8: (value) => validUtf8(contentOf(value)),
