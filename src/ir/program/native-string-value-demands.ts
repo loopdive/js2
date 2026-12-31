@@ -4,7 +4,6 @@ import {
   forEachNestedBuffer,
   type IrInstr,
   type IrInstrStringConst,
-  type IrInstrIntrinsic,
   type IrBlockId,
   type AllocSiteId,
 } from "../core/nodes.js";
@@ -109,11 +108,6 @@ export type NativeStringValueLiteralDemand =
       readonly value: string;
     };
 
-export interface NativeStringValueIntrinsicDemand {
-  readonly occurrence: number;
-  readonly instruction: IrInstrIntrinsic;
-}
-
 export interface NativeStringValueOwner {
   readonly unitId: IrUnitId;
   readonly programFunction: PreparedIrFunction;
@@ -141,7 +135,6 @@ export interface NativeStringValueDemands {
   readonly buffers: readonly NativeStringValueBuffer[];
   readonly occurrences: NativeStringValueOccurrences;
   readonly literals: readonly NativeStringValueLiteralDemand[];
-  readonly intrinsics: readonly NativeStringValueIntrinsicDemand[];
 }
 
 function fail(detail: string): never {
@@ -220,6 +213,11 @@ export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
         readonly instruction: Extract<IrInstr, { readonly kind: Kind }>;
       };
   }
+}
+
+/** The intrinsics that a backend lowers. */
+export function* projectedIntrinsics(demands: NativeStringValueDemands) {
+  for (const row of occurrencesOfKind(demands, ["intrinsic"])) if (isProjected(demands, row.occurrence)) yield row;
 }
 
 /**
@@ -336,34 +334,38 @@ function buildInventory(
     return fail("invalid allocation snapshot: " + (error instanceof Error ? error.message : String(error)));
   }
   const rows = new Map(program.allocations.metadata.map((row) => [row.id, row]));
+  // Both views and every copy of a literal name the same allocation.
+  const evidences = new Map<AllocSiteId, NativeStringValueAllocationEvidence>();
   function evidence(instruction: IrInstrStringConst): NativeStringValueAllocationEvidence {
-    const allocation = Object.hasOwn(instruction, "alloc") ? present(instruction.alloc) : absent;
-    const id = allocation.present ? allocation.value : undefined;
+    const id = instruction.alloc;
     if (id === undefined)
       return Object.freeze({
-        allocation,
+        allocation: Object.hasOwn(instruction, "alloc") ? present(undefined) : absent,
         canonicalAllocation: null,
         metadataRow: absent,
         encoding: absent,
       });
+    const known = evidences.get(id);
+    if (known) return known;
     if (!Number.isSafeInteger(id) || id < 0) fail("invalid live literal allocation identity");
     const site = registry.resolve(id);
     if (!site) fail("unknown, retired or broken live literal allocation " + id);
     const row = rows.get(site.id);
     const encoding = row?.entries.find(([namespace]) => namespace === ALLOC_NAMESPACES.encoding);
-    return Object.freeze({
-      allocation,
+    const found = Object.freeze({
+      allocation: present(id),
       canonicalAllocation: site.id,
       metadataRow: row ? present(row) : absent,
       encoding: encoding ? present(encoding[1]) : absent,
     });
+    evidences.set(id, found);
+    return found;
   }
   const buffers: NativeStringValueBuffer[] = [],
     bufferIndices: number[] = [],
     instructionIndices: number[] = [],
     kinds: number[] = [],
-    literals: NativeStringValueLiteralDemand[] = [],
-    intrinsics: NativeStringValueIntrinsicDemand[] = [];
+    literals: NativeStringValueLiteralDemand[] = [];
   // Active-path detection rejects cycles without deduplicating shared siblings,
   // roots, states, functions or the two prepared views.
   const active = new Set<readonly IrInstr[]>();
@@ -392,7 +394,7 @@ function buildInventory(
       else if (instruction.kind === "extern.regex") {
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "pattern", value: instruction.pattern }));
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "flags", value: instruction.flags }));
-      } else if (instruction.kind === "intrinsic") intrinsics.push(Object.freeze({ occurrence, instruction }));
+      }
       forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) =>
         visit(ownerUnitId, view, root, childPath, child),
       );
@@ -435,7 +437,6 @@ function buildInventory(
       kinds: Object.freeze(kinds),
     }),
     literals: Object.freeze(literals),
-    intrinsics: Object.freeze(intrinsics),
   });
 }
 

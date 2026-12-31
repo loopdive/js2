@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -10,7 +9,11 @@ import {
   acceptedPhysicalSetupPlan,
   emitAcceptedIrProgram,
 } from "../src/ir/prepared-program/program-consumer.js";
-import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  occurrencesOfKind,
+  projectedIntrinsics,
+} from "../src/ir/program/native-string-value-demands.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
@@ -112,10 +115,7 @@ describe("actual native Boolean boundary through the public consumer", () => {
         const accepted = acceptPreparedIrProgram(program, { ...replayOptions("wasmgc", "standalone"), utf8Storage });
         if (accepted.kind !== "accepted") throw new Error(JSON.stringify(accepted));
         const demands = collectNativeStringValueDemands(program, accepted.runtime);
-        const box = demands.intrinsics.filter(
-          (row) =>
-            row.instruction.id === "js.boolean.box" && occurrenceBuffer(demands, row.occurrence).view === "projection",
-        );
+        const box = [...projectedIntrinsics(demands)].filter(({ instruction }) => instruction.id === "js.boolean.box");
         expect(box).toHaveLength(1);
         expect(box[0]!.instruction.provider).toMatchObject({
           kind: "callable",
@@ -155,7 +155,9 @@ describe("actual native Boolean boundary through the public consumer", () => {
     const accepted = acceptPreparedIrProgram(program, replayOptions("wasmgc", "standalone"));
     if (accepted.kind !== "accepted") throw new Error(JSON.stringify(accepted));
     const demands = collectNativeStringValueDemands(program, accepted.runtime);
-    expect(demands.intrinsics.filter((row) => row.instruction.id.startsWith("js.number."))).toEqual([]);
+    expect(
+      [...occurrencesOfKind(demands, ["intrinsic"])].filter((row) => row.instruction.id.startsWith("js.number.")),
+    ).toEqual([]);
     expect(acceptedPhysicalSetupPlan(accepted).nativeStrings?.resources.mode).toBe("number-boundary");
     const emitted = emitAcceptedIrProgram(accepted);
     const compiled = new WebAssembly.Module(emitBinary(gcModule(emitted.module)) as BufferSource);
