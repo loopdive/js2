@@ -1327,7 +1327,7 @@ export const nativeJsonParserObjects = (
 
 /** (#10772) The functions of the writer of plain data, where the program asks for its text. */
 export const nativeJsonWriterObjects = (tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) =>
-  requireOwner(tx, pack).jsonPlain?.functions;
+  requireOwner(tx, pack).parts.plain?.functions;
 
 /** The function of an own helper, where a served adapter lists it. */
 export function nativeSourceObjectHelper(
