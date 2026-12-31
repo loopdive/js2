@@ -137,13 +137,13 @@ function hasShorterLoop(fn: IrFunction, body: IrFunction): boolean {
   });
 }
 
-/** What the instructions in each outermost loop define. */
+/** What the instructions in each outermost loop define, without its constants: in the version one of the call can do. */
 function valuesOfLoops(fn: IrFunction): readonly (readonly IrValueId[])[] {
   const loops: IrValueId[][] = [];
   forEachLoop(fn, (loop) => {
     const values: IrValueId[] = [];
-    const define = ({ result }: IrInstr): void => {
-      if (result !== null) values.push(result);
+    const define = ({ kind, result }: IrInstr): void => {
+      if (result !== null && kind !== "const") values.push(result);
     };
     forEachNestedBuffer(loop, (buffer) => buffer.forEach((nested) => forEachInstrDeep(nested, define)));
     loops.push(values);
