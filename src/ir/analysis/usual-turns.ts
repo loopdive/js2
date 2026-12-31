@@ -9,7 +9,7 @@
  * its elements are. The turns of a copy that begins with integers, and that is left at the first element that is none or is
  * not there, have ranges, so `narrowIntegers` computes them without an f64, and what never changes is asked once.
  */
-import type { IrFunction, IrInstr } from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { carriedSlotsIn, type CarriedSlots } from "./carried-slots.js";
 import type { IrEffects } from "./effects.js";
@@ -30,6 +30,11 @@ export interface UsualTurns extends CarriedSlots {
   readonly behindTests: ReadonlySet<IrInstr>;
   /** What answers the same in each turn. */
   readonly steady: ReadonlySet<IrInstr>;
+  /**
+   * The numbers that are the same in each turn and that an index is a multiple of, as `width` in `a[y * width + x]`: from
+   * in front of the loop, and of `steady`. The copy begins only if they are int32s.
+   */
+  readonly factors: { readonly entering: ReadonlySet<IrValueId>; readonly steady: ReadonlySet<IrValueId> };
   /** The copy asks, behind the usual arm of `branch`, whether its answer is an int32: only the low bits of it count. */
   readonly testsAnswer: (branch: IrBranch) => boolean;
 }
@@ -56,7 +61,7 @@ export function usualTurnsIn(
   dividesLoops: boolean,
 ): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
   if (fn.asyncPlan || !holdsUsualTurn(fn) || hidesSlotUses(fn)) return undefined;
-  const { endsInWord, slotsOf } = carriedSlotsIn(fn);
+  const { endsInWord, isKey, slotsOf } = carriedSlotsIn(fn);
   const effects = new Map<IrInstr, IrEffects>();
   const testsAnswer = (branch: IrBranch): boolean =>
     branch.kind === "if" && asVal(branch.resultType!)?.kind === "f64" && endsInWord(branch.result!);
@@ -73,8 +78,31 @@ export function usualTurnsIn(
     const parts = usualParts(turn);
     const written = new Set(parts.flatMap((part) => (part.kind === "slot.write" ? part.slotIndex : [])));
     const steps = usualSteps(turn);
-    const steady = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
+    const { steady, changing } = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
     if (dividesLoops && steps.filter(hasRareArm).every((test) => steady.has(test))) return undefined;
-    return { ...slots, loop, body, size: parts.length, behindTests, steady, testsAnswer };
+    const factors = factorsOf(turn, parts, { steady, changing }, isKey);
+    return { ...slots, loop, body, size: parts.length, behindTests, steady, factors, testsAnswer };
+  };
+}
+
+function factorsOf(
+  turn: readonly IrInstr[],
+  parts: readonly IrInstr[],
+  { steady, changing }: ReturnType<typeof steadyStepsOf>,
+  isKey: (value: IrValueId) => boolean,
+): UsualTurns["factors"] {
+  const inside = new Set<IrValueId>();
+  for (const instr of turn) forEachInstrDeep(instr, ({ result }) => result !== null && inside.add(result));
+  const repeated = new Set(
+    [...steady].flatMap(({ kind, result }) =>
+      kind === "const" || result === null || changing.has(result) ? [] : [result],
+    ),
+  );
+  const operands = parts.flatMap((part) =>
+    part.kind === "binary" && part.op === "f64.mul" && isKey(part.result!) ? [part.lhs, part.rhs] : [],
+  );
+  return {
+    entering: new Set(operands.filter((value) => !inside.has(value))),
+    steady: new Set(operands.filter((value) => repeated.has(value))),
   };
 }

@@ -15,6 +15,9 @@ goal: performance
 sprint: current
 related: [9115, 9313, 9479, 10111, 10720]
 assignee: "ttraenkler/claude-number-arrays"
+layer-budget-allow-middle:
+  count: 90
+  reason: "2026-12-31: written and reviewed before the budget landed. The lines are the copy for loops that end early, the shared int32 source and the comparison without a dynamic value; the duplicates found on the way are already out of the count."
 ---
 
 # Reads, stores, searches and concat of proven number arrays cost no more than they need

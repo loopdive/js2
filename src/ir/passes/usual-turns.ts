@@ -109,6 +109,7 @@ class TurnCopy extends LoopCopy {
     }
     const always: IrInstr[] = [];
     const condValue = added.constantWord(1, loop, always);
+    for (const factor of turns.factors.entering) this.asInteger(factor);
     const body = this.turn();
     const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, ...NOTHING, site };
     const untilExit = { ...labeledBlock(labels.exit, [copy]), site };
@@ -160,7 +161,18 @@ class TurnCopy extends LoopCopy {
         this.copyUsualArm(instr, this.placeOf(instr, place), place, (instrs) => this.copy(instrs, place));
       else if (instr.kind === "slot.write") this.held.set(instr.slotIndex, this.valueOf(instr.value));
       else this.copyWithArms(instr, this.placeOf(instr, place));
+      if (instr.result !== null && this.turns.factors.steady.has(instr.result)) this.asInteger(instr.result);
     }
+  }
+
+  /** Leaves unless `factor`, which is the same in each turn, is an int32. The turns read it as one. */
+  private asInteger(factor: IrValueId): void {
+    const { added, inFront } = this;
+    const { loop } = this.turns;
+    const number = this.valueOf(factor);
+    const integer = this.integerOf(number, loop, inFront.instrs);
+    this.leaveUnless(added.haveSameBits(integer, number, loop, inFront.instrs), true, loop, inFront);
+    this.values.set(factor, integer);
   }
 
   /** What an arm writes to a slot is held for the rest of the turn too, so it goes through a slot of its own. */

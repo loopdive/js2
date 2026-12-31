@@ -10,7 +10,7 @@ import type { IrFunction, IrValueId } from "../core/nodes.js";
 import { comparisonOf, Held, Kind, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
-import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { NONE } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
@@ -44,14 +44,6 @@ class UsesWhereExact extends IndexUses {
     return decidedComparisons(condition, true, this.defs).flatMap(
       ([comparison, holds]) => (holds ? testedConversion(comparison.result!, this.defs) : undefined) ?? [],
     );
-  }
-
-  /** (#9479) Behind a test that the other way jumps away from. */
-  protected override holdsBehind(branch: number): boolean {
-    const { packed } = this;
-    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
-    const last = packed.lastOf(packed.bufferOf(branch, 1));
-    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
   }
 
   /**
