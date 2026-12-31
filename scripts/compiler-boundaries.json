@@ -2646,6 +2646,11 @@
   ],
   "folders": [
     {
+      "path": "src/runtime/platform/wasi",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/native",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8657,51 +8662,6 @@
     },
     {
       "path": "src/runtime/platform/shared-bytes/waiter-list.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/command-module.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/addressed-command.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-area.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/thrown-report.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-time.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-random.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/host-wait.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/stdout-flush.ts",
-      "state": "clean",
-      "layer": "standalone-platform"
-    },
-    {
-      "path": "src/runtime/platform/wasi/system-calls.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
