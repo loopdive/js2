@@ -58,6 +58,7 @@ import {
   wellKnownSymbolOf,
 } from "./dynamic-symbol.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { COLLECTION_KEY_METHODS } from "../../shared/contracts/keyed-collections.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
@@ -422,26 +423,26 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   return namedRead(b, member, constant, result);
 }
 
+/** The quick read that most likely finds the property `name` of `recv`, where one is worth a try. */
+function likelyRead(b: MemberAccessBuilders, recv: IrValueId, name: string): ReadProbe | undefined {
+  const kinds = b.kindsOf(recv);
+  if (name === "isArray" && realmConstructorOf(recv, b.definitions)?.name === "Array" && !forcesMiss())
+    return "js.object.try-read-array-test";
+  if (NATIVE_STRING_METHOD_NAMES.has(name) && kinds.includes("string") && heldPrototype(b, "string") !== undefined)
+    return "js.object.try-read-string-prototype-data";
+  if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function"))
+    return "js.object.try-read-function-prototype-data";
+  if (COLLECTION_KEY_METHODS.has(name) && kinds.includes("object") && b.objects.realmFamilies.has("collection"))
+    return "js.object.try-read-collection-method";
+  return undefined;
+}
+
 /** The read of a constant key off a receiver of any kind. */
 function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
-  const kinds = b.kindsOf(member.recv);
-  let probe: ReadProbe;
-  if (name === "isArray" && realmConstructorOf(member.recv, b.definitions)?.name === "Array" && !forcesMiss()) {
-    probe = "js.object.try-read-array-test";
-  } else if (
-    NATIVE_STRING_METHOD_NAMES.has(name) &&
-    kinds.includes("string") &&
-    heldPrototype(b, "string") !== undefined
-  ) {
-    probe = "js.object.try-read-string-prototype-data";
-  } else if (FUNCTION_PROTOTYPE_METHODS.some((method) => method === name) && kinds.includes("function")) {
-    probe = "js.object.try-read-function-prototype-data";
-  } else {
-    return [...prelude, ...ordinary(result)];
-  }
-  return [...prelude, ...probeRead(b, probe, member.recv, key, ordinary)(result)];
+  const probe = likelyRead(b, member.recv, name);
+  return [...prelude, ...(probe ? probeRead(b, probe, member.recv, key, ordinary) : ordinary)(result)];
 }
 
 /** (#9600) The body of the shared function of the read of the property `name`, whose call is `instr`. */

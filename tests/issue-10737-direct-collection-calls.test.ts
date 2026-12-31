@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#10737) A method called on a Map or a Set is the realm's without a search, unless the program can give the object
- * another one. Each program runs compiled for both backends and in Node.
+ * (#10737) The read of a Map's or a Set's method asks the object's prototype first, which must find what the ordinary
+ * read finds, however the program changed the object. Each program runs compiled and in Node.
  */
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const USE = `function use(c) { try { return c.has("a") + " " + c.has("b"); } catch (e) { return e.constructor.name; } }`;
@@ -31,7 +33,7 @@ const KEPT: Readonly<Record<string, string>> = {
   "a key of NaN and of minus zero": `var m = new Map([[NaN, 1], [-0, 2]]); print(m.has(NaN)); print(m.get(0)); print(1 / m.keys().next().value);`,
 };
 
-/** The ways of a program to give a Map another method, which all rule the direct answer out before a backend runs. */
+/** The ways of a program to give a Map another method. */
 const CHANGED: Readonly<Record<string, string>> = {
   "a property of the Map itself": `${MAP} m.has = function (k) { return "own " + k; }; print(use(m)); print(use(new Map()));`,
   "a property under a computed key": `${MAP} m[["h", "as"].join("")] = function () { return 7; }; print(use(m));`,
@@ -48,6 +50,27 @@ const CHANGED: Readonly<Record<string, string>> = {
   "a prototype from another constructor": `${MAP} function F() {} print(use(Reflect.construct(Map, [], F)));
     print(use(Reflect.construct(Map, [], Set))); print(use(m));`,
   "a proxy of a Map": `${MAP} print(use(new Proxy(m, {}))); print(use(new Proxy(m, { get: function () { return function () { return 6; }; } })));`,
+  "a property that is deleted again": `${MAP} m.has = function () { return 1; }; m.other = 2; print(use(m));
+    delete m.has; print(use(m)); delete m.other; print(use(m));`,
+  "a getter": `${MAP} Object.defineProperty(Map.prototype, "has", { get: function () { print("got"); return function () { return this === m; }; } });
+    print(use(m));`,
+  "a getter under a computed key": `${MAP} m["__define" + "Getter__"]("h" + "as", function () { return function () { return 4; }; });
+    print(use(m));`,
+  "a getter of the prototype under a computed key": `${MAP}
+    Map.prototype["__define" + "Getter__"]("h" + "as", function () { return function () { return this === m; }; }); print(use(m));`,
+  "a function taken from a descriptor": `${MAP}
+    Object.getOwnPropertyDescriptor(Object, "defineProperty").value(m, "h" + "as", { value: function () { return 5; } }); print(use(m));`,
+  "a function taken by destructuring": `${MAP} var d; ({ fromEntries: d } = Object); Object.assign(m, d([["h" + "as", 1]])); print(use(m));`,
+  "the names of groups": `${MAP} Object.assign(m, Object.groupBy([1], function () { return "h" + "as"; })); print(use(m)); print(use(new Set(["a"])));`,
+  "the names of groups in the prototype": `${MAP} Object.assign(Map.prototype, Object.groupBy([1], function () { return "h" + "as"; }));
+    print(use(m)); print(use(new Set(["a"])));`,
+  "the names of groups in a subclass": `${MAP} class M extends Map {}
+    Object.assign(M.prototype, Object.groupBy([1], function () { return "h" + "as"; })); print(use(new M([["a", 1]]))); print(use(m));`,
+  "the groups of a match": `${MAP} Object.assign(m, "x".match(new RegExp("(?<h" + "as>.)")).groups); print(use(m));`,
+  "the groups of a replacement": `${MAP}
+    "x".replace(/(?<has>.)/, function () { Object.assign(m, arguments[arguments.length - 1]); return ""; }); print(use(m));`,
+  "a WeakSet with a property": `var o = {}; var m = new WeakSet([o]); Object.assign(m, Object.groupBy([1], function () { return "h" + "as"; }));
+    try { print(m.has(o)); } catch (e) { print(e.constructor.name); }`,
   "code made from a text": `${MAP} Function("Map.prototype.has = function () { return 2; }")(); print(use(m));`,
 };
 
@@ -56,4 +79,14 @@ describe("a method called on a Map or a Set is the one that the object finds", (
     it(name, () => printsAsNode(`${program} print("end");`, ["wasmgc", "linear"]), 60_000);
   for (const [name, program] of Object.entries(CHANGED))
     it(name, () => printsAsNode(`${program} print("end");`), 60_000);
+
+  it("asks the prototype first only where the program has collections", async () => {
+    const asks = async (receiver: string) => {
+      const result = await compileAfterRpc(`${USE} use(${receiver});`, runnerOptions());
+      expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
+      return Buffer.from(result.binary).includes("js.object.try-read-collection-method");
+    };
+    expect(await asks("new Map()")).toBe(true);
+    expect(await asks("{ has: function () { return 1; } }")).toBe(false);
+  }, 60_000);
 });
