@@ -7,15 +7,15 @@ import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
 import { formatParts } from "./expressions.js";
 import { FORMATS_MODULE } from "./library.js";
+import { isLongTuple, isAnyTuple } from "./long-tuples.js";
 import { type Conversion, percentParts } from "./percent.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isOptional } from "./optionals.js";
 import { isInteger } from "./objects/integer-values.js";
 import { reprOf, textOf } from "./texts.js";
-import { elementsOf, isTuple, isTupleValue } from "./tuples.js";
+import { elementsOf, isTupleValue } from "./tuples.js";
 import { OBJECT, type ValueType } from "./types.js";
 import { isUnion } from "./unions.js";
-import { isLongTuple } from "./long-tuples.js";
 
 /** Call the function `name` of `format-code.ts`. */
 export const askFormats = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
@@ -77,14 +77,12 @@ export function callFormat(body: PythonBody, template: string, at: ExpressionOf<
 
 /** Whether only the run knows if a value of `type` is a tuple. */
 const canBeTuple = (type: ValueType): boolean =>
-  isLongTuple(type) ||
-  (isOptional(type)
-    ? isTuple(type.element) || canBeTuple(type.element)
-    : isUnion(type) && type.arms.some((arm) => isTuple(arm) || isLongTuple(arm)));
+  isOptional(type) ? isAnyTuple(type.element) || canBeTuple(type.element) : isUnion(type) && type.arms.some(isAnyTuple);
 
 /** `template % value` */
 export function percentFormatted(body: PythonBody, template: string, value: PythonValue, at: Node): PythonValue {
   const parts = percentParts(template, at);
+  if (isLongTuple(value.type)) refuse(`'%' with a ${value.type} is not supported`, at);
   if (canBeTuple(value.type)) refuse("'%' with a value that can be a tuple or another one is not supported", at);
   const values = isTupleValue(value) ? value.type.elements.map((_, index) => elementsOf(body, value)(index)) : [value];
   if (parts.filter((part) => typeof part !== "string").length !== values.length)

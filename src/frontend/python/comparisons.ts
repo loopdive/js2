@@ -3,17 +3,19 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { askAny, hasAny, hasAnyOutside, isObject } from "./any.js";
 import { ORDERS } from "./any-code.js";
-import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
-import { textConstant, truthConstant } from "./constants.js";
+import { truthConstant } from "./constants.js";
 import { ITERABLES_MODULE } from "./library.js";
 import { isListValue } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isInstanceValue, isPresent, isSame, present } from "./instances.js";
+import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
 import { raiseForOperator, required, requiredForOperator } from "./operands.js";
-import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
+import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue, withoutNothing } from "./optionals.js";
+import { alikeTuples } from "./tuple-operations.js";
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { askDict, isDict, isDictValue } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
@@ -26,7 +28,6 @@ import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf } from "./type-names.js";
 import { irTypeOf, isInt, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
-import { asLongTuple, elementsIn, isLongTupleValue, readable } from "./long-tuples.js";
 
 export function comparison(
   body: PythonBody,
@@ -93,8 +94,8 @@ function equal(
   if (isInstanceValue(left) && left.type === right.type)
     return unless(body, isNegated, isSame(body, left, { ...right, type: left.type }));
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
-  const lists = listsOfTuples(body, left, right);
-  if (lists) return equal(body, operator, ...lists, at);
+  const tuples = alikeTuples(body, left, right);
+  if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
   if (isListValue(left) && left.type === right.type)
     return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
   if (isListValue(left) && isListValue(right))
@@ -123,8 +124,8 @@ function inOrder(
   if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
-  const lists = listsOfTuples(body, left, right);
-  if (lists) return inOrder(body, operator, ...lists, at);
+  const tuples = alikeTuples(body, left, right);
+  if (tuples) return inOrder(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
   if (isSetValue(left) && isSetValue(right)) {
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
@@ -137,17 +138,6 @@ function inOrder(
   if (isInstanceValue(left) && left.type === right.type)
     return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
-}
-
-/** The elements of two tuples, at least one of which is `tuple[X, ...]`; undefined for other values. */
-function listsOfTuples(
-  body: PythonBody,
-  left: PythonValue,
-  right: PythonValue,
-): readonly [ListValue, ListValue] | undefined {
-  if (!isLongTupleValue(left) && !isLongTupleValue(right)) return undefined;
-  const [one, other] = [asLongTuple(body, left), asLongTuple(body, right)];
-  return one && other && [elementsIn(one), elementsIn(other)];
 }
 
 function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Expression): IrValueId {
@@ -168,7 +158,7 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
       .map((_, index) => equalElements(body, value, element(index), at))
       .reduce((left, right) => body.builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
   }
-  return refuse(`'in' between ${value.type} and ${container.type} is not supported`, at);
+  return refuse(`'in' between ${value.type} and ${withoutNothing(of.type)} is not supported`, at);
 }
 
 /** A value of another type is no element. */

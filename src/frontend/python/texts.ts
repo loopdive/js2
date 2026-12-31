@@ -9,6 +9,7 @@ import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { isLambda } from "./lambda-type.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
@@ -23,7 +24,6 @@ import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
-import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import { LISTS_MODULE } from "./library.js";
 
 const REPR = ["__repr__"];

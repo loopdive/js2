@@ -6,6 +6,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { isInstanceValue, isPresent } from "./instances.js";
+import { isLongTuple, tupleFrom } from "./long-tuples.js";
 import { floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { isInteger, shortInteger } from "./objects/integer-values.js";
 import { match } from "./open-types.js";
@@ -25,7 +26,7 @@ import {
   unique,
   type ValueType,
 } from "./types.js";
-import { asLongTuple, isLongTuple } from "./long-tuples.js";
+import { newList } from "./lists.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
@@ -147,14 +148,18 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
   if (isInteger(value) && type !== "int" && (isAny(type) || (hasNoObject(body, type) && canHold(type, "int"))))
     return adapted(body, shortInteger(body, value), type);
   if (!canHold(type, value.type)) return isAny(value.type) ? narrowed(body, value, type) : value;
+  const element = (index: number): PythonValue => elementsOf(body, value as TupleValue)(index);
   if (isTuple(type)) {
-    const element = elementsOf(body, value as TupleValue);
     return newTuple(
       body,
       type.elements.map((each, index) => adapted(body, element(index), each)),
     );
   }
-  if (isLongTuple(type)) return asLongTuple(body, value, type.element)!;
+  if (isLongTuple(type)) {
+    const { elements } = value.type as TupleType;
+    const values = elements.map((_, index) => adapted(body, element(index), type.element));
+    return tupleFrom(newList(body, type.list, values));
+  }
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;

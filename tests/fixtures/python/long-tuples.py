@@ -1,4 +1,5 @@
 from itertools import batched, combinations, combinations_with_replacement, permutations, product, tee
+from typing import Iterator
 
 
 def total(numbers: tuple[int, ...] = ()) -> int:
@@ -86,3 +87,27 @@ print(list(combinations_with_replacement("ab", n)), list(product([0, 1], repeat=
 print(list(batched("abcdefg", n)), list(batched([1, 2, 3, 4], 2)))
 first, second, third = tee([1, 2], 3)
 print(list(first), list(second), list(third), [list(each) for each in tee("ab", n)])
+
+
+def generated() -> Iterator[int]:
+    print("asked")
+    yield 1
+
+
+def parts(step: int) -> None:
+    print((1, 2, 3)[::step], (1, "a", 3)[0:2:step], (1, "a", 3)[step], (True, 2, 2.5)[step:])
+
+
+for step in (2, -1, 0):
+    try:
+        parts(step)
+    except ValueError as error:
+        print(error)
+
+# Equal tuples are the same key, whatever their types are.
+ones = {tuple([1])}
+pairs = {(1, 2), (3, 4)}
+print((1,) in ones, (2,) in ones, ones & {(1,)}, ones == {(1,)}, ones.isdisjoint({(1,)}), tuple([3, 4]) in pairs)
+print((1, 2, 3) in set(permutations([1, 2, 3])), ((1,), 2) in {(tuple([1]), 2)})
+print(list(product(generated(), repeat=0)), list(combinations_with_replacement(numbers[9:], 0)))
+print("abc".startswith(tuple(["ab", "x"])), (1, "a", 1).count(1), (1, "a") * 2)

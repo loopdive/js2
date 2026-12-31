@@ -11,10 +11,11 @@ it("refuses what it would not run as Python does", () => {
     "t = tuple([1])\nt.append(3)": /the method 'append' of tuple\[int, \.\.\.\] is not supported/,
     "t = tuple([1])\nprint(t + [1])": /'\+' between tuple\[int, \.\.\.\] and list\[int\]/,
     "t = tuple([1])\nprint(t + (1, 'a'))": /'\+' between tuple\[int, \.\.\.\] and tuple\[int, str\]/,
-    "t = tuple([1])\nprint('%d' % t)": /'%' with a value that can be a tuple/,
+    "t = tuple([1])\nprint('%d' % t)": /'%' with a tuple\[int, \.\.\.\]/,
     "t: tuple[int, ...] = [1]": /has to be of type tuple\[int, \.\.\.\], not list\[int\]/,
     "t: tuple[int, ...] = (1, 'a')": /has to be of type tuple\[int, \.\.\.\], not/,
     "t: list[int] = tuple([1])": /has to be of type list\[int\], not tuple\[int, \.\.\.\]/,
+    "t: tuple[int, ..., int] = (1, 2)": /nothing can stand behind '\.\.\.' here/,
     "t: tuple[...] = (1,)": /line 1/,
     "t: tuple[int, str, ...] = (1,)": /line 1/,
     "print(tuple())": /an empty tuple is \(\)/,
@@ -42,7 +43,12 @@ def ends(numbers: tuple[int, ...]) -> tuple[int, ...]:
     return numbers[:1] + numbers[-1:]
 def width(n: int, some: tuple[int, ...] = ()) -> int:
     return len(ends(tuple(range(n))) + some)
+def size(t):
+    return len(t)
 def last(n: int) -> int:
+    numbers: tuple[int, ...] = (1, 2, 3)
+    if size(numbers) > n:
+        return 0
     return ends(tuple(range(n)))[-1]
 `;
   const compiled = (main: string) => compileMulti({ "main.ts": main, "m.py": python }, "main.ts", { target, ir: true });

@@ -562,6 +562,7 @@ class StatementParser extends PatternParser {
       const elements: Annotation[] = [];
       let isLong = false;
       this.eachUntil("]", () => {
+        if (isLong) refuse("nothing can stand behind '...' here", this.token);
         isLong = elements.length === 1 && this.accept("...");
         if (!isLong) elements.push(this.typedAnnotation());
       });

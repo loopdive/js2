@@ -6,10 +6,10 @@ import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { isDict, isView } from "./dictionaries.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { isLongTuple } from "./long-tuples.js";
 import { isSet } from "./sets.js";
 import { type StructTypes, structOf, structTypes } from "./structs.js";
 import { I32, irTypeOf, isList, ownStorage, ReferenceType, type ValueType } from "./types.js";
-import { isLongTuple } from "./long-tuples.js";
 
 /** Where the code goes on: `PLACES`, or behind the `yield` with this number. */
 const PLACE = "[[place]]";

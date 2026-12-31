@@ -9,8 +9,10 @@ import { callInstance, type GenericFunction } from "./generic.js";
 import { lowerIterable, sort } from "./iteration.js";
 import { LISTS_MODULE } from "./library.js";
 import { isLiteral } from "./literals.js";
+import { elementsIn } from "./long-tuples.js";
 import { intConstant, MAX_INT } from "./numbers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
+import { asLongTuple } from "./tuple-operations.js";
 import { I32, irTypeOf } from "./types.js";
 
 /** The call `at` of the method `name` of the list `list`, the value of `object`; undefined if it returns None. */
@@ -46,17 +48,18 @@ export function callListMethod(
   return callForList(body, object, list, name, generic, at);
 }
 
-/** `tuple.index(value)` or `tuple.count(value)`, where `list` holds the elements of the tuple. */
+/** The call `at` of the method `name` of the tuple `tuple`, the value of `object`. */
 export function callTupleMethod(
   body: PythonBody,
   object: Expression,
-  list: ListValue,
-  name: "index" | "count",
+  tuple: PythonValue,
+  name: string,
   at: ExpressionOf<"call">,
 ): PythonValue {
+  if (name !== "index" && name !== "count") return refuse(`the method '${name}' of ${tuple.type} is not supported`, at);
   refuseKeywords(at);
   const generic = body.module.library(LISTS_MODULE)!.generic(name === "index" ? "_index_in_tuple" : name)!;
-  return callForList(body, object, list, name, generic, at)!;
+  return callForList(body, object, elementsIn(asLongTuple(body, tuple, at)!), name, generic, at)!;
 }
 
 function callForList(

@@ -9,6 +9,7 @@ import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance, type GenericFunction } from "./generic.js";
 import { advance, current, elementOf, isIteratorValue, type IteratorValue } from "./iterators.js";
 import { isInstance } from "./classes.js";
+import { isLongTupleValue, tupleFrom, readable } from "./long-tuples.js";
 import { boxed, isOptional } from "./optionals.js";
 import { isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
 import { noteUsedNow } from "./lambda-type.js";
@@ -22,7 +23,6 @@ import { calculatedExactly } from "./objects/integers.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { elementsOf, isTupleValue } from "./tuples.js";
 import { irTypeOf, isList, listOf } from "./types.js";
-import { isLongTupleValue, tupleFrom, readable } from "./long-tuples.js";
 
 const iterables = ({ module }: PythonBody) => module.library(ITERABLES_MODULE)!;
 

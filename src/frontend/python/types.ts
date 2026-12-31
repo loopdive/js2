@@ -4,6 +4,7 @@ import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { LongTupleType } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import type { OpenType } from "./open-types.js";
 import type { Node } from "./syntax.js";
@@ -11,7 +12,6 @@ import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
 import type { LambdaType } from "./lambda-type.js";
-import type { LongTupleType } from "./long-tuples.js";
 import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 

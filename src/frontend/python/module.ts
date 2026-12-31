@@ -11,6 +11,7 @@ import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, libraryNumber, TYPING } from "./library.js";
+import { longTupleOf } from "./long-tuples.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
@@ -38,7 +39,6 @@ import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, keyOf, listOf, OBJECT, type ResultType, unique, type ValueType, holdsObjects } from "./types.js";
 import { codeOfVersion, isUntyped, MAX_VERSIONS, UNFINISHED } from "./versions.js";
-import { longTupleOf } from "./long-tuples.js";
 
 /** How many calls of functions without types wait for the result of another one, at most. */
 const MAX_DEPTH = 60;

@@ -4,11 +4,11 @@ import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { comprehension } from "./comprehensions.js";
 import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
+import { tupleFrom } from "./long-tuples.js";
 import { rangeArguments } from "./loops.js";
 import { constantInteger } from "./numbers.js";
 import type { ComprehensionClause, Expression, ExpressionOf } from "./syntax.js";
 import { isTuple, newTuple } from "./tuples.js";
-import { tupleFrom } from "./long-tuples.js";
 
 /**
  * `_tuple(… for index in range(…))`: one element for each `index`, which is a constant in the code of the element. If only

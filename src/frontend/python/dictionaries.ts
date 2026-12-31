@@ -3,6 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import { itemAt, newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
@@ -25,7 +26,6 @@ import {
   unique,
   type ValueType,
 } from "./types.js";
-import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 
 const keyOfDict = (key: ValueType, value: ValueType): string => `dict[${keyOf(key)}, ${keyOf(value)}]`;
 
@@ -193,7 +193,7 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));
     return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right));
   }
-  if (isLongTupleValue(key)) return body.callLibrary(SETS_MODULE, "_hash_of_each", [elementsIn(key)], at)!;
+  if (isLongTupleValue(key)) return body.callLibrary(DICTIONARIES_MODULE, "_hash_of_each", [elementsIn(key)], at)!;
   if (isUnionValue(key)) return eachArm(body, key, "int", (inside) => hashOf(body, inside, at).id);
   if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);

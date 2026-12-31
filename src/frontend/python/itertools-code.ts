@@ -252,7 +252,7 @@ def combinations_with_replacement(iterable, r: Constant):
 
 def _combinations_with_replacement(pool, r: Constant):
     size = len(pool)
-    if size > 0:
+    if size > 0 or r == 0:
         places = [0 for _ in range(r)]
         while True:
             yield _tuple(pool[places[index]] for index in range(r))
@@ -310,7 +310,7 @@ def _batched(source, n, strict):
 def product(*iterables, repeat: Constant = 1):
     if repeat < 0:
         raise ValueError("repeat argument cannot be negative")
-    lists = _tuple(list(iterables[index]) for index in range(len(iterables)))
+    lists = _tuple((list(iterables[index]) if repeat != 0 else _empty(iterables[index])) for index in range(len(iterables)))
     return _product(_tuple(lists[index] for _ in range(repeat) for index in range(len(lists))))
 
 def _product(pools):
