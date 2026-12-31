@@ -269,7 +269,8 @@ export class Functions {
     if (prototypes.open) this.flow.outside.call(self, args);
     this.#inParents.delete(node);
     const { result, self: made } = this.activation(node);
-    result.add(objectPart(join(...results)));
+    // (#10715) An unknown parent can return any object, also one that the file knows.
+    result.add(join(objectPart(join(...results)), prototypes.open ? this.flow.outside.anything : NONE));
     // It gets the fields of the class.
     made.add(result);
     this.flow.takenApart.add(result);
