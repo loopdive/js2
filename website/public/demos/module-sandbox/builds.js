@@ -66,21 +66,26 @@ function throughMessages(app, exports) {
   };
 }
 
-/**
- * Cold: from the program in memory to the first sum, in milliseconds. Warm: one sum once the engine has optimized it,
- * in microseconds. Needs a fresh process or worker, or cold is not cold.
- */
 export async function measureBuild(build, index, read) {
   const files = new Map();
   for (const { file } of index.builds[build].files) files.set(file, await read(file));
+  return timesOf(() => startBuild(build, index, (file) => files.get(file)), "sum");
+}
+
+/**
+ * `start` starts a program that is in memory, and `sum` names its function to measure. Cold: from there to the first
+ * sum, in milliseconds. Warm: one sum once the engine has optimized it, in microseconds. Needs a fresh process or worker,
+ * or cold is not cold.
+ */
+export async function timesOf(start, sum) {
   const loaded = performance.now();
-  const call = await startBuild(build, index, (file) => files.get(file));
-  call("sum", 1);
+  const call = await start();
+  call(sum, 1);
   const cold = performance.now() - loaded;
 
   const time = (rounds) => {
     const started = performance.now();
-    call("sum", rounds);
+    call(sum, rounds);
     return performance.now() - started;
   };
   let rounds = 1;

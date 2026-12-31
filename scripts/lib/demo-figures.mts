@@ -28,14 +28,17 @@ export function scratchFolder(name: string): string {
   return folder;
 }
 
-/** The function `name` of a module with names, as optimized for speed. */
+/** The function `name` of a module with names, as optimized for speed: its body for direct calls (#9045) where it has one. */
 export function optimizedFunction(named: Uint8Array, name: string): string {
+  const body = `${name}__body_0`;
   const input = join(scratchFolder("demo-figures"), "named.wasm");
   writeFileSync(input, named);
-  const flags = ["--all-features", "-g", `--no-inline=${name}`, "-O3", "-S", "-o", "-"];
+  const flags = ["--all-features", "-g", `--no-inline=${name}`, `--no-inline=${body}`, "-O3", "-S", "-o", "-"];
   const optimizer = join(REPO_ROOT, "node_modules/.bin/wasm-opt");
   const lines = execFileSync(optimizer, [input, ...flags], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n");
-  const start = lines.findIndex((line) => line.startsWith(` (func $${name} `));
+  const [start = -1] = [body, name]
+    .map((one) => lines.findIndex((line) => line.startsWith(` (func $${one} `)))
+    .filter((at) => at >= 0);
   if (start < 0) throw new Error(`the compiled module has no function '${name}'`);
   const text = lines.slice(start, lines.indexOf(" )", start) + 1);
   return text.map((line) => line.replace(/^ /, "")).join("\n");
