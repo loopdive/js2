@@ -358,6 +358,8 @@ export class Outside {
     runEach(this.#read, (object) => {
       const read = this.#runAccessors(object, "get", []);
       this.handOut(read);
+      // As `get toString() { return Array.prototype.push; }`, which the language calls on the object.
+      if (read.open || objectsOf(read).some(({ isBuiltIn, code }) => isBuiltIn && code)) this.touch(only(object));
       if (this.flow.audit) this.#share(ANY, read);
     });
     runEach(this.#written, (object) => this.#runAccessors(object, "set", [this.given(this.anything)]));
@@ -377,7 +379,7 @@ export class Outside {
       this.flow.conversions.noteResult(names, self, result);
       // What `exec` gives is taken apart by the built-in methods of a regular expression.
       if (objectsOf(self).some((holder) => [...holder.chain()].some(isOfRegExp))) this.handOut(result);
-      else this.touch(result, NONE);
+      else this.touch(result);
     });
     runEach(this.#exported, (object) =>
       this.handOut(object.code!.call(UNDEFINED, this.#argumentsFor(object, this.#fromHost), this.source)),

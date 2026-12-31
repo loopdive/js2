@@ -693,7 +693,7 @@ export class BuiltIns {
     const added = objectsOf(maker).map((each) => each.added(SYMBOL));
     const species = join(this.machine.stored(only(...ownObjects(maker)), SYMBOL, at), ...added);
     const own = only(...ownObjects(maker), ...ownObjects(species));
-    this.machine.outside.touch(own, NONE);
+    this.machine.outside.touch(own);
     return own;
   }
 

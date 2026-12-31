@@ -96,4 +96,26 @@ describe("#10760 built-ins that store", TIMEOUT, () => {
       `${POINT} var last = 1; function test() { var s = new Set(); Object.defineProperty(s, "length", { get() { return "0"; }, set(n) { last = "L" + n; } });
        Array.prototype.push.call(s, 5); return typeof last + last + new P(1).x; }`,
     ));
+
+  it.each([
+    ["an operator that calls toString", "toString", `"" + o;`],
+    ["an operator that calls valueOf", "valueOf", `o * 2;`],
+    ["Math.abs", "valueOf", `Math.abs(o);`],
+    ["JSON.stringify", "toJSON", `JSON.stringify(o);`],
+  ])("runs the setter of a length where a getter gives a built-in that stores, with %s", (_, method, use) =>
+    agrees(
+      `${POINT} class M { constructor() { this.k = "s"; } get ${method}() { return Array.prototype.push; } get length() { return 1; } set length(n) { this.k = n; } }
+       function test() { var o = new M(); ${use} return typeof o.k + o.k + (o.k + 1) + new P(1).x; }`,
+    ),
+  );
+
+  it.each([
+    ["split", "/a/", `"xay".split(r);`],
+    ["matchAll", "/a/g", `for (var m of "xay".matchAll(r));`],
+  ])("runs the setter of what `Symbol.species` gives in %s", (_, pattern, use) =>
+    agrees(
+      `${POINT} class R { constructor() { this.k = "s"; } get flags() { return "g"; } exec() { return null; } get lastIndex() { return 0; } set lastIndex(n) { this.k = n; } }
+       function test() { var o = new R(); var r = ${pattern}; r.constructor = { [Symbol.species]: function () { return o; } }; ${use} return typeof o.k + o.k + (o.k + 1) + new P(1).x; }`,
+    ),
+  );
 });

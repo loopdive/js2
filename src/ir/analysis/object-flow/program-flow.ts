@@ -493,7 +493,7 @@ export class ProgramFlow implements Machine {
         const ends = (delegate ? ["return", "throw"] : ["return"]).map((method) =>
           awaited(this.callMethod(iterator, method, sent, at)),
         );
-        for (const result of [...ends, step]) this.outside.touch(result, NONE);
+        for (const result of [...ends, step]) this.outside.touch(result);
         this.iterators.add(join(iterator, step, ...ends));
         // What a `yield*` ends its iterator with is the result of its own generator.
         values.push(this.read(delegate ? join(step, ...ends) : step, "value", at));

@@ -173,6 +173,7 @@ export function readBy(path: string, self: Known, args: Arguments): Known {
 /**
  * (#10760) These assign to no property of what they get: they convert it, look at it, keep it or define properties. Not
  * among them are the functions for texts, which set `lastIndex` of what they get for a regular expression.
+ * What a method or getter of the object does that they run is not theirs: `Outside` follows it.
  */
 const ASSIGNS_NOTHING =
   /^(BigInt|Boolean|String|Symbol|isFinite|isNaN|parseFloat|parseInt|JSON\.stringify|Function\.prototype\.(apply|bind))$|^(Map|Math|Number|Object(?!\.assign$)|Promise|Set|WeakMap|WeakSet|console)(\.|$)/;
