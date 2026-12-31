@@ -57,7 +57,7 @@ function parsed(view) {
   return certificate;
 }
 
-const keyOf = (certificate) => readKey([certificate.key, kKeyFormatDER, kKeyEncodingSPKI], false);
+const publicKeyOf = (certificate) => readKey([certificate.key, kKeyFormatDER, kKeyEncodingSPKI], false);
 
 function fingerprint(certificate, name) {
   const digits = base64Of(hashOf(digestNamed(name).make, certificate.bytes), "hex");
@@ -86,7 +86,7 @@ function keyMembers(pair) {
 
 /** The certificate as TLS has always told it, its members in their order. */
 function legacyOf(certificate) {
-  const key = keyMembers(readable(() => keyOf(certificate)));
+  const key = keyMembers(readable(() => publicKeyOf(certificate)));
   return {
     subject: objectOf(certificate.subject),
     issuer: objectOf(certificate.issuer),
@@ -197,7 +197,7 @@ class NativeX509Certificate {
     return copyOf(certificateOf(this).bytes);
   }
   publicKey() {
-    return KeyObjectHandle.ofPair(kKeyTypePublic, keyOf(certificateOf(this)));
+    return KeyObjectHandle.ofPair(kKeyTypePublic, publicKeyOf(certificateOf(this)));
   }
 
   checkCA() {
@@ -217,10 +217,12 @@ class NativeX509Certificate {
   }
   checkIssued(other) {
     const [certificate, issuer] = [this, other].map(certificateOf);
-    return readable(() => canHaveIssued(issuer, certificate) && fitsAlgorithm(certificate, keyOf(issuer))) === true;
+    return (
+      readable(() => canHaveIssued(issuer, certificate) && fitsAlgorithm(certificate, publicKeyOf(issuer))) === true
+    );
   }
   checkPrivateKey({ pair }) {
-    return readable(() => keyOf(certificateOf(this)).equals(pair)) === true;
+    return readable(() => publicKeyOf(certificateOf(this)).equals(pair)) === true;
   }
   verify({ pair }) {
     return readable(() => isSignedBy(certificateOf(this), pair)) === true;
@@ -234,4 +236,10 @@ class NativeX509Certificate {
   }
 }
 
-module.exports = { createX509CertificateClass: (create) => create(NativeX509Certificate), isX509Certificate };
+module.exports = {
+  createX509CertificateClass: (create) => create(NativeX509Certificate),
+  isX509Certificate,
+  legacyOf,
+  parsed,
+  publicKeyOf,
+};

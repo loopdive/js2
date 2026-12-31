@@ -9,8 +9,18 @@ import { dotted } from "./object-names.js";
 
 const [UTC_TIME, FULL_TIME] = [0x17, 0x18];
 
-export interface Certificate {
+/** A document with the signature of its issuer. */
+export interface Signed {
+  /** What the issuer signed, how, and the signature. */
+  readonly signed: Uint8Array;
+  readonly algorithm: Uint8Array;
+  readonly algorithmIdentifier: string;
+  readonly signature: Uint8Array;
+}
+
+export interface Certificate extends Signed {
   readonly bytes: Uint8Array;
+  readonly version: number;
   /** In hexadecimal digits, with a sign where it is negative. */
   readonly serial: string;
   readonly issuer: Name;
@@ -22,17 +32,16 @@ export interface Certificate {
   readonly key: Uint8Array;
   /** By the identifier, as `extensions.ts` reads them. */
   readonly extensions: ReadonlyMap<string, Uint8Array>;
-  /** What the issuer signed, how, and the signature. */
-  readonly signed: Uint8Array;
-  readonly algorithm: Uint8Array;
-  readonly algorithmIdentifier: string;
-  readonly signature: Uint8Array;
+  /** Those of them that nobody may skip who does not know them. */
+  readonly critical: readonly string[];
 }
 
+export const isTime = ({ kind }: DerReader): boolean => kind === UTC_TIME || kind === FULL_TIME;
+
 /** Two digits for the year stand for 1950 to 2049. */
-function readTime(reader: DerReader): number | undefined {
+export function readTime(reader: DerReader): number | undefined {
   const kind = reader.kind;
-  if (kind !== UTC_TIME && kind !== FULL_TIME) throw new Error("no time");
+  if (!isTime(reader)) throw new Error("no time");
   const text = textOfLatin1(reader.contents());
   const digits = (kind === UTC_TIME ? /^(\d\d)(\d{10})(Z|[+-]\d{4})$/ : /^(\d{4})(\d{10})(Z|[+-]\d{4})$/).exec(text);
   if (!digits) throw new Error("no time");
@@ -57,17 +66,18 @@ export function serialOf(bytes: Uint8Array): string {
   return `${isNegative ? "-" : ""}${digits.length % 2 === 0 ? "" : "0"}${digits}`;
 }
 
-function readExtensions(list: DerReader): Map<string, Uint8Array> {
+export function readExtensions(list: DerReader): Pick<Certificate, "extensions" | "critical"> {
+  const critical: string[] = [];
   const extensions = new Map<string, Uint8Array>();
   for (const reader of list.all((one) => one.sequence()))
     reader.exactly(() => {
       const identifier = dotted(reader.identifier());
-      reader.flag();
+      if (reader.flag()) critical.push(identifier);
       // RFC 5280 forbids a second one: which of the two holds is not for a reader to choose.
       if (extensions.has(identifier)) throw new Error("extension twice");
       extensions.set(identifier, reader.octets());
     });
-  return extensions;
+  return { extensions, critical };
 }
 
 /** The identifier of an algorithm, which may have one part more. */
@@ -78,30 +88,35 @@ export const algorithmIdentifier = (algorithm: Uint8Array): string =>
     return identifier;
   });
 
-/** Throws where `bytes` do not start with a certificate. */
-export function readCertificate(bytes: Uint8Array): Certificate {
-  const whole = new DerReader(bytes).whole();
-  return DerReader.outer(whole).exactly((outer) => {
+/** The document that `bytes` start with. `read` reads what is signed, and gets a check for the algorithm named there. */
+export function readSigned<Contents>(
+  bytes: Uint8Array,
+  read: (reader: DerReader, checkAlgorithm: () => void) => Contents,
+): Contents & Signed {
+  return DerReader.outer(bytes).exactly((outer) => {
     const signed = outer.whole();
     const algorithm = outer.whole();
-    return {
-      bytes: whole,
-      ...DerReader.outer(signed).exactly((reader) => readSigned(reader, algorithm)),
-      signed,
-      algorithm,
-      algorithmIdentifier: algorithmIdentifier(algorithm),
-      signature: outer.bits(),
-    };
+    const contents = DerReader.outer(signed).exactly((reader) =>
+      read(reader, () => {
+        // The issuer names its algorithm in what it signs too, so that nobody can put another one outside.
+        if (!equalBytes(reader.whole(), algorithm)) throw new Error("two algorithms");
+      }),
+    );
+    const algorithmName = algorithmIdentifier(algorithm);
+    return { ...contents, signed, algorithm, algorithmIdentifier: algorithmName, signature: outer.bits() };
   });
 }
 
-type Signed = Omit<Certificate, "bytes" | "signed" | "algorithm" | "algorithmIdentifier" | "signature">;
-function readSigned(reader: DerReader, algorithm: Uint8Array): Signed {
-  // The version; what is there says as much.
-  if (reader.has(0)) reader.numbered(0).exactly((version) => version.integerBytes());
+/** Throws where `bytes` do not start with a certificate. */
+export function readCertificate(bytes: Uint8Array): Certificate {
+  const whole = new DerReader(bytes).whole();
+  return { bytes: whole, ...readSigned(whole, readContents) };
+}
+
+function readContents(reader: DerReader, checkAlgorithm: () => void): Omit<Certificate, "bytes" | keyof Signed> {
+  const version = reader.has(0) ? reader.numbered(0).exactly((one) => serialOf(one.integerBytes())) : "0";
   const serial = serialOf(reader.integerBytes());
-  // The issuer names its algorithm in what it signs too, so that nobody can put another one outside.
-  if (!equalBytes(reader.whole(), algorithm)) throw new Error("two algorithms");
+  checkAlgorithm();
   const issuer = readName(reader.sequence());
   const [from, to] = reader.sequence().exactly((validity) => [readTime(validity), readTime(validity)]);
   const subject = readName(reader.sequence());
@@ -112,10 +127,10 @@ function readSigned(reader: DerReader, algorithm: Uint8Array): Signed {
   });
   // Unique identifiers of issuer and subject, which nobody uses.
   for (const kind of [0x81, 0x82]) if (reader.kind === kind) countedBits(reader.contents());
-  const extensions = reader.has(3)
+  const further = reader.has(3)
     ? reader.numbered(3).exactly((one) => readExtensions(one.sequence()))
-    : new Map<string, Uint8Array>();
-  return { serial, issuer, subject, from, to, key, extensions };
+    : { extensions: new Map<string, Uint8Array>(), critical: [] };
+  return { version: parseInt(version, 16) + 1, serial, issuer, subject, from, to, key, ...further };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
