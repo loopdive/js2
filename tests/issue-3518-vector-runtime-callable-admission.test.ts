@@ -337,13 +337,13 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "elem-set.externref": SYMBOL,
       // (#10720) arrays whose numbers are mostly int32s
       "elem-set.i32": "__ir_vec_elem_set_i32",
-      "slice.i32": "__ir_vec_slice_i32",
-      "fill.i32": "__ir_vec_fill_i32",
       // (#8666) a push while there is room
       "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
       "slice.f64": "__ir_vec_slice_f64",
       "slice.externref": "__ir_vec_slice_externref",
+      "slice.i32": "__ir_vec_slice_i32",
+      "fill.i32": "__ir_vec_fill_i32",
       "fill.f64": "__ir_vec_fill_f64",
       "reverse.f64": "__ir_vec_reverse_f64",
       "fill.externref": "__ir_vec_fill_externref",
