@@ -13,7 +13,7 @@ import type { IrType } from "../core/types.js";
 import { dynamicOperationOf } from "./dynamic-operations.js";
 import type { IrLoop } from "./slot-ssa.js";
 import { isLengthKey, variableRead, type Definitions } from "./steady-array-reads.js";
-import { numberInBox } from "./value-types.js";
+import { isF64, numberInBox } from "./value-types.js";
 
 export interface CopyLoop {
   /** The slot that counts the elements. It holds an f64, an i32 or a value that a test must find to be a Number. */
@@ -182,8 +182,8 @@ class SteadyValues {
   }
 }
 
-const isNumberType = (type: IrType | undefined, kind?: "f64" | "i32"): boolean =>
-  type?.kind === "val" && (kind ? type.val.kind === kind : type.val.kind === "f64" || type.val.kind === "i32");
+const isNumberType = (type: IrType | undefined): boolean =>
+  isF64(type) || (type?.kind === "val" && type.val.kind === "i32");
 
 /** The value that `instr` only puts into a box, takes out of one or converts, if a Number stays the same Number. */
 export function sameNumberIn(instr: IrInstr, { defs, types }: Definitions): IrValueId | undefined {
@@ -191,7 +191,7 @@ export function sameNumberIn(instr: IrInstr, { defs, types }: Definitions): IrVa
     case "dyn.to_number":
       return instr.value;
     case "unbox":
-      return isNumberType(instr.resultType ?? undefined, "f64") ? instr.value : undefined;
+      return isF64(instr.resultType) ? instr.value : undefined;
     case "box":
       return numberInBox(instr.result!, types, defs);
     case "unary":

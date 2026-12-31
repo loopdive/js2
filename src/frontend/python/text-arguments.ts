@@ -4,11 +4,11 @@ import { askAny, hasAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
+import { isAnyTuple } from "./long-tuples.js";
 import { numberOf } from "./numbers.js";
 import { isOptional } from "./optionals.js";
 import type { Node } from "./syntax.js";
-import { isTuple, type TupleType } from "./tuples.js";
-import type { ValueType } from "./types.js";
+import { partsOf, type ValueType } from "./types.js";
 import { adapted, isUnion } from "./unions.js";
 
 /** The message for a value that is no text, with "?" for its type, and the name of None in it. */
@@ -48,7 +48,7 @@ export const TEXT_PARAMETERS: Readonly<Record<string, Readonly<Record<string, Me
 export const PLACE_PARAMETERS: ReadonlySet<string> = new Set(["start", "stop"]);
 export const NUMBER_PARAMETERS: ReadonlySet<string> = new Set(["count", "maxsplit", "tabsize", "width"]);
 
-const isTexts = (type: ValueType): type is TupleType => isTuple(type) && type.elements.every((each) => each === "str");
+const isTexts = (type: ValueType): boolean => isAnyTuple(type) && partsOf(type).every((each) => each === "str");
 
 /** `value` as the argument `parameter` of the method `name`; the code raises an exception for a value of another type. */
 export function textArgument(

@@ -11,6 +11,7 @@ import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, libraryNumber, TYPING } from "./library.js";
+import { longTupleOf } from "./long-tuples.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
@@ -562,10 +563,7 @@ export class PythonModule {
         return refuse(`'${annotation.name}' is only supported as what a function with 'yield' returns`, annotation);
       case "tuple":
         if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
-        return this.asContainer(
-          this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element))),
-          annotation,
-        );
+        return this.asContainer(this.annotatedTuple(annotation, element), annotation);
       case "dict": {
         if (this.givesMeaning("dict")) refuse("the program gives 'dict' another meaning", annotation);
         const [key, value] = [annotation.key, annotation.value].map((each) => this.typeOf(each, element));
@@ -593,6 +591,11 @@ export class PythonModule {
         return refuse(`the type '${name}' is not supported`, annotation);
       }
     }
+  }
+
+  private annotatedTuple({ elements, isLong }: Extract<Annotation, { kind: "tuple" }>, element?: ValueType): ValueType {
+    const types = elements.map((each) => this.typeOf(each, element));
+    return isLong ? longTupleOf(types[0]!) : this.tupleOf(types);
   }
 
   /** The library's own code counts on the bound of `int`. */
