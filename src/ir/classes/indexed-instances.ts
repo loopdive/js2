@@ -14,8 +14,9 @@ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { HOLDS_ELEMENTS } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type IrClassShape, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
+import { namedKey, readNamed } from "../dynamic/named-keys.js";
 import { PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
-import { type MemberSite, namedKey, prototypeOr, prototypeSlot } from "./sealed-members.js";
+import { type MemberSite, prototypeOr, prototypeSlot } from "./sealed-members.js";
 import { boxed, instanceOf } from "./sealed-values.js";
 
 /** A new ordinary object with this prototype. */
@@ -50,23 +51,15 @@ export class IndexedInstance implements MemberSite {
   #readNamed(builder: IrFunctionBuilder, instance: IrValueId, value: IrValueId): IrValueId {
     const key = builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [value], irDynamic())!;
     const above = () => prototypeSlot(builder, instance, this.header);
-    const reads: (readonly [string, () => IrValueId])[] = [...this.named].map(([name, site]) => [
-      name,
-      () => site.readDynamic(builder, instance),
-    ]);
     // The getter of `__proto__` tells the prototype of the object that it gets, so it gets another one like the instance.
-    if (this.isAny) reads.push(["__proto__", () => builder.emitDynMemberGet(inheritingFrom(builder, above()), key)]);
-    return reads.reduceRight<() => IrValueId>(
-      (others, [name, read]) =>
-        () =>
-          builder.emitIfElseValue(
-            builder.emitDynEq(key, namedKey(builder, name), { loose: false, negate: false }),
-            read,
-            others,
-            irDynamic(),
-          ),
+    const parent = () => builder.emitDynMemberGet(inheritingFrom(builder, above()), key);
+    return readNamed(
+      builder,
+      key,
+      this.isAny ? [...this.named.keys(), "__proto__"] : [...this.named.keys()],
+      (name) => this.named.get(name)?.readDynamic(builder, instance) ?? parent(),
       () => builder.emitDynMemberGet(above(), key),
-    )();
+    );
   }
 
   readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {

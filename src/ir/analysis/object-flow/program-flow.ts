@@ -130,7 +130,8 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
-    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit, guardsKeys);
+    const texts = audit ? audit.followedTexts : "types";
+    this.leadingKeys = new LeadingKeys(this.growth, limit, texts, guardsKeys);
     this.conversions = new Conversions(this, modules.sources);
     this.at = source;
     this.outside = new Outside(this, source, refine);
@@ -202,8 +203,7 @@ export class ProgramFlow implements Machine {
   /** Whether a key that the file does not spell in the access can be `__proto__`. */
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
-    if (this.audit) return this.audit.canLeadAway(key);
-    return this.leadingKeys.canBe("__proto__");
+    return this.leadingKeys.areFollowed ? this.leadingKeys.canBe("__proto__") : this.audit!.canLeadAway(key);
   }
 
   /** Whether an object can have a property `__proto__` of its own, got under a key that the file does not spell. */

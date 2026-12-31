@@ -393,7 +393,7 @@ export class BuiltIns {
     const { audit } = this.machine;
     if (audit && !audit.canLeadAway(ANY)) return undefined;
     // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
-    const isCommon = !audit && path === "Object.prototype";
+    const isCommon = this.machine.leadingKeys.areFollowed && path === "Object.prototype";
     if (isCommon && !this.machine.leadingKeys.canBe("constructor")) return undefined;
     if (!audit && !this.machine.limit.followKey())
       return open("built-in property under a key that is not spelled", this.source);

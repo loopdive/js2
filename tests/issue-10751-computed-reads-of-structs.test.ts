@@ -38,8 +38,8 @@ const KEPT: Record<string, string> = {
 
 /** The object is an ordinary one. */
 const REFUSED: Record<string, string> = {
-  "code that reads instances alone": `function only(o, k) { return o[k]; } out.push(only(p, "x"), only(q, "y"));`,
-  "a store under any name": `function set(o, k, v) { o[k] = v; } set(p, "x", 5); set(p, "z", 6); set(a, "x", 7); out.push(p.x, any(p, "z"), any(a, "x"));`,
+  "code that reads instances alone": `function only(o, k) { return o[k]; } for (var k of ["x", "y"]) out.push(only(p, k), only(q, k));`,
+  "a store under any name": `function set(o, k, v) { o[k] = v; } for (var k of ["x", "z"]) { set(p, k, 5); set(a, k, 7); } out.push(p.x, any(p, "z"), any(a, "x"));`,
   "an update under any name": `function add(o, k) { return o[k]++; } out.push(add(p, "x"), add(a, 0), p.x, a[0]);`,
   "a store of an element beside it": `function set(o, i) { o[i] = "e"; } set(p, 1); set(a, 1); out.push(any(p, 1), any(p, "#elements"), any(p, "__proto__") === P.prototype);`,
   "`delete` under any name": `function drop(o, k) { return delete o[k]; } drop(p, "x"); drop(a, 0); out.push(any(p, "x"), any(a, 0)); p.x = 10;`,

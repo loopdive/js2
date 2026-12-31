@@ -63,18 +63,26 @@ export function writersAmong(
   return hasOwnJson ? [...printed, ...writers] : writers;
 }
 
+/** (#10719) Whether the console finds the name there, or a method that a key which the file does not spell can have given it. */
+function canSay(above: AbstractObject, name: string): boolean {
+  if (name === SYMBOL || above.names()?.includes(name)) return true;
+  const { types, open } = above.gained(name);
+  return open !== undefined || [...types].some((type) => typeof type !== "string" && type.code !== undefined);
+}
+
 /** The object, where it is one of these, and the function whose name is read for it. */
 function writersOf(object: AbstractObject, methods: ReadonlySet<string>): readonly AbstractObject[] {
   const chain = [...object.chain()];
   // The name of its class is read, whatever is stored there.
   const makers = chain
-    .flatMap((above) => objectsOf(above.stored("constructor")))
-    .filter((maker) => maker.stores("name"));
+    .flatMap((above) => objectsOf(above.gained("constructor")))
+    .filter((maker) => maker.code !== undefined && maker.stores("name"));
   const isError = object.inheritsFrom("Error.prototype");
   // `%j` reads the properties of the object itself.
   const isRead = (above: AbstractObject, accessor: string): boolean =>
     accessor === "" || (above === object && methods.has("toJSON")) || (isError && READ_OF_ERRORS.includes(accessor));
   const writesItself = (above: AbstractObject): boolean =>
-    [...methods].some((name) => above.stores(name)) || [...above.accessorNames()].some((name) => isRead(above, name));
+    [...methods].some((name) => above.stores(name) && canSay(above, name)) ||
+    [...above.accessorNames()].some((name) => isRead(above, name));
   return makers.length > 0 || chain.some(writesItself) ? [object, ...makers] : [];
 }

@@ -11,7 +11,7 @@ import { isInside } from "../analysis/loop-shape.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, isPrimitive, join, type Known, objectsOf, only, onlyHolds } from "../analysis/object-flow/known.js";
-import { type AbstractObject, meansOnlyElements, SYMBOL } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, canNameSlot, meansOnlyElements, SYMBOL } from "../analysis/object-flow/objects.js";
 import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { type Access, isAccess, isFunction } from "../analysis/object-flow/source-index.js";
 import { printedFields } from "../analysis/object-flow/printing.js";
@@ -30,16 +30,25 @@ export function spelledKey(node: Access): string | undefined {
   return isName ? spelledName(key) : undefined;
 }
 
+/** (#10719) The keys that the access can have, where the source tells all of them and an instance can have a place for each. */
+export function namesOf(node: Access, known: KnownTypes): readonly string[] | undefined {
+  const spelled = spelledKey(node);
+  if (spelled !== undefined) return [spelled];
+  const keys = api.isElementAccessExpression(node) ? known.keysOf(node) : [];
+  const areNames = keys.length > 0 && keys.every((key) => typeof key === "string" && canNameSlot(key));
+  return areNames ? (keys as readonly string[]) : undefined;
+}
+
 /** (#10751) With how many names all computed reads of a program compare their keys at most: the code has a place for each. */
 const MOST_COMPARED = 300;
 
 /**
- * Whether a struct answers the access: it spells a name, or (#10187) it only means elements, those of arrays among others
+ * Whether a struct answers the access: it has a known name, or (#10187) it only means elements, those of arrays among others
  * (`indexed-instances.ts`), or (#10751) it reads those and what else its key names. An object that code indexes on
  * purpose is better off without a struct.
  */
 function isAnswered(node: Access, known: KnownTypes, compare: (names: readonly string[]) => boolean): boolean {
-  if (spelledKey(node) !== undefined) return true;
+  if (namesOf(node, known)) return true;
   if (!api.isElementAccessExpression(node)) return false;
   const keys = known.keysOf(node);
   const receivers = objectsOf(known.expression(node.expression));
@@ -277,6 +286,11 @@ class Uses {
       (paths.includes("Function.prototype.bind") && looksInto(receiver));
     if (isPassedOn && args[0]) this.#add(args[0]);
     if (!looksInto(called) && !(isPassedOn && looksInto(receiver))) return;
+    // (#10719) An instance is no array, and answers that.
+    if (paths.every((path) => path === "Array.isArray") && !called.open) {
+      this.#add(only(...args.flatMap(objectsOf).filter((object) => !this.known.flow.canBeSealed(object))));
+      return;
+    }
     for (const value of args) this.#add(join(value, heldInLists(value)));
   }
 }

@@ -13,7 +13,7 @@ export const HOST = 2;
 const X400 = 3;
 export const DIRECTORY = 4;
 const EDI = 5;
-const URI = 6;
+export const URI = 6;
 export const ADDRESS = 7;
 const REGISTERED = 8;
 

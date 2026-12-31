@@ -12,6 +12,7 @@ import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
+import { namedKey } from "../dynamic/named-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -34,7 +35,7 @@ import {
   sealedCallLowering,
 } from "./sealed-calls.js";
 import { lowerDefinitions } from "./sealed-definitions.js";
-import type { SealedView } from "./sealed-facts.js";
+import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
@@ -43,7 +44,7 @@ import {
   kept,
   type MemberSite,
   MissingMember,
-  namedKey,
+  NamedMembers,
   prototypeSlot,
   type SealedHomes,
   SealedMember,
@@ -228,9 +229,10 @@ export function sealedSites(
   /** Whether the console asks for a view of the structs that it prints. */
   showsStructs: boolean,
 ): SealedSites {
-  const { accesses, constructions, arrays } = facts;
+  const { accesses, choices, constructions, arrays } = facts;
+  const memberOf = (access: SealedAccess) => new SealedMember(access, shapes, homes, bodies);
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
-    new SealedMember(accesses.get(access)!, shapes, homes, bodies).present().read(builder, receiver),
+    memberOf(accesses.get(access)!).present().read(builder, receiver),
   );
   /** Whether the read runs no code. */
   const isSlotRead = (node: ts.Node): boolean => {
@@ -239,13 +241,15 @@ export function sealedSites(
   };
   const member = (node: ts.Node): MemberSite | undefined => {
     const access = accesses.get(node);
-    if (access) return new SealedMember(access, shapes, homes, bodies);
+    if (access) return memberOf(access);
+    const each = choices.get(node);
+    if (each) return new NamedMembers(new Map([...each].map(([name, choice]) => [name, memberOf(choice)])));
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
     if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
     const indexed = facts.indexed.get(node);
     if (indexed) {
-      const fields = indexed.named.map((each) => [each.key, new SealedMember(each, shapes, homes, bodies)] as const);
+      const fields = indexed.named.map((each) => [each.key, memberOf(each)] as const);
       return new IndexedInstance(shapes.header, new Map(fields), indexed.isAny);
     }
     const property = facts.keptReads.get(node);

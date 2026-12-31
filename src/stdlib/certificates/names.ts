@@ -10,6 +10,9 @@ const [UTF8, UNIVERSAL, BMP, NUMERIC] = [0x0c, 0x1c, 0x1e, 0x12];
 const TEXTS = new Set([UTF8, UNIVERSAL, BMP, NUMERIC, 0x13, 0x14, 0x16]);
 const BITS = 0x03;
 
+export const COMMON_NAME = "2.5.4.3";
+export const EMAIL_ADDRESS = "1.2.840.113549.1.9.1";
+
 interface Attribute {
   /** The identifier, with dots. */
   readonly kind: string;
@@ -119,15 +122,18 @@ export function objectOf(name: Name): Record<string, string | string[]> {
   return object;
 }
 
+/** Letters beyond ASCII stay as they are. */
+export const lower = (text: string): string => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 /** What is the same for two names that mean the same: letters of any size, and any number of spaces. */
-export const keyOf = (name: Name): string => JSON.stringify(name.map((group) => group.map(attributeKey).sort()));
+export const groupKeys = (name: Name): string[] => name.map((group) => JSON.stringify(group.map(attributeKey).sort()));
+export const keyOf = (name: Name): string => JSON.stringify(groupKeys(name));
 
 function attributeKey(attribute: Attribute): string {
   const { kind, tag } = attribute;
   const text = tag === NUMERIC ? undefined : textOf(attribute);
   if (text === undefined) return JSON.stringify([kind, tag, hexOfDocument(attribute)]);
-  const plain = text
-    .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+  const plain = lower(text)
     .replace(/[ \t\n\v\f\r]+/g, " ")
     .replace(/^ | $/g, "");
   return JSON.stringify([kind, plain]);

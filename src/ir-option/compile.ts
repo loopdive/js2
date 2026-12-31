@@ -383,6 +383,7 @@ const fitsStoredImage = (options: CompileOptions): boolean =>
   !options.freezeBuiltIns &&
   !options.guardKeys &&
   !options.hideTime &&
+  !options.evaluateStart &&
   !options.jsStringBuiltins &&
   !options.emitWat &&
   !options.sourceMap &&
@@ -455,6 +456,9 @@ const WHOLE_ANYWAY =
 /** (#10218) What makes the module larger than its source suggests. */
 const HAS_ENGINE =
   "The module contains QuickJS (0.5 MB, and as much of js2's runtime): this eval or Function may get a text that is known only at run time (docs/cli.md, --no-quickjs).";
+
+const STARTS_AT_RUN_TIME =
+  "The top-level code still runs at each start: it asks the host for something, throws, never ends or belongs to a WASI command (docs/cli.md, --evaluate-start).";
 
 /** The library beside a program, optimized as the program is. */
 async function withOptimizedLibrary(result: CompileResult, options: CompileOptions): Promise<CompileResult> {
@@ -908,6 +912,8 @@ async function compileOne(
     : await compileWhole();
   const isWhole = options.libraryLink === "dynamic" && result.success && !result.libraryModule;
   const wholeWarnings = isWhole ? [entryRow(given.entry, WHOLE_ANYWAY, "warning")] : [];
+  const staysAtStart = options.evaluateStart && result.hasTopLevelStatements && !result.startedWhileCompiling;
+  if (staysAtStart) wholeWarnings.push(entryRow(given.entry, STARTS_AT_RUN_TIME, "warning"));
   const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
   if (forbidden.length > 0) return failResult(forbidden);
   // The results can be edited independently.

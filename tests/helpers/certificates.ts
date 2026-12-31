@@ -75,6 +75,9 @@ const ALGORITHMS: Record<string, [identifier: string, digest: string | null]> = 
   ec: ["1.2.840.10045.4.3.2", "sha256"],
   ed25519: ["1.3.101.112", null],
   ed448: ["1.3.101.113", null],
+  // What nobody trusts any more.
+  "rsa sha1": ["1.2.840.113549.1.1.5", "sha1"],
+  "ec sha1": ["1.2.840.10045.4.1", "sha1"],
 };
 
 export interface Wanted {
@@ -87,6 +90,8 @@ export interface Wanted {
   readonly from?: string;
   readonly to?: string;
   readonly extensions?: readonly Bytes[];
+  readonly version?: 1 | 3;
+  readonly signsWithSha1?: boolean;
 }
 export const KEYS = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 
@@ -98,10 +103,10 @@ export function certificate(wanted: Wanted = {}): Buffer {
   const { signer = keys.privateKey, issuer = subject, serial = 1 } = wanted;
   const { from = "200101000000Z", to = "20991231235959Z" } = wanted;
   const type = signer.asymmetricKeyType!;
-  const [dotted, digest] = ALGORITHMS[type]!;
+  const [dotted, digest] = ALGORITHMS[wanted.signsWithSha1 ? `${type} sha1` : type]!;
   const algorithm = sequence(identifier(digitsOf(dotted)), ...(type === "rsa" ? [nothing()] : []));
   const signed = sequence(
-    numberedPart(0, integer(2)),
+    ...(wanted.version === 1 ? [] : [numberedPart(0, integer(2))]),
     integer(serial),
     algorithm,
     issuer,
@@ -110,8 +115,48 @@ export function certificate(wanted: Wanted = {}): Buffer {
     new Uint8Array(keys.publicKey.export({ format: "der", type: "spki" })),
     ...(extensions.length > 0 ? [numberedPart(3, sequence(...extensions))] : []),
   );
-  const signature = new Uint8Array(sign(digest, signed, signer));
-  return Buffer.from(sequence(signed, algorithm, bits(signature)));
+  return signedBy(signer, digest, signed, algorithm);
+}
+const signedBy = (signer: KeyObject, digest: string | null, signed: Bytes, algorithm: Bytes): Buffer =>
+  Buffer.from(sequence(signed, algorithm, bits(new Uint8Array(sign(digest, signed, signer)))));
+
+/** The names that those below an issuer may have, and those that they may not. */
+export const nameConstraints = (permitted: readonly Bytes[], excluded: readonly Bytes[] = []): Bytes =>
+  extension(
+    "2.5.29.30",
+    sequence(
+      ...[permitted, excluded].flatMap((names, number) =>
+        names.length === 0 ? [] : [numberedPart(number, ...names.map((one) => sequence(one)))],
+      ),
+    ),
+    true,
+  );
+
+export interface WantedList {
+  readonly issuer: Bytes;
+  readonly signer: KeyObject;
+  /** The serial numbers of what the issuer took back. */
+  readonly serials?: readonly number[];
+  readonly from?: string;
+  readonly to?: string;
+  readonly extensions?: readonly Bytes[];
+}
+/** A list of certificates that no longer count. */
+export function revocationList(wanted: WantedList): Buffer {
+  const { issuer, signer, serials = [], from = "200101000000Z", to = "20991231235959Z", extensions = [] } = wanted;
+  const [dotted, digest] = ALGORITHMS[signer.asymmetricKeyType!]!;
+  const algorithm = sequence(identifier(digitsOf(dotted)));
+  const entries = serials.map((serial) => sequence(integer(serial), time(from)));
+  const signed = sequence(
+    integer(1),
+    algorithm,
+    issuer,
+    time(from),
+    time(to),
+    ...(entries.length > 0 ? [sequence(...entries)] : []),
+    ...(extensions.length > 0 ? [numberedPart(0, sequence(...extensions))] : []),
+  );
+  return signedBy(signer, digest, signed, algorithm);
 }
 
 export const keyDigest = ({ publicKey }: KeyPairKeyObjectResult): Bytes =>

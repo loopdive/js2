@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#10187) The accesses without a spelled key that instances of sealed constructors reach (`indexed-instances.ts`). */
+/** (#10187) The accesses whose names the source does not tell and that instances of sealed constructors reach (`indexed-instances.ts`). */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { isStoreTarget } from "../../shared/binding-writes.js";
@@ -7,7 +7,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { canMeet, isPrivate, meansOnlyElements } from "../analysis/object-flow/objects.js";
 import { ownNames } from "../analysis/object-flow/sealed-layouts.js";
-import { spelledKey } from "./general-uses.js";
+import { namesOf } from "./general-uses.js";
 import type { SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import type { Access } from "../analysis/object-flow/source-index.js";
@@ -28,7 +28,7 @@ type AccessOf = (
 export const indexedAccesses =
   (known: KnownTypes, constructors: SealedConstructors, accessOf: AccessOf) =>
   (node: Access): IndexedAccess | undefined => {
-    if (!api.isElementAccessExpression(node) || spelledKey(node) !== undefined) return undefined;
+    if (!api.isElementAccessExpression(node) || namesOf(node, known)) return undefined;
     const instances = objectsOf(known.expression(node.expression)).filter((object) => constructors.of(object));
     if (instances.length === 0) return undefined;
     // Under a name that a store can mean, the instances have no field (`AbstractObject.tellsElementsFrom`).

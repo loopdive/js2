@@ -54,11 +54,11 @@ Target structure:
   `isShort` allows a property of a name as an argument that stands twice.
 - `conversions.ts`: `Array.prototype` is an array, and `Map`, `Set`, `WeakMap` and `WeakSet` have a text of their own.
 
-Reuse: `SealedMember`, `canMeet`, `prototypeSlot`, `js.object.create-with-prototype`, `PROPERTY_KEY_HELPER`. Removed: four
+Reuse: the chain of name tests of #10719 (`dynamic/named-keys.ts`, with a case for all other keys), `SealedMember`, `canMeet`, `prototypeSlot`, `js.object.create-with-prototype`, `PROPERTY_KEY_HELPER`. Removed: four
 definitions of `Access` and the copies of `isAccess` beside them, now one each in `source-index.ts`; `canBeSealed` moves
 to `ProgramFlow`.
 
-Quality criterion: no second lowering of a field read, no new case in `sealed-members.ts`, no function over 300 lines.
+Quality criterion: no second lowering of a field read, no second chain of name tests, no new case in `sealed-members.ts`, no function over 300 lines.
 
 Correctness: the same output as Node for keys with a `toString`, symbols, numbers, inherited names, getters, `__proto__`,
 null and undefined as receivers, and programs that also store, delete, list or call under computed names, on WasmGC and
@@ -76,6 +76,8 @@ Measured 2026-12-31 against 599077588c on Linux x64 (native, clang 18, best of t
 `tests/issue-10751-computed-reads-of-structs.test.ts` compares each case with Node. A key such as `["x", "y"][i]` on an
 instance keeps the struct now, so two cases of `tests/issue-10187-indexed-instances.test.ts` changed their expected
 structs, not their answers. 240 random programs and 38 written by hand gave the output of Node on both backends.
+
+Where the source tells all names that the key can be, #10719 answers the access; this issue covers the others.
 
 ### Review
 
