@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `deque` of `collections`: what its types are and how it is made. What it does is Python code (`deque-code.ts`). */
 import type { PythonBody, PythonValue } from "./body.js";
-import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
+import { CollectionType, type CollectionValue } from "./collection-type.js";
 import { newParts } from "./dictionaries.js";
 import type { IteratorValue } from "./iterators.js";
-import { DEQUES_MODULE, internalCalls } from "./library.js";
+import { DEQUES_MODULE } from "./library.js";
+import { callsTo } from "./library-calls.js";
 import type { PythonModule } from "./module.js";
 import type { Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
@@ -40,17 +41,7 @@ export const newDeque = (body: PythonBody, type: DequeType): DequeValue => ({
   id: newParts(body, type.parts, [[], [0, 0, -1, 0]]),
 });
 
-/** Call the function `name` of `deque-code.ts`; undefined if it returns nothing. */
-export const runDeque = (
-  body: PythonBody,
-  name: string,
-  args: readonly PythonValue[],
-  at: Node,
-): PythonValue | undefined => body.callLibrary(DEQUES_MODULE, name, args, at);
-
-/** The same for one that returns a value. */
-export const askDeque = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
-  runDeque(body, name, args, at)!;
+export const { run: runDeque, ask: askDeque } = callsTo(DEQUES_MODULE);
 
 /** An iterator over a deque, from its end if `isReversed`; undefined for any other value. */
 export const dequeIterator = (
@@ -62,6 +53,3 @@ export const dequeIterator = (
   isDequeValue(value)
     ? (askDeque(body, isReversed ? "_reverse" : "_iterate", [value], at) as IteratorValue)
     : undefined;
-
-/** What only the code of `deque-code.ts` can call. */
-export const internalDequeCall = internalCalls(DEQUES_MODULE, collectionCalls(newDeque));

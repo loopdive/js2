@@ -10,6 +10,7 @@ import { refuse } from "./diagnostics.js";
 import { floatConstant, intConstant, numberOf } from "./numbers.js";
 import type { IteratorValue } from "./iterators.js";
 import { DICTIONARIES_MODULE, internalCalls, SETS_MODULE } from "./library.js";
+import { callsTo } from "./library-calls.js";
 import { isInstance } from "./classes.js";
 import { type InstanceValue, readField } from "./instances.js";
 import { isOptionalValue, mapped } from "./optionals.js";
@@ -133,13 +134,8 @@ export function keyFor(body: PythonBody, { type }: DictValue, given: PythonValue
   return key.type === type.keyType ? key : refuse(`the keys of a ${type} are not of type ${key.type}`, at);
 }
 
-/** Call the function `name` of `dictionary-code.ts`. */
-const runDict = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue | undefined =>
-  body.callLibrary(DICTIONARIES_MODULE, name, args, at);
-
-/** The same for one that returns a value. */
-export const askDict = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
-  runDict(body, name, args, at)!;
+const { run: runDict, ask: askDict } = callsTo(DICTIONARIES_MODULE);
+export { askDict };
 
 /** The struct with the lists `parts`, which start with these numbers. */
 export function newParts(body: PythonBody, parts: TupleType, numbers: readonly (readonly number[])[]): IrValueId {

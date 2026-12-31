@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modules of Python's own library that are here as Python. */
+import { TYPING } from "./typing-names.js";
 import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
@@ -57,7 +58,7 @@ export const DATACLASSES_MODULE = "dataclasses";
 
 export const COLLECTIONS_MODULE = "collections";
 
-/** The classes, for the names alone: a call of one is translated by itself (`deques.ts`). */
+/** The classes, for the names alone: a call of one is translated by itself (`deque-methods.ts`). */
 const COLLECTIONS = `
 def deque(iterable=(), maxlen=None):
     pass
@@ -120,9 +121,6 @@ export const internalCalls =
   };
 
 export const isOwnCode = (name: string): boolean => OWN.has(name);
-
-/** The modules whose names stand for types alone. */
-export const TYPING: ReadonlySet<string> = new Set(["typing", "collections.abc"]);
 
 /** Other bundled original sources use the staged evaluator's import machinery. */
 const typedSource = (name: string) =>

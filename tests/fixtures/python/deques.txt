@@ -36,3 +36,27 @@ pop from an empty deque
 Job(name=None, steps=deque([4])) False
 deque([0.0, 0.5, 1.0], maxlen=3)
 (1, 2) 3 4 deque(['a', 'b']) deque([1]) {'a': deque([(1, 'x')])}
+deque([8, 6, 1, 1, 2, 3, 40, 50])
+deque mutated during iteration 9
+asked 3
+asked 4
+too many deque([0, 3])
+asked 0
+asked 1
+asked 2
+asked 1
+asked 2
+deque([1, 2], maxlen=2) deque([2], maxlen=1)
+maxlen must be non-negative
+deque([0, 3])
+1
+1 False
+gone
+3
+deque mutated during iteration []
+1 deque([1, 2], maxlen=2)
+2 deque([1, 2], maxlen=2)
+[]
+deque mutated during iteration
+deque mutated during iteration
+none int+ point+

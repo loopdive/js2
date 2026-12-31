@@ -117,12 +117,9 @@ function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, a
 export function unpacked(body: PythonBody, given: PythonValue, count: number, at: Node): readonly PythonValue[] {
   if (given.type === OBJECT) return partsOfObject(body, given, count, at);
   const present = required(body, given, "_none_not_unpacked");
-  const isListed = isDequeValue(present);
-  const value = hasAny(present)
-    ? askAny(body, "_listed", [present], at)
-    : isListed
-      ? askDeque(body, "_listed", [present], at)
-      : present;
+  const isOfDeque = isDequeValue(present);
+  const ask = hasAny(present) ? askAny : isOfDeque ? askDeque : undefined;
+  const value = ask?.(body, "_listed", [present], at) ?? present;
   const places = Array.from({ length: count }, (_, index) => index);
   if (isTupleValue(value)) {
     const { length } = value.type.elements;
@@ -133,7 +130,7 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
   const size = lengthOf(body, value, at);
   // Only of a list does Python's message say how long it is.
   body.runPrelude(
-    isListValue(value) && !isListed ? "_require_count" : "_require_length",
+    isListValue(value) && !isOfDeque ? "_require_count" : "_require_length",
     size,
     intConstant(body, count),
   );

@@ -542,10 +542,12 @@ class StatementParser extends PatternParser {
 
   /** `X | Y`, or what `typing` writes for it. */
   private eitherOf(all: readonly Annotation[], at: AnnotationPlace): Annotation {
-    const types = all.filter(({ kind }) => kind !== "none");
+    const present = all.filter(({ kind }) => kind !== "none");
+    const types = present.map((each) => (each.kind === "optional" ? each.type : each));
     if (!types.length) refuse("None is no type of a value", at);
     const type: Annotation = types.length === 1 ? types[0]! : { kind: "union", types, ...at };
-    return types.length === all.length ? type : { kind: "optional", type, ...at };
+    const isOptional = present.length < all.length || present.some(({ kind }) => kind === "optional");
+    return isOptional ? { kind: "optional", type, ...at } : type;
   }
 
   private annotatedType(): Annotation {

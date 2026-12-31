@@ -7,6 +7,7 @@ import { hashOf, newParts } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorValue } from "./iterators.js";
 import { internalCalls, SETS_MODULE } from "./library.js";
+import { callsTo } from "./library-calls.js";
 import type { ArithmeticOperator, Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
 import { canBeKey, INTEGER, irTypeOf, keyOf, listOf, unique, type ValueType } from "./types.js";
@@ -47,17 +48,7 @@ export class SetTypes {
   }
 }
 
-/** Call the function `name` of `set-code.ts`; undefined if it returns nothing. */
-export const runSet = (
-  body: PythonBody,
-  name: string,
-  args: readonly PythonValue[],
-  at: Node,
-): PythonValue | undefined => body.callLibrary(SETS_MODULE, name, args, at);
-
-/** The same for one that returns a value. */
-export const askSet = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
-  runSet(body, name, args, at)!;
+export const { run: runSet, ask: askSet } = callsTo(SETS_MODULE);
 
 export const newSet = (body: PythonBody, type: SetType): SetValue => ({
   type,

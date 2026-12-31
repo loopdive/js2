@@ -111,5 +111,11 @@ function requireText(body: PythonBody, type: ValueType, at: Node): void {
   else for (const each of partsOf(type)) requireText(body, each, at);
 }
 
+/** Whether each value of this type has a text that is no address. */
+export const isShown = (type: ValueType): boolean =>
+  isInstance(type)
+    ? type.special("__repr__") !== undefined
+    : ![isIterator, isLambda, isView].some((is) => is(type)) && partsOf(type).every(isShown);
+
 /** Whether code of the program gives values of this type their text. */
 export const hasOwnText = (type: ValueType): boolean => isInstance(type) || partsOf(type).some(hasOwnText);

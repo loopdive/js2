@@ -52,10 +52,11 @@ import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { asLongTuple, joinedTuples } from "./tuple-operations.js";
 import { adapted, heldBy, isAny } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
-import { callDequeMethod, dequeCall } from "./deque-methods.js";
-import { askDeque, internalDequeCall, isDequeValue } from "./deques.js";
+import { callDequeMethod, dequeCall, internalDequeCall } from "./deque-methods.js";
+import { askDeque, isDequeValue } from "./deques.js";
 import { internalDictCall, isDictValue } from "./dictionaries.js";
 import { COLLECTIONS_MODULE, DATACLASSES_MODULE, isOwnCode, libraryNumber } from "./library.js";
+import { functionOfLibrary } from "./library-calls.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
 import { internalSetCall, isSetValue, ofSets } from "./sets.js";
@@ -183,7 +184,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       const missing = comparedToNothing(body, operator, left, operand);
       if (missing && index + 1 === at.operators.length) return missing;
       // Only a literal gets its type from the other side: a comparison converts nothing.
-      const right = lowerExpression(body, operand, isLiteral(operand) ? left.type : undefined);
+      const right = lowerExpression(body, operand, isLiteral(body, operand) ? left.type : undefined);
       const result = comparison(body, operator, left, right, at);
       if (index + 1 === at.operators.length) return result;
       return body.choose(
@@ -208,7 +209,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       at,
       lowerCondition(body, condition),
       () => arm(whenTrue, true, wanted),
-      (type) => arm(whenFalse, false, wanted ?? (isLiteral(whenFalse) ? type : undefined)),
+      (type) => arm(whenFalse, false, wanted ?? (isLiteral(body, whenFalse) ? type : undefined)),
     );
   },
   attribute: (body, at) => {
@@ -267,7 +268,7 @@ function lowerTyped(body: PythonBody, expression: Expression, expected?: ValueTy
   const missing = nothingOf(body, expression);
   if (missing === NONE && isInstance(expected)) return none(body, expected);
   if (isOptional(expected) && missing === expected.nothing) return nothing(body, expected);
-  return adapted(body, lower(body, expression, typeWithin(expression, expected)), expected);
+  return adapted(body, lower(body, expression, typeWithin(body, expression, expected)), expected);
 }
 
 /** `value is None`, or the same for another nothing; undefined for a comparison of two values. */
@@ -450,7 +451,7 @@ function shortCircuit(body: PythonBody, at: ExpressionOf<"and" | "or">): PythonV
   const kept = (): PythonValue => (type !== left.type ? present(body, left as OptionalValue) : left);
   const right = (): PythonValue =>
     body.where(factsWhere(body, at.left, isAnd), () =>
-      lowerExpression(body, at.right, isLiteral(at.right) ? type : undefined),
+      lowerExpression(body, at.right, isLiteral(body, at.right) ? type : undefined),
     );
   const condition = truth(body, left);
   return isAnd ? chosen(body, at, condition, right, kept) : chosen(body, at, condition, kept, right);
@@ -616,17 +617,6 @@ function argumentsOf(
       return placed(body, lowerExpression(body, value, expectedFor(body, value, type)), type, parameter);
     return lowerAs(body, value, type, `the argument '${parameter.name}' of ${name}()`, !!definition.foreign);
   });
-}
-
-/** What `math.sin` or `chain.from_iterable` is; undefined for an attribute of a value. */
-function functionOfLibrary(body: PythonBody, at: ExpressionOf<"attribute">): GenericFunction | undefined {
-  const { object, name } = at;
-  const module = body.libraryNamed(object);
-  if (module) return module.offered(name) ?? refuse(`${module.name}.${name} is not supported`, at);
-  const isFunction = object.kind === "name" && !body.isVariable(object.name);
-  const outer =
-    object.kind === "attribute" ? functionOfLibrary(body, object) : isFunction && body.module.generic(object.name);
-  return outer ? outer.module.generic(`_${outer.definition.name}_${name}`) : undefined;
 }
 
 function lowerAttributeCall(

@@ -165,6 +165,8 @@ change here; tuples, `frozenset` as an element and numbers with a fraction or be
 `deque[int]` ([#10726](../../../plan/issues/10726-python-deque-and-typing-names.md)) of `collections` is a list that is used as a ring, so a value costs the same at both ends (`deque-code.ts`).
 `deque(values, maxlen)`, all methods, `maxlen`, indexes, `del`, `in`, `+`, `*`, `+=`, `*=`, comparisons, `reversed` and loops are supported. An empty one needs a type:
 `todo: deque[int] = deque()`. The ring only shrinks with `clear`: what is taken out can stay in memory until its place is used again. `isinstance(value, deque)` is refused.
+Known differences: the message of `index` and `remove` names an element without a text of its own by its type, where Python writes an address; an iterator that has ended says no more
+that the deque has changed since; `maxlen` ends at 2**53 - 1.
 
 ## Names for types
 

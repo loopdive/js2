@@ -181,3 +181,98 @@ latest.extend(x / 2 for x in range(3))
 print(latest)
 first, (second, third) = deque([(1, 2), (3, 4)])
 print(first, second, third, deque(["a", "b"]), deque({1: 2}), {"a": deque([(1, "x")])})
+
+
+def traced(x: int) -> int:
+    print("asked", x)
+    if x > 3:
+        raise ValueError("too many")
+    return x
+
+
+class Point:
+    pass
+
+
+class Meddler:
+    def __eq__(self, other: "Meddler") -> bool:
+        meddled.append(self)
+        return True
+
+
+def from_generators() -> None:
+    q = deque([1])
+    q.extend(len(q) for _ in range(3))
+    q += (len(q) * 10 for _ in range(2))
+    q.extendleft(len(q) + x for x in range(2))
+    print(q)
+    try:
+        q.extend(x for x in q)
+    except RuntimeError as error:
+        print(error, len(q))
+    q = deque([0])
+    try:
+        q.extend(traced(x) for x in range(3, 6))
+    except ValueError as error:
+        print(error, q)
+    limit = 2
+    print(deque((traced(x) for x in range(3)), limit), deque(maxlen=1, iterable=(traced(x) for x in [1, 2])))
+    limit = -1
+    try:
+        print(deque((traced(x) for x in range(3)), limit))
+    except ValueError as error:
+        print(error)
+    q.extend(deque())
+    q.extend(set())
+    print(q)
+
+
+def without_text() -> None:
+    point = Point()
+    points = deque([Point(), point])
+    print(points.index(point))
+    points.remove(point)
+    print(len(points), point in points)
+    try:
+        points.remove(point)
+    except ValueError:
+        print("gone")
+
+
+def changed_meanwhile() -> None:
+    q = deque([1, 2, 3])
+    last = reversed(q)
+    print(next(last))
+    q.append(4)
+    try:
+        next(last)
+    except RuntimeError as error:
+        print(error, list(last))
+    q = deque([1, 2], maxlen=2)
+    for x in q:
+        q *= 3
+        print(x, q)
+    q.clear()
+    nothing = iter(q)
+    q.clear()
+    q *= 0
+    print(list(nothing))
+    try:
+        meddled.remove(Meddler())
+    except IndexError as error:
+        print(error)
+    try:
+        print(meddled.count(Meddler()))
+    except RuntimeError as error:
+        print(error)
+
+
+def kind(x: Union[int, Optional[Point]], y: Optional[Point] | int = None) -> str:
+    return ("none" if x is None else "int" if isinstance(x, int) else "point") + ("" if y is None else "+")
+
+
+meddled = deque([Meddler(), Meddler()])
+from_generators()
+without_text()
+changed_meanwhile()
+print(kind(None), kind(1, 2), kind(Point(), Point()))

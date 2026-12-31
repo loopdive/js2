@@ -3,8 +3,10 @@
  * (#10726) `deque`, and the names that `typing` has for types. `deques.py`, which `issue-9491-python-frontend.test.ts`
  * runs, compares what they do with CPython.
  */
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { compilePython, runPython } from "../src/compiler/python-program.js";
+import { IntegerLibrary, ObjectLibrary } from "../src/frontend/python/objects/library.js";
 
 const DEQUE = "from collections import deque\n";
 
@@ -37,12 +39,36 @@ it.each([
     /this type is not supported/,
   ],
   ["another name for one of typing", "from typing import List as L\nx: L[int] = []", /another name for typing.List/],
+  [
+    "a maxlen that would be asked for too early",
+    `${DEQUE}def f(x: int) -> int:\n    return x\nprint(deque((x for x in range(f(2))), f(1)))`,
+    /line 4, .*a maxlen beside a generator/,
+  ],
 ])("refuses %s", (_, source, message) => {
   expect(() => compilePython(source, { backend: "wasmgc" })).toThrow(message);
 });
 
-it("keeps the program's own meaning of a name", async () => {
-  const source = "def deque() -> int:\n    return 3\nclass Optional: pass\nprint(deque(), Optional() is None)";
+it.each([
+  ["def deque() -> int:\n    return 3\nclass Optional: pass\nprint(deque(), Optional() is None)", "3 False\n"],
+  ['def deque() -> set[str]:\n    return {"a"}\nprint(",".join(deque()))', "a\n"],
+  [
+    'class A:\n    def deque(self) -> tuple[str, str]:\n        return ("a", "b")\nprint(",".join(A().deque()))',
+    "a,b\n",
+  ],
+  ['def set() -> list[str]:\n    return ["a"]\nprint(",".join(set()))', "a\n"],
+])("keeps the program's own meaning of a name: %s", async (source, expected) => {
   const { output } = await runPython(compilePython(source, { backend: "wasmgc" }));
-  expect(output).toBe("3 False\n");
+  expect(output).toBe(expected);
+});
+
+it("raises an exception for an index that no list can have, also if it is the program's only long integer", async () => {
+  const library = (name: string) => readFileSync(new URL(`../third_party/cpython/${name}`, import.meta.url));
+  const objects = new ObjectLibrary(library("objects.wasm"), new IntegerLibrary(library("integers.wasm")));
+  const errorOf = async (source: string) =>
+    (await runPython(compilePython(source, { backend: "wasmgc", objects }))).error;
+  expect(await errorOf("print([1, 2][99999999999999999999])")).toBe(
+    "IndexError: cannot fit 'int' into an index-sized integer",
+  );
+  expect(await errorOf(`${DEQUE}deque([1, 2]).rotate(99999999999999999999)`)).toMatch(/cannot fit 'int'/);
+  expect(await errorOf(`${DEQUE}deque([1, 2], 99999999999999999999)`)).toMatch(/^OverflowError/);
 });

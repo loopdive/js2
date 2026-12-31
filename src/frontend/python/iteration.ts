@@ -59,7 +59,7 @@ export function lowerForLibrary(body: PythonBody, expression: Expression, { name
   const range = callOf(body, expression, "range");
   const isAboutIterables = usesIterators(name);
   if (!range || (isOwnCode(name) && !isAboutIterables))
-    return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
+    return body.value(expression, isEmpty(body, expression) ? body.module.any : undefined);
   const once = iteratorOfRange(body, range, "_range");
   return isAboutIterables ? once : callInstance(body, iterables(body).generic("list")!, [once], range)!;
 }

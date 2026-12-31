@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * `deque`, written in Python without types (`generic.ts`). The parts of one (`_parts`): a list that is used as a ring, and
- * four numbers (`STATE` in `deques.ts`): how many elements there are, the place of the first one in the ring, `maxlen` or
+ * four numbers (`newDeque` in `deques.ts`): how many elements there are, the place of the first one in the ring, `maxlen` or
  * -1, and how often the deque has changed. The ring only grows when it is full, by the elements in front of the first
  * one, so that a value costs the same at both ends however many there are.
  */
@@ -114,6 +114,8 @@ def copy(d):
 
 def clear(d) -> None:
     items, state = _parts(d)
+    if state[0] == 0:
+        return
     while len(items) > 0:
         items.pop()
     state[0] = 0
@@ -197,7 +199,7 @@ def _find(d, value, start, stop) -> int:
             return place
         if _parts(d)[1][3] != changes:
             raise RuntimeError("deque mutated during iteration")
-    raise ValueError(repr(value) + " is not in deque")
+    raise ValueError(_named(value) + " is not in deque")
 
 def index(d, value, start=0, stop=None) -> int:
     size = len(d)
@@ -207,7 +209,15 @@ def index(d, value, start=0, stop=None) -> int:
     return _find(d, value, first, min(max(0, stop + size) if stop < 0 else stop, size))
 
 def remove(d, value) -> None:
-    _delete_item(d, _find(d, value, 0, len(d)))
+    changes = _parts(d)[1][3]
+    for place in range(len(d)):
+        is_found = _at(d, place) == value
+        if _parts(d)[1][3] != changes:
+            raise IndexError("deque mutated during iteration")
+        if is_found:
+            _delete_item(d, place)
+            return
+    raise ValueError(_named(value) + " is not in deque")
 
 def count(d, value) -> int:
     found = 0
@@ -241,9 +251,15 @@ def _repeated(d, count):
     return result
 
 def _repeat(d, count) -> None:
+    state = _parts(d)[1]
+    size = state[0]
+    if size == 0:
+        return
     if count <= 0:
         clear(d)
         return
+    if state[2] >= 0:
+        count = min(count, (state[2] + size - 1) // size)
     values = _listed(d)
     for _ in range(count - 1):
         for value in values:
@@ -264,15 +280,16 @@ def _each(d, left, changes):
         left -= 1
 
 def _reverse(d):
-    return _each_reversed(d, len(d), _parts(d)[1][3])
+    return _each_reversed(d, [len(d)], _parts(d)[1][3])
 
 def _each_reversed(d, left, changes):
-    while left > 0:
+    # What is left is in a list, since a variable does not keep what it gets before an exception.
+    while left[0] > 0:
         if _parts(d)[1][3] != changes:
-            left = 0
+            left[0] = 0
             raise RuntimeError("deque mutated during iteration")
-        yield _at(d, left - 1)
-        left -= 1
+        yield _at(d, left[0] - 1)
+        left[0] -= 1
 
 def _text(d) -> str:
     text = ""

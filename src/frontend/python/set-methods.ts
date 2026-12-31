@@ -1,21 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How a program writes sets: `{1, 2}`, `set(values)`, and the methods. */
-import { hasAny } from "./any.js";
 import { refuseKeywords } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { elementFor } from "./collection-type.js";
-import { comprehension, eachOf, isGenerator } from "./comprehensions.js";
+import { addValues, typeForValues, valuesFrom } from "./collection-values.js";
+import { comprehension, isGenerator } from "./comprehensions.js";
 import { refuse } from "./diagnostics.js";
-import { lowerOnce } from "./iteration.js";
-import { elementOf } from "./iterators.js";
-import { alike, isEmpty, isEmptySet, MAX_ELEMENTS } from "./literals.js";
+import { alike, MAX_ELEMENTS } from "./literals.js";
 import { emptySetType } from "./empty-literals.js";
 import { lengthened } from "./open-types.js";
 import { newList } from "./lists.js";
-import { iterableOf } from "./loops.js";
 import { askSet, isSet, isSetName, newSet, runSet, type SetName, type SetType, type SetValue } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
-import { isTupleValue } from "./tuples.js";
 import { listOf, type ValueType } from "./types.js";
 
 /** Whether CPython knows the value before the program runs. */
@@ -63,17 +59,14 @@ export function setCall(body: PythonBody, at: ExpressionOf<"call">, expected?: V
   if (more || at.keywords.length) refuse(`${name}() takes at most one argument`, at);
   const wanted = expected && isSet(expected) ? expected.element : undefined;
   const wantedType = wanted && body.module.setOf(name, wanted, at);
-  if (isEmptySet(at)) return newSet(body, wantedType ?? emptySetType(body, name, at));
-  if (isGenerator(values!)) {
+  if (!values) return newSet(body, wantedType ?? emptySetType(body, name, at));
+  if (isGenerator(values)) {
     const type = wanted && body.module.setOf("set", wanted, at);
-    return named(body, name, comprehension(body, { ...values!, result: "set" }, type) as SetValue, at);
+    return named(body, name, comprehension(body, { ...values, result: "set" }, type) as SetValue, at);
   }
-  const given = valuesFrom(body, values!, wanted);
-  const elementsType = (): SetType => {
-    const element = elementOf(given.type) ?? refuse(`a set of ${given.type} is not supported`, at);
-    return lengthened(body.module, body.module.setOf(name, element, at), at);
-  };
-  const set = newSet(body, wantedType ?? elementsType());
+  const given = valuesFrom(body, values, wanted);
+  const typeOf = (element: ValueType): SetType => body.module.setOf(name, element, at);
+  const set = newSet(body, wantedType ?? typeForValues(body, given.type, typeOf, name, at));
   runSet(body, "update", [set, given], at);
   return set;
 }
@@ -83,16 +76,6 @@ const named = (body: PythonBody, name: SetName, set: SetValue, at: ExpressionOf<
   type: body.module.setOf(name, set.type.element, at),
   id: set.id,
 });
-
-/** The value of `expression`, which gives elements of a set or a deque, for the code of `set-code.ts` or `deque-code.ts`. */
-export function valuesFrom(body: PythonBody, expression: Expression, element: ValueType | undefined): PythonValue {
-  if (isGenerator(expression)) return comprehension(body, { ...expression, result: "list" });
-  const value =
-    element && (expression.kind === "list" || isEmpty(expression))
-      ? body.value(expression, isEmptySet(expression) ? body.module.setOf("set", element, expression) : listOf(element))
-      : lowerOnce(body, expression);
-  return hasAny(value) || isTupleValue(value) ? iterableOf(body, value, expression) : value;
-}
 
 type Method = (body: PythonBody, set: SetValue, args: readonly PythonValue[], at: ExpressionOf<"call">) => unknown;
 
@@ -174,9 +157,8 @@ export function callSetMethod(
   if (!TAKING_ANY_NUMBER.has(name) && at.args.length !== wanted)
     refuse(`${name}() takes ${wanted ? "one argument" : "no arguments"}, not ${at.args.length}`, at);
   const [first, more] = at.args;
-  if (name === "update" && first && !more && isGenerator(first)) {
-    // As in Python, the set grows with each value, which the code for the next one can see.
-    eachOf(body, first, type.element, (value) => runSet(body, "add", [set, elementFor(body, set, value, first)], at));
+  if (name === "update" && first && !more) {
+    addValues(body, runSet, set, first, ["add", "update"]);
     return undefined;
   }
   const args = at.args.map((arg) =>
