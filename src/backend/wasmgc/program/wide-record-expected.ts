@@ -17,9 +17,9 @@ import { wideLoad, wideMaterializer, wideStore } from "./wide-record-values.js";
 
 interface RecordStorage {
   readonly object: StructTypeDef;
-  readonly create: number;
   readonly expand: number;
-  readonly allocate: (layout: WideLayout) => WasmFunction<NeutralInstr>;
+  /** The functions that make records. */
+  readonly makers: ReadonlyMap<number, (layout: WideLayout) => WasmFunction<NeutralInstr>>;
 }
 
 export function expectedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -58,7 +58,7 @@ export function expectedFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   const install = (index: number, fn: WasmFunction<NeutralInstr>) => {
     functions[index] = packFunction(module.code, fn);
   };
-  install(storage.create, storage.allocate(d));
+  for (const [index, make] of storage.makers) install(index, make(d));
   install(storage.expand, wideMaterializer(d, functions[storage.expand]!.typeIdx));
   install(d.load, wideLoad(d, functions[d.load]!.typeIdx));
   install(d.store, wideStore(d, functions[d.store]!.typeIdx));

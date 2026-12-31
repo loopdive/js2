@@ -16,8 +16,10 @@ import {
   BOOLEAN,
   From,
   isNothing,
+  isText,
   join,
   type Known,
+  leadingOf,
   logical,
   NONE,
   INT32,
@@ -50,7 +52,8 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
+import { keysOfType, spelledKeys } from "./keys.js";
+import { textOfSum, textOfTemplate } from "./leading-keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, leavesWhole, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -249,8 +252,18 @@ export class Evaluation {
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
     const texts: readonly Key[] = names ? [...names] : node && this.#endsInDigit(node) ? [NUMBERED] : [ANY];
-    const ofType = (type: Type): readonly Key[] => (type === "string" ? texts : keysOfType(type));
-    return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
+    const { leadingKeys } = this.flow;
+    // What the analysis knows nothing of, and the text of an object, can be any that the program has.
+    const ofUnknown = (): readonly Key[] => [ANY, ...leadingKeys.apart()];
+    const ofType = (type: Type): readonly Key[] => {
+      if (typeof type !== "string") return ofUnknown();
+      const { key, share } = leadingOf(type) ?? {};
+      // Whoever goes through the names of the object gets the text, which nothing tells from others there.
+      if (share === "around") leadingKeys.lose(only(type));
+      if (key && share === "all" && !names) return [...texts, ...leadingKeys.apart([key])];
+      return isText(type) ? texts : keysOfType(type);
+    };
+    return unknown ? ofUnknown() : [...new Set([...types].flatMap(ofType))];
   }
 
   /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
@@ -311,8 +324,9 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.addOperands(this.expression(expression));
-      return STRING;
+      const parts = node.templateSpans.map(({ expression }) => this.expression(expression));
+      this.flow.conversions.addOperands(join(...parts));
+      return textOfTemplate(parts, node);
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
     if (api.isAwaitExpression(node)) return this.flow.settled(this.expression(node.expression), node);
@@ -328,13 +342,11 @@ export class Evaluation {
     if (api.isDeleteExpression(node)) return this.#delete(node);
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
-    if (api.isStringLiteralLike(node)) {
-      const given = leadingKeysIn(node);
-      for (const key of given?.keys ?? []) this.flow.giveKey(key, given!.source);
-      return STRING;
+    if (api.isStringLiteralLike(node)) return this.flow.leadingKeys.ofLiteral(node);
+    if (api.isRegularExpressionLiteral(node)) {
+      const source = this.flow.leadingKeys.ofText(node.text.slice(1, node.text.lastIndexOf("/")));
+      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [source] }, node);
     }
-    if (api.isRegularExpressionLiteral(node))
-      return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
     if (api.isMetaProperty(node)) {
       const isTarget = node.keywordToken === api.SyntaxKind.NewKeyword;
       return join(
@@ -389,10 +401,13 @@ export class Evaluation {
   }
 
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
-    const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
+    const { template } = node;
+    const spans = api.isTemplateExpression(template) ? template.templateSpans : [];
+    const texts = api.isTemplateExpression(template)
+      ? [template.head, ...spans.map(({ literal }) => literal)].map(({ text }) => this.flow.leadingKeys.ofText(text))
+      : [this.expression(template)];
+    const parts = this.flow.builtIns.array(template, ...texts, UNDEFINED);
     this.flow.define(parts, "raw", parts);
-    if (api.isStringLiteralLike(node.template)) this.expression(node.template);
-    const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
     const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
     return this.#invoke(node.tag, { listed }, node);
   }
@@ -491,7 +506,7 @@ export class Evaluation {
     const value = shortCircuit
       ? logical(shortCircuit, a, b)
       : isPlus
-        ? add(a, b)
+        ? this.#sum(a, b, node)
         : isBitOperation(node)
           ? toInt32(arithmetic(a, b))
           : leavesWhole(node)
@@ -500,6 +515,11 @@ export class Evaluation {
     if (kind >= api.SyntaxKind.FirstAssignment && kind <= api.SyntaxKind.LastAssignment)
       this.stores.assign(left, shortCircuit ? b : value);
     return value;
+  }
+
+  #sum(a: Known, b: Known, node: ts.BinaryExpression): Known {
+    const sum = add(a, b);
+    return sum.types.has("string") ? join(sum, textOfSum([a, b], node)) : sum;
   }
 
   #unary(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): Known {

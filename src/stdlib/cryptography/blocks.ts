@@ -19,10 +19,17 @@ export function xorInto(target: Uint8Array, at: number, other: Uint8Array, from 
   for (let index = 0; index < length; index++) target[at + index] = target[at + index]! ^ other[from + index]!;
 }
 
-export function joined(first: ArrayLike<number>, second: Uint8Array): Uint8Array<ArrayBuffer> {
-  const all = new Uint8Array(first.length + second.length);
-  all.set(first);
-  all.set(second, first.length);
+export const joined = (first: ArrayLike<number>, second: Uint8Array): Uint8Array<ArrayBuffer> =>
+  together([first, second]);
+
+/** All parts, one after the other. */
+export function together(parts: readonly ArrayLike<number>[]): Uint8Array<ArrayBuffer> {
+  const all = new Uint8Array(parts.reduce((sum, { length }) => sum + length, 0));
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
   return all;
 }
 

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { keepFieldEntries } from "./kept-field-entries.js";
 import type { FieldOrderProfile } from "./profiled-field-order.js";
 import { primitiveBaseMiss } from "./record-shadowing.js";
 import { liveDataKeys } from "./live-data-keys.js";
@@ -364,7 +365,9 @@ export function fusePropertyReads<
         )
       : paired;
   let numberProjection: number | undefined;
-  const accesses = recorded.accessSites?.(fields) ?? fields;
+  const readers = new Set([helper, fieldReaders.predicate, fieldReaders.value].filter((one) => one !== undefined));
+  const kept = layout?.fieldTest ? keepFieldEntries(fields, layout, readers) : fields;
+  const accesses = recorded.accessSites?.(kept) ?? kept;
   const complete = finalize(specializeCursorGuards(accesses, layout, rewriteChildren), (index) => {
     numberProjection = index;
   });

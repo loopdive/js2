@@ -9,6 +9,8 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { keepDynamic } from "../classes/sealed-locals.js";
+import { sameReference } from "../classes/sealed-values.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import {
@@ -144,13 +146,13 @@ function stringDispatch(disc: IrValueId, stmt: ts.SwitchStatement, builder: IrFu
 /**
  * (#7354 L0b) The clause index of a switch over the carrier (§14.12.9): the tests are evaluated lazily in source order
  * and compared by strict equality, the first match ends the search, and `default` is not a test. The discriminant is
- * kept in a carrier slot, because each later test is lowered inside the previous test's `else` buffer.
+ * kept in a slot, because each later test is lowered inside the previous test's `else` buffer. (#9698) Two references to
+ * instances are compared as such.
  */
 function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: FunctionObjectLoweringHost): IrValueId {
   const { builder } = host;
-  const discSlot = builder.declareSlot("__switch_carrier", { kind: "externref" });
+  const kept = keepDynamic(builder, "__switch_carrier", disc);
   const matchSlot = builder.declareSlot("__switch_match", { kind: "i32" });
-  builder.emitSlotWrite(discSlot, disc);
   builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: -1 }, I32));
   const clauses = stmt.caseBlock.clauses;
   const test = (from: number): void => {
@@ -164,10 +166,9 @@ function carrierDispatch(disc: IrValueId, stmt: ts.SwitchStatement, host: Functi
         "build",
         `ir/from-ast: switch case test has no carrier value in ${host.funcName}`,
       );
-    const matched = builder.emitDynEq(builder.emitSlotReadAs(discSlot, irDynamic()), value, {
-      loose: false,
-      negate: false,
-    });
+    const tested = kept();
+    const matched =
+      sameReference(builder, tested, value, false) ?? builder.emitDynEq(tested, value, { loose: false, negate: false });
     const then = builder.collectBodyInstrs(() => {
       builder.emitSlotWrite(matchSlot, builder.emitConst({ kind: "i32", value: k }, I32));
     });

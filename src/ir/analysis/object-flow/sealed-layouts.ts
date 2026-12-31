@@ -6,7 +6,7 @@
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
+import { isNullish, isNumber, type Known, objectsOf, withoutLeadingTexts } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -79,14 +79,10 @@ export const fieldNames = (object: AbstractObject): readonly string[] | undefine
       (name) => !isIndexName(name) && (object.isDefined(name) || object.isFixed(name) || !accessorsAbove(object, name)),
     );
 
-/** The accessors that every instance finds under `name` on its prototypes, and the prototype that has them. */
-export function accessorsAbove(
-  instance: AbstractObject,
-  name: string,
-): { readonly holder: AbstractObject; readonly accessors: OnlyAccessors } | undefined {
+/** The accessors that every instance finds under `name` on its prototypes from the start. */
+export function accessorsAbove(instance: AbstractObject, name: string): OnlyAccessors | undefined {
   const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
-  const accessors = holder?.isDefinedBefore(name, instance.born) ? holder.onlyAccessors(name) : undefined;
-  return accessors && { holder: holder!, accessors };
+  return holder?.isDefinedBefore(name, instance.born) ? holder.onlyAccessors(name) : undefined;
 }
 
 /**
@@ -155,7 +151,8 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     return found && "fields" in found ? found : undefined;
   };
 
-  const typeOf = (value: Known): FieldType => {
+  const typeOf = (given: Known): FieldType => {
+    const value = withoutLeadingTexts(given);
     const present = [...value.types].filter((type) => !isNullish(type));
     const nullable = nullableOf(value);
     const dynamic: FieldType = { kind: "dynamic", nullable };

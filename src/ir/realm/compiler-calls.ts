@@ -139,7 +139,7 @@ const ARRAY = irDynamic(JS_TAG_IDS.Object);
 
 const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
   ...Object.entries(HOST_CALLS).map(([name, contract]) => [name, directCall(contract, undefined, F64)] as const),
-  ...systemFunctions({ number: F64, bytes: irDynamic() }).map(
+  ...systemFunctions({ number: F64, bytes: irDynamic(), text: TEXT }).map(
     ([name, { contract, params }]) => [name, directCall(contract, params, F64)] as const,
   ),
   [TEXT_CALLS.create, directCall("js.object.string-buffer", [F64], TEXT)],

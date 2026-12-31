@@ -44,8 +44,6 @@ export interface NumberSources {
 }
 
 export interface ProvenNumbers {
-  /** The value is a number, by its type alone. */
-  readonly isTypedNumber: (value: ts.Expression) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
   /** Every value the local ever holds is a number. */
   readonly onlyHoldsNumbers: (local: InitializedLocal) => boolean;
@@ -88,7 +86,7 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
       otherWrites(local.name)?.every(storesNumber) !== true,
   );
   const onlyHoldsNumbers = (local: InitializedLocal): boolean => !holdsOther(local);
-  return { isTypedNumber, isNumber, onlyHoldsNumbers };
+  return { isNumber, onlyHoldsNumbers };
 }
 
 /** An element or the `length` of an array. */

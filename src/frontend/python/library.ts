@@ -5,6 +5,7 @@ import { pythonLibrary } from "../../stdlib/generated/python-library.js";
 import { ANY } from "./any-code.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { DATACLASSES } from "./dataclass-code.js";
+import { COUNTERS } from "./counter-code.js";
 import { DEQUES } from "./deque-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
@@ -58,9 +59,15 @@ export const DATACLASSES_MODULE = "dataclasses";
 
 export const COLLECTIONS_MODULE = "collections";
 
-/** The classes, for the names alone: a call of one is translated by itself (`deque-methods.ts`). */
+/** The classes, for the names alone: a call of one is translated by itself (`collection-classes.ts`). */
 const COLLECTIONS = `
 def deque(iterable=(), maxlen=None):
+    pass
+
+def defaultdict(default_factory=None, iterable=(), /):
+    pass
+
+def Counter(iterable=(), /):
     pass
 `;
 
@@ -78,7 +85,7 @@ const MATH_NUMBERS = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, 
 
 const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [ITERABLES_MODULE, { code: ITERABLES, usesIterators: true }],
-  [DICTIONARIES_MODULE, { code: DICTIONARIES }],
+  [DICTIONARIES_MODULE, { code: DICTIONARIES + COUNTERS }],
   [SETS_MODULE, { code: SETS }],
   [DEQUES_MODULE, { code: DEQUES }],
   [COLLECTIONS_MODULE, { code: COLLECTIONS }],

@@ -39,7 +39,8 @@ import {
   sourceRunsDynamicCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
-import { functionVarStores, isRedeclaredScriptFunction } from "./script-function-bindings.js";
+import { mayReachScriptBinding, ownSources } from "../realm-library/program-parts.js";
+import { functionVarStores, isRedeclaredScriptFunction, sharesFunctionBinding } from "./script-function-bindings.js";
 import {
   isResourceDeclarationList,
   isTopLevelStatementDeclaration,
@@ -194,36 +195,44 @@ export function scriptVarReadsFollowInitializer(
 }
 
 /**
- * A module's own variable, which every read finds with the value of its initializer (#8886): the module exports it
- * nowhere here and has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not
- * be read then, nor be declared again. Its functions have other names in a module that imports itself. On a longer
- * cycle of imports another module may read it too early, which only `moduleExports` knows. Writes are the caller's
- * question.
+ * Which top-level variables every read finds with the value of the initializer (#8886): those of a module that exports
+ * them nowhere here, or (#10730) of the program's only script where nothing reaches them through the global object. The
+ * file has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not be read
+ * then, nor be declared again. The functions of a module that imports itself have other names there. On a longer cycle of
+ * imports another module may read it too early, which only `moduleExports` knows. Writes are the caller's question.
  */
-export function isInitializedInModule(
-  declaration: ts.VariableDeclaration,
+export function initializedVariables(
   checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
   moduleExports?: Pick<ModuleExports, "mayBeReadEarly">,
-): boolean {
-  const { name, parent: list } = declaration;
-  const file = declaration.getSourceFile();
-  if (
-    !ts.isIdentifier(name) ||
-    !isTopLevelStatementDeclaration(declaration) ||
-    !ts.isVariableDeclarationList(list) ||
-    isResourceDeclarationList(list) ||
-    (list.parent as ts.VariableStatement).modifiers?.length ||
-    !ts.isExternalModule(file) ||
-    hasDynamicScope(file)
-  )
-    return false;
-  if (!isVarDeclarationList(list)) return true;
-  return (
-    checker.getSymbolAtLocation(name)?.declarations?.length === 1 &&
-    !importsItself(file, checker) &&
-    !moduleExports?.mayBeReadEarly(declaration) &&
-    scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration)
-  );
+): (declaration: ts.VariableDeclaration) => boolean {
+  // A function in a block stores without a write of an identifier. A `var` of a function's name has no storage of its own.
+  const isPrivateInScript = (declaration: NamedVariableDeclaration, { text }: ts.Identifier): boolean =>
+    ownSources(sources).length === 1 &&
+    !mayReachScriptBinding(sources, text) &&
+    !annexBWritesScriptBinding(declaration.getSourceFile(), text) &&
+    !sharesFunctionBinding(declaration);
+  return (declaration) => {
+    const { name, parent: list } = declaration;
+    const file = declaration.getSourceFile();
+    if (
+      !ts.isIdentifier(name) ||
+      !isTopLevelStatementDeclaration(declaration) ||
+      !ts.isVariableDeclarationList(list) ||
+      isResourceDeclarationList(list) ||
+      (list.parent as ts.VariableStatement).modifiers?.length ||
+      hasDynamicScope(file) ||
+      !(ts.isExternalModule(file) || isPrivateInScript(declaration as NamedVariableDeclaration, name))
+    )
+      return false;
+    if (!isVarDeclarationList(list)) return true;
+    return (
+      checker.getSymbolAtLocation(name)?.declarations?.length === 1 &&
+      !importsItself(file, checker) &&
+      !moduleExports?.mayBeReadEarly(declaration) &&
+      scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration)
+    );
+  };
 }
 
 function importsItself(file: ts.SourceFile, checker: ts.TypeChecker): boolean {

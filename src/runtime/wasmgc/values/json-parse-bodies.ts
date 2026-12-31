@@ -57,8 +57,6 @@ export interface JsonParseBindings {
   readonly strParseFuncIdx: number;
   /** Reads a property name where the pack has a function for it. */
   readonly nameFuncIdx?: number;
-  /** What the text function gives the pack's own fields of a new cursor, behind the capture. */
-  readonly cursorFields?: readonly NeutralInstr[];
   readonly throwSyntaxError: (message: string) => NeutralInstr[];
 }
 interface Definition {
@@ -1093,7 +1091,6 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
     { op: "record.get", type: strTypeIdx, field: 0 }, // len
     { op: "i32.add" },
     ...(b.finishRecord === undefined ? [] : [{ op: "local.get" as const, index: 1 }]),
-    ...(b.cursorFields ?? []),
     { op: "record.new", type: jsonPTypeIdx },
     { op: "local.set", index: T_P },
     // result = __json_parse_value(p)  — pass as anyref
