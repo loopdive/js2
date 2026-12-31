@@ -16,8 +16,13 @@ interface Escapes {
 }
 
 /** Read the instructions once for escaping exceptions, tail call conventions and numeric loop calls. */
-export function analyzeFunctions(module: NativeModule, signatures: readonly number[], readers?: LoopReaders) {
-  const changing = new Set<number>();
+export function analyzeFunctions(
+  module: NativeModule,
+  signatures: readonly number[],
+  readers?: LoopReaders,
+  known?: any,
+) {
+  const changing = new Set<number>(known?.changing);
   const keys = module.types.map(({ key }) => key);
   const imported = module.imports.length;
   const throwing = new Set<number>();
@@ -28,7 +33,7 @@ export function analyzeFunctions(module: NativeModule, signatures: readonly numb
     if (list) list.push(caller);
     else callers.set(callee, [caller]);
   };
-  const pending: number[] = [];
+  const pending: number[] = [...(known?.throwing ?? [])];
   module.functions.forEach((fn, i) => {
     const caller = signatures[fn.type]!;
     const tail = (type: number) => {

@@ -114,7 +114,7 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const whole = part?.earlier?.length ? joinNeutralParts(own, part.earlier, end) : own;
   const reached = reachedFunctions(whole, links, !onlyReached);
   // What nothing calls costs no time and asks no host.
-  const all = process.env.MAKE || process.env.USE;
+  const all = process.env.ALL || process.env.MAKE || process.env.USE;
   if (process.env.USE) {
     const slots = invocationContextHandles(program);
     const functions = whole.functions.map((fn, index) =>

@@ -20,10 +20,11 @@ export function stableFunctionNames({ functionTypes, names }: NativeModule): str
 /** Names a global after the first function that uses it. Functions have to ask in their order. */
 export class StableGlobalNames {
   readonly #functions: readonly string[];
-  readonly #names = new Map<number, string>();
+  readonly #names: Map<number, string>;
   readonly #counts = new Map<number, number>();
 
-  constructor(functions: readonly string[]) {
+  constructor(functions: readonly string[], known?: readonly (readonly [number, string])[]) {
+    this.#names = new Map(known);
     this.#functions = functions;
   }
 

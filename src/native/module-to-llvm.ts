@@ -157,9 +157,10 @@ export function moduleNames(
     if (!ids.has(key)) ids.set(key, ids.size + 1);
     return ids.get(key)!;
   });
-  const { throwing, changing, inlineSites } = analyzeFunctions(module, signatures, readers);
+  const { throwing, changing, inlineSites } = analyzeFunctions(module, signatures, readers, (globalThis as any).KNOWN);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
   const functionNames = stableFunctionNames(module);
+  (globalThis as any).FOUND = { throwing: [...throwing], changing: [...changing] };
   const names: ModuleNames = {
     inlineSites,
     module,
@@ -169,7 +170,7 @@ export function moduleNames(
     ),
     convention: (type) => (changing.has(signatures[type]!) ? names.machine.tailConvention : "fastcc"),
     functionName: (index) => functionNames[index]!,
-    globals: new StableGlobalNames(functionNames),
+    globals: ((globalThis as any).GLOBALS = new StableGlobalNames(functionNames, (globalThis as any).KNOWN?.globals)),
     mayThrow: (index) => throwing.has(index),
     signatureId: (type) => signatures[type]!,
     signatureMayThrow: (type) => throwingSignatures.has(signatures[type]!),
