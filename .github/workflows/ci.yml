@@ -423,16 +423,19 @@ jobs:
         # CHANGE-SCOPED AND SELF-CONTAINED: fails only when THIS change-set
         # grows a src file that was already over the 1,500 LOC threshold at
         # its own base (HEAD^1 of the synthetic merge commit — see the
-        # checkout's fetch-depth comment), newly crosses the threshold, or is
-        # net-additive beyond the total headroom. Scoping to the change-set's
+        # checkout's fetch-depth comment), newly crosses the threshold, is
+        # net-additive beyond the total headroom, or adds code lines to a
+        # layer of the compiler (#10761: middle, built-ins, output, as
+        # scripts/lib/layer-budget.mjs defines them). Scoping to the change-set's
         # own base keeps an unrelated main advance from wedging the
         # merge_group on a file the PR never touched (the #2808 wedge). The
         # committed baseline (scripts/loc-budget-baseline.json) is NOT read on
         # this path and PRs must NOT commit changes to it — the per-PR bump
         # merge-conflicted every open PR on every main advance (#3131; the
         # #2835 stack needed 4 re-merges for +12 LOC). Intentional growth is
-        # granted via a `loc-budget-allow:` frontmatter list in the PR's own
-        # plan/issues/*.md file. The god-file splits (#3103/#3104/…) never
+        # granted in the frontmatter of the PR's own plan/issues/*.md file: a
+        # `loc-budget-allow:` list for files, a `layer-budget-allow-<layer>:`
+        # count with a reason for a layer. The god-file splits (#3103/#3104/…) never
         # stick without this brake — see plan/log/compiler-consolidation-plan.md.
         run: pnpm run check:loc-budget
 
