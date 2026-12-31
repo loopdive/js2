@@ -246,7 +246,6 @@ export function buildJsonInteger(d: JsonOutputOperands): Definition {
 }
 
 const QUOTE = '"'.charCodeAt(0);
-const BACKSLASH = "\\".charCodeAt(0);
 
 /**
  * `(output, text, before, after) -> ()`: the quoted string `text`, between the code units `before` and `after` where they
@@ -266,13 +265,7 @@ export function buildJsonString(d: JsonOutputOperands): Definition {
     c: i32Local("c"),
     nb: i32Local("nb"),
   });
-  const put = (unit: readonly NeutralInstr[]): NeutralInstr[] => [
-    get(at.out),
-    get(at.w),
-    ...unit,
-    { op: "sequence.set", type },
-    ...increment(at.w),
-  ];
+  const { put, isPlain, fillCharDispatch } = qQuoteBuilders(type, at);
   const optional = (unit: number): NeutralInstr[] => [get(unit), ifEmpty(put([get(unit)]))];
   /** Room for the string from `i` on, if it holds no escape, two quotes, `before` and `after`, and one escape. */
   const reserve: NeutralInstr[] = [
@@ -284,27 +277,6 @@ export function buildJsonString(d: JsonOutputOperands): Definition {
     { op: "i32.add" },
     call(d.room),
     set(at.out),
-  ];
-  const isPlain: NeutralInstr[] = [
-    get(at.c),
-    n(BACKSLASH),
-    { op: "i32.gt_u" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: I32 },
-      then: [get(at.c), n(0xf800), { op: "i32.and" }, n(0xd800), { op: "i32.ne" }],
-      else: [
-        get(at.c),
-        n(0x20),
-        { op: "i32.ge_u" },
-        ...[QUOTE, BACKSLASH].flatMap((unit): NeutralInstr[] => [
-          get(at.c),
-          n(unit),
-          { op: "i32.ne" },
-          { op: "i32.and" },
-        ]),
-      ],
-    },
   ];
   return {
     locals,
@@ -333,7 +305,7 @@ export function buildJsonString(d: JsonOutputOperands): Definition {
           ifEmpty(put([get(at.c)]), [
             ...writeOutputField(d, out, "length", [get(at.w)]),
             ...reserve,
-            ...qQuoteBuilders(type, at).fillCharDispatch,
+            ...fillCharDispatch,
           ]),
         ],
       }),
