@@ -37,11 +37,14 @@ function load(id: string): any {
 /** js2 has its own timers; nothing else of them is used here. */
 const TIMERS = { now: () => performance.now() };
 const internalBinding = (name: string): any => (name === "timers" ? TIMERS : load(`bindings/${name}`));
-const requireBuiltin = Object.assign((id: string): any => (id.startsWith("lean/") ? load(id) : require(id)), {
-  library: { internalBinding },
-});
+/** Programs here name Node's `Buffer`, so bodies are of that class. */
+const requireBuiltin = Object.assign(
+  (id: string): any => (id.startsWith("lean/") && id !== "lean/buffer" ? load(id) : require(id.replace("lean/", ""))),
+  { library: { internalBinding } },
+);
 
 export const leanHttp: typeof http = load("lean/http");
+export const { Buffer: LeanBuffer } = load("lean/buffer") as { Buffer: typeof Buffer };
 const { enter } = load("lean/http/jobs") as { enter(work: () => void): void };
 
 /** How often what a server sends of its own accord goes out, in milliseconds. */

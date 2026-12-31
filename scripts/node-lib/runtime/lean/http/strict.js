@@ -3,7 +3,7 @@
 // A request that `head.js` leaves: read byte by byte, and as strict as Node, by the parser of `bindings/http`.
 const { MessageParser } = internalBinding("http/messages");
 const { allMethods } = internalBinding("http/methods");
-const { encoded } = requireBuiltin("lean/http/buffer");
+const { Buffer } = requireBuiltin("lean/buffer");
 const { bytesOf } = requireBuiltin("lean/http/bytes");
 const { Head } = requireBuiltin("lean/http/head");
 
@@ -49,7 +49,7 @@ function StrictReader(onHead, onBody, onEnd) {
 
 /** Reads on, at most to the end of the request. Answers how much it took; what is wrong it throws. */
 StrictReader.prototype.read = function (bytes) {
-  return this.parser.execute(encoded(bytes, "latin1"));
+  return this.parser.execute(Buffer.from(bytes, "latin1"));
 };
 /** The client sends nothing more; throws where the request is not whole. */
 StrictReader.prototype.finish = function () {
