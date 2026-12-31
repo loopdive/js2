@@ -91,8 +91,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
     if (body.module.exception(at.name)) return body.bind(at.name);
-    requireMembers(body, at);
-    bindClass(body, at);
+    const definition = body.module.definition(at.name) as ClassDefinition;
+    requireMembers(body, definition);
+    bindClass(body, definition);
   },
   from: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);

@@ -18,6 +18,7 @@
 // operates on Wasm imports / type definitions, not IR values.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { fillsCache } from "../core/node-questions.js";
 import type { IrFunction } from "../nodes.js";
 import { dropBuffer, dropInstruction, keepBlocks, rewriteInstructions } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
@@ -105,7 +106,9 @@ class LiveValues {
       let has = (this.packed.flagsOf(instr) & Part.hasEffect) !== 0;
       const start = buffers[instr]!;
       const end = start + bufferCount[instr]!;
-      for (let buffer = start; buffer < end; buffer++) has = this.#findEffects(firsts[buffer]!) || has;
+      const isSeen = !fillsCache(this.packed.sources[instr]!);
+      // The instructions in the arms of a cache answer for themselves, should it stay.
+      for (let buffer = start; buffer < end; buffer++) has = (this.#findEffects(firsts[buffer]!) && isSeen) || has;
       if (has) this.#hasEffect[instr] = 1;
       any ||= has;
     }

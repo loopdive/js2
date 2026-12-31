@@ -211,13 +211,18 @@ export function leanHttpFiles(library: LibraryFiles, hasNodesBuffer: boolean): R
   return files;
 }
 
-/** The module `http` for a program that takes the members `names` of it; one that the lean one lacks is a type. */
+/**
+ * The module `http` for a program that takes the members `names` of it; one that the lean one lacks is a type. The
+ * default export is a constant: the compiler does not follow another value through the import, and then no request has
+ * fixed fields.
+ */
 export function leanHttpModule(names: ReadonlySet<string>): string {
   const [values, types] = [true, false].map((isValue) => [...names].filter((name) => MEMBERS.has(name) === isValue));
   const list = values!.join(", ");
   return `// @ts-nocheck
 import { ${list} } from ${JSON.stringify(moduleFile(START))};
 ${types!.map((name) => `const ${name} = undefined;\n`).join("")}export { ${[...names].join(", ")} };
-export default { ${list} };
+const http = { ${list} };
+export default http;
 `;
 }

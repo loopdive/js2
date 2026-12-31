@@ -40,8 +40,9 @@ const adding = (count: number, hasSlot = false) =>
   numeric(`adding${count}`, (b, x) => {
     if (hasSlot) {
       const slot = b.declareSlot("temp", { kind: "f64" });
+      const before = b.emitSlotRead(slot);
       b.emitSlotWrite(slot, x);
-      x = b.emitSlotRead(slot);
+      x = before;
     }
     for (let i = 1; i <= count; i++) x = b.emitBinary("f64.add", x, lit(b, i), f64);
     return x;
@@ -93,7 +94,7 @@ it.each(Object.keys(PLACES))("copies a larger callee into %s only with enough hi
   expect(calls(1e6, target)).toBe(isStructured ? 1 : 0);
 });
 
-it("a callee with a slot stays a call in a loop and leaves the budget to the next callee", () => {
+it("a callee that reads what a slot starts with stays a call in a loop and leaves the budget to the next callee", () => {
   const slotted = adding(50, true),
     plain = adding(20);
   const caller = numeric("caller", (b, x) => {

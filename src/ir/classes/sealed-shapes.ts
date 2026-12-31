@@ -16,6 +16,7 @@ import {
   type IrClassFieldDescriptor,
   type IrClassShape,
   type IrType,
+  PROTOTYPE_SLOT,
   irDynamic,
   irVal,
   irVec,
@@ -27,9 +28,6 @@ import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sea
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
-
-/** The header's one slot. No property's slot has this name (`propertySlot`). */
-export const PROTOTYPE_SLOT = "[[Prototype]]";
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });

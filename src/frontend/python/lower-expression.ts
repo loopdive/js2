@@ -53,7 +53,7 @@ import { asLongTuple, joinedTuples } from "./tuple-operations.js";
 import { adapted, heldBy, isAny } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDictValue } from "./dictionaries.js";
-import { isOwnCode, libraryNumber } from "./library.js";
+import { DATACLASSES_MODULE, isOwnCode, libraryNumber } from "./library.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
 import { internalSetCall, isSetValue, ofSets } from "./sets.js";
@@ -67,6 +67,7 @@ import {
 } from "./syntax.js";
 import { expectedFor, placed } from "./places.js";
 import { match } from "./open-types.js";
+import { replaced } from "./data-instances.js";
 import { required, requiredForOperator } from "./operands.js";
 import { nameOfType } from "./type-names.js";
 import { isTuple, newTuple } from "./tuples.js";
@@ -470,6 +471,16 @@ export function lowerCall(body: PythonBody, given: ExpressionOf<"call">): Python
   return callNamed(body, body.module, callee.name, at);
 }
 
+/** Call a function of Python's library. */
+function callLibrary(body: PythonBody, generic: GenericFunction, at: ExpressionOf<"call">): PythonValue | undefined {
+  const { module, definition } = generic;
+  if (module.name === DATACLASSES_MODULE) {
+    if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
+    return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));
+  }
+  return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, module));
+}
+
 /** Call what `name` means in `module`. */
 function callNamed(
   body: PythonBody,
@@ -480,7 +491,7 @@ function callNamed(
   const generic = module.generic(name);
   if (generic) {
     body.useOfCallee({ module, name }, at);
-    return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
+    return callLibrary(body, generic, at);
   }
   const own = callOwn(body, module, name, at);
   if (own) return own.result;
@@ -607,7 +618,7 @@ function lowerAttributeCall(
 ): PythonValue | undefined {
   const { object, name } = callee;
   const generic = functionOfLibrary(body, callee);
-  if (generic) return callGeneric(body, generic, at, (arg) => lowerForLibrary(body, arg, generic.module));
+  if (generic) return callLibrary(body, generic, at);
   if (object.kind === "str" && name === "format") return callFormat(body, object.value, at);
   const given = lowerExpression(body, object);
   if (given.type === OBJECT) return callMethod(body, given, name, objectArguments(body, name, at), at);

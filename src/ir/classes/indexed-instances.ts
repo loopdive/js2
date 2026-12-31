@@ -11,9 +11,8 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { HOLDS_ELEMENTS } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrValueId } from "../core/nodes.js";
-import { type IrClassShape, irDynamic } from "../core/types.js";
+import { type IrClassShape, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
 import { type MemberSite, namedKey, prototypeOr, prototypeSlot } from "./sealed-members.js";
-import { PROTOTYPE_SLOT } from "./sealed-shapes.js";
 import { boxed, instanceOf } from "./sealed-values.js";
 
 export class IndexedInstance implements MemberSite {

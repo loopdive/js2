@@ -11,7 +11,7 @@ import type ts from "typescript";
 import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { throwUnlessInstance } from "./present-values.js";
@@ -20,7 +20,7 @@ import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -75,7 +75,7 @@ export function kept(
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type);
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type, undefined, true);
 }
 
 /** Where an access finds its key. `count`: how many classes to tell apart, one where all have the key in one place. */

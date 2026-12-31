@@ -8,7 +8,7 @@ import type { Annotation, ClassDefinition, FunctionDefinition } from "./syntax.j
 export function requireBound(body: PythonBody, annotation: Annotation, members?: ReadonlySet<string>): void {
   if (body.module.defersAnnotations) return;
   const requireName = (name: string): void => {
-    if (members?.has(name)) refuse(`'${name}' can be the method of the class here`, annotation);
+    if (members?.has(name)) refuse(`'${name}' can be a member of the class here`, annotation);
     if (body.module.class(name) || (name === "Any" && body.module.knowsAny)) body.useOfModule(name, annotation);
   };
   if (annotation.kind === "name") requireName(annotation.name);
@@ -47,8 +47,8 @@ export function requireSignature(
   if (returns) requireBound(body, returns, members);
 }
 
-export function requireMembers(body: PythonBody, { fields, methods }: ClassDefinition): void {
-  const members = new Set(methods.map(({ name }) => name));
+export function requireMembers(body: PythonBody, { fields, methods, data }: ClassDefinition): void {
+  const members = new Set([...methods.map(({ name }) => name), ...(data?.assigned ?? [])]);
   for (const { annotation } of fields) requireBound(body, annotation, members);
   for (const method of methods) requireSignature(body, method, members);
 }
