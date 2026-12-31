@@ -31,7 +31,7 @@ import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
 import { sharedBytesModule } from "./shared-bytes-module.js";
 import { threadWaitC } from "./thread-wait-c.js";
-import { compileTasks, profileLinker } from "./compile-tasks.js";
+import { compileTasks, profileLinker, type ProfileObjects } from "./compile-tasks.js";
 import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
 import type { BodyTranslation } from "./command-bodies.js";
 import type { NativeCallWeight } from "./trained-imports.js";
@@ -254,6 +254,8 @@ interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "call
   readonly jobs: number;
   /** Optional plain executable beside the trained result, built from exactly the same inputs. */
   readonly control?: string;
+  /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
+  readonly onProfileObjects?: ProfileObjects;
 }
 
 /** Compile independent units concurrently in each pass of automatic training. */
@@ -296,7 +298,7 @@ export async function buildTrainedExecutable(
       await link(plain, ["-w"]);
       controlMs = performance.now() - start;
     }
-    await link(unfinished, use);
+    await link(unfinished, use, options.onProfileObjects);
     if (control !== undefined) renameSync(plain, control);
     renameSync(unfinished, output);
     return { compiler, controlMs };
