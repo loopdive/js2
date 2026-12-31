@@ -28,13 +28,15 @@ export interface ProgramState {
 export interface LeftCode {
   /** Any of them can be the address of a static object. */
   readonly integers: ReadonlySet<number | bigint>;
-  /** Not those that only {@link StartedProgram.rootVisitors} name. */
+  /** Neither these nor those it writes include what only {@link StartedProgram.rootVisitors} name. */
   readonly globals: ReadonlySet<number>;
+  readonly written: ReadonlySet<number>;
 }
+type RootVisitors = Pick<ReadonlySet<number>, "has">;
 /** Knows which types the words of the memory and the globals have. */
 export interface StartedProgram {
-  /** The functions that read all globals to find objects. An object that only they find has no use. */
-  readonly rootVisitors: ReadonlySet<number>;
+  /** The functions that read the globals to find objects. An object that only they find has no use. */
+  readonly rootVisitors: RootVisitors;
   /** Nothing when the objects take more than `room` bytes. */
   state(
     memory: ArrayBuffer,
@@ -48,6 +50,8 @@ export interface StartedProgram {
 export interface Evaluated<M extends PackedStorage = PackedStorage> {
   readonly module: M;
   readonly state: ProgramState;
+  /** The globals that may still change. */
+  readonly written: ReadonlySet<number>;
 }
 
 const MAX_PAGES = 4096;
@@ -123,7 +127,7 @@ function beginningAt<M extends PackedStorage>(
 ): Evaluated<M> | undefined {
   const { left, named } = withoutUnreachableCode(withoutFinishedSetups(module, global), program.rootVisitors);
   const state = program.state(memory, global, named, room);
-  return state && { module: beginningWith(left, state), state };
+  return state && { module: beginningWith(left, state), state, written: named.written };
 }
 function beginningWith<M extends PackedStorage>(module: M, state: ProgramState): M {
   return {
@@ -141,14 +145,17 @@ function beginningWith<M extends PackedStorage>(module: M, state: ProgramState):
 /** What is `left` of `module`, and what is `named` in that code. */
 function withoutUnreachableCode<M extends PackedStorage>(
   module: M,
-  rootVisitors: ReadonlySet<number>,
+  rootVisitors: RootVisitors,
 ): { left: M; named: LeftCode } {
   const integers = new Set<number | bigint>();
   const globals = new Set<number>();
+  const written = new Set<number>();
   const live = new LiveCode(module, {
     integer: (value) => void integers.add(value),
-    global: (index, by) => {
-      if (by === undefined || !rootVisitors.has(by)) globals.add(index);
+    global: (index, by, isWritten) => {
+      if (by !== undefined && rootVisitors.has(by)) return;
+      globals.add(index);
+      if (isWritten) written.add(index);
     },
   });
   const publish = (exports: readonly WasmExport[]): void => {
@@ -156,6 +163,8 @@ function withoutUnreachableCode<M extends PackedStorage>(
       if (desc.kind === "func") live.reach(desc.index);
       if (desc.kind !== "global") continue;
       globals.add(desc.index);
+      // By the host.
+      written.add(desc.index);
       // Code holds the value of a constant global itself, so only a host reads the global.
       live.look(module.code.pack(module.globals[desc.index]!.init));
     }
@@ -165,7 +174,7 @@ function withoutUnreachableCode<M extends PackedStorage>(
   publish(exports);
   if (live.throws) publish(module.exports);
   const left = { ...module, exports: live.throws ? module.exports : exports, functions: live.withoutOthers() };
-  return { left, named: { integers, globals } };
+  return { left, named: { integers, globals, written } };
 }
 
 const MEMORY = "memory";

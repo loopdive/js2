@@ -21,10 +21,10 @@ import { copyBlock } from "./copy-block.js";
 import { Compactor } from "./compactor.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, I64, i64, LEAVE, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
-import type { LoweredGlobal } from "./function-lowering.js";
 import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
+import type { Roots } from "./program-globals.js";
 import { HEADER_COUNT, HEADER_TYPE, type FieldLayout, type Layouts, load, store } from "./record-layout.js";
 import { referenceRun } from "./reference-run.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
@@ -34,8 +34,6 @@ import type { WeakRecords } from "./weak-records.js";
 
 /** A function that has what it no longer keeps collected when it ends. */
 export type CollectsAtEnd = Exclude<MemoryAtEnd, "gives back">;
-
-type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
 /**
  * The heap doubles before the collector looks at it again, and it grows by this many bytes at least. A collection before a
@@ -110,7 +108,7 @@ export class Collector {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #allocator: BumpAllocator;
-  readonly #roots: readonly ModuleVariable[];
+  readonly #globals: Roots;
   readonly #blocks: TypeSwitch;
   readonly #static: StaticImage;
   readonly #caches: WeakRecords;
@@ -123,7 +121,7 @@ export class Collector {
     types: DeclaredTypes,
     layouts: Layouts,
     allocator: BumpAllocator,
-    globals: readonly ModuleVariable[],
+    globals: Roots,
     image: StaticImage,
     caches: WeakRecords,
   ) {
@@ -131,7 +129,7 @@ export class Collector {
     this.#types = types;
     this.#layouts = layouts;
     this.#allocator = allocator;
-    this.#roots = globals.filter(({ type }) => types.isReference(type));
+    this.#globals = globals;
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
     this.#caches = caches;
@@ -408,7 +406,7 @@ export class Collector {
     const [from, shift] = [this.#own.read("from"), this.#own.read("shift")];
     const [copies, block] = [0, 1];
     const roots = (): Variable[] =>
-      this.#roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
+      this.#globals.roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     return this.#sink.rootVisitor("__collect_rest", [], [I32], [I32, I32], () => [
       ...this.#moveVariables(roots()),
       ...[this.#compactor.isActive, when([this.#compactor.end(), op("return")])],
