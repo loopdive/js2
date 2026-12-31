@@ -11,12 +11,10 @@ import { type ArrayMethod, isChanging, isCopying, isVisiting } from "./array-met
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, type Known, objectsOf, onlyHolds, type Type } from "./known.js";
 import { type AbstractObject, oneObject } from "./objects.js";
-import { isFunction } from "./source-index.js";
+import { type Access, isAccess, isFunction } from "./source-index.js";
 import type { NumberMemoryUses } from "./number-memory-uses.js";
 import { onlyBuiltIn, spelledBuiltIn } from "./only-built-in.js";
 import { onlyNamesElements, takenApart } from "./pattern-parts.js";
-
-export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 const isBridge = (node: ts.Node | undefined): boolean =>
   !!node && api.isIdentifier(node) && isValueBridgeName(node.text);
@@ -126,8 +124,7 @@ export class ArrayUses {
       else if (!this.#isHandedOn(outer, parent) || this.#isReadByMethod(parent)) this.#add(value);
       return;
     }
-    const isReceiver =
-      (api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent)) && parent.expression === outer;
+    const isReceiver = isAccess(parent) && parent.expression === outer;
     if (isReceiver) {
       if (this.#isAnswered(parent)) this.#answered(parent, value);
       else this.#add(value);

@@ -34,6 +34,7 @@ import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
+import { type IndexedAccess, indexedAccesses } from "./indexed-accesses.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { sealedArraysAt } from "./sealed-array-facts.js";
 import {
@@ -49,7 +50,8 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { isAccess, type Access, found, type Places, placesIn } from "./sealed-places.js";
+import { found, type Places, placesIn } from "./sealed-places.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
@@ -131,8 +133,11 @@ export interface SealedArrays {
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
-  /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
-  readonly indexed: ReadonlySet<ts.Node>;
+  /**
+   * (#10187) The accesses without a spelled key that instances reach (`indexed-instances.ts`), each with (#10751) what
+   * it finds under the names that its key can mean.
+   */
+  readonly indexed: ReadonlyMap<ts.Node, IndexedAccess>;
   /**
    * (#10199) The method calls that instances reach, and other values that can have a built-in method there. The code can
    * hold each of them twice, and it spells the name: elsewhere `general-uses.ts` makes the instances ordinary objects.
@@ -331,9 +336,7 @@ function factsWith(
     const use = { isRead: !isStoreOnlyTarget(node), isStored: isStoreTarget(node) };
     return accessOf(known.expression(node.expression), spelledKey(node), use);
   };
-  const isIndexed = (node: Access): boolean =>
-    spelledKey(node) === undefined &&
-    objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
+  const indexedAt = indexedAccesses(known, constructors, accessOf);
   const isMixed = ({ expression: callee }: ts.CallExpression): boolean =>
     isAccess(callee) && accessAt(callee) !== undefined && mayCallBuiltIn(known.expression(callee));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
@@ -438,7 +441,7 @@ function factsWith(
         ...defined,
       ]),
       definitions,
-      indexed: new Set(accesses.filter(here(isIndexed))),
+      indexed: found(accesses, here(indexedAt)),
       mixedCalls: new Set(calls.filter(here(isMixed))),
       prints: found(
         calls,
@@ -470,11 +473,12 @@ function factsWith(
     if (context) addBodies(view);
     if (before) addBody(before);
   };
-  const addBodies = ({ accesses, calls, constructions, generalConstructions, addends }: SealedView): void => {
+  const addBodies = ({ accesses, indexed, calls, constructions, generalConstructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const running = [...accesses.values()].flatMap(({ getters, setters }) => [
+    const reads = [...indexed.values()].flatMap(({ named }) => named);
+    const running = [...accesses.values(), ...reads].flatMap(({ getters, setters }) => [
       ...getters.values(),
       ...setters.values(),
     ]);

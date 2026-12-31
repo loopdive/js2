@@ -91,8 +91,8 @@ function classify(node: ts.ClassLikeDeclaration, known: KnownTypes, imports: Ali
   const name = classBinding(node, known);
   if (!name || node.heritageClauses || node.modifiers || !node.members.every(ordinary)) return "general";
   const owner = known.flow.madeAt(node, "function");
-  if (!owner?.origin.isOnlyOne() || owner.isHandedOut || owner.listed || !api.isExternalModule(node.getSourceFile()))
-    return "general";
+  if (!owner?.origin.isOnlyOne() || owner.isHandedOut || owner.listed || owner.isReadUnderAny) return "general";
+  if (!api.isExternalModule(node.getSourceFile())) return "general";
   const aliases = imports.get(name.parent) ?? [];
   const names = [name, ...aliases];
   if (node.name && node.name.text !== name.text) names.push(node.name);

@@ -406,13 +406,18 @@ export class BuiltIns {
     return names.every((name) => this.machine.outside.leaves(object, name));
   }
 
+  /** The one object that stands for all functions that the object at `path` holds. */
+  anyFunction(path: string): Known {
+    return only(this.#object(path + ANY_FUNCTION));
+  }
+
   /** What a key that is not spelled gives: one object stands for all functions that the object at `path` holds. */
   anyProperty(path: string): Known {
     if (path === GLOBAL_OBJECT) return open("global name that is not spelled", this.source);
     if (path.endsWith(ANY_FUNCTION)) return NONE;
     const values = engineProperties(path).filter((name) => engineProperty(path, name) !== "object");
     return join(
-      only(this.#object(path + ANY_FUNCTION)),
+      this.anyFunction(path),
       ...[...values, "constructor", "prototype"].map((name) => this.#property(path, name) ?? NONE),
     );
   }
