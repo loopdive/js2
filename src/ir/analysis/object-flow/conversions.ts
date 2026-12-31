@@ -124,10 +124,35 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   return join(likeArrays(self), indexes);
 }
 
+/**
+ * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
+ * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
+ */
+const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
+  "Function.prototype.call",
+  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
+    `Object.${name}`,
+    `Reflect.${name}`,
+  ]),
+  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
+    (name) => `Object.${name}`,
+  ),
+  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
+]);
+
+/** (#9674) What the built-in function at `path` can read or write the properties of, whose accessors run then. */
+export function accessedBy(path: string, self: Known, args: Arguments): Known {
+  if (RUNS_NO_ACCESSOR.has(path)) return NONE;
+  // It reads the list; the function and its `this` stay as they are.
+  if (path === "Function.prototype.apply") return argumentsFrom(args, 1);
+  return path === "Array.prototype.push" ? self : join(self, argumentsFrom(args, 0));
+}
+
 /** The conversion methods of these answer a text of their own, whatever the object holds. */
 const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Function.prototype"]);
 
 export class Conversions {
+  readonly #receivers = new Map<AbstractObject, Known>();
   readonly #roots: Cell;
   readonly #operands: Cell;
   /** Those of them that a built-in function gets. */
@@ -158,6 +183,24 @@ export class Conversions {
     if (builtIn === undefined) return;
     this.#given.add(keep(values, (type) => typeof type === "string" || !makesText(builtIn, type)));
     if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+  }
+
+  /** (#10714) Record which receivers may give each object back from OrdinaryToPrimitive's methods. */
+  noteResult(names: readonly Key[], self: Known, result: Known): void {
+    if (!names.some((name) => name === "valueOf" || name === "toString" || name === ANY)) return;
+    for (const object of objectsOf(result))
+      this.#receivers.set(object, join(this.#receivers.get(object) ?? NONE, self));
+  }
+
+  /**
+   * A general conversion must recognize an object result even when it discards it.
+   * Keep the operator path for instances apart. The result itself undergoes no conversion.
+   */
+  collectInspected(into: Set<AbstractObject>, isApart?: (object: AbstractObject) => boolean): void {
+    const reached = this.reached(isApart);
+    for (const object of reached) into.add(object);
+    for (const [result, self] of this.#receivers)
+      if (self.open || objectsOf(self).some((object) => reached.has(object))) into.add(result);
   }
 
   /** Each of the functions gives what `target` gives. */

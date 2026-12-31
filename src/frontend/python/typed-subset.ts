@@ -7,10 +7,10 @@ import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, 
 export function requireTypedFunction(definition: FunctionDefinition, takesObjects: boolean): void {
   if (definition.isAsync) refuse("async functions require evaluated Python", definition);
   refuseDecorators(definition);
-  for (const { rest, standard, annotation, name, position } of definition.parameters) {
+  for (const { rest, standard, isMade, annotation, name, position } of definition.parameters) {
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
     if (!annotation && !takesObjects) refuse(`the parameter '${name}' needs a type`, { position });
-    if (standard && !isConstant(standard))
+    if (standard && !isMade && !isConstant(standard))
       refuse("a default has to be a number, a string, bytes, a truth value, () or None", standard);
   }
 }

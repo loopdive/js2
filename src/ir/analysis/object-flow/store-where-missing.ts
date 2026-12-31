@@ -7,6 +7,7 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
+import { runsInOrder } from "./start-up.js";
 import { canBeFalsy, isPrimitive, type Known, type Type } from "./known.js";
 
 export interface StoreWhereMissing {
@@ -19,7 +20,7 @@ export interface StoreWhereMissing {
 }
 
 export function storeWhereMissing(statement: ts.Node): StoreWhereMissing | undefined {
-  if (!api.isIfStatement(statement) || statement.elseStatement || !api.isSourceFile(statement.parent)) return undefined;
+  if (!api.isIfStatement(statement) || statement.elseStatement || !runsInOrder(statement.parent)) return undefined;
   const test = testOf(skipOuterExpressions(statement.expression));
   const target = targetOf(statement.thenStatement);
   const path = test && pathOf(test.tested);

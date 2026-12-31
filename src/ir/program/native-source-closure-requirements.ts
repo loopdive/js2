@@ -11,9 +11,8 @@ import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
-  isProjected,
   occurrenceRows,
-  occurrencesOfKind,
+  projectedOfKind,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -220,8 +219,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
 
 /** Whether the projection calls the closure dispatcher. */
 function invokesClosure(demands: NativeStringValueDemands): boolean {
-  for (const { occurrence, instruction } of occurrencesOfKind(demands, ["call"])) {
-    if (!isProjected(demands, occurrence)) continue;
+  for (const { instruction } of projectedOfKind(demands, ["call"])) {
     const { binding } = instruction.target;
     if (binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined) return true;
   }

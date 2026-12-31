@@ -5,7 +5,7 @@ import { type InstanceType, isInstance } from "./classes.js";
 import { isDict } from "./dictionaries.js";
 import { indexed, indexType, storeElement, unpacked } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { readField, writeField } from "./instances.js";
+import { changeField, readField, writeField } from "./instances.js";
 import { boxed } from "./objects/conversions.js";
 import { withoutNothing } from "./optionals.js";
 import { typedOr } from "./objects/fallback.js";
@@ -48,14 +48,14 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
             const { initialization, self } = own;
             const { type } = initialization;
             if (!type.knows(name)) defineField(type, name, value.type, target);
-            storeField(body, self, name, value, target);
+            writeField(body, self, name, fieldValue(body, type, name, value), target);
             body.bind(initialization.keyOf(name));
           },
         };
       const object = body.value(target.object);
       return {
         read: () => readField(body, object, name, target),
-        write: (value) => storeField(body, object, name, value, target),
+        write: (value) => changeField(body, object, name, fieldValue(body, object.type, name, value), target),
       };
     }
     default:
@@ -75,10 +75,6 @@ export function objectTargetOf(body: PythonBody, target: Expression): Target {
 function defineField(type: InstanceType, name: string, first: ValueType, at: Node): void {
   if (hasOpenPlaces(type.module)) type.defineOpenField(name, foundAt(type.module, at) ?? first, at);
   else type.defineField(name, first, at);
-}
-
-function storeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Expression): void {
-  writeField(body, object, name, fieldValue(body, object.type, name, value), at);
 }
 
 function fieldValue(body: PythonBody, owner: ValueType, name: string, value: PythonValue): PythonValue {

@@ -491,6 +491,11 @@ export interface IrInstrIf extends IrInstrBase {
   readonly else: readonly IrInstr[];
   readonly elseValue: IrValueId;
   readonly rare?: RareArm;
+  /**
+   * (#10696) One arm fills a global that the program does not know of, and the condition asks whether that is done. Only
+   * the answer counts: the arm need not run if nobody reads it, and finds the same if it runs again.
+   */
+  readonly fillsCache?: true;
 }
 
 /**

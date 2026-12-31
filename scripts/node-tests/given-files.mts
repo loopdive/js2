@@ -8,11 +8,15 @@ const FIXTURE_CALL = /\bfixtures\.(path|fileURL|readSync|readKey)\(([^)]*)\)/g;
 const LITERALS = /^[\s,[\]]*(?:(?:'[^']*'|"[^"]*")[\s,[\]]*)+$/;
 const LITERAL = /'([^']*)'|"([^"]*)"/g;
 
+/** The folder of the files that Node's tests share. */
+export const fixturesOf = (checkout: string): string => join(checkout, "test/fixtures");
+
 /** The paths under `test/fixtures` that `source` names with literals. */
 function fixturesNamed(source: string): string[] {
   const named = [...source.matchAll(FIXTURE_CALL)].flatMap(([, method, list]) => {
+    // Where the test computes the name of a key, it gets the folder.
+    if (!LITERALS.test(list!)) return method === "readKey" ? ["keys"] : [];
     // An encoding can follow the path, which then names no file.
-    if (!LITERALS.test(list!)) return [];
     const parts = [...list!.matchAll(LITERAL)].map(([, single, double]) => single ?? double!);
     const isJoined = method === "path" || method === "fileURL" || list!.trimStart().startsWith("[");
     return join(method === "readKey" ? "keys" : "", ...(isJoined ? parts : parts.slice(0, 1)));
@@ -33,7 +37,7 @@ export function givenFiles(sources: readonly string[], checkout: string): Record
   const fixtures = sources
     .filter((file) => !file.endsWith(".json"))
     .flatMap((file) => fixturesNamed(readFileSync(file, "utf8")))
-    .flatMap((name) => filesAt(join(checkout, "test/fixtures", name)));
+    .flatMap((name) => filesAt(join(fixturesOf(checkout), name)));
   return Object.fromEntries(
     [...new Set([...sources, ...fixtures])].map((file) => [file, readFileSync(file, "latin1")]),
   );
