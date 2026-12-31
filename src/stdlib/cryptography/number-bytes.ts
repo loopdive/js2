@@ -8,6 +8,13 @@ export const bitsOf = (number: bigint): number => number.toString(2).length;
 export const bytesOfText = (text: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(text, (letter) => letter.charCodeAt(0));
 
+/** One letter for each byte. */
+export function textOfLatin1(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return text;
+}
+
 export function numberOfBytes(bytes: Uint8Array): bigint {
   let digits = "0x0";
   for (const byte of bytes) digits += byte.toString(16).padStart(2, "0");
