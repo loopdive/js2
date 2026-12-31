@@ -1,10 +1,11 @@
 ---
 id: 10741
 title: "child_process: spawn and fork run beside a WASI command"
-status: in-progress
+status: done
 assignee: ttraenkler/node-thread
 created: 2026-12-31
 updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: m
 feasibility: medium
@@ -46,7 +47,22 @@ the test's own file; counted with grep on 2026-12-31.
 - Requests for anything but the command itself, unknown streams or foreign processes are refused.
 - Existing tests of `selfSpawn`, `net` and `http` on WASI stay green.
 
+## Result
+
+- `spawn`, `fork`, `exec` and `execFile` start the command itself beside it. The compiled program of
+  `tests/issue-10741-child-process-program.test.ts` prints the same as in Node 24.22.3: pipes, back pressure, messages,
+  exit codes, signals, `timeout` and several children at once.
+- The host keeps the upper hand: at most 64 children with 256 streams, 1 MiB unread and unwritten per stream, no child after the end of
+  the command or of its host, none where `node --permission` allows none.
+- `src/run`: `child-broker.ts` (thread with the processes), `child-streams.ts` (their descriptors), `child-poll.ts`
+  (waiting), `child-launch.ts` (the code of a child, moved out of `thread-cluster.ts`), `command-port.ts` (the grant).
+
 ## Limits
 
 - No handles over the channel, no `cluster` across processes, no shell, no other working directory, user or group.
 - Streams of a child can be pipes, nothing, or the first three descriptors of the command.
+- `detached` is refused: a child does not outlive the command.
+- While a command waits for a child and for a socket of the host at once, it asks the host again after at most 10 ms, so
+  what comes to the socket may be seen that much later. Without a child it waits as before.
+- `process.kill` does not know the children, only their own `kill` does. Arguments and environment of a child have room
+  in 64 KiB together (`E2BIG`).

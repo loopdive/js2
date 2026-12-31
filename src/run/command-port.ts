@@ -2,6 +2,7 @@
 /** A command may start exactly its own Wasm bytes, with fresh WASI state: and wait for its end, or run beside it. */
 import type { ChildStream } from "./child-broker.js";
 import type { ChildStreams, SystemCalls } from "./child-streams.js";
+import { overVectors } from "./guest-vectors.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
 const DESCRIPTOR = 0x7fff_fffe;
@@ -74,34 +75,29 @@ function response(
 
 /** The descriptor for `exchange`, by the one-vector reads and writes of the WASI library. */
 function endpoint(exchange: (request: Uint8Array) => Uint8Array[], memory: () => WebAssembly.Memory): SystemCalls {
+  const ERROR = { busy: -10, invalid: -28 };
   let pending: Uint8Array[] = [];
-  const transfer = (writing: boolean) => (_fd: number, vectors: number, count: number, size: number) => {
-    if (count !== 1) return 28; // EINVAL
-    const { buffer } = memory();
-    const view = new DataView(buffer);
-    if (vectors < 0 || size < 0 || vectors + 8 > buffer.byteLength || size + 4 > buffer.byteLength) return 21; // EFAULT
-    const at = view.getUint32(vectors, true);
-    const length = view.getUint32(vectors + 4, true);
-    if (at + length > buffer.byteLength) return 21;
-    if (length > 65536) return 28;
-    const bytes = new Uint8Array(buffer, at, length);
-    if (writing) {
-      if (pending.length) return 10; // EBUSY
+  const transfer = (move: (bytes: Uint8Array) => number) =>
+    overVectors(memory, (_, parts) => {
+      const [bytes] = parts;
+      return bytes === undefined || parts.length > 1 || bytes.length > 65536 ? ERROR.invalid : move(bytes);
+    });
+  return {
+    fd_read: transfer((bytes) => {
+      const [first] = pending;
+      if (first === undefined) return 0;
+      const part = first.subarray(0, bytes.length);
+      bytes.set(part);
+      if (part.length === first.length) pending.shift();
+      else pending[0] = first.subarray(part.length);
+      return part.length;
+    }),
+    fd_write: transfer((bytes) => {
+      if (pending.length > 0) return ERROR.busy;
       pending = exchange(bytes);
-      view.setUint32(size, length, true);
-    } else {
-      const first = pending[0];
-      const used = Math.min(first?.length ?? 0, length);
-      if (first) {
-        bytes.set(first.subarray(0, used));
-        if (used === first.length) pending.shift();
-        else pending[0] = first.subarray(used);
-      }
-      view.setUint32(size, used, true);
-    }
-    return 0;
+      return bytes.length;
+    }),
   };
-  return { fd_read: transfer(false), fd_write: transfer(true) } as SystemCalls;
 }
 
 type Load = (name: string) => unknown;
@@ -159,7 +155,7 @@ export function commandPort(
       return denied();
     const given = kinds.flatMap((kind, index) => (index > 2 && kind === "pipe" ? [index] : []));
     const image = [headerOf({ ...child, given }), binary];
-    // The code of the child finds its image in the stream behind these.
+    // The code of the child finds its image in the stream behind these, and its lifeline after it.
     return response(streams.start({ file: execPath, args: [...args, String(kinds.length)], streams: kinds, image }));
   };
   const exchange = (bytes: Uint8Array): Uint8Array[] => {

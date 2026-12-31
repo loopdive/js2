@@ -161,7 +161,8 @@ The child receives its own arguments and guest environment, no preopened
 directories and no permission to start another copy. Its stdin is empty unless the
 command gives it a stream. Children end with the command: at most 64 run at once,
 those left when it ends are killed, and `detached` is refused. A host that runs under
-`node --permission` needs `--allow-child-process`. The runner limits
+`node --permission` needs `--allow-child-process` and
+`--allow-worker`. The runner limits
 each `spawnSync` to 30 seconds and 1 MiB of captured output. It reserves descriptor
 2147483646 and the variables `JS2_WASI_EXEC_PATH` and `JS2_WASI_SPAWN_FD` for
 this exchange over WASI. Omit `selfSpawn` to leave the descriptor unavailable.

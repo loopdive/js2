@@ -4,6 +4,7 @@ import { serveChildren } from "./child-broker.js";
 import { pollWithStreams } from "./child-poll.js";
 import { childStreams, type ChildStreams } from "./child-streams.js";
 import { type ChildCommand, type CommandPort, commandPort } from "./command-port.js";
+import { overVectors } from "./guest-vectors.js";
 import type { CommandSurroundings } from "./wasi-command.js";
 
 /** What some bundlers call to keep the names of functions, whose texts are the code below. */
@@ -24,7 +25,10 @@ export const selfPort = (
   commandPort(
     image,
     command,
-    { bootstrap: childCode(runCode), streams: childStreams(BROKER, load, pollWithStreams) },
+    {
+      bootstrap: childCode(runCode),
+      streams: childStreams(BROKER, load, { makePoll: pollWithStreams, makeMove: overVectors }),
+    },
     load,
   );
 
@@ -36,12 +40,25 @@ function givenPort({ given = [] }: ChildCommand, makeStreams: () => ChildStreams
   return { variables: {}, extend, end };
 }
 
+/** For a child: ends it with the process at the other end of `lifeline`, however that one ends and whatever this one does. */
+function endWithParent(lifeline: number, load: (name: string) => unknown): void {
+  const { Worker } = load("node:worker_threads") as typeof import("node:worker_threads");
+  const code = `const lifeline = new (require("node:net").Socket)({ fd: ${lifeline} });
+lifeline.on("error", () => {}).on("close", () => process.kill(process.pid, "SIGKILL")).resume();`;
+  new Worker(code, { eval: true, execArgv: [] }).unref();
+}
+
 /** Its header and program travel as data on the stream whose number is the argument, else on stdin. */
 const childCode = (runCode: string): string => `${NAMED}
-const input = require("node:fs").readFileSync(Number(process.argv[1] ?? 0));
+const at = Number(process.argv[1] ?? 0);
+if (at > 0) (${endWithParent})(at + 1, require);
+const input = require("node:fs").readFileSync(at);
 const split = input.indexOf(10);
 const command = JSON.parse(input.subarray(0, split).toString());
 const program = new WebAssembly.Module(input.subarray(split + 1));
-const makeStreams = () => (${childStreams})(${JSON.stringify(BROKER)}, require, ${pollWithStreams});
+const makeStreams = () => (${childStreams})(${JSON.stringify(BROKER)}, require, {
+  makePoll: ${pollWithStreams},
+  makeMove: ${overVectors},
+});
 const port = (${givenPort})(command, makeStreams);
 ${runCode}`;

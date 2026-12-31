@@ -16,7 +16,8 @@ export function pollWithStreams(
   host: SystemCall,
 ): SystemCall {
   const [CLOCK, READ] = [0, 1];
-  const [NOT_SUPPORTED, FAULT] = [58, 21];
+  const [NOT_SUPPORTED, INVALID, FAULT] = [58, 28, 21];
+  const MOST = 4096;
   const [SUBSCRIPTION_SIZE, EVENT_SIZE] = [48, 32];
   /** The longest time between two looks at the host, in milliseconds. */
   const LONGEST_PART = 10;
@@ -40,12 +41,14 @@ export function pollWithStreams(
       isAbsolute: bytes[8] === CLOCK && (bytes[40]! & 1) !== 0,
     };
   };
-  /** Asks the host for `others` without waiting. Its events are at `events` then; answers how many, or an error below 0. */
+  /** Asks the host for `others`, without a wait worth mentioning. Its events are at `events` then; answers how many, or an error below 0. */
   const askHost = (area: Uint8Array, others: readonly Subscription[], events: number, size: number): number => {
     const kept = area.slice();
     // There is room for the clock, as at least one stream of a child is in the area.
     const now = new Uint8Array(SUBSCRIPTION_SIZE);
     now[16] = 1;
+    // One millisecond: with less, the WASI of Node answers with the clock although a descriptor is ready.
+    new DataView(now.buffer).setUint32(24, 1e6, true);
     [now, ...others.map(({ bytes }) => bytes)].forEach((bytes, index) => area.set(bytes, index * SUBSCRIPTION_SIZE));
     const error = host(area.byteOffset, events, others.length + 1, size);
     area.set(kept);
@@ -69,11 +72,16 @@ export function pollWithStreams(
     )
       return FAULT;
     const area = new Uint8Array(buffer, subscriptions, count * SUBSCRIPTION_SIZE);
-    const all = Array.from({ length: count }, (_, index) => subscriptionIn(area, index));
-    const isReady = ({ kind, descriptor }: Subscription) =>
+    const view = new DataView(buffer);
+    const isReady = ({ kind, descriptor }: Pick<Subscription, "kind" | "descriptor">) =>
       kind === CLOCK ? undefined : streams.isReady(descriptor, kind === READ);
+    let hasOwn = false;
+    for (let at = subscriptions; at < subscriptions + area.length && !hasOwn; at += SUBSCRIPTION_SIZE)
+      hasOwn = isReady({ kind: view.getUint8(at + 8), descriptor: view.getUint32(at + 16, true) }) !== undefined;
+    if (!hasOwn) return host(...operands);
+    if (count > MOST) return INVALID;
+    const all = Array.from({ length: count }, (_, index) => subscriptionIn(area, index));
     const own = all.filter((one) => isReady(one) !== undefined);
-    if (own.length === 0) return host(...operands);
     if (all.some(({ isAbsolute }) => isAbsolute)) return NOT_SUPPORTED;
     const clocks = all.filter(({ kind }) => kind === CLOCK);
     const others = all.filter((one) => one.kind !== CLOCK && !own.includes(one));
@@ -89,7 +97,6 @@ export function pollWithStreams(
       streams.hear(() => found > 0 || isAnyReady(), Math.min(end, now + part));
     } while (found === 0 && !isAnyReady() && performance.now() < end);
 
-    const view = new DataView(buffer);
     const due = clocks.filter((one) => one.end <= performance.now());
     for (const { bytes, kind } of [...own.filter(isReady), ...due]) {
       const event = new Uint8Array(buffer, events + found++ * EVENT_SIZE, EVENT_SIZE).fill(0);

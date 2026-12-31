@@ -1,10 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #10741: a WASI command starts itself anew and goes on beside the child; its streams are descriptors. */
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { WASI } from "node:wasi";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { pollWithStreams } from "../src/run/child-poll.js";
+import type { SystemCall } from "../src/run/child-streams.js";
 import { type CommandSurroundings, runCommand } from "../src/threads.js";
 import { assemble } from "./native-helpers.js";
 
+const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 const [file, entry] = ["/bin/js2", "/app.js"];
 const SPAWN = 2147483646;
 
@@ -42,6 +51,27 @@ const program = (stream: number) =>
         (i32.store (i32.const 4) (i32.load (i32.const 8)))
         (drop (call $write (i32.const ${stream || 1}) (i32.const 0) (i32.const 1) (i32.const 8)))
         (br $again))))`);
+
+/** Starts itself, says what the host answered, and never ends, like its child. */
+const busyProgram = () => {
+  const request = JSON.stringify({ file, args: [file, entry, "x"], envPairs: [], streams: ["pipe", "ignore", 2] });
+  return assemble(`(module
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "args_sizes_get" (func $args (param i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 1024) "${request.replaceAll('"', "\\22")}")
+    (func (export "_start")
+      (drop (call $args (i32.const 0) (i32.const 4)))
+      (if (i32.eq (i32.load (i32.const 0)) (i32.const 1)) (then
+        (i32.store (i32.const 0) (i32.const 1024))
+        (i32.store (i32.const 4) (i32.const ${request.length}))
+        (drop (call $write (i32.const ${SPAWN}) (i32.const 0) (i32.const 1) (i32.const 8)))
+        (i32.store (i32.const 4) (i32.const 512))
+        (drop (call $read (i32.const ${SPAWN}) (i32.const 0) (i32.const 1) (i32.const 4)))
+        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))))
+      (loop $forever (br $forever))))`);
+};
 
 type Call = (...operands: number[]) => number;
 /** The calls of a command that runs, for a test in its place. */
@@ -227,6 +257,57 @@ describe("#10741 a child beside its command", () => {
     });
     expect(pids).toHaveLength(3);
     for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+  });
+
+  it("waits for a descriptor of the host and a stream of a child at once", () => {
+    const path = join(tmpdir(), `js2-10741-${process.pid}`);
+    execFileSync("mkfifo", [path]);
+    const stdin = openSync(path, "r+");
+    try {
+      const wasi = new WASI({ version: "preview1", stdin });
+      const memory = new WebAssembly.Memory({ initial: 1 });
+      wasi.finalizeBindings({ exports: { memory } });
+      const quiet = 0x4000_0000;
+      const streams = {
+        isReady: (at: number) => (at === quiet ? false : undefined),
+        hear: () => {},
+      };
+      const calls = wasi.wasiImport as Record<string, Call>;
+      const command = new Command(
+        { poll_oneoff: pollWithStreams(streams, () => memory, calls.poll_oneoff as SystemCall) },
+        memory,
+      );
+      expect(command.wait(50, 0, quiet)).toEqual([2]);
+      writeSync(stdin, "from outside");
+      expect(command.wait(20_000, 0, quiet)).toEqual([0]);
+    } finally {
+      closeSync(stdin);
+      rmSync(path);
+    }
+  });
+
+  it("starts no more when the streams of ended children are still open", async () => {
+    runAs(await program(0), (command) => {
+      const errors = Array.from({ length: 10 }, () => command.start(Array(32).fill("pipe")).error);
+      expect(errors).toEqual([...Array(8).fill(undefined), -11, -11]);
+    });
+  });
+
+  it("ends a child that is busy when its host is killed", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "js2-10741-"));
+    onTestFinished(() => rmSync(folder, { recursive: true }));
+    writeFileSync(join(folder, "busy.wasm"), await busyProgram());
+    const script = `import { readFileSync } from "node:fs";
+      import { runCommand } from ${JSON.stringify(new URL("../src/threads.ts", import.meta.url).href)};
+      runCommand(readFileSync("busy.wasm"), { args: ["${entry}"], selfSpawn: "${file}" });`;
+    const child = spawn(process.execPath, ["--no-warnings", "--import", tsx, "--input-type=module", "-e", script], {
+      cwd: folder,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const { pid } = JSON.parse(String(await new Promise((done) => child.stdout.once("data", done)))) as { pid: number };
+    expect(process.kill(pid, 0)).toBe(true);
+    child.kill("SIGKILL");
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"), 10_000);
   });
 
   it("starts none where the process of the host may not", async () => {

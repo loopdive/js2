@@ -6,6 +6,7 @@
  */
 import type { BrokerNews, BrokerRequest, StartedProcess } from "./child-broker.js";
 import type { pollWithStreams } from "./child-poll.js";
+import type { overVectors } from "./guest-vectors.js";
 
 export type SystemCall = (...operands: number[]) => number;
 export type SystemCalls = Record<string, SystemCall>;
@@ -31,14 +32,16 @@ export interface ChildStreams {
 export function childStreams(
   code: string,
   load: (name: string) => unknown,
-  makePoll: typeof pollWithStreams,
+  { makePoll, makeMove }: { makePoll: typeof pollWithStreams; makeMove: typeof overVectors },
 ): ChildStreams {
   const threads = load("node:worker_threads") as typeof import("node:worker_threads");
-  const ERROR = { again: 6, fault: 21, brokenPipe: 64, connectionReset: 15 };
+  const ERROR = { again: -6, brokenPipe: -64, connectionReset: -15 };
   /** By the names of the system, as the broker answers them. */
-  const REFUSED = { noPermission: -13, noAnswer: -110 };
+  const REFUSED = { noProcess: -3, noPermission: -13, noAnswer: -110 };
   const FIRST = 0x4000_0000;
   const MOST_UNWRITTEN = 1024 * 1024;
+  /** What one write counts beside its bytes, as a message takes room too. */
+  const MESSAGE = 256;
   /** How long the thread may take to answer, in milliseconds. */
   const LONGEST_ANSWER = 30_000;
 
@@ -95,7 +98,7 @@ export function childStreams(
     if (stream === undefined) return;
     if ("bytes" in one) {
       if (!stream.isClosed) stream.unread.push(one.bytes);
-    } else if ("written" in one) stream.unwritten -= one.written;
+    } else if ("written" in one) stream.unwritten -= one.written + MESSAGE;
     else if (one.outcome === "end") stream.outcome ??= "end";
     else if (one.outcome === "unwritable") stream.isUnwritable = true;
     else fail(stream);
@@ -120,24 +123,7 @@ export function childStreams(
     return answer ?? { error: REFUSED.noAnswer };
   };
 
-  /** The parts of the memory that `count` vectors name; undefined where one is not in it, or `size` is not. */
-  const partsOf = (vectors: number, count: number, size: number): Uint8Array[] | undefined => {
-    const { buffer } = memory();
-    if (vectors + 8 * count > buffer.byteLength || size + 4 > buffer.byteLength) return undefined;
-    const words = new DataView(buffer, vectors, 8 * count);
-    const parts: Uint8Array[] = [];
-    for (let at = 0; at < words.byteLength; at += 8) {
-      const [from, length] = [words.getUint32(at, true), words.getUint32(at + 4, true)];
-      if (from + length > buffer.byteLength) return undefined;
-      parts.push(new Uint8Array(buffer, from, length));
-    }
-    return parts;
-  };
-  const answerSize = (size: number, moved: number): number => {
-    new DataView(memory().buffer).setUint32(size, moved, true);
-    return 0;
-  };
-  const read = (at: number, { unread, outcome }: Stream, parts: readonly Uint8Array[], size: number): number => {
+  const read = (at: number, { unread, outcome }: Stream, parts: readonly Uint8Array[]): number => {
     if (unread.length === 0 && outcome === undefined) return ERROR.again;
     if (unread.length === 0 && outcome === "error") return ERROR.connectionReset;
     let taken = 0;
@@ -152,32 +138,34 @@ export function childStreams(
         else unread[0] = first.subarray(bytes.length);
       }
     if (taken > 0) ask({ at, taken });
-    return answerSize(size, taken);
+    return taken;
   };
-  const write = (at: number, stream: Stream, parts: readonly Uint8Array[], size: number): number => {
+  const write = (at: number, stream: Stream, parts: readonly Uint8Array[]): number => {
     if (stream.isUnwritable) return ERROR.brokenPipe;
     const room = MOST_UNWRITTEN - stream.unwritten;
     if (room <= 0) return ERROR.again;
+    const size = parts.reduce((sum, { length }) => sum + length, 0);
+    if (size === 0) return 0;
+    const bytes = new Uint8Array(Math.min(size, room));
     let written = 0;
     for (const part of parts) {
-      const bytes = part.slice(0, room - written);
-      if (bytes.length === 0) continue;
-      ask({ at, write: bytes });
-      written += bytes.length;
+      const taken = part.subarray(0, bytes.length - written);
+      bytes.set(taken, written);
+      written += taken.length;
     }
-    stream.unwritten += written;
-    return answerSize(size, written);
+    ask({ at, write: bytes });
+    stream.unwritten += written + MESSAGE;
+    return written;
   };
   /** The call that moves bytes, where `move` does it for these streams. */
-  const moving =
-    (host: SystemCall, move: typeof read): SystemCall =>
-    (at, vectors, count, size, ...more) => {
-      const stream = opened(at!);
-      if (stream === undefined) return host(at!, vectors!, count!, size!, ...more);
+  const moving = (host: SystemCall, move: typeof read): SystemCall => {
+    const own = makeMove(memory, (at, parts) => move(at, streams.get(at)!, parts));
+    return (at, ...operands) => {
+      if (opened(at!) === undefined) return host(at!, ...operands);
       hear(() => true);
-      const parts = partsOf(vectors! >>> 0, count! >>> 0, size! >>> 0);
-      return parts === undefined ? ERROR.fault : move(at!, stream, parts, size! >>> 0);
+      return own(at!, ...operands);
     };
+  };
   const leaving =
     (host: SystemCall, leave: "end" | "close"): SystemCall =>
     (at, ...operands) => {
@@ -197,7 +185,8 @@ export function childStreams(
       const first = next;
       const { permission } = load("node:process") as { permission?: { has(scope: string): boolean } };
       // A thread does not have the restrictions of its process.
-      if (permission && !permission.has("child")) return { error: REFUSED.noPermission, first };
+      if (permission && !(permission.has("child") && permission.has("worker")))
+        return { error: REFUSED.noPermission, first };
       hasChildren = true;
       next += process.streams.length + 1;
       for (let at = first; at < next; at++) add(at);
@@ -205,7 +194,7 @@ export function childStreams(
       if (started.error) for (let at = first; at < next; at++) streams.delete(at);
       return { ...started, first };
     },
-    kill: (pid, signal) => answerTo({ kill: pid, signal }).error ?? 0,
+    kill: (pid, signal) => (hasChildren ? answerTo({ kill: pid, signal }).error! : REFUSED.noProcess),
     adopt(descriptor) {
       add(descriptor);
       ask({ adopt: descriptor, at: descriptor });

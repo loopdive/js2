@@ -7,13 +7,13 @@
 const { library } = requireBuiltin;
 const { HostStream } = library.internalBinding("net/host-stream");
 const { denySpawn } = library.internalBinding("process/denial");
-const { UV_ENOENT, UV_ENOTSUP, UV_EOF } = library.internalBinding("uv");
+const { UV_E2BIG, UV_ENOENT, UV_ENOTSUP, UV_EOF } = library.internalBinding("uv");
 const { readBytes, writeBytes, encode, decode, BYTES_SIZE } = library.internalBinding("wasi");
 
 /** What the host answers. */
 function ask(question) {
   const request = encode(JSON.stringify(question));
-  if (request.length > BYTES_SIZE) throw new RangeError("child process request too large");
+  if (request.length > BYTES_SIZE) return { error: UV_E2BIG, out: 0, err: 0 };
   writeBytes(library.spawnDescriptor, request);
   return JSON.parse(decode(readBytes(library.spawnDescriptor, BYTES_SIZE)));
 }

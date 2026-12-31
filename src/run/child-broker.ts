@@ -47,8 +47,10 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
   /** As much as the command may leave unread before the other side has to wait. */
   const MOST_UNREAD = 1024 * 1024;
   const MOST_PROCESSES = 64;
+  /** Those of ended processes count until the command closes them. */
+  const MOST_STREAMS = 256;
   const TOO_MANY = -11;
-  const NO_SUCH_PROCESS = -3;
+  const [NO_SUCH_PROCESS, INVALID] = [-3, -22];
   interface Served {
     readonly stream: Socket;
     unread: number;
@@ -64,7 +66,7 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
     Atomics.notify(news, 0);
   };
   process.on("uncaughtException", () => tell({ isBroken: true }));
-  const errorOf = (reason: unknown): number => (reason as NodeJS.ErrnoException).errno ?? -1;
+  const errorOf = (reason: unknown): number => (reason as NodeJS.ErrnoException).errno ?? INVALID;
 
   const serve = (at: number, stream: Socket): void => {
     const served = { stream, unread: 0, isLeft: false };
@@ -80,11 +82,11 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
     stream.on("error", () => tell({ at, outcome: "error" }));
   };
   const start = ({ file, args, streams: kinds, first, image }: StartedProcess): void => {
-    if (processes.size >= MOST_PROCESSES) {
+    if (processes.size >= MOST_PROCESSES || streams.size + kinds.length > MOST_STREAMS) {
       tell({ error: TOO_MANY });
       return;
     }
-    const child = spawn(file, args, { env: {}, stdio: [...kinds, "pipe"] });
+    const child = spawn(file, args, { env: {}, stdio: [...kinds, "pipe", "pipe"] });
     const { pid, stdio } = child;
     child.on("error", (reason) => {
       if (pid === undefined) tell({ error: errorOf(reason) });
@@ -93,9 +95,9 @@ export function serveChildren(port: MessagePort, news: Int32Array, load: (name: 
     processes.set(pid, child);
     const [ending, piped] = [first + kinds.length, kinds.flatMap((kind, index) => (kind === "pipe" ? [index] : []))];
     for (const index of piped) serve(first + index, stdio[index] as Socket);
-    const feed = stdio[kinds.length] as Socket;
+    const [feed, lifeline] = stdio.slice(kinds.length) as [Socket, Socket];
     // It may end before it has read all.
-    feed.on("error", () => {});
+    for (const stream of [feed, lifeline]) stream.on("error", () => {});
     for (const part of image) feed.write(part);
     feed.end();
     child.on("exit", (status, signal) => {
