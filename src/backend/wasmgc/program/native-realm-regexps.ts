@@ -21,7 +21,10 @@ export function reserveRealmRegExps(
   const { key, intrinsics } = pack.requirements.description;
   const { literals: regexpLiterals, words } = pack.strings.regexp ?? {};
   const regexpUses = {
-    test: features.includes("js.object.regexp-match") || features.includes("js.object.try-regexp-test"),
+    test:
+      features.includes("js.object.regexp-match") ||
+      features.includes("js.object.try-regexp-test") ||
+      features.includes("js.object.plain-regexp-test"),
     exec: features.includes("js.object.regexp-exec"),
     split: features.includes("js.object.regexp-split"),
     replace: features.includes("js.object.regexp-replace"),

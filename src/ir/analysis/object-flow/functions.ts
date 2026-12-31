@@ -38,7 +38,7 @@ import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { CallContext, Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
-import { isStoredAsPrototype } from "./start-up.js";
+import { isAlwaysRunBy, isStoredAsPrototype, statementOf } from "./start-up.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -282,7 +282,7 @@ export class Functions {
   }
 
   #plainPrototype(node: ts.Node, above = this.flow.builtIns.prototype("Object")): AbstractObject {
-    return this.flow.objectAt(node, "prototype", { name: OBJECT, prototype: above });
+    return this.flow.objectAt(node, "prototype", { name: OBJECT, prototype: above, isPrototype: true });
   }
 
   #givePrototype(node: ts.Node, object: AbstractObject, above?: Known): void {
@@ -365,6 +365,18 @@ export class Functions {
   /** The call of the context runs its function, and once. */
   readonly isRunOnce = ({ fn, call }: CallContext): boolean => this.isOnlyCallee(call, fn);
 
+  /**
+   * Whether the start-up code evaluates `expression` once and for certain, or undefined where it never can: as all that
+   * a statement at the top of the file does, or one of a function that such a statement calls.
+   */
+  runsAtStart(expression: ts.Node): boolean | undefined {
+    const statement = statementOf(expression);
+    if (!statement || api.isSourceFile(statement.parent)) return statement && true;
+    const context = this.flow.contexts.at(expression);
+    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
+    return statementOf(context.call)?.parent === context.statement.parent && this.isRunOnce(context);
+  }
+
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {
     if (api.isNewExpression(at)) return this.#isJust(at.expression, fn);
@@ -382,7 +394,7 @@ export class Functions {
   #isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
     const node = skipOuterExpressions(callee);
     const { types, open: unknown } = this.flow.valueAt(node);
-    const [found, ...others] = [...types].filter((type) => !isNullish(type));
+    const [found, ...others] = [...types].filter((type) => !isPrimitive(type));
     if (unknown || others.length > 0 || typeof found !== "object" || found.origin.at !== fn) return false;
     if (!api.isPropertyAccessExpression(node)) return !api.isElementAccessExpression(node);
     if (node.questionDotToken) return false;

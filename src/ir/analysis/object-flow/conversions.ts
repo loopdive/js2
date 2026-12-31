@@ -5,7 +5,7 @@
 import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-error-family.js";
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
-import { join, keep, type Known, NONE, objectsOf, type Type } from "./known.js";
+import { isArray, join, keep, type Known, NONE, objectsOf, STRING, type Type } from "./known.js";
 import {
   type AbstractObject,
   ANY,
@@ -83,6 +83,9 @@ const isOnlyArray = ({ types, open }: Known): boolean =>
 
 const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
 
+/** Whether the value can be a struct or a vector: a function and the prototype that it starts with are not. */
+const hasLayout = (type: Type): boolean => isNoFunction(type) && (typeof type === "string" || !type.isPrototype);
+
 const JOIN = "Array.prototype.join";
 
 /**
@@ -96,8 +99,9 @@ export const joinedBy = (path: string, self: Known): Known =>
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
-  // It reads no text of a function that gets the properties. Any other object keeps the general layout.
-  if (path === "Object.defineProperties") return join(keep(argument(args, 0), isNoFunction), argumentsFrom(args, 1));
+  // They read nothing of the object that gets the properties. One that could have another layout keeps the general one.
+  if (path === "Object.defineProperty" || path === "Object.defineProperties")
+    return join(keep(argument(args, 0), hasLayout), argumentsFrom(args, 1));
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
@@ -147,6 +151,28 @@ export class Conversions {
     if (builtIn === undefined) return;
     this.#given.add(keep(values, (type) => typeof type === "string" || !makesText(builtIn, type)));
     if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+  }
+
+  /** (#9698) The language makes `result` of the values: `LeadingKeys.makeText`. */
+  makeText(values: Known, result: Known = STRING, sum?: ts.BinaryExpression): void {
+    this.flow.leadingKeys.makeText(this.#partsOf(values), join(result, this.#elementsOf(result)), sum);
+  }
+
+  #elementsOf(values: Known): Known {
+    return join(
+      ...objectsOf(values)
+        .filter(isArray)
+        .map((array) => array.indexed()),
+    );
+  }
+
+  /** What such a text can have of the values: the elements of an array, and what a conversion method of the file gives. */
+  #partsOf(values: Known): Known {
+    const objects = objectsOf(values).filter(({ isBuiltIn }) => !isBuiltIn);
+    const methods = objects.flatMap((object) =>
+      [...CONVERTING, SYMBOL].flatMap((name) => objectsOf(object.added(name))),
+    );
+    return join(values, this.#elementsOf(values), ...methods.map((method) => this.#resultsOf(method)));
   }
 
   /** Each of the functions gives what `target` gives. */

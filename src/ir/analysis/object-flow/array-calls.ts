@@ -7,7 +7,7 @@ import { type ArrayMethod, arrayMethodAt, isSearching, isVisiting, mostArguments
 import { areFunctions } from "./array-uses.js";
 import { onlyBuiltIn } from "./only-built-in.js";
 import type { KnownTypes } from "./known-types.js";
-import { isNumber, isPrimitive, objectsOf, type Type } from "./known.js";
+import { isNumber, isPrimitive, isText, objectsOf, type Type } from "./known.js";
 
 type Arguments = readonly ts.Expression[];
 
@@ -56,4 +56,4 @@ const areOnly = (args: Arguments, isSuch: (type: Type) => boolean, known: KnownT
   });
 
 const isObject = (type: Type): boolean => !isPrimitive(type);
-const isSeparator = (type: Type): boolean => type === "string" || type === "undefined";
+const isSeparator = (type: Type): boolean => isText(type) || type === "undefined";

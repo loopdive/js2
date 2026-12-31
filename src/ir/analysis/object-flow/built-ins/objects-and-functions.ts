@@ -2,6 +2,7 @@
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
 import type ts from "typescript";
+import { AFTER_THE_FILE } from "../clock.js";
 import {
   BOOLEAN,
   From,
@@ -18,8 +19,19 @@ import {
   STRING,
   Reason,
 } from "../known.js";
+import { textsOf } from "../listed-names.js";
 import type { Machine } from "../machine.js";
-import { type Accessor, ANY, argument, type Arguments, argumentsFrom, type Key, UNKNOWN_KEYS } from "../objects.js";
+import {
+  type AbstractObject,
+  type Accessor,
+  ANY,
+  argument,
+  type Arguments,
+  argumentsFrom,
+  type Key,
+  oneObject,
+  UNKNOWN_KEYS,
+} from "../objects.js";
 import { sharedIn } from "../provenance.js";
 import { type Call, first, type Row } from "./calls.js";
 
@@ -41,28 +53,57 @@ function property(call: Call, key: Key, self?: Known): Known {
   );
 }
 
-function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
+/** The property that a define gives `target`, and certainly has given it from the moment `since` on. */
+interface Defined {
+  readonly target: Known;
+  readonly key: Key;
+  readonly since: number;
+}
+
+/** They throw where they cannot define the property. */
+const DEFINES = ["Object.defineProperty", "Object.defineProperties", "Object.create"] as const;
+
+/** (#9698) The moment from which on what the call defines is certainly there: for one object, by the start-up code. */
+function definedSince({ at, in: { machine } }: Call, target: Known): number {
+  const { clock, functions } = machine;
+  const isDefine = DEFINES.some((path) => functions.isOnlyCallee(at, path));
+  return isDefine && oneObject(present(target)) && functions.runsAtStart(at) ? clock.stores : AFTER_THE_FILE;
+}
+
+function defineProperty({ at, in: { machine } }: Call, { target, key, since }: Defined, descriptor: Known): void {
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
   for (const object of machine.outside.changed(target, key))
     typeof key === "string" ? object.fix(key) : object.freeze();
-  for (const accessor of ["get", "set"] as const)
-    machine.defineAccessor(target, key, accessor, present(machine.read(descriptor, accessor, at)), at);
+  for (const accessor of ["get", "set"] as const) {
+    const fn = machine.read(descriptor, accessor, at);
+    const own = present(fn);
+    const isCertain = !fn.open && own.types.size === fn.types.size;
+    machine.defineAccessor(target, key, accessor, own, at, isCertain ? since : AFTER_THE_FILE);
+  }
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
+  const since = definedSince(call, target);
+  const one = oneObject(descriptors);
   for (const object of objectsOf(descriptors))
-    for (const key of object.names() ?? UNKNOWN_KEYS)
-      defineProperty(call, target, key, call.in.machine.read(only(object), key, call.at));
-  if (descriptors.open) defineProperty(call, target, ANY, openPart(descriptors));
+    for (const key of object.names() ?? UNKNOWN_KEYS) {
+      const isCertain = object === one && typeof key === "string" && object.isAlways(key) && !object.isFixed(key);
+      const defined: Defined = { target, key, since: isCertain ? since : AFTER_THE_FILE };
+      defineProperty(call, defined, call.in.machine.read(only(object), key, call.at));
+    }
+  if (descriptors.open) defineProperty(call, { target, key: ANY, since: AFTER_THE_FILE }, openPart(descriptors));
 }
 
 const defineOne =
   (path: string, result: (call: Call) => Known): Row =>
   (call) => {
     const { machine } = call.in;
-    forKeys(path, call, (key) => defineProperty(call, first(call), machine.ownKey(key), argument(call.args, 2)));
+    const target = first(call);
+    const keys = keysOf(path, call, 1);
+    const since = keys.length === 1 ? definedSince(call, target) : AFTER_THE_FILE;
+    for (const key of keys) defineProperty(call, { target, key: machine.ownKey(key), since }, argument(call.args, 2));
     return result(call);
   };
 
@@ -122,7 +163,10 @@ function descriptor(call: Call, keys: readonly Key[]): Known {
 }
 
 const ownValues = (call: Call): Known => property(call, ANY);
-const names: Row = (call) => call.in.array(call.at, STRING);
+const names =
+  (namesOf: (object: AbstractObject) => ReadonlySet<Key> | undefined): Row =>
+  (call) =>
+    call.in.array(call.at, join(...objectsOf(first(call)).map((object) => textsOf(namesOf(object))), STRING));
 
 /** Later stores can fail. */
 const freeze = (call: Call): Known => {
@@ -223,8 +267,8 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Object.getPrototypeOf": getPrototype,
   "Object.setPrototypeOf": setPrototype(first),
-  "Object.keys": names,
-  "Object.getOwnPropertyNames": names,
+  "Object.keys": names((object) => object.spelledKeys()),
+  "Object.getOwnPropertyNames": names((object) => object.ownKeys()),
   "Object.getOwnPropertySymbols": (call) => call.in.array(call.at, only("symbol")),
   "Object.values": (call) => call.in.array(call.at, ownValues(call)),
   "Object.entries": (call) => call.in.array(call.at, call.in.pair(call.at, STRING, ownValues(call))),
@@ -266,7 +310,7 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
   },
   "Reflect.setPrototypeOf": setPrototype(() => BOOLEAN),
   "JSON.parse": ({ args, at, in: { machine } }) => {
-    machine.parseJson();
+    machine.leadingKeys.parseJson();
     machine.outside.handOutLoose(argumentsFrom(args, 0));
     const revived = machine.call(
       argument(args, 1),

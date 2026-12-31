@@ -14,7 +14,7 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { throwIfNullish } from "./present-values.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
-import type { SealedCallable } from "./sealed-callables.js";
+import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
 import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
@@ -47,8 +47,11 @@ const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, 
   fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
 
 /** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
+/** Who has homes: a constructor of structs, or (#9698) the code of one that `new` runs directly on general objects. */
+export type HomeOwner = SealedConstructor | SealedSource;
+
 export interface SealedHomes {
-  prototype(maker: SealedConstructor): IrGlobalRef | undefined;
+  prototype(maker: HomeOwner): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
 }
 
@@ -84,6 +87,8 @@ interface Alternative {
 
 /** The operations at an access whose receiver has a struct. An element access always gives the dynamic value of its `key`. */
 export interface MemberSite {
+  /** (#9698) Its read finds the element without the value of the key. */
+  readonly knowsKey?: boolean;
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
   readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;

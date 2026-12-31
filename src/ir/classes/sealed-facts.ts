@@ -20,6 +20,8 @@ import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/o
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
+import { type KnownCallees, knownCallees } from "./known-callees.js";
+import { generalConstruction } from "./general-constructions.js";
 import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
@@ -118,6 +120,8 @@ export interface SealedView {
    */
   readonly mixedCalls: ReadonlySet<ts.CallExpression>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
+  /** (#9698) The code that a `new` runs directly on a general object. */
+  readonly generalConstructions: ReadonlyMap<ts.Node, SealedCallable>;
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
@@ -133,6 +137,7 @@ export interface SealedView {
   constantOf(read: ConstantRead): number | undefined;
   /** (#9530) Whether every use of what the private name refers to reaches a struct. */
   isFixed(name: ts.PrivateIdentifier): boolean;
+  readonly callees: KnownCallees;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
 }
@@ -239,7 +244,12 @@ function factsWith(
       !open && !isBoxed && [...types].every(isBound);
     return calls.every((call) => !call || isObject(call));
   };
-  const code = { receivesObject, replacesBody, privateNames };
+  const code: CodeFacts = {
+    receivesObject,
+    replacesBody,
+    privateNames,
+    isStruct: (object) => constructors.of(object) !== undefined,
+  };
   const constructors = new SealedConstructors(
     known,
     layouts,
@@ -365,6 +375,12 @@ function factsWith(
     };
   };
 
+  const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
+    const instance = runsDirectly(node) ? instanceAt(node) : undefined;
+    if (!instance || constructors.of(instance)) return undefined;
+    return generalConstruction(node, instance, makerOf(instance)!, known, callables);
+  };
+
   const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
     const object = literalAt(node);
     return object && constructors.of(object);
@@ -375,9 +391,9 @@ function factsWith(
   const viewIn = (context: Context | undefined, places: Places): SealedView => {
     const { accesses, parts, fields, constructions, literals, calls, addends, instanceTests } = places;
     const here =
-      <K, V>(get: (of: K) => V) =>
-      (of: K): V =>
-        contexts.within(context, () => get(of));
+      <A extends unknown[], V>(get: (...of: A) => V) =>
+      (...of: A): V =>
+        contexts.within(context, () => get(...of));
     const typeOf = here(layouts.typeOf);
     return {
       accesses: new Map<ts.Node, SealedAccess>([
@@ -389,6 +405,7 @@ function factsWith(
       mixedCalls: new Set(calls.filter(here(isMixed))),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
+      generalConstructions: found(constructions, here(generalConstructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
@@ -415,6 +432,7 @@ function factsWith(
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
+      callees: knownCallees(known, here),
     };
   };
   const all = viewIn(undefined, places);
@@ -427,7 +445,7 @@ function factsWith(
     if (context) addBodies(view);
     if (before) addBody(before);
   };
-  const addBodies = ({ accesses, calls, constructions, addends }: SealedView): void => {
+  const addBodies = ({ accesses, calls, constructions, generalConstructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
@@ -435,7 +453,8 @@ function factsWith(
       ...getters.values(),
       ...setters.values(),
     ]);
-    for (const callable of [...called, ...constructing, ...running]) addBody(callable);
+    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...running])
+      addBody(callable);
   };
   addBodies(all);
   const receiverAt = (node: Access | ts.BindingElement): Known | undefined => {

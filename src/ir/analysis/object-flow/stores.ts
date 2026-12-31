@@ -6,10 +6,9 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNullish, join, type Known, objectsOf, only, orDefault, UNDEFINED } from "./known.js";
-import type { Cell, Key } from "./objects.js";
+import { isNullish, join, type Known, objectsOf, only, orDefault, present, UNDEFINED } from "./known.js";
+import { type Cell, type Key, oneObject } from "./objects.js";
 import type { Certainty } from "./property-values.js";
-import { isAlwaysRunBy, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -52,28 +51,21 @@ export class Stores {
     const certainty = this.#certaintyOf(node);
     if (certainty === undefined || node.name.text === "__proto__") return;
     // A store in undefined or null throws, and nothing runs after it.
-    const [object, ...others] = [...into.types].filter((type) => !isNullish(type));
-    const isOne = !into.open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
+    const isOne = oneObject(present(into)) !== undefined;
     for (const each of objectsOf(into)) each.settle(node.name.text, isOne && certainty);
   }
 
   /** What the start-up code makes certain of `target`, or undefined where the code there never does. */
   #certaintyOf(target: ts.Node): Certainty | false | undefined {
     if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
-    const { contexts, functions } = this.evaluation.flow;
-    const statement = statementOf(target);
-    if (!statement || api.isSourceFile(statement.parent)) return statement && "stored";
-    const context = contexts.at(target);
-    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
-    const isRun = statementOf(context.call)?.parent === context.statement.parent && functions.isRunOnce(context);
-    return isRun && "stored";
+    return this.evaluation.flow.functions.runsAtStart(target) && "stored";
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
     this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
-      for (const object of objectsOf(into)) object.definesItself(key, false);
+      for (const object of objectsOf(into)) object.definesItself(key);
   }
 
   /** A store through `super` goes into `this`. */

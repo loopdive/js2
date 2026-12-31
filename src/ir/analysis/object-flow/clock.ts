@@ -10,6 +10,8 @@ import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import type { Turn } from "./start-up.js";
 
+/** Before any code can see the object that something belongs to. */
+export const WITH_THE_OBJECT = Number.NEGATIVE_INFINITY;
 export const BEFORE_THE_FILE = -1;
 export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;
 

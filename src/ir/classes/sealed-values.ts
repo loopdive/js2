@@ -14,6 +14,7 @@ import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../c
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
+  BOOLEAN,
   CARRIER,
   F64,
   type HiddenStorage,
@@ -94,6 +95,10 @@ function referenceOf(
   const storage = content === undefined ? undefined : references.get(builder, content);
   return storage && { content: content!, storage };
 }
+
+/** (#9698) How the reference that `value` was made of is stored; undefined where it is known as none. */
+export const referenceStorage = (builder: IrFunctionBuilder, value: IrValueId): ReferenceStorage | undefined =>
+  referenceOf(builder, value)?.storage;
 
 /** The reference that `value` was made of, where its null, if it can be that, stands for undefined. */
 export function referenceIn(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
@@ -351,7 +356,7 @@ export function sameReference(
 ): IrValueId | undefined {
   const [left, right] = [referenceOf(builder, one), referenceOf(builder, other)];
   if (!left || !right) return undefined;
-  const isSame = () => builder.emitBinary("ref.eq", left.content, right.content, I32);
+  const isSame = () => builder.emitBinary("ref.eq", left.content, right.content, BOOLEAN);
   if (![left, right].some(({ storage }) => storage.absent === "both"))
     return isLoose || agreeOnNull(left.storage.absent, right.storage.absent) ? isSame() : undefined;
   if (!isLoose) return undefined;
@@ -359,11 +364,11 @@ export function sameReference(
     builder.emitIfElseValue(
       knownNullish(builder, one)!,
       () => knownNullish(builder, other)!,
-      () => builder.emitConst({ kind: "i32", value: 0 }, I32),
-      I32,
+      () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN),
+      BOOLEAN,
     );
   const same = isSame();
-  return builder.emitIfElseValue(same, () => same, areNullish, I32);
+  return builder.emitIfElseValue(same, () => same, areNullish, BOOLEAN);
 }
 
 /** Whether `value` is an instance of `shape`, or of any sealed constructor where that is the header. */

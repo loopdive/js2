@@ -17,6 +17,7 @@ import {
   isNothing,
   join,
   type Known,
+  leadingText,
   logical,
   NONE,
   NUMBER,
@@ -48,7 +49,8 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, leadingKeysIn, spelledKeys } from "./keys.js";
+import { keysOfType, spelledKeys } from "./keys.js";
+import { leadingKeysIn } from "./leading-keys.js";
 import { nameInList } from "./listed-names.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
@@ -227,8 +229,10 @@ export class Evaluation {
     // (#9943) `modules[names(modules)[0]]`, as esbuild calls a CommonJS module.
     const names = !unknown && node ? nameInList(node, this) : undefined;
     const texts: readonly Key[] = names ? [...names] : node && this.#endsInDigit(node) ? [NUMBERED] : [ANY];
-    const ofType = (type: Type): readonly Key[] => (type === "string" ? texts : keysOfType(type));
-    return unknown ? [ANY] : [...new Set([...types].flatMap(ofType))];
+    const ofUnknown = (): readonly Key[] => [ANY, ...this.flow.leadingKeys.ofUnknown()];
+    const ofType = (type: Type): readonly Key[] =>
+      typeof type !== "string" ? ofUnknown() : type === "string" ? texts : keysOfType(type);
+    return unknown ? ofUnknown() : [...new Set([...types].flatMap(ofType))];
   }
 
   /** (#10154) `x + i`, where `i` is an int32: a number, or a text to which the digits of `i` are added. */
@@ -289,7 +293,9 @@ export class Evaluation {
       return this.flow.builtIns.array(node, ...listed, more ?? NONE);
     }
     if (api.isTemplateExpression(node)) {
-      for (const { expression } of node.templateSpans) this.flow.conversions.addOperands(this.expression(expression));
+      const parts = join(...node.templateSpans.map(({ expression }) => this.expression(expression)));
+      this.flow.conversions.addOperands(parts);
+      this.flow.conversions.makeText(parts);
       return STRING;
     }
     if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
@@ -307,9 +313,10 @@ export class Evaluation {
     if (api.isNumericLiteral(node)) return literal(node);
     if (api.isBigIntLiteral(node)) return only("bigint");
     if (api.isStringLiteralLike(node)) {
-      const given = leadingKeysIn(node);
-      for (const key of given?.keys ?? []) this.flow.giveKey(key, given!.source);
-      return STRING;
+      // An audit asks for itself which keys lead on.
+      const given = this.flow.audit ? undefined : leadingKeysIn(node);
+      for (const key of given?.keys ?? []) this.flow.leadingKeys.give(key, given!.reach);
+      return given?.reach === "open" ? leadingText(given.keys[0]!) : STRING;
     }
     if (api.isRegularExpressionLiteral(node))
       return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
@@ -466,6 +473,7 @@ export class Evaluation {
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
     const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
+    if (isPlus) this.flow.conversions.makeText(join(a, b), STRING, node);
     const value = shortCircuit
       ? logical(shortCircuit, a, b)
       : isPlus

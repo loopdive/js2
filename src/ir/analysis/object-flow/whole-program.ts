@@ -86,7 +86,7 @@ function objectStaticUse(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions,
-): "absent" | "stable" | "unknown" {
+): "absent" | "stable" | "unknown" | "undecided" {
   // The value bridge uses Object.keys for the host. Only a use in the program can benefit from this audit.
   if (
     !sources.some(
@@ -96,7 +96,8 @@ function objectStaticUse(
   )
     return "absent";
   const audit = new Audit(assumptions.guardsKeys);
-  if (!knownTypesInTime(entry, checker, { ...assumptions, audit })) return "unknown";
+  // (#9698) An audit that gives up has found no key that leads on, as in a program that does not ask for one.
+  if (!knownTypesInTime(entry, checker, { ...assumptions, audit })) return "undecided";
   return audit.findings.some((f) => f.kind === "change" || f.kind === "code" || f.kind === "pass")
     ? "unknown"
     : "stable";
@@ -123,7 +124,7 @@ function lastRun(
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
-      if (statics === "unknown") state[0].giveKey("constructor", "text");
+      if (statics === "unknown") state[0].leadingKeys.give("constructor", "all");
       hasLayouts &&= arePossible(...state);
       return true;
     };

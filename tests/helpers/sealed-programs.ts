@@ -139,7 +139,7 @@ const answerOf = async (source: string, claims: Claims, options?: object): Promi
   answerIn(await binaryOf(source, claims, options));
 
 /** What the compiled `test()` gives. */
-async function answerIn(binary: Uint8Array): Promise<string> {
+export async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";

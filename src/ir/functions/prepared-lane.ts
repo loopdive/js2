@@ -37,13 +37,19 @@ export interface SpeculativeHost {
   readonly objectEnvironment?: unknown;
 }
 
+/** (#9698) What stands for `this` where a probe looks at it as a general object: nothing where it is a struct. */
+export function receiverToProbe(scope: SpeculativeHost["scope"]): ScopeBinding | undefined {
+  const receiver = scope.get("this");
+  return receiver?.kind === "local" && receiver.isStruct ? undefined : receiver;
+}
+
 /**
  * The dynamic `this` such a probe may read before the statements it stands for. Each probe decides for itself whether
  * a `with` object environment rules it out.
  */
 export function speculativeReceiver(host: SpeculativeHost): IrValueId | undefined {
   if (host.sourceMap || host.noEarlyReturn || !onPreparedDynamicLane(host.resolver)) return;
-  const receiver = host.scope.get("this");
+  const receiver = receiverToProbe(host.scope);
   if (receiver?.kind === "local" && receiver.type.kind === "dynamic") return receiver.value;
 }
 

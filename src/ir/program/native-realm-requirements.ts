@@ -789,6 +789,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.regexp-disown",
       "js.object.regexp-global",
       "js.object.try-regexp-test",
+      "js.object.plain-regexp-test",
       "js.object.own-regexp-method",
       "js.object.regexp-start",
       ...REGEXP_MATCH_CONTRACTS,
@@ -803,7 +804,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         },
         {
           name: "RegExp",
-          creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
+          creates: (use) =>
+            ["js.object.try-regexp-test", "js.object.plain-regexp-test", "js.object.own-regexp-method"].includes(
+              use.feature,
+            ),
           always: ["test", "exec"],
         },
       ]),

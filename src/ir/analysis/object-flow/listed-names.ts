@@ -4,7 +4,7 @@ import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNothing, isNullish, isPrimitive, type Known } from "./known.js";
+import { isNothing, isNullish, isPrimitive, join, type Known, LEADING_KEYS, leadingText, STRING } from "./known.js";
 import { INDEX, isIndex, type Key } from "./objects.js";
 
 /** Every key that `for … in` can give, or undefined where the file does not spell them all; `INDEX` for the indexes. */
@@ -27,6 +27,10 @@ export function enumerated(value: Known): Set<Key> | undefined {
   };
   return visit(value) ? keys : undefined;
 }
+
+/** (#9698) The texts that code gets which goes through `names`, or through some that the file does not spell. */
+export const textsOf = (names: ReadonlySet<Key> | undefined): Known =>
+  join(STRING, ...LEADING_KEYS.filter((key) => names?.has(key)).map(leadingText));
 
 const LISTS_NAMES: ReadonlySet<ts.Node | string> = new Set(["Object.keys", "Object.getOwnPropertyNames"]);
 

@@ -2167,6 +2167,8 @@ type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
 export type ScopeBinding =
   | {
       kind: "local";
+      /** (#9698) `this` of a body for direct calls, where it is a struct. */
+      readonly isStruct?: boolean;
       value: IrValueId;
       type: IrType;
       stringEncoding?: Encoding;
@@ -6114,7 +6116,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
     const site = cx.resolver?.sealedSites?.member(expr);
-    if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
+    if (site) return site.read(cx.builder, carrier, site.knowsKey ? undefined : lowerSiteKey(arg, cx));
     return ts.isStringLiteralLike(arg)
       ? dynamicNamedPropertyRead(carrier, arg.text, cx)
       : cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
@@ -10111,19 +10113,8 @@ function coerceLoopCondToBool(
   demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: ${loopKind} condition must be bool in ${cx.funcName}`);
 }
 
-/** Try the checked scalar prefix before the source's ordinary loop. Its result proves a terminal read or EOF. */
-function emitAsciiPrefixBeforeLoop(
-  stmt: ts.WhileStatement,
-  cx: LowerCtx,
-  body: readonly IrInstr[],
-): IrValueId | undefined {
-  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  return emitAsciiPrefixPlan(cx.builder, stmt, cx.scope, cx.noEarlyReturn ? null : cx.returnType, body);
-}
-
 /** On a proved switch exit the cursor already holds the pending source position. */
 function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrValueId {
-  const b = cx.builder;
   const original = () => coerceLoopCondToBool(lowerExpr(stmt.expression, cx, IR_I32), stmt.expression, cx, "while");
   const receiver = cx.scope.get("this");
   const plan =
@@ -10131,7 +10122,7 @@ function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrVal
       ? planAsciiSwitch(stmt)
       : undefined;
   if (!plan || receiver?.kind !== "local") return original();
-  return lowerAsciiSwitchPlan(b, receiver.value, plan, original);
+  return lowerAsciiSwitchPlan(cx, receiver, plan, original);
 }
 
 function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
@@ -10164,7 +10155,7 @@ function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
     lowerStmt(stmt.statement, bodyCx);
   });
-  const complete = emitAsciiPrefixBeforeLoop(stmt, loopCx, bodyInstrs);
+  const complete = emitAsciiPrefixPlan(stmt, loopCx, bodyInstrs);
   const condValue = condResult;
   const emitLoop = () =>
     loopCx.builder.emitWhileLoop({
@@ -15154,7 +15145,8 @@ function liftSealedBody(
   builder.openBlock();
   scaffoldBinding(sourceScope, fn, () => {
     const { self, parameters } = enterSealedBody(builder, signature, inputs);
-    if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
+    const isStruct = signature.self?.kind === "reference";
+    if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic(), isStruct });
     if (before) runBody(builder, before, self, parameters);
     bindSealedParameters(fn, signature, parameters, inner, mutableParameter);
   });

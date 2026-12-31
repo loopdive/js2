@@ -597,6 +597,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, EXTERNAL],
     [BOOLEAN],
   ),
+  "js.object.plain-regexp-test": declaration("js.object.plain-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
   "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
@@ -612,6 +613,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
       ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
       ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
     ],
+    [I32],
+  ),
+  "js.object.scan-ascii": declaration(
+    "js.object.scan-ascii",
+    [EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
   "js.object.scan-ascii-terminator": declaration(

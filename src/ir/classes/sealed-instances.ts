@@ -14,6 +14,7 @@ import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import type { GeneralConstructionSite } from "./general-constructions.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
 import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
@@ -177,6 +178,7 @@ export interface SealedSites {
   numericOf(expr: ts.Expression): "number" | "optional" | undefined;
   constantOf: SealedView["constantOf"];
   isInitialized: SealedView["isInitialized"];
+  readonly callees: SealedView["callees"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /**
@@ -198,6 +200,7 @@ export interface SealedSites {
   ): SlotStorage | undefined;
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
+  generalConstruction(expr: ts.NewExpression): GeneralConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
   /** (#10028) */
   readonly typedArrays: TypedArrayStructs;
@@ -220,6 +223,11 @@ export function sealedSites(
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
     new SealedMember(accesses.get(access)!, shapes, homes, bodies).present().read(builder, receiver),
   );
+  /** Whether the read runs no code. */
+  const isSlotRead = (node: ts.Node): boolean => {
+    const { hasOtherReceivers = true, getters } = accesses.get(node) ?? {};
+    return !hasOtherReceivers && getters?.size === 0;
+  };
   return {
     call: (call, builder, source) =>
       lowerCall(call, builder, source) ??
@@ -233,7 +241,7 @@ export function sealedSites(
       if (access) return new SealedMember(access, shapes, homes, bodies);
       if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
-      if (array) return new ProvenArrayMember(node, array, shapes);
+      if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
       return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
     },
     isStructInCall: (call, builder, receiver) =>
@@ -268,6 +276,7 @@ export function sealedSites(
     },
     constantOf: facts.constantOf,
     isInitialized: facts.isInitialized,
+    callees: facts.callees,
     numericOf(expr) {
       const { kind, nullable } = facts.typeOf(expr);
       if (kind !== "int32" && kind !== "number") return undefined;
@@ -298,6 +307,11 @@ export function sealedSites(
         body && ((builder, instance, given) => runBody(builder, body, instance, given));
       const prototypeHome = homes.prototype(maker);
       return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
+    },
+    generalConstruction(node) {
+      const callable = facts.generalConstructions.get(node);
+      const prototypeHome = callable && homes.prototype(callable.fn);
+      return prototypeHome && { body: bodies.get(callable)!, prototypeHome };
     },
   };
 }

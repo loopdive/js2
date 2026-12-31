@@ -6,8 +6,10 @@ import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { isDeleteOperand, isStoreTarget, stripParens } from "../../shared/binding-writes.js";
 import { isSearching, isVisiting } from "../analysis/object-flow/array-methods.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
+import { binary, propertyRead } from "../analysis/property-patterns.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { throwIfNullish } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
@@ -62,15 +64,23 @@ export class ProvenArrayMember implements MemberSite {
   readonly #isLength: boolean;
   /** The index that the access spells, where the array has it at any time. */
   readonly #presentIndex: number | undefined;
+  /** (#9698) How far before the end the element is that a read of `a[a.length - n]` finds. */
+  readonly #fromEnd: number | undefined;
 
   constructor(
     access: ts.Node,
     private readonly array: SealedArray,
     private readonly shapes: SealedShapes,
+    isSlotRead: (access: ts.Node) => boolean,
   ) {
     this.#isLength = ts.isPropertyAccessExpression(access);
     const index = spelledIndex(access);
     this.#presentIndex = index >= 0 && index < array.leastLength ? index : undefined;
+    this.#fromEnd = ts.isElementAccessExpression(access) ? distanceFromEnd(access, isSlotRead) : undefined;
+  }
+
+  get knowsKey(): boolean {
+    return this.#fromEnd !== undefined;
   }
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
@@ -79,7 +89,8 @@ export class ProvenArrayMember implements MemberSite {
 
   /** Null stays what it is, and does not become 0. */
   #genericKey(builder: IrFunctionBuilder, key: IrValueId | undefined): IrValueId {
-    if (this.#isLength) return lengthKey(builder);
+    // `a[a.length - 1]` looks for the length first.
+    if (this.#isLength || this.knowsKey) return lengthKey(builder);
     return isNumberAlone(builder, key!) ? elementKey(builder, key!).generic() : boxed(builder, key!);
   }
 
@@ -93,6 +104,7 @@ export class ProvenArrayMember implements MemberSite {
     if (this.#isLength) return array.length();
     const { elements } = array;
     if (this.#presentIndex !== undefined) return elements.from(array.readPresent(this.#presentIndex));
+    if (this.#fromEnd !== undefined) return elements.from(array.readFromEnd(this.#fromEnd));
     const own = () => array.read(elementKey(builder, key!));
     if (isNumberAlone(builder, key!) || builder.numberContent(key!) !== undefined) return elements.from(own());
     // Nothing is stored under null.
@@ -117,6 +129,24 @@ export class ProvenArrayMember implements MemberSite {
     if (this.#presentIndex !== undefined) array.writePresent(this.#presentIndex, content);
     else array.write(elementKey(builder, key!), content);
   }
+}
+
+/** The `n` of `a[a.length - n]`, a read that evaluates nothing between the two times it finds the array. */
+function distanceFromEnd(
+  access: ts.ElementAccessExpression,
+  isSlotRead: (access: ts.Node) => boolean,
+): number | undefined {
+  const difference = binary(access.argumentExpression, ts.SyntaxKind.MinusToken);
+  const length = propertyRead(difference?.left);
+  const distance = (difference && i32LiteralValue(difference.right)) ?? 0;
+  const isSame = (one: ts.Expression, other: ts.Expression): boolean => {
+    if (ts.isIdentifier(one)) return ts.isIdentifier(other) && one.text === other.text;
+    if (one.kind === ts.SyntaxKind.ThisKeyword) return other.kind === one.kind;
+    const [read, again] = [propertyRead(one), propertyRead(other)];
+    return read !== undefined && read.key === again?.key && isSlotRead(one) && isSame(read.owner, again.owner);
+  };
+  const isOwnEnd = length?.key === "length" && distance > 0 && isSame(stripParens(access.expression), length.owner);
+  return isOwnEnd && !isStoreTarget(access) && !isDeleteOperand(access) ? distance : undefined;
 }
 
 /** The call of a method on such an array, or undefined where it is another call. */

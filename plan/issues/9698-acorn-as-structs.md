@@ -1,0 +1,96 @@
+---
+id: 9698
+title: "Acorn's parser and tokens are structs in the unchanged source"
+status: done
+sprint: current
+created: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
+priority: high
+horizon: l
+feasibility: hard
+reasoning_effort: high
+task_type: performance
+area: ir
+goal: performance
+related: [8948, 9117, 9512, 9943, 10022, 10037, 10134, 10577]
+---
+
+# #9698 — Acorn's parser and tokens are structs in the unchanged source
+
+## Problem
+
+The object flow (#8944) and the structs for sealed constructors (#8948) serve programs such as Octane's. In Acorn as it is
+published, `Parser`, `Position`, `TokContext` and four other constructors stayed general objects, so `this.pos` was a
+lookup in a table. Each of these was enough to give a constructor up:
+
+| What Acorn does | What the analysis said |
+| --- | --- |
+| `Object.defineProperties(Parser.prototype, prototypeAccessors)` | an accessor can come at any time |
+| `keywords[word]`, while an error message elsewhere is `"constructor"` | `this.type` can be `Object` |
+| `if (startPos) this.pos = startPos`, where nobody passes `startPos` | `this.pos` can be `undefined` |
+| a bounded audit of `Object` that did not finish | every computed key can be `constructor` |
+
+## Measured
+
+Best time to parse the 230 KB of the benchmark, V8's own time is about 9.5 ms on this machine (Node 25, four to nine
+processes per build in turn, wasm-opt as published):
+
+| | main c3ff185da | with this change | |
+| --- | --- | --- | --- |
+| linear memory | 18.0 ms, 2.03 MB | 13.9 ms, 1.58 MB | 23 % faster |
+| WasmGC | 20.5 ms, 2.24 MB | 14.6 ms, 1.96 MB | 28 % faster |
+
+Each step left out alone, medians against the whole (14.1 and 14.9 ms):
+
+| Step | linear | WasmGC |
+| --- | --- | --- |
+| one call for the scans of words, blanks and texts | +2.4 | +2.4 |
+| the entries of `this.options` kept in the struct | +1.0 | +0.9 |
+| `new Node(…)` runs its code directly | +0.5 | +0.6 |
+| the position of a field where most records agree | +0.4 | +0.3 |
+| `pattern.test(word)` without the check of the protocol | +0.2 | +0.2 |
+
+## Implementation Plan
+
+**What the analysis knows (`src/ir/analysis/object-flow/`)**
+
+- An accessor has a moment like a value (`clock.ts`, `objects.ts`): one that the start-up code certainly defines before
+  any instance exists is part of the prototype. `Functions.runsAtStart` answers for `Object.defineProperty` and
+  `defineProperties`, whose descriptors can be a table that later statements fill.
+- `leading-keys.ts` (new; the rule was split over `keys.ts` and `program-flow.ts`): the texts `"constructor"` and
+  `"__proto__"` have a type of their own beside `"string"`, which goes where the text goes. A computed key reaches
+  `Object.prototype.constructor` only where its type says so. Before, one such text anywhere gave it to every key. A text
+  made of such a one (`+`, a template, any function of the language) gives it to every key, as before. The type does not
+  leave the analysis (`KnownTypes` strips it). As before (#9943), a text that the program puts together from other pieces
+  or cuts out of a longer one is not followed.
+- `tested-values.ts`: code behind a condition that nothing passes adds nothing.
+- `whole-program.ts`: an audit that gives up says nothing about `constructor`, instead of everything.
+
+**What the lowering does with it (`src/ir/classes/`, `src/ir/strings/`)**
+
+- `known-callees.ts` (new): the questions about a callee that several lowerings ask.
+- `f.call(self, …)` of a function of the program calls it (`function-object-lowering.ts`).
+- A function runs directly although it has a name of its own that it does not use, and through its object where it reads
+  general objects through `this`, as the backends remember their layouts only there (`forCall`).
+- `general-constructions.ts` (new): `new F(…)` runs F's code directly on a general object with F's prototype.
+- `typed-scan.ts` (new) with the body `js.object.scan-ascii`: the loops that `ascii-prefix-loop.ts` recognises, for a
+  receiver that is a struct. The facts replace the checks that the general scans make when they run.
+- `a[a.length - n]` reads the last elements without looking for the array twice.
+- `switch` over instances compares references.
+
+**What the WasmGC passes do (`src/backend/wasmgc/program/`)**
+
+- `kept-field-entries.ts` (new): a struct that holds a general object keeps the entries of it that are read often.
+- `receiver-layout.ts`: the pass also runs where few methods read general objects through `this`, but the program has many
+  such reads elsewhere. The records' memory of a prototype chain without setters comes from this pass.
+- `compact-record-sites.ts`: finds the constructor of a record behind the direct construction.
+
+Acceptance:
+
+1. Acorn's syntax tree has the same hash as in V8, on both backends, and the times above.
+2. `tests/issue-9698-*.test.ts` compare programs with the JS engine: accessors on prototypes, the texts, `call`, scans,
+   constructions, kept entries, patterns. The programs also change what the facts rely on.
+3. Octane and the packages of the npm corpus answer as before and are not slower.
+4. Quality: one question per fact (`KnownCallees`, `LeadingKeys`), the scans share `ascii-prefix-loop.ts` with the general
+   ones, `from-ast.ts` gets shorter.

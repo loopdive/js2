@@ -11,7 +11,7 @@ import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { isPrimitive, join, type Known, NONE, only, withoutLeadingTexts } from "./known.js";
 import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
 import { isOnlyInt32 } from "./numbers.js";
@@ -233,14 +233,14 @@ function knownTypesOf(
     flow,
     sources: modules.sources,
     covers: (node) => modules.sources.has(node.getSourceFile()),
-    expression: (node) => evaluation.valueHere(node),
+    expression: (node) => withoutLeadingTexts(evaluation.valueHere(node)),
     keysOf: (node) => evaluation.keysHere(node.argumentExpression),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
         return isBinding(node) ? names.declared(node) : undefined;
       };
-      return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
+      return withoutLeadingTexts(join(...flow.contexts.each(node, declared).map((known) => known ?? NONE)));
     },
     declarationOf(name) {
       const symbol = evaluation.symbolOf(name);

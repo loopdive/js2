@@ -157,6 +157,8 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  /** The language makes it together with a function, as its `prototype`. */
+  readonly isPrototype?: boolean;
   /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
   readonly isOneOfMany?: boolean;
   /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
@@ -189,6 +191,7 @@ export class AbstractObject {
   readonly #state: Fact;
   readonly #properties: PropertyValues;
   readonly #accessors: Record<Accessor, Map<string, Cell>> = { get: new Map(), set: new Map() };
+  readonly #accessorsSince = new Map<string, number>();
   /** Values stored under an index or, where `#elementKey` says so, a name that ends in a digit. */
   readonly elements: Cell;
   #elementKey: typeof INDEX | typeof NUMBERED = INDEX;
@@ -198,8 +201,8 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
-  /** Whether every definition of the property is certain, where there is one. */
-  readonly #defined = new Map<string, boolean>();
+  /** The names that code creates in the object itself. */
+  readonly #defined = new Set<string>();
   #start?: Fields;
   readonly #removed = new Set<Key>();
   readonly #fixed = new Set<string>();
@@ -253,6 +256,10 @@ export class AbstractObject {
 
   get isBuiltIn(): boolean {
     return this.shape.isBuiltIn === true;
+  }
+
+  get isPrototype(): boolean {
+    return this.shape.isPrototype === true;
   }
 
   get isOneOfMany(): boolean {
@@ -329,27 +336,28 @@ export class AbstractObject {
     return this.#shortest === Number.POSITIVE_INFINITY ? undefined : this.#shortest;
   }
 
-  define(accessor: Accessor, key: Key, fn: Known, at: ts.Node): void {
+  /** `since`: the moment from which on the object certainly has the accessor. */
+  define(accessor: Accessor, key: Key, fn: Known, at: ts.Node, since: number): void {
     if (isNothing(fn)) return;
-    const cell = this.#cellIn(this.#accessors[accessor], typeof key === "string" ? key : "");
+    const name = typeof key === "string" ? key : "";
+    const cell = this.#cellIn(this.#accessors[accessor], name);
     cell.add(fn);
+    this.#accessorsSince.set(name, Math.max(since, this.#accessorsSince.get(name) ?? since));
     this.progress.work?.defines(cell, fn, key, at);
   }
 
-  /**
-   * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
-   * `isCertain`: the code can create no other one instead.
-   */
-  definesItself(name: string, isCertain: boolean): void {
-    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
+  /** (#9698) The moment from which on the object certainly has all of its accessors under `name`. */
+  accessorsSince(name: string): number {
+    return this.#accessorsSince.get(name) ?? AFTER_THE_FILE;
+  }
+
+  /** Code creates the property in the object itself, also where a prototype has an accessor that a store would run. */
+  definesItself(name: string): void {
+    this.#defined.add(name);
   }
 
   isDefined(name: string): boolean {
     return this.#defined.has(name);
-  }
-
-  isDefinedForCertain(name: string): boolean {
-    return this.#defined.get(name) === true;
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */

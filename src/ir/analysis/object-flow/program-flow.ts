@@ -12,12 +12,12 @@ import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
-import { Clock } from "./clock.js";
+import { AFTER_THE_FILE, Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
-import { Fact, Growth } from "./facts.js";
+import { Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
-import type { KeySource, LeadingKey } from "./keys.js";
+import { LeadingKeys } from "./leading-keys.js";
 import {
   From,
   isNullish,
@@ -110,11 +110,7 @@ export class ProgramFlow implements Machine {
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
   readonly #runningThen: { elements: Cell; object: AbstractObject }[] = [];
-  /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
-  readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
-  readonly #keyGiven = new Fact(this.growth);
-  /** (#10163) Only then does a key count that a JSON text has. */
-  #parsesJson = false;
+  readonly leadingKeys = new LeadingKeys(this.growth);
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -194,32 +190,13 @@ export class ProgramFlow implements Machine {
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
     if (this.audit) return this.audit.canLeadAway(key);
-    return this.isGiven("__proto__");
-  }
-
-  /** Whether a key that the file does not spell in the access can be this one. */
-  isGiven(key: LeadingKey): boolean {
-    this.#keyGiven.read();
-    return this.#givenKeys.text.has(key) || (this.#parsesJson && this.#givenKeys["JSON text"].has(key));
-  }
-
-  giveKey(key: LeadingKey, source: KeySource): void {
-    const given = this.#givenKeys[source];
-    if (given.has(key)) return;
-    given.add(key);
-    this.#keyGiven.changed();
-  }
-
-  parseJson(): void {
-    if (this.#parsesJson) return;
-    this.#parsesJson = true;
-    if (this.#givenKeys["JSON text"].size > 0) this.#keyGiven.changed();
+    return this.leadingKeys.canBe("__proto__");
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.giveKey(key, "text");
+    this.leadingKeys.give(key, "all");
     return ANY;
   }
 
@@ -378,12 +355,19 @@ export class ProgramFlow implements Machine {
     if (object.isBuiltIn && !this.audit && this.#canBePrototype(ANY)) this.outside.handOutLoose(value);
   }
 
-  /** The objects get an accessor. */
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
+  /** The objects get an accessor, which they certainly have from the moment `since` on. */
+  defineAccessor(
+    into: Known,
+    key: Key,
+    accessor: Accessor,
+    fn: Known,
+    at: ts.Node,
+    since: number = AFTER_THE_FILE,
+  ): void {
     if (accessor === "get") this.builtIns.noteGetter(key, fn);
     const places = this.outside.changed(into, key);
     if (isPrivate(key)) places.push(this.outside.privateNames);
-    for (const object of places) object.define(accessor, key, fn, at);
+    for (const object of places) object.define(accessor, key, fn, at, since);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
   }
@@ -473,7 +457,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
       // As in `globalThis.JSON.parse(text)`.
-      this.parseJson();
+      this.leadingKeys.parseJson();
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));

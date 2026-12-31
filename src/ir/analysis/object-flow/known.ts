@@ -83,6 +83,18 @@ export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
 
+/** The keys that lead from an ordinary object to one of the language. */
+export const LEADING_KEYS = ["__proto__", "constructor"] as const;
+export type LeadingKey = (typeof LEADING_KEYS)[number];
+/** (#9698) The type that a text has beside "string" where it can be one of them, and which it is. */
+const LEADING_TEXTS: ReadonlyMap<Type, LeadingKey> = new Map(LEADING_KEYS.map((key) => [`"${key}"`, key]));
+export const leadingText = (key: LeadingKey): Known => only("string", `"${key}"`);
+export const leadingKeyOf = (type: Type): LeadingKey | undefined => LEADING_TEXTS.get(type);
+export const isText = (type: Type): boolean => type === "string" || LEADING_TEXTS.has(type);
+/** What is known of the value, where nobody asks which text it is. */
+export const withoutLeadingTexts = (known: Known): Known =>
+  [...known.types].some((type) => LEADING_TEXTS.has(type)) ? keep(known, (type) => !LEADING_TEXTS.has(type)) : known;
+
 const PRIMITIVES: ReadonlySet<Type> = new Set([
   "number",
   "int32",
@@ -92,6 +104,7 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
   "null",
   "bigint",
   "symbol",
+  ...LEADING_TEXTS.keys(),
 ]);
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
@@ -154,14 +167,14 @@ export function arithmetic(left: Known, right: Known): Known {
   return keep(numeric(left), (type) => other.types.has(type));
 }
 
-export const isString = ({ types, open }: Known): boolean => !open && types.size === 1 && types.has("string");
+export const isString = (known: Known): boolean => onlyHolds(known, isText);
 
 /** What `+` converts one operand to before it adds. */
 function addend({ types, open }: Known): Known {
   if (open) return join(STRING, NUMERIC);
   return join(
     ...[...types].map((type) =>
-      type === "string" ? STRING : PRIMITIVES.has(type) ? numeric(only(type)) : join(STRING, NUMERIC),
+      isText(type) ? STRING : PRIMITIVES.has(type) ? numeric(only(type)) : join(STRING, NUMERIC),
     ),
   );
 }
@@ -190,6 +203,7 @@ export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
   boolean: "Boolean",
   bigint: "BigInt",
   symbol: "Symbol",
+  ...Object.fromEntries([...LEADING_TEXTS.keys()].map((type) => [type, "String"])),
 };
 
 /** `value`, with what `initializer` gives in place of undefined. */

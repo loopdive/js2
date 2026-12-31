@@ -5,10 +5,11 @@ import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
 import type { Conversions } from "./conversions.js";
+import type { Functions } from "./functions.js";
 import type { Known } from "./known.js";
 import type { Growth } from "./facts.js";
 import type { CallLimit } from "./call-limit.js";
-import type { LeadingKey } from "./keys.js";
+import type { LeadingKeys } from "./leading-keys.js";
 import type { AbstractObject, Accessor, Arguments, Cell, Key, Shape } from "./objects.js";
 import type { Outside } from "./outside.js";
 
@@ -16,6 +17,7 @@ import type { Outside } from "./outside.js";
 export interface Machine {
   readonly growth: Growth;
   readonly clock: Clock;
+  readonly functions: Pick<Functions, "isOnlyCallee" | "runsAtStart">;
   cell(): Cell;
   /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
   cellAt(at: ts.Node, role: string): Cell;
@@ -32,12 +34,10 @@ export interface Machine {
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
+  /** `since`: the moment from which on the objects certainly have it; without one, they never do for certain. */
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node, since?: number): void;
   ownKey(key: Key): Key;
-  /** Whether a key that the file does not spell can be this one. */
-  isGiven(key: LeadingKey): boolean;
-  /** The program can parse a JSON text. */
-  parseJson(): void;
+  readonly leadingKeys: Pick<LeadingKeys, "canBe" | "parseJson">;
   remove(from: Known, key: Key): void;
   list(values: Known, reason: string, at: ts.Node): void;
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void;
@@ -58,7 +58,7 @@ export interface Machine {
   readonly limit: CallLimit;
   /** Everything that a `throw` or a rejection hands on. */
   readonly thrown: { add(value: Known): void } & Known;
-  readonly conversions: Pick<Conversions, "addOperands" | "answersAs">;
+  readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "makeText">;
   readonly outside: Pick<
     Outside,
     "anything" | "call" | "changed" | "has" | "leaves" | "touch" | "handOutLoose" | "mayStore"

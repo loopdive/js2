@@ -8,6 +8,7 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { objectsOf, present } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
@@ -78,17 +79,11 @@ export function sealedInvocations(
     return !open && types.size === 1 && types.has(known.flow.functions.activation(fn).all);
   };
 
-  const builtInAt = (callee: ts.Expression): unknown => {
-    const { types, open } = known.expression(callee);
-    const [found, ...others] = types;
-    return !open && others.length === 0 && typeof found === "object" && found.isBuiltIn ? found.origin.at : undefined;
-  };
-
-  /** `f(…)`, `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
+  /** `f(…)`, `o.m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
     if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
-    const path = builtInAt(callee);
+    const path = onlyBuiltIn(known.expression(callee));
     const [self, ...others] = args;
     const method = skipOuterExpressions(callee.expression);
     if (path === "Function.prototype.call") return { callee: method, self, args: others, isPlain: false };
@@ -98,13 +93,10 @@ export function sealedInvocations(
   };
 
   /** What a call runs whose every receiver keeps its method, or nothing where one is not known. */
-  const targetsOf = ({
-    key,
-    receivers,
-    hasOtherReceivers,
-  }: Pick<SealedAccess, "key" | "receivers" | "hasOtherReceivers">):
-    | Pick<SealedCall, "targets" | "lacksMethod">
-    | undefined => {
+  const targetsOf = (
+    { key, receivers, hasOtherReceivers }: Pick<SealedAccess, "key" | "receivers" | "hasOtherReceivers">,
+    bodyOf: Callables["of"],
+  ): Pick<SealedCall, "targets" | "lacksMethod"> | undefined => {
     if (hasOtherReceivers || !receivers.every(({ kept }) => kept.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
     let isStoredLater = false;
@@ -119,7 +111,7 @@ export function sealedInvocations(
     const hasOthers = byFunction.delete("none");
     const lacksMethod = isStoredLater ? "until stored" : hasOthers ? "on others" : "never";
     const targets = [...byFunction].flatMap(([fn, makers]) => {
-      const callable = fn && fn !== "none" && callables.of(fn);
+      const callable = fn && fn !== "none" && bodyOf(fn);
       return callable ? [{ receivers: makers, callable }] : [];
     });
     return targets.length > 0 && targets.length === byFunction.size ? { targets, lacksMethod } : undefined;
@@ -146,7 +138,7 @@ export function sealedInvocations(
 
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
     const fn = steadyObject(callee, known);
-    const callable = fn && functionOf({ types: new Set([fn]) }) && callables.of(fn);
+    const callable = fn && functionOf({ types: new Set([fn]) }) && callables.forCall(fn);
     if (!callable) return undefined;
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
@@ -170,7 +162,7 @@ export function sealedInvocations(
     if (!isAccess(callee)) return steadyCall(form);
     if (callee.questionDotToken) return undefined;
     const access = accessAt(callee);
-    const run = access && targetsOf(access);
+    const run = access && targetsOf(access, callables.forCall);
     if (!run) return steadyCall(form);
     // `undefined.call(…)` throws before it evaluates its arguments.
     if (!isPlain && run.lacksMethod !== "never") return undefined;
@@ -182,7 +174,7 @@ export function sealedInvocations(
     );
     for (const instance of instances) constructors.reach(instance, "toString");
     const receivers = instances.map((instance) => constructors.of(instance)!);
-    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;
+    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false }, callables.of)?.targets;
   };
   return { call: callAt, addend };
 }

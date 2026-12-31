@@ -36,10 +36,11 @@ function isSilent(node: ts.Expression, known: KnownTypes): boolean {
   if (node.kind === api.SyntaxKind.ThisKeyword) return !api.findAncestor(node, api.isConstructorDeclaration);
   if (api.isIdentifier(node)) {
     const declaration = known.declarationOf(node);
-    // A `let`, a `const` or a class throws where it is read too early.
+    // A `let`, a `const` or a class throws where its declaration has not run yet.
     return (
       declaration !== undefined &&
-      (api.isFunctionDeclaration(declaration) ||
+      (known.isInitialized(node) ||
+        api.isFunctionDeclaration(declaration) ||
         (api.isVariableDeclaration(declaration) &&
           api.isVariableDeclarationList(declaration.parent) &&
           isVarDeclarationList(declaration.parent)))
