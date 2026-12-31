@@ -4,8 +4,8 @@ const GONE = 2 ** 40;
 
 /**
  * Dictionaries, written in Python without types (`generic.ts`). The parts of one (`_parts`): the keys and the values in the
- * order in which they came, the hash of each key, a table of places in these lists plus 1, open addressed, and two
- * numbers (`STATE` in `dictionaries.ts`): how many entries there are, and behind which place none is left. An entry that is gone has the hash `GONE`.
+ * order in which they came, the hash of each key, a table of places in these lists plus 1, open addressed, and three
+ * numbers: how many entries there are, behind which place none is left, and before which one none is. An entry that is gone has the hash `GONE`.
  */
 export const DICTIONARIES = `
 def _find(d, key, hash):
@@ -51,6 +51,7 @@ def _tidy(d):
         table.append(0)
     for place in range(live):
         _note(table, hashes[place], place)
+    state[2] = 0
 
 def _set(d, key, value):
     hash = _hash(key)
@@ -157,6 +158,7 @@ def clear(d):
         table[slot] = 0
     state[0] = 0
     state[1] = 0
+    state[2] = 0
 
 def _places(d, count, step):
     keys, values, hashes, table, state = _parts(d)

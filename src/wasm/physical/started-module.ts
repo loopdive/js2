@@ -28,6 +28,8 @@ export interface StartLimits {
 export interface ModuleStart extends StartLimits {
   /** Instantiates a module. Answers nothing when it does not start. */
   readonly run: (module: PackedStorage) => StartedModule | undefined;
+  /** (#10749) `module` with the start to run, where that is not its own. */
+  readonly entered?: <M extends PackedStorage>(module: M) => M;
 }
 
 /** A few tenths of a second, at most a few seconds, and a third of the module's size, within bounds. */
@@ -183,7 +185,7 @@ const [I32_CONST, I64_CONST] = [opNumber("i32.const"), opNumber("i64.const")];
 /** Hears what else code names, each as often as it does. */
 export interface NamedByCode {
   /** `by`: the index of the function, unless the code was only given to `look`. */
-  global?(index: number, by?: number): void;
+  global?(index: number, by: number | undefined, isWritten: boolean): void;
   /** An `i32.const` or an `i64.const`. */
   integer?(value: number | bigint): void;
   /** Any instruction, by its row. */
@@ -241,8 +243,9 @@ export class LiveCode {
       else if (op === CALL || op === RETURN_CALL || op === FUNCTION) this.reach(code.word(row, 0));
       else if (op === GLOBAL_GET || op === GLOBAL_SET) {
         const operand = code.word(row, 0);
-        if (op === GLOBAL_SET) this.#written.add(operand);
-        this.#named.global?.(operand, by);
+        const isWritten = op === GLOBAL_SET;
+        if (isWritten) this.#written.add(operand);
+        this.#named.global?.(operand, by, isWritten);
       } else if (op === I32_CONST || op === I64_CONST) this.#named.integer?.(code.operand(row, 0));
       else if (INDIRECT.includes(op))
         for (const target of this.#tables.get(this.#types[code.word(row, 0)]!) ?? []) this.reach(target);

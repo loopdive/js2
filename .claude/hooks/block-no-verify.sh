@@ -77,7 +77,9 @@ timeout. CI runs all of them regardless.
 If the fast gate itself fails, FIX IT rather than bypassing:
   - `check:func-budget` failing  -> split the function, or grant an allowance
     under `func-budget-allow:` in the frontmatter of THIS change's issue file.
-  - `check:loc-budget` failing   -> same, via `loc-budget-allow:`.
+  - `check:loc-budget` failing   -> same, via `loc-budget-allow:`; for a layer,
+    take as many code lines out of the same layer as you add, or grant the
+    number with its reason under `layer-budget-allow-<layer>:`.
   - prettier/biome failing       -> `npx prettier --write <files>`.
 
 `git push --no-verify` is NOT blocked — that one is sanctioned (the pre-push
