@@ -107,6 +107,8 @@ Object.assign(
   { Argon2Job: undefined, KmacJob: undefined, setEngine: undefined },
   { kKeyVariantAES_OCB_128: undefined, kKeyVariantAES_OCB_192: undefined, kKeyVariantAES_OCB_256: undefined },
 );
+// Those of TLS, which js2 does not have.
+module.exports.startLoadingCertificatesOffThread = () => {};
 absent(module.exports, [
   "AESCipherJob",
   "ChaCha20Poly1305CipherJob",
@@ -126,6 +128,7 @@ absent(module.exports, [
   "NamedKeyPairGenJob",
   "RSACipherJob",
   "RsaKeyPairGenJob",
+  "SecureContext",
   "Sign",
   "SignJob",
   "TurboShakeJob",
@@ -133,11 +136,18 @@ absent(module.exports, [
   "certExportChallenge",
   "certExportPublicKey",
   "certVerifySpkac",
+  "getBundledRootCertificates",
+  "getCertificateCompressionAlgorithms",
   "getCipherInfo",
+  "getExtraCACertificates",
+  "getSSLCiphers",
+  "getSystemCACertificates",
+  "getUserRootCertificates",
   "parsePKCS12",
   "privateDecrypt",
   "privateEncrypt",
   "publicDecrypt",
   "publicEncrypt",
+  "resetRootCertStore",
   "setFipsCrypto",
 ]);

@@ -9,6 +9,7 @@ import {
   ARRAY,
   From,
   BOOLEAN,
+  isArray,
   isNothing,
   isNullish,
   isNumber,
@@ -21,6 +22,7 @@ import {
   OBJECT,
   objectsOf,
   only,
+  onlyHolds,
   open,
   openPart,
   ownObjects,
@@ -65,6 +67,7 @@ import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
+import { isPrintCall } from "./printing.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
@@ -85,6 +88,9 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
   ),
   ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
 ]);
+
+/** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
+const JOINS_ARRAYS = "Array.prototype.concat";
 
 /** Begins the path of the function behind an accessor. */
 const GETTER = "get ";
@@ -471,10 +477,14 @@ export class BuiltIns {
     return open(`built-in property ${name}`, this.source, From.given);
   }
 
+  /** An array for which `concat` makes a plain one, and not what a constructor of the file gives. */
+  readonly #isPlainArray = (self: Known, at: ts.Node): boolean =>
+    onlyHolds(self, isArray) && isNothing(this.#maker(JOINS_ARRAYS, self, at));
+
   #code(path: string): Code {
     const made = constructorAt(path);
     const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
-    if (!made) return { call, construct: call };
+    if (!made) return { call, construct: call, canShareCall: path === JOINS_ARRAYS ? this.#isPlainArray : undefined };
     return {
       call,
       create: (at) => this.make(path, at),
@@ -579,9 +589,12 @@ export class BuiltIns {
     }
     const { outside } = this.machine;
     if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
-    // The console can be the library's, which runs methods and accessors of all that it prints.
-    if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
-    this.#convert(path, self, args, at);
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    else {
+      // The console can be the library's, which runs methods and accessors of all that it prints.
+      if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
+      this.#convert(path, self, args, at);
+    }
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(

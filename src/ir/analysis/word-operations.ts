@@ -2,7 +2,7 @@
 /** The operations on numbers that the words of their operands decide, by what the operands can be (#8891). */
 import { numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrValueId } from "../core/nodes.js";
-import { comparisonOf, Held, Op } from "../packed/codes.js";
+import { comparisonOf, Op } from "../packed/codes.js";
 import type { Definitions } from "../packed/definitions.js";
 import {
   addRanges,
@@ -14,6 +14,7 @@ import {
   uint32Range,
   type IntegerRange,
 } from "./integer-range.js";
+import { truthTestOf } from "./truth-tests.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 /** How integers are computed that f64 holds: on their words, as i64, and what the ranges of the operands say. */
@@ -94,16 +95,10 @@ export class WordOperations {
     return this.defs.operationOf(value) === Op["f64.abs"];
   }
 
-  /** `x` where `test` is `abs(x) > 0`, which is how the truth of a number is asked for (NaN is false). */
+  /** The number whose truth `test` asks for. */
   testedNumber(test: IrValueId): IrValueId | undefined {
-    const { defs } = this;
-    if (defs.operationOf(test) !== Op["f64.gt"]) return undefined;
-    const number = defs.operandUnder(Op["f64.abs"], defs.operandOf(test, 0));
-    if (number === undefined) return;
-    const bound = defs.operandOf(test, 1);
-    // Either zero.
-    const isZero = defs.constantIn(bound) === Held.f64 && defs.constantOf(bound) === 0;
-    return isZero && this.isInWord(number) ? number : undefined;
+    const number = truthTestOf(this.defs.get(test), this.defs)?.number;
+    return number !== undefined && this.isInWord(number) ? number : undefined;
   }
 
   isTruthTest(value: IrValueId): boolean {

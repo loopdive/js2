@@ -111,6 +111,8 @@ export class Outside {
   readonly #given: Cell;
   /** (#10151) The code outside the file is a library's, which may store in what it is handed, and in its `this`. */
   mayStore = false;
+  /** (#9664) And it leaves the built-ins of the language as they are. */
+  keepsBuiltIns = true;
   #isCalled = false;
   readonly #firstCall: Fact;
   /** The first moment at which it can be used from outside. */

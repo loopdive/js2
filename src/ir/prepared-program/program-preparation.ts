@@ -24,8 +24,12 @@ import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/
 import { askedKeys } from "../realm/asked-keys.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
+import { isLargeProgram } from "../realm-library/program-parts.js";
+import type { ForgetsTypes } from "../../shared/found-types.js";
+import type { ts } from "../../ts-api.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
+  readonly checker: ts.TypeChecker & Partial<ForgetsTypes>;
   /** Guest paths indexed by the checker name. Never derived from a normalized host path. */
   readonly virtualFilenames?: ReadonlyMap<string, string>;
   /** Internal resolved projection requests; all consume the same semantic module. */
@@ -41,6 +45,9 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
   const request = lowerProgram(input);
   if (request.kind !== "lowered") return request;
   const { typed, policies, controls, counters, inlineHeat } = request;
+  const keys = askedKeys(input.sourceFiles, checkerOracleOf(input.checker), input.checker);
+  // (#10704) A retry of a small program on the same checker, and its declarations, still ask for types.
+  if (isLargeProgram(input.sourceFiles)) input.checker.forgetTypes?.();
   let result: IrProgramPreparationResult;
   try {
     result = prepareTypedIrProgram(
@@ -50,7 +57,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
         runtimePolicies: policies,
         controls,
         wholeRuntime: input.libraryRole && true,
-        askedKeys: askedKeys(input.sourceFiles, checkerOracleOf(input.checker), input.checker),
+        askedKeys: keys,
         ownsFunctions: true,
       },
       counters,
