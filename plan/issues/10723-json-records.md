@@ -78,6 +78,8 @@ Measured 2026-12-31, main ddf251c5bc before, best of many runs, WasmGC / linear:
 - What is left of a loop over a list is mostly the read of the element and of the length of a list of unknown kind.
 - The bench of TypeScript's compiler (scanner, parser, binder, which has a `JSON.parse`) shows no difference beyond the
   noise of 10 %; its module grows by 1.6 %.
+- On a compiled library (Temporal, Intl) both arrays of the program's names are values of the program
+  (`fillProgramGlobal`). Only `check:library` shows a mistake there.
 - Not covered: with UTF-8 storage the parser makes ordinary objects as before, because the program's literals can be
   strings of another type there. A program whose constructors got compact records keeps ordinary parsed objects too (one
   kind of record per program).

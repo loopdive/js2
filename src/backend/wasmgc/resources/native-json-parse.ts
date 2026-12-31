@@ -131,7 +131,7 @@ export function fillJsonParser(
     ),
   );
   tx.fillProgramGlobal(p.spelled.global, spelled.names);
-  tx.fillGlobal(p.spelled.hashes, spelled.hashes);
+  tx.fillProgramGlobal(p.spelled.hashes, spelled.hashes);
   tx.fillGlobal(p.kept.global, noKeptNames(p.kept.type.typeIndex));
   tx.fillGlobal(p.kept.hashes, noKeptNames(p.hashes.typeIndex));
   tx.fillGlobal(p.credit, [{ op: "i32.const", value: NAME_CREDIT.full }]);
