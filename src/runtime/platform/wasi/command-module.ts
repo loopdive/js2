@@ -112,7 +112,7 @@ export interface CommandOptions {
 const ORDINARY: CommandOptions = { hidesTime: false, isThread: false };
 
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
-export const toWasiCommand = <M extends PhysicalModuleStorage>(program: M, options: CommandOptions): M =>
+export const toWasiCommand = <M extends PhysicalModuleStorage>(program: M, options = ORDINARY): M =>
   commandOf(program, options);
 
 /** The command of `program` on a library that {@link withCommandSlots} made. Also what that holds is in its memory. */

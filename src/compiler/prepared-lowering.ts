@@ -16,7 +16,12 @@ import { trappingOnServices, withHostServices, withLibraryHosts } from "../runti
 import { askedPosition, contractPosition } from "../runtime/platform/host-functions.js";
 import { connectSharedBytes, usesSharedBytes } from "../runtime/platform/shared-bytes/connect-program.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import { hostAreaEnd, keptByCommand, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import {
+  type CommandOptions,
+  hostAreaEnd,
+  keptByCommand,
+  toWasiCommand,
+} from "../runtime/platform/wasi/command-module.js";
 import { ENGINE } from "../shared/contracts/engine-abi.js";
 import { UNITS_ADDRESS } from "../shared/contracts/text-copy-abi.js";
 import { COMPONENT_INVOKE } from "../shared/contracts/value-bridge-abi.js";
@@ -85,7 +90,9 @@ function profiledBodies(profile: ColdRegionProfile, raw: FinishedModule): Map<nu
   return hashes;
 }
 
-const DROPPED: Pick<NeutralProgram["functions"][number], "locals" | "body"> = {
+/** Without its name it does not count as one that asks the host. */
+const DROPPED: Pick<NeutralProgram["functions"][number], "name" | "locals" | "body"> = {
+  name: "",
   locals: [],
   body: [{ op: "unreachable" }],
 };
@@ -141,11 +148,16 @@ function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: Linear
   return kept ? packInto(kept.code(settings.keepsPositions), unpacked(module)) : module;
 }
 
+/** The finished `module` as a WASI command. */
+const commandOf = (module: FinishedModule, options?: CommandOptions): WasmModule =>
+  connectSharedBytes(toWasiCommand(gcProgram(unpacked(module)), options));
+
 /** The library has had its passes, and a start ahead of time would be made again for each program. */
 function lowerOnBodies(
   program: NeutralProgram,
   library: CompiledLibrary,
   { prefer, hostServices, sourceMap }: LoweringOptions,
+  isCommand: boolean,
 ): LoweredPreparedProgram {
   if (library.part?.isLast === false) return keptPart(program, library);
   const nestedCalls = hasNestedCalls(program);
@@ -153,7 +165,9 @@ function lowerOnBodies(
   const { bodies, whole } = onBodies(program, library);
   const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions));
   const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
-  const module = lowerToLinear(neutral, { keepsPositions, nestedCalls, library });
+  const reserved = isCommand ? hostAreaEnd(neutral) : undefined;
+  const module = lowerToLinear(neutral, { keepsPositions, reserved, nestedCalls, library });
+  if (isCommand) return { module: commandOf(module), started: false };
   if (!hostServices) return { module, started: false };
   const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
   return { module: hosted, started: false };
@@ -268,11 +282,9 @@ export function lowerPreparedProgram(
   if (separate && (command || library || !regExpSlots))
     throw new Error("Separate RegExp needs a standalone Prepared program.");
   if (library) {
-    if (command && backend === "linear")
-      throw new Error("a WASI command for linear memory cannot be on a compiled library");
     const behind = library.part?.isFirst === false ? withoutLibraryStart(emitted, library) : emitted;
     return backend === "linear"
-      ? lowerOnBodies(behind, library, options)
+      ? lowerOnBodies(behind, library, options, command)
       : lowerOnModule(behind, library, hostFor(environment, options), options);
   }
   const program = backend === "linear" ? withCopyingConcat(emitted) : emitted;
@@ -357,8 +369,8 @@ export function lowerPreparedProgram(
       : finalizeWithoutPasses(input, new PackedCode(keepsPositions, "neutral"));
   const hidesTime = options.hideTime === true;
   if (command) {
-    const own = toWasiCommand(gcProgram(unpacked(finish(run))), { hidesTime, isThread: options.isThread === true });
-    return { module: connectSharedBytes(own), started: false };
+    const settings = { hidesTime, isThread: options.isThread === true };
+    return { module: commandOf(finish(run), settings), started: false };
   }
   const passed = run(program);
   const module = finish(() => passed);

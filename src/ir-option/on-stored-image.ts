@@ -14,7 +14,7 @@ import type { CompileError, CompileResult } from "../index.js";
 import type { ProgramFiles } from "../node-library/module-files.js";
 import { suppliesOf, type Test262CompileOptions } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
-import { compiledLibrary, hasLibraryStore, storedLibrary } from "./compiled-library-store.js";
+import { compiledLibrary, hasLibraryStore, type LibrarySource, storedLibrary } from "./compiled-library-store.js";
 import { ownSources } from "./javascript-program.js";
 import type { LibraryLink } from "../shared/contracts/library-link.js";
 
@@ -26,7 +26,7 @@ const hidesTimers = (own: readonly ts.SourceFile[], checker: ts.TypeChecker): bo
   !own.some(({ text }) => RUNS_LATER.test(text)) && [...DEFERRING_GLOBALS].some(obtainableGlobals(own, checker));
 
 /** Node's image is stored by name. Both choices outlive the checker that selected them. */
-type ImageChoice = LibraryImageSource | typeof NODE_LIBRARY;
+type ImageChoice = (LibraryImageSource & LibrarySource) | typeof NODE_LIBRARY;
 
 /** The libraries that the program needs beside its own files. */
 export const librariesOf = (ast: MultiTypedAST): readonly SourceSupply[] =>
@@ -39,15 +39,22 @@ export function imageWith(ast: MultiTypedAST, libraries: readonly SourceSupply[]
   return [WEB_IMAGE, INTL_IMAGE].find(({ holds }) => libraries.every(({ library }) => holds.includes(library.name)));
 }
 
-/** The image for a program that is compiled in one piece. */
-export function imageFor(ast: MultiTypedAST, libraryLink: LibraryLink | undefined): ImageChoice | undefined {
+/** The image for a program that is compiled in one piece, or for a command in linear memory. */
+export function imageFor(
+  ast: MultiTypedAST,
+  libraryLink: LibraryLink | undefined,
+  isForCommands: boolean,
+): ImageChoice | undefined {
   // (#9862) Who asks for a link gets it without a store too.
   if (libraryLink ? libraryLink === "whole-program" : !hasLibraryStore()) return undefined;
   // What wakes a program is exported by its entry, which makes a module of a script.
-  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) ? NODE_LIBRARY : undefined;
+  if (holdsNodeLibrary(ast)) return ts.isExternalModule(ast.entryFile) && !isForCommands ? NODE_LIBRARY : undefined;
   const image = imageWith(ast, librariesOf(ast));
   // The console's library alone pays only for a program that may print objects.
-  return image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker) ? undefined : image;
+  if (!image || (image === CONSOLE_IMAGE && !mayPrintObjects(ast.sourceFiles, ast.checker))) return undefined;
+  if (!isForCommands) return image;
+  // One library for nearly all commands: what a program does not reach is left out.
+  return { ...(image === CONSOLE_IMAGE ? WEB_IMAGE : image), isForCommands, besideLinear: true };
 }
 
 /** What the compile of a program on images has beside that of any other. */
@@ -101,7 +108,11 @@ async function compileOnNode(file: string, compileWith: CompileWith): Promise<Qu
 }
 
 /** On the image of `source`, whose library this build makes where the store lacks it. */
-async function compileOn(source: LibraryImageSource, file: string, compileWith: CompileWith): Promise<QuickCompile> {
+async function compileOn(
+  source: LibraryImageSource & LibrarySource,
+  file: string,
+  compileWith: CompileWith,
+): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
   const library = await compiledLibrary(source).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);

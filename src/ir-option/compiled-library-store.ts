@@ -62,19 +62,21 @@ function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined 
 export interface LibrarySource extends Pick<LibraryImageSource, "text" | "holds"> {
   /** Its programs can be for linear memory too. */
   readonly besideLinear?: boolean;
+  /** (#10012) Its programs are WASI commands. */
+  readonly isForCommands?: boolean;
 }
 
 /** A library for programs that may ask their host for the time (#9595). */
-export const compileForStore = ({ text, holds, besideLinear }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { hostServices: true, besideLinear, realmLibraries: heldLibraries(holds) });
+export const compileForStore = ({ text, holds, besideLinear, isForCommands }: LibrarySource): Promise<Uint8Array> =>
+  compileRealmLibrary(text, {
+    ...(isForCommands ? { target: "wasi" } : { hostServices: true }),
+    besideLinear,
+    realmLibraries: heldLibraries(holds),
+  });
 
-/** (#10172) What a store is asked for a library. With what linear memory takes, the file is another one. */
-export const libraryQuestion = ({ text, besideLinear }: Omit<LibrarySource, "holds">): string =>
-  besideLinear ? `linear memory\n${text}` : text;
-
-/** (#10012) A library for WASI commands. */
-export const compileForCommands = ({ text, holds }: LibrarySource): Promise<Uint8Array> =>
-  compileRealmLibrary(text, { target: "wasi", realmLibraries: heldLibraries(holds) });
+/** (#10172) What a store is asked for a library. With what linear memory takes, or for commands, the file is another one. */
+export const libraryQuestion = ({ text, besideLinear, isForCommands }: Omit<LibrarySource, "holds">): string =>
+  [isForCommands && "commands", besideLinear && "linear memory", text].filter(Boolean).join("\n");
 
 export const hasLibraryStore = (): boolean => store !== undefined;
 
