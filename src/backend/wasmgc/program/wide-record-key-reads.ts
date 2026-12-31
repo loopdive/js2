@@ -25,9 +25,12 @@ import {
 } from "./wide-record-places.js";
 import { firstTableRead, tableKeyRead } from "./wide-record-tables.js";
 
-/** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
+/**
+ * A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. A probe
+ * takes neither, and its null leaves the read to the Get behind it.
+ */
 interface GeneralRead extends GeneralAccess {
-  readonly kind: "fused" | "get";
+  readonly kind: "fused" | "get" | "probe";
 }
 
 const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
@@ -73,19 +76,21 @@ export function wideKeyFallback(
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
   const { at, locals, body, remember } = placeAccess(d, KEY_PLACE);
-  const ask = (funcIdx: number): NeutralInstr[] => [
-    get(OBJECT),
-    get(KEY),
-    general.kind === "fused" ? n(0) : get(OBJECT),
-    { op: "call", funcIdx },
-  ];
-  const table = tableKeyRead(d, 3 + locals.length);
-  const access = { kind: "get", get: calls.get, receiver: OBJECT } as const;
+  // A probe leaves the tables and the prototypes to the Get behind it.
+  const { access, mark, table } =
+    general.kind === "probe"
+      ? { access: { kind: "probe" } as const, mark: [], table: undefined }
+      : {
+          access: { kind: "get", get: calls.get, receiver: OBJECT } as const,
+          mark: [general.kind === "fused" ? n(0) : get(OBJECT)],
+          table: tableKeyRead(d, 3 + locals.length),
+        };
+  const ask = (funcIdx: number): NeutralInstr[] => [get(OBJECT), get(KEY), ...mark, { op: "call", funcIdx }];
   return {
     name: "__module_cold_chunk_wide_key",
     typeIdx,
     exported: false,
-    locals: [...locals, ...table.locals],
+    locals: [...locals, ...(table?.locals ?? [])],
     body: body(
       [
         block([
@@ -94,12 +99,12 @@ export function wideKeyFallback(
           ...readBody(d, at, calls, access, {
             found: remember,
             loaded: trainOwnRead(d, KEY_PLACE, OBJECT),
-            ...table.inherited,
+            inherited: table?.inherited,
           }),
         ]),
       ],
       ask(general.index),
-      [table.body, ...ask(general.ordinary)],
+      [...(table ? [table.body] : []), ...ask(general.ordinary)],
     ),
   };
 }
@@ -114,6 +119,7 @@ export const placedRead = (
   kind: "read",
   index,
   withPlace: append(wideKeyReader(d, type, slow)),
+  replacesLast: kind !== "probe",
   takes: () => true,
   variant: {
     takes: (name) =>
@@ -123,6 +129,7 @@ export const placedRead = (
   },
   keyOf: (code) => (row, start) => {
     const [object, key, last] = [row - 3, row - 2, row - 1];
+    if (kind === "probe") return last >= start ? last : undefined;
     if (kind === "fused") return key >= start && code.is(last, "i32.const") ? key : undefined;
     return object >= start && code.sameLocal(object, last) ? key : undefined;
   },

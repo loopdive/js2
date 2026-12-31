@@ -3,6 +3,7 @@
  * Python's syntax tree. The staged translation (`staged/`) takes all of it; the typed one refuses what it has no types
  * for (`typed-subset.ts`).
  */
+import type { DictName } from "./dictionaries.js";
 import type { PythonPosition } from "./diagnostics.js";
 
 export type NumberOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@";
@@ -158,7 +159,7 @@ export type Annotation = Node & {
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
-    | { readonly kind: "dict"; readonly key: Annotation; readonly value: Annotation }
+    | { readonly kind: DictName; readonly key: Annotation; readonly value: Annotation }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
     /** `X | Y` */

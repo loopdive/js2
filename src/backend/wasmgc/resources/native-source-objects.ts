@@ -670,7 +670,12 @@ const ROWS = {
   "js.object.try-regexp-test": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => regExpTestBody(deps, tx, literalKey(tx, deps)),
+    body: (deps, tx) => regExpTestBody(false, deps, tx, literalKey(tx, deps)),
+  },
+  "js.object.plain-regexp-test": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: REGEXP_MATCH_LITERALS,
+    body: (deps, tx) => regExpTestBody(true, deps, tx, literalKey(tx, deps)),
   },
   "js.object.regexp-start": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -1344,6 +1349,15 @@ export function reserveNativeSourceObjectResources(
   });
   return pack;
 }
+
+/** (#10723) What the JSON parser makes its objects with, where it finds the names by which the program reads them. */
+export const nativeJsonParserObjects = (
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceObjectReservations,
+): { readonly create: FunctionReservation; readonly define: FunctionReservation } | undefined => {
+  const json = requireOwner(tx, pack).json;
+  return json?.findsLiterals ? { create: json.f.object, define: json.f.define } : undefined;
+};
 
 /** The function of an own helper, where a served adapter lists it. */
 export function nativeSourceObjectHelper(

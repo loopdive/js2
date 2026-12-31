@@ -19,6 +19,7 @@ import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
   type SharedMemoryCopy,
+  type SystemContract,
   hostModule,
   systemContract,
 } from "../../../shared/contracts/system-calls.js";
@@ -42,6 +43,7 @@ import { HOST_AREA } from "./host-area.js";
 import { hostRandomBody } from "./host-random.js";
 import { StillTime } from "../still-time.js";
 import { agentNowBody, agentWaitBody, clockNowBody, hostTime, stillWait } from "./host-time.js";
+import { textCopies } from "./text-copies.js";
 import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies, WASI } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
@@ -87,19 +89,21 @@ export const COMMAND_SLOTS = SLOTS.length;
 
 /** Where the memory ends that `program` shares with its host: on linear memory its objects start there. */
 export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): number {
-  const { end, system } = HOST_AREA;
-  const hasLibrary = SYSTEM_CONTRACTS.some((contract) => contractPosition(program, contract) !== undefined);
-  return hasLibrary ? system.start + system.size : end;
+  const { end, system, waits } = HOST_AREA;
+  const uses = (contract: SystemContract) => contractPosition(program, contract) !== undefined;
+  if (uses(systemContract("poll_oneoff"))) return waits.start + waits.size;
+  return SYSTEM_CONTRACTS.some(uses) ? system.start + system.size : end;
 }
 
-/** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+/** (#9485) Lets arrays of bytes, and texts (#10728), exchange their contents with the shared memory. */
 export function connectCopies(module: PhysicalModuleStorage, simd = false): void {
   const { functions } = module;
   for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [SharedMemoryCopy, string][]) {
     const at = contractPosition(module, name);
     if (at === undefined) continue;
     const [data] = signatureAt(module, functions[at]!.typeIdx).params;
-    replaceBody(module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear", simd)[copy]);
+    const storage = "typeIdx" in data! ? data : "linear";
+    replaceBody(module, at, { ...sharedMemoryCopies(storage, simd), ...textCopies(storage) }[copy]);
   }
 }
 

@@ -66,6 +66,24 @@ export class ProvenArray {
     return this.builder.emitIfElseValue(isBelow, own, () => this.readAbsent(key), content, "else");
   }
 
+  /** (#9698) The element that `a[a.length - distance]` names. */
+  readFromEnd(distance: number): IrValueId {
+    const { builder } = this;
+    const { index, isBelow } = this.fromEnd(distance);
+    const own = () => this.get(index);
+    const other = () =>
+      this.read(numberKey(builder, builder.emitBinary("f64.sub", this.length(), number(builder, distance), F64)));
+    return builder.emitIfElseValue(isBelow, own, other, this.elements.content, "else");
+  }
+
+  /** The index `distance` before the end of the vector, and whether the element is there. */
+  protected fromEnd(distance: number) {
+    const { builder } = this;
+    const length = builder.emitVecLenI32(this.vector);
+    const index = builder.emitBinary("i32.sub", length, word(builder, distance), I32);
+    return { index, isBelow: builder.emitBinary("i32.lt_u", index, length, I32) };
+  }
+
   /** What is under a key that is no index of the vector. */
   protected readAbsent(_key: ElementKey): IrValueId {
     return this.elements.hole();
@@ -201,6 +219,12 @@ export class GrowingArray extends ProvenArray {
       when(builder, next.isBelow, () => this.put(next.index, content), other);
     };
     when(builder, isBelow, () => this.set(index, content), absent, "else");
+  }
+
+  protected override fromEnd(distance: number) {
+    const { index, isBelow } = super.fromEnd(distance);
+    const isAlone = this.builder.emitRefIsNull(this.#readOthers());
+    return { index, isBelow: this.builder.emitBinary("i32.and", isBelow, isAlone, I32) };
   }
 
   override length(): IrValueId {

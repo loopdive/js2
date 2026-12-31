@@ -105,23 +105,6 @@ describe("#9454 methods that are stored later", { timeout: 120_000 }, () => {
     ],
     ["one of two is chosen", "install(id(true) ? scale : other); function run() { t(() => first.scale(2, 3)); }"],
     [
-      "undefined replaces it",
-      "install(scale); function run() { t(() => first.scale(2, 3)); install(undefined); t(() => first.scale(2, 3)); }",
-    ],
-    [
-      "it is deleted",
-      "install(scale); function run() { t(() => first.scale(2, 3)); delete P.prototype.scale; t(() => first.scale(2, 3)); }",
-    ],
-    [
-      "a method from before the first instance is deleted",
-      `function Q(x) { this.x = x; } Q.prototype.up = function (n) { return this.x + n; }; var q = new Q(1);
-       function run() { t(() => q.up(2)); if (id(true)) delete Q.prototype.up; t(() => q.up(2)); }`,
-    ],
-    [
-      "it is deleted under a key that is not spelled",
-      "install(scale); function run() { t(() => first.scale(2, 3)); delete P.prototype[id('sc') + 'ale']; t(() => first.scale(2, 3)); }",
-    ],
-    [
       "an instance gets its own",
       "install(scale); function run() { t(() => first.scale(2, 3)); first.scale = other; t(() => first.scale(2, 3)); }",
     ],
@@ -140,10 +123,6 @@ describe("#9454 methods that are stored later", { timeout: 120_000 }, () => {
        function run() { t(() => first.scale(2, 3)); t(() => first.scale(2, 3)); }`,
     ],
     [
-      "the prototype is frozen first",
-      "Object.freeze(P.prototype); install(scale); function run() { t(() => first.scale(2, 3)); }",
-    ],
-    [
       "each store makes another closure",
       `function make(k) { P.prototype.scale = function (n) { return this.x * n + k; }; }
        function run() { make(1); t(() => first.scale(2)); make(5); t(() => first.scale(2)); }`,
@@ -157,6 +136,34 @@ describe("#9454 methods that are stored later", { timeout: 120_000 }, () => {
       "install(function () { return arguments.length + this.x; }); function run() { t(() => first.scale(2, 3)); }",
     ],
   ])("are ordinary calls where %s", (_, code) => checkCalls(program(code), []));
+
+  // (#10736) The place then has the one function or undefined, and the call tests which.
+  it.each([
+    [
+      "undefined replaces it",
+      "install(scale); function run() { t(() => first.scale(2, 3)); install(undefined); t(() => first.scale(2, 3)); }",
+    ],
+    [
+      "it is deleted",
+      "install(scale); function run() { t(() => first.scale(2, 3)); delete P.prototype.scale; t(() => first.scale(2, 3)); }",
+    ],
+    [
+      "a method from before the first instance is deleted",
+      `function Q(x) { this.x = x; } Q.prototype.up = function (n) { return this.x + n; }; var q = new Q(1);
+       function run() { t(() => q.up(2)); if (id(true)) delete Q.prototype.up; t(() => q.up(2)); }`,
+      "q.up",
+    ],
+    [
+      "it is deleted under a key that is not spelled",
+      "install(scale); function run() { t(() => first.scale(2, 3)); delete P.prototype[id('sc') + 'ale']; t(() => first.scale(2, 3)); }",
+    ],
+    [
+      "the prototype is frozen first",
+      "Object.freeze(P.prototype); install(scale); function run() { t(() => first.scale(2, 3)); }",
+    ],
+  ] as [string, string, string?][])("are direct calls where %s", (_, code, call = CALL) =>
+    checkCalls(program(code), [call]),
+  );
 
   it("run on every other `this` through the function object", () =>
     checkCalls(

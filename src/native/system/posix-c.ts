@@ -18,6 +18,7 @@ export const posixC = (threaded: boolean) => String.raw`
 #include <sys/uio.h>
 #include <unistd.h>
 #if defined(__APPLE__)
+#include <limits.h>
 #include <sys/random.h>
 #endif
 extern char **environ;
@@ -35,8 +36,8 @@ COLD u8 *memory_range(u64 length) {
 COLD int memory_open(u8 *at, u64 length) { return mprotect(at, length, PROT_READ | PROT_WRITE); }
 
 /* Faults: the address tells an access outside a memory from an exhausted stack. */
-static ${threaded ? "_Thread_local " : ""}u8 fault_stack[65536];
-static ${threaded ? "_Thread_local " : ""}u8 *stack_top;
+static PER_THREAD u8 fault_stack[65536];
+static PER_THREAD u8 *stack_top;
 ${threaded ? WORKER_STACK : ""}static void on_fault(int number, siginfo_t *info, void *context) {
   (void)context;
   u8 *at = info->si_addr;
@@ -65,6 +66,14 @@ ${FAULT_STACK}
   signal(SIGILL, on_missing_instruction);
   /* Who writes to a closed pipe gets an error number, as in every host of WASI. */
   signal(SIGPIPE, SIG_IGN);
+  /* A system lets a program open few files at first, often 1024, and more on request; Node asks for them too. */
+  struct rlimit files;
+  if (getrlimit(RLIMIT_NOFILE, &files)) return;
+  files.rlim_cur = files.rlim_max;
+#if defined(__APPLE__)
+  if (files.rlim_cur > OPEN_MAX) files.rlim_cur = OPEN_MAX;
+#endif
+  setrlimit(RLIMIT_NOFILE, &files);
 }
 `;
 

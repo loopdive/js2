@@ -62,7 +62,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
-    return { ...real, calls: new Map(), constructions, bodies };
+    return { ...real, calls: new Map(), constructions, generalConstructions: new Map(), bodies };
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
@@ -143,6 +143,16 @@ function functionIn(wat: string, name: string): string {
 export const textOf = async (source: string, name: string): Promise<string> =>
   functionIn((await compiled(source, "real", { emitWat: true })).wat, name);
 
+/** (#9698) What the compiled `test()` gives, and the text of `name` with the names of the functions that it calls. */
+export async function answerAndCallsOf(source: string, name: string): Promise<{ answer: string; text: string }> {
+  const { binary, wat } = await compiled(source, "real", { emitWat: true });
+  const functions = [...wat.matchAll(/\n {2}\((?:import "[^"]*" "[^"]*" \()?func \$([^\s)]+)/g)].map(
+    ([, each]) => each,
+  );
+  const text = functionIn(wat, name).replace(/\bcall (\d+)/g, (_, index) => `call $${functions[index]}`);
+  return { answer: await answerIn(binary), text };
+}
+
 /** What the compiled `test()` gives, and the text of the program's function `name`. */
 export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
   const { binary, wat } = await compiled(source, "real", { emitWat: true });
@@ -153,7 +163,7 @@ const answerOf = async (source: string, claims: Claims, options?: object): Promi
   answerIn(await binaryOf(source, claims, options));
 
 /** What the compiled `test()` gives. */
-async function answerIn(binary: Uint8Array): Promise<string> {
+export async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";

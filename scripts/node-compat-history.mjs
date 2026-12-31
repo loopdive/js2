@@ -12,22 +12,30 @@ export function measurement({ node, every, areas, engines }) {
   if (!engines?.js2) return;
   const { version, measuredAt, runUrl, areas: results } = engines.js2;
   if (!runUrl.startsWith(runs) || Object.keys(areas).length !== Object.keys(results).length) return;
-  let passed = 0,
-    total = 0;
-  for (const [area, [, expected]] of Object.entries(areas)) {
-    const [count, tried] = results[area] ?? [];
-    if (
-      !Number.isSafeInteger(count) ||
-      count < 0 ||
-      !Number.isSafeInteger(tried) ||
-      tried !== expected ||
-      count > tried
-    )
-      return;
-    passed += count;
-    total += tried;
-  }
-  return { node, every, measuredAt, version, run: runUrl.slice(runs.length), passed, total };
+  // Every area counts, with as many tests as the sample has of it.
+  if (!Object.entries(areas).every(([area, [, expected]]) => results[area]?.[1] === expected)) return;
+  const row = { node, every, measuredAt, version, run: runUrl.slice(runs.length), ...sum(results), areas: results };
+  return valid(row) ? row : undefined;
+}
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+function sum(areas) {
+  const counts = Object.values(areas);
+  return {
+    passed: counts.reduce((all, [passed]) => all + passed, 0),
+    total: counts.reduce((all, [, total]) => all + total, 0),
+  };
+}
+
+/** Whether the counts of the areas are those of the row. */
+function matches(areas, row) {
+  const { passed, total } = sum(areas);
+  return (
+    Object.values(areas).every(([works, tried]) => isCount(works) && isCount(tried) && works <= tried) &&
+    passed === row.passed &&
+    total === row.total
+  );
 }
 
 function valid(row) {
@@ -41,16 +49,21 @@ function valid(row) {
     Number.isFinite(new Date(row.measuredAt).getTime()) &&
     Number.isSafeInteger(row.every) &&
     row.every > 0 &&
-    Number.isSafeInteger(row.passed) &&
-    Number.isSafeInteger(row.total) &&
+    isCount(row.passed) &&
+    isCount(row.total) &&
     row.total > 0 &&
-    row.passed >= 0 &&
-    row.passed <= row.total
+    row.passed <= row.total &&
+    (!row.areas || matches(row.areas, row))
   );
 }
 
 export function history(rows) {
-  const byRun = new Map(rows.filter(valid).map((row) => [row.run, row]));
+  const byRun = new Map();
+  for (const row of rows.filter(valid)) {
+    // A run saved without its areas does not hide those that another copy has.
+    const joined = { ...row, areas: row.areas ?? byRun.get(row.run)?.areas };
+    byRun.set(row.run, joined.areas && matches(joined.areas, row) ? joined : row);
+  }
   return [...byRun.values()].sort((a, b) => a.measuredAt - b.measuredAt);
 }
 

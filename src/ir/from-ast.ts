@@ -28,6 +28,7 @@ import {
   lowerAmbientIntrinsicValue,
   resolveForWrite,
 } from "./realm/script-property-reference.js";
+import { lowerCallWithSelf } from "./functions/calls-with-self.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import { lowerRealmIntrinsicRead } from "./realm/realm-intrinsics.js";
 import { i32PureNamesOf, i32SlotsOf } from "./numeric/early-words.js";
@@ -4038,7 +4039,8 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
 function lowerCallOffVectors(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const called = vectorMethodCall(expr);
   if (called && cx.resolver?.numberVectors?.isVector(called.receiver)) return undefined;
-  const value = functionObjects.lowerSealedCall(expr, functionObjectLoweringHost(cx));
+  const host = functionObjectLoweringHost(cx);
+  const value = functionObjects.lowerSealedCall(expr, host) ?? lowerCallWithSelf(expr, host);
   if (value === undefined) return undefined;
   return resultOfCall(cx.builder, expr, value, cx.directCalls?.get(expr)?.signature.returnType);
 }
@@ -6117,7 +6119,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
     const site = cx.resolver?.sealedSites?.member(expr);
-    if (site) return site.read(cx.builder, carrier, lowerSiteKey(arg, cx));
+    if (site) return site.read(cx.builder, carrier, site.knowsKey ? undefined : lowerSiteKey(arg, cx));
     return ts.isStringLiteralLike(arg)
       ? dynamicNamedPropertyRead(carrier, arg.text, cx)
       : cx.builder.emitDynMemberGet(carrier, elementKey(arg, cx));
@@ -10106,19 +10108,8 @@ function coerceLoopCondToBool(
   demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: ${loopKind} condition must be bool in ${cx.funcName}`);
 }
 
-/** Try the checked scalar prefix before the source's ordinary loop. Its result proves a terminal read or EOF. */
-function emitAsciiPrefixBeforeLoop(
-  stmt: ts.WhileStatement,
-  cx: LowerCtx,
-  body: readonly IrInstr[],
-): IrValueId | undefined {
-  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  return emitAsciiPrefixPlan(cx.builder, stmt, cx.scope, cx.noEarlyReturn ? null : cx.returnType, body);
-}
-
 /** On a proved switch exit the cursor already holds the pending source position. */
 function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrValueId {
-  const b = cx.builder;
   const original = () => coerceLoopCondToBool(lowerExpr(stmt.expression, cx, IR_I32), stmt.expression, cx, "while");
   const receiver = cx.scope.get("this");
   const plan =
@@ -10126,7 +10117,7 @@ function lowerAsciiSwitchCondition(stmt: ts.WhileStatement, cx: LowerCtx): IrVal
       ? planAsciiSwitch(stmt)
       : undefined;
   if (!plan || receiver?.kind !== "local") return original();
-  return lowerAsciiSwitchPlan(b, receiver.value, plan, original);
+  return lowerAsciiSwitchPlan(cx, receiver, plan, original);
 }
 
 function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
@@ -10159,7 +10150,7 @@ function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
     lowerStmt(stmt.statement, bodyCx);
   });
-  const complete = emitAsciiPrefixBeforeLoop(stmt, loopCx, bodyInstrs);
+  const complete = emitAsciiPrefixPlan(stmt, loopCx, bodyInstrs);
   const condValue = condResult;
   const emitLoop = () =>
     loopCx.builder.emitWhileLoop({

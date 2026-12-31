@@ -18,7 +18,7 @@ import { textOfInteger } from "./objects/integers.js";
 import { isOpen } from "./open-types.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { eachArm, isUnionValue } from "./unions.js";
-import { askDict, isDictValue, isView } from "./dictionaries.js";
+import { isDictValue, isView, textOfDict } from "./dictionaries.js";
 import { askDeque, isDequeValue } from "./deques.js";
 import { askSet, isSetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
@@ -49,7 +49,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
     requireText(body, value.type.element, at);
     return body.callLibrary(LISTS_MODULE, "_text_as_tuple", [elementsIn(value)], at)!.id;
   }
-  if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
+  if (isDictValue(value)) return textOfDict(body, value, at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isDequeValue(value)) {
     requireText(body, value.type.element, at);

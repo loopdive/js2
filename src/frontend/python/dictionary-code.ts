@@ -74,6 +74,16 @@ def _get(d, key):
         raise KeyError(key)
     return _parts(d)[1][place]
 
+def _get_or_make(d, key):
+    place = _find(d, key, _hash(key))
+    if place >= 0:
+        return _parts(d)[1][place]
+    if _shown(d) == 0:
+        raise KeyError(key)
+    value = _made(d)
+    _set(d, key, value)
+    return value
+
 def _contains(d, key):
     return _find(d, key, _hash(key)) >= 0
 
@@ -121,13 +131,20 @@ def setdefault(d, key, default):
     _set(d, key, default)
     return default
 
-def update(d, other):
-    for key, value in other.items():
-        _set(d, key, value)
+def _put_pair(d, pair):
+    key, value = pair
+    _set(d, _fit(d, key), _fit_value(d, value))
+
+def _put_pairs(d, pairs):
+    for pair in pairs:
+        _put_pair(d, pair)
+
+def _put_all(d, other):
+    _put_pairs(d, other.items())
 
 def copy(d):
     result = _empty_like(d)
-    update(result, d)
+    _put_all(result, d)
     return result
 
 def clear(d):
@@ -188,6 +205,11 @@ def _text(d) -> str:
             text += ", "
         text += repr(key) + ": " + repr(value)
     return text + "}"
+
+def _default_text(d) -> str:
+    shown = _shown(d)
+    factory = "<class '" + _class_name(d) + "'>" if shown == 1 else "<function <lambda>>"
+    return "defaultdict(" + ("None" if shown == 0 else factory) + ", " + _text(d) + ")"
 
 def _hash_of_instance(value) -> int:
     return 0 if value is None else _hash_fields(value)
