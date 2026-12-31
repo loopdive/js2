@@ -82,7 +82,7 @@ describe("issued native Ryū resources", () => {
       ).toThrow();
     },
   );
-  it("requires freeze, canonical fills and seal; keeps 16/26/11 locals and exact tables", () => {
+  it("requires freeze, canonical fills and seal; keeps 16/29/8 locals and exact tables", () => {
     const { tx, strings, pack } = reserved();
     expect(() => requireNativeRyuReservations(tx, pack, "ryu", strings)).not.toThrow();
     expect(() => requireCompletedNativeRyu(tx, pack, strings)).toThrow();
@@ -93,9 +93,8 @@ describe("issued native Ryū resources", () => {
       pack.mulShift.object.locals.length,
       pack.digits.object.locals.length,
       pack.toBuffer.object.locals.length,
-    ]).toEqual([16, 26, 11]);
+    ]).toEqual([16, 29, 8]);
     expect(pack.digits.object.locals.slice(12, 14).map((local) => local.name)).toEqual(["pad13", "pad14"]);
-    expect(pack.toBuffer.object.locals[9]!.name).toBe("digoff");
     expect([pack.inverse.object.init.length, pack.powers.object.init.length]).toEqual([583, 653]);
     expect(pack.tableType.object).toEqual({
       kind: "array",

@@ -2,6 +2,8 @@
 /** Bytes as they come, given out as many as someone asks for. */
 export class ByteQueue {
   #chunks: Uint8Array[] = [];
+  /** The place of the first chunk that is still there: to move all others for each one costs too much. */
+  #first = 0;
   size = 0;
 
   add(bytes: Uint8Array): void {
@@ -12,10 +14,13 @@ export class ByteQueue {
 
   /** At most `count` bytes, those that lie together, without a copy. */
   some(count: number): Uint8Array {
-    const [first] = this.#chunks;
-    const bytes = first!.subarray(0, count);
-    if (bytes.length === first!.length) this.#chunks.shift();
-    else this.#chunks[0] = first!.subarray(count);
+    const first = this.#chunks[this.#first]!;
+    const bytes = first.subarray(0, count);
+    if (bytes.length < first.length) this.#chunks[this.#first] = first.subarray(count);
+    else if (2 * ++this.#first >= this.#chunks.length) {
+      this.#chunks = this.#chunks.slice(this.#first);
+      this.#first = 0;
+    }
     this.size -= bytes.length;
     return bytes;
   }
@@ -23,7 +28,7 @@ export class ByteQueue {
   /** So many of those that are there. */
   take(count: number): Uint8Array {
     if (count === 0) return new Uint8Array(0);
-    if (this.#chunks[0]!.length >= count) return this.some(count);
+    if (this.#chunks[this.#first]!.length >= count) return this.some(count);
     const bytes = new Uint8Array(count);
     for (let at = 0; at < count; ) {
       const part = this.some(count - at);
@@ -35,6 +40,7 @@ export class ByteQueue {
 
   clear(): void {
     this.#chunks = [];
+    this.#first = 0;
     this.size = 0;
   }
 }

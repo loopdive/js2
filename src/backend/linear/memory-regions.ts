@@ -36,6 +36,7 @@ import { call, get, I32, i32, LEAVE, loop, op, readGlobal, set, tee, when, write
 import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
+import type { Roots } from "./program-globals.js";
 import { load, store } from "./record-layout.js";
 import { REGION_SIZE } from "./static-image.js";
 import { addressOf, type WeakRecords } from "./weak-records.js";
@@ -83,7 +84,7 @@ export class MemoryRegions {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
-  readonly #globals: readonly Root[];
+  readonly #globals: Roots;
   readonly #collector: Collector;
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
@@ -95,7 +96,7 @@ export class MemoryRegions {
     sink: ModuleSink,
     types: DeclaredTypes,
     allocator: BumpAllocator,
-    globals: readonly Root[],
+    globals: Roots,
     free: FreeRecords,
     caches: WeakRecords,
     collector: Collector,
@@ -104,7 +105,7 @@ export class MemoryRegions {
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
-    this.#globals = globals.filter(({ type }) => types.isReference(type));
+    this.#globals = globals;
     this.#free = free;
     this.#caches = caches;
     this.#own = new OwnGlobals(sink, "region");
@@ -215,7 +216,7 @@ export class MemoryRegions {
       this.#own.read("newestInGlobal"),
       get(0),
       op("i32.gt_u"),
-      when(this.#globals.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
+      when(this.#globals.roots.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
       i32(0),
     ];
     return [...start, call(this.#sink.rootVisitor("__is_in_global", [I32], [I32], [], body))];

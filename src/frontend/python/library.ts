@@ -9,6 +9,7 @@ import { COUNTERS } from "./counter-code.js";
 import { DEQUES } from "./deque-code.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
+import { CACHES, FUNCTOOLS } from "./functools-code.js";
 import { HEAPS } from "./heap-code.js";
 import { ITERABLES } from "./iterables.js";
 import { ITERTOOLS } from "./itertools-code.js";
@@ -57,6 +58,8 @@ export const ANY_MODULE = "<any>";
 
 export const DATACLASSES_MODULE = "dataclasses";
 
+export const FUNCTOOLS_MODULE = "functools";
+
 export const COLLECTIONS_MODULE = "collections";
 
 /** The classes, for the names alone: a call of one is translated by itself (`collection-classes.ts`). */
@@ -85,7 +88,7 @@ const MATH_NUMBERS = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, 
 
 const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [ITERABLES_MODULE, { code: ITERABLES, usesIterators: true }],
-  [DICTIONARIES_MODULE, { code: DICTIONARIES + COUNTERS }],
+  [DICTIONARIES_MODULE, { code: DICTIONARIES + COUNTERS + CACHES }],
   [SETS_MODULE, { code: SETS }],
   [DEQUES_MODULE, { code: DEQUES }],
   [COLLECTIONS_MODULE, { code: COLLECTIONS }],
@@ -97,6 +100,7 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [FORMATS_MODULE, { code: FORMATS }],
   [TEXTS_MODULE, { code: TEXTS }],
   [DATACLASSES_MODULE, { code: DATACLASSES }],
+  [FUNCTOOLS_MODULE, { code: FUNCTOOLS, usesIterators: true }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
   ["json", { code: JSON_MODULE }],
   ["textwrap", { code: TEXTWRAP_MODULE }],

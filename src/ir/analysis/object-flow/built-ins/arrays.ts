@@ -96,7 +96,8 @@ export const sort =
   (sorted: (call: Call) => Known): Row =>
   (call) => {
     const listed = [elementsOf(call), elementsOf(call)];
-    call.in.machine.call(first(call), UNDEFINED, { listed }, call.at);
+    const { machine } = call.in;
+    machine.conversions.addOperands(machine.call(first(call), UNDEFINED, { listed }, call.at));
     return sorted(call);
   };
 

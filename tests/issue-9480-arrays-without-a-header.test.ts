@@ -158,7 +158,7 @@ function expectRandomClaims(source: string): void {
 
 describe("#9480 arrays without a header", { timeout: 240_000 }, () => {
   it("makes one object for the array in a leaf of splay's tree", async () => {
-    const source = `${POINT} function leaf(tag) { return { array: [0, 1, 2], string: "leaf " + tag }; }
+    const source = `${POINT} function leaf(tag) { return { array: [tag, 1, 2], string: "leaf " + tag }; }
       var kept = new P(null, 1); function test() { kept.x = leaf(7); return kept.x.string + kept.x.array[1]; }`;
     const { answer, text } = await answerAndTextOf(source, "leaf");
     expect(answer).toBe(engineAnswerOf(source));

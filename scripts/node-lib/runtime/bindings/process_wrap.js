@@ -1,32 +1,37 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// WASI can opt into synchronous self-spawn. An async handle never starts a process.
+/** A child process as Node's `child_process` has it (`src/process_wrap.cc`). */
+const { library } = requireBuiltin;
+const { HandleWrap } = library.internalBinding("handle_wrap");
+const { startChild } = library.internalBinding("process/children");
+const { UV_EINVAL, UV_ESRCH } = library.internalBinding("uv");
+
 module.exports.constants = {
   kProcessFlagDetached: 1,
   kProcessFlagWindowsHide: 2,
   kProcessFlagWindowsVerbatimArguments: 4,
 };
-module.exports.getEnvPairs = () =>
-  Object.entries(requireBuiltin.library.process.env).map(([key, value]) => key + "=" + value);
+module.exports.getEnvPairs = () => Object.entries(library.process.env).map(([key, value]) => key + "=" + value);
 
-function denySpawn(file) {
-  const error = new Error("Access to this API has been restricted. Use --allow-child-process to manage permissions.");
-  error.code = "ERR_ACCESS_DENIED";
-  error.permission = "ChildProcess";
-  error.resource = file;
-  throw error;
-}
-module.exports.denySpawn = denySpawn;
+module.exports.Process = class Process extends HandleWrap {
+  /** The process while it runs. */
+  #child;
 
-module.exports.Process = class Process {
-  // An unstarted handle owns no event-loop resource.
-  ref() {}
-  unref() {}
-  kill() {
-    // ProcessWrap has no pid until a spawn succeeds.
-    return requireBuiltin.library.internalBinding("uv").UV_ESRCH;
+  spawn(file, args, cwd, envPairs, stdio, flags, uid, gid) {
+    if (this.#child !== undefined) return UV_EINVAL;
+    const detached = (flags & module.exports.constants.kProcessFlagDetached) !== 0;
+    const child = startChild({ file, args, cwd, envPairs, stdio, detached, uid, gid }, (status, signal) => {
+      this.#child = undefined;
+      this.setActive(false);
+      this.report("onexit", status ?? 0, signal ?? "");
+    });
+    if (typeof child === "number") return child;
+    this.#child = child;
+    this.pid = child.pid;
+    this.setActive(true);
+    return 0;
   }
-  spawn(file) {
-    denySpawn(file);
+  kill(signal) {
+    return this.#child === undefined ? UV_ESRCH : this.#child.kill(signal);
   }
 };

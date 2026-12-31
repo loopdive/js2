@@ -21,10 +21,10 @@ import { copyBlock } from "./copy-block.js";
 import { Compactor } from "./compactor.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, I64, i64, LEAVE, loop, op, readGlobal, set, tee, when, writeGlobal } from "./emit.js";
-import type { LoweredGlobal } from "./function-lowering.js";
 import type { MemoryAtEnd } from "./memory-at-end.js";
 import type { ModuleSink } from "./module-sink.js";
 import { OwnGlobals } from "./own-globals.js";
+import type { Roots } from "./program-globals.js";
 import { HEADER_COUNT, HEADER_TYPE, type FieldLayout, type Layouts, load, store } from "./record-layout.js";
 import { referenceRun } from "./reference-run.js";
 import { REGION_SIZE, type StaticImage } from "./static-image.js";
@@ -34,8 +34,6 @@ import type { WeakRecords } from "./weak-records.js";
 
 /** A function that has what it no longer keeps collected when it ends. */
 export type CollectsAtEnd = Exclude<MemoryAtEnd, "gives back">;
-
-type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
 /**
  * The heap doubles before the collector looks at it again, and it grows by this many bytes at least. A collection before a
@@ -110,7 +108,7 @@ export class Collector {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #allocator: BumpAllocator;
-  readonly #roots: readonly ModuleVariable[];
+  readonly #globals: Roots;
   readonly #blocks: TypeSwitch;
   readonly #static: StaticImage;
   readonly #caches: WeakRecords;
@@ -123,7 +121,7 @@ export class Collector {
     types: DeclaredTypes,
     layouts: Layouts,
     allocator: BumpAllocator,
-    globals: readonly ModuleVariable[],
+    globals: Roots,
     image: StaticImage,
     caches: WeakRecords,
   ) {
@@ -131,7 +129,7 @@ export class Collector {
     this.#types = types;
     this.#layouts = layouts;
     this.#allocator = allocator;
-    this.#roots = globals.filter(({ type }) => types.isReference(type));
+    this.#globals = globals;
     this.#blocks = new TypeSwitch(types);
     this.#static = image;
     this.#caches = caches;
@@ -205,7 +203,7 @@ export class Collector {
     const isAtLeast = (bytes: Instr[]): Instr[] => [get(allocated), ...bytes, op("i32.ge_u")];
     const body = (): Instr[] => [
       ...[top, get(0), op("i32.sub"), set(allocated)],
-      ...isAtLeast([get(0), this.#own.read("base"), op("i32.sub")]),
+      ...isAtLeast(this.#older(0)),
       ...[...isAtLeast(this.#rest(2)), op("i32.or")],
       ...[top, this.loopLimit, op("i32.gt_u"), op("i32.and")],
     ];
@@ -281,7 +279,14 @@ export class Collector {
   /** `[] -> [bytes]`: what lies before the address in the first variable, or zero if there is little room behind the heap. */
   #inFront(allocated: number): Instr[] {
     const hasLittleRoom = [get(allocated), ...this.#rest(2), op("i32.ge_u")];
-    return [i32(0), get(0), this.#own.read("base"), op("i32.sub"), ...hasLittleRoom, op("select")];
+    return [i32(0), ...this.#older(0), ...hasLittleRoom, op("select")];
+  }
+  /**
+   * `[] -> [bytes]`: what a collection behind the address in `start` reads of older objects. The objects that the program
+   * begins with are among them (#10749), and they can be many when its start ran while compiling.
+   */
+  #older(start: number): Instr[] {
+    return [get(start), i32(this.#static.textEnd), op("i32.sub")];
   }
   /**
    * `[start] -> [i32]`: the same for a recursive function (#10017). A function around it may collect more at once, so what
@@ -408,7 +413,7 @@ export class Collector {
     const [from, shift] = [this.#own.read("from"), this.#own.read("shift")];
     const [copies, block] = [0, 1];
     const roots = (): Variable[] =>
-      this.#roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
+      this.#globals.roots.map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     return this.#sink.rootVisitor("__collect_rest", [], [I32], [I32, I32], () => [
       ...this.#moveVariables(roots()),
       ...[this.#compactor.isActive, when([this.#compactor.end(), op("return")])],

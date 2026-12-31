@@ -36,4 +36,4 @@ function isSignedBy(certificate, pair) {
   return isSignature(pair, digest && digestNamed(digest), options, certificate.signed, certificate.signature);
 }
 
-module.exports = { fitsAlgorithm, isSignedBy };
+module.exports = { fitsAlgorithm, isSignedBy, schemeOf };

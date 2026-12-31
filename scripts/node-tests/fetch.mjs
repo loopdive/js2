@@ -17,7 +17,15 @@ export const PIN = JSON.parse(readFileSync(new URL("pin.json", import.meta.url),
 export const CHECKOUT = join(REPO_ROOT, ".node-tests-cache", PIN.commit);
 
 /** What a run reads of Node's repository, as git path specs. */
-const NEEDED = ["lib", "deps/minimatch/index.js", "test/common", "test/parallel", "test/es-module", "test/fixtures"];
+const NEEDED = [
+  "lib",
+  "deps/minimatch/index.js",
+  "src/node_root_certs.h",
+  "test/common",
+  "test/parallel",
+  "test/es-module",
+  "test/fixtures",
+];
 const NOT_NEEDED = ["test/fixtures/wpt"];
 
 /**

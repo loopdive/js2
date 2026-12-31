@@ -60,7 +60,9 @@ function frames(binary: Uint8Array, options: CommandSurroundings) {
 
 describe("WASI commands with an explicit selfSpawn grant", () => {
   it("uses Node's argument strings and preserves arbitrary bytes across partial reads", () => {
-    const module = { exports: {} as { spawn: (options: object) => { output: (Buffer | null)[] } } };
+    interface SpawnSync {
+      spawn(options: object): { output: (Buffer | null)[] };
+    }
     const chunks = [
       Buffer.from('{"status":0,"signal":null,"pid":2,"out":3,"err":1}'),
       Buffer.from([255]),
@@ -77,24 +79,23 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
         sent = JSON.parse(bytes.toString());
       },
     };
-    const wrap = { exports: {} };
     const library = {
       spawnDescriptor: 2147483646,
-      internalBinding: (id: string) => (id === "process_wrap" ? wrap.exports : wasi),
+      process: { execPath: file },
+      internalBinding: (id: string) => bindings[id],
     };
+    const bindings: Record<string, object> = { wasi, uv: {}, "net/host-stream": {} };
     const requireBuiltin = Object.assign(() => ({ Buffer }), { library });
-    for (const [id, target] of [
-      ["process_wrap", wrap],
-      ["spawn_sync", module],
-    ] as const) {
-      new Function("module", "requireBuiltin", WASI_LIBRARY.runtime("bindings/" + id)!)(target, requireBuiltin);
+    for (const id of ["process/denial", "process/children", "spawn_sync"]) {
+      const made = { exports: {} };
+      new Function("module", "requireBuiltin", WASI_LIBRARY.runtime("bindings/" + id)!)(made, requireBuiltin);
+      bindings[id] = made.exports;
     }
+    const { spawn } = bindings.spawn_sync as SpawnSync;
     const options = { ...request, args: [file, entry, 0, undefined, true], stdio: Array(3).fill({ type: "pipe" }) };
-    expect(() => module.exports.spawn({ ...options, shell: true })).toThrow(
-      expect.objectContaining({ code: "ERR_ACCESS_DENIED" }),
-    );
+    expect(() => spawn({ ...options, detached: true })).toThrow(expect.objectContaining({ code: "ERR_ACCESS_DENIED" }));
     expect(sent).toBeUndefined();
-    expect(module.exports.spawn(options).output).toEqual([null, Buffer.from([255, 0, 1]), Buffer.from([128])]);
+    expect(spawn(options).output).toEqual([null, Buffer.from([255, 0, 1]), Buffer.from([128])]);
     expect(sent).toEqual({ ...request, args: [file, entry, "0", "undefined", "true"] });
   });
 

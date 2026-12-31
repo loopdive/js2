@@ -18,7 +18,8 @@ describe("#10048 bounded npm performance children", () => {
     "stylelint",
     "tailwindcss",
     "three",
-    "webpack",
+    "isexe",
+    "which",
     "zod",
   ])("uses the entry limits on %s", (name) => {
     expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain(name);
@@ -30,9 +31,9 @@ describe("#10048 bounded npm performance children", () => {
     expect(NPM_COMPAT_ALL_PACKAGE_NAMES).toContain("mime-db");
     expect(packagePerfLimits("mime-db")).toEqual({ timeoutMs: 120_000, nodeArgs: ["--stack-size=4000"] });
   });
-  it("uses the same TypeScript override as the entry check", () => {
-    const entry = npmCompatCatalogEntry("typescript");
-    const limits = packagePerfLimits("typescript");
+  it.each(["typescript", "webpack"])("uses the same %s override as the entry check", (name) => {
+    const entry = npmCompatCatalogEntry(name);
+    const limits = packagePerfLimits(name);
     expect(limits).toEqual(packageEntryLimits(entry));
     expect(limits.timeoutMs).toBeGreaterThan(PACKAGE_ENTRY_LIMITS.timeoutMs);
     // (#10484) A runner has no room for the garbage of this compile.

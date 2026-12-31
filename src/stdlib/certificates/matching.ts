@@ -6,7 +6,7 @@ import type { Certificate } from "./certificate.js";
 import { ALTERNATIVE_NAMES } from "./extensions.js";
 import { ADDRESS, EMAIL, HOST, MAILBOX, OTHER, UTF8_TEXT, readGeneralNames, readOther } from "./general-names.js";
 import type { GeneralName } from "./general-names.js";
-import { textOf } from "./names.js";
+import { COMMON_NAME, EMAIL_ADDRESS, lower, textOf } from "./names.js";
 
 /** What a caller may ask for, as bits of one number. */
 const ALWAYS_SUBJECT = 0x01;
@@ -15,10 +15,6 @@ const NO_PARTIAL_WILDCARDS = 0x04;
 const WILDCARDS_FOR_MANY_LABELS = 0x08;
 const ONE_LABEL_BELOW = 0x10;
 const NEVER_SUBJECT = 0x20;
-
-const [COMMON_NAME, EMAIL_ADDRESS] = ["2.5.4.3", "1.2.840.113549.1.9.1"];
-
-const lower = (text: string): string => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** One letter for each byte of its UTF-8. */
 const byteText = (text: string): string => textOfLatin1(new TextEncoder().encode(text));

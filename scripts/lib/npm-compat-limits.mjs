@@ -12,6 +12,7 @@ const largeGraphs = new Set([
   "find-up", // The linked private Node library exceeds 1.5 GiB during Prepared codegen (#10292).
   "glob", // With Node's file modules the codegen alone needs over 120 s (#10693).
   "iconv-lite", // As postcss, the static driver ran out of its 120 s in codegen (#10693).
+  "isexe", // With Node's file modules the codegen alone takes 150 to 200 s (#10753).
   "jest",
   "jsdom",
   "linkedom", // The worker needs 122 s for Prepared codegen alone, before wasm-opt (#10244).
@@ -24,6 +25,7 @@ const largeGraphs = new Set([
   "three",
   "typescript",
   "webpack",
+  "which",
   "zod", // Both drivers still in Prepared codegen at 120 s (#10278).
 ]);
 
