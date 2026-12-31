@@ -2,6 +2,9 @@
 /** #10749: with `evaluateStart`, a command for linear memory runs the modules before the first that asks its host. */
 import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
+import { providedModule } from "../src/ir-option/system-program.js";
+import { joinNodeModules } from "../src/node-library/module-files.js";
+import { nonZeroSegments } from "../src/wasm/physical/image-inputs.js";
 import { runWasiModule } from "./helpers/wasi-command.js";
 
 const LIBRARY = `export const table = new Map();
@@ -71,6 +74,29 @@ describe("#10749 commands that start ahead", () => {
     expect((await runBoth(files)).out).toBe("true true\n");
     // A text that the library's module makes.
     expect(Buffer.from((await command(files)).binary).includes(Buffer.from("v5997", "utf16le"))).toBe(true);
+  });
+
+  it("has Node's library, which asks for the arguments, only in front of modules that can wait", () => {
+    const files = {
+      "./main.js": 'import "./names.js"; import "./waits.js"; import "./global.js"; console.log(process.title);',
+      "./names.js": 'export const text = "setTimeout"; export const wait = ({ setTimeout: later }) => later();',
+      "./waits.js": "export const wait = (then) => setTimeout(then, 1);",
+      "./global.js": "export const { setInterval: every } = globalThis;",
+    };
+    const joined = joinNodeModules({ files }, { provided: providedModule }).files;
+    const added = Object.keys(files).map((name) => joined[name] !== files[name as keyof typeof files]);
+    expect(added).toEqual([true, false, true, true]);
+  });
+
+  it("begins with a memory of any size in as many pieces as engines take", () => {
+    const image = new Uint8Array(60_000 * 100);
+    for (let at = 0; at < image.length; at += 100) image[at] = 1;
+    const segments = nonZeroSegments(image, 0);
+    expect(segments.length).toBeLessThanOrEqual(50_000);
+    const memory = new Uint8Array(image.length);
+    for (const { offset, bytes } of segments) memory.set(bytes, offset);
+    expect(Buffer.compare(memory, image)).toBe(0);
+    expect(nonZeroSegments(image.subarray(0, 1000), 0)).toHaveLength(10);
   });
 
   it("gives the program the same passes", async () => {

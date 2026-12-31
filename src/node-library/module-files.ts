@@ -63,6 +63,15 @@ const GLOBALS: readonly { name: string; id: string; member?: string; statement: 
   { name: "URLPattern", id: "url", member: "URLPattern", statement: "import { URLPattern } from" },
 ];
 
+const TIMERS = ["setImmediate", "setInterval", "setTimeout"] as const;
+
+/** Whether the file `name` can wait. One that only names a member so, or has the word in a text, cannot. */
+function readsTimers(name: string, text: string): boolean {
+  if (!TIMERS.some((timer) => text.includes(timer))) return false;
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  return TIMERS.some((timer) => readsGlobal(source, timer)) || readsOfGlobalObject(source, TIMERS).size > 0;
+}
+
 /** What a program takes of one module. */
 interface TakenModule {
   readonly names: ReadonlySet<string>;
@@ -317,7 +326,7 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
     if (ownProcess)
       for (const file of Object.keys(program.files))
-        if (/\bset(Immediate|Interval|Timeout)\b/.test(program.files[file]!)) append(file, "import", LIBRARY_FILE);
+        if (readsTimers(file, program.files[file]!)) append(file, "import", LIBRARY_FILE);
     const setUp = ownProcess?.setUp(library, "load") ?? privateFileSetup(options.privateFs);
     if (compiled) onCompiledLibrary = { library: compiled, setsUpProcess: setUp !== "" };
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${text})([], "/");\n${setUp}export { load };\n`;
