@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#10316) A read of a column of a private table, such as rows[i][2] or words[i].length.
  * The index is evaluated even when all rows give the same answer. */
+import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { identifierIndex } from "../../shared/callee-name-index.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
@@ -59,9 +60,13 @@ function projection(row: ts.ElementAccessExpression) {
   return { member, index, length };
 }
 
+export interface TableVariables extends Omit<ModuleVariables, "ranges"> {
+  readonly oracle: TypeOracle;
+}
+
 /** No alias may see the table or a row. Check even shorthand properties and export specifiers.
  * A second binding of the same spelling conservatively keeps ordinary access. */
-export function privateTable(declaration: ts.VariableDeclaration, program: ModuleVariables) {
+export function privateTable(declaration: ts.VariableDeclaration, program: TableVariables) {
   const { name, initializer, parent } = declaration;
   if (
     !ts.isIdentifier(name) ||
@@ -106,7 +111,7 @@ export function numericColumn(declaration: ts.VariableDeclaration, key: string, 
       };
 }
 
-function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables) {
+function columnsOf(declaration: ts.VariableDeclaration, program: TableVariables) {
   const table = privateTable(declaration, program);
   if (!table) return;
   const { rows, accesses } = table;
@@ -132,7 +137,7 @@ function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables
   return reads;
 }
 
-export function projectedTables(program: ModuleVariables): ColumnOf {
+export function projectedTables(program: TableVariables): ColumnOf {
   const known = new Map<ts.VariableDeclaration, ReturnType<typeof columnsOf>>();
   return (member) => {
     const read = ts.isPropertyAccessExpression(member) && member.name.text === "length" ? member.expression : member;

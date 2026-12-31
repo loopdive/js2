@@ -114,7 +114,7 @@ export interface SourceNumberVectors
 export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
-    Omit<ModuleVariables, "oracle">,
+    Omit<ModuleVariables, "ranges">,
     Pick<NumberConsumption, "convertsArguments">,
     Pick<NumberBufferProgram, "structMemory"> {
   readonly sourceFiles: readonly ts.SourceFile[];
@@ -205,8 +205,13 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     ts.isIdentifier(declaration.name) &&
     enclosingFunctionBody(declaration) !== undefined &&
     !isHoisted(declaration);
+  const keepsInitializer = (variable: ts.VariableDeclaration): boolean =>
+    (isInitializedLocal(variable) || program.isInitializedInModule(variable)) &&
+    otherWrites(variable.name as ts.Identifier)?.length === 0;
+  const ranges = { oracle, keepsInitializer };
   const { mayBeMissing, mayBeNaN } = missingNumbers({
     oracle,
+    ranges,
     solved,
     isInitializedLocal,
     otherWrites,
@@ -217,6 +222,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const { parametersOf, sharedWith } = sharedVectors(places, groupOf, (group) => owners.get(group)!);
   const elements = vectorElements({
     oracle,
+    ranges,
     groupOf,
     bodyOf,
     sharedWith,
@@ -251,11 +257,12 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
-  const bufferIn = moduleNumberBuffers(program);
+  const bufferIn = moduleNumberBuffers({ ...program, ranges });
   const columnOf = projectedTables(program);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
+    ranges,
     solved,
     bufferIn,
     typedArrays: typedArrayFlow({
@@ -265,8 +272,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       isBuiltinConstructor: isPristineGlobal,
       // The memory of a module's variable has a fixed length, which its type alone (`proven-types.ts`) does not ask for.
       keepsInitializer: (variable) =>
-        (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
-        otherWrites(variable.name as ts.Identifier)?.length === 0,
+        keepsInitializer(variable) && (isInitializedLocal(variable) || bufferIn(variable) !== undefined),
     }),
     isNumber,
     isNumberOrMissing,
