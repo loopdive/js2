@@ -103,10 +103,6 @@ function stepsFor(steps: readonly IrInstr[], body: readonly IrInstr[]): IrInstr[
   return kept.reverse();
 }
 
-/** Constructors and functions that need no receiver can reach the shared caller through a bare reference.
- * Calls with a known method name already test that name at the site. Keep catalog order within each group. */
-const dispatchOrder = (rung: BuiltinRung): number => (rung.constructible ? 0 : rung.thisless ? 1 : 2);
-
 /** (#8455) The legalized body of the shared function of a built-in: its algorithm, for a callee the ladder tested. */
 export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, key: string): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
@@ -115,6 +111,15 @@ export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, k
     .test(b, call);
   const algorithm = answer(instr.result!);
   return [...stepsFor([...reads, ...instrs], algorithm), ...algorithm];
+}
+
+/** Named constructors held as values are evidence for calls without a receiver. Implicit constructors
+ * such as %Iterator% alone are not. Keep catalog order within each group and the source survey untouched. */
+function dispatchRungs(program: LegalizationProgram): BuiltinRung[] {
+  const values = valueRungs(program);
+  if (!values.some((rung) => rung.constructible && rung.name !== undefined)) return values;
+  const order = (rung: BuiltinRung): number => (rung.constructible ? 0 : rung.thisless ? 1 : 2);
+  return values.sort((left, right) => order(left) - order(right));
 }
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
@@ -126,7 +131,6 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     (result) => [
       { ...instr, target: irRuntimeFuncRef(builtinFunctionHelper(rungKey(rung))), result, resultType: CARRIER },
     ];
-  const values = valueRungs(b.program).sort((left, right) => dispatchOrder(left) - dispatchOrder(right));
   const fixed = (r: IrValueId): IrInstr[] => [
     // Only a function method's answer reads them here: a value rung's test reads the callee alone.
     ...(methods.length === 0 ? [] : reads),
@@ -134,7 +138,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       b,
       [
         ...methods.map((rung) => () => rung.test(b, call)),
-        ...values.map((rung) => () => ({ ...rung.test(b, call), answer: shared(rung) })),
+        ...dispatchRungs(b.program).map((rung) => () => ({ ...rung.test(b, call), answer: shared(rung) })),
       ],
       (answer) => b.abort(instr, "call through a value of a built-in the realm cannot call", answer),
       CARRIER,

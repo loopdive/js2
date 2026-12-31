@@ -62,11 +62,14 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
     SLOW,
   );
 
-  it(
-    "tests constructors and detached statics before prototype methods (#10691)",
-    async () => {
-      const { called } = await emitted(holding(["[].push", "Object.keys", "Object"]));
-      const names = ["Object", "Object.keys", "Array.prototype.push"].map((id) => `${SHARED}%${id}%`);
+  it.each([
+    { held: ["Object.keys", "[].push"], order: ["Array.prototype.push", "Object.keys"] },
+    { held: ["Object.keys", "[].push", "Object"], order: ["Object", "Object.keys", "Array.prototype.push"] },
+  ])(
+    "prioritizes bare calls only with a named constructor among $held (#10691)",
+    async ({ held, order }) => {
+      const { called } = await emitted(holding(held));
+      const names = order.map((id) => `${SHARED}%${id}%`);
       expect(called.filter((name) => names.includes(name))).toEqual(names);
     },
     SLOW,
