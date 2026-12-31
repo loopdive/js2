@@ -14,12 +14,14 @@ export type SealedIdentity = Pick<
   "unitIdByDeclaration" | "classInitializersByDeclaration" | "moduleInitUnitIdBySourceFile" | "inventory"
 >;
 
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-export const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: SealedIdentity,
-): IrUnitId =>
-  ts.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
+/**
+ * The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own, (#10754) or that of
+ * the code around a class expression.
+ */
+export const unitOfCode = (code: ts.Node, identity: SealedIdentity): IrUnitId =>
+  ts.isClassLike(code)
+    ? (identity.classInitializersByDeclaration.get(code)?.instance ?? unitAround(code.parent, identity))
+    : identity.unitIdByDeclaration.get(code)!;
 
 /** The unit of the constructor, or the one around the literal. */
 export const unitOfMaker =

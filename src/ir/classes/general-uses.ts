@@ -17,7 +17,7 @@ import { isFunction } from "../analysis/object-flow/source-index.js";
 import { printedFields } from "../analysis/object-flow/printing.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
-import { useOfClass } from "./local-classes.js";
+import { isUnusedClass } from "./local-classes.js";
 import { inheritedValue } from "./sealed-constructors.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -185,7 +185,7 @@ class Uses {
     if (!isFunction(fn) || !isInside(node, fn.body!) || flow.functions.isEverReached(fn)) return true;
     if (api.isWithStatement(node)) return false;
     if (!api.isMethodDeclaration(fn) || !api.isIdentifier(fn.name) || fn.modifiers || fn.asteriskToken) return true;
-    return !api.isClassLike(fn.parent) || useOfClass(fn.parent, this.known) !== "unused";
+    return !api.isClassLike(fn.parent) || !isUnusedClass(fn.parent, this.known);
   }
 
   #access(node: Access): void {

@@ -58,7 +58,7 @@ export interface SealedProgram {
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /** (#9658) The global of a name that the function with this body binds, if the function runs once and shares it. */
-  oneRunHome(name: string, body: ts.Node): FunctionValueGlobal | undefined;
+  oneRunHome(name: string, scope: ts.Node): FunctionValueGlobal | undefined;
   /**
    * `lowered` with the bodies that `unitId` holds besides its own and that are not in it, each as one that aborts: the
    * code that would make their functions was refused, so no call ever gets to them, but the program can still name them.
@@ -268,7 +268,7 @@ export function prepareSealedProgram(
     sites,
     numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
-    oneRunHome: (name, body) => oneRunHomes.get(body)?.get(name),
+    oneRunHome: (name, scope) => oneRunHomes.get(scope)?.get(name),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
       const missing = derived.filter(
@@ -300,15 +300,17 @@ function bodyIdentities(
   { bodies }: SealedFacts,
   identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
-  const others = new Map<ts.Node, SealedCallable[]>();
+  const others = new Map<IrUnitId, SealedCallable[]>();
   const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !isClosure(fn);
-  for (const callable of bodies.keys())
-    if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
+  for (const callable of [...bodies.keys()].filter(isOther)) {
+    const parentId = unitOfCode(callable.fn, identity);
+    others.set(parentId, [...(others.get(parentId) ?? []), callable]);
+  }
   return (callable) => {
     const parentId = unitOfCode(callable.fn, identity);
     const { displayName } = identity.unitByUnitId.get(parentId)!;
     if (!isOther(callable)) return { unitId: parentId, name: displayName };
-    const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
+    const provenance = { parentId, role: "sealed-body", ordinal: others.get(parentId)!.indexOf(callable) } as const;
     return {
       unitId: createDerivedIrUnitId(provenance),
       name: `${displayName}__${callable.isApart ? "of_call" : "body"}_${provenance.ordinal}`,
@@ -344,23 +346,18 @@ function homesOfProperties(
   );
 }
 
-/** The globals of the names, by the body of their function. Each of their declarations stores there. */
+/** The globals of the names, by what they are bound in. Each of their declarations stores there. */
 function homesOfOneRun(
   names: readonly NameOfOneRun[],
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
 ): ReadonlyMap<ts.Node, ReadonlyMap<string, FunctionValueGlobal>> {
   const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
-  for (const { name, body, declarations } of names) {
-    const unitId = identity.unitIdByDeclaration.get(body.parent)!;
-    const home = addGlobal(
-      unitId,
-      { name, role: `one-run:${name}`, ordinal: 0, span: declarations[0]! },
-      identity,
-      storage,
-    );
+  for (const { name, scope, declarations } of names) {
+    const spec = { name, role: `one-run:${name}`, ordinal: scope.pos, span: declarations[0]! };
+    const home = addGlobal(unitAround(scope.parent, identity), spec, identity, storage);
     if (!home) continue;
-    homes.set(body, (homes.get(body) ?? new Map()).set(name, home));
+    homes.set(scope, (homes.get(scope) ?? new Map()).set(name, home));
     for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);
   }
   return homes;

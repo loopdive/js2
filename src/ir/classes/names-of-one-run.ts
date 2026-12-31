@@ -3,60 +3,79 @@
  * (#9658) The names of functions that run once, as in `(function () { var A = …; … })();`. There is one binding of each,
  * as of a name at the top of the file, so it can live in a global too. Then the functions inside close over nothing, and
  * can have bodies for direct calls (`sealed-callables.ts`).
+ *
+ * (#10754) So it is with the name that a class expression has for its own code, as in `var A = class B { … };`.
  */
+import { classDefinitionParts, hasDecorators } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { isInside } from "../analysis/loop-shape.js";
 import { callInPlace, isOnlyCalledInPlace } from "../analysis/object-flow/start-up.js";
 import { holdsNumber, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 
 export interface NameOfOneRun {
   readonly name: string;
-  /** The body of the function that runs once. */
-  readonly body: ts.Block;
-  /** All of its declarations: `var`s, and functions that are statements of the body. */
-  readonly declarations: readonly (ts.VariableDeclaration | ts.FunctionDeclaration)[];
+  /** The body of the function that runs once, or the class expression. */
+  readonly scope: ts.Block | ts.ClassExpression;
+  /** All of its declarations: `var`s, and functions that are statements of the body, or the class. */
+  readonly declarations: readonly (ts.VariableDeclaration | ts.FunctionDeclaration | ts.ClassExpression)[];
 }
 
 /** Those that a function inside uses. A number keeps its typed cell. */
-export function namesOfOneRun(
+export function namesOfOneRun(known: KnownTypes, layouts: Pick<SealedLayouts, "typeOfValue">): readonly NameOfOneRun[] {
+  const sources = [...known.sources];
+  return [
+    ...sources.flatMap((source) => nodesOf(source, isFunctionOfOneRun)).flatMap((fn) => namesIn(fn, known, layouts)),
+    ...sources.flatMap((source) => nodesOf(source, api.isClassExpression)).flatMap((node) => ownName(node, known)),
+  ];
+}
+
+function namesIn(
+  fn: ts.FunctionExpression,
   known: KnownTypes,
   { typeOfValue }: Pick<SealedLayouts, "typeOfValue">,
 ): readonly NameOfOneRun[] {
-  const functions = [...known.sources].flatMap((source) => nodesOf(source, runsOneTime));
-  const isNumber = (declaration: ts.VariableDeclaration | ts.FunctionDeclaration): boolean =>
+  const isNumber = (declaration: SharedDeclaration): boolean =>
     api.isVariableDeclaration(declaration) && holdsNumber(typeOfValue(known.declared(declaration)));
-  return functions.flatMap((fn) =>
-    [...sharedNames(fn, known)].flatMap(([name, declarations]) =>
-      declarations.some(isNumber) ? [] : [{ name, body: fn.body, declarations }],
-    ),
+  return [...sharedNames(fn, known)].flatMap(([name, declarations]) =>
+    declarations.some(isNumber) ? [] : [{ name, scope: fn.body, declarations }],
   );
+}
+
+/** The name of the class expression where its code uses it, but not before the class is there. */
+function ownName(node: ts.ClassExpression, known: KnownTypes): readonly NameOfOneRun[] {
+  const { name } = node;
+  if (!name || hasDecorators(node) || !runsOneTime(node)) return [];
+  const uses = nodesOf(node, (each) => api.isIdentifier(each) && each !== name && known.declarationOf(each) === node);
+  const isEarly = (use: ts.Node): boolean => classDefinitionParts(node).some((part) => isInside(use, part));
+  return uses.length > 0 && !uses.some(isEarly) ? [{ name: name.text, scope: node, declarations: [node] }] : [];
 }
 
 /** Whether there is one binding of each function that is a statement of `node`. */
-export const isScopeOfOneRun = (node: ts.Node): boolean =>
-  api.isSourceFile(node) || (api.isFunctionExpression(node.parent) && runsOneTime(node.parent));
+export const isScopeOfOneRun = (node: ts.Node): boolean => api.isSourceFile(node) || isFunctionOfOneRun(node.parent);
 
-/** Whether the function runs once: only where it stands, in code that does so too. */
-function runsOneTime(node: ts.Node): node is ts.FunctionExpression {
-  if (!isOnlyCalledInPlace(node)) return false;
+const isFunctionOfOneRun = (node: ts.Node): node is ts.FunctionExpression =>
+  isOnlyCalledInPlace(node) && runsOneTime(callInPlace(node)!);
+
+/** Whether the code at `node` runs once at most: in no loop, and in no function or class but such functions. */
+export function runsOneTime(node: ts.Node): boolean {
   const around = api.findAncestor(
-    callInPlace(node)!.parent,
-    (at) => api.isFunctionLike(at) || api.isClassLike(at) || isLoop(at),
+    node.parent,
+    (at) => api.isFunctionLike(at) || api.isClassLike(at) || api.isIterationStatement(at, false),
   );
-  return around === undefined || runsOneTime(around);
+  return around === undefined || isFunctionOfOneRun(around);
 }
 
-const isLoop = (node: ts.Node): boolean => api.isIterationStatement(node, false);
-
-type Declared = ts.VariableDeclaration | ts.FunctionDeclaration | ts.ClassDeclaration;
+type SharedDeclaration = ts.VariableDeclaration | ts.FunctionDeclaration;
+type Declared = SharedDeclaration | ts.ClassDeclaration;
 const declares = (node: ts.Node): node is Declared =>
   api.isVariableDeclaration(node) || api.isFunctionDeclaration(node) || api.isClassDeclaration(node);
 
 /** Whether the declaration does no more than to give the function a name with a value. */
-function isPlain(node: Declared, body: ts.Block): node is NameOfOneRun["declarations"][number] {
+function isPlain(node: Declared, body: ts.Block): node is SharedDeclaration {
   if (api.isFunctionDeclaration(node))
     return node.parent === body && !!node.body && !node.asteriskToken && !node.modifiers?.length;
   return (
@@ -70,9 +89,9 @@ function isPlain(node: Declared, body: ts.Block): node is NameOfOneRun["declarat
 }
 
 /** The names that a function inside `fn` uses, and nothing but plain declarations binds in it. */
-function sharedNames(fn: ts.FunctionExpression, known: KnownTypes): ReadonlyMap<string, NameOfOneRun["declarations"]> {
+function sharedNames(fn: ts.FunctionExpression, known: KnownTypes): ReadonlyMap<string, readonly SharedDeclaration[]> {
   const { body } = fn;
-  const byName = new Map<string, NameOfOneRun["declarations"]>();
+  const byName = new Map<string, readonly SharedDeclaration[]>();
   const others = new Set<string>();
   const inBody = nodesOf(body, declares, api.isFunctionLike);
   for (const node of [...fn.parameters, ...inBody]) {

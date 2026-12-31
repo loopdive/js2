@@ -76,6 +76,9 @@ import { isPrintCall } from "./printing.js";
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
 
+/** (#10754) With a regular expression, they make another one (§22.2.6.14 step 4, §22.2.6.9 step 3). */
+const MAKES_ANOTHER_PATTERN = /^String\.prototype\.(split|matchAll)$/;
+
 /** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
 const JOINS_ARRAYS = "Array.prototype.concat";
 
@@ -666,7 +669,8 @@ export class BuiltIns {
     if (WRITES_LAST_INDEX.test(path)) machine.store(self, "lastIndex", WHOLE);
     const row = this.#rowOf(path);
     const makesAnother = MAKES_ANOTHER.test(asOfArray(path));
-    const maker = makesAnother ? this.#maker(path, self, at) : NONE;
+    const copied = makesAnother ? self : MAKES_ANOTHER_PATTERN.test(path) && argument(args, 0);
+    const maker = copied ? this.#maker(path, copied, at) : NONE;
     if (row && objectsOf(maker).length === 0) {
       const result = typeof row === "function" ? row(call) : row;
       return makesAnother ? join(result, openPart(self)) : result;

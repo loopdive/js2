@@ -3003,16 +3003,13 @@ const classValueHost = (cx: LowerCtx): ClassValueHost => ({
     evaluateDecorator(e, boundReferenceHost(strict(cx)), functionObjectLoweringHost(strict(cx))),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
-  initializerClosure: (initializer) =>
-    emitInitializerClosure(cx, initializer, (body) =>
-      initializerCode({
-        ...strict(liftedBodyContext(cx, makeUnitSynthetic(body.funcName, []))),
-        ...body,
-        returnType: irDynamic(),
-        mutatedLets: new Set(),
-      }),
-    ),
-  classScope: () => classValueHost({ ...cx, scope: new Map(cx.scope) }),
+  initializerClosure(classInitializer) {
+    const code = makeUnitSynthetic(cx.funcName, []);
+    liftBodiesApart(code, cx, { classInitializer, functionCodeStrict: true });
+    const inner = { ...strict(liftedBodyContext(cx, code)), returnType: irDynamic(), mutatedLets: new Set<string>() };
+    return emitInitializerClosure(cx, classInitializer, (body) => initializerCode({ ...inner, ...body }));
+  },
+  classScope: (hidden) => classValueHost({ ...cx, scope: new Map([...cx.scope].filter(([name]) => name !== hidden)) }),
   bindLocal: (name, value) => void cx.scope.set(name, { kind: "local", value, type: cx.builder.typeOf(value) }),
 });
 

@@ -5,7 +5,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
-import { hasDynamicScope, isBindingSiteName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { hasDynamicScope, isBindingSiteName } from "../../shared/binding-writes.js";
 import { referencesTo } from "../../shared/callee-name-index.js";
 import { isClassConstructor, isTopLevelClass } from "../../shared/class-syntax.js";
 import {
@@ -21,13 +21,12 @@ import {
 import { isInside } from "../analysis/loop-shape.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 
-type Use = "unused" | "direct" | "general";
-type Aliases = Map<ts.Node, ts.Identifier[]>;
-const byProgram = new WeakMap<KnownTypes, { imports?: Aliases; uses: Map<ts.ClassLikeDeclaration, Use> }>();
+type Imported = ReadonlySet<ts.Node>;
+const byProgram = new WeakMap<KnownTypes, { imported?: Imported; unused: Map<ts.ClassLikeDeclaration, boolean> }>();
 
-/** One index per program. An import can even refer back to the file containing it. */
-function importsOf(known: KnownTypes): Aliases | undefined {
-  const aliases: Aliases = new Map();
+/** The declarations that an import names, one index per program: it can even refer back to the file containing it. */
+function importedBy(known: KnownTypes): Imported | undefined {
+  const imported = new Set<ts.Node>();
   for (const file of known.sources) {
     if (hasDynamicScope(file) || sourceDirectEvalCallees(file).length) return undefined;
     // Access through a prototype or a destructuring pattern bypasses the names of the class.
@@ -43,13 +42,11 @@ function importsOf(known: KnownTypes): Aliases | undefined {
       for (const id of names) {
         const declaration = known.declarationOf(id);
         if (!declaration) return undefined;
-        const others = aliases.get(declaration) ?? [];
-        others.push(id);
-        aliases.set(declaration, others);
+        imported.add(declaration);
       }
     }
   }
-  return aliases;
+  return imported;
 }
 
 /** Only `const` and a single store to a top-level `var` give an expression its own stable binding. */
@@ -64,50 +61,29 @@ function classBinding(node: ts.ClassLikeDeclaration, known: KnownTypes): ts.Iden
   return kind === "const" || (kind === "var" && known.onlyValue(parent.name) === node) ? parent.name : undefined;
 }
 
-const makesInstance = (name: ts.Identifier): boolean =>
-  api.isNewExpression(name.parent) && name.parent.expression === name;
-
-/** Follow just one parameter of an immediately invoked arrow, and only to direct `new` expressions. */
-function onlyConstructs(name: ts.Identifier): boolean {
-  const { parent } = name;
-  if (makesInstance(name) || api.isTypeOfExpression(parent)) return true;
-  if (api.isBinaryExpression(parent))
-    return parent.right === name && parent.operatorToken.kind === api.SyntaxKind.InstanceOfKeyword;
-  if (!api.isCallExpression(parent) || parent.arguments.some(api.isSpreadElement)) return false;
-  const fn = skipOuterExpressions(parent.expression);
-  if (!api.isArrowFunction(fn)) return false;
-  const parameter = fn.parameters[parent.arguments.indexOf(name)];
-  if (!parameter || !api.isIdentifier(parameter.name) || parameter.dotDotDotToken) return false;
-  const uses = referencesTo(parameter.name.text, fn.getSourceFile()).filter((id) => isInside(id, fn));
-  return uses.length > 0 && uses.every(makesInstance);
-}
-
 const ordinary = (member: ts.ClassElement): boolean =>
   (isClassConstructor(member) || (api.isMethodDeclaration(member) && api.isIdentifier(member.name))) &&
   !member.modifiers &&
   !member.parameters.some((parameter) => parameter.modifiers);
 
-function classify(node: ts.ClassLikeDeclaration, known: KnownTypes, imports: Aliases): Use {
+function isUnused(node: ts.ClassLikeDeclaration, known: KnownTypes, imported: Imported): boolean {
   const name = classBinding(node, known);
-  if (!name || node.heritageClauses || node.modifiers || !node.members.every(ordinary)) return "general";
+  if (!name || node.heritageClauses || node.modifiers || !node.members.every(ordinary)) return false;
   const owner = known.flow.madeAt(node, "function");
   if (!owner?.origin.isOnlyOne() || owner.isHandedOut || owner.listed || !api.isExternalModule(node.getSourceFile()))
-    return "general";
-  const aliases = imports.get(name.parent) ?? [];
-  const names = [name, ...aliases];
-  if (node.name && node.name.text !== name.text) names.push(node.name);
-  const uses = names
+    return false;
+  if (imported.has(name.parent) || known.flow.functions.isEverReached(node)) return false;
+  const names = node.name && node.name.text !== name.text ? [name, node.name] : [name];
+  return names
     .flatMap((id) => referencesTo(id.text, id.getSourceFile()))
-    .filter((id) => !isBindingSiteName(id) && !api.isExportSpecifier(id.parent));
-  if (!aliases.length && !known.flow.functions.isEverReached(node) && uses.every((id) => isInside(id, node)))
-    return "unused";
-  return uses.every(onlyConstructs) ? "direct" : "general";
+    .every((id) => isBindingSiteName(id) || api.isExportSpecifier(id.parent) || isInside(id, node));
 }
 
-export function useOfClass(node: ts.ClassLikeDeclaration, known: KnownTypes): Use {
-  if (!byProgram.has(known)) byProgram.set(known, { imports: importsOf(known), uses: new Map() });
-  const { imports, uses } = byProgram.get(known)!;
-  if (!imports) return "general";
-  if (!uses.has(node)) uses.set(node, classify(node, known, imports));
-  return uses.get(node)!;
+/** Whether nothing but its own code gets at the class. */
+export function isUnusedClass(node: ts.ClassLikeDeclaration, known: KnownTypes): boolean {
+  if (!byProgram.has(known)) byProgram.set(known, { imported: importedBy(known), unused: new Map() });
+  const { imported, unused } = byProgram.get(known)!;
+  if (!imported) return false;
+  if (!unused.has(node)) unused.set(node, isUnused(node, known, imported));
+  return unused.get(node)!;
 }
