@@ -4,29 +4,38 @@
 // state remain in their original unit. A missed inline is still a normal call.
 import { type LlvmFunction, defineFunction } from "./llvm-definitions.js";
 
+/** The text one unit may take in, and what the copies of bodies with a call in them may add up to. */
+const UNIT_BYTES = 128 * 1024;
+const NESTED_BYTES = 64 * 1024;
+/**
+ * (#10713) A body this short is a test in front of a rare call: a proxy test, the stack depth, a fixed field. Inlined, it
+ * is about as long as the call it replaces, so its copies are not charged. Without it TypeScript's checker makes 36 %
+ * more calls.
+ */
+const TINY_BODY = 1536;
+
+/** `tiny` is 0 for the unit that measured call weights are tried on: they choose the sites of such bodies themselves. */
 export function importedBodies(
   small: ReadonlyMap<string, LlvmFunction>,
   uses: ReadonlyMap<string, number>,
   own: ReadonlySet<string>,
   declarations: ReadonlyMap<string, string>,
+  tiny = TINY_BODY,
 ): Map<string, string> {
   const output = new Map<string, string>();
-  let budget = 64 * 1024;
+  let budget = UNIT_BYTES;
   // A definition crosses the boundary once, but it can expand at thousands of
   // sites. Charge helpers containing calls for each possible inlined copy.
-  let nestedBudget = 64 * 1024;
-  const candidates = [...uses.keys()].filter((name) => uses.get(name)! > 0 && !own.has(name) && small.has(name));
-  candidates.sort((a, b) => uses.get(b)! - uses.get(a)!);
-  for (const name of candidates) {
+  let nestedBudget = NESTED_BYTES;
+  const candidates = [...uses].filter(([name, count]) => count > 0 && !own.has(name) && small.has(name));
+  for (const [name, count] of candidates.sort(([, a], [, b]) => b - a)) {
     if (budget < 32) break;
     const fn = small.get(name)!;
-    if (fn.body.length > budget) continue;
-    const cost = fn.body.includes(" call ") ? uses.get(name)! * fn.body.length : 0;
+    const cost = fn.body.length > tiny && fn.body.includes(" call ") ? count * fn.body.length : 0;
     if (cost > nestedBudget) continue;
     const bytes = offerBody(name, fn, output, declarations, uses, own, budget);
-    if (!bytes) continue;
     budget -= bytes;
-    nestedBudget -= cost;
+    if (bytes) nestedBudget -= cost;
   }
   return output;
 }
