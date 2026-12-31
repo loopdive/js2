@@ -18,7 +18,7 @@ sprint: current
 related: [9313, 9479, 9412, 10748]
 assignee: "ttraenkler/claude-octane"
 layer-budget-allow-middle:
-  count: 64
+  count: 62
   reason: "2026-12-31: a second way out of the copy of a loop and the place where an index starts are new behaviour of two passes; the shared walk over loops is folded, nothing else in them is spare"
 ---
 
@@ -41,7 +41,8 @@ as short as it can be, gained nothing. A third of the function's time is spent i
   `UsualTurns.finishes` says where that is right: the condition stores nothing, and no code behind the loop reads a value
   computed inside. `CopyLabels` names the two ways out.
 - `passes/convert-indexes.ts`: the i64 of a variable is made in front of the outermost loop that reads it, not at each write
-  outside of it. `indexLoopsOf` finds the loops.
+  outside of it. `indexLoopsOf` finds the loops. A `for`-`of` loop counts as one now, too: a counter that it moves gets an
+  index as in the other loops.
 - `analysis/index-variables.ts`: a test for the same bits says as much of a conversion as `==`, so the cheap conversion of
   #9313 serves the carry as well.
 - Quality: no second pass over the loop, no flag beside `finishes`, one function (`conversionOf`) for both forms of the test.

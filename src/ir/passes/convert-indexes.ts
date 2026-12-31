@@ -17,6 +17,7 @@ import {
   indexStepOf,
   indexVariablesOf,
   testedConversion,
+  type IndexLoops,
   type IndexStep,
 } from "../analysis/index-variables.js";
 import type {
@@ -57,7 +58,7 @@ class IndexConverting {
   /** The i64 beside each number that is some steps away from a variable. */
   private readonly indexes = new Map<IrValueId, IrValueId>();
   private readonly added: NewValues;
-  private readonly loops: ReturnType<typeof indexLoopsOf>;
+  private readonly loops: IndexLoops;
 
   constructor(
     private readonly packed: PackedFunction,
@@ -73,7 +74,7 @@ class IndexConverting {
       ]),
     );
     this.added = new PackedNewValues(packed);
-    this.loops = indexLoopsOf(packed, this.slots);
+    this.loops = indexLoopsOf(packed, new Set(variables));
   }
 
   /** There is a conversion, and every one changes. */

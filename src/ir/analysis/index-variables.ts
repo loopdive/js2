@@ -21,8 +21,8 @@ export const testedConversion = (test: IrValueId, defs: Definitions): IrValueId 
     ? conversionOf(defs.operandOf(test, 0), defs.operandOf(test, 1), defs)
     : undefined;
 
-/** The same, or the one of a test for the same bits, which `-0` fails. */
-function exactConversion(test: IrValueId, defs: Definitions): IrValueId | undefined {
+/** The conversion that is exact where `test` holds: the one above, or one tested for the same bits, which `-0` fails. */
+function conversionProvenBy(test: IrValueId, defs: Definitions): IrValueId | undefined {
   if (defs.operationOf(test) !== Op["i64.eq"]) return testedConversion(test, defs);
   const [integer, key] = [0, 1].map((at) => defs.operandUnder(Op["i64.reinterpret_f64"], defs.operandOf(test, at)));
   return integer === undefined ? undefined : conversionOf(integer, key, defs);
@@ -38,14 +38,14 @@ function conversionOf(integer: IrValueId, key: IrValueId | undefined, defs: Defi
 /** 1 for each conversion whose i32 only counts where the test holds that the key is that i32. */
 export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
   new UsesWhereExact(fn, defs).among(
-    [...(defs.order as Iterable<IrValueId>)].flatMap((test) => exactConversion(test, defs) ?? []),
+    [...(defs.order as Iterable<IrValueId>)].flatMap((test) => conversionProvenBy(test, defs) ?? []),
   );
 
 class UsesWhereExact extends IndexUses {
   /** The conversions that are exact where `condition` holds. */
   protected knownWhere(condition: IrValueId): readonly IrValueId[] {
     return decidedComparisons(condition, true, this.defs).flatMap(
-      ([comparison, holds]) => (holds ? exactConversion(comparison.result!, this.defs) : undefined) ?? [],
+      ([comparison, holds]) => (holds ? conversionProvenBy(comparison.result!, this.defs) : undefined) ?? [],
     );
   }
 
@@ -61,11 +61,11 @@ class UsesWhereExact extends IndexUses {
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {
     const { packed, defs } = this;
-    if (exactConversion(packed.result[user]! as IrValueId, defs) === conversion) return true;
+    if (conversionProvenBy(packed.result[user]! as IrValueId, defs) === conversion) return true;
     if (packed.operationOf(user) !== Op["i32.and"]) return false;
     return (
-      testedConversion(packed.operandOf(user, 0), defs) === conversion ||
-      testedConversion(packed.operandOf(user, 1), defs) === conversion
+      conversionProvenBy(packed.operandOf(user, 0), defs) === conversion ||
+      conversionProvenBy(packed.operandOf(user, 1), defs) === conversion
     );
   }
 }
@@ -118,8 +118,14 @@ function forEachWithLoop(packed: PackedFunction, visit: (instr: number, loop: nu
   for (let block = 0; block < packed.blockCount; block++) walk(packed.blockFirst[block]!, NONE);
 }
 
-/** Which of `variables` each outermost loop reads, and the outermost loop around each instruction, or `NONE`. */
-export function indexLoopsOf(packed: PackedFunction, variables: ReadonlyMap<number, unknown>) {
+export interface IndexLoops {
+  /** The outermost loop around each instruction, or `NONE`. */
+  readonly around: Int32Array;
+  /** The variables that each outermost loop reads. */
+  readonly read: ReadonlyMap<number, ReadonlySet<number>>;
+}
+
+export function indexLoopsOf(packed: PackedFunction, variables: ReadonlySet<number>): IndexLoops {
   const around = new Int32Array(packed.instrCount).fill(NONE);
   const read = new Map<number, Set<number>>();
   forEachWithLoop(packed, (instr, loop) => {
