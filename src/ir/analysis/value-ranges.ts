@@ -393,10 +393,18 @@ export class IntegerRanges {
       : int32Range(withoutNaN(this.rangeOfQuotient("f64.trunc", quotient, true)));
   }
 
-  /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
-  private isExactTest(value: IrValueId, whole: IrValueId, tested: IrValueId): boolean {
+  /**
+   * The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. (#10720) So they do
+   * for the bits of both sides, because a range has no `-0` where something tells it from 0.
+   */
+  private isExactTest(value: IrValueId, left: IrValueId, right: IrValueId): boolean {
     const { defs } = this;
-    if (defs.operationOf(value) !== Op["f64.eq"]) return false;
+    const operation = defs.operationOf(value);
+    if (operation !== Op["f64.eq"] && operation !== Op["i64.eq"]) return false;
+    const numberOf = (side: IrValueId) =>
+      operation === Op["f64.eq"] ? side : defs.operandUnder(Op["i64.reinterpret_f64"], side);
+    const [whole, tested] = [numberOf(left), numberOf(right)];
+    if (whole === undefined || tested === undefined) return false;
     const range = this.rangeOf(tested);
     if (!range) return false;
     if (defs.operandUnder(Op["f64.trunc"], whole) === tested) return true;

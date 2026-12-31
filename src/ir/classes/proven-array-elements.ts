@@ -3,21 +3,31 @@
  * (#9115, #9151, #9480) What a proven array (`proven-array-forms.ts`) holds for each element, in its vector or alone.
  *
  * - An array of numbers holds an f64, and `HOLE_F64_BITS` for undefined and for a hole. (#9480) A fixed one of int32 has
- *   neither. Outside it, both kinds of element are the same.
+ *   neither, and (#10720) a growing one holds `NO_WORD` for what is no int32 (`proven-array-words.ts`). Outside the array,
+ *   all these elements are the same.
  * - Every other array holds the dynamic value, and null for undefined and for a hole, because that is what a vector
  *   starts with. The value null itself is the dynamic undefined there. So the reference to an instance goes in and out
  *   as it is.
  */
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { NO_WORD } from "../../shared/contracts/f64-value-markers.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
-import { irVecElemSetSymbol } from "../core/vector-runtime.js";
+import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import type { SealedArray } from "./sealed-facts.js";
-import { ELEMENT_TYPES, F64, I32, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
+import {
+  ELEMENT_TYPES,
+  F64,
+  I32,
+  I64,
+  OPTIONAL_NUMBER,
+  type ReferenceStorage,
+  type SealedShapes,
+} from "./sealed-shapes.js";
 import {
   boxed,
   emitNull,
@@ -57,10 +67,38 @@ const numbers = (builder: IrFunctionBuilder): ElementConversions => ({
   loaded: same,
 });
 
+export const optionalNumbers = (builder: IrFunctionBuilder): ArrayElements => ({
+  type: ELEMENT_TYPES.number,
+  ...numbers(builder),
+});
+
 const int32s = (builder: IrFunctionBuilder): ElementConversions => ({
   ...numbers(builder),
   stored: (content) => builder.emitUnary("i32.trunc_sat_f64_s", content, I32),
   loaded: (element) => builder.emitUnary("f64.convert_i32_s", element, F64),
+});
+
+export const isWord = (builder: IrFunctionBuilder, element: IrValueId): IrValueId =>
+  builder.emitBinary("i32.ne", element, builder.emitConst({ kind: "i32", value: NO_WORD }, I32), I32);
+
+/** `content` as an int32, and whether it is one: neither -0 nor a hole, and not the one that `NO_WORD` is. */
+export function exactWord(builder: IrFunctionBuilder, content: IrValueId) {
+  const known = builder.wordOf(content);
+  if (known !== undefined) return { word: known, isExact: isWord(builder, known) };
+  const word = builder.emitUnary("i32.trunc_sat_f64_s", content, I32);
+  const bitsOf = (number: IrValueId) => builder.emitUnary("i64.reinterpret_f64", number, I64);
+  const back = builder.emitUnary("f64.convert_i32_s", word, F64);
+  const isSame = builder.emitBinary("i64.eq", bitsOf(back), bitsOf(content), I32);
+  return { word, isExact: builder.emitBinary("i32.and", isSame, isWord(builder, word), I32) };
+}
+
+/** What the vector holds of an element. A number that is no int32 has to go into the far vector too, as `WordArray` does. */
+const mostlyInt32s = (builder: IrFunctionBuilder): ElementConversions => ({
+  ...int32s(builder),
+  stored(content) {
+    const { word, isExact } = exactWord(builder, content);
+    return builder.emitSelect(isExact, word, builder.emitConst({ kind: "i32", value: NO_WORD }, I32), I32);
+  },
 });
 
 /** Whether every value of the type is a number, a Boolean or a string. */
@@ -116,19 +154,34 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
 
 export function arrayElements(
   builder: IrFunctionBuilder,
-  { elements, element }: SealedArray,
+  { form, elements, element }: SealedArray,
   shapes: SealedShapes,
 ): ArrayElements {
   const type = ELEMENT_TYPES[elements];
   if (elements === "value") return { type, ...values(builder, element, shapes) };
-  return { type, ...(elements === "int32" ? int32s : numbers)(builder) };
+  if (elements === "number") return optionalNumbers(builder);
+  return { type, ...(form === "fixed" ? int32s : mostlyInt32s)(builder) };
 }
 
 /** Grows the vector where it has no such index yet. */
 export const setElement = (
   builder: IrFunctionBuilder,
-  { type, stored }: ArrayElements,
+  { type, stored }: Pick<ArrayElements, "type" | "stored">,
   vector: IrValueId,
   index: IrValueId,
   content: IrValueId,
 ): void => void builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(type)), [vector, index, stored(content)], null);
+
+/** Makes holes of the elements from `start` to `end`. */
+export const clearElements = (
+  builder: IrFunctionBuilder,
+  { type, stored, hole }: ArrayElements,
+  vector: IrValueId,
+  start: IrValueId,
+  end: IrValueId,
+): void =>
+  void builder.emitCall(
+    irIntrinsicFuncRef(irVecOperationSymbol("fill", type)),
+    [vector, stored(hole()), start, end],
+    null,
+  );

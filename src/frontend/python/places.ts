@@ -41,7 +41,7 @@ export function expectedFor(
   const { module } = body;
   if (value.kind === "none") return commonType(module, [type && !isOpen(type) ? type : typeOfPlace(module, at)], true);
   // An expected type narrows an `Any`, but nothing is declared here.
-  return isLiteral(value) ? type : undefined;
+  return isLiteral(body, value) ? type : undefined;
 }
 
 /** `value` as the place `at` of `type` holds it. Where it cannot, the place has another type in the next translation. */

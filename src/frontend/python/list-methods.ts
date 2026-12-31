@@ -99,7 +99,7 @@ export function extend(body: PythonBody, list: ListValue, more: Expression): voi
     eachOf(body, more, list.type.element, (value) => append(body, list, value, more));
     return;
   }
-  const values = isLiteral(more) ? body.value(more, list.type) : lowerIterable(body, more);
+  const values = isLiteral(body, more) ? body.value(more, list.type) : lowerIterable(body, more);
   runLists(body, "extend", [list, values], more);
 }
 

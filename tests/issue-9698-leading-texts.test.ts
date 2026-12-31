@@ -47,7 +47,7 @@ describe("#9698 the texts that name what every object inherits", () => {
     ["a loop over the names of another object", `k`, `for (var k in { a: 1 }); ${CONSTRUCTOR}`],
     ["a list that never holds one", `list[i - 1]`, `var more = ["constructor"]; ${CONSTRUCTOR}`],
   ])("do not come from %s", (_, word, beside) => {
-    expect(seen(table(word, beside))).toBe("int32 number undefined");
+    expect(seen(table(word, beside))).toBe("int32 undefined whole");
   });
 
   it.each([

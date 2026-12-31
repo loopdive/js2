@@ -36,6 +36,7 @@ export function keysOfType(type: Type): readonly Key[] {
   switch (type) {
     case "number":
     case "int32":
+    case "whole":
       return [INDEX];
     case "symbol":
       return [SYMBOL];

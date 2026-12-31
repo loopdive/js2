@@ -3,6 +3,7 @@
 import type { PythonBody } from "./body.js";
 import { currentType } from "./current-types.js";
 import { refuse } from "./diagnostics.js";
+import type { DequeType } from "./deques.js";
 import type { DictType } from "./dictionaries.js";
 import { lengthened } from "./open-types.js";
 import type { SetName, SetType } from "./sets.js";
@@ -35,4 +36,9 @@ export function emptyDictType(body: PythonBody, at: Node): DictType {
 export function emptySetType(body: PythonBody, name: SetName, at: Node): SetType {
   const [element] = typesInside(body, at, 1) ?? refuse(`an empty set needs a type: name: ${name}[int] = ${name}()`, at);
   return lengthened(body.module, body.module.setOf(name, element!, at), at);
+}
+
+export function emptyDequeType(body: PythonBody, at: Node): DequeType {
+  const [element] = typesInside(body, at, 1) ?? refuse("an empty deque needs a type: name: deque[int] = deque()", at);
+  return lengthened(body.module, body.module.dequeOf(element!), at);
 }

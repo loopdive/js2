@@ -5,7 +5,7 @@
 // test262 runner's options. Each accepted program runs twice against node: its answer returns, a wrong one throws. A
 // TypeError the specification demands is caught by the program itself, so it is part of node's answer.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, nodeOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { CATCHES, FIELDS } from "./helpers/object-static-probes.js";
 
@@ -139,22 +139,18 @@ describe("#7354 O1 — retired #3518 fixture: closures returned from functions, 
 
 // (#7354 O1 review) The native statics apply only to the unchanged global `Object` (`builtin-global-binding.ts`): a
 // program's own binding of the name at any level, or an assignment to it anywhere, leaves `Object.m(…)` to the
-// ordinary paths: they refuse it by name, or give node's answer where it differs from the native static's.
+// ordinary paths, which give node's answer.
 describe("#7354 O1 — a shadowed or assigned Object never takes the native statics", () => {
   it.each([
-    ["a function declaration before", "function Object(){} var o = {}; Object.defineProperty(o, 'p', {value: 1});"],
-    ["a function declaration after", "var o = {}; Object.create(o); function Object(){ return 1; }"],
-    [
-      "a declaration after, getOwnPropertyDescriptor",
-      "Object.getOwnPropertyDescriptor({a: 1}, 'a'); function Object(){}",
-    ],
-    ["a class declaration after (TDZ)", "Object.defineProperties({}, {}); class Object {}"],
-    ["Object.is under a function declaration (#7106)", "function Object(){} var out = String(Object.is(1, 1));"],
+    ["a function declaration", "Object.defineProperty({}, 'p', {value: 1});", "function Object(){}"],
+    ["a function declaration that is a constructor", "Object.create({});", "function Object(){ return 1; }"],
+    ["getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor({a: 1}, 'a');", "function Object(){}"],
+    ["a class declaration after (TDZ)", "Object.defineProperties({}, {});", "class Object {}"],
+    ["Object.is under a function declaration (#7106)", "Object.is(1, 1);", "function Object(){}"],
   ])(
-    "%s refuses by name",
-    async (_name, source) => {
-      expect(await refusal(source, runnerOptions())).not.toBe("");
-    },
+    "%s: the call throws as in node",
+    async (_name, call, declaration) =>
+      agrees(`var out = "none"; try { ${call} out = "done"; } catch (e) { out = e.name; } ${declaration}`),
     SLOW,
   );
   it(

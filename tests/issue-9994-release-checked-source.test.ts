@@ -96,7 +96,7 @@ describe("IR checker handoff", () => {
     expect(onImage?.realmLibraries).toEqual([NODE_ON_IMAGE]);
     expect(plain?.needsImage).toBeUndefined();
     expect(plain?.libraryImages).toBeUndefined();
-    expect(plain?.realmLibraries).toBeUndefined();
+    expect(plain?.realmLibraries).toEqual([]);
   }, 60_000);
 
   it("returns syntax errors before selecting an image or preparing the program", async () => {

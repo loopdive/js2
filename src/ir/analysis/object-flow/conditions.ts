@@ -9,7 +9,7 @@ import { typeofComparison } from "../../../shared/typeof-comparison.js";
 import { ts as api } from "../../../ts-api.js";
 import { leavesEarly } from "../../control-flow/jumps.js";
 import { onlyBuiltIn } from "./only-built-in.js";
-import { isNullish, isPrimitive, isText, keep, type Known, type Type } from "./known.js";
+import { isNullish, isNumber, isPrimitive, isText, keep, type Known, type Type } from "./known.js";
 
 const { SyntaxKind } = api;
 
@@ -19,7 +19,7 @@ export function typeofOf(type: Type): string | undefined {
   if (type === "null") return "object";
   if (!isPrimitive(type)) return undefined;
   if (isText(type)) return "string";
-  return type === "int32" ? "number" : type;
+  return isNumber(type) ? "number" : type;
 }
 
 /** What all types agree on; undefined where they do not, or while none is known. */

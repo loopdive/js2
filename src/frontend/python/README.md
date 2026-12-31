@@ -160,6 +160,19 @@ is one of these. Literals, comprehensions, `set(…)`, `frozenset(…)`, all met
 `seen: set[int] = set()`. Two sets in `|`, `&` and `^` have to have elements of one type. Known differences: strings have another order in each run of CPython, and one that does not
 change here; tuples, `frozenset` as an element and numbers with a fraction or beyond 2**53 - 1 have an order of our own; a `nan` is in no set, where Python finds the same object.
 
+## Deques
+
+`deque[int]` ([#10726](../../../plan/issues/10726-python-deque-and-typing-names.md)) of `collections` is a list that is used as a ring, so a value costs the same at both ends (`deque-code.ts`).
+`deque(values, maxlen)`, all methods, `maxlen`, indexes, `del`, `in`, `+`, `*`, `+=`, `*=`, comparisons, `reversed` and loops are supported. An empty one needs a type:
+`todo: deque[int] = deque()`. The ring only shrinks with `clear`: what is taken out can stay in memory until its place is used again. `isinstance(value, deque)` is refused.
+Known differences: the message of `index` and `remove` names an element without a text of its own by its type, where Python writes an address; an iterator that has ended says no more
+that the deque has changed since; `maxlen` ends at 2**53 - 1.
+
+## Names for types
+
+`Optional`, `Union`, `List`, `Dict`, `Set`, `FrozenSet`, `Tuple` and `Deque` of `typing` mean the types that Python writes `X | None`, `X | Y`, `list` and so on, also as `typing.Optional`. They have to be
+imported by their own names, and have no meaning outside of annotations.
+
 ## Generators and iterators
 
 A generator ([#9634](../../../plan/issues/9634-python-generators.md)) declares what it gives: `def f() -> Iterator[int]`, with the name from
@@ -663,6 +676,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
+| `collections` | `deque` | `defaultdict`, `Counter`, `OrderedDict`, `namedtuple`, `ChainMap` |
 | `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |

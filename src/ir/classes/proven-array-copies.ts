@@ -7,15 +7,9 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import { iteratedArray, throwsForNullish } from "./proven-array-iteration.js";
-import {
-  type ElementRange,
-  GrowingArray,
-  growingArray,
-  type ProvenArray,
-  provenArray,
-  when,
-} from "./proven-array-forms.js";
+import { type ElementRange, GrowingArray, type ProvenArray, when } from "./proven-array-forms.js";
 import { number, numberKey } from "./proven-array-keys.js";
+import { growingArray, provenArray } from "./proven-array-views.js";
 import { type ArraySource, arrayToFill, growingStruct, growingVector } from "./proven-array-making.js";
 import type { SealedArray, SealedArrayCall, SealedArrays } from "./sealed-facts.js";
 import { F64, I32, type SealedShapes } from "./sealed-shapes.js";

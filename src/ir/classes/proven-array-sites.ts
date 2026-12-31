@@ -16,7 +16,7 @@ import { throwUnlessInstance } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
 import { concatArrays, sliceArray } from "./proven-array-copies.js";
 import { arrayElements } from "./proven-array-elements.js";
-import { growingArray, provenArray } from "./proven-array-forms.js";
+import { growingArray, provenArray } from "./proven-array-views.js";
 import { elementKey, isNumberAlone, lengthKey, number } from "./proven-array-keys.js";
 import { searchArray } from "./proven-array-searches.js";
 import { joinTexts } from "./proven-array-texts.js";

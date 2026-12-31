@@ -50,7 +50,7 @@ const CALL = 'call(" a", "trim")';
 /** Modules that bring in another key: the guard stays, and the call finds no method. */
 const GUARDED: Record<string, readonly [code: string, call?: string]> = {
   "a computed name in one call": ["function call(o, m) { return o[m](); }", 'call(" a", key)'],
-  "a call without the name": ["function call(o, m) { return o[m](); } export const other = () => call({});"],
+  "a call without the name": ["function call(o, m) { return o[m](); }", 'key === "" ? call({}) : call(" a", "trim")'],
   "a function used as a value": ["function call(o, m) { return o[m](); } const g = call;"],
   "an export": ["export function call(o, m) { return o[m](); }"],
   "an export by a list": ["function call(o, m) { return o[m](); } export { call as c };"],
@@ -71,7 +71,11 @@ async function answers(modules: Record<string, string>, target: "standalone" | "
   const texts = Object.values(modules);
   const files = Object.fromEntries(texts.map((text, index) => [`m${index}.js`, text]));
   const imports = texts.map((_, index) => `import { run as run${index} } from "./m${index}.js";`).join("\n");
-  const main = `${imports} export const all = () => [${texts.map((_, index) => `run${index}()`).join()}].join("|");`;
+  // (#9577) An export that nothing imports is left out, and then calls nothing.
+  const exported = texts.flatMap((text, index) =>
+    / as c }/.test(text) ? [`export { c } from "./m${index}.js";`] : [],
+  );
+  const main = `${imports} ${exported.join(" ")} export const all = () => [${texts.map((_, index) => `run${index}()`).join()}].join("|");`;
   const result = await compileMulti({ ...files, "main.js": main }, "main.js", {
     allowJs: true,
     target,
