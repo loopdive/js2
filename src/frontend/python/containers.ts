@@ -40,6 +40,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
 export function lengthOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
   const value = required(body, given, "_none_has_no_length");
   if (hasAny(value)) return askAny(body, "_length", [value], at);
+  if (isTuple(value.type)) return intConstant(body, value.type.elements.length);
   const id = length(body, value) ?? refuse(`a value of type ${value.type} has no length`, at);
   return {
     type: "int",

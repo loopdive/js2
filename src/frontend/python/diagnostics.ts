@@ -23,6 +23,9 @@ export class PythonCompileError extends Error {
   }
 }
 
+/** What a lambda of the program cannot do with the values that it gets: its own place says more than that of the call. */
+export class LambdaCompileError extends PythonCompileError {}
+
 export function refuse(detail: string, at: { readonly position: PythonPosition }): never {
   throw new PythonCompileError(detail, at.position);
 }

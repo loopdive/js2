@@ -6,6 +6,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { DICTIONARIES } from "./dictionary-code.js";
 import { FORMATS } from "./format-code.js";
 import { ITERABLES } from "./iterables.js";
+import { ITERTOOLS_MODULE } from "./itertools-code.js";
 import { JSON_MODULE } from "./json-code.js";
 import { LISTS } from "./list-code.js";
 import { MATH } from "./math-code.js";
@@ -35,7 +36,7 @@ export const FORMATS_MODULE = "<formats>";
 export const LISTS_MODULE = "<lists>";
 
 /** The name of `math-code.ts`. */
-export const MATH_MODULE = "<math>";
+export const MATH_MODULE = "math";
 
 /** The name of `random-code.ts`. */
 export const RANDOM_MODULE = "<random>";
@@ -53,9 +54,24 @@ const OWN: ReadonlyMap<string, string> = new Map([
   [LISTS_MODULE, LISTS],
   [FORMATS_MODULE, FORMATS],
   [TEXTS_MODULE, TEXTS],
+  ["itertools", ITERTOOLS_MODULE],
   ["json", JSON_MODULE],
   ["textwrap", TEXTWRAP_MODULE],
 ]);
+
+/** The numbers that a module gives a name. */
+const NUMBERS: ReadonlyMap<string, Readonly<Record<string, number>>> = new Map([
+  ["math", { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, nan: NaN }],
+]);
+
+/** The number that `name` is in the module `module`. */
+export function libraryNumber(module: string, name: string): number | undefined {
+  const numbers = NUMBERS.get(module) ?? {};
+  return Object.hasOwn(numbers, name) ? numbers[name] : undefined;
+}
+
+/** Our own modules whose functions take the values of an iterable, where a range is as good as a list. */
+export const TAKING_ITERABLES: ReadonlySet<string> = new Set(["itertools", "math"]);
 
 type InternalCall = (body: PythonBody, args: readonly PythonValue[], at: Node) => PythonValue;
 

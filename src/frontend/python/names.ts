@@ -48,6 +48,17 @@ export function expressionsIn<K extends Expression["kind"]>(code: unknown, kind:
   return node.kind === kind ? [node as ExpressionOf<K>, ...inside] : inside;
 }
 
+/** The names that `statements` give a value more than once, by several of them or in a loop, or take it away from. */
+export function changingNames(statements: readonly Statement[]): ReadonlySet<string> {
+  const inLoops: Statement[] = [];
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "for" || statement.kind === "while") inLoops.push(statement);
+  });
+  const { locals } = assignedNames(statements);
+  const again = locals.filter((name, index) => locals.indexOf(name) < index);
+  return new Set([...assignedNames(inLoops).locals, ...again, ...deletedNames(statements)]);
+}
+
 /** The names that code loses: Python deletes what stands behind `as` at the end of the handler. */
 export function deletedNames(statements: readonly Statement[]): ReadonlySet<string> {
   const names: string[] = [];
