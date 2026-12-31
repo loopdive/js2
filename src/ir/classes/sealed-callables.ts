@@ -13,7 +13,6 @@ import {
   findConstructorImplementation,
   isClassConstructor,
   isDerivedConstructor,
-  isTopLevelClass,
 } from "../../shared/class-syntax.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import { ts as api } from "../../ts-api.js";
@@ -27,7 +26,7 @@ import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-la
 import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
-import { isScopeOfOneRun, runsOneTime } from "./names-of-one-run.js";
+import { isClassOfOneRun, isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -322,10 +321,6 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction => {
     !name || [...parameters, body].every((code) => nodesOf(code, (node) => refersTo(node, name.text)).length === 0)
   );
 };
-
-/** (#10754) Whether there is one class of the text. */
-const isClassOfOneRun = (node: ts.Node): boolean =>
-  isTopLevelClass(node) || (api.isClassExpression(node) && runsOneTime(node));
 
 function isClassCode(fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } {
   if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;

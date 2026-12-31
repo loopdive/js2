@@ -31,6 +31,24 @@ export const unitOfMaker =
     return own ? unitOfCode(own, identity) : unitAround(declaration, identity);
   };
 
+/** A unit, and a number that tells apart what belongs to it. */
+export interface UnitPlace {
+  readonly unitId: IrUnitId;
+  readonly ordinal: number;
+}
+
+/** The unit of each, and which one there it is. (#10754) The classes of several expressions can belong to one unit. */
+export function placesInUnits<T>(all: Iterable<T>, unitOf: (each: T) => IrUnitId): ReadonlyMap<T, UnitPlace> {
+  const counts = new Map<IrUnitId, number>();
+  const placeOf = (each: T): UnitPlace => {
+    const unitId = unitOf(each);
+    const ordinal = counts.get(unitId) ?? 0;
+    counts.set(unitId, ordinal + 1);
+    return { unitId, ordinal };
+  };
+  return new Map([...all].map((each) => [each, placeOf(each)]));
+}
+
 /** The unit of the innermost code that has `node` in it. */
 export function unitAround(node: ts.Node, identity: SealedIdentity): IrUnitId {
   const unit = ts.findAncestor(node, (each) => identity.unitIdByDeclaration.has(each));

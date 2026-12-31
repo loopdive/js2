@@ -6,7 +6,7 @@
  *
  * (#10754) So it is with the name that a class expression has for its own code, as in `var A = class B { … };`.
  */
-import { classDefinitionParts, hasDecorators } from "../../shared/class-syntax.js";
+import { classDefinitionParts, hasDecorators, isTopLevelClass } from "../../shared/class-syntax.js";
 import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ts } from "../../ts-api.js";
@@ -57,11 +57,15 @@ function ownName(node: ts.ClassExpression, known: KnownTypes): readonly NameOfOn
 /** Whether there is one binding of each function that is a statement of `node`. */
 export const isScopeOfOneRun = (node: ts.Node): boolean => api.isSourceFile(node) || isFunctionOfOneRun(node.parent);
 
+/** (#10754) Whether there is one class of the text. */
+export const isClassOfOneRun = (node: ts.Node): boolean =>
+  isTopLevelClass(node) || (api.isClassExpression(node) && runsOneTime(node));
+
 const isFunctionOfOneRun = (node: ts.Node): node is ts.FunctionExpression =>
   isOnlyCalledInPlace(node) && runsOneTime(callInPlace(node)!);
 
 /** Whether the code at `node` runs once at most: in no loop, and in no function or class but such functions. */
-export function runsOneTime(node: ts.Node): boolean {
+function runsOneTime(node: ts.Node): boolean {
   const around = api.findAncestor(
     node.parent,
     (at) => api.isFunctionLike(at) || api.isClassLike(at) || api.isIterationStatement(at, false),

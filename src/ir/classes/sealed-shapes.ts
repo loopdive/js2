@@ -26,6 +26,7 @@ import { createDerivedIrClassId } from "../identity.js";
 import type { ArrayKind, ElementKind } from "../analysis/object-flow/array-forms.js";
 import type { Field, FieldType, SealedLayout } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
+import type { UnitPlace } from "./sealed-units.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
 
@@ -236,7 +237,7 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
 /** The shapes of the sealed constructors and arrays. Classes that belong to no constructor derive from the unit `parentId`. */
 export function sealedShapes(
   facts: Pick<SealedFacts, "constructors" | "arrays" | "accesses" | "bodies">,
-  unitOf: (maker: SealedConstructor) => IrUnitId,
+  places: ReadonlyMap<SealedConstructor, UnitPlace>,
   parentId: IrUnitId,
 ): SealedShapes {
   const { constructors } = facts;
@@ -246,10 +247,9 @@ export function sealedShapes(
     ...families.map(
       (family, ordinal) => [family, createDerivedIrClassId({ parentId, role: "sealed-family", ordinal })] as const,
     ),
-    ...constructors.map((maker) => {
-      const { isLiteral, ordinal } = maker;
-      const role = isLiteral ? "sealed-literal" : "sealed-instance";
-      return [maker, createDerivedIrClassId({ parentId: unitOf(maker), role, ordinal })] as const;
+    ...[...places].map(([maker, { unitId, ordinal }]) => {
+      const role = maker.isLiteral ? "sealed-literal" : "sealed-instance";
+      return [maker, createDerivedIrClassId({ parentId: unitId, role, ordinal })] as const;
     }),
   ]);
   const familyOf = (makers: readonly SealedConstructor[]): SealedFamily | undefined =>

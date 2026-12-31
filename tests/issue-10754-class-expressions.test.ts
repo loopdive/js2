@@ -65,6 +65,10 @@ const agrees = async (source: string): Promise<void> => {
     expect((await run(source, "real", { target })).answer).toBe(engineAnswerOf(source));
 };
 
+/** Runs the code, and gives what it passes to `see`. */
+const programOf = (code: string): string =>
+  `var out = []; function see(v) { out.push(String(v)); } ${code} function test() { return out.join(); }`;
+
 describe("#10754 the own name of a class", TIMEOUT, () => {
   it.each([
     [
@@ -127,16 +131,86 @@ describe("#10754 the own name of a class", TIMEOUT, () => {
       "stands in another class",
       "var A = class B { static C = class B { me() { return B.n; } static n = 2; }; me() { return B.n; } static n = 1; }; see(new A().me()); see(new A.C().me());",
     ],
-  ])("%s", (_, code) =>
-    agrees(`var out = []; function see(v) { out.push(String(v)); } ${code} function test() { return out.join(); }`),
-  );
+  ])("%s", (_, code) => agrees(programOf(code)));
 });
 
-describe("#10754 a class that `split` or `matchAll` makes an instance of", TIMEOUT, () => {
-  const C = "var total = 0; class C { constructor(a) { this.n = 1; total += this.n; } exec() { return null; } }";
-  it.each(["'a,b'.split(r)", "[...'a,b'.matchAll(r)]"])("is known to have that one too: %s", (use) =>
+/** (#10754) Several class expressions belong to one unit, and none of these has a constructor that is one of its own. */
+describe("#10754 several classes in one place", TIMEOUT, () => {
+  const TWO = "var a = new A(), c = new C(); see(a.x + a.n(1)); see(c.x + c.n(2)); see(a.x + c.x);";
+  it.each([
+    [
+      "variables",
+      `var A = class _A { x = 1; n(v) { return this.x + v; } }; var C = class _C { x = 2; n(v) { return this.x * v; } }; ${TWO}`,
+    ],
+    [
+      "classes without names",
+      `var A = class { x = 1; n(v) { return this.x + v; } }, C = class { x = 2; n(v) { return this.x * v; } }; ${TWO}`,
+    ],
+    [
+      "private fields",
+      `var A = class { #y = 3; x = 1; n(v) { return this.#y + v; } }, C = class { #y = 4; x = 2; n(v) { return this.#y * v; } }; ${TWO}`,
+    ],
+    [
+      "a child and its parent",
+      `var A = class { x = 1; n(v) { return this.x + v; } }, C = class extends A { y = 2; n(v) { return super.n(v) + this.y; } }; ${TWO}`,
+    ],
+    ["a child without fields", `var A = class { x = 1; n(v) { return this.x + v; } }, C = class extends A {}; ${TWO}`],
+    [
+      "a function that runs once",
+      `(function () { var A = class _A { x = 1; n(v) { return this.x + v; } }, C = class _C { x = 2; n(v) { return this.x * v; } }; ${TWO} })();`,
+    ],
+    [
+      "values of an object literal",
+      `var o = { A: class { x = 1; n(v) { return this.x + v; } }, C: class { x = 2; n(v) { return this.x * v; } } }, { A, C } = o; ${TWO}`,
+    ],
+    [
+      "values of an array",
+      `var [A, C] = [class { x = 1; n(v) { return this.x + v; } }, class { x = 2; n(v) { return this.x * v; } }]; ${TWO}`,
+    ],
+    [
+      "a class and a literal",
+      `var A = class { x = 1; n(v) { return this.x + v; } }, C = class { x = 2; n(v) { return { x: this.x * v }.x; } }; ${TWO}`,
+    ],
+    [
+      "fields of a class",
+      `class Outer { static A = class { x = 1; n(v) { return this.x + v; } }; static C = class { x = 2; n(v) { return this.x * v; } }; } var { A, C } = Outer; ${TWO}`,
+    ],
+    [
+      "classes with the same prototype for every key",
+      "var A = class { x = 1 }, C = class { x = 2 }; A.prototype.k = 5; C.prototype.k = 6; see(new A().k + new A().x); see(new C().k + new C().x);",
+    ],
+    [
+      "a constructor beside them",
+      `var A = class { constructor() { this.x = 1; } n(v) { return this.x + v; } }, B = class { x = 5; }, C = class { x = 2; n(v) { return this.x * v + new B().x; } }; ${TWO}`,
+    ],
+    [
+      "one that a loop makes again",
+      "var all = []; for (var i = 0; i < 2; i++) all.push(new (class { x = i; n() { return this.x; } })(), new (class { x = -i; n() { return this.x; } })()); for (var o of all) see(o.n());",
+    ],
+    [
+      "one that a call makes again",
+      "function make(k) { return [class { x = k; n() { return this.x; } }, class { x = -k; n() { return this.x; } }]; } for (var k of [1, 2]) for (var K of make(k)) see(new K().n());",
+    ],
+  ])("%s", (_, code) => agrees(programOf(code)));
+
+  it("are known one by one", () =>
     check(
-      `${C} function test() { const c = new C(), r = /,/g; r["con" + "structor"] = { [Symbol.species]: C };
+      "var A = class _A { x = 1; n() { return this.x; } }, C = class _C { x = 2; n() { return this.x; } }; function test() { return new A().n() + ':' + new C().n(); }",
+      ["_A", "_C"],
+    ));
+});
+
+describe("#10754 a class that a built-in makes an instance of", TIMEOUT, () => {
+  const C = "var total = 0; class C { constructor(a) { this.n = 1; total += this.n; } exec() { return null; } }";
+  it.each([
+    ["/,/g", "'a,b'.split(r)"],
+    ["/,/g", "[...'a,b'.matchAll(r)]"],
+    ["Promise.resolve(1)", "r.then(() => 1)"],
+    ["Promise.resolve(1)", "r.catch(() => 1)"],
+    ["Promise.resolve(1)", "r.finally(() => 1)"],
+  ])("is known to have that one too: %s, %s", (value, use) =>
+    check(
+      `${C} function test() { const c = new C(), r = ${value}; r["con" + "structor"] = { [Symbol.species]: C };
         try { ${use}; } catch (e) {} return total + ":" + c.n; }`,
       [],
     ),
