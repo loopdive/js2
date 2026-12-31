@@ -55,6 +55,9 @@ them.
 - A curve that is written with its numbers instead of its name is written without its seed; `prime256v1` then differs from
   OpenSSL's bytes, but is read by it.
 - `publicEncrypt` says more clearly than OpenSSL what does not fit where there is no padding.
+- A PKCS#8 document whose secret number is 0 or not below the order of the curve is refused; Node reads it. One without the
+  point is written with it.
+- Checks of the newest Node on `SharedArrayBuffer` and detached memory are missing.
 - Speed: a power with a modulus and an exponent of 2,048 bits takes 0.75 s, in V8 0.05 s (measured 2026-12-31 on the cloud
   box). A private key works with its two primes, which should be about four times faster (estimate).
 
