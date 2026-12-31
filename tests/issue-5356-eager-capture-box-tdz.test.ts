@@ -31,7 +31,6 @@ async function loadFixture(): Promise<FixtureExports> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     platform: "web",
-    experimentalIR: true,
     emitWat: false,
     deferTopLevelInit: true,
   });

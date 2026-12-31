@@ -3,8 +3,8 @@
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
-  getNamed,
   ownAllocation,
   realmCall,
   unlessUndefined,
@@ -13,7 +13,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, reachesSymbol } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -92,7 +92,8 @@ export const initializeRegExp =
 
 /**
  * A new RegExp from the slots of the realm RegExp `pattern`, with its flags where `flags` is `undefined`. The slots are
- * read before `flags` is converted, whose code may call `compile`: such a program converts them past a copy.
+ * read before `allocate`, and `flags` converted after it. Either's code may call `compile`: such a program runs it past a
+ * copy.
  */
 export const copyRegExp =
   (
@@ -104,7 +105,8 @@ export const copyRegExp =
   ): Arm =>
   (r) => {
     const flagText = b.fresh();
-    const held = flags !== undefined && b.program.objects.recompilesRegExp ? b.fresh() : pattern;
+    const runsCode = flags !== undefined || allocate !== ownAllocation;
+    const held = runsCode && b.program.objects.recompilesRegExp ? b.fresh() : pattern;
     const own = b.fresh();
     return [
       ...(held === pattern
@@ -145,7 +147,7 @@ function regExpOf(
   const construct = allocate(initializeRegExp(b, instr, pattern, flags));
   if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
   const get = (name: string, value: IrValueId) => {
-    const property = getNamed(b, pattern, name, value);
+    const property = getNamedOf(b, pattern, name, value);
     return [...property.instrs, property.get];
   };
   // Branded objects provide internal slots even if public source and flags are shadowed.
@@ -196,7 +198,7 @@ function regExpOf(
     ];
   };
   // (#8410) A RegExp whose @@match a program made false is still copied by its slots.
-  const unmatched: Arm = mayReplaceSymbolMethod(b.program.objects, "match")
+  const unmatched: Arm = reachesSymbol(b.program.objects, "match")
     ? (r) => [b.branch(branded, copy, construct, r, CARRIER)]
     : construct;
   return (r) => [

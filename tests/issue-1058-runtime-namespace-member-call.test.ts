@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti } from "../src/index.js";
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
@@ -272,7 +271,7 @@ describe("#1058 runtime namespace member calls", () => {
         `,
       },
       "./entry.ts",
-      { resolve: { consumerDrivenBarrels: true }, target: "standalone", hostBridge: "always" },
+      { resolve: { consumerDrivenBarrels: true }, target: "standalone" },
     );
 
     const exports = await instantiate(result);
@@ -298,14 +297,14 @@ describe("#1058 runtime namespace member calls", () => {
         `,
       },
       "./entry.ts",
-      { resolve: { consumerDrivenBarrels: true }, target: "standalone", hostBridge: "always" },
+      { resolve: { consumerDrivenBarrels: true }, target: "standalone" },
     );
 
     const exports = await instantiate(result);
     expect(exports.test()).toBe(42);
   });
 
-  it("preserves the TDZ for an exported namespace variable read through the namespace", async () => {
+  it("reads undefined from an exported namespace variable before its initializer, as the emitted JavaScript does", async () => {
     const result = await compile(`
       namespace Values {
         export const observed = Values.later;
@@ -313,14 +312,10 @@ describe("#1058 runtime namespace member calls", () => {
       }
 
       export function test(): number {
-        return Values.observed;
+        return Values.observed === undefined ? Values.later : 0;
       }
     `);
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    await expect(WebAssembly.instantiate(result.binary, result.importObject ?? {})).rejects.toBeInstanceOf(
-      WebAssembly.Exception,
-    );
+    expect((await instantiate(result)).test!()).toBe(42);
   });
 
   it("keeps same-named namespace and top-level live bindings isolated", async () => {

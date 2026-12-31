@@ -11,9 +11,15 @@ export class PythonCompileError extends Error {
   constructor(
     readonly detail: string,
     readonly position: PythonPosition,
+    /** Undefined: the file that is being compiled. */
+    readonly file?: string,
   ) {
-    super(`line ${position.line}, column ${position.column}: ${detail}`);
+    super(`${file ? `${file}: ` : ""}line ${position.line}, column ${position.column}: ${detail}`);
     this.name = "PythonCompileError";
+  }
+
+  in(file: string): PythonCompileError {
+    return new PythonCompileError(this.detail, this.position, file);
   }
 }
 

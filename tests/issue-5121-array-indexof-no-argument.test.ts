@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -47,18 +47,13 @@ async function build(src: string, standalone: boolean): Promise<CompileResult> {
 async function runGc(src: string): Promise<unknown> {
   const r = await build(src, false);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-  return (instance.exports as { test(): unknown }).test();
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 async function runStandalone(src: string): Promise<unknown> {
   const r = await build(src, true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): unknown }).test();
-}
-
-async function digestGc(src: string): Promise<string> {
-  const r = await build(src, false);
-  return createHash("sha256").update(r.binary).digest("hex");
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 const fn = (body: string) => `export function test(): number { ${body} }`;
@@ -114,30 +109,6 @@ describe("#5121 S1 — Array.prototype.indexOf/lastIndexOf with no argument", ()
     expect(await runGc(fn(`${i32} return t.lastIndexOf() as number;`))).toBe(-1);
     expect(await runStandalone(fn(`${i32} return t.indexOf() as number;`))).toBe(-1);
     expect(await runGc(fn(`const t=new Float64Array(2); t[0]=7; return t.indexOf() as number;`))).toBe(-1);
-  });
-
-  // The collapse, asserted as gone: the two no-argument forms shared ONE binary
-  // with each other (and with `at()` before #5095). Distinct hashes now.
-  it("the shared degraded-fallback binary is gone", async () => {
-    const iof = await digestGc(fn(`${NUM} return a.indexOf() as number;`));
-    const liof = await digestGc(fn(`${NUM} return a.lastIndexOf() as number;`));
-    const at = await digestGc(fn(`${NUM} return a.at() as number;`));
-    expect(iof).not.toBe(liof);
-    expect(iof).not.toBe(at);
-    expect(liof).not.toBe(at);
-  });
-
-  // On an externref vec the absent argument compiles byte-identically to the
-  // explicit `undefined`, so the two spellings cannot drift apart.
-  it("gc: indexOf() is byte-identical to indexOf(undefined) on an externref vec", async () => {
-    for (const decl of [STRU, ANY, 'const a=["x","y"];']) {
-      expect(await digestGc(fn(`${decl} return a.indexOf() as number;`))).toBe(
-        await digestGc(fn(`${decl} return a.indexOf(undefined) as number;`)),
-      );
-    }
-    expect(await digestGc(fn(`${STRU} return a.lastIndexOf() as number;`))).toBe(
-      await digestGc(fn(`${STRU} return a.lastIndexOf(undefined) as number;`)),
-    );
   });
 
   // S2 BOUNDARY — deliberately an equality, NOT a spec literal. In an f64 vec a

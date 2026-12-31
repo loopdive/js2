@@ -5,10 +5,12 @@
 // is individually unit-testable. None of these mutate shared state — they are
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
+import { unlabelled } from "../../shared/function-labels.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isRealmCode } from "../../ir/realm/realm-code.js";
 
 /** Text that holds a LineTerminator (§12.3). */
 export const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
@@ -147,6 +149,11 @@ export function isStrictMode(node: ts.Node): boolean {
       result = true;
       break;
     }
+    // (#10058) The texts given to another realm are sloppy code of their own, whatever the Script they stand in.
+    if (isRealmCode(current)) {
+      result = false;
+      break;
+    }
     if (
       // (#6491 r2) An accessor's own `"use strict"` prologue counts as any other function's (§11.2.2, ContainsUseStrict).
       isFunctionScopeBoundary(current) &&
@@ -178,57 +185,27 @@ export function isArgumentsOrEval(node: ts.Node): string | null {
   return null;
 }
 
-/**
- * Check if an expression is a "simple assignment target" per ES spec.
- * Only identifiers and property accesses are valid assignment targets.
- */
-export function isSimpleAssignmentTarget(node: ts.Node): boolean {
-  if (ts.isIdentifier(node)) return true;
-  if (ts.isPropertyAccessExpression(node)) return true;
-  if (ts.isElementAccessExpression(node)) return true;
-  if (ts.isParenthesizedExpression(node)) {
-    return isSimpleAssignmentTarget(node.expression);
-  }
-  return false;
-}
-
 /** Collect binding names and report duplicates. */
 export function collectBindingNamesWithDuplicateCheck(
   name: ts.BindingName,
   out: Set<string>,
   dupes: Set<string>,
 ): void {
-  if (ts.isIdentifier(name)) {
-    if (out.has(name.text)) dupes.add(name.text);
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNamesWithDuplicateCheck(el.name, out, dupes);
-      }
-    }
+  for (const { text } of boundIdentifiers(name)) {
+    if (out.has(text)) dupes.add(text);
+    out.add(text);
   }
 }
 
+/** The names that a binding, which may be a pattern, declares. */
+export const boundIdentifiers = (name: ts.BindingName): readonly ts.Identifier[] =>
+  ts.isIdentifier(name)
+    ? [name]
+    : name.elements.flatMap((element) => (ts.isBindingElement(element) ? boundIdentifiers(element.name) : []));
+
 /** Collect all identifier names from a binding pattern (identifier, array, object destructuring). */
 export function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-  } else if (ts.isObjectBindingPattern(name)) {
-    for (const el of name.elements) {
-      collectBindingNames(el.name, out);
-    }
-  } else if (ts.isArrayBindingPattern(name)) {
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) {
-        collectBindingNames(el.name, out);
-      }
-    }
-  }
+  for (const { text } of boundIdentifiers(name)) out.add(text);
 }
 
 /**
@@ -530,9 +507,9 @@ export function isInsideIteration(node: ts.Node, label?: string): boolean {
       return false;
     }
     if (label) {
-      // continue LABEL: the label must be on an iteration statement
+      // continue LABEL: the label must be in the label set of an iteration statement (§14.7.1.1 LoopContinues)
       if (ts.isLabeledStatement(current) && current.label.text === label) {
-        return isIterationStatement(current.statement);
+        return isIterationStatement(unlabelled(current));
       }
     } else {
       // continue (no label): any enclosing iteration statement
@@ -751,12 +728,27 @@ export function isInsideAsyncParams(node: ts.Node): boolean {
   return false;
 }
 
+/** Whether `node` is the value of a class field, which is parsed without [Await] and [Yield] (§15.7 FieldDefinition). */
+export const isFieldInitializer = (node: ts.Node): boolean =>
+  node.parent && ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node;
+
+/** Whether `node` is code of the value of a class field, and of no function in it. */
+export function isInsideFieldInitializer(node: ts.Node): boolean {
+  let current = node;
+  while (!isFieldInitializer(current)) {
+    if (!current.parent || ts.isFunctionLike(current)) return false;
+    current = current.parent;
+  }
+  return true;
+}
+
 /** Check if a node is inside an async function (including async generators). */
 export function isInsideAsyncFunction(node: ts.Node): boolean {
   const chain: ts.Node[] = [];
   let result: boolean | undefined;
+  let child = node;
   let current: ts.Node | undefined = node.parent;
-  while (current) {
+  while (current && !isFieldInitializer(child)) {
     const cached = insideAsyncFunctionCache.get(current);
     if (cached !== undefined) {
       result = cached;
@@ -768,14 +760,16 @@ export function isInsideAsyncFunction(node: ts.Node): boolean {
       result = false;
       break;
     }
-    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isMethodDeclaration(current)) {
+    if (
+      ts.isFunctionDeclaration(current) ||
+      ts.isFunctionExpression(current) ||
+      ts.isMethodDeclaration(current) ||
+      ts.isArrowFunction(current)
+    ) {
       result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
       break;
     }
-    if (ts.isArrowFunction(current)) {
-      result = current.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
-      break;
-    }
+    child = current;
     current = current.parent;
   }
   const final = result ?? false;

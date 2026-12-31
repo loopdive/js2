@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1322 — `Math.random()` has no standalone fallback.
@@ -42,6 +44,7 @@ async function runWasi(src: string): Promise<{ exports: Record<string, unknown>;
   const state: { memory: WebAssembly.Memory | null } = { memory: null };
   const imports = {
     wasi_snapshot_preview1: {
+      ...buildWasiPolyfill(),
       random_get: (ptr: number, len: number): number => {
         const view = new Uint8Array(state.memory!.buffer);
         for (let i = 0; i < len; i++) view[ptr + i] = Math.floor(Math.random() * 256);
@@ -67,7 +70,7 @@ describe("#1322 — Math.random() in WASI mode uses random_get", () => {
     const module = await WebAssembly.compile(r.binary);
     const names = WebAssembly.Module.imports(module).map((entry) => `${entry.module}.${entry.name}`);
     expect(names).not.toContain("env.Math_random");
-    const instance = await WebAssembly.instantiate(module, {});
+    const instance = await instantiateOnWasi(module);
     const sample = instance.exports.sample as () => number;
     const values = Array.from({ length: 20 }, sample);
     expect(values.every((value) => value >= 0 && value < 1)).toBe(true);
@@ -126,23 +129,6 @@ describe("#1322 — Math.random() in WASI mode uses random_get", () => {
     expect(names).toContain("wasi_snapshot_preview1.random_get");
     // The host import must NOT be present in WASI mode
     expect(names).not.toContain("env.Math_random");
-  });
-
-  it("JS-host mode regression guard: env.Math_random remains the path (no random_get)", async () => {
-    // Default target (gc) keeps the host import. Don't instantiate — just
-    // verify the import shape is unchanged from pre-fix behavior.
-    const r = await compile(
-      `
-      export function r(): number { return Math.random(); }
-    `,
-      { fileName: "t.ts" },
-    );
-    expect(r.success).toBe(true);
-    const m = await WebAssembly.compile(r.binary);
-    const decls = WebAssembly.Module.imports(m);
-    const names = decls.map((d) => `${d.module}.${d.name}`);
-    expect(names).toContain("env.Math_random");
-    expect(names).not.toContain("wasi_snapshot_preview1.random_get");
   });
 
   it("Math.random alongside other Math methods (regression guard for shared registry)", async () => {

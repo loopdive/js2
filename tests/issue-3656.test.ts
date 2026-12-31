@@ -4,7 +4,6 @@
 // selection and overlay type planning.
 
 import { describe, expect, it } from "vitest";
-
 import { compile, compileProject } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { ESLINT_DEV_DEPENDENCY_SKIP, resolveEslintFile } from "./helpers/eslint.js";
@@ -41,12 +40,10 @@ describe("#3656 — untyped JavaScript destructured parameter", () => {
       allowJs: true,
       target: "standalone",
       platform: "node",
-      experimentalIR: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     expect(result.errors.some((error) => error.message.includes("object destructuring source must"))).toBe(false);
-    expect(result.irPostClaimErrors?.some((error) => error.kind === "build")).not.toBe(true);
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
@@ -60,16 +57,10 @@ describe("#3656 — untyped JavaScript destructured parameter", () => {
   it.skipIf(FLAGS_FILE === null)(
     `compiles and validates ESLint's real flags.js ${ESLINT_DEV_DEPENDENCY_SKIP}`,
     async () => {
-      const result = await compileProject(FLAGS_FILE!, {
-        allowJs: true,
-        target: "standalone",
-        platform: "node",
-        experimentalIR: true,
-      });
+      const result = await compileProject(FLAGS_FILE!, { allowJs: true, target: "standalone", platform: "node" });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
       expect(result.errors.some((error) => error.message.includes("object destructuring source must"))).toBe(false);
-      expect(result.irPostClaimErrors?.some((error) => error.kind === "build")).not.toBe(true);
     },
   );
 });

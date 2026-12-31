@@ -26,6 +26,7 @@
 import { describe, expect, it } from "vitest";
 import { renderHarnessThrownText } from "../scripts/lib/wasm-exn-render.mjs";
 import { compile, compileMulti } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 const THROWING = `throw new TypeError("boom from top level");\nexport function run() { return 1; }`;
 
@@ -59,7 +60,7 @@ describe("#5384 standalone exception-render exports", () => {
     // The whole point of the renderer: nothing is imported, so this is what a
     // wasmtime embedder sees too.
     expect(WebAssembly.Module.imports(module)).toHaveLength(0);
-    const { instance } = await WebAssembly.instantiate(binary, {});
+    const { instance } = await instantiateOnWasi(binary);
 
     let thrown: unknown;
     try {

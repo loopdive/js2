@@ -1,8 +1,6 @@
 import type { CompileError, CompileOptions } from "../index.js";
-import type { IrObservedOutcome } from "../ir/outcomes.js";
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { validateEmittedBinary } from "../optimize.js";
-import { PositionMap, type CompilerSourceOriginSpan, type SourceEdit } from "../position-map.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { detectEarlyErrors } from "./early-errors/index.js";
 
@@ -78,44 +76,6 @@ function gateEmittedModule(
     "invalid-module",
   );
   return false;
-}
-
-/**
- * (#7001) Telemetry honesty: an IR body the engine rejected is not "emitted".
- * When validation failed, re-key the `emitted` outcome row of every IR-emitted
- * unit whose Wasm function the engine names (`Compiling function #N:"name"`)
- * to an `invariant` / `backend-legality-failure` row, so the ledger and
- * `check:ir-only` see the broken unit instead of reporting it as a success.
- * Rows are only present under `trackIrOutcomes`, which gates this naturally.
- */
-function withEngineRejectedIrOutcomes<T extends { readonly irOutcomes?: readonly IrObservedOutcome[] }>(
-  telemetry: T | undefined,
-  accepted: boolean,
-  errors: readonly CompileError[],
-): T | undefined {
-  if (accepted || !telemetry?.irOutcomes) return telemetry;
-  return { ...telemetry, irOutcomes: irOutcomesAfterEngineRejection(telemetry.irOutcomes, errors) };
-}
-
-function irOutcomesAfterEngineRejection(
-  outcomes: readonly IrObservedOutcome[] | undefined,
-  errors: readonly CompileError[],
-): readonly IrObservedOutcome[] | undefined {
-  if (!outcomes) return outcomes;
-  const invalid = [...errors].reverse().find((error) => error.code === "invalid-module");
-  const failing = invalid && /Compiling function #\d+:"([^"]+)" failed/.exec(invalid.message)?.[1];
-  if (!failing) return outcomes;
-  return outcomes.map((outcome): IrObservedOutcome => {
-    if (outcome.kind !== "emitted" || !outcome.irBodyEmitted) return outcome;
-    if (outcome.displayName !== failing && outcome.displayName.replace(/\./g, "_") !== failing) return outcome;
-    return {
-      ...outcome,
-      kind: "invariant",
-      code: "backend-legality-failure",
-      stage: "backend-legality",
-      detail: `the engine rejected the IR body of ${failing}: ${invalid.message}`,
-    };
-  });
 }
 
 /** Validate source against safe mode restrictions. Returns errors for violations. */
@@ -241,11 +201,6 @@ function validateSafeMode(sourceFile: ts.SourceFile, checker: ts.TypeChecker, op
 // monolith was decomposed into per-concern rule modules sharing one AST walk.
 // Re-exported below for the existing import sites (compiler.ts).
 
-function hasExportModifier(node: ts.Node): boolean {
-  const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
-  return modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-}
-
 /**
  * Hardened mode: walk AST and reject dangerous patterns.
  * Inspired by Endo/SES — compile-time rejection of insecure features.
@@ -311,90 +266,12 @@ function validateHardenedMode(
   return errors;
 }
 
-/**
- * ES spec: PerformEval runs early-error checks on the eval'd source.
- * `super()` is a SyntaxError unless the eval is a *direct* eval in a
- * context where a SuperCall is allowed (i.e. inside a derived class
- * constructor body). Indirect eval (`(0, eval)(...)`, `var e = eval; e(...)`)
- * always rejects super(), as does direct eval outside the constructor
- * (e.g. inside a class field initializer).
- *
- * Since #1054, if we see an `eval(<literal>)` or `(0, eval)(<literal>)`
- * whose literal contains `super(`, we rewrite the call to a throwing IIFE
- * so the SyntaxError fires at runtime when the surrounding expression runs
- * (e.g. when a field initializer is evaluated during `new C()`).
- *
- * Narrowing:
- * - Only string-literal arg is examined (single/double quoted). Template
- *   literals are not test262-tested in this pattern.
- * - Only `super(` in the string triggers rewrite — `super.x` / `super[x]`
- *   are legal in eval-from-field-initializer and must not be rewritten.
- * - Direct eval from a derived constructor would legitimately allow
- *   super(), but test262 has no passing tests covering that pattern.
- */
-function rewriteEvalSuperCallWithMap(source: string): { source: string; positionMap: PositionMap } {
-  const hasSuperCall = (s: string) => /\bsuper\s*\(/.test(s);
-  const replacement = `((function(){throw new SyntaxError("super() not allowed in eval (early error)")}()))`;
-
-  const sqBody = `(?:[^'\\\\\\n]|\\\\.)*?`;
-  const dqBody = `(?:[^"\\\\\\n]|\\\\.)*?`;
-  const indirectSq = new RegExp(`\\(\\s*0\\s*,\\s*eval\\s*\\)\\s*\\(\\s*'(${sqBody})'\\s*\\)`, "g");
-  const indirectDq = new RegExp(`\\(\\s*0\\s*,\\s*eval\\s*\\)\\s*\\(\\s*"(${dqBody})"\\s*\\)`, "g");
-  const directSq = new RegExp(`(^|[^\\w$.])eval\\s*\\(\\s*'(${sqBody})'\\s*\\)`, "g");
-  const directDq = new RegExp(`(^|[^\\w$.])eval\\s*\\(\\s*"(${dqBody})"\\s*\\)`, "g");
-
-  let out = source;
-  let positionMap = PositionMap.identity();
-  const apply = (pattern: RegExp, bodyIndex: number, prefixIndex?: number): void => {
-    const edits: SourceEdit[] = [];
-    out = out.replace(pattern, (...args: unknown[]) => {
-      const full = args[0] as string;
-      const body = args[bodyIndex] as string;
-      if (!hasSuperCall(body)) return full;
-      const prefix = prefixIndex === undefined ? "" : (args[prefixIndex] as string);
-      const generated = prefix + replacement;
-      const functionStart = generated.indexOf("function");
-      const compilerOrigins: CompilerSourceOriginSpan[] = [
-        {
-          start: functionStart,
-          end: generated.length,
-          origin: { producer: "eval-super-rewrite", role: "early-error-thrower" },
-        },
-      ];
-      const offset = args.at(-2) as number;
-      edits.push({
-        origStart: offset,
-        origEnd: offset + full.length,
-        newLength: generated.length,
-        compilerOrigins,
-      });
-      return generated;
-    });
-    if (edits.length > 0) positionMap = new PositionMap(edits).compose(positionMap);
-  };
-
-  apply(indirectSq, 1);
-  apply(indirectDq, 1);
-  apply(directSq, 2, 1);
-  apply(directDq, 2, 1);
-  return { source: out, positionMap };
-}
-
-function rewriteEvalSuperCall(source: string): string {
-  return rewriteEvalSuperCallWithMap(source).source;
-}
-
 export {
   DEFAULT_BLOCKED_MEMBERS,
   detectEarlyErrors,
   gateEmittedModule,
   getApproxSourceLocation,
-  irOutcomesAfterEngineRejection,
-  hasExportModifier,
   pushSourceAnchoredDiagnostic,
-  rewriteEvalSuperCall,
-  rewriteEvalSuperCallWithMap,
   validateHardenedMode,
   validateSafeMode,
-  withEngineRejectedIrOutcomes,
 };

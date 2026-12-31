@@ -3,7 +3,7 @@
 // #8693 — `class extends` a proxy on the standalone Prepared path: a proxy is a constructor where its innermost target
 // is one, asked before the heritage's `prototype` is read, so no trap runs where it is none.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -34,12 +34,13 @@ var out = r.join() + traps;`,
 );
 
 it.each(["class B {}", "function B() {}", "var B = Array;"])(
-  "a proxy of a constructor stays a named run-time abort: %s",
+  "a class extends a proxy of a constructor (#9756): %s",
   async (target) => {
-    await abortsAtRunTime(
-      `${target} var p = new Proxy(B, {}); class A extends p {}`,
+    await agreesWithNode(
+      `${target} var p = new Proxy(B, {}); class A extends p {}
+var a = new A(), out = [a instanceof A, a instanceof B, Object.getPrototypeOf(A) === p, Array.isArray(a)].join();`,
+      true,
       runnerOptions(),
-      "a class heritage that is a proxy of a constructor",
     );
   },
   SLOW,

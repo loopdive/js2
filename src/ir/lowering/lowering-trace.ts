@@ -12,6 +12,7 @@ import type { IrSiteId, IrType } from "../core/nodes.js";
 interface SourceNode {
   /** Negative for a node the compiler made up, which has no place in the source. */
   readonly pos: number;
+  readonly end: number;
   getStart(): number;
   getSourceFile(): {
     readonly fileName: string;
@@ -19,22 +20,33 @@ interface SourceNode {
   };
 }
 
-type TypeObserver = (node: SourceNode, type: IrType) => void;
+/** Gets the type of each expression and declaration. */
+export type TypeObserver = (node: SourceNode, type: IrType) => void;
+
+interface TraceOptions {
+  readonly observe?: TypeObserver;
+  /** (#9864) Gets the places that may change the methods of a string. */
+  readonly observeStringMethods?: (places: readonly SourceNode[]) => void;
+  /** (#9513) Whether the emitted code keeps the positions, for a source map. */
+  readonly placesCode?: boolean;
+}
 
 class LoweringTrace {
   private running = false;
-  private observe: TypeObserver | undefined;
+  private options: TraceOptions = {};
   /** The innermost traced node around the emission. */
   private node: SourceNode | undefined;
+  /** Where that says it is. */
+  private place: SourceNode | undefined;
   private position: IrSiteId | undefined;
 
   /** `emitted` at the node being lowered, unless it names a position itself or nothing is recorded. */
   placed<T extends { readonly site?: IrSiteId }>(emitted: T): T {
-    if (!this.node || emitted.site !== undefined) return emitted;
+    if (!this.place || emitted.site !== undefined) return emitted;
     if (!this.position) {
-      const source = this.node.getSourceFile();
-      const { line, character } = source.getLineAndCharacterOfPosition(this.node.getStart());
-      this.position = { file: source.fileName, line: line + 1, column: character };
+      const source = this.place.getSourceFile();
+      const { line, character } = source.getLineAndCharacterOfPosition(this.place.getStart());
+      this.position = { file: source.fileName, line: line + 1, column: character, end: this.place.end };
     }
     return { ...emitted, site: this.position };
   }
@@ -44,14 +56,17 @@ class LoweringTrace {
     return this.running && this.node !== node && node.pos >= 0;
   }
 
-  within<T>(node: SourceNode, run: () => T): T {
-    const { node: outer, position } = this;
+  /** `place` is the expression of a statement that is nothing else. */
+  within<T>(node: SourceNode, run: () => T, place = node): T {
+    const { node: outer, place: outerPlace, position } = this;
     this.node = node;
+    this.place = place;
     this.position = undefined;
     try {
       return run();
     } finally {
       this.node = outer;
+      this.place = outerPlace;
       this.position = position;
     }
   }
@@ -65,19 +80,32 @@ class LoweringTrace {
 
   /** The type `node`, an expression or a declaration, is held in. */
   typed(node: SourceNode, type: IrType): void {
-    this.observe?.(node, type);
+    this.options.observe?.(node, type);
   }
 
-  /** Runs a preparation with positions on every instruction of the bodies it lowers, and reports types to `observe`. */
-  record<T>(run: () => T, observe?: TypeObserver): T {
-    const { running, observe: outer } = this;
+  /** The program may change `String.prototype` at `places`, or nowhere. */
+  changesStringMethods(places: readonly SourceNode[]): void {
+    this.options.observeStringMethods?.(places);
+  }
+
+  get recording(): boolean {
+    return this.running;
+  }
+
+  get placesCode(): boolean {
+    return this.options.placesCode === true;
+  }
+
+  /** Runs a preparation with positions on every instruction of the bodies it lowers. */
+  record<T>(run: () => T, options: TraceOptions = {}): T {
+    const { running, options: outer } = this;
     this.running = true;
-    this.observe = observe;
+    this.options = options;
     try {
       return run();
     } finally {
       this.running = running;
-      this.observe = outer;
+      this.options = outer;
     }
   }
 }

@@ -3,13 +3,32 @@
 import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, type PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
+import { projectionRewriter } from "./closed-projection.js";
 import { specializeReceiverOwnWrites, type ReceiverOwnSetter } from "./receiver-writes.js";
+import { localsWritten, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
+
+/** All that names the type of a sequence. The guarded code of an owner stands in one list with such an access. */
+const SEQUENCES = seek([
+  "sequence.new",
+  "sequence.new_default",
+  "sequence.new_fixed",
+  "sequence.get",
+  "sequence.get_unsigned",
+  "sequence.set",
+  "sequence.get_lanes",
+  "sequence.set_lanes",
+  "sequence.copy",
+  "sequence.fill",
+  "sequence.scan",
+  "sequence.matches",
+]);
+
+const INDEXED_AND_CALLS = seek(["call", "return_call", "function.value", "sequence.get", "sequence.set"]);
 
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
@@ -79,7 +98,8 @@ function privateIndices(
   }
   let safe = true;
   for (const [caller, fn] of mod.functions.entries()) {
-    inspectReceiverSites(fn, (ops, i, op) => {
+    for (const row of rowsOf(fn.body, INDEXED_AND_CALLS)) {
+      const { ops, i, op } = siteAt(row);
       if (op.op === "function.value") exposed.add(resolve(op.function));
       if (op.op === "call" || op.op === "return_call") {
         const target = resolve(op.funcIdx);
@@ -92,10 +112,10 @@ function privateIndices(
         const value = write ? ops[i - 1] : undefined;
         const width = value?.op === "object.non_null" ? 2 : 1;
         const index = ops[i - (write ? width + 1 : 1)];
-        if (!needed(op.op, index, value)) return;
+        if (!needed(op.op, index, value)) continue;
         if ((write && !valuePush(ops[i - width])) || !disjoint(caller, index)) safe = false;
       }
-    });
+    }
     if (!safe) return false;
   }
   // Map iteration includes newly discovered forwarding parameters.
@@ -103,10 +123,7 @@ function privateIndices(
     const fn = mod.functions[target]!;
     const sig = types[fn.typeIdx]?.definition;
     if (exposed.has(target) || fn.exported || sig?.kind !== "func" || sig.params[index]?.kind !== "i32") return false;
-    inspectReceiverSites(fn, (_ops, _i, op) => {
-      if ((op.op === "local.set" || op.op === "local.tee") && op.index === index) safe = false;
-    });
-    if (!safe) return false;
+    if (localsWritten(fn.body).includes(index)) return false;
     for (const { caller, ops, at } of callers.get(target) ?? []) {
       const pos = at - sig.params.length + index;
       for (let j = pos + 1; j < at; j++) if (!valuePush(ops[j]) && ops[j]?.op !== "i32.const") return false;
@@ -250,128 +267,96 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<Neutra
   // takes exactly the same receiver, index and descriptor from the stack.
   let unsafeMarker = false;
   let unsupported = false;
-  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
-  function rewrite(root: NeutralInstr[]): NeutralInstr[] {
-    const pending = [root];
-    while (pending.length) {
-      const ops = pending.at(-1)!;
-      if (memo.has(ops)) {
-        pending.pop();
-        continue;
+  const rewrite = projectionRewriter(SEQUENCES, (ops, child) => {
+    const out: NeutralInstr[] = [];
+    slots: for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]!;
+      for (const candidate of owners.values()) {
+        const guard = candidate.guards?.get(op);
+        if (!guard?.original.every((input, offset) => ops[i + offset] === input)) continue;
+        out.push(...guard.typed);
+        i += guard.original.length - 1;
+        continue slots;
       }
-      const missing = new Set<NeutralInstr[]>();
-      for (const op of ops)
-        walkChildren(op, (child) => {
-          if (!memo.has(child)) missing.add(child);
-        });
-      if (missing.size) {
-        for (const child of missing) pending.push(child);
-        continue;
-      }
-      const out: NeutralInstr[] = [];
-      let changed = false;
-      slots: for (let i = 0; i < ops.length; i++) {
-        const op = ops[i]!;
-        for (const candidate of owners.values()) {
-          const guard = candidate.guards?.get(op);
-          if (!guard?.original.every((input, offset) => ops[i + offset] === input)) continue;
-          out.push(...guard.typed);
-          i += guard.original.length - 1;
-          changed = true;
-          continue slots;
-        }
-        if ("type" in op && op.type === view) {
-          if (op.op === "sequence.get") {
-            const fieldIdx = fieldIndex(ops[i - 1]);
-            if (fieldIdx === undefined) out.push(fieldAccess(false));
-            else {
-              out.pop();
-              out.push({ op: "record.get", type: view, field: fieldIdx });
-              if (owners.has(fieldIdx)) {
-                const owner = owners.get(fieldIdx)!;
-                const payload = ops[i + 1],
-                  cast = ops[i + 2];
-                if (
-                  payload?.op === "record.get" &&
-                  payload.type === element.typeIdx &&
-                  payload.field === PROP_ENTRY_FIELD.value &&
-                  cast?.op === "object.as" &&
-                  cast.nullable &&
-                  cast.type === owner.object
-                )
-                  i += 2;
-                else unsafeMarker = true;
-              }
-            }
-            changed = true;
-            continue;
-          }
-          if (op.op === "sequence.set") {
-            const value = ops[i - 1];
-            const width = value?.op === "object.non_null" ? 2 : 1;
-            const fieldIdx = fieldIndex(ops[i - width - 1]);
-            if (fieldIdx === undefined || !valuePush(ops[i - width])) out.push(fieldAccess(true));
-            else if (owners.has(fieldIdx)) {
+      if ("type" in op && op.type === view) {
+        if (op.op === "sequence.get") {
+          const fieldIdx = fieldIndex(ops[i - 1]);
+          if (fieldIdx === undefined) out.push(fieldAccess(false));
+          else {
+            out.pop();
+            out.push({ op: "record.get", type: view, field: fieldIdx });
+            if (owners.has(fieldIdx)) {
               const owner = owners.get(fieldIdx)!;
-              if (isSeed(value)) {
-                out.splice(out.length - 2, 2, initial(fieldIdx), { op: "record.set", type: view, field: fieldIdx });
-                changed = true;
-                continue;
-              }
-              const store = owner.stores.get(op);
-              if (!store || !store.every((o, k) => ops[i + 1 - store.length + k] === o)) unsafeMarker = true;
-              else {
-                out.length -= store.length - 1;
-                out.push(
-                  get(0),
-                  get(1),
-                  { op: "object.as", type: owner.object },
-                  { op: "record.set", type: view, field: fieldIdx },
-                );
-              }
-            } else {
-              const assignment = ops.slice(i - width, i);
-              out.splice(out.length - width - 1, width + 1, ...assignment, {
-                op: "record.set",
-                type: view,
-                field: fieldIdx,
-              });
+              const payload = ops[i + 1],
+                cast = ops[i + 2];
+              if (
+                payload?.op === "record.get" &&
+                payload.type === element.typeIdx &&
+                payload.field === PROP_ENTRY_FIELD.value &&
+                cast?.op === "object.as" &&
+                cast.nullable &&
+                cast.type === owner.object
+              )
+                i += 2;
+              else unsafeMarker = true;
             }
-            changed = true;
-            continue;
           }
-          if (op.op === "sequence.new" && isSeed(ops[i - 2]) && constValue(ops[i - 1], size)) {
-            out.length -= 2;
-            out.push(...Array.from({ length: size }, (_, i) => initial(i)), { op: "record.new", type: view });
-            changed = true;
-            continue;
-          }
-          if (
-            op.op === "sequence.fill" &&
-            constValue(ops[i - 3], 0) &&
-            isSeed(ops[i - 2]) &&
-            constValue(ops[i - 1], size)
-          ) {
-            out.length -= 3;
-            out.push(clear());
-            changed = true;
-            continue;
-          }
-          if (op.op.startsWith("sequence.")) unsupported = true;
+          continue;
         }
-        if (op.op === "sequence.copy" && (op.from === view || op.to === view)) unsupported = true;
-        const next = rewriteChildren(op, (child) => {
-          const lowered = memo.get(child)!;
-          changed ||= lowered !== child;
-          return lowered;
-        });
-        out.push(next);
+        if (op.op === "sequence.set") {
+          const value = ops[i - 1];
+          const width = value?.op === "object.non_null" ? 2 : 1;
+          const fieldIdx = fieldIndex(ops[i - width - 1]);
+          if (fieldIdx === undefined || !valuePush(ops[i - width])) out.push(fieldAccess(true));
+          else if (owners.has(fieldIdx)) {
+            const owner = owners.get(fieldIdx)!;
+            if (isSeed(value)) {
+              out.splice(out.length - 2, 2, initial(fieldIdx), { op: "record.set", type: view, field: fieldIdx });
+              continue;
+            }
+            const store = owner.stores.get(op);
+            if (!store || !store.every((o, k) => ops[i + 1 - store.length + k] === o)) unsafeMarker = true;
+            else {
+              out.length -= store.length - 1;
+              out.push(
+                get(0),
+                get(1),
+                { op: "object.as", type: owner.object },
+                { op: "record.set", type: view, field: fieldIdx },
+              );
+            }
+          } else {
+            const assignment = ops.slice(i - width, i);
+            out.splice(out.length - width - 1, width + 1, ...assignment, {
+              op: "record.set",
+              type: view,
+              field: fieldIdx,
+            });
+          }
+          continue;
+        }
+        if (op.op === "sequence.new" && isSeed(ops[i - 2]) && constValue(ops[i - 1], size)) {
+          out.length -= 2;
+          out.push(...Array.from({ length: size }, (_, i) => initial(i)), { op: "record.new", type: view });
+          continue;
+        }
+        if (
+          op.op === "sequence.fill" &&
+          constValue(ops[i - 3], 0) &&
+          isSeed(ops[i - 2]) &&
+          constValue(ops[i - 1], size)
+        ) {
+          out.length -= 3;
+          out.push(clear());
+          continue;
+        }
+        if (op.op.startsWith("sequence.")) unsupported = true;
       }
-      memo.set(ops, changed ? out : ops);
-      pending.pop();
+      if (op.op === "sequence.copy" && (op.from === view || op.to === view)) unsupported = true;
+      out.push(rewriteChildren(op, child));
     }
-    return memo.get(root)!;
-  }
+    return out;
+  });
 
   const globals = mod.globals.map((g) => {
     const init = rewrite(g.init);

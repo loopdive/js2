@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9332) A for-in over an ordinary object that inherits nothing enumerable lists its names without the general walk. */
 import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
 
 /** Bodies that return a text; each is a function of one program. */
 const BODIES: Record<string, string> = {
   "no keys": `return keys({}) + "|" + keys(Object.create(null));`,
   "names in creation order": `return keys({ c: 1, a: 2, b: 3 });`,
+  "literal names that resemble indices": `return keys({ a: 1, "01": 2, "-0": 3, "4294967295": 4, "": 5, "1.0": 6 });`,
+  "indices at both ends of the range": `return keys({ a: 1, "4294967294": 2, b: 3, "0": 4, "01": 5 });`,
+  "collisions, a hidden name and a symbol": `const o = { a: 1, i: 2, q: 3 }; const s = keys(o); Object.defineProperty(o, "i", { enumerable: false }); o[Symbol()] = 4; const t = keys(o); delete o.a; o.a = 5; return s + "|" + t + "|" + keys(o);`,
+  "hidden index becomes visible": `const o = { a: 1, "1": 2, b: 3 }; Object.defineProperty(o, "1", { enumerable: false }); const s = keys(o); Object.defineProperty(o, "1", { enumerable: true }); return s + "|" + keys(o);`,
   "indices before names": `return keys({ b: 1, 2: 1, a: 1, 1: 1 });`,
   "a Symbol is not listed": `return keys({ a: 1, [Symbol("s")]: 1, b: 1 });`,
   "deleted and made again": `const o = { a: 1, b: 2, c: 3 }; delete o.b; o.d = 1; o.b = 4; return keys(o);`,
@@ -43,7 +47,7 @@ let listed = 0;
 for (const name in self) listed += name.length;
 export function run() { return result * 100 + listed; }`;
 
-describe.each<Backend>(["wasmgc", "linear"])("#9332 the names of an ordinary object (%s)", (backend) => {
+describe.each<any>(["wasmgc", "linear"])("#9332 the names of an ordinary object (%s)", (backend) => {
   it.each(names)("%s", async (name) => {
     const source = program(names.indexOf(name));
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));

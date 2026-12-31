@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // A request that a client sends: Node's `IncomingMessage`, without its stream.
-const { Buffer } = require("buffer");
+const { encoded } = requireBuiltin("lean/http/buffer");
 const { coded } = requireBuiltin("lean/http/errors");
-const { Emitter, emitError } = requireBuiltin("lean/http/events");
+const { Emitter } = requireBuiltin("lean/http/events");
+const { changed } = requireBuiltin("lean/http/host");
 const { later } = requireBuiltin("lean/http/jobs");
 
 /** Headers of which only the first one counts (`matchKnownFields` of Node). */
@@ -33,7 +34,8 @@ function headersOf(raw) {
   for (let index = 0; index < raw.length; index += 2) {
     const name = raw[index].toLowerCase();
     const value = raw[index + 1];
-    const before = headers[name];
+    // `constructor` can be the name of a header.
+    const before = Object.hasOwn(headers, name) ? headers[name] : undefined;
     if (name === "set-cookie")
       if (before === undefined) headers[name] = [value];
       else before.push(value);
@@ -62,9 +64,13 @@ function IncomingMessage(socket, head) {
   this.readableEnded = false;
   /** The parts of the body that the program has not got, as byte texts. */
   this.waiting = undefined;
+  /** How many bytes those are. */
+  this.waitingSize = 0;
   this.isFlowing = false;
   /** Wakes a `for await` that waits for the body. */
   this.wake = undefined;
+  /** Whether the program reads the body. */
+  this.isConsumed = false;
   /** Whether nobody wants the body any more. */
   this.isDumped = false;
   this.encoding = undefined;
@@ -76,9 +82,16 @@ IncomingMessage.prototype.constructor = IncomingMessage;
 
 IncomingMessage.prototype.on = function (name, listener) {
   Emitter.prototype.on.call(this, name, listener);
-  if (name === "data") this.resume();
-  return this;
+  return listened(this, name);
 };
+IncomingMessage.prototype.once = function (name, listener) {
+  Emitter.prototype.once.call(this, name, listener);
+  return listened(this, name);
+};
+function listened(request, name) {
+  if (name === "data") request.isConsumed = true;
+  return name === "data" || request.isDumped ? request.resume() : request;
+}
 IncomingMessage.prototype.resume = function () {
   if (this.isFlowing) return this;
   this.isFlowing = true;
@@ -106,6 +119,7 @@ IncomingMessage.prototype.destroy = function (error) {
   return this;
 };
 IncomingMessage.prototype[Symbol.asyncIterator] = function () {
+  this.isConsumed = true;
   return partsOf(
     () => take(this),
     (wake) => void (this.wake = wake),
@@ -131,7 +145,7 @@ async function* partsOf(take, sleep, stop) {
 /** The next part of the body: undefined while it has not come, null after the last one. */
 function take(request) {
   if (request.errored) throw request.errored;
-  if (request.waiting !== undefined && request.waiting.length > 0) return decoded(request, request.waiting.shift());
+  if (request.waiting !== undefined && request.waiting.length > 0) return decoded(request, nextPart(request));
   if (request.complete && request.rest !== "") return takeRest(request);
   return request.destroyed || isRead(request) ? null : undefined;
 }
@@ -148,6 +162,7 @@ function isRead(request) {
 function addToBody(request, bytes) {
   if (request.isDumped) return;
   (request.waiting ??= []).push(bytes);
+  request.waitingSize += bytes.length;
   goOn(request);
 }
 function completeBody(request) {
@@ -159,11 +174,21 @@ function goOn(request) {
   if (request.isFlowing) flowLater(request);
   if (request.wake !== undefined) request.wake();
 }
-/** After the answer: what is left of a body that the program does not read. */
-function dump(request) {
-  if (request.isFlowing) return;
+/**
+ * After the answer: what is left of a body that the program does not read, which the end of the request follows.
+ * `hasAll`: nothing of the body is to come.
+ */
+function dump(request, hasAll) {
+  // The usual request: nobody would hear of its end.
+  if (hasAll && request.entries === undefined && request.waiting === undefined) request.isDumped = !request.isConsumed;
+  else later(() => drop(request));
+}
+function drop(request) {
+  if (request.isConsumed) return;
   request.isDumped = true;
   request.waiting = undefined;
+  request.waitingSize = 0;
+  request.resume();
 }
 /** The connection ended before the request did, or before its answer. */
 function abort(request) {
@@ -174,7 +199,7 @@ function abort(request) {
   goOn(request);
   later(() => {
     request.emit("aborted");
-    if (request.errored && request.listenerCount("error") > 0) emitError(request, request.errored);
+    if (request.errored && request.listenerCount("error") > 0) request.emit("error", request.errored);
     request.emit("close");
   });
 }
@@ -188,7 +213,7 @@ function giveUp(request, error) {
   request.errored = error ?? null;
   goOn(request);
   later(() => {
-    if (error) emitError(request, error);
+    if (error) request.emit("error", error);
     request.emit("close");
   });
 }
@@ -197,7 +222,7 @@ function flowLater(request) {
 }
 function flow(request) {
   while (request.isFlowing && !request.destroyed && request.waiting !== undefined && request.waiting.length > 0)
-    request.emit("data", decoded(request, request.waiting.shift()));
+    request.emit("data", decoded(request, nextPart(request)));
   if (!request.isFlowing || request.destroyed || !request.complete || request.readableEnded) return;
   request.readableEnded = true;
   if (request.rest !== "") request.emit("data", takeRest(request));
@@ -210,18 +235,25 @@ function tellEnd(request) {
   request.emit("close");
 }
 
+/** Takes the first of the parts that wait. The host may have held back the next ones. */
+function nextPart(request) {
+  const part = request.waiting.shift();
+  request.waitingSize -= part.length;
+  if (request.waitingSize === 0) changed(request.socket);
+  return part;
+}
 /** A part of the body as the program wants it. */
 function decoded(request, bytes) {
-  if (request.encoding === undefined) return Buffer.from(bytes, "latin1");
+  if (request.encoding === undefined) return encoded(bytes, "latin1");
   if (request.encoding === "latin1") return bytes;
   const text = request.rest + bytes;
   const end = wholeEnd(text);
   request.rest = text.slice(end);
-  return Buffer.from(text.slice(0, end), "latin1").toString();
+  return encoded(text.slice(0, end), "latin1").toString();
 }
 /** What is left at the end is no whole character. */
 function takeRest(request) {
-  const text = Buffer.from(request.rest, "latin1").toString();
+  const text = encoded(request.rest, "latin1").toString();
   request.rest = "";
   return text;
 }

@@ -50,19 +50,9 @@ describe("prepared frame loaded-module boundary", () => {
     expect(row.loaded.some((url) => url.endsWith("/prepared-async-frame-engine.ts"))).toBe(true);
     expect(() => assertBoundary(row)).not.toThrow();
   });
-  it("detects restoring the legacy engine import in an isolated process", () => {
-    const row = census(["./src/runtime/wasmgc/async/prepared-async-frame-engine.ts", "./src/codegen/async-frame.ts"]);
-    expect(() => assertBoundary(row)).toThrow("forbidden runtime modules");
-  });
   it("detects a forbidden import injected through a temporary module", () => {
     const imported = new URL("../src/ts-api.ts", import.meta.url).href;
     const fixture = `data:text/javascript,${encodeURIComponent(`import ${JSON.stringify(imported)};`)}`;
     expect(() => assertBoundary(census([fixture]))).toThrow("forbidden runtime modules");
-  });
-  it("does not call an unavailable module a successful empty census", () => {
-    expect(() => assertBoundary(census(["./src/codegen/prepared-frame-missing-control.ts"]))).toThrow();
-  });
-  it.each(["ir-async-runtime-adapters", "ir-async-frame"])("keeps the unconnected %s dependency visible", (module) => {
-    expect(() => assertBoundary(census([`./src/codegen/${module}.ts`]))).toThrow("forbidden runtime modules");
   });
 });

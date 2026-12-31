@@ -14,7 +14,6 @@
   "exclude": [
     "./compiler-bundle.mjs",
     "./runner-bundle.mjs",
-    "./runtime-bundle.mjs",
     "../node_modules",
     "../dist",
     "../website/playground/dist"

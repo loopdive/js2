@@ -1,19 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
-import type { IrUnitId } from "../identity.js";
-import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 export interface IrInjectedTimerShimCertification {
   readonly declaration: ts.FunctionDeclaration & { readonly name: ts.Identifier; readonly body: ts.Block };
   readonly hostDeclaration: ts.FunctionDeclaration & { readonly name: ts.Identifier };
   readonly call: ts.CallExpression;
-}
-
-export type IrPreparedTimerShimProof = (declaration: ts.FunctionDeclaration) => boolean;
-
-interface IrPreparedTimerShimSelectionOptions {
-  readonly isPreparedInjectedTimerShim?: IrPreparedTimerShimProof;
 }
 
 function symbolAt(node: ts.Node, checker: ts.TypeChecker): ts.Symbol | undefined {
@@ -115,80 +107,4 @@ export function certifyExactInjectedTimerShim(
 
 export function isExactInjectedTimerShim(declaration: ts.Declaration, checker: ts.TypeChecker): boolean {
   return certifyExactInjectedTimerShim(declaration, checker) !== undefined;
-}
-
-/** Bound prepared ownership to one direct call and no first-class escape. */
-export function isPreparedInjectedTimerShimOwner(declaration: ts.Declaration, checker: ts.TypeChecker): boolean {
-  const certified = certifyExactInjectedTimerShim(declaration, checker);
-  if (!certified) return false;
-  const shimSymbol = symbolAt(certified.declaration.name, checker);
-  if (!shimSymbol) return false;
-  let directCallCount = 0;
-  let valid = true;
-  const visit = (node: ts.Node): void => {
-    if (!valid) return;
-    if (ts.isIdentifier(node) && symbolAt(node, checker) === shimSymbol) {
-      if (node === certified.declaration.name) {
-        // The declaration itself is the one non-use occurrence.
-      } else if (
-        ts.isCallExpression(node.parent) &&
-        node.parent.expression === node &&
-        !node.parent.questionDotToken &&
-        (node.parent.typeArguments?.length ?? 0) === 0
-      ) {
-        directCallCount++;
-      } else {
-        valid = false;
-        return;
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(certified.declaration.getSourceFile());
-  return valid && directCallCount === 1;
-}
-
-/** Pair the checker proof with the exact self-owned compiler terminal. */
-export function isPreparedTimerShimSelectionCandidate(
-  identityContext: IrPlanningIdentityContext,
-  unitId: IrUnitId,
-  declaration: ts.FunctionDeclaration,
-  provePreparedOwner: IrPreparedTimerShimProof | undefined,
-): boolean {
-  const terminal = identityContext.terminalByUnitId.get(unitId);
-  return (
-    identityContext.inventory.sources.length === 1 &&
-    terminal?.kind === "synthetic-support" &&
-    terminal.syntheticRole === "compiler-unit:timer-shim:set-timeout" &&
-    terminal.terminalOwnerId === terminal.id &&
-    terminal.lexicalOwnerId === null &&
-    identityContext.unitByUnitId.get(terminal.id) === terminal &&
-    identityContext.declarationByUnitId.get(terminal.id) === declaration &&
-    provePreparedOwner?.(declaration) === true
-  );
-}
-
-/** Pre-claim exact timer terminals so the generic structural selector never sees their host call. */
-export function claimPreparedTimerShims<T extends { readonly unitId: IrUnitId }>(
-  identityContext: IrPlanningIdentityContext,
-  functions: readonly { readonly unit: T; readonly declaration: ts.FunctionDeclaration }[],
-  options: IrPreparedTimerShimSelectionOptions,
-  claims: Map<IrUnitId, T>,
-): ReadonlySet<IrUnitId> {
-  const claimed = new Set<IrUnitId>();
-  for (const indexed of functions) {
-    if (
-      !isPreparedTimerShimSelectionCandidate(
-        identityContext,
-        indexed.unit.unitId,
-        indexed.declaration,
-        options.isPreparedInjectedTimerShim,
-      )
-    ) {
-      continue;
-    }
-    claimed.add(indexed.unit.unitId);
-    claims.set(indexed.unit.unitId, indexed.unit);
-  }
-  return claimed;
 }

@@ -22,11 +22,8 @@
 // break/continue not claimed).
 
 import { describe, expect, it } from "vitest";
-
-import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrType } from "../src/ir/nodes.js";
@@ -35,7 +32,7 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 const identities = createTestIrFunctionIdentityFactory("issue-2952-slice2");
 
 async function runIr(src: string): Promise<unknown> {
-  const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+  const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`compile failed:\n${r.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
@@ -46,79 +43,6 @@ async function runIr(src: string): Promise<unknown> {
   }
   return (instance.exports as { test: () => unknown }).test();
 }
-
-function selectionFor(source: string): Set<string> {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true });
-  return new Set(sel.funcs);
-}
-
-describe("#2952 slice 2 — selector claims (claim-row backed by lowering)", () => {
-  it("claims while + if(c) break", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let i = 0;
-        while (i < 100) {
-          if (i >= 7) { break; }
-          i++;
-        }
-        return i;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims statement-if/else inside a loop body (no break needed)", () => {
-    const claimed = selectionFor(`
-      export function test(): number {
-        let even = 0;
-        let odd = 0;
-        for (let i = 0; i < 10; i++) {
-          if (i % 2 === 0) { even++; } else { odd++; }
-        }
-        return even * 100 + odd;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("claims labeled break (boundary lifted by slice 3)", () => {
-    // Slice 2 recorded this as a NOT-claimed boundary; slice 3 adopts
-    // labeled loops, so the claim flips (see issue-2952-slice3.test.ts for
-    // the full labeled matrix).
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        outer: for (let i = 0; i < 3; i++) {
-          for (let j = 0; j < 3; j++) {
-            if (j === 1) { break outer; }
-            n++;
-          }
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(true);
-  });
-
-  it("does NOT claim break outside any loop (inLoop gate)", () => {
-    // A try body at function top level is a body-statement context with
-    // inLoop=false — a break there is invalid JS anyway, but the gate must
-    // reject the shape rather than claim-and-throw.
-    const claimed = selectionFor(`
-      export function test(): number {
-        let n = 0;
-        try {
-          break;
-        } finally {
-          n = 1;
-        }
-        return n;
-      }
-    `);
-    expect(claimed.has("test")).toBe(false);
-  });
-});
 
 describe("#2952 slice 2 — break/continue runtime semantics", () => {
   it("while + break exits at the guard", async () => {

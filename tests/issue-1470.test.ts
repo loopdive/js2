@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const PROCESS_DECL = `declare const process: {
   stdout: { write(chunk: string): void };
@@ -55,9 +56,11 @@ async function runWasi(source: string): Promise<{
     },
   };
 
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   ref.mem = (instance.exports as { memory: WebAssembly.Memory }).memory;
-  (instance.exports as { main?: () => void }).main?.();
+  (instance.exports as { _start(): void })._start();
 
   return {
     stdout: Uint8Array.from(stdout),
@@ -88,6 +91,5 @@ describe("#1470 WASI runtime string output uses pure-Wasm UTF-8", () => {
     expect(out.imports).not.toContain("env::__str_to_mem");
     expect(out.imports).not.toContain("env::__str_extern_len");
     expect(out.imports.some((i) => i.startsWith("wasm:js-string::"))).toBe(false);
-    expect(out.wat).toContain("__wasi_write_any_string");
   });
 });

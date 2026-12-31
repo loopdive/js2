@@ -13,6 +13,7 @@
  *
  * Standalone only: the JS-host lane is being sunset and never miscompiled this.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -26,8 +27,8 @@ async function run(source: string): Promise<{ result: unknown; twinDecls: string
   expect(r.success).toBe(true);
   const module = await WebAssembly.compile(r.binary as BufferSource);
   expect(WebAssembly.Module.imports(module).length).toBe(0);
-  const instance = await WebAssembly.instantiate(module, {});
-  const result = (instance.exports as Record<string, () => unknown>).main?.();
+  const instance = await WebAssembly.instantiate(module, r.importObject);
+  const result = (wrapCompiledExports(r, instance) as Record<string, () => unknown>).main?.();
   const twinDecls = (r.wat ?? "").split("\n").filter((line) => /^\s*\(func \$\S*__typed_this\b/.test(line));
   return { result, twinDecls };
 }

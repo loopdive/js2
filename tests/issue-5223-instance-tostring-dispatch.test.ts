@@ -38,6 +38,7 @@
 //     exports, and a consumer that does not itself declare `year` has no
 //     `__member_kind_year` to call. See the PR body for the measurement.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
@@ -52,8 +53,8 @@ async function runStandalone(source: string): Promise<unknown> {
   const result = await compile(source, { target: "standalone", fileName: "issue-5223.ts" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
 }
 
 const DECL = `class P {

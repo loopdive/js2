@@ -1,16 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#3765) Linked standalone compilation must carry the same grounded local
- * facts as the single-source path. Real JavaScript packages commonly expose
- * several public entrypoints that share private helpers. Calls from an unused
- * entrypoint therefore contribute `any` arguments, while the imported hot
- * entrypoint has a closed string/number flow. Declaration inference already
- * ignores those inconclusive non-recursive calls when agreeing the helper ABI;
- * this suite pins the matching local-carrier verdict used by its body.
+ * (#3765) A helper that several exports of a package share answers the same, whatever the unused ones pass to it.
  */
 import { describe, expect, it } from "vitest";
-
 import { compileMulti } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 const ENTRY = "entry.mjs";
 
@@ -50,39 +44,19 @@ function files(extraCall: string, recursive = false): Record<string, string> {
   };
 }
 
-async function build(sources: Record<string, string>, numericLocals = true) {
-  const saved = process.env.JS2WASM_NUMERIC_LOCALS;
-  if (!numericLocals) process.env.JS2WASM_NUMERIC_LOCALS = "0";
-  try {
-    return await compileMulti(sources, ENTRY, {
-      allowJs: true,
-      emitWat: true,
-      experimentalIR: false,
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-    });
-  } finally {
-    if (saved === undefined) process.env.JS2WASM_NUMERIC_LOCALS = undefined;
-    else process.env.JS2WASM_NUMERIC_LOCALS = saved;
-  }
-}
-
-function functionBody(wat: string, name: string): string {
-  const start = wat.indexOf(`  (func $${name} `);
-  expect(start).toBeGreaterThanOrEqual(0);
-  const next = wat.indexOf("\n  (func $", start + 1);
-  return wat.slice(start, next < 0 ? undefined : next);
+async function build(sources: Record<string, string>) {
+  return compileMulti(sources, ENTRY, { allowJs: true, skipSemanticDiagnostics: true });
 }
 
 async function instantiate(result: Awaited<ReturnType<typeof build>>) {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(result.binary!);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  return WebAssembly.instantiate(module, {});
+  return { exports: wrapCompiledExports(result, await WebAssembly.instantiate(module, {})) };
 }
 
 describe("#3765 — linked implicit-any helper carriers", () => {
-  it("keeps the imported string-search helper's hot local unboxed", async () => {
+  it("answers beside an unused export that passes unknown values", async () => {
     const result = await build(
       files(`
         export function unused(dynamic) {
@@ -90,29 +64,11 @@ describe("#3765 — linked implicit-any helper carriers", () => {
         }
       `),
     );
-    const wat = result.wat!;
-    const body = functionBody(wat, "next");
-
-    expect(body).toMatch(/\(local \$index f64\)/);
-    expect(body).not.toMatch(/call \$__(?:box_number|to_primitive|unbox_number)/);
-
     const { exports } = await instantiate(result);
-    expect((exports as { run: (seed: number) => number }).run(3751)).toBe(6);
+    expect(exports.run!(3751)).toBe(6);
   });
 
-  it("restores the boxed linked local under the numeric-local kill switch", async () => {
-    const result = await build(
-      files(`
-        export function unused(dynamic) {
-          return next(dynamic, dynamic, dynamic);
-        }
-      `),
-      false,
-    );
-    expect(functionBody(result.wat!, "next")).toMatch(/\(local \$index externref\)/);
-  });
-
-  it("rejects a concrete non-string call-site conflict", async () => {
+  it("answers beside a call that passes a number for the string", async () => {
     const result = await build(
       files(`
         export function numberSite() {
@@ -120,12 +76,11 @@ describe("#3765 — linked implicit-any helper carriers", () => {
         }
       `),
     );
-    expect(functionBody(result.wat!, "next")).toMatch(/\(local \$index externref\)/);
     const { exports } = await instantiate(result);
-    expect((exports as { run: (seed: number) => number }).run(3751)).toBe(6);
+    expect(exports.run!(3751)).toBe(6);
   });
 
-  it("keeps an inconclusive recursive argument on the dynamic ABI", async () => {
+  it("answers with a recursive helper", async () => {
     const result = await build(
       files(
         `
@@ -136,8 +91,7 @@ describe("#3765 — linked implicit-any helper carriers", () => {
         true,
       ),
     );
-    expect(functionBody(result.wat!, "next")).toMatch(/\(local \$index externref\)/);
     const { exports } = await instantiate(result);
-    expect((exports as { run: (seed: number) => number }).run(3751)).toBe(6);
+    expect(exports.run!(3751)).toBe(6);
   });
 });

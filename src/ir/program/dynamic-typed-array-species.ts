@@ -10,12 +10,12 @@ import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { unlessAbstract } from "./dynamic-abstract-constructors.js";
 import { requireBrand } from "./dynamic-builtin-methods.js";
 import { constructValue, whereConstructor } from "./dynamic-function-operations.js";
-import { requireInBounds } from "./dynamic-array-like.js";
+import { requireInBounds, requireMutable } from "./dynamic-array-like.js";
 import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructInCalleesRealm } from "./dynamic-proxy-invocation.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { allocated, fromBuffer, ofSameType, realmElementOf, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
@@ -28,6 +28,14 @@ function creation(b: ObjectStaticBuilders, instr: IrInstr, args: CreationArgumen
   if (typeof args !== "object") return allocated(args);
   return (element) => (r) => fromBuffer(b, instr, element, args, r);
 }
+
+/** `create` of its element type where `ctor` is a TypedArray constructor of the realm, else `other`. */
+const whereRealmConstructor =
+  (b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, create: Creation, other: Arm): Arm =>
+  (r) => {
+    const realm = realmElementOf(b, instr, ctor);
+    return [...realm.instrs, b.branch(realm.found, create(realm.element), other, r, CARRIER)];
+  };
 
 /** `object`, a TypedArray, where it has at least `length` elements; else the TypeError. */
 const ofLength =
@@ -66,7 +74,7 @@ export function typedArrayCreate(
         : {
             boxing: [b.intrinsic(instr, "js.number.box", [args], boxed)],
             values: [boxed],
-            checked: ofLength(b, instr, object, args),
+            checked: (s: IrValueId) => [...requireMutable(b, object), ...ofLength(b, instr, object, args)(s)],
           };
     b.kinds.learn(object, b.functionOperations.objects);
     return [
@@ -90,11 +98,7 @@ export function typedArrayCreate(
       ),
     ];
   };
-  const other = unlessAbstract(b, instr, ctor, constructed);
-  return (r) => {
-    const realm = realmElementOf(b, instr, ctor);
-    return [...realm.instrs, b.branch(realm.found, creation(b, instr, args)(realm.element), other, r, CARRIER)];
-  };
+  return whereRealmConstructor(b, instr, ctor, creation(b, instr, args), unlessAbstract(b, instr, ctor, constructed));
 }
 
 /** Read constructor and @@species once in order, and default only for undefined
@@ -111,22 +115,21 @@ export function typedArraySpeciesCreate(
   const create = creation(b, instr, args);
   const fallback = ofSameType(b, exemplar, create);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "object.constructor is not a constructor", r);
-  const fromConstructor: Arm = (r) => {
-    const realm = realmElementOf(b, instr, ctor);
-    const other = (then: Arm) =>
-      unlessAbstract(b, instr, ctor, unlessBuiltinSpecies(b, instr, ctor, then, "TypedArraySpeciesCreate"));
-    if (!readsSpecies(b))
-      return [...realm.instrs, b.branch(realm.found, create(realm.element), other(fallback), r, CARRIER)];
-    const checked = b.fresh();
-    const keep: Arm = (t) => [carried(ctor, t)];
-    return [
-      ...realm.instrs,
-      b.branch(realm.found, keep, other(keep), checked, CARRIER),
-      ...readSpecies(b, instr, checked, fallback, (species) =>
-        whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
-      )(r),
-    ];
+  const ofRealm = (other: Arm): Arm => whereRealmConstructor(b, instr, ctor, create, other);
+  // Without a Symbol in the program, a built-in's @@species is the built-in itself and any other constructor's is absent.
+  const byIdentity = (): Arm => {
+    const guarded = unlessBuiltinSpecies(b, instr, ctor, fallback, "TypedArraySpeciesCreate");
+    return ofRealm(unlessAbstract(b, instr, ctor, guarded));
   };
+  // A built-in species that makes no TypedArray is a TypeError, whether the realm's [[Call]] constructs it or throws.
+  const bySpecies = (): Arm => {
+    const byKey = readSpecies(b, instr, ctor, fallback, (species) =>
+      whereConstructor(b.functionOperations, instr, species, typedArrayCreate(b, instr, species, args), invalid),
+    );
+    // (#9842) A realm constructor's getter answers it unless the program, which then reaches its key, redefined it.
+    return mayDefineUnder(b, "species") ? byKey : ofRealm(byKey);
+  };
+  const fromConstructor = readsSpecies(b) ? bySpecies() : byIdentity();
   return [
     ...read.instrs,
     read.get,

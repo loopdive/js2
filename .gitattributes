@@ -17,3 +17,11 @@ website/public/acorn/acorn.wasm           -filter -diff -merge binary
 website/public/packages/*.wasm            -filter -diff -merge binary
 # (#9518) What the demo pages run: served as it is too.
 website/public/demos/**/*.wasm             -filter -diff -merge binary
+website/demos/**/*.wasm                    -filter -diff -merge binary
+# (#9882) CPython's objects: the compiler reads the file, also in a checkout without LFS.
+third_party/cpython/objects.wasm           -filter -diff -merge binary
+third_party/cpython/integers.wasm          -filter -diff -merge binary
+# (#10103) CPython with its interpreter: the compiler reads the file, also in a checkout without LFS.
+third_party/cpython/interpreter*            -filter -diff -merge binary
+# (#10120) A library of WebAssembly, which a test loads.
+tests/fixtures/python/extension/*.so        -filter -diff -merge binary

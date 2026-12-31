@@ -6,7 +6,7 @@
  * This lives beside the IR module-binding resolver because both sides of the
  * compile-once boundary must consume the same verdict:
  *
- * - direct codegen allocates the legacy `__mod_*` slot as `externref`;
+ * - the allocation makes the `__mod_*` slot an `externref`;
  * - IR selection must not claim that slot as an `f64`/`i32` binding while its
  *   dynamic read/write coercions remain outside the admitted module surface.
  *
@@ -86,24 +86,44 @@ function assignmentWidens(
 }
 
 /**
- * (#8391) `initializer` is of one JavaScript type, and `write` stores a value known to be of another, on some path at
- * least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
- * a store is the dynamic value.
+ * (#8391) The first value, an initializer or (#9382) its type, is of one JavaScript type, or (#9764) an object or a
+ * function, and `write` stores a value known to be of another, on some path at least. Unlike in {@link assignmentWidens}
+ * a value of unknown type is no evidence, as it may well be a number (`b + 5` of a boolean `b`): the locals ask
+ * separately whether a store is the dynamic value. (#9382) Of a logical expression without a type each side is asked.
  */
 export function storeRetypes(
   source: HeterogeneousBindingQuerySource,
-  initializer: ts.Expression,
+  first: ts.Expression | JsTag,
   write: IdentifierWrite,
 ): boolean {
   const oracle = queryOracle(source);
-  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
-  if (initialTag === undefined || otherTags.length > 0) return false;
+  const initialTags =
+    typeof first === "string" ? new Set([first]) : (literalTags(first) ?? jsTagsOfFact(oracle.typeFactOf(first)));
+  const [initialTag] = initialTags;
+  if (initialTag === undefined || (initialTags.size > 1 && [...initialTags].some(isPrimitiveTag))) return false;
   // (#9408) The checker gives a sum of a Boolean no type, but no sum is a Boolean.
   if (initialTag === "boolean" && write.kind === "value" && isSum(write.expr)) return true;
   const stored = identifierWriteFact(oracle, write);
+  // `null` has no object's slot, although it shares the tag.
+  if (stored?.kind === "null") return true;
   const storedTags =
-    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
-  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
+    stored === undefined
+      ? [identifierWriteTag(oracle, write, initialTag, false)]
+      : [...((write.kind === "value" && literalTags(write.expr)) || jsTagsOfFact(stored))];
+  if (storedTags.length === 0 && write.kind === "value") {
+    const sides = logicalSides(write.expr);
+    return sides.some((expr) => storeRetypes(oracle, first, { ...write, expr }));
+  }
+  return storedTags.some((tag) => tag !== "mixed" && !initialTags.has(tag));
+}
+
+const isPrimitiveTag = (tag: JsTag): boolean => tag !== "object" && tag !== "function";
+
+/** The tag of a literal whose type may only say "some object" (`object`), which does not tell a function from others. */
+function literalTags(expression: ts.Expression): ReadonlySet<JsTag> | undefined {
+  const node = skipOuterExpressions(expression);
+  if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return new Set(["function"]);
+  return ts.isRegularExpressionLiteral(node) ? new Set(["object"]) : undefined;
 }
 
 /** `a + b` or `a += b`. */
@@ -114,6 +134,18 @@ function isSum(expression: ts.Expression): boolean {
     (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
   );
 }
+
+/** The operands of `a && b`, `a || b` and `a ?? b`, whose value is one of them. */
+function logicalSides(expression: ts.Expression): readonly ts.Expression[] {
+  const node = skipOuterExpressions(expression);
+  return ts.isBinaryExpression(node) && LOGICAL_OPERATORS.has(node.operatorToken.kind) ? [node.left, node.right] : [];
+}
+
+const LOGICAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
 
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */
 function isSyntacticVoidPlaceholder(expression: ts.Expression): boolean {

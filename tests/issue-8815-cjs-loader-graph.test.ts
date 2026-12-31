@@ -95,6 +95,11 @@ const main = (imports: string, expression: string): Files => ({
 
 const LOG = { "log.js": "module.exports = [];" };
 
+const jsonRows = Array.from({ length: 513 }, (_, i) => [[i, i + 1], i % 4, String.fromCodePoint(i + 0x10000)]);
+const jsonData = String.raw`{"rows":${JSON.stringify(jsonRows)},"extra":[-0,1e999,-1e999,{"\u005f_proto__":1,"__proto__":2}]}`;
+const jsonProperties = Array.from({ length: 257 }, (_, i) => `"k${i}":${i}`).join(",");
+const jsonObject = String.raw`{"first":1,${jsonProperties},"\u005f_proto__":null,"3":-0,"__proto__":2,"k2":99}`;
+
 const PROGRAMS: Record<string, Files> = {
   "module.exports replaced by a function": {
     ...main(`import f from "./f.js";`, `f(2) + "," + f.twice(4)`),
@@ -168,6 +173,54 @@ const PROGRAMS: Record<string, Files> = {
       "try { require('./b'); } catch (error) { exports.first = error.message; }\nexports.second = require('./b').ok;",
     "b.js":
       "const log = require('./log');\nlog.push('b');\nif (log.length < 2) throw new Error('first');\nexports.ok = 'ok';",
+  },
+  "large JSON arrays and unusual numbers across chunk boundaries (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "data.json": jsonData,
+    "read.cjs": `
+      const fail = () => { throw Error("user code ran"); };
+      const iterator = Array.prototype[Symbol.iterator];
+      Array.prototype[Symbol.iterator] = fail;
+      Object.defineProperty(Array.prototype, "256", { set: fail, configurable: true });
+      const data = require("./data.json");
+      delete Array.prototype[256];
+      Array.prototype[Symbol.iterator] = iterator;
+      const rows = data.rows;
+      let sum = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        sum += row[0][0] + row[0][1] + row[1] + row[2].charCodeAt(1);
+      }
+      const extra = data.extra;
+      module.exports = [rows.length, sum, data === require("./data"), 1 / extra[0], extra[1], extra[2],
+        Object.keys(extra[3])[0], extra[3]["__proto__"]].join("|");
+    `,
+  },
+  "wide JSON objects retain key order, own __proto__ and the last duplicate value (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "wide.json": jsonObject,
+    "read.cjs": `
+      const value = require("./wide.json");
+      const keys = Object.keys(value);
+      module.exports = [keys.length, keys[0], keys[1], keys[4], keys[258], keys[259],
+        value.k2, value.k256, 1 / value[3], value["__proto__"],
+        Object.getPrototypeOf(value) === Object.prototype].join("|");
+    `,
+  },
+  "JSON array beyond the dense literal limit ignores inherited setters (#10275)": {
+    ...main('import answer from "./read.cjs";', "answer"),
+    "long.json": JSON.stringify(Array.from({ length: 16385 }, (_, i) => i)),
+    "read.cjs": `
+      let hits = 0;
+      Object.defineProperty(Array.prototype, "16384", { set() { hits++; }, configurable: true });
+      const values = require("./long.json");
+      if (hits || values.length !== 16385) throw Error("reservation");
+      for (let i = 0; i < values.length; i++) if (values[i] !== i) throw Error("index " + i);
+      const probe = [];
+      probe[16384] = 1;
+      delete Array.prototype[16384];
+      module.exports = values[16384] + "," + hits;
+    `,
   },
   "JSON, by name and by extension": {
     ...main(`import a from "./a.js";`, `a.version + "," + a.same + "," + a.list`),
@@ -358,24 +411,47 @@ module.exports = function (what) {
     expect(await runCompiled(graph, key)).toBe([...missing, "function"].join());
   });
 
-  it("gives a CommonJS file util by require and process as a global (#9439)", async () => {
-    const root = writeTree({
-      ...main(`import facts from "dep";`, `facts()`),
-      "node_modules/dep/index.js": `const util = require("util");
+  it.each([
+    [
+      "a CommonJS file util by require and process as a global (#9439)",
+      {
+        "index.js": `const util = require("util");
 const own = (function (process) { return process; })("own");
 const windows = typeof process === "object" && process.platform === "win32";
 function A() {}
 function B() {}
 util.inherits(B, A);
 module.exports = () => [new B() instanceof A, windows, process.version.split(".")[0], own].join();`,
-    });
+      },
+      "true,false,v24,own",
+    ],
+    [
+      "an ES module process as a global, also where it creates its require (#9551)",
+      {
+        "package.json": `{ "type": "module", "main": "index.js" }`,
+        "index.js": `import { createRequire } from "node:module";
+import { own } from "./own.js";
+const require = createRequire(import.meta.url);
+const [major] = process.version.split(".");
+export default () => [major, require("./data.json").a, own].join();`,
+        "own.js": `const process = "own";\nexport { process as own };`,
+        "data.json": `{ "a": 1 }`,
+      },
+      "v24,1,own",
+    ],
+  ])("gives %s, in a package", async (_what, files, expected) => {
+    const dependency = Object.entries(files).map(([name, text]) => [`node_modules/dep/${name}`, text]);
+    const root = writeTree({ ...main(`import facts from "dep";`, `facts()`), ...Object.fromEntries(dependency) });
     const { graph, key } = graphOf(root, "main.mjs");
-    const { files, resolutions } = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
+    const program = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
     // The compiler finds the library by its name, Node by an edge.
     const library = "<node-library>.js";
-    const toLibrary = Object.keys(files).map((name) => [name, { ...resolutions![name], [library]: library }]);
-    const projectResolutions = Object.fromEntries(toLibrary);
-    expect(runGraphInNode({ ...graph, files, projectResolutions }, key)).toBe("true,false,v24,own");
+    const edges = Object.keys(program.files).map((name) => [
+      name,
+      { ...program.resolutions![name], [library]: library },
+    ]);
+    const joined = { ...graph, files: program.files, projectResolutions: Object.fromEntries(edges) };
+    expect(runGraphInNode(joined, key)).toBe(expected);
   });
 
   it.each([
@@ -429,15 +505,15 @@ module.exports = () => [new B() instanceof A, windows, process.version.split("."
   it("links what a created require loads that is no constant, passed on, exported or called at once (#9551)", () => {
     const root = writeTree({
       ...main(
-        `import { createRequire } from "node:module";\nimport { load as other } from "./other.mjs";
+        `import { createRequire } from "node:module";\nimport { createRequire as made, load as other } from "./other.mjs";
 let load = createRequire(import.meta.url);\nconst first = load("./a.js").a;\nload = (id) => "mine " + id;
-const held = typeof load === "function" ? createRequire(import.meta.url) : undefined;
+const held = createRequire ? createRequire(import.meta.url) : undefined;
 const call = (f, id) => f(id);\nconst passed = createRequire(import.meta.url);`,
-        `[first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
+        `[typeof createRequire, typeof made, passed.main, first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
       ),
       "a.js": "exports.a = 'a';",
       "other.mjs":
-        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { load };",
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { createRequire, load };",
     });
     const { graph, key } = graphOf(root, "main.mjs");
     expect(runGraphInNode(graph, key)).toBe(runInNode(join(root, "main.mjs")));

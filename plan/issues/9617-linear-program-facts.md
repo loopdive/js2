@@ -4,8 +4,8 @@ title: "Linear memory: tests that the whole program shows to be needless"
 status: done
 sprint: current
 created: 2026-12-25
-updated: 2026-12-25
-completed: 2026-12-25
+updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: m
 feasibility: medium
@@ -42,31 +42,33 @@ begins with the objects that are really there and leaves out the code that only 
 - `heap-blocks.ts`: reads which object lies in a block of memory, taken out of `live-heap.ts`, which copies them.
 - The lowering of a function is the analysis: it reads and writes the claims where it takes and leaves operands, so
   there is no second description of the operations.
-- `withoutFinishedSetups` runs on the neutral program, before the analysis.
+- `evaluated-startup.ts` runs the start as before, then has the code written anew for the module it found. A setup that
+  the start has finished counts as empty in the analysis.
 
-A build that does not optimize (#9477) goes without the analysis.
+A build that does not optimize (#9477) goes without the analysis. So does a program on a library, and a WASI command,
+whose start belongs to run time and whose code #9375 keeps while only its data changes.
 
 Acceptance: a test for each kind of place that a record arrives without a test, and that null and a wrong type still
 trap; WasmGC output keeps its bytes; Acorn's branches go down by at least 2 million per parse.
 
 ## Result
 
-Measured on 2026-12-25 against main 8f3863b98 on an x64 cloud machine with 4 cores, linear memory, fastest of 6 runs of
+Measured on 2026-12-31 against main c3ff185da4 on an x64 cloud machine with 4 cores, linear memory, fastest run of
 several processes in turns:
 
 | Program | main | with the analysis | change |
 |---|---|---|---|
-| Acorn parses itself (against 42e7ee0b) | 12.48 ms | 12.08 ms | -3.2 % |
-| deltablue | 0.247 ms | 0.214 ms | -13 % |
-| raytrace | 0.647 ms | 0.629 ms | -2.7 % |
-| splay, navier-stokes, crypto, richards | | | -0.5 to -1 %, within the noise |
+| Acorn parses itself | 9.73 ms | 9.46 and 9.60 ms | -1 to -3 % |
+| deltablue | 0.200 ms | 0.169 ms | -15 % |
+| richards | 0.093 ms | 0.089 ms | -3 % |
+| raytrace, crypto, splay, navier-stokes | | | within the noise |
 
-Acorn's conditional branches go down from 31.2 to 28.8 million per parse. All 23 programs of the Acorn corpus give the
-right tree. The six Octane programs keep their bytes on WasmGC.
+Acorn's conditional branches go down from 21.7 to 19.6 million per parse, its optimized module from 2.59 to 2.55 MB. All
+23 programs of the Acorn corpus give the right tree. The six Octane programs keep their bytes on WasmGC.
 
-An optimized build takes longer: Acorn 28.3 instead of 24.2 seconds, raytrace 7.2 instead of 6.4 (one run each). The
-analysis itself takes 2.4 seconds for Acorn and looks at each of 2,015 functions 1.7 times on average. Other orders
-(newest first, by index in rounds) take longer.
+An optimized build takes longer: Acorn 37.2 instead of 34.6 seconds. In the first version, on main 42e7ee0b, the analysis
+looked at each of Acorn's 2,015 functions 1.7 times on average. Other orders (newest first, by index in rounds) took
+longer.
 
 Tried and left out: claims about the elements of sequences, about calls of function values, and about what an exception
 carries gave no branch in Acorn and nothing in deltablue, splay and raytrace. "This call never comes back" as a fact
@@ -78,5 +80,8 @@ the hash table's probes, for which nothing knows that a table is never empty.
 `tests/issue-9617-linear-program-facts.test.ts` runs hand-written programs on both backends. Each rule of the analysis
 was broken on purpose, and each time a test failed.
 
-Simplified on the way: `live-heap.ts` no longer decodes blocks itself, the evaluated start is two functions instead of
-one with a fall-back, and `isPacked` is there once.
+A function is lowered more than once now, so what it adds to the module must be the same each time: the variables of a
+loop that gives back memory belong to the loop (`memory-regions.ts`).
+
+Simplified on the way: `live-heap.ts` no longer decodes blocks itself, one function gives a module the state behind its
+start, and `isPacked` is there once.

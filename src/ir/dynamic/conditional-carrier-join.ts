@@ -5,7 +5,7 @@
  * selected arm runs its box (#1820).
  */
 import type { IrFunctionBuilder } from "../builder.js";
-import { asVal, irTypeEquals } from "../core/types.js";
+import { asVal, irDynamic, irTypeEquals, irVal } from "../core/types.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
 import type { IrInstr, IrType, IrValueId } from "../nodes.js";
 
@@ -30,6 +30,13 @@ export function joinsOnCarrier(resolver: LaneResolver, whenTrue: IrType, whenFal
   if (a === "externref" || b === "externref") return true;
   return !irTypeEquals(whenTrue, whenFalse) && (a === undefined || a !== b);
 }
+
+/**
+ * The hint for an arm of a conditional: a Number for the first, for the second the first one's type, so that both land
+ * on the same carrier (as `lowerNullish` does). (#10076) An i32 hint would ask for the truth of the second arm only.
+ */
+export const armHint = (whenTrue: IrType | undefined): IrType =>
+  whenTrue === undefined ? irVal({ kind: "f64" }) : asVal(whenTrue)?.kind === "i32" ? irDynamic() : whenTrue;
 
 /** `arm`'s value on the carrier, its box appended to its own buffer; null when a typed arm has no box. */
 export function armOnCarrier(builder: IrFunctionBuilder, arm: ConditionalArm): IrValueId | null {

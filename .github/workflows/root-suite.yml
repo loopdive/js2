@@ -2,15 +2,15 @@ name: Root suite (reusable)
 
 # #6783 — the WHOLE root suite as a known-failures ratchet: every
 # tests/*.test.ts (minus linear/c-abi/simd, which `linear-tests` runs, and
-# the test262 chunk/shard runners) plus tests/ir/*.test.ts — ~4,400 files
+# the test262 chunk/shard runners) plus tests/ir/*.test.ts — over 6,000 files
 # that no required check ran. `scripts/known-failures-gate.mjs` scores each
 # FILE red or green against scripts/issue-tests-baseline.json (the files
 # red on main): green → red fails, a baseline file gone green is reported
-# "newly fixed" and banked post-merge (test262-sharded.yml promote-baseline).
+# "newly fixed" and banked post-merge (baseline-summary-sync.yml).
 #
 # Sharded exactly like equivalence-shard / equivalence-gate (#6785): each
 # shard gates its own files and uploads a partial; `issue-tests-gate`
-# merges the twelve, and a missing, duplicated, cross-commit or incomplete
+# merges them, and a missing, duplicated, cross-commit or incomplete
 # partial — or a file on disk that reached no report — fails it (#7860). Each
 # shard runs vitest's default fork count (3 on a 4-vCPU runner) with a crash-safe reporter: a
 # worker that dies of OOM no longer erases the shard (it did on 4 of 12
@@ -53,13 +53,11 @@ jobs:
       # A push run is on no merge's critical path: leave the runners to the queue.
       max-parallel: ${{ github.event_name == 'push' && 6 || 12 }}
       matrix:
-        # (#7860) 12, not 8: the 8 shards' step medians summed to 602+ minutes, so even a perfect split ran each
-        # near the 100-minute step limit and 14 of 15 main runs lost a shard to it.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        # (#10427) At 519 files per job, eleven jobs ran out of time on main.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     env:
-      # Same toolchain-light engine as the changed-root gate in `quality`.
-      JS2WASM_EVAL_ENGINE: interpreter
-      # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier).
+      # A batch has its own 30-minute cap. Files in flight at that point need a serial retry.
+      KNOWN_FAILURES_BATCH: "75"
       KNOWN_FAILURES_STEP_TIMEOUT_MIN: "100"
     steps:
       - uses: actions/checkout@v5
@@ -73,13 +71,10 @@ jobs:
       - name: Prepare the Test262 harness inputs and bundles root tests read
         run: |
           # Same preparation as the changed-root gate in `quality`: some root
-          # files execute pinned test262 inputs, the compiler/runtime bundles,
-          # or the runtime-eval refusal provider (#4234).
+          # files execute pinned test262 inputs or the compiler bundle.
           git submodule update --init --checkout test262
           git submodule update --init --checkout test262-fyi/data
           pnpm run build:compiler-bundle
-          pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
-          node scripts/build-runtime-eval-provider.mjs --refusal-only
       - name: Seed mode or enforce mode
         id: mode
         run: |
@@ -90,7 +85,7 @@ jobs:
             echo "seeded=false" >> "$GITHUB_OUTPUT"
             echo "No scripts/issue-tests-baseline.json yet — seed mode (advisory, #6783)."
           fi
-      - name: Run and gate root-suite shard ${{ matrix.shard }}/12
+      - name: Run and gate root-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}
         continue-on-error: ${{ steps.mode.outputs.seeded != 'true' }}
         # Below the job budget, so a stuck shard fails THIS step — which seed
         # mode tolerates — instead of timing out the whole job. (#7860) The gate
@@ -99,7 +94,7 @@ jobs:
         # what ran and the merged gate names what did not.
         timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}
         env:
-          SHARD: ${{ matrix.shard }}/12
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PARTIAL_OUT: issue-tests-partial-${{ matrix.shard }}.json
           KNOWN_FAILURES_FETCH_BASE: "1"
         run: node scripts/known-failures-gate.mjs --suite issue-tests
@@ -129,11 +124,7 @@ jobs:
         with:
           fetch-depth: 2
           sparse-checkout: |
-            scripts/known-failures-gate.mjs
-            scripts/equivalence-gate.mjs
-            scripts/lib/change-scope.mjs
-            scripts/lib/known-failures-reporter.mjs
-            scripts/issue-tests-baseline.json
+            /scripts/
             tests/*.test.ts
             tests/ir/*.test.ts
             plan/issues/
@@ -173,7 +164,7 @@ jobs:
           MERGE_PARTIALS_DIR: issue-tests-partials
           KNOWN_FAILURES_FETCH_BASE: "1"
         run: node scripts/known-failures-gate.mjs --suite issue-tests
-      # The post-merge bank (test262-sharded.yml promote-baseline) downloads
+      # The post-merge bank (baseline-summary-sync.yml) downloads
       # this by name for the SHA that landed on main — the merge_group run's
       # or the push run's, whichever finished.
       - name: Keep the merged partials for the post-merge bank (#6783)

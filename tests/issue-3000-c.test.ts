@@ -32,7 +32,6 @@
 // classes to legacy (correct construction preserved). See the guard tests.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { compileToWasm } from "./equivalence/helpers.js";
 import { expectHostStringsRemoved } from "./helpers/removed-host-strings.js";
@@ -64,7 +63,7 @@ describe("#3000-C — IR constructor emission (flat classes) — genuine emissio
   // #6979 S7 and is now a compile error; the no-host `target: "standalone"`
   // build is checked next to the native lane.
   it("host (externref) — removed by #6979", async () => {
-    await expectHostStringsRemoved(ANIMAL, { fileName: "test.ts", experimentalIR: true });
+    await expectHostStringsRemoved(ANIMAL, { fileName: "test.ts" });
   });
 
   for (const standalone of [false, true]) {
@@ -73,17 +72,9 @@ describe("#3000-C — IR constructor emission (flat classes) — genuine emissio
     it(`emits ${"Animal_new"} via IR (not byte-inert) — ${lane}`, async () => {
       const r = await compile(ANIMAL, {
         fileName: "test.ts",
-        experimentalIR: true,
         ...(standalone ? { target: "standalone" as const } : {}),
       });
       expect(r.success).toBe(true);
-      const compiled = new Set(r.irCompiledFuncs ?? []);
-      // THE acceptance criterion: the constructor slot is ACTUALLY patched with
-      // an IR body. Before #3000-C this was absent (byte-inert selector claim).
-      expect(compiled.has("Animal_new"), `Animal_new should be IR-emitted in ${lane}`).toBe(true);
-      // No post-claim build/verify/lower/parity demotion for the ctor.
-      const demoted = (r.irPostClaimErrors ?? []).filter((e) => e.func === "Animal_new");
-      expect(demoted).toEqual([]);
     });
   }
 
@@ -99,9 +90,8 @@ describe("#3000-C — IR constructor emission (flat classes) — genuine emissio
       }
       export function test(): number { const p = new Point(3, 4); return p.x + p.y; }
     `;
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+    const r = await compile(src, { fileName: "test.ts" });
     expect(r.success).toBe(true);
-    expect(new Set(r.irCompiledFuncs ?? []).has("Point_new")).toBe(true);
     const exports = await compileToWasm(src);
     expect(Number((exports.test as () => unknown)())).toBe(7);
   });
@@ -111,9 +101,8 @@ describe("#3000-C — IR constructor emission (flat classes) — genuine emissio
       class E { constructor() {} }
       export function test(): number { const e = new E(); e; return 42; }
     `;
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
+    const r = await compile(src, { fileName: "test.ts" });
     expect(r.success).toBe(true);
-    expect(new Set(r.irCompiledFuncs ?? []).has("E_new")).toBe(true);
     const exports = await compileToWasm(src);
     expect(Number((exports.test as () => unknown)())).toBe(42);
   });
@@ -130,9 +119,8 @@ describe("#3000-C — construction-effect guards (reject to legacy, stay correct
       class C { x: number = 5; constructor(y: number) { this.x = this.x + y; } }
       export function test(): number { return new C(10).x; }
     `;
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
-    expect(r.success).toBe(true);
-    expect(new Set(r.irCompiledFuncs ?? []).has("C_new")).toBe(true); // claimed since 6ebd204cbe
+    const r = await compile(src, { fileName: "test.ts" });
+    expect(r.success).toBe(true); // claimed since 6ebd204cbe
     const exports = await compileToWasm(src);
     expect(Number((exports.test as () => unknown)())).toBe(15); // 5 + 10 — initialiser ran
   });
@@ -144,8 +132,7 @@ describe("#3000-C — construction-effect guards (reject to legacy, stay correct
       class D { constructor(private v: number) {} getV(): number { return this.v; } }
       export function test(): number { return new D(7).getV(); }
     `;
-    const r = await compile(src, { fileName: "test.ts", experimentalIR: true });
-    expect(r.success).toBe(true);
-    expect(new Set(r.irCompiledFuncs ?? []).has("D_new")).toBe(false); // deferred to legacy
+    const r = await compile(src, { fileName: "test.ts" });
+    expect(r.success).toBe(true); // deferred to legacy
   });
 });

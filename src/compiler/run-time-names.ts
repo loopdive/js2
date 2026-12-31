@@ -38,6 +38,42 @@ export function namesBuiltinsAtRunTime(sources: readonly ts.SourceFile[], checke
   );
 }
 
+/** The identifiers in `sources`, and the strings, one of which may be a key: no word of a comment. */
+function spelledNames(sources: readonly ts.SourceFile[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  sources.forEach(visit);
+  return names;
+}
+
+/**
+ * (#9595) Which globals a program may obtain: one that its text names, also inside of a string, and any where it runs code
+ * from a text or takes properties of the global object by a value. A sloppy function's `this` may be that object.
+ */
+export function obtainableGlobals(
+  sources: readonly ts.SourceFile[],
+  checker: ts.TypeChecker,
+): (name: string) => boolean {
+  const words = new Set(spelledNames(sources));
+  let holdsGlobalObject = false;
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node))
+      for (const word of node.text.split(/\W+/)) words.add(word);
+    else if (node.kind === ts.SyntaxKind.ThisKeyword) holdsGlobalObject = true;
+    ts.forEachChild(node, visit);
+  };
+  sources.forEach(visit);
+  const takesAny =
+    words.has("eval") ||
+    words.has("Function") ||
+    ((holdsGlobalObject ||= words.has("globalThis")) && [...READS_BY_VALUE].some((name) => words.has(name)));
+  const mayRead = mayReadComputedKey(checker, sources);
+  return (name) => takesAny || words.has(name) || (holdsGlobalObject && mayRead(name));
+}
+
 /** `Object.defineProperty(o, "k", …)` */
 function definesSpelledKey({ parent }: ts.Node): boolean {
   const call = parent.parent;

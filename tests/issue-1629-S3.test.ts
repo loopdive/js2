@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // #1629 descriptor slice S3 (first sub-slice) — the inline
 // `Object.defineProperty(o, k, {get/set})` STORE contract.
@@ -38,90 +39,17 @@ import { buildImports } from "../src/runtime.js";
 async function runHost(src: string): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile error: ${r.errors[0]?.message}`);
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  if (typeof (imports as { setExports?: (e: unknown) => void }).setExports === "function") {
-    (imports as { setExports: (e: unknown) => void }).setExports(instance.exports);
-  }
-  return (instance.exports as { test?: () => unknown }).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#1629 S3 — inline defineProperty accessor STORE", () => {
-  it("getter fires on dot read (o.p)", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 42}}); return o.p; }`,
-      ),
-    ).toBe(42);
-  });
-
-  it('getter fires on bracket read (o["p"])', async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 42}}); return o["p"]; }`,
-      ),
-    ).toBe(42);
-  });
-
-  it("getter fires on forced-dynamic read (o[k])", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; const k = "p"; Object.defineProperty(o,"p",{get(){return 42}}); return o[k]; }`,
-      ),
-    ).toBe(42);
-  });
-
-  it("getter receives the receiver as `this`", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:7}; Object.defineProperty(o,"p",{get(){return this.z}}); return o.p; }`,
-      ),
-    ).toBe(7);
-  });
-
-  it("getter closes over its defining scope", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const cap = 13; const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return cap}}); return o.p; }`,
-      ),
-    ).toBe(13);
-  });
-
-  it("get-only accessor: get fires, no setter installed", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 5}}); return o.p; }`,
-      ),
-    ).toBe(5);
-  });
-
   it("set-only accessor: reading returns undefined (OrdinaryGet [[Get]] undefined)", async () => {
     expect(
       await runHost(
         `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{set(v){}}); return o.p; }`,
       ),
     ).toBeUndefined();
-  });
-
-  it("get+set accessor: get fires", async () => {
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 1},set(v){}}); return o.p; }`,
-      ),
-    ).toBe(1);
-  });
-
-  it("data→accessor flip: bracket read fires the new getter, not the stale field value", async () => {
-    // `z` starts as a data field (value 0). Redefining it as an accessor must
-    // make a subsequent read fire the getter. The runtime accessor handler drops
-    // any stale value-sidecar entry so `_sidecarGet` (checked before the getter)
-    // can't shadow it. Bracket access routes through `_safeGet`; the dot-access
-    // form is the deferred direct-`struct.get` case (see file header).
-    expect(
-      await runHost(
-        `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"z",{get(){return 9}}); return o["z"]; }`,
-      ),
-    ).toBe(9);
   });
 
   it("GOPD read-back for a bare {get(){}} accessor (S1 consistency)", async () => {
@@ -140,4 +68,49 @@ describe("#1629 S3 — inline defineProperty accessor STORE", () => {
       ),
     ).toEqual(["function", "undefined", false, false]);
   });
+});
+
+describe("#1629 S3 — inline defineProperty accessor STORE", () => {
+  itAnswersAsNode([
+    [
+      "getter fires on dot read (o.p)",
+      `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 42}}); return o.p; }`,
+      { test: [] },
+    ],
+    [
+      'getter fires on bracket read (o["p"])',
+      `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 42}}); return o["p"]; }`,
+      { test: [] },
+    ],
+    [
+      "getter fires on forced-dynamic read (o[k])",
+      `export function test(): any { const o:any = {z:0}; const k = "p"; Object.defineProperty(o,"p",{get(){return 42}}); return o[k]; }`,
+      { test: [] },
+    ],
+    [
+      "getter receives the receiver as `this`",
+      `export function test(): any { const o:any = {z:7}; Object.defineProperty(o,"p",{get(){return this.z}}); return o.p; }`,
+      { test: [] },
+    ],
+    [
+      "getter closes over its defining scope",
+      `export function test(): any { const cap = 13; const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return cap}}); return o.p; }`,
+      { test: [] },
+    ],
+    [
+      "get-only accessor: get fires, no setter installed",
+      `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 5}}); return o.p; }`,
+      { test: [] },
+    ],
+    [
+      "get+set accessor: get fires",
+      `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"p",{get(){return 1},set(v){}}); return o.p; }`,
+      { test: [] },
+    ],
+    [
+      "data→accessor flip: bracket read fires the new getter, not the stale field value",
+      `export function test(): any { const o:any = {z:0}; Object.defineProperty(o,"z",{get(){return 9}}); return o["z"]; }`,
+      { test: [] },
+    ],
+  ]);
 });

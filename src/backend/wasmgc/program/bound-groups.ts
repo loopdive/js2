@@ -20,11 +20,12 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
+import { receiverPrologue } from "./receiver-helper-sites.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, withBody } from "../../../wasm/model/instruction-walk.js";
+import { mayContain, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 const miss: NeutralInstr = { op: "br_if", depth: 0 },
   eqz: NeutralInstr = { op: "i32.eqz" };
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
@@ -75,19 +76,22 @@ export function planGroups(
   copies: Map<number, readonly number[]>,
 ) {
   if (!slots.records) return;
+  const { replace, copy } = slots.records;
   const prologue = receiverPrologue(mod, slots);
+  const sought = seek([], mod, { calls: [replace, copy] });
   const plans = new Map<number, number>(),
     cells = new Map<number, number>();
   for (const [index, fn] of mod.functions.entries()) {
     const receiver = prologue?.(fn)?.index;
     if (receiver === undefined) continue;
-    inspectReceiverSites(fn, (ops, i, op) => {
+    for (const row of rowsOf(fn.body, sought)) {
+      const { ops, i, op } = siteAt(row);
       const site = match(mod, slots, receiver, ops, i, op);
       // Paired writes may share existing keys, never widen the per-object layout.
-      if (!site || !site.keys.every((key) => indices.has(key))) return;
+      if (!site || !site.keys.every((key) => indices.has(key))) continue;
       for (const k of site.keys) cells.set(k, tail.reserve(k, false));
       plans.set(index, receiver);
-    });
+    }
   }
   if (!plans.size) return;
   return <M extends PhysicalModuleStorage<NeutralInstr>>(complete: M, lookup: HelperLookup) => {
@@ -198,10 +202,12 @@ export function planGroups(
       (pair ? replacements : copies).set(index, keys);
       return index;
     }
+    const sites = seek([], complete, { calls: [replace, copy] });
     for (const [index, receiver] of plans) {
       const fn = functions[index]!,
         cache = new Map<NeutralInstr[], NeutralInstr[]>();
       function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
+        if (!mayContain(ops, sites)) return ops;
         if (cache.has(ops)) return cache.get(ops)!;
         const out: NeutralInstr[] = [];
         cache.set(ops, out);
@@ -216,7 +222,7 @@ export function planGroups(
         }
         return out;
       }
-      functions[index] = { ...fn, body: rewrite(fn.body) };
+      functions[index] = withBody(fn, rewrite(fn.body));
     }
     return { ...complete, functions, types };
   };

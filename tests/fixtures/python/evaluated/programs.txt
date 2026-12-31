@@ -1,0 +1,718 @@
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+for i in range(3):
+    print(n)
+    raise ValueError("x")
+-->
+3
+!ValueError: x
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+for i in range(n - 3):
+    raise ValueError("x")
+print("ok")
+-->
+ok
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+while n < 2:
+    raise ValueError("x")
+print("ok")
+-->
+ok
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+d = {"a": 1, "b": 2}
+if n > 5: raise ValueError("x")
+else:
+    del d["a"]
+    d["a"] = 3
+print(d)
+-->
+{'b': 2, 'a': 3}
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+print(isinstance(torch.zeros(n).tolist(), list))
+-->
+True
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+def p(x):
+    print("p", x)
+    return x
+print(any(p(x) for x in [n, 5]))
+-->
+p 3
+True
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+a = [float("inf"), 1.0]
+b = [float("-inf"), 1.0]
+print(a[n - 3], b[n - 3])
+-->
+inf -inf
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+r = float(n)
+print(r * 0.0, r * -0.0)
+-->
+0.0 -0.0
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+d = {0: "a", 1: "b"}
+print(d[n + 5])
+-->
+!KeyError: 8
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+print("abc"[n + 5])
+-->
+!IndexError: string index out of range
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+x = torch.zeros(2, 3) if n > 2 else torch.zeros(4, 3)
+print(x.shape)
+-->
+torch.Size([2, 3])
+
+====
+import torch
+torch.manual_seed(1)
+x = torch.tensor([1, 2, 3])
+x[x == 2] = 5
+print(x.tolist())
+-->
+[1, 5, 3]
+
+====
+import torch
+torch.manual_seed(1)
+print(torch.tensor([1, 2, 3]).masked_fill(torch.tensor([1, 2, 3]) == 2, 7).tolist())
+-->
+[1, 7, 3]
+
+====
+import torch
+torch.manual_seed(1)
+print(torch.argmax(torch.tensor([[1.0, 5.0], [7.0, 2.0]])).tolist())
+-->
+2
+
+====
+import torch
+torch.manual_seed(1)
+x = torch.zeros(2, 2)
+y = x[:, [0]]
+y += 1
+print(x.tolist())
+-->
+[[0.0, 0.0], [0.0, 0.0]]
+
+====
+import torch
+torch.manual_seed(1)
+print((torch.tensor([1.0, 3.0]) > 2).tolist())
+-->
+[False, True]
+
+====
+import torch
+torch.manual_seed(1)
+print((torch.tensor([1.0, 3.0]) > 2)[1].item())
+-->
+True
+
+====
+import torch
+torch.manual_seed(1)
+print(torch.multinomial(torch.zeros(1, 3), 1).tolist())
+-->
+!RuntimeError: invalid multinomial distribution (sum of probabilities <= 0)
+====
+import torch
+torch.manual_seed(1)
+import torch.nn as nn
+class M(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.plain = torch.zeros(1)
+        self.register_buffer("b", torch.zeros(1), persistent=False)
+        self.l = nn.Linear(1, 1, bias=False)
+print(list(M().state_dict().keys()))
+-->
+['l.weight']
+
+====
+import torch
+torch.manual_seed(1)
+import torch.nn as nn
+l = nn.Linear(1, 1)
+m = nn.Sequential(l, l)
+print(len(list(m.modules())))
+-->
+2
+
+====
+import torch
+torch.manual_seed(1)
+x = torch.zeros(2, 3)
+print(x.shape + (1,), x.shape[1:], tuple(x.shape), x.shape == (2, 3))
+-->
+torch.Size([2, 3, 1]) torch.Size([3]) (2, 3) True
+
+====
+import torch
+torch.manual_seed(1)
+m = torch.tensor([1.0, 3.0]) > 2
+l = m.long()
+l += 5
+print(m.long().tolist())
+-->
+[0, 1]
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+x = torch.ones(2, 2)
+for i in range(n):
+    y = x * 2
+    x = y + 1
+x += 1
+print(x.tolist())
+-->
+[[16.0, 16.0], [16.0, 16.0]]
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+x = torch.ones(2)
+y = x
+for i in range(n - 3): x = x + 1
+x += 1
+print(y.tolist(), x.tolist())
+-->
+[2.0, 2.0] [2.0, 2.0]
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+x, y = torch.ones(2), torch.zeros(2)
+for i in range(n):
+    x = x + 1
+    y = y + x
+z = torch.ones(2)
+print(x.tolist(), y.tolist(), z.tolist())
+-->
+[4.0, 4.0] [9.0, 9.0] [1.0, 1.0]
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+x = torch.arange(0, 4)
+for i in range(n):
+    x = torch.cat((x[1:], x[:1]))
+print(x.tolist())
+-->
+[3, 0, 1, 2]
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+total = 0.0
+x = torch.zeros(2)
+for i in range(n):
+    x += i
+    total += x[0].item()
+    if total > 100: raise ValueError("no")
+print(x.tolist(), total)
+-->
+[3.0, 3.0] 4.0
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+a, b, k = 0, 1, 0
+while k < n:
+    a, b, k = b, a + b, k + 1
+    for j in range(n): a += j
+print(a, b, k)
+-->
+8 9 3
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+d = {"a": 1, "b": 2}
+for i in range(n): d["a"] += i
+if n > 2: d["b"] = 5
+print(d, any(x > n for x in [1, 5, 2]), all(x < n for x in [1, 5, 2]), max([1, n, 2], key=lambda v: -v))
+-->
+{'a': 4, 'b': 5} True False 1
+
+====
+from dataclasses import dataclass
+@dataclass
+class A:
+    x: int
+    y: str = "q"
+    def __post_init__(self): self.z = self.x * 2
+@dataclass
+class B(A):
+    w: float = 1.5
+b = B(3, w=2.0)
+print(b, b.z, b == B(3, "q", 2.0), b != A(3), A(1) == A(2), [A(1)])
+-->
+B(x=3, y='q', w=2.0) 6 True True False [A(x=1, y='q')]
+
+====
+class C:
+    def __enter__(self): print("in"); return 5
+    def __exit__(self, *a): print("out")
+with C() as c: print(c)
+-->
+in
+5
+out
+
+====
+def deco(name):
+    print("make", name)
+    def inner(f):
+        print("apply", name)
+        return f
+    return inner
+@deco("a")
+@deco("b")
+def f(x=print("default")): pass
+@deco("c")
+class K: print("body")
+-->
+make a
+make b
+default
+apply b
+apply a
+make c
+body
+apply c
+
+====
+del len
+-->
+!NameError: name 'len' is not defined
+====
+class M:
+    def __contains__(self, x): return x == 2
+    def __iadd__(self, o): self.n = o; return self
+m = M(); m += 4
+print(2 in m, 3 in m, m.n)
+-->
+True False 4
+
+====
+s = {3, 1, 2}
+print(sorted(s), len(s), max(s), sum(s), 3 in s, s == {1, 2, 3}, {"a": [1]} == {"a": [1]}, {"a": 1} == {"a": 2})
+-->
+[1, 2, 3] 3 3 6 True True True False
+
+====
+x = [1, 2]
+x[True] = 7
+x *= 2
+print(x, "ab"[False], [0] * True)
+-->
+[1, 7, 1, 7] a [0]
+
+====
+print(1.5 % 0)
+-->
+!ZeroDivisionError: float modulo by zero
+====
+print(1 // 0)
+-->
+!ZeroDivisionError: integer division or modulo by zero
+====
+def f(a, /, b, *, c, d=4): return (a, b, c, d)
+print(f(1, 2, c=3), f(1, b=2, c=3, d=5))
+g = lambda x, *, y=2: x + y
+print(g(1), g(1, y=5))
+def h(*args, sep="-", **rest): return (args, sep, rest)
+print(h(1, 2, sep="+", z=3))
+-->
+(1, 2, 3, 4) (1, 2, 3, 5)
+3 6
+((1, 2), '+', {'z': 3})
+
+====
+def f(a, /, b): pass
+f(a=1, b=2)
+-->
+!TypeError: f() got some positional-only arguments passed as keyword arguments: 'a'
+====
+def f(a, *, b, c): pass
+f(1)
+-->
+!TypeError: f() missing 2 required keyword-only arguments: 'b' and 'c'
+====
+def f(a, *, b=1): pass
+f(1, 2)
+-->
+!TypeError: f() takes 1 positional argument but 2 were given
+====
+print(5 | 2, 5 & 4, 5 ^ 1, 1 << 10, 1025 >> 3, ~5, -7 >> 1, True | False, True & 1, True ^ True, +True, +2.5)
+x = 6
+x |= 1
+x <<= 2
+x &= 24
+x ^= 3
+x >>= 1
+print(x, 1 | 2 == 3, 1 + 1 << 2, 7 & 3 | 8)
+-->
+7 4 4 1024 128 -6 -4 True 1 False 1 2.5
+13 True 8 11
+
+====
+class Flags:
+    def __init__(self, bits): self.bits = bits
+    def __or__(self, other): return Flags(self.bits | other.bits)
+    def __rand__(self, other): return other & self.bits
+    def __invert__(self): return Flags(~self.bits & 255)
+    def __pos__(self): return self
+    def __abs__(self): return self.bits
+    def __int__(self): return self.bits
+    def __float__(self): return self.bits / 2
+f = Flags(1) | Flags(4)
+f |= Flags(8)
+print(f.bits, 12 & f, (~f).bits, (+f).bits, abs(f), int(f), float(f))
+-->
+13 12 242 13 13 13 6.5
+
+====
+def f(n):
+    try:
+        if n == 0: return "zero"
+        if n == 1: raise ValueError("one")
+        if n == 2: [][5]
+        if n == 3: raise KeyError("three")
+        if n == 4: {}[(1, "k")]
+    except ValueError as e:
+        return f"value {e} {e.args} {e!r}"
+    except (IndexError, KeyError) as e:
+        return "lookup " + str(e) + " " + type(e).__name__
+    else:
+        return "else"
+    finally:
+        print("finally", n)
+for n in range(6): print(f(n))
+-->
+finally 0
+zero
+finally 1
+value one ('one',) ValueError('one')
+finally 2
+lookup list index out of range IndexError
+finally 3
+lookup 'three' KeyError
+finally 4
+lookup (1, 'k') KeyError
+finally 5
+else
+
+====
+class Mine(ValueError):
+    def __init__(self, code):
+        super().__init__(f"code {code}")
+        self.code = code
+class Other(Exception): pass
+try:
+    try:
+        raise Mine(3)
+    except TypeError:
+        print("no")
+except Exception as e:
+    print(e.code, e, isinstance(e, ValueError), isinstance(e, LookupError))
+try:
+    raise Other
+except Other as e:
+    print(repr(e), str(e) == "", e.args)
+try:
+    raise Other(1, "a")
+except Other as e:
+    print(repr(e), e)
+raise Mine(4)
+-->
+3 code 3 True False
+Other() True ()
+Other(1, 'a') (1, 'a')
+!Mine: code 4
+====
+try:
+    int("x")
+except ValueError as error:
+    print("again", error)
+    raise
+-->
+again invalid literal for int() with base 10: 'x'
+!ValueError: invalid literal for int() with base 10: 'x'
+====
+def f():
+    try:
+        1 / 0
+    except ZeroDivisionError as e:
+        raise RuntimeError("wrapped") from e
+try:
+    f()
+except RuntimeError as e:
+    print(e)
+try:
+    print(e)
+except NameError as e:
+    print(e)
+-->
+wrapped
+name 'e' is not defined
+
+====
+raise
+-->
+!RuntimeError: No active exception to reraise
+====
+def f():
+    for i in range(5):
+        try:
+            if i == 1: continue
+            if i == 3: break
+            print(i)
+        finally:
+            print("after", i)
+    try:
+        raise ValueError("x")
+    finally:
+        return i
+print(f())
+-->
+0
+after 0
+after 1
+2
+after 2
+after 3
+3
+
+====
+from typing import Optional, Callable
+def f(x: Optional[int], y: dict[str, list[int]] = None, z: "a b" = 1) -> tuple[int, ...]:
+    a: Callable[[int], int] = lambda v: v
+    return (x, a(2))
+print(f(1))
+-->
+(1, 2)
+
+====
+class E(Exception):
+    def __str__(self): return "own text"
+try:
+    raise E("other")
+except E as e:
+    print(e, e.args)
+raise E("other")
+
+-->
+own text ('other',)
+!E: own text
+====
+def counter():
+    n = 0
+    def up(by=1):
+        nonlocal n
+        n += by
+        return n
+    return up
+up = counter()
+up(); up(3)
+print(up())
+if (m := 5) > 3 and (k := m + 1): print(m, k)
+print([y for x in range(5) if (y := x * x) > 3], y)
+def f(v):
+    while (v := v - 1) > 0: print(v, end=" ")
+    return [last := i for i in range(3)], last
+print(f(4), (lambda: (q := 3) + q)())
+def a():
+    x = 1
+    def b():
+        def c():
+            nonlocal x
+            x = 9
+        c()
+    b()
+    return x
+print(a())
+-->
+5
+5 6
+[4, 9, 16] 16
+3 2 1 ([0, 1, 2], 2) 6
+9
+
+====
+def g(n):
+    print("start")
+    for i in range(n):
+        if i == 2: continue
+        print("make", i)
+        got = yield i
+        print("got", got)
+    yield from "ab"
+    yield
+    return 5
+it = g(4)
+print(next(it))
+for v in it: print(v)
+print(list(it))
+def forever():
+    n = 0
+    while True:
+        yield n, n * n
+        n += 1
+for a, b in forever():
+    if a > 3: break
+    print(a, b)
+class Tree:
+    def __init__(self, *kids): self.kids = kids
+    def __iter__(self):
+        yield self
+        for k in self.kids: yield from k
+print(len(list(Tree(Tree(), Tree(Tree())))))
+def bad():
+    yield 1
+    raise ValueError("later")
+b = bad()
+print(next(b))
+try: next(b)
+except ValueError as e: print(e)
+print(list(b), sum(x for x in range(2) if x), [*g(1)])
+print(next(g(0), "none"))
+try:
+    next(iter([]))
+except StopIteration as e: print("end", e.args)
+-->
+start
+make 0
+0
+got None
+make 1
+1
+got None
+make 3
+3
+got None
+a
+b
+None
+[]
+0 0
+1 1
+2 4
+3 9
+4
+1
+later
+start
+make 0
+got None
+[] 1 [0, 'a', 'b', None]
+start
+a
+end ()
+
+====
+import torch
+torch.manual_seed(1)
+n = int(torch.nn.init.uniform_(torch.empty(1)).item() * 0) + 3
+def g(k):
+    for i in range(k): yield i
+total = 0
+for i in range(n):
+    for k in g(2): total += i
+print(total)
+-->
+6
+
+====
+print("a-b-c".rsplit("-", 1), "hello".find("l"), "x".zfill(3), "hello world".title(), "abcdef"[::2])
+print({3, 1, 2}, range(3), {"a": 1}.items())
+x = [3, 1, 2]
+x.sort(reverse=True)
+x.remove(1)
+print(x, x.count(3))
+try:
+    "a" + 1
+except TypeError as e:
+    print(e)
+-->
+['a-b', 'c'] 2 00x Hello World ace
+{1, 2, 3} range(0, 3) dict_items([('a', 1)])
+[3, 2] 1
+can only concatenate str (not "int") to str
+
+====
+import time
+n = int(time.time() * 0) + 3
+if n > 2: print("12".isdigit())
+print("13".isdigit())
+for i in range(n): print("a=b".partition("=")[0], i)
+print("a=b".rpartition("="))
+while n > 0:
+    n -= 1
+    print("xax".strip("x"))
+s = {9}
+s.add(1)
+print(sorted([3, 1, 2], reverse=True), [1, 2].index(2), range(10)[2:5])
+-->
+True
+True
+a 0
+a 1
+a 2
+('a', '=', 'b')
+a
+a
+a
+[3, 2, 1] 1 range(2, 5)
+
+====

@@ -16,7 +16,6 @@
  * oracle-agreement per backend ⇒ cross-backend agreement transitively, and the
  * WasmGC lane is the one the generated numeric subset reliably compiles.
  */
-import "../../scripts/lib/direct-path.mjs";
 import { compile } from "../../src/index.js";
 import { buildImports } from "../../src/runtime.js";
 import type { GeneratedProgram } from "./generator.js";
@@ -66,7 +65,7 @@ function runOracle(program: GeneratedProgram): { value?: number; error?: string 
 async function runWasm(
   program: GeneratedProgram,
 ): Promise<{ value?: number; error?: string; phase: "compile" | "runtime" | "ok" }> {
-  const r = await compile(program.source, { fileName: `fuzz-${program.seed}.ts` });
+  const r = await compile(program.source, { fileName: `fuzz-${program.seed}.ts`, prefer: "quick-build" });
   if (!r.success) {
     return { error: `compile: ${r.errors[0]?.message ?? "unknown"}`, phase: "compile" };
   }
@@ -74,7 +73,6 @@ async function runWasm(
     const built = buildImports(r.imports, ENV_STUB, r.stringPool);
     const { instance } = await WebAssembly.instantiate(r.binary, {
       env: built.env,
-      string_constants: built.string_constants,
     });
     built.setInstance?.(instance);
     const main = (instance.exports as Record<string, unknown>).main;

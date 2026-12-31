@@ -13,13 +13,12 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { createEvalShim } from "../src/runtime-eval.js";
 
 async function runTest(src: string): Promise<{ pass: boolean; ret?: unknown; error?: string }> {
   const result = await compile(src, { skipSemanticDiagnostics: true });
   if (!result.success) return { pass: false, error: result.errors[0]?.message };
   // (#6779) The dynamic Wasm-module eval path runs under the hostEval policy.
-  const importObj = buildImports(result.imports, undefined, result.stringPool, { dynamicCode: "hostEval" });
+  const importObj = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, importObj as any);
   if (typeof (importObj as any).setExports === "function") {
     (importObj as any).setExports(instance.exports);
@@ -170,52 +169,5 @@ describe("#1164 — dynamic eval via Wasm-module compilation", () => {
     const { pass, error } = await runTest(src);
     expect(error).toBeUndefined();
     expect(pass).toBe(true);
-  });
-});
-
-describe("#1164 — createEvalShim API (reference shim)", () => {
-  it("creates a shim that returns non-string args unchanged", () => {
-    const shim = createEvalShim();
-    expect(shim(42, 1)).toBe(42);
-    expect(shim(null, 0)).toBe(null);
-    expect(shim({ a: 1 }, 0)).toEqual({ a: 1 });
-  });
-
-  it("evaluates an arithmetic expression", () => {
-    const shim = createEvalShim();
-    expect(shim("1 + 2", 0)).toBe(3);
-  });
-
-  it("evaluates a string expression", () => {
-    const shim = createEvalShim();
-    expect(shim('"hi"', 0)).toBe("hi");
-  });
-
-  it("propagates SyntaxError on malformed source", () => {
-    const shim = createEvalShim();
-    expect(() => shim("@@@@", 0)).toThrow(SyntaxError);
-  });
-
-  it("invokes onCompiled telemetry callback", () => {
-    const calls: { src: string; binarySize: number; isDirect: boolean }[] = [];
-    const shim = createEvalShim({ onCompiled: (info) => calls.push(info) });
-    shim("1 + 2", 1);
-    expect(calls.length).toBe(1);
-    expect(calls[0]!.src).toBe("1 + 2");
-    expect(calls[0]!.isDirect).toBe(true);
-    expect(calls[0]!.binarySize).toBeGreaterThan(0);
-  });
-
-  it("recursive eval inside the child module is forwarded to the same shim", () => {
-    const shim = createEvalShim();
-    // Note: this only works because we wire env.__extern_eval recursively
-    // when filling in missing imports for the child module.
-    expect(shim('eval("40 + 2")', 0)).toBe(42);
-  });
-
-  it("default selectiveImports={} produces a sandboxed child (no JS surface)", () => {
-    const shim = createEvalShim({ selectiveImports: {} });
-    // A pure expression that needs no host imports compiles fine.
-    expect(shim("100 - 1", 0)).toBe(99);
   });
 });

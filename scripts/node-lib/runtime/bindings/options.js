@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// The command line of a js2 program has no Node options, so every option has its default; the build refuses
-// a module that reads one not listed.
+// The build checks that every option Node's modules read has a default. A CommonJS launch can override them.
 module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
-  return {
+  const values = {
     "--abort-on-uncaught-exception": false,
     "--async-context-frame": true,
+    "--deprecation": true,
     "--diagnostic-dir": "",
     "--disable-warning": [],
     "--dns-result-order": "",
@@ -13,18 +13,58 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
     "--eval": undefined,
     "--experimental-print-required-tla": false,
     "--experimental-stream-iter": false,
+    "--experimental-test-coverage": false,
+    "--experimental-test-module-mocks": false,
+    "--experimental-test-tag-filter": [],
+    "--expose-internals": false,
+    "--force-fips": false,
     "--insecure-http-parser": false,
     "--max-http-header-size": 16384,
     "--network-family-autoselection": true,
     "--network-family-autoselection-attempt-timeout": 250,
-    // `--no-X` answers for the option `--X`.
-    "--no-deprecation": false,
     "--pending-deprecation": false,
     "--permission": false,
     "--redirect-warnings": "",
+    "--secure-heap": 0,
+    "--secure-heap-min": 2,
+    "--strip-types": true,
+    "--test": false,
+    "--test-concurrency": 0,
+    "--test-coverage-branches": 0,
+    "--test-coverage-exclude": [],
+    "--test-coverage-functions": 0,
+    "--test-coverage-include": [],
+    "--test-coverage-include-all": false,
+    "--test-coverage-lines": 0,
+    "--test-force-exit": false,
+    "--test-global-setup": "",
+    "--test-isolation": "process",
+    "--test-name-pattern": [],
+    "--test-only": false,
+    "--test-random-seed": 0,
+    "--test-randomize": false,
+    "--test-reporter": [],
+    "--test-reporter-destination": [],
+    "--test-rerun-failures": "",
+    "--test-shard": "",
+    "--test-skip-pattern": [],
+    "--test-timeout": 0,
+    "--test-update-snapshots": false,
+    "--throw-deprecation": false,
+    "--tls-cipher-list": undefined,
+    "--trace-deprecation": false,
+    "--trace-warnings": false,
     "--unhandled-rejections": "",
     "--use-env-proxy": false,
+    "--warnings": true,
+    "--watch": false,
+    "[has_test_random_seed]": false,
+    ...requireBuiltin.library.optionValues,
   };
+  // Node also answers for the negative spelling of each boolean option.
+  for (const [name, value] of Object.entries(values))
+    if (typeof value === "boolean" && name.startsWith("--")) values["--no-" + name.slice(2)] = !value;
+  return values;
 };
 absent(module.exports, [
   "getCLIOptionsInfo",

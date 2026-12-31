@@ -12,16 +12,11 @@
 //     throw); with `JS2WASM_IR_GVN=1`, GVN merged `(+o) + (+o)` into a single
 //     ToNumber (D2b).
 //
-// Every positive case compiles real source through the public `compile()`,
-// asserts the unit took the IR path (`kind === "emitted"`, `irBodyEmitted`),
-// and compares against node running the SAME source (transpiled here), not a
-// hand-typed literal. The probe sources are unchanged from the issue's
-// preserved evidence (`plan/log/6921-ir-pass-correctness/t*.ts.txt`).
+// Every program's answers are compared with Node's for the same source.
 import ts from "typescript";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { compile, type IrObservedOutcome } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { describe, expect, it } from "vitest";
+import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { effectsArePure, effectsOf } from "../src/ir/analysis/effects.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irDynamic, irVal } from "../src/ir/core/types.js";
@@ -30,8 +25,6 @@ import { deadCode } from "../src/ir/passes/dead-code.js";
 import { inlineSmall } from "../src/ir/passes/inline-small.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
-
-type Target = "gc" | "standalone";
 
 const T10 = `function g(a: number): number {
   let x = a;
@@ -132,33 +125,14 @@ function nodeExports(source: string): Exports {
 
 interface Compiled {
   readonly exports: Exports;
-  readonly units: readonly IrObservedOutcome[];
   readonly wat: string;
 }
 
-async function compileRun(source: string, target: Target, emitWat = false): Promise<Compiled> {
-  const result = await compile(source, {
-    fileName: "issue-6921.ts",
-    trackIrOutcomes: true,
-    ...(emitWat ? { emitWat: true } : {}),
-    ...(target === "standalone" ? { target: "standalone" as const } : {}),
-  });
-  if (!result.success) {
-    throw new Error(`compile failed (${target}): ${result.errors.map((e) => e.message).join(" | ")}`);
-  }
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return { exports: instance.exports as unknown as Exports, units: result.irOutcomes ?? [], wat: result.wat };
-}
-
-function expectIrEmitted(units: readonly IrObservedOutcome[], ...names: string[]): void {
-  for (const name of names) {
-    const found = units.find((unit) => unit.displayName === name);
-    expect(found, `no IR outcome recorded for ${name}`).toBeDefined();
-    expect(found!.kind, `${name} outcome`).toBe("emitted");
-    expect((found as { irBodyEmitted?: boolean }).irBodyEmitted, `${name} irBodyEmitted`).toBe(true);
-  }
+async function compileRun(source: string): Promise<Compiled> {
+  const result = await compile(source, { fileName: "issue-6921.ts", emitWat: true });
+  if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return { exports: wrapCompiledExports(result, instance) as Exports, wat: result.wat };
 }
 
 /** The body of `$<name>` in the emitted WAT. */
@@ -168,111 +142,59 @@ function watFunc(wat: string, name: string): string {
   return match![0];
 }
 
-/** A host object whose ToPrimitive is observable through a counter. */
-function countingObject(): { readonly value: object; readonly count: () => number } {
-  let calls = 0;
-  return {
-    value: {
-      valueOf() {
-        calls++;
-        return 10;
-      },
-    },
-    count: () => calls,
-  };
-}
-
-function throwingObject(): object {
-  return {
-    valueOf() {
-      throw new Error("boom");
-    },
-  };
-}
-
-/** Observable effect of calling `fn(obj)`: the result (or thrown message) plus the valueOf count. */
-function observe(fn: (o: object) => unknown): { result: unknown; calls: number } {
-  const probe = countingObject();
-  return { result: fn(probe.value), calls: probe.count() };
-}
-
-function thrownMessage(fn: () => unknown): string | undefined {
-  try {
-    fn();
-    return undefined;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-}
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
-
 describe("#6921 D1 — inlined callee slots are remapped into the caller", () => {
-  for (const target of ["standalone"] as const) {
-    it(`t10: helper with a mutable let does not clobber the caller's let (${target})`, async () => {
-      const expected = nodeExports(T10).main!();
-      const { exports, units, wat } = await compileRun(T10, target, true);
-      expectIrEmitted(units, "g", "main");
-      expect(exports.main!()).toBe(expected);
-      // The fix remaps rather than refusing to inline: `main` keeps no call.
-      expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
-    });
+  it("t10: helper with a mutable let does not clobber the caller's let", async () => {
+    const expected = nodeExports(T10).main!();
+    const { exports, wat } = await compileRun(T10);
+    expect(exports.main!()).toBe(expected);
+    // The fix remaps rather than refusing to inline: `main` keeps no call.
+    expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
+  });
 
-    it(`t11: helper reassigning its parameter compiles and runs (${target})`, async () => {
-      const node = nodeExports(T11);
-      const { exports, units } = await compileRun(T11, target);
-      expectIrEmitted(units, "g", "main", "loop");
-      expect(exports.main!()).toBe(node.main!());
-      expect(exports.loop!(5)).toBe(node.loop!(5));
-    });
+  it("t11: helper reassigning its parameter compiles and runs", async () => {
+    const node = nodeExports(T11);
+    const { exports } = await compileRun(T11);
+    expect(exports.main!()).toBe(node.main!());
+    expect(exports.loop!(5)).toBe(node.loop!(5));
+  });
 
-    it(`two inlined copies of one slot-bearing helper get separate slots (${target})`, async () => {
-      const expected = nodeExports(TWO_SITES).main!();
-      const { exports, units, wat } = await compileRun(TWO_SITES, target, true);
-      expectIrEmitted(units, "g", "main");
-      expect(exports.main!()).toBe(expected);
-      expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
-    });
+  it("two inlined copies of one slot-bearing helper get separate slots", async () => {
+    const expected = nodeExports(TWO_SITES).main!();
+    const { exports, wat } = await compileRun(TWO_SITES);
+    expect(exports.main!()).toBe(expected);
+    expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
+  });
 
-    it(`negative control: a slot-free helper is still inlined (${target})`, async () => {
-      const expected = nodeExports(SLOT_FREE).main!();
-      const { exports, units, wat } = await compileRun(SLOT_FREE, target, true);
-      expectIrEmitted(units, "h", "main");
-      expect(exports.main!()).toBe(expected);
-      expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
-    });
+  it("negative control: a slot-free helper is still inlined", async () => {
+    const expected = nodeExports(SLOT_FREE).main!();
+    const { exports, wat } = await compileRun(SLOT_FREE);
+    expect(exports.main!()).toBe(expected);
+    expect(watFunc(wat, "main")).not.toMatch(/\bcall\b/);
+  });
 
-    it(`negative control: t12 loop caller (inliner does not enter it) (${target})`, async () => {
-      const expected = nodeExports(T12).loop!(5);
-      const { exports, units } = await compileRun(T12, target);
-      expectIrEmitted(units, "g", "loop");
-      expect(exports.loop!(5)).toBe(expected);
-    });
-  }
+  it("negative control: t12 loop caller (inliner does not enter it)", async () => {
+    const expected = nodeExports(T12).loop!(5);
+    const { exports } = await compileRun(T12);
+    expect(exports.loop!(5)).toBe(expected);
+  });
 });
 
-describe("#6921 D2 — ToNumber / loose == run user code (gc host objects)", () => {
-  it("standalone: tonum / eqq / twice stay IR-emitted and keep their base results", async () => {
-    // The host object's valueOf is not an observable on standalone (no host
-    // ToPrimitive); this is the non-regression arm. Base 8452732f0b returned
-    // 1 / NaN for tonum / twice on a host-object carrier
-    // (plan/log/6921-ir-pass-correctness/base-*.txt).
-    //
-    // `eqq` is exercised with a number only. A JS host object or string
-    // passed into a standalone `any` parameter traps `illegal cast` inside
-    // loose `==` — on base too, whenever the result is used
-    // (`return o == 1 ? 1 : 0`). Base's `eqq(obj) === 1` came only from DCE
-    // deleting that `==`; it is a standalone boundary/lowering defect outside
-    // the middle-end, reported as a #6921 follow-up.
-    const { exports, units } = await compileRun(T9, "standalone");
-    expectIrEmitted(units, "tonum", "eqq", "twice");
-    const node = nodeExports(T9);
-    expect(exports.tonum!(countingObject().value)).toBe(1);
-    expect(exports.twice!(countingObject().value)).toBeNaN();
-    expect(exports.eqq!(5)).toBe(node.eqq!(5));
-    expect(exports.twice!(5)).toBe(node.twice!(5));
+describe("#6921 D2 — unused conversions and loose == still run user code", () => {
+  it.each(["getr", "tonum", "eqq", "twice"])("%s", async (name) => {
+    const source = `${T9}
+      export function observe(): string {
+        let calls = 0;
+        const result = ${name}({ valueOf() { calls++; return 10; } });
+        return result + "/" + calls;
+      }
+      export function thrown(): string {
+        try { return "" + ${name}({ valueOf() { throw new Error("boom"); } }); } catch (e: any) { return e.message; }
+      }`;
+    const { exports } = await compileRun(source);
+    const node = nodeExports(source);
+    expect(exports.observe!()).toBe(node.observe!());
+    expect(exports.thrown!()).toBe(node.thrown!());
+    expect(exports[name]!(5)).toBe(node[name]!(5));
   });
 });
 
@@ -337,7 +259,7 @@ describe("#6921 D1 — composed #5748 guard: asyncRuntime attachment (pass level
     const seven = calleeBuilder.emitConst({ kind: "f64", value: 7 }, F64);
     calleeBuilder.terminate({ kind: "return", values: [seven] });
     const built = calleeBuilder.finish();
-    // Legacy pre-manifest placeholder, allowed for generic-pass fixtures
+    // Pre-manifest placeholder, allowed for generic-pass fixtures
     // (src/ir/runtime/contracts/prepared.ts, PreparedIrAsyncRuntimeBase).
     const callee: IrFunction = withAttachment
       ? ({ ...built, asyncRuntime: { kind: "standalone-native-wasmgc", adapters: [], states: [] } } as IrFunction)

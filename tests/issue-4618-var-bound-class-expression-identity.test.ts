@@ -1,20 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4618 regression (merge_group park on PR #4728): the fix-49 checker-identity
-// guard on classObjectGlobals identifier reads opted out EVERY
-// VariableDeclaration binding — but `var C = class { … }` (the dominant
-// test262 language/expressions/class/elements shape, 205 park regressions) IS
-// the class the arm serves. Reads of `C` then fell to the normal identifier
-// lanes and answered undefined ("Cannot convert undefined or null to object"
-// in every verifyProperty/module-init). The var opt-out is now narrowed to
-// bindings whose initializer is provably a NON-class function value (the
-// react StrictMode `const Foo = () => …` twin the guard exists for).
-
+// (#4618) `var C = class { ... }` is the class, and `const Foo = function` in a function is not the class of that name.
 import { describe, expect, it } from "vitest";
 
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string, fileName: string) {
-  const result = await compile(source, { testRuntime: true, fileName, skipSemanticDiagnostics: true });
+  const result = await compile(source, { fileName, skipSemanticDiagnostics: true });
   expect(result.success).toBe(true);
   const instance = await instantiateWithRuntime(result);
   return instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;

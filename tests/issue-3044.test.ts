@@ -21,6 +21,7 @@
 // the real math methods (own props) still match, and the inherited-name path it
 // removes only ever produced an invalid module — so it cannot regress a
 // previously-passing test.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -38,8 +39,8 @@ async function compileOk(src: string, target?: "standalone") {
 
 async function runStandalone(body: string): Promise<unknown> {
   const r = await compileOk(`export function test(): number {\n${body}\n}`, "standalone");
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test?: () => unknown }).test?.();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test?: () => unknown }).test?.();
 }
 
 describe("#3044 Math.<inherited Object.prototype method>() no longer crashes codegen", () => {

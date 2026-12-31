@@ -6,7 +6,7 @@ import type { IrInstr } from "../nodes.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { type IrBodyLoweringContext, requirePreparedProvider } from "./body-context.js";
-import { bufferHasBrLabel } from "./buffer-walks.js";
+import { bufferHasBrLabel } from "../core/labels.js";
 
 export function emitForOfVecInstr<S>(
   instr: Extract<IrInstr, { kind: "forof.vec" }>,

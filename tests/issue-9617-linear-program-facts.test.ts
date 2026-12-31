@@ -3,7 +3,6 @@
 // (#9617) What holds for all that a place of the program ever holds is not tested where the place is read. Each kind of
 // place gets a record in one program, and in another also null and a record of a different type, which must still trap.
 import { describe, expect, it } from "vitest";
-import { lowerToLinearMemory } from "../src/backend/linear/module-lowering.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
@@ -15,6 +14,7 @@ import {
   emitGc,
   I32,
   INPUT,
+  inLinearMemory,
   instantiate,
   neutralModule,
   nullable,
@@ -112,9 +112,7 @@ function program(exported: Readonly<Record<string, Op[]>>) {
   }
   return mod;
 }
-type Program = ReturnType<typeof program>;
 
-const inLinearMemory = (mod: Program, start?: StartModule) => lowerToLinearMemory(mod, { analyzes: true, start });
 const onBoth = (exported: Readonly<Record<string, Op[]>>) => [
   instantiate(emitGc(program(exported))),
   instantiate(emitBinary(inLinearMemory(program(exported)))),

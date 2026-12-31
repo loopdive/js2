@@ -13,7 +13,7 @@
  * override, on a native, non-fast lane. Selector and from-ast admit through
  * {@link admittedBuiltinProtoMember} and nothing else.
  */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 
 import {
   builtinProtoDescriptorCall,

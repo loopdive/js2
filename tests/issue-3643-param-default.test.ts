@@ -39,7 +39,7 @@ describe("#3643 — array-literal argument to a binding-pattern parameter (host 
   });
 
   // standalone gap #8076: a defaulted element of a top-level array pattern reads null
-  it.fails("top-level declaration with a defaulted element", async () => {
+  it("top-level declaration with a defaulted element", async () => {
     const e = await run(`
       // @ts-nocheck
       function g([a, b = 9]) { return a + b; }

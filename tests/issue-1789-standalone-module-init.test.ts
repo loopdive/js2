@@ -5,7 +5,7 @@
  *
  * Before this fix, `--target wasi` emitted `__module_init` only behind the
  * `_start` export (no Wasm `(start)` section). The test262 standalone harness
- * (and `WebAssembly.instantiate(bytes, {})`) calls exported functions like
+ * (and `instantiateOnWasi(bytes)`) calls exported functions like
  * `test()` directly WITHOUT `_start`, so a module-level `const o = {...}`
  * never initialized and reading it tripped its TDZ guard global → trap. This
  * was the root cause of the #1781 876-row "ToPrimitive / object-to-string"
@@ -20,12 +20,13 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function instantiateWasi(src: string): Promise<Record<string, unknown>> {
   const r = await compile(src, { fileName: "test.ts", target: "wasi" });
   expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
   // Empty import object — genuine standalone instantiation.
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, unknown>;
 }
 

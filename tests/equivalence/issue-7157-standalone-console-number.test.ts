@@ -7,7 +7,9 @@
 // empty line and `console.log("a", 1)` printed "a ". WASI printed booleans as
 // 1/0 and truncated fractions. Each program's output must equal V8's, with every
 // argument converted by `String(x)` and joined by one space.
+import { format } from "node:util";
 import { describe, expect, it } from "vitest";
+import { runWasiModule } from "../helpers/wasi-command.js";
 import { compile } from "./standalone-helpers.js";
 
 const PROGRAMS: Record<string, string> = {
@@ -25,12 +27,9 @@ const PROGRAMS: Record<string, string> = {
   "single arguments": `console.log(1.5);\nconsole.log(NaN);\nconsole.log(true);\nconsole.log(JSON.stringify({}));\nconsole.log(1);`,
 };
 
-// WASI still prints "[object]" for a bigint argument.
-const NOT_ON_WASI = new Set(["bigint"]);
-
 function runV8(src: string): string[] {
   const out: string[] = [];
-  new Function("console", src)({ log: (...a: unknown[]) => out.push(a.map(String).join(" ")) });
+  new Function("console", src)({ log: (...a: unknown[]) => out.push(...format(...a).split("\n")) });
   return out;
 }
 
@@ -40,7 +39,7 @@ async function compileOn(src: string, lane: Lane) {
   const result = await compile(src, {
     fileName: "probe.js",
     deferTopLevelInit: true,
-    ...(lane === "standalone" ? { target: "standalone" as const, hostBridge: "always" as const } : {}),
+    ...(lane === "standalone" ? { target: "standalone" as const } : {}),
     ...(lane === "standalone-off" ? { target: "standalone" as const, hostBridge: "off" as const } : {}),
     ...(lane === "wasi" ? { target: "wasi" as const } : {}),
   });
@@ -48,40 +47,9 @@ async function compileOn(src: string, lane: Lane) {
   return result;
 }
 
-function runWasi(binary: Uint8Array): string[] {
-  const ref: { memory?: WebAssembly.Memory } = {};
-  const bytes: number[] = [];
-  const wasi = {
-    fd_write(_fd: number, iovs: number, iovsLen: number, nwritten: number): number {
-      const view = new DataView(ref.memory!.buffer);
-      let total = 0;
-      for (let i = 0; i < iovsLen; i++) {
-        const ptr = view.getUint32(iovs + i * 8, true);
-        const len = view.getUint32(iovs + i * 8 + 4, true);
-        for (const b of new Uint8Array(ref.memory!.buffer, ptr, len)) bytes.push(b);
-        total += len;
-      }
-      view.setUint32(nwritten, total, true);
-      return 0;
-    },
-    proc_exit(): void {},
-    random_get(): number {
-      return 0;
-    },
-    clock_time_get(): number {
-      return 0;
-    },
-  };
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(binary), { wasi_snapshot_preview1: wasi, env: {} });
-  ref.memory = instance.exports.memory as WebAssembly.Memory;
-  const exp = instance.exports as Record<string, () => void>;
-  (exp._start ?? exp.__module_init)!();
-  return new TextDecoder().decode(Uint8Array.from(bytes)).split("\n").slice(0, -1);
-}
-
 async function runWasm(src: string, lane: Lane): Promise<string[]> {
   const result = await compileOn(src, lane);
-  if (lane === "wasi") return runWasi(result.binary);
+  if (lane === "wasi") return (await runWasiModule(result.binary)).out.split("\n").slice(0, -1);
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   const exp = instance.exports as Record<string, (i?: number) => number>;
   exp.__module_init?.();
@@ -103,10 +71,8 @@ describe("#7157 console.log of numbers and booleans", () => {
       const { instance } = await WebAssembly.instantiate(result.binary, {});
       (instance.exports as Record<string, () => void>).__module_init?.();
     });
-    if (!NOT_ON_WASI.has(name)) {
-      it(`wasi: ${name}`, async () => {
-        expect(await runWasm(src, "wasi")).toEqual(runV8(src));
-      });
-    }
+    it(`wasi: ${name}`, async () => {
+      expect(await runWasm(src, "wasi")).toEqual(runV8(src));
+    });
   }
 });

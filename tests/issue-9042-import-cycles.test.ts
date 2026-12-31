@@ -2,11 +2,10 @@
 //
 // (#9042) Modules on an import cycle: a module reads the others' bindings before and after they are initialized.
 // Before that a `var` is undefined, a function exists, and a `let`, `const`, class or default export throws.
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import {
   modulesAgreeWithNode,
   modulesPrintAsNode,
-  modulesRefusal,
   typedModulesAnswer,
   type ModuleFiles,
 } from "./helpers/prepared-module-agreement.js";

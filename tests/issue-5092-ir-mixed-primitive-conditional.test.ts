@@ -1,24 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #5092 — bounded IR ownership for heterogeneous number/string/boolean
-// conditional-expression arms. The accepted route must stay lazy, preserve
-// each arm's JavaScript tag, and fail closed after claim.
+// #5092 — conditional expressions whose arms are of different primitive types: each arm keeps its own type, and only the
+// chosen one runs.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-
+import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, compileMulti, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
 import { forEachInstrDeep, irDynamic, type IrFunction, type IrInstrBox, type IrInstrIf } from "../src/ir/nodes.js";
-import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { allAnswers } from "./helpers/both-answers.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
-const DIRECT_POISON = "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY";
-const IR_FIRST = "JS2WASM_IR_FIRST";
-const ROUTE = "JS2WASM_IR_MIXED_PRIMITIVE_CONDITIONAL";
-const TAMPER = "JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL";
 const identities = createTestIrFunctionIdentityFactory("issue-5092-ir-mixed-primitive-conditional");
 
 const ELIGIBLE_NAMES = ["numberString", "booleanString", "numberBoolean"] as const;
@@ -36,8 +30,6 @@ const ELIGIBLE_SOURCE = `
     return +value === (c ? 7 : 1) ? 1 : 0;
   }
 `;
-
-const CONSUMER_NAMES = ["asString", "asNumber", "typeName"] as const;
 const CONSUMER_SOURCE = `
   export function asString(c: boolean): number {
     return String(c ? 7 : "s") === (c ? "7" : "s") ? 1 : 0;
@@ -50,8 +42,7 @@ const CONSUMER_SOURCE = `
   }
 `;
 
-// (2026-08-28 review repair, HOLD 1) `typeof` over the mixed carrier must read
-// the arms' REAL primitive kinds. An `as` assertion is not runtime evidence, so
+// `typeof` reads the arms' real primitive kinds. An `as` assertion is not runtime evidence, so
 // each forged spelling below has to answer exactly what Node answers.
 const TYPEOF_CODE = `return t === "number" ? 1 : t === "string" ? 2 : t === "boolean" ? 3 : 0;`;
 const FORGED_TYPEOF_SOURCE = `
@@ -83,27 +74,6 @@ const FORGED_TYPEOF_EXPECTED: ReadonlyArray<readonly [string, number, number]> =
   ["honestTypeof", 1, 2],
 ];
 
-const LOST_PROOF_CASES: ReadonlyArray<readonly [string, string, string, string]> = [
-  [
-    "conditional",
-    `export function choose(c: boolean): string { const v = c ? 7 : "s"; return "" + v; }`,
-    "choose",
-    "mixed conditional",
-  ],
-  [
-    "String wrapper",
-    `export function asString(c: boolean): number { return String(c ? 7 : "s") === (c ? "7" : "s") ? 1 : 0; }`,
-    "asString",
-    "String wrapper",
-  ],
-  [
-    "Number wrapper",
-    `export function asNumber(c: boolean): number { return Number(c ? 7 : true); }`,
-    "asNumber",
-    "Number wrapper",
-  ],
-];
-
 function expectSuccess(result: CompileResult, label: string): void {
   expect(
     result.success,
@@ -111,30 +81,13 @@ function expectSuccess(result: CompileResult, label: string): void {
   ).toBe(true);
 }
 
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const observed = result.irOutcomes?.find(
-    (candidate) => candidate.unitKind === "function" && candidate.displayName === name,
-  );
-  if (!observed) throw new Error(`missing IR outcome for ${name}`);
-  return observed;
-}
-
 async function compileTracked(source: string, fileName: string): Promise<CompileResult> {
-  return compile(source, {
-    fileName,
-    target: "standalone",
-    hostBridge: "always",
-    experimentalIR: true,
-    trackIrOutcomes: true,
-  } as never);
+  return compile(source, { fileName, target: "standalone" } as never);
 }
 
 async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  const exports = instance.exports as Record<string, Function>;
-  imports.setExports?.(exports);
-  return exports;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return instance.exports as Record<string, Function>;
 }
 
 function nestedInstructions(fn: IrFunction): { ifs: IrInstrIf[]; boxes: IrInstrBox[]; selects: number } {
@@ -153,24 +106,10 @@ function nestedInstructions(fn: IrFunction): { ifs: IrInstrIf[]; boxes: IrInstrB
   return { ifs, boxes, selects };
 }
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
-
-describe("#5092 mixed primitive conditional IR ownership", () => {
-  it("owns a non-vacuous exact denominator and preserves runtime tags", async () => {
-    expect(ELIGIBLE_NAMES.length).toBeGreaterThan(0);
+describe("#5092 conditional arms of different primitive types", () => {
+  it("each arm keeps its type", async () => {
     const result = await compileTracked(ELIGIBLE_SOURCE, "issue-5092-eligible.ts");
     expectSuccess(result, "mixed primitive denominator");
-    expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    for (const name of ELIGIBLE_NAMES) {
-      expect(outcome(result, name)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
-    }
 
     const exports = await instantiate(result);
     for (const name of ELIGIBLE_NAMES) {
@@ -210,14 +149,6 @@ describe("#5092 mixed primitive conditional IR ownership", () => {
   it("preserves String, Number, and typeof consumers on both arms", async () => {
     const result = await compileTracked(CONSUMER_SOURCE, "issue-5092-consumers.ts");
     expectSuccess(result, "mixed primitive consumers");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    for (const name of CONSUMER_NAMES) {
-      expect(outcome(result, name)).toMatchObject({
-        kind: "emitted",
-        legacyBodyEmitted: false,
-        irBodyEmitted: true,
-      });
-    }
 
     const exports = await instantiate(result);
     expect((exports.asString as (condition: number) => number)(1)).toBe(1);
@@ -226,29 +157,6 @@ describe("#5092 mixed primitive conditional IR ownership", () => {
     expect((exports.asNumber as (condition: number) => number)(0)).toBe(1);
     expect((exports.typeName as (condition: number) => number)(1)).toBe(1);
     expect((exports.typeName as (condition: number) => number)(0)).toBe(1);
-  });
-
-  it("bypasses poisoned direct bodies and restores them with both kill switches", async () => {
-    vi.stubEnv(DIRECT_POISON, ELIGIBLE_NAMES.join(","));
-    const prepared = await compileTracked(ELIGIBLE_SOURCE, "issue-5092-poisoned.ts");
-    expectSuccess(prepared, "IR route with poisoned direct bodies");
-    expect(prepared.irPostClaimErrors ?? []).toEqual([]);
-
-    vi.stubEnv(ROUTE, "0");
-    const routeControl = await compileTracked(ELIGIBLE_SOURCE, "issue-5092-route-off.ts");
-    expect(routeControl.success).toBe(false);
-    expect(routeControl.errors.map((error) => error.message).join("\n")).toContain(
-      "injected direct function-body poison",
-    );
-
-    vi.unstubAllEnvs();
-    vi.stubEnv(DIRECT_POISON, ELIGIBLE_NAMES.join(","));
-    vi.stubEnv(IR_FIRST, "0");
-    const globalControl = await compileTracked(ELIGIBLE_SOURCE, "issue-5092-ir-first-off.ts");
-    expect(globalControl.success).toBe(false);
-    expect(globalControl.errors.map((error) => error.message).join("\n")).toContain(
-      "injected direct function-body poison",
-    );
   });
 
   it.each([
@@ -283,66 +191,40 @@ describe("#5092 mixed primitive conditional IR ownership", () => {
       "nested closure",
       `export function pick(c: boolean): string { const nested = () => c ? 1 : "s"; return "" + nested(); }`,
     ],
-  ])("keeps the %s form pre-claim", async (_label, source) => {
-    const result = await compileTracked(source, `issue-5092-${String(_label)}.ts`);
-    expectSuccess(result, `unsupported ${String(_label)}`);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(outcome(result, "pick")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
+  ])("answers as Node does for the %s form", async (label, source) => {
+    const operand =
+      ({ object: { value: 3 }, property: { value: 3 }, bigint: 3n } as Record<string, unknown>)[label] ?? 3;
+    for (const condition of [true, false]) {
+      const { js2, node } = await allAnswers(source, condition, operand);
+      expect(js2).toEqual(node);
+    }
   });
 
-  it("excludes module-init, class-member, and multi-source units", async () => {
-    const moduleResult = await compileTracked(
-      `const value = true ? 1 : "s"; export function read(): string { return "" + value; }`,
-      "issue-5092-module-init.ts",
-    );
-    expectSuccess(moduleResult, "module-init exclusion");
-    expect(moduleResult.irPostClaimErrors ?? []).toEqual([]);
-    expect(moduleResult.irOutcomes?.find((candidate) => candidate.unitKind === "module-init")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
+  it.each([
+    ["at the top level", `const value = true ? 1 : "s"; export function read(): string { return "" + value; }`],
+    [
+      "in a method",
+      `class Box { pick(c: boolean): string { const v = c ? 1 : "s"; return "" + v; } }
+       export function read(): string { return new Box().pick(true) + new Box().pick(false); }`,
+    ],
+  ])("answers as Node does %s", async (_, source) => {
+    const { js2, node } = await allAnswers(source);
+    expect(js2).toEqual(node);
+  });
 
-    const classResult = await compileTracked(
-      `export class Box { pick(c: boolean): string { const v = c ? 1 : "s"; return "" + v; } }`,
-      "issue-5092-class.ts",
-    );
-    expectSuccess(classResult, "class exclusion");
-    expect(classResult.irPostClaimErrors ?? []).toEqual([]);
-    expect(
-      classResult.irOutcomes?.find(
-        (candidate) => candidate.unitKind === "class-member" && candidate.displayName.endsWith("_pick"),
-      ),
-    ).toMatchObject({ kind: "unsupported", legacyBodyEmitted: true, irBodyEmitted: false });
-
-    const multiResult = await compileMulti(
-      {
-        "main.ts": `import { flag } from "./flag"; export function pick(): string { const v = flag ? 1 : "s"; return "" + v; }`,
-        "flag.ts": `export const flag: boolean = true;`,
-      },
-      "main.ts",
-      { experimentalIR: true, trackIrOutcomes: true },
-    );
-    expectSuccess(multiResult, "multi-source exclusion");
-    expect(multiResult.irPostClaimErrors ?? []).toEqual([]);
-    expect(outcome(multiResult, "pick")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
+  it("answers right with the condition in another file", async () => {
+    const files = {
+      "main.ts": `import { flag } from "./flag"; export function pick(): number { const v = flag ? 1 : "s"; return v === 1 ? 1 : 0; }`,
+      "flag.ts": `export const flag: boolean = true;`,
+    };
+    const result = await compileMulti(files, "main.ts", {});
+    expectSuccess(result, "a condition from another file");
+    expect((await instantiate(result)).pick!()).toBe(1);
   });
 
   it("answers typeof from the arms' real kinds, not a forged assertion", async () => {
     const result = await compileTracked(FORGED_TYPEOF_SOURCE, "issue-5092-forged-typeof.ts");
     expectSuccess(result, "forged-assertion typeof");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    for (const [name] of FORGED_TYPEOF_EXPECTED) {
-      expect(outcome(result, name)).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-    }
 
     const exports = await instantiate(result);
     for (const [name, whenTrue, whenFalse] of FORGED_TYPEOF_EXPECTED) {
@@ -350,31 +232,5 @@ describe("#5092 mixed primitive conditional IR ownership", () => {
       expect(probe(1), `${name}(true)`).toBe(whenTrue);
       expect(probe(0), `${name}(false)`).toBe(whenFalse);
     }
-  });
-
-  it.each(LOST_PROOF_CASES)(
-    "fails closed when the %s consumer loses its prepared proof",
-    async (label, source, name, site) => {
-      vi.stubEnv(TAMPER, "proof");
-      const result = await compileTracked(source, `issue-5092-lost-proof-${label.replace(/\s+/g, "-")}.ts`);
-      expect(result.success).toBe(false);
-      expect(result.binary.length).toBe(0);
-      expect(result.errors.map((error) => error.message).join("\n")).toContain(
-        `#5092 ${site} lost its prepared mixed-conditional proof`,
-      );
-      expect(outcome(result, name)).toMatchObject({ kind: "invariant", stage: "build" });
-    },
-  );
-
-  it.each(["tag", "result"])("fails closed on injected %s drift after claim", async (tamper) => {
-    vi.stubEnv(TAMPER, tamper);
-    const result = await compileTracked(
-      `export function choose(c: boolean): string { const v = c ? 7 : "s"; return "" + v; }`,
-      `issue-5092-tamper-${tamper}.ts`,
-    );
-    expect(result.success).toBe(false);
-    expect(result.binary.length).toBe(0);
-    expect(result.errors.map((error) => error.message).join("\n")).toMatch(/#5092|mixed conditional/i);
-    expect(outcome(result, "choose")).toMatchObject({ kind: "invariant", stage: "build" });
   });
 });

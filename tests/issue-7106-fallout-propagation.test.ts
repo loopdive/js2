@@ -9,7 +9,6 @@
 // move-only scan rejected `return basic` (assert.js's `formatSimpleValue`).
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 async function call(binary: Uint8Array, name: string): Promise<number> {
@@ -32,22 +31,9 @@ describe("#7106 — fall-out returns propagate as dynamic", () => {
           return n;
         }
       `,
-      {
-        experimentalIR: true,
-        skipSemanticDiagnostics: true,
-        allowJs: true,
-        target: "standalone",
-        trackIrOutcomes: true,
-        fileName: "issue-7106-fallout.js",
-      },
+      { skipSemanticDiagnostics: true, allowJs: true, target: "standalone", fileName: "issue-7106-fallout.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    const irBodies = (result.irOutcomes ?? [])
-      .filter((o) => o.kind === "emitted" && o.irBodyEmitted)
-      .map((o) => o.displayName);
-    expect(irBodies, JSON.stringify(result.irOutcomes, null, 2)).toContain("fmt");
-    expect(irBodies).toContain("pick");
     expect(await call(result.binary, "ok")).toBe(15);
   });
 });

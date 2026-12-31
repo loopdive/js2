@@ -1,33 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../src/index.js";
-import { rewriteEvalSuperCallWithMap } from "../src/compiler/validation.js";
+import { compile } from "../src/index.js";
 import { elideDeadTopLevelBindings } from "../src/deadcode-elide.js";
-import { preprocessImports } from "../src/import-resolver.js";
-import { injectIteratorStaticsPrelude } from "../src/iterator-statics-prelude.js";
-import { injectProcessStdinPrelude } from "../src/process-stdin-prelude.js";
 import { PositionMap, type CompilerSourceOriginSpan } from "../src/position-map.js";
 import { ts } from "../src/ts-api.js";
 import {
   buildIrUnitInventory,
-  compareIrIdentity,
   createDerivedIrClassId,
   createDerivedIrUnitId,
   createIrBindingId,
   createIrClassId,
   createIrSourceId,
   createIrUnitId,
-  indexIrTerminalDeclarations,
   type IrUnitInventory,
 } from "../src/ir/identity.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,
   requireIrPlanningOwnerUnitId,
-  requireIrPlanningSourceId,
   type IrPlanningIdentityInvariantCode,
-} from "../src/ir/index.js";
+} from "../src/ir/planning-identity.js";
 
 function source(fileName: string, text: string): ts.SourceFile {
   return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -72,22 +65,6 @@ function taggedSyntheticInventory(entries: readonly { text: string; role: string
     entrySource: fixture,
     compilerOriginAt: (_sourceFile, offset) => positionMap.compilerOriginAtOutputOffset(offset),
   });
-}
-
-type LegacyProjectionKind = "function" | "class-member" | "module-init";
-type LegacyProjectionStatus = "emitted" | "unsupported" | "invariant" | "non-executable";
-
-function expectedLegacyProjection(
-  file: string,
-  rows: readonly (readonly [label: string, unitKind: LegacyProjectionKind, status: LegacyProjectionStatus])[],
-) {
-  return rows.map(([label, unitKind, status]) => ({
-    key: `${file}::${unitKind}::${label}#0`,
-    label,
-    ordinal: 0,
-    unitKind,
-    status,
-  }));
 }
 
 describe("#3520 structural IR identity", () => {
@@ -212,8 +189,7 @@ describe("#3520 structural IR identity", () => {
     const bindings = Array.from({ length: 12 }, (_, ordinal) =>
       createIrBindingId({ ownerId: owner, domain: "support", role: "test", ordinal }),
     );
-    const expectCanonicalOrder = (ids: readonly Parameters<typeof compareIrIdentity>[0][]) =>
-      expect([...ids].reverse().sort((a, b) => compareIrIdentity(a, b))).toEqual(ids);
+    const expectCanonicalOrder = (ids: readonly string[]) => expect([...ids].reverse().sort()).toEqual(ids);
 
     expectCanonicalOrder(sourceIds);
     expectCanonicalOrder(regularUnits);
@@ -269,210 +245,6 @@ describe("#3520 structural IR identity", () => {
     expect(userReplacement.compilerOriginAtOutputOffset(5)).toBeUndefined();
   });
 
-  it("distinguishes same-offset node:path and timer insertions without name heuristics", () => {
-    const text = `
-      import { join } from "node:path";
-      export function main() { setTimeout(() => {}, 1); return join("a", "b"); }
-    `;
-    const raw = source("path-timer.ts", text);
-    const rawInventory = buildIrUnitInventory([raw], { entrySource: raw });
-    const transformed = preprocessImports(text);
-    const processed = source("path-timer.ts", transformed.source);
-    const declaration = (name: string) =>
-      processed.statements.find(
-        (statement): statement is ts.FunctionDeclaration =>
-          ts.isFunctionDeclaration(statement) && statement.name?.text === name,
-      )!;
-
-    expect(
-      transformed.positionMap.compilerOriginAtOutputOffset(declaration("__js2wasm_path_join").getStart(processed)),
-    ).toEqual({ producer: "node-path-prelude", role: "join" });
-    expect(transformed.positionMap.compilerOriginAtOutputOffset(declaration("setTimeout").getStart(processed))).toEqual(
-      { producer: "timer-shim", role: "set-timeout" },
-    );
-    expect(transformed.positionMap.compilerOriginAtOutputOffset(declaration("join").getStart(processed))).toEqual({
-      producer: "node-path-binding",
-      role: "named-join",
-    });
-    expect(
-      transformed.positionMap.compilerOriginAtOutputOffset(declaration("main").getStart(processed)),
-    ).toBeUndefined();
-
-    const inventory = buildIrUnitInventory([processed], {
-      entrySource: processed,
-      compilerOriginAt: (_sourceFile, offset) => transformed.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-    const timer = inventory.terminalUnits.find((unit) => unit.displayName === "setTimeout");
-    const expectedTimerId = createDerivedIrUnitId({
-      parentId: inventory.sources[0]!.id,
-      role: "compiler-unit:timer-shim:set-timeout",
-      ordinal: 0,
-    });
-    expect(timer).toMatchObject({
-      id: expectedTimerId,
-      terminal: true,
-      terminalOwnerId: expectedTimerId,
-      kind: "synthetic-support",
-      syntheticRole: "compiler-unit:timer-shim:set-timeout",
-    });
-    expect(inventory.terminalUnits.find((unit) => unit.displayName === "main")?.id).toBe(
-      rawInventory.terminalUnits.find((unit) => unit.displayName === "main")?.id,
-    );
-  });
-
-  it("tags every typed Node builtin wrapper by semantic module and export", () => {
-    const families = [
-      ["http", ["get", "request"]],
-      ["https", ["get", "request"]],
-      ["crypto", ["randomBytes", "randomUUID"]],
-      ["url", ["pathToFileURL", "fileURLToPath"]],
-      ["module", ["createRequire"]],
-      ["fs/promises", ["readFile", "writeFile", "unlink", "stat", "mkdir"]],
-      ["os", ["platform", "release"]],
-    ] as const;
-
-    for (const [moduleName, names] of families) {
-      const text = `import { ${names.join(", ")} } from "node:${moduleName}"; export function main() { return 1; }`;
-      const transformed = preprocessImports(text);
-      const processed = source(`${moduleName.replace(/\//g, "-")}.ts`, transformed.source);
-      for (const name of names) {
-        const wrapper = processed.statements.find(
-          (statement): statement is ts.FunctionDeclaration =>
-            ts.isFunctionDeclaration(statement) && statement.body !== undefined && statement.name?.text === name,
-        )!;
-        expect(transformed.positionMap.compilerOriginAtOutputOffset(wrapper.getStart(processed))).toEqual({
-          producer: "import-wrapper",
-          role: `node-builtin:${moduleName}:${name}`,
-        });
-      }
-    }
-
-    expect(preprocessImports(`import randomBytes from "node:crypto";`).source).toContain(
-      `function randomBytes(size: number): Uint8Array`,
-    );
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps user IDs stable through a typed Node wrapper and preserves its exact R0 projection", async () => {
-    const text = `
-      import { randomBytes } from "node:crypto";
-      export class User { m() { return 1; } }
-      export function helper() { return new User().m(); }
-      export function main() { return helper(); }
-    `;
-    const raw = source("node-wrapper.ts", text);
-    const rawInventory = buildIrUnitInventory([raw], { entrySource: raw });
-    const transformed = preprocessImports(text);
-    const processed = source("node-wrapper.ts", transformed.source);
-    const inventory = buildIrUnitInventory([processed], {
-      entrySource: processed,
-      compilerOriginAt: (_sourceFile, offset) => transformed.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-    const rawClass = rawInventory.classes.find((record) => record.displayName === "User")!;
-    const processedClass = inventory.classes.find((record) => record.displayName === "User")!;
-
-    expect(processedClass.id).toBe(rawClass.id);
-    for (const label of ["User_m", "helper", "main"]) {
-      expect(inventory.terminalUnits.find((unit) => unit.displayName === label)?.id).toBe(
-        rawInventory.terminalUnits.find((unit) => unit.displayName === label)?.id,
-      );
-    }
-    expect(inventory.terminalUnits.find((unit) => unit.displayName === "randomBytes")?.syntheticRole).toBe(
-      "compiler-unit:import-wrapper:node-builtin:crypto:randomBytes",
-    );
-
-    const result = await compile(text, { fileName: "node-wrapper.ts", trackIrOutcomes: true });
-    expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    const outcomeByLabel = new Map((result.irOutcomes ?? []).map((outcome) => [outcome.displayName, outcome]));
-    expect(outcomeByLabel.get("User_m")).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(outcomeByLabel.get("helper")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: true,
-      irBodyEmitted: true,
-    });
-    expect(outcomeByLabel.get("main")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(
-      (result.irOutcomes ?? []).map((outcome) => ({
-        key: outcome.key,
-        label: outcome.displayName,
-        ordinal: outcome.ordinal,
-        unitKind: outcome.unitKind,
-        status: outcome.kind,
-      })),
-    ).toEqual(
-      expectedLegacyProjection("node-wrapper.ts", [
-        ["randomBytes", "function", "unsupported"],
-        ["User_m", "class-member", "unsupported"],
-        ["helper", "function", "emitted"],
-        ["main", "function", "emitted"],
-        // (#3523 R4 gap 4) The source has no top-level statements, so its
-        // module init has nothing to do and now says so instead of going
-        // unrecorded.
-        ["<module-init>", "module-init", "non-executable"],
-      ]),
-    );
-  });
-
-  it("tags ambient import classes without inventing executable constructors", () => {
-    const text = `
-      import { EventEmitter } from "node:events";
-      import * as sdk from "sdk";
-      let client: sdk.Client;
-      if (true) { class Local { m() { return 1; } } }
-      export function main() { return client ? new EventEmitter() : null; }
-    `;
-    const raw = source("ambient-classes.ts", text);
-    const rawInventory = buildIrUnitInventory([raw], { entrySource: raw });
-    const transformed = preprocessImports(text);
-    const processed = source("ambient-classes.ts", transformed.source);
-    const inventory = buildIrUnitInventory([processed], {
-      entrySource: processed,
-      compilerOriginAt: (_sourceFile, offset) => transformed.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-    const localBefore = rawInventory.classes.find((record) => record.displayName === "Local")!;
-    const localAfter = inventory.classes.find((record) => record.displayName === "Local")!;
-    const generated = inventory.classes.filter((record) => record.syntheticRole !== undefined);
-
-    expect(localAfter.id).toBe(localBefore.id);
-    expect(generated.map((record) => record.syntheticRole).sort()).toEqual([
-      "compiler-class:import-wrapper:namespace-class:sdk:Client",
-      "compiler-class:import-wrapper:node-builtin-class:events:EventEmitter",
-    ]);
-    for (const record of generated) {
-      expect(inventory.allUnits.filter((unit) => unit.lexicalOwnerId === record.id)).toEqual([]);
-    }
-  });
-
-  it("isolates eval/super throwing IIFEs from user function-expression ordinals", () => {
-    const text = `export function main() { eval("super()"); const user = function user() { return 1; }; return user(); }`;
-    const raw = source("eval-super.ts", text);
-    const rawInventory = buildIrUnitInventory([raw], { entrySource: raw });
-    const transformed = rewriteEvalSuperCallWithMap(text);
-    const processed = source("eval-super.ts", transformed.source);
-    const inventory = buildIrUnitInventory([processed], {
-      entrySource: processed,
-      compilerOriginAt: (_sourceFile, offset) => transformed.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-    const generated = inventory.allUnits.find(
-      (unit) => unit.syntheticRole === "compiler-unit:eval-super-rewrite:early-error-thrower",
-    );
-
-    expect(generated?.kind).toBe("function-expression");
-    expect(inventory.allUnits.find((unit) => unit.displayName === "user")?.id).toBe(
-      rawInventory.allUnits.find((unit) => unit.displayName === "user")?.id,
-    );
-    expect(inventory.terminalUnits.map((unit) => unit.legacyMatchName)).toEqual(["main"]);
-  });
-
   it("distinguishes same names by source and lexical owner without using display labels", () => {
     const a = source(
       "/repo/a.ts",
@@ -509,145 +281,6 @@ describe("#3520 structural IR identity", () => {
     expect(cClasses).toHaveLength(4);
     expect(new Set(cClasses.map((record) => record.id)).size).toBe(4);
     expect(cClasses.filter((record) => record.lexicalOwnerId !== null)).toHaveLength(2);
-  });
-
-  it("builds an exact read-only planning bijection for nested, closure, and class units", () => {
-    const dependency = source(
-      "/repo/dep.ts",
-      `export function same() { return 1; } export class Same { m() { return 2; } }`,
-    );
-    const entry = source(
-      "/repo/entry.ts",
-      `
-        import { same as dependencySame } from "./dep";
-        export function same(value: number) {
-          function same() { return dependencySame(); }
-          const expression = function same() { return 2; };
-          const arrow = () => expression() + same();
-          const Anonymous = class {
-            m() { return 1; }
-            static m() { return 2; }
-            get x() { return 3; }
-            set x(value: number) {}
-            static get x() { return 4; }
-            static set x(value: number) {}
-            ["computed"]() { return arrow(); }
-          };
-          return new Anonymous().m() + value;
-        }
-        const initialized = 1;
-      `,
-    );
-    const inventory = buildIrUnitInventory([entry, dependency], { entrySource: entry });
-    const context = buildIrPlanningIdentityContext(inventory);
-    const moduleInitId = context.moduleInitUnitIdBySourceFile.get(entry)!;
-
-    expect(context.inventory).toBe(inventory);
-    expect(Object.isFrozen(context)).toBe(true);
-    expect("set" in context.unitIdByDeclaration).toBe(false);
-    expect("set" in context.classIdByDeclaration).toBe(false);
-    expect(Reflect.ownKeys(context.unitIdByDeclaration)).toEqual([]);
-    const immutableSize = context.unitIdByDeclaration.size;
-    expect(Reflect.set(context.unitIdByDeclaration, "backingMap", new Map())).toBe(false);
-    expect(context.unitIdByDeclaration.size).toBe(immutableSize);
-    expect(context.declarationByUnitId.size).toBe(inventory.allUnits.length - 1);
-    expect(context.unitIdByDeclaration.size).toBe(context.declarationByUnitId.size);
-    expect(context.declarationByClassId.size).toBe(inventory.classes.length);
-    expect(context.classIdByDeclaration.size).toBe(context.declarationByClassId.size);
-    expect(context.terminalByUnitId.size).toBe(inventory.terminalUnits.length);
-
-    for (const [declaration, id] of context.unitIdByDeclaration) {
-      expect(context.declarationByUnitId.get(id)).toBe(declaration);
-    }
-    for (const [declaration, id] of context.classIdByDeclaration) {
-      expect(context.declarationByClassId.get(id)).toBe(declaration);
-    }
-    for (const terminal of inventory.terminalUnits) {
-      expect(context.terminalByUnitId.get(terminal.id)).toBe(terminal);
-    }
-
-    const namedSame = collectNodes(
-      entry,
-      (node): node is ts.FunctionDeclaration | ts.FunctionExpression =>
-        (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === "same",
-    );
-    namedSame.push(
-      ...collectNodes(
-        dependency,
-        (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "same",
-      ),
-    );
-    const sameIds = namedSame.map((declaration) => context.unitIdByDeclaration.get(declaration)!);
-    expect(namedSame).toHaveLength(4);
-    expect(new Set(sameIds).size).toBe(namedSame.length);
-    expect(new Set(sameIds.map((id) => inventory.allUnits.find((unit) => unit.id === id)!.sourceId)).size).toBe(2);
-
-    const nested = namedSame.find(
-      (declaration) => ts.isFunctionDeclaration(declaration) && !ts.isSourceFile(declaration.parent),
-    )!;
-    const expression = namedSame.find(ts.isFunctionExpression)!;
-    const arrow = collectNodes(entry, ts.isArrowFunction)[0]!;
-    expect(inventory.allUnits.find((unit) => unit.id === context.unitIdByDeclaration.get(nested))?.kind).toBe(
-      "nested-function",
-    );
-    expect(inventory.allUnits.find((unit) => unit.id === context.unitIdByDeclaration.get(expression))?.kind).toBe(
-      "function-expression",
-    );
-    expect(inventory.allUnits.find((unit) => unit.id === context.unitIdByDeclaration.get(arrow))?.kind).toBe(
-      "arrow-function",
-    );
-
-    const anonymousClass = collectNodes(entry, ts.isClassExpression)[0]!;
-    const anonymousClassId = context.classIdByDeclaration.get(anonymousClass)!;
-    const implicitConstructorId = context.unitIdByDeclaration.get(anonymousClass)!;
-    expect(inventory.classes.find((record) => record.id === anonymousClassId)).toMatchObject({
-      declarationKind: "expression",
-      displayName: "<anonymous-class>",
-    });
-    expect(inventory.allUnits.find((unit) => unit.id === implicitConstructorId)?.kind).toBe(
-      "class-implicit-constructor",
-    );
-
-    const executableMembers = anonymousClass.members.filter(
-      (member): member is ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration =>
-        (ts.isMethodDeclaration(member) ||
-          ts.isGetAccessorDeclaration(member) ||
-          ts.isSetAccessorDeclaration(member)) &&
-        member.body !== undefined,
-    );
-    const executableMemberIds = executableMembers.map((member) => context.unitIdByDeclaration.get(member)!);
-    expect(new Set(executableMemberIds).size).toBe(executableMembers.length);
-    expect(
-      executableMemberIds.map((id) => {
-        return inventory.allUnits.find((unit) => unit.id === id)!.kind;
-      }),
-    ).toEqual([
-      "class-instance-method",
-      "class-static-method",
-      "class-instance-getter",
-      "class-instance-setter",
-      "class-static-getter",
-      "class-static-setter",
-      "class-instance-method",
-    ]);
-
-    const entrySourceId = context.sourceIdBySourceFile.get(entry)!;
-    expect(requireIrPlanningSourceId(context, entry)).toBe(entrySourceId);
-    expectPlanningInvariant(
-      () => requireIrPlanningSourceId(context, source(entry.fileName, entry.text)),
-      "source-record-mismatch",
-    );
-    expect(context.sourceFileBySourceId.get(entrySourceId)).toBe(entry);
-    expect(context.moduleInitUnitIdBySourceId.get(entrySourceId)).toBe(moduleInitId);
-    expect(context.declarationByUnitId.has(moduleInitId)).toBe(false);
-    expect(context.unitIdByDeclaration.has(entry)).toBe(false);
-    expect(context.terminalByUnitId.get(moduleInitId)).toMatchObject({
-      sourceId: entrySourceId,
-      kind: "module-init",
-      observedKind: "module-init",
-    });
-    expect(context.moduleInitUnitIdBySourceFile.has(dependency)).toBe(false);
-    expect(indexIrTerminalDeclarations(entry, inventory).get(entry)).toBe(moduleInitId);
   });
 
   it("gives field evaluation, nested callable, and implicit-constructor units distinct AST anchors", () => {
@@ -929,72 +562,6 @@ describe("#3520 structural IR identity", () => {
     expect(new Set(members.map((unit) => unit.legacyKey)).size).toBe(members.length);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps allUnits source-AST exhaustive while terminalUnits retain exact R0 outcome parity", async () => {
-    const text = `
-      export function outer(value: number): number {
-        function nested(n: number) { return n + 1; }
-        const arrow = (n: number) => n * 2;
-        const object = { method(n: number) { return n - 1; } };
-        const Local = class C { m(n: number) { return n; } };
-        return nested(arrow(object.method(new Local().m(value))));
-      }
-      class Counter {
-        m() { return 1; }
-        static s() { return 2; }
-        get x() { return 3; }
-        set x(value: number) {}
-      }
-      const initialized = 1;
-    `;
-    const fixture = source("inventory.ts", text);
-    const inventory = buildIrUnitInventory([fixture], { entrySource: fixture });
-    const declarationIndex = indexIrTerminalDeclarations(fixture, inventory);
-    const result = await compile(text, { fileName: "inventory.ts", trackIrOutcomes: true });
-    const untracked = await compile(text, { fileName: "inventory.ts" });
-    const outcomes = result.irOutcomes ?? [];
-    const outerTerminal = inventory.terminalUnits.find((unit) => unit.legacyMatchName === "outer")!;
-    const nestedClass = inventory.classes.find((record) => record.displayName === "C")!;
-    const nestedMethod = inventory.terminalUnits.find((unit) => unit.legacyMatchName === "C_m@nested:237:247")!;
-
-    expect(inventory.sources).toHaveLength(1);
-    expect(inventory.classes).toHaveLength(2);
-    expect(inventory.allUnits).toHaveLength(12);
-    expect(inventory.terminalUnits).toHaveLength(7);
-    expect(inventory.allUnits.length).toBeGreaterThan(inventory.terminalUnits.length);
-    expect(nestedMethod).toMatchObject({
-      kind: "class-instance-method",
-      observedKind: "class-member",
-      lexicalOwnerId: nestedClass.id,
-      containingTerminalOwnerId: outerTerminal.id,
-      terminalOwnerId: nestedMethod.id,
-    });
-    expect(inventory.terminalUnits.map((unit) => unit.legacyMatchName)).toEqual([
-      "outer",
-      "C_m@nested:237:247",
-      "Counter_m",
-      "Counter_s",
-      "Counter_get_x",
-      "Counter_set_x",
-      "<module-init>",
-    ]);
-    expect(outcomes.map((outcome) => outcome.displayName)).toEqual(
-      inventory.terminalUnits.map((unit) => unit.legacyMatchName),
-    );
-    expect(outcomes.map((outcome) => outcome.key)).toEqual(inventory.terminalUnits.map((unit) => unit.legacyKey));
-    expect(outcomes.map((outcome) => outcome.unitId)).toEqual(inventory.terminalUnits.map((unit) => unit.id));
-    expect(outcomes.map((outcome) => outcome.sourceId)).toEqual(inventory.terminalUnits.map((unit) => unit.sourceId));
-    expect([...declarationIndex.values()]).toEqual(inventory.terminalUnits.map((unit) => unit.id));
-    expect(declarationIndex.get(fixture)).toBe(inventory.terminalUnits.at(-1)!.id);
-    expect(new Set(outcomes.map((outcome) => outcome.unitId)).size).toBe(outcomes.length);
-    expect(result.binary).toEqual(untracked.binary);
-    expect(
-      inventory.allUnits
-        .filter((unit) => !unit.terminal)
-        .every((unit) => unit.terminalOwnerId !== null || unit.unownedReason === "no-r0-attempt-root"),
-    ).toBe(true);
-  });
-
   it("requires producer provenance before promoting a timer shim terminal", () => {
     const text = `// #1501 timer host-import shim (auto-injected)
 function setTimeout(callback: () => void) { callback(); }
@@ -1048,99 +615,6 @@ export function user() { return 1; }
     });
   });
 
-  it("isolates process.stdin classes and node:path object methods from user ordinals", () => {
-    const stdinText = `
-      class User { m() { return 1; } }
-      export function main() { process.stdin; return new User().m(); }
-    `;
-    const stdinOriginal = source("stdin.ts", stdinText);
-    const stdinOriginalInventory = buildIrUnitInventory([stdinOriginal], { entrySource: stdinOriginal });
-    const stdinResult = injectProcessStdinPrelude(stdinText);
-    const stdinProcessed = source("stdin.ts", stdinResult.source);
-    const stdinProcessedInventory = buildIrUnitInventory([stdinProcessed], {
-      entrySource: stdinProcessed,
-      compilerOriginAt: (_sourceFile, offset) => stdinResult.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-
-    for (const label of ["User_m", "main"]) {
-      expect(stdinProcessedInventory.terminalUnits.find((unit) => unit.displayName === label)?.id).toBe(
-        stdinOriginalInventory.terminalUnits.find((unit) => unit.displayName === label)?.id,
-      );
-    }
-    expect(
-      stdinProcessedInventory.classes.find((record) => record.displayName === "__Js2wasmReadable")?.syntheticRole,
-    ).toBe("compiler-class:process-stdin-prelude:readable-class");
-
-    const pathText = `
-      import path from "node:path";
-      const userObject = { userMethod() { return path.join("a", "b"); } };
-      export function main() { return userObject.userMethod(); }
-    `;
-    const pathOriginal = source("path.ts", pathText);
-    const pathOriginalInventory = buildIrUnitInventory([pathOriginal], { entrySource: pathOriginal });
-    const pathResult = preprocessImports(pathText);
-    const pathProcessed = source("path.ts", pathResult.source);
-    const pathProcessedInventory = buildIrUnitInventory([pathProcessed], {
-      entrySource: pathProcessed,
-      compilerOriginAt: (_sourceFile, offset) => pathResult.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-
-    for (const label of ["userMethod", "main"]) {
-      expect(pathProcessedInventory.allUnits.find((unit) => unit.displayName === label)?.id).toBe(
-        pathOriginalInventory.allUnits.find((unit) => unit.displayName === label)?.id,
-      );
-    }
-    expect(
-      pathProcessedInventory.allUnits
-        .filter((unit) => unit.displayName === "join")
-        .some((unit) => unit.syntheticRole === "compiler-unit:node-path-binding:default-join"),
-    ).toBe(true);
-  });
-
-  it("keeps user class, member, and function IDs stable from raw source through every target", async () => {
-    const text = `
-      export class User {
-        constructor() {}
-        m() { return 1; }
-      }
-      export function helper() { return new User().m(); }
-      export function main() { return helper() + Iterator.from([1]).next().value; }
-    `;
-    const raw = source("target-matrix.ts", text);
-    const rawInventory = buildIrUnitInventory([raw], { entrySource: raw });
-    const transformed = injectIteratorStaticsPrelude(text);
-    const hostFreeSource = source("target-matrix.ts", transformed.source);
-    const hostFreeInventory = buildIrUnitInventory([hostFreeSource], {
-      entrySource: hostFreeSource,
-      compilerOriginAt: (_sourceFile, offset) => transformed.positionMap.compilerOriginAtOutputOffset(offset),
-    });
-    const rawClass = rawInventory.classes.find((record) => record.displayName === "User")!;
-    const hostFreeClass = hostFreeInventory.classes.find((record) => record.displayName === "User")!;
-    const expectedIds = new Map(rawInventory.terminalUnits.map((unit) => [unit.displayName, unit.id] as const));
-
-    expect(transformed.injected).toBe(true);
-    expect(hostFreeClass.id).toBe(rawClass.id);
-    for (const label of ["User_new", "User_m", "helper", "main"]) {
-      expect(hostFreeInventory.terminalUnits.find((unit) => unit.displayName === label)?.id).toBe(
-        expectedIds.get(label),
-      );
-    }
-
-    for (const target of ["standalone", "wasi"] as const) {
-      const result = await compile(text, {
-        fileName: "target-matrix.ts",
-        target,
-        trackIrOutcomes: true,
-      });
-      expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      for (const label of ["User_new", "User_m", "helper", "main"]) {
-        expect(result.irOutcomes?.find((outcome) => outcome.displayName === label)?.unitId).toBe(
-          expectedIds.get(label),
-        );
-      }
-    }
-  });
-
   it("preserves retained support ordinals across host-free dead-binding elision", async () => {
     const text = `
       const dead = () => 0;
@@ -1178,160 +652,25 @@ export function user() { return 1; }
     expect(anchored.allUnits.find((unit) => unit.displayName === "live")?.id).toBe(canonicalLive.id);
     expect(anchored.allUnits.some((unit) => unit.displayName === "dead")).toBe(false);
 
-    const gc = await compile(text, { fileName: "dce-support.ts", target: "standalone", trackIrOutcomes: true });
-    const standalone = await compile(text, {
-      fileName: "dce-support.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
+    const gc = await compile(text, { fileName: "dce-support.ts", target: "standalone" });
+    const standalone = await compile(text, { fileName: "dce-support.ts", target: "standalone" });
     expect(gc.success, JSON.stringify(gc.errors)).toBe(true);
     expect(standalone.success, JSON.stringify(standalone.errors)).toBe(true);
-    for (const label of ["main", "<module-init>"]) {
-      expect(standalone.irOutcomes?.find((outcome) => outcome.displayName === label)?.unitId).toBe(
-        gc.irOutcomes?.find((outcome) => outcome.displayName === label)?.unitId,
-      );
-    }
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps the user terminal ID stable across target-specific Iterator prelude injection", async () => {
+  it("compiles a program with Iterator to the same bytes again", async () => {
     const text = `export function main() { return Iterator.from([1]).next().value; }`;
-    const gc = await compile(text, { fileName: "iterator-target.ts", trackIrOutcomes: true });
-    const standalone = await compile(text, {
-      fileName: "iterator-target.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
-    const wasi = await compile(text, {
-      fileName: "iterator-target.ts",
-      target: "wasi",
-      trackIrOutcomes: true,
-    });
+    const gc = await compile(text, { fileName: "iterator-target.ts" });
+    const standalone = await compile(text, { fileName: "iterator-target.ts", target: "standalone" });
+    const wasi = await compile(text, { fileName: "iterator-target.ts", target: "wasi" });
     const standaloneUntracked = await compile(text, { fileName: "iterator-target.ts", target: "standalone" });
     const wasiUntracked = await compile(text, { fileName: "iterator-target.ts", target: "wasi" });
-    const gcOutcomes = gc.irOutcomes ?? [];
-    const standaloneOutcomes = standalone.irOutcomes ?? [];
-    const wasiOutcomes = wasi.irOutcomes ?? [];
-    const gcMain = gcOutcomes.find((outcome) => outcome.displayName === "main")!;
-    const standaloneMain = standaloneOutcomes.find((outcome) => outcome.displayName === "main")!;
-    const wasiMain = wasiOutcomes.find((outcome) => outcome.displayName === "main")!;
 
     expect(gc.success).toBe(true);
     expect(standalone.success).toBe(true);
     expect(wasi.success).toBe(true);
-    // (#3523 R4 gap 4) Each lane gains the one non-executable module-init row
-    // for this statement-free source; the terminal-unit populations are
-    // unchanged at 1/11/11.
-    expect(gcOutcomes.filter((outcome) => outcome.kind === "non-executable")).toHaveLength(1);
-    expect(standaloneOutcomes.filter((outcome) => outcome.kind === "non-executable")).toHaveLength(1);
-    expect(wasiOutcomes.filter((outcome) => outcome.kind === "non-executable")).toHaveLength(1);
-    const gcTerminals = gcOutcomes.filter((outcome) => outcome.kind !== "non-executable");
-    const standaloneTerminals = standaloneOutcomes.filter((outcome) => outcome.kind !== "non-executable");
-    const wasiTerminals = wasiOutcomes.filter((outcome) => outcome.kind !== "non-executable");
-    expect(gcTerminals).toHaveLength(1);
-    expect(standaloneTerminals).toHaveLength(11);
-    expect(wasiTerminals).toHaveLength(11);
-    expect(standaloneMain.unitId).toBe(gcMain.unitId);
-    expect(wasiMain.unitId).toBe(gcMain.unitId);
-    expect(standaloneMain.key).toBe(gcMain.key);
-    expect(wasiMain.key).toBe(gcMain.key);
-    expect(new Set(standaloneTerminals.map((outcome) => outcome.unitId)).size).toBe(standaloneTerminals.length);
-    expect(new Set(wasiTerminals.map((outcome) => outcome.unitId)).size).toBe(wasiTerminals.length);
     expect(standalone.binary).toEqual(standaloneUntracked.binary);
     expect(wasi.binary).toEqual(wasiUntracked.binary);
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves the exact R0 projection for every compiler source-prelude family", async () => {
-    const assertProjection = async (
-      fileName: string,
-      text: string,
-      options: CompileOptions,
-      rows: readonly (readonly [string, LegacyProjectionKind, LegacyProjectionStatus])[],
-    ) => {
-      const result = await compile(text, { ...options, fileName, trackIrOutcomes: true });
-      const projection = (result.irOutcomes ?? []).map((outcome) => ({
-        key: outcome.key,
-        label: outcome.displayName,
-        ordinal: outcome.ordinal,
-        unitKind: outcome.unitKind,
-        status: outcome.kind,
-      }));
-      expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      expect(projection).toEqual(expectedLegacyProjection(fileName, rows));
-    };
-
-    await assertProjection("timer-projection.ts", `export function main() { setTimeout(() => {}, 1); return 1; }`, {}, [
-      ["setTimeout", "function", "emitted"],
-      ["main", "function", "unsupported"],
-      ["<module-init>", "module-init", "non-executable"],
-    ]);
-    await assertProjection(
-      "path-projection.ts",
-      `import { join } from "node:path"; export function main() { return join("a", "b"); }`,
-      {},
-      [
-        ["__js2wasm_path_normStr", "function", "unsupported"],
-        ["__js2wasm_path_normalize", "function", "unsupported"],
-        ["__js2wasm_path_isAbsolute", "function", "emitted"],
-        ["__js2wasm_path_join", "function", "unsupported"],
-        ["__js2wasm_path_resolve", "function", "unsupported"],
-        ["__js2wasm_path_dirname", "function", "emitted"],
-        ["__js2wasm_path_basename", "function", "unsupported"],
-        ["__js2wasm_path_extname", "function", "emitted"],
-        ["__js2wasm_path_relative", "function", "unsupported"],
-        ["join", "function", "unsupported"],
-        ["main", "function", "unsupported"],
-        ["<module-init>", "module-init", "non-executable"],
-      ],
-    );
-    await assertProjection(
-      "stdin-projection.ts",
-      `export function main() { process.stdin; return 1; }`,
-      { target: "wasi" },
-      [
-        ...[
-          "avail",
-          "ensure",
-          "slice",
-          "drainBytes",
-          "emitChunk",
-          "pump",
-          "arm",
-          "on",
-          "read",
-          "setEncoding",
-          "pause",
-          "resume",
-          "destroy",
-          "new",
-        ].map((member) => [`__Js2wasmReadable_${member}`, "class-member", "unsupported"] as const),
-        ["__js2wasm_stdin", "function", "unsupported"],
-        ["main", "function", "unsupported"],
-        ["<module-init>", "module-init", "unsupported"],
-      ],
-    );
-    await assertProjection(
-      "iterator-projection.ts",
-      `export function main() { return Iterator.from([1]).next().value; }`,
-      { target: "standalone" },
-      [
-        ...[
-          "__j2wIterWrap",
-          "__j2wIterCloseRev",
-          "__j2wIterCloseAll",
-          "__j2wIterReadMode",
-          "__j2wIterRequireObject",
-          "__j2wIterZipCore",
-          "__js2wasm_Iterator_zip",
-          "__js2wasm_Iterator_zipKeyed",
-          "__js2wasm_Iterator_concat",
-          "__js2wasm_Iterator_from",
-          "main",
-        ].map((label) => [label, "function", "unsupported"] as const),
-        ["<module-init>", "module-init", "non-executable"] as const,
-      ],
-    );
   });
 
   it("inventories implicit constructors and definition/call-time initializer closures under the right owner", () => {

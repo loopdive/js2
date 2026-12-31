@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 /**
  * #3663 — ToPropertyDescriptor uses prototype-inclusive [[HasProperty]]/[[Get]].
@@ -96,27 +96,14 @@ export function test(): number {
 }
 `;
 
-async function run(target: "host" | "standalone"): Promise<number> {
-  const result = await compile(SOURCE, {
-    fileName: "issue-3663.ts",
-    skipSemanticDiagnostics: true,
-    ...(target === "standalone" ? { target } : {}),
-  });
-  if (!result.success) {
-    throw new Error(`Compile failed (${target}):\n${result.errors.map((e) => e.message).join("\n")}`);
-  }
-  const imports = target === "host" ? buildImports(result.imports, undefined, result.stringPool) : {};
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports as never);
-  (imports as { setExports?: (exports: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  return (instance.exports as unknown as { test(): number }).test();
+async function run(): Promise<number> {
+  const result = await compile(SOURCE, { fileName: "issue-3663.ts", skipSemanticDiagnostics: true });
+  if (!result.success) throw new Error(result.errors.map((e) => e.message).join("\n"));
+  const imports = buildCompiledImports(result, { dateNow: Date.now });
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
+  return (wrapCompiledExports(result, instance) as unknown as { test(): number }).test();
 }
 
-describe("#3663 inherited descriptor flags", () => {
-  for (const target of ["host", "standalone"] as const) {
-    it(`${target}: preserves both attribute directions across descriptor shapes`, async () => {
-      expect(await run(target)).toBe(0xfff);
-    });
-  }
+it("#3663 preserves both attribute directions across descriptor shapes", async () => {
+  expect(await run()).toBe(0xfff);
 });

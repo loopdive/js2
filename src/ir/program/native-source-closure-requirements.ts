@@ -5,6 +5,7 @@ import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { preparedIrTypeKey, signatureKey } from "./abi-signatures.js";
+import { settledChecks } from "./settled-verdict.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
@@ -12,6 +13,7 @@ import { PreparedIrProgramInvariantError } from "./errors.js";
 import {
   isProjected,
   occurrenceRows,
+  occurrencesOfKind,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueDemands,
@@ -61,9 +63,10 @@ function same(a: unknown, b: unknown, detail: string): void {
 
 /**
  * (#8710) The most parameters a dynamically called function or call site has where a program holds the whole runtime.
- * Beyond it a program lacks its dispatcher or arm, which is a compile error.
+ * Beyond it a program lacks its dispatcher or arm, which is a compile error. `Uint8Array.of` takes the 16 bytes of a UUID
+ * or a digest so.
  */
-export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 16 }, (_, arity) => arity);
+export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 17 }, (_, arity) => arity);
 const EXTERNAL: IrType = { kind: "val", val: { kind: "externref" } };
 /** The signatures of every function a dynamic value can hold (`dispatchable`), up to those parameters. */
 const DYNAMIC_SIGNATURES: readonly IrClosureSignature[] = WHOLE_RUNTIME_ARITIES.flatMap((arity) =>
@@ -217,13 +220,17 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
 
 /** Whether the projection calls the closure dispatcher. */
 function invokesClosure(demands: NativeStringValueDemands): boolean {
-  for (const { occurrence, instruction } of occurrenceRows(demands)) {
-    if (instruction.kind !== "call" || !isProjected(demands, occurrence)) continue;
+  for (const { occurrence, instruction } of occurrencesOfKind(demands, ["call"])) {
+    if (!isProjected(demands, occurrence)) continue;
     const { binding } = instruction.target;
     if (binding.kind === "intrinsic" && closureInvocationKind(binding.symbol) !== undefined) return true;
   }
   return false;
 }
+
+// The realm and the physical plan ask again when there are no closures. An empty answer
+// belongs to the exact same immutable census as a populated one.
+const closurePlans = settledChecks<NativeStringValueDemands, NativeSourceClosureRequirements | undefined>();
 
 /**
  * Derived once from the prepared program and frozen whole: the demands borrow the frozen program, and the derived
@@ -235,6 +242,10 @@ export function planNativeSourceClosureRequirements(
   projection: PreparedIrProgramRuntimeProjection,
 ): NativeSourceClosureRequirements | undefined {
   const demands = collectNativeStringValueDemands(program, projection);
+  return closurePlans.check(demands, () => closurePlan(demands));
+}
+
+function closurePlan(demands: NativeStringValueDemands): NativeSourceClosureRequirements | undefined {
   const data = calculate(demands);
   if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
     // (#8591) A program without a closure of its own may still call through the dispatcher, which throws its TypeError.

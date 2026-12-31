@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
@@ -49,7 +50,7 @@ export function test(): number {
 
 describe("#6651 N1 module namespace: live bindings, null prototype, non-extensible", () => {
   it("materializes the self-imported namespace with every §10.4.6 property this slice covers", async () => {
-    const result = await compileMulti({ "./self.js": SELF_IMPORT_MODULE }, "./self.js", {
+    const result = await compileMulti({ "./self.ts": SELF_IMPORT_MODULE }, "./self.ts", {
       allowJs: true,
       skipSemanticDiagnostics: true,
       emitWat: false,
@@ -58,11 +59,11 @@ describe("#6651 N1 module namespace: live bindings, null prototype, non-extensib
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = result.importObject ?? {};
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), imports);
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    (instance.exports.__module_init as (() => void) | undefined)?.();
+    (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
 
     // 1 | 2 | 4 | 8 | 16 | 32
-    expect((instance.exports.test as () => number)()).toBe(63);
+    expect((wrapCompiledExports(result, instance).test as () => number)()).toBe(63);
   });
 });

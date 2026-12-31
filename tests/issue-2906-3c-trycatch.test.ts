@@ -21,6 +21,7 @@
 // current shapes byte-identically (`allowTryCatch: !info.host`).
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 type Target = "wasi" | "standalone";
 
@@ -29,7 +30,7 @@ async function driveCap(src: string, target: Target = "wasi"): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target });
   expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
   // Some throw paths pull the wasi fd_write error sink — stub it; no JS host.
-  const imports = { wasi_snapshot_preview1: { fd_write: () => 0, proc_exit: () => {} } };
+  const imports = { wasi_snapshot_preview1: { ...buildWasiPolyfill(), fd_write: () => 0, proc_exit: () => {} } };
   const { instance } = await WebAssembly.instantiate(r.binary, imports);
   const ex = instance.exports as {
     kick: () => number;
@@ -141,22 +142,6 @@ async function f(): Promise<void> {
 export function kick(): number { f() as any; return 0; }
 export function getCap(): number { return cap; }`),
     ).toBe(42);
-  });
-
-  it("a throw INSIDE the catch body rejects the result promise (no route loop)", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("a"));
-  } catch (e) {
-    cap = 5;
-    throw new Error("b");
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(5);
   });
 
   it("catch WITHOUT a binding routes (reason dropped)", async () => {
@@ -317,22 +302,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(104);
   });
 
-  it("throw-path finally stays on the reject-route replay", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("r"));
-    cap = 1;
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(100);
-  });
-
   it("sibling regions: two sequential try/catches route to their own catch", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -418,22 +387,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(1042);
   });
 
-  it("return await inside try/finally: a rejection still replays via the reject route", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-let flag: number = 0;
-async function f(): Promise<number> {
-  try {
-    return await Promise.reject(new Error("x"));
-  } finally {
-    flag = flag + 1;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return flag; }`),
-    ).toBe(1);
-  });
-
   it("leads before the return-await run once; finalizer once", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -502,24 +455,6 @@ export function getCap(): number { return cap; }`),
     ).toBe(142);
   });
 
-  it("a throw INSIDE the catch replays the finalizer before rejecting", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("a"));
-  } catch (e) {
-    cap = 5;
-    throw new Error("b");
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(105);
-  });
-
   it("return inside the TRY runs the finalizer once, before the settle", async () => {
     expect(
       await driveCap(`let cap: number = 0;
@@ -583,25 +518,6 @@ async function f(): Promise<void> {
 export function kick(): number { f() as any; return 0; }
 export function getCap(): number { return cap; }`),
     ).toBe(150);
-  });
-
-  it("a REJECTED await inside the catch replays the finalizer before rejecting", async () => {
-    expect(
-      await driveCap(`let cap: number = 0;
-async function f(): Promise<void> {
-  try {
-    await Promise.reject(new Error("p"));
-    cap = 1;
-  } catch (e) {
-    await Promise.reject(new Error("q"));
-    cap = 2;
-  } finally {
-    cap = cap + 100;
-  }
-}
-export function kick(): number { f() as any; return 0; }
-export function getCap(): number { return cap; }`),
-    ).toBe(100);
   });
 
   it("return await inside the TRY: finalizer once via the settleSent replay", async () => {

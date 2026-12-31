@@ -127,23 +127,3 @@ export function updateRetypesModuleBinding(
     collectUpdateRetypedModuleBindings(source, declaration.getSourceFile()).has(declaration)
   );
 }
-
-/** Whether this exact identifier resolves to an update-retyped module binding. */
-export function updateRetypesModuleIdentifier(source: UpdateRetypeQuerySource, identifier: ts.Identifier): boolean {
-  const sourceFile = identifier.getSourceFile();
-  const oracle = queryOracle(source);
-  const retyped = collectUpdateRetypedModuleBindings(oracle, sourceFile);
-  return exactTopLevelDeclarations(oracle, identifier, sourceFile).some((declaration) => retyped.has(declaration));
-}
-
-/** Name fallback for a caller that has already proved the use is module-scoped. */
-export function updateRetypesModuleBindingName(
-  source: UpdateRetypeQuerySource,
-  sourceFile: ts.SourceFile,
-  name: string,
-): boolean {
-  for (const declaration of collectUpdateRetypedModuleBindings(source, sourceFile)) {
-    if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return true;
-  }
-  return false;
-}

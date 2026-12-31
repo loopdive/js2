@@ -11,7 +11,7 @@ const COUNT =
   "function count(k, n) { let r = 0; for (let i = 0; i < n; i++) { if (k === 2 && i > 3) r = r + 1; else r = r + 3; } return r; }";
 const THROWER = "function thrower(i) { if (i > 5) throw 7; return (i & 1) === 0; }";
 
-const VALUE_OF_ARMS = /: (bool|i32) = if /;
+const VALUE_OF_ARMS = /: ((bool|i32) = if|bool = slot\.read) /;
 
 const CONDITIONS: Record<string, string> = {
   "&& in the head of the loop": `for (let i = 0; i < 64 && BYTES[i] !== 7; i++) n = (n + i) | 0;`,
@@ -21,6 +21,8 @@ const CONDITIONS: Record<string, string> = {
   "|| before an else": `for (let i = 0; i < 16; i++) { if (i < 2 || INTS[i] > 0) n = (n + i) | 0; else n = n ^ i; }`,
   "&& and || in each other": `for (let i = 0; i < 16; i++) { if ((i > 2 && INTS[i] > 0) || (n < 5 && WORDS[i] > 9)) n = (n + i) | 0; else n = n ^ i; }`,
   "&& before a break": `for (let i = 0; i < 16; i++) { if (i > 2 && INTS[i] > 0) break; n = n ^ i; }`,
+  "?: with two operands behind &&": `for (let i = 0; i < 16; i++) { if (i > 2 && (INTS[i] > 3 && INTS[i] < 40 ? INTS[i] !== 7 : false)) n = (n + i) | 0; }`,
+  "?: with two operands in the head of the loop": `for (let i = 0; i < 64 && (BYTES[i] > 3 && BYTES[i] < 40 ? BYTES[i] !== 7 : false); i++) n = (n + i) | 0;`,
 };
 
 const PROGRAMS: Record<string, string> = {
@@ -45,6 +47,7 @@ const PROGRAMS: Record<string, string> = {
   "operands that are numbers": `let n = 0; for (let i = 0; i < 20; i++) { if ((BYTES[i] & 3) && (i % 3) || (i & 8)) n = n * 3 % 100003 + i; else n = n + 1; } return n;`,
   "a condition that a variable keeps": `let n = 0; for (let i = 0; i < 20; i++) { const both = i > 3 && BYTES[i] > 60; if (both) n = n + 1; if (both || i === 2) n = n * 3 % 100003; } return n;`,
   "the same operand twice": `let n = 0; for (let i = 0; i < 9; i++) { const small = i < 4; if (small && small) n = n * 3 + 1; else n = n + 2; if (small || small) n = n + 5; } return n;`,
+  "?: with two operands behind another one": `let n = 0; for (let i = 0; i < 64; i++) { if (i > 2 && (BYTES[i] > 3 && BYTES[i] < 90 ? (i & 1) === 0 : i > 40)) n = n * 3 % 100003 + i; else n = n + 1; } return n;`,
   "a counter that a later operand stops": `let n = 0; for (let i = 0; i >= 0 && i < 99 && n < 1000; i = i + 7) { n = n + (BYTES[i & 63] | 0); } return n;`,
 };
 

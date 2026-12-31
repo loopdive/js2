@@ -48,7 +48,6 @@ function standaloneLane(key: string, source: string): Promise<WebAssembly.Export
         allowJs: true,
         skipSemanticDiagnostics: true,
         target: "standalone",
-        hostBridge: "always",
       });
       expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
       const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});

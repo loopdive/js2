@@ -197,3 +197,11 @@ export function mechanismOf(row, text) {
   if (/param/.test(d)) return "parameter carriers";
   return "other";
 }
+
+/** The rows of a census file, one JSON object per line. */
+export function readRows(path) {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}

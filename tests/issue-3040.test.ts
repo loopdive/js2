@@ -33,7 +33,7 @@
  * transitive threading and is out of scope here.
  */
 import { describe, expect, it } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 /** A test262-shape custom iterable (assigned after the literal) that yields `7`
  * once then is exhausted, and records IteratorClose via `return()` (+100). */

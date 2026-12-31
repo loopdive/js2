@@ -1,25 +1,27 @@
 # Cross-engine axis benchmark (#3684)
 
-Decomposes runtime performance **by axis** across three engines running the
-**same source file** with **identical checksums**:
+This harness loads [the direct-path default](../../scripts/lib/direct-path.mjs).
+Record the compiler path separately from the storage target when reporting
+results. A standalone target alone does not establish a Prepared IR run.
 
-- **node** (V8, JIT) — the reference
-- **Porffor** (`/home/user/porffor`, JS → C → native, `cc -O3 -flto`)
-- **js2 standalone** (`--target standalone`, pure WasmGC, zero imports)
+The drivers share the functions in [axes-core.js](axes-core.js) and supply
+their own entry points. Node.js (V8) is the reference. The other runs use
+Porffor and a js2 standalone module. Check the printed checksums for each
+operation before comparing timings. The drivers run separately and do not
+compare the results for you.
 
 ## Why this exists
 
-A single aggregate number (e.g. "compiled acorn parses N× slower") conflates
-independent axes and has produced wrong conclusions. In particular it
-conflates the **js2 host lane's** JS-bridge tax with **codegen quality** — two
-completely different problems with different owners. Per-axis numbers separate
-them.
-
-`axes-core.js` is deliberately plain ES5 so all three engines accept it
-verbatim. Every bench returns a checksum; all three engines must agree, or the
-measurement is void.
+A single package timing can hide very different costs in method calls,
+property access, strings and allocation. Use these smaller examples to choose
+what to profile, then verify the effect on the complete workload.
 
 ## Running it
+
+Set `PORFFOR_DIR` to the directory containing the `porf` executable. The
+[Node driver](run-node-porffor.mjs) defaults to `/home/user/porffor` and
+prints `SKIPPED` for that run if the executable is missing. In that case
+report only the engines that actually ran.
 
 ```bash
 # node + Porffor (both read the same generated driver)

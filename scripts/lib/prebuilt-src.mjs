@@ -53,7 +53,7 @@ function writeAtomically(path, text) {
 function sourceHashes(src) {
   const hashes = {};
   for (const name of readdirSync(src, { recursive: true })) {
-    if (!name.endsWith(".ts") || name.endsWith(".d.ts") || NOT_PREBUILT.has(name)) continue;
+    if (!/\.[jt]s$/.test(name) || name.endsWith(".d.ts") || NOT_PREBUILT.has(name)) continue;
     hashes[name.split(sep).join("/")] = createHash("sha256")
       .update(readFileSync(join(src, name)))
       .digest("hex");
@@ -123,10 +123,8 @@ export function prebuiltSrc(root) {
       if (!importer || !id.startsWith(".") || importer.startsWith(src)) return null;
       // Some files in tests/ import "./src/x.js"; vite falls back to the project root for them.
       for (const base of [dirname(importer), root]) {
-        const name = relative(src, resolve(base, id))
-          .split(sep)
-          .join("/")
-          .replace(/(\.[jt]s)?$/, ".ts");
+        const written = relative(src, resolve(base, id)).split(sep).join("/");
+        const name = prebuilt.has(written) ? written : written.replace(/(\.[jt]s)?$/, ".ts");
         if (prebuilt.has(name)) return join(root, OUT_DIR, name.replace(/\.ts$/, ".js"));
       }
       return null;

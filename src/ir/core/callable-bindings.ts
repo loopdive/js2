@@ -12,9 +12,6 @@ import type { IrCallableBinding, IrFuncRef } from "./value-references.js";
 
 type IrCallableBindingOwnerId = IrSourceId | IrUnitId | IrClassId;
 
-/** Stable role for the compiler-owned constructor of one nominal fnctor. */
-export const IR_FNCTOR_CONSTRUCTOR_SUPPORT_ROLE = "fnctor-constructor";
-
 function requireNonEmpty(value: string, label: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError(`${label} must be a non-empty string`);
@@ -57,28 +54,6 @@ export function irImportFuncRef(module: string, field: string, adapterName?: str
   return funcRef(name, { kind: "import", module: checkedModule, field: checkedField });
 }
 
-/** Reference one compiler-certified platform-capability import. */
-export function irCapabilityImportFuncRef(
-  module: string,
-  field: string,
-  capabilityId: string,
-  providerId: string,
-  adapterName?: string,
-): IrFuncRef {
-  const checkedModule = requireNonEmpty(module, "capability import module");
-  const checkedField = requireNonEmpty(field, "capability import field");
-  const checkedCapability = requireNonEmpty(capabilityId, "capability import capability");
-  const checkedProvider = requireNonEmpty(providerId, "capability import provider");
-  const name = compatibilityName(adapterName, checkedField, "capability import compatibility name");
-  return funcRef(name, {
-    kind: "import",
-    module: checkedModule,
-    field: checkedField,
-    capabilityId: checkedCapability,
-    providerId: checkedProvider,
-  });
-}
-
 /** Reference a compiler runtime symbol supplied by the selected runtime. */
 export function irRuntimeFuncRef(symbol: string, adapterName?: string): IrFuncRef {
   const checkedSymbol = requireNonEmpty(symbol, "runtime symbol");
@@ -86,8 +61,18 @@ export function irRuntimeFuncRef(symbol: string, adapterName?: string): IrFuncRe
   return funcRef(name, { kind: "runtime", symbol: checkedSymbol });
 }
 
+/** The references by symbol alone. Each is one object, which the passes recognize without reading it. */
+const intrinsicFuncRefs = new Map<string, IrFuncRef>();
+
 /** Reference a semantic intrinsic whose provider is selected below the IR. */
 export function irIntrinsicFuncRef(symbol: string, adapterName?: string): IrFuncRef {
+  if (adapterName !== undefined) return newIntrinsicFuncRef(symbol, adapterName);
+  let ref = intrinsicFuncRefs.get(symbol);
+  if (ref === undefined) intrinsicFuncRefs.set(symbol, (ref = newIntrinsicFuncRef(symbol)));
+  return ref;
+}
+
+function newIntrinsicFuncRef(symbol: string, adapterName?: string): IrFuncRef {
   const checkedSymbol = requireNonEmpty(symbol, "intrinsic symbol");
   const name = compatibilityName(adapterName, checkedSymbol, "intrinsic compatibility name");
   return funcRef(name, { kind: "intrinsic", symbol: checkedSymbol });
@@ -106,23 +91,6 @@ export function irSupportFuncRef(
   return funcRef(name, {
     kind: "support",
     bindingId: createIrBindingId({ ownerId: checkedOwnerId, domain: "support", role: checkedRole, ordinal }),
-  });
-}
-
-/** Exact binding identity for a compiler-owned nominal-fnctor constructor. */
-export function irFnctorConstructorBindingId(unitId: IrUnitId): IrBindingId {
-  return createIrBindingId({
-    ownerId: requireNonEmpty(unitId, "fnctor constructor owner") as IrUnitId,
-    domain: "support",
-    role: IR_FNCTOR_CONSTRUCTOR_SUPPORT_ROLE,
-  });
-}
-
-/** Reference one exact nominal-fnctor constructor support function. */
-export function irFnctorConstructorFuncRef(unitId: IrUnitId, adapterName: string): IrFuncRef {
-  return funcRef(requireNonEmpty(adapterName, "fnctor constructor compatibility name"), {
-    kind: "support",
-    bindingId: irFnctorConstructorBindingId(unitId),
   });
 }
 

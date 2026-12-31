@@ -1,20 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ITERATOR_BINDING_PREAMBLE, needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
 import { ts } from "../src/ts-api.js";
+import { moduleSourceHarness } from "./test262-module-source.js";
 import { agentProgramsSource } from "./test262-agent-programs.js";
 
 interface HarnessMeta {
+  features?: string[];
   flags?: string[];
   includes?: string[];
   negative?: unknown;
-}
-
-/** What the compiler under test brings, so that the assembly does not stand in for it. */
-export interface HarnessRealm {
-  /** (#9228) The global `Iterator`, which the ordinary pipeline does not have and the Prepared path does (#8961). */
-  readonly hasIterator?: boolean;
 }
 
 export interface OriginalHarnessVariant {
@@ -33,80 +28,11 @@ export interface OriginalHarnessAssembly {
 }
 
 /**
- * (#3461) Split assembly for the FAST native-harness oracle (host lane only).
- * Unlike {@link OriginalHarnessVariant} — which concatenates `prefix + body`
- * into one `.source` compiled whole — the fast lane runs the harness prefix
- * NATIVELY (once, strict-neutral) in the per-test sandbox and compiles ONLY
- * `bindingShim + body` to wasm. `bodyLineOffset` = `lineCount(bindingShim)` so
- * the worker's body error-line mapping stays exact.
+ * One literal source file contributing to the Test262 harness prefix.
  */
-export interface NativeHarnessVariant {
-  /** Runtime shim + includes + assert.js + sta.js [+ doneprintHandle]; NO
-   *  `"use strict"` directive — the prefix is executed natively and is
-   *  strict-neutral, so it is run exactly once for both variants. */
-  harnessPrefix: string;
-  /** `[ "use strict";\n ] var assert = globalThis.assert; …` — binds ONLY the
-   *  harness symbols the body references (see {@link buildBindingShim}). Carries
-   *  the strict directive for the strict variant so it is the first statement of
-   *  the compiled body unit. */
-  bindingShim: string;
-  /** Untouched upstream test body. */
-  body: string;
-  /** Lines in `bindingShim` (the body starts after it in the compiled unit). */
-  bodyLineOffset: number;
-  strict: boolean;
-}
-
-export interface NativeHarnessAssembly {
-  /** (#6463) Set when the strict rerun was elided because the body is strict-neutral. */
-  strictRerunSkipped?: "strict-neutral";
-  primary: NativeHarnessVariant;
-  strictRerun?: NativeHarnessVariant;
-  async: boolean;
-  raw: boolean;
-}
-
-/**
- * One literal source file contributing to the Test262 harness prefix. Keeping
- * the ordered parts visible lets the linked-harness inventory derive stable
- * content keys and attribute duplicate declarations without reimplementing the
- * authoritative assembly order.
- */
-export interface HarnessSourcePart {
+interface HarnessSourcePart {
   name: string;
   source: string;
-}
-
-/**
- * (#3451) One body-only compilation unit for the future static-link path.
- * `bodySource` deliberately contains no host binding shim: unresolved harness
- * names must eventually become linker symbols, not `globalThis` host accesses.
- */
-export interface LinkedHarnessVariant {
-  /** Strict directive (when needed) followed by the untouched test body. */
-  bodySource: string;
-  /** Untouched upstream test body. */
-  body: string;
-  /** Lines prepended to `body` inside `bodySource`. */
-  bodyLineOffset: number;
-  strict: boolean;
-}
-
-/**
- * (#3451) Deterministic split used by the inventory and, after the linker grows
- * the required shared-realm substrate, by the linked Test262 runner.
- */
-export interface LinkedHarnessAssembly {
-  /** (#6463) Set when the strict rerun was elided because the body is strict-neutral. */
-  strictRerunSkipped?: "strict-neutral";
-  /** Strict-neutral, de-duplicated literal harness source compiled once. */
-  harnessPrefix: string;
-  /** Ordered, pre-dedupe inputs used to build `harnessPrefix`. */
-  harnessParts: HarnessSourcePart[];
-  primary: LinkedHarnessVariant;
-  strictRerun?: LinkedHarnessVariant;
-  async: boolean;
-  raw: boolean;
 }
 
 const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
@@ -117,15 +43,6 @@ const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js
 const CANNOT_BLOCK = "try { __js2wasm_agent_cannot_block(); } catch (error) {}\n";
 /** (#9336) What `asyncTest` looks for: a function of a host's harness Script is on the global object, one of a module is not. */
 const MODULE_DONE = "globalThis.$DONE = $DONE;\n";
-/**
- * (#9365) `$262.AbstractModuleSource`: %AbstractModuleSource% (§28.3), which a program reaches only through the source of
- * a module and no JavaScript module has one, so the host's `$262` alone holds it.
- */
-const ABSTRACT_MODULE_SOURCE = `$262.AbstractModuleSource = class AbstractModuleSource {
-  constructor() { throw new TypeError("AbstractModuleSource is no constructor"); }
-  get [Symbol.toStringTag]() { return undefined; }
-};
-`;
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
@@ -222,15 +139,27 @@ export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = "")
   }
   if (!agents) parts.push(runtime);
   if (/\$262\.AbstractModuleSource\b/.test(body))
-    parts.push({ name: "__js2wasm_test262_module_source__.js", source: ABSTRACT_MODULE_SOURCE });
+    parts.push({
+      name: "__js2wasm_test262_module_source__.js",
+      source: moduleSourceHarness(
+        meta.features?.includes("source-phase-imports-module-source") === true,
+        meta.flags?.includes("module") === true,
+      ),
+    });
   parts.push({ name: "assert.js", source: harnessSource("assert.js") });
   parts.push({ name: "sta.js", source: harnessSource("sta.js") });
   return parts;
 }
 
-function assemblePrefixIncludes(meta: HarnessMeta, async: boolean, body: string): string {
+function assemblePrefixIncludes(meta: HarnessMeta, async: boolean, body: string, strict = false): string {
+  // The strictness helpers run as a separate Script. Their direct eval must be
+  // able to read both sloppy and strict code even in a strict test variant.
   return harnessSourceParts(meta, async, body)
-    .map((part) => part.source)
+    .map(({ name, source }) =>
+      strict && name === "sm/non262-strict-shell.js"
+        ? `((script) => (0, eval)(script))(${JSON.stringify(source)});\n`
+        : source,
+    )
     .join("");
 }
 
@@ -240,22 +169,18 @@ function assembleVariant(
   strict: boolean,
   raw: boolean,
   async: boolean,
-  realm: HarnessRealm,
 ): OriginalHarnessVariant {
   if (raw) return { source, bodyLineOffset: 0, strict };
 
-  const iteratorBinding = !realm.hasIterator && needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
-
   // Keep this order byte-for-byte equivalent to test262.fyi/data/runner/read.js:
   // strict directive, async helper, metadata includes, runtime shim, assert.js,
-  // sta.js, any feature-gated local binding, and finally the untouched upstream
-  // test body.
+  // sta.js, and finally the untouched upstream test body.
   // (#3427) Our TS front-end rejects the upstream harness's duplicate top-level
   // helper declarations (e.g. `isPrimitive` in both testTypedArray.js + assert.js)
   // that a JS engine tolerates last-wins. Rename all-but-last in place (line-count
   // preserving) so bodyLineOffset below stays exact.
   let prefix = dedupeTopLevelFunctionDeclarations(
-    (strict ? '"use strict";\n' : "") + assemblePrefixIncludes(meta, async, source) + iteratorBinding,
+    (strict ? '"use strict";\n' : "") + assemblePrefixIncludes(meta, async, source, strict),
   );
   // (#4626) A test that DECLARES its own top-level `$262` (harness
   // detachArrayBuffer-host-detachArrayBuffer.js: `var $262 = {
@@ -278,116 +203,6 @@ function assembleVariant(
   return {
     source: prefix + source,
     bodyLineOffset: lineCount(prefix),
-    strict,
-  };
-}
-
-/**
- * (#3461) Harness symbols eligible for the native-harness binding shim. In a
- * body-only compile a MEMBER access on an undeclared global — `assert.sameValue`,
- * `verifyProperty(...)`, `Array.prototype.slice` — lowers to
- * `__throw_reference_error(<root>)` because a member-get on an undeclared global
- * does NOT consult the `globalSandbox` bridge (only a BARE reference does). The
- * shim binds `var <name> = globalThis.<name>;` for each referenced root so the
- * member access resolves through the sandbox host object.
- *
- * The set is the worker's `ORIGINAL_HARNESS_SANDBOX_GLOBALS` (built-ins the
- * sandbox re-exposes) ∪ the harness API surface (assert.js / sta.js / include
- * helpers). Binding the built-ins is DELIBERATE: it routes the body's built-in
- * member access through the sandbox's host copy — the spike-proven V8-delegation
- * (`Array.prototype.slice.length` read from the host) that the fast lane bakes
- * into its OWN baseline. `undefined`/`NaN`/`Infinity` are omitted: they are
- * value-only sandbox props (a `var undefined = …` rebind is a strict-mode
- * SyntaxError) already handled by `buildOriginalHarnessSandbox`.
- */
-const NATIVE_HARNESS_BINDABLE_GLOBALS: readonly string[] = [
-  // Built-in globals re-exposed by the sandbox (mirror of the worker's
-  // ORIGINAL_HARNESS_SANDBOX_GLOBALS, minus the value-only NaN/Infinity/undefined).
-  "Array",
-  "Object",
-  "Function",
-  "String",
-  "Number",
-  "Boolean",
-  "Symbol",
-  "Promise",
-  "Map",
-  "Set",
-  "WeakMap",
-  "WeakSet",
-  "Date",
-  "RegExp",
-  "Error",
-  "TypeError",
-  "RangeError",
-  "SyntaxError",
-  "ReferenceError",
-  "Math",
-  "JSON",
-  "Reflect",
-  // Harness API surface (assert.js / sta.js / include helpers).
-  "assert",
-  "Test262Error",
-  "verifyProperty",
-  "verifyEqualTo",
-  "verifyWritable",
-  "verifyNotWritable",
-  "verifyEnumerable",
-  "verifyNotEnumerable",
-  "verifyConfigurable",
-  "verifyNotConfigurable",
-  "compareArray",
-  "arrayContains",
-  "isConstructor",
-  "testWithTypedArrayConstructors",
-  "assertRelativeDateMs",
-  "dataPropertyAttributesAreCorrect",
-  "isSameValue",
-  "isWritable",
-  "$DONE",
-  "$ERROR",
-  "asyncTest",
-  "byteConversionValues",
-];
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * (#3461) Emit `var <name> = globalThis.<name>;` for each bindable harness symbol
- * whose identifier token appears in `body`. Matches identifier tokens only —
- * boundaries reject `[\w$]` neighbours so `$DONE`/`$ERROR` and substrings
- * (`assertFoo`) are handled correctly. A false positive (a name that appears only
- * inside a string/comment) yields a harmless extra `var`; the only real failure
- * mode is a wrongly-OMITTED binding, so matching liberally is the safe bias.
- */
-export function buildBindingShim(body: string): string {
-  let shim = "";
-  for (const name of NATIVE_HARNESS_BINDABLE_GLOBALS) {
-    const token = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
-    if (token.test(body)) shim += `var ${name} = globalThis.${name};\n`;
-  }
-  return shim;
-}
-
-function assembleNativeVariant(
-  source: string,
-  meta: HarnessMeta,
-  strict: boolean,
-  raw: boolean,
-  async: boolean,
-): NativeHarnessVariant {
-  // Raw tests carry no harness — nothing to run natively, nothing to bind. The
-  // strict directive (if any) still leads the compiled body unit.
-  const harnessPrefix = raw ? "" : dedupeTopLevelFunctionDeclarations(assemblePrefixIncludes(meta, async, source));
-  const binds = raw ? "" : buildBindingShim(source);
-  const bindingShim = (strict ? '"use strict";\n' : "") + binds;
-  return {
-    harnessPrefix,
-    bindingShim,
-    body: source,
-    bodyLineOffset: lineCount(bindingShim),
     strict,
   };
 }
@@ -598,11 +413,7 @@ export function resolveStrictRerun(source: string, meta: HarnessMeta, harnessPre
  * Assemble exactly the source variants executed by test262.fyi's original
  * harness reader. The raw test body is never rewritten.
  */
-export function assembleOriginalHarness(
-  source: string,
-  meta: HarnessMeta,
-  realm: HarnessRealm = {},
-): OriginalHarnessAssembly {
+export function assembleOriginalHarness(source: string, meta: HarnessMeta): OriginalHarnessAssembly {
   const flags = new Set(meta.flags ?? []);
   const raw = flags.has("raw");
   const async = flags.has("async");
@@ -611,89 +422,8 @@ export function assembleOriginalHarness(
   const strictRerun = decision.rerun;
 
   return {
-    primary: assembleVariant(source, meta, onlyStrict, raw, async, realm),
-    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async, realm) } : {}),
-    async,
-    raw,
-    ...(decision.rerun || decision.reason === "flagged" ? {} : { strictRerunSkipped: decision.reason }),
-  };
-}
-
-/**
- * (#3461) Assemble the SAME strata as {@link assembleOriginalHarness} but SPLIT
- * for the fast native-harness oracle: the harness prefix (to run natively, once)
- * is kept separate from the `bindingShim + body` compile unit. The primary /
- * optional strictRerun variant split mirrors {@link assembleOriginalHarness}
- * exactly (same `raw`/`async`/`onlyStrict`/`module`/`noStrict` gating), so the
- * fast lane keeps the honest lane's 1.7× body-compile multiplier — only the
- * harness bytes are lifted out of each compile.
- */
-export function assembleNativeHarness(source: string, meta: HarnessMeta): NativeHarnessAssembly {
-  const flags = new Set(meta.flags ?? []);
-  const raw = flags.has("raw");
-  const async = flags.has("async");
-  const onlyStrict = flags.has("onlyStrict");
-  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async, source));
-  const strictRerun = decision.rerun;
-
-  return {
-    primary: assembleNativeVariant(source, meta, onlyStrict, raw, async),
-    ...(strictRerun ? { strictRerun: assembleNativeVariant(source, meta, true, raw, async) } : {}),
-    async,
-    raw,
-    ...(decision.rerun || decision.reason === "flagged" ? {} : { strictRerunSkipped: decision.reason }),
-  };
-}
-
-function assembleLinkedVariant(source: string, strict: boolean): LinkedHarnessVariant {
-  const directive = strict ? '"use strict";\n' : "";
-  // (#6492 round 4) The honest assembler appends `ITERATOR_BINDING_PREAMBLE` —
-  // the "feature-gated local binding" stratum of `assembleVariant` — whenever
-  // the body mentions `Iterator` without declaring it. js2 has no global
-  // `Iterator` constructor, so WITHOUT this stratum `typeof Iterator` is
-  // `undefined` and every `class T extends Iterator` / `Iterator.prototype.*`
-  // row fails in a way the honest lane never sees (measured: 124 honest-pass /
-  // linked-fail rows under `built-ins/Iterator/`).
-  //
-  // It belongs to the BODY compile unit, not to the harness prefix, for two
-  // reasons that are the whole reason this is placed here: the honest
-  // assembler also emits it after the harness includes and immediately before
-  // the body (so a body-side declaration still wins — `needsIteratorBinding`
-  // declines then), and the harness prefix is the PROVIDER's cache key. Moving
-  // it into the prefix would fork the provider per-test and destroy the
-  // compile-once property the linked lane exists for.
-  const iteratorBinding = needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
-  return {
-    bodySource: directive + iteratorBinding + source,
-    body: iteratorBinding + source,
-    bodyLineOffset: lineCount(directive + iteratorBinding),
-    strict,
-  };
-}
-
-/**
- * (#3451) Split the authoritative Test262 assembly at the future static-link
- * boundary while preserving its variant rules exactly.
- *
- * The harness object is strict-neutral: strictness belongs to the beginning of
- * the body compilation unit, so primary and strict-rerun variants reuse the
- * same immutable harness object. Raw tests have no harness and bypass linking.
- */
-export function assembleLinkedHarness(source: string, meta: HarnessMeta): LinkedHarnessAssembly {
-  const flags = new Set(meta.flags ?? []);
-  const raw = flags.has("raw");
-  const async = flags.has("async");
-  const onlyStrict = flags.has("onlyStrict");
-  const decision = resolveStrictRerun(source, meta, raw ? "" : assemblePrefixIncludes(meta, async, source));
-  const strictRerun = decision.rerun;
-  const harnessParts = raw ? [] : harnessSourceParts(meta, async, source);
-  const harnessPrefix = raw ? "" : dedupeTopLevelFunctionDeclarations(harnessParts.map((part) => part.source).join(""));
-
-  return {
-    harnessPrefix,
-    harnessParts,
-    primary: assembleLinkedVariant(source, onlyStrict),
-    ...(strictRerun ? { strictRerun: assembleLinkedVariant(source, true) } : {}),
+    primary: assembleVariant(source, meta, onlyStrict, raw, async),
+    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async) } : {}),
     async,
     raw,
     ...(decision.rerun || decision.reason === "flagged" ? {} : { strictRerunSkipped: decision.reason }),

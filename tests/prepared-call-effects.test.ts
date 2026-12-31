@@ -32,6 +32,29 @@ it("maps an exact callee's return through reordered arguments", () => {
   expect(preparedReturnedArguments([caller]).get(caller)).toBeUndefined();
 });
 
+it("updates both uses of a forwarded argument when a callee changes", () => {
+  const id = ids.next("choose");
+  const choose = (first: boolean) => {
+    const b = new IrFunctionBuilder(id, [ref]);
+    const x = b.addParam("x", ref);
+    const y = b.addParam("y", ref);
+    b.openBlock();
+    b.terminate({ kind: "return", values: [first ? x : y] });
+    return b.finish();
+  };
+  const b = new IrFunctionBuilder(ids.next("forward"), [ref]);
+  const x = b.addParam("x", ref);
+  const y = b.addParam("y", ref);
+  b.openBlock();
+  const inner = b.emitCall(irUnitFuncRef(id), [x, y], ref);
+  const outer = b.emitCall(irUnitFuncRef(id), [x, inner], ref);
+  b.terminate({ kind: "return", values: [outer] });
+  const caller = b.finish();
+  for (const first of [true, false, true]) {
+    expect(preparedReturnedArguments([caller, choose(first)]).get(caller)).toBe(first ? 0 : 1);
+  }
+});
+
 it.each([true, false])("includes loop backedges and early returns (same argument %s)", (same) => {
   const b = new IrFunctionBuilder(ids.next("loop"), [ref]);
   const x = b.addParam("x", ref);

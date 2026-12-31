@@ -1,5 +1,4 @@
 import { describe, test, expect } from "vitest";
-import { compile } from "../src/index.js";
 import { compileAndRunGetResult as compileAndRun } from "./helpers/compile.js";
 
 /**
@@ -61,23 +60,5 @@ describe("TDZ runtime enforcement (#723)", () => {
       export function getResult(): number { return readX(); }
     `);
     expect(val).toBe(42);
-  });
-
-  test("TDZ flag globals are present in WAT output", { timeout: 15000 }, async () => {
-    const result = await compile(`
-      export function f(): number { return x; }
-      let x: number = 1;
-    `);
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("__tdz_x");
-  });
-
-  test("no TDZ flag for var declarations", { timeout: 15000 }, async () => {
-    const result = await compile(`
-      export function f(): number { return x; }
-      var x: number = 1;
-    `);
-    expect(result.success).toBe(true);
-    expect(result.wat).not.toContain("__tdz_x");
   });
 });

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { canonicalTypes } from "../../src/backend/wasmgc/program/canonical-gc-types.js";
-import { absoluteFuncIndex } from "../../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./absolute-func-index.js";
+import type { NeutralInstr, PlainInstr } from "../../src/wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../src/wasm/physical/module-reservations.js";
 import type { Instr, WasmModule } from "../../src/ir/types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import { PROP_ENTRY_FIELD } from "../../src/runtime/wasmgc/values/object-layouts.js";
@@ -9,7 +11,10 @@ import { indexPhysicalTypes } from "../../src/wasm/physical/type-layout.js";
 import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 
 /** Increment an exported counter on a diagnostic copy of a closed Prepared module. */
-export function counter(mod: WasmModule, name: string): Instr[] {
+export function counter(
+  mod: Pick<PhysicalModuleStorage<NeutralInstr | Instr>, "imports" | "globals" | "exports">,
+  name: string,
+): PlainInstr[] {
   if (mod.imports.some((entry) => entry.desc.kind === "global")) throw new Error("Expected no imported globals");
   const index = mod.globals.length;
   mod.globals.push({ name, type: { kind: "i32" }, mutable: true, init: [{ op: "i32.const", value: 0 }] });
@@ -20,25 +25,45 @@ export function counter(mod: WasmModule, name: string): Instr[] {
 type ProofKind = "identity" | "slot";
 export type ForcedCursorMiss = boolean | ProofKind;
 
+/** `ops` with the plain field read where a bag read first makes a pending function object (pending-function-objects.ts). */
+function withPlainBagReads(ops: readonly Instr[]): Instr[] {
+  const plain: Instr[] = [];
+  for (let i = 0; i < ops.length; i++) {
+    const [owner, read, bag] = ops.slice(i, i + 3);
+    const made =
+      owner?.op === "local.tee" && read?.op === "struct.get" && read.fieldIdx === CLOSURE_BAG_FIELD_IDX
+        ? ops.findIndex((op, at) => at > i + 2 && op.op === "if")
+        : -1;
+    if (bag?.op !== "local.tee" || made < 0) plain.push(ops[i]!);
+    else {
+      plain.push(read!);
+      i = made;
+    }
+  }
+  return plain;
+}
+
 function methodSubtypeProbe(
   op: Extract<Instr, { op: "block" }>,
   entries: ReturnType<typeof indexPhysicalTypes>["entries"],
   canonical: ReturnType<typeof canonicalTypes>,
   sameValue: (call: Instr | undefined) => boolean,
 ) {
-  const [fast, method, rootTest] = op.body;
+  const probe = withPlainBagReads(op.body);
+  const [fast, method, rootTest] = probe;
   if (
     op.blockType.kind !== "empty" ||
-    op.body.length !== 19 ||
+    probe.length !== 19 ||
     fast?.op !== "block" ||
     fast.blockType.kind !== "empty" ||
-    fast.body.length !== 9 ||
     method?.op !== "local.get" ||
     rootTest?.op !== "ref.test"
   )
     return;
-  const [load, test, invert, miss, reload, cast, bag, save, hit] = fast.body;
+  const guard = withPlainBagReads(fast.body);
+  const [load, test, invert, miss, reload, cast, bag, save, hit] = guard;
   if (
+    guard.length !== 9 ||
     load?.op !== "local.get" ||
     load.index !== method.index ||
     test?.op !== "ref.test" ||
@@ -71,7 +96,7 @@ function methodSubtypeProbe(
     if (next === undefined) return;
     type = next;
     if (canonical[type] !== canonical[cast.typeIdx]) continue;
-    const [bagTest, bagCast, source, expected, fallback, negate, failed] = [op.body[9], ...op.body.slice(13)];
+    const [bagTest, bagCast, source, expected, fallback, negate, failed] = [probe[9], ...probe.slice(13)];
     if (bagTest?.op !== "ref.test") return;
     const parentIndex = parentOf(bagTest.typeIdx);
     if (parentIndex === undefined) return;

@@ -169,7 +169,7 @@ describe("#5361 — splice inserts spread ELEMENTS, not the spread source", () =
   });
 
   // standalone gap #8076: an array-literal spread argument is not expanded in push / Math.max
-  it.fails("expands an array-literal spread in push and Math.max too", () => {
+  it("expands an array-literal spread in push and Math.max too", () => {
     expect(exports.pushLength!()).toBe(3);
     expect(String(exports.pushJoin!())).toBe("a:x:y");
     expect(exports.maxSpread!()).toBe(5);

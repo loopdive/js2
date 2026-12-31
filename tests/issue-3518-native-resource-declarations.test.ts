@@ -1,15 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  declareNativeDecimalResources,
-  nativeDecimalReservations,
-} from "../src/backend/wasmgc/resources/native-decimal-binary64.js";
+import { declareNativeDecimalResources } from "../src/backend/wasmgc/resources/native-decimal-binary64.js";
 import { expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
-import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
-import { planNativeValueResources } from "../src/ir/prepared-program/program-physical-plan.js";
-import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import {
   declareNativeStringLiteralTypes,
   declareNativeStringLiteralResources,
@@ -21,19 +14,12 @@ import {
   declareNativeStringFlattenResources,
   reserveNativeStringFlattenResources,
 } from "../src/backend/wasmgc/resources/native-string-flatten.js";
-import {
-  declareNativeStringNumberResources,
-  reserveNativeStringNumberResources,
-} from "../src/backend/wasmgc/resources/native-string-number.js";
-import {
-  declareNativeValueResources,
-  reserveNativeValueResources,
-} from "../src/backend/wasmgc/resources/native-values.js";
+import { declareNativeStringNumberResources } from "../src/backend/wasmgc/resources/native-string-number.js";
+import { declareNativeValueResources } from "../src/backend/wasmgc/resources/native-values.js";
 import {
   executeNativeResourceRecipe,
   executeNativeResourceRecipeWithSignatures,
   preflightNativeResourceRecipe,
-  instantiateNativeDeclaredType,
   instantiateNativeDeclaredValType,
   compareNativeResourceDeclarationShape,
 } from "../src/backend/wasmgc/resources/native-resource-declarations.js";
@@ -41,15 +27,7 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../src/runtime/wasmgc/values/native-resource-declaration-types.js";
-import {
-  createStringDataType,
-  createAnyStringType,
-  createNativeStringType,
-  createConsStringType,
-  createHashedStringType,
-  createUtf8StringDataType,
-  createUtf8StringType,
-} from "../src/runtime/wasmgc/values/string-layouts.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 function fixture() {
   const module = createEmptyModule();
@@ -208,120 +186,6 @@ it("preserves canonical scalar brands and ref_extern, rejecting unsupported scal
   }
 });
 
-it("actual issued-plan scanner/value producers match their complete recipes", () => {
-  const { packet } = sourcePacket({ "./entry.ts": "export function main(): number { return 42; }" });
-  const program = requireProgram(prepareTypedIrProgram(packet, typedOptions));
-  const plan = planNativeValueResources(
-    program,
-    { backend: "wasmgc", target: "standalone" },
-    program.runtime[0]!,
-    "native-string",
-  );
-  const { tx, module } = fixture();
-  const strings = reserveNativeStringLiteralResources(tx, {
-    key: "s",
-    utf8Storage: false,
-    literals: [{ value: "", encoding: "wtf16" }],
-  });
-  const flatten = reserveNativeStringFlattenResources(tx, "flat", strings);
-  const scanner = reserveNativeStringNumberResources(tx, plan, flatten);
-  const values = reserveNativeValueResources(tx, plan, {
-    strings: { kind: "native-string", stringPack: strings, scanner },
-  });
-  const tokens = [
-    scanner.toNumber,
-    ...nativeDecimalReservations(scanner.decimal),
-    values.types.anyValue,
-    values.globals.undefined,
-    values.types.boxedNumber,
-    values.types.boxedBoolean,
-    values.functions.boxNumber,
-    values.functions.unboxNumber,
-    values.functions.isNumber,
-    values.functions.unboxNumberRest,
-  ];
-  const declarations = [
-    ...declareNativeStringNumberResources().declarations,
-    ...declareNativeDecimalResources("s").declarations,
-    ...declareNativeValueResources().declarations,
-  ];
-  expect(tokens.map((token) => token.key)).toStrictEqual(declarations.map((row) => row.key));
-  const types = new Map(
-    [...strings.types, ...tokens.filter((token) => token.kind === "type")].map((token) => [token.key, token]),
-  );
-  declarations.forEach((row, i) => {
-    const token = tokens[i]!;
-    if (token.kind === "type")
-      compareNativeResourceDeclarationShape(
-        tx,
-        row,
-        { key: token.key, space: "type", definition: token.object },
-        types,
-      );
-    else if (token.kind === "global") {
-      const { name, type, mutable } = token.object;
-      compareNativeResourceDeclarationShape(
-        tx,
-        row,
-        { key: token.key, space: "global", header: { name, type, mutable } },
-        types,
-      );
-    } else {
-      const signature = indexPhysicalTypes(module.types).entries[token.object.typeIdx]?.definition;
-      if (!signature || signature.kind !== "func") throw new Error("expected actual function signature");
-      compareNativeResourceDeclarationShape(
-        tx,
-        row,
-        {
-          key: token.key,
-          space: "function",
-          name: token.object.name,
-          signature: { params: signature.params, results: signature.results },
-        },
-        types,
-      );
-    }
-  });
-  const row = structuredClone(declarations[0]!);
-  if (row.space !== "function") throw new Error("expected scanner");
-  Object.assign(row.signature, { results: [{ kind: "i32" }] });
-  const signature = indexPhysicalTypes(module.types).entries[scanner.toNumber.object.typeIdx]!.definition;
-  if (signature.kind !== "func") throw new Error("expected actual scanner signature");
-  expect(() =>
-    compareNativeResourceDeclarationShape(
-      tx,
-      row,
-      {
-        key: scanner.toNumber.key,
-        space: "function",
-        name: scanner.toNumber.object.name,
-        signature: { params: signature.params, results: signature.results },
-      },
-      types,
-    ),
-  ).toThrow(/mismatch/);
-});
-
-it.each([false, true])("symbolic and numeric string constructors agree, utf8=%s", (utf8) => {
-  const { tx } = fixture();
-  const pack = reserveNativeStringLiteralTypes(tx, "s", utf8);
-  const l = pack.layout;
-  const expected = [
-    createStringDataType(),
-    createAnyStringType(),
-    createNativeStringType(l),
-    createConsStringType(l),
-    createHashedStringType(l),
-  ];
-  if (utf8) expected.push(createUtf8StringDataType(), createUtf8StringType(l));
-  expect(pack.types.map((token) => token.object)).toStrictEqual(expected);
-  const types = new Map(pack.types.map((token) => [token.key, token]));
-  declareNativeStringLiteralTypes("s", utf8).declarations.forEach((row, i) => {
-    if (row.space !== "type") throw new Error("expected type");
-    expect(instantiateNativeDeclaredType(tx, row.shape, types)).toStrictEqual(expected[i]);
-  });
-});
-
 it.each([false, true])(
   "captures complete private chunks, sharing and separate empty encodings, utf8=%s",
   (utf8Storage) => {
@@ -346,8 +210,8 @@ it.each([false, true])(
     expect(recipe.globals.map((row) => row.cacheKey)).toStrictEqual(inventory.globals.map((row) => row.cacheKey));
     expect(recipe.functions).toHaveLength(1);
     expect(recipe.functions[0]!.chunkKeys).toStrictEqual([
-      `u16:${"x".repeat(10000)}`,
-      `u16:${"x".repeat(10000)}`,
+      selectNativeStringLiteral(false, false, "x".repeat(10000)).key,
+      selectNativeStringLiteral(false, false, "x".repeat(10000)).key,
       "u16:x",
     ]);
     expect(inventory.functions[0]!.chunkGlobals[0] === inventory.functions[0]!.chunkGlobals[1]).toBe(true);

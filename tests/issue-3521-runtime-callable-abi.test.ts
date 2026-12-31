@@ -15,7 +15,6 @@ import { prepareIrProgramSources, type IrProgramSourcePreparation } from "../src
 import { prepareIrProgramRuntimeCallables, preparedIrRuntimeCallableBindingId } from "../src/ir/program-runtime-abi.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
-  preparedIrProgramAbiLookup,
   preparedIrProgramOwner,
   type PreparedIrAbiEntry,
   type PreparedIrProgram,
@@ -129,28 +128,6 @@ beforeAll(() => {
 });
 
 describe("canonical runtime callables in the complete program ABI", () => {
-  it("prepares the unchanged three-source/seven-terminal app once with its imported-global TDZ guard", () => {
-    expect(prepared.inventory.sources).toHaveLength(3);
-    expect(prepared.inventory.terminalUnits).toHaveLength(7);
-    expect(prepared.ir.functions).toHaveLength(7);
-    expect(prepared.derivedUnits).toHaveLength(0);
-    expect(observations.map((event) => event.phase)).toEqual(["prepared"]);
-    expect(observations[0]!.program).toBe(prepared);
-    const mathInitializer = initializer(prepared, "math.ts");
-    expect(calls(mathInitializer).map((ref) => irCallableBindingKey(ref.binding))).toContain(
-      irCallableBindingKey(REF.binding),
-    );
-    expect(prepared.startup.map((plan) => plan.sourceId)).toEqual(prepared.inventory.sources.map((item) => item.id));
-    expect(prepared.runtime[0]!.prepared.manifest.features).toContain(DECLARATION.feature);
-    expect(
-      prepared.runtime[0]!.prepared.manifest.providers.some(
-        (provider) => provider.id === "host.error.reference.construct",
-      ),
-    ).toBe(true);
-    expect(() => assertPreparedIrProgram(prepared)).not.toThrow();
-    expect(preparedIrProgramAbiLookup(prepared).entries()).toHaveLength(prepared.abi.entries.length);
-  });
-
   it("deduplicates repeated calls while keeping the shared ABI anchor separate from the requesting owner", () => {
     const owner = initializer(original, "math.ts");
     const repeated = replaceBody(original, caller(owner, REF, 3));

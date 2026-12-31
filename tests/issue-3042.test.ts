@@ -9,7 +9,6 @@ async function runStandaloneScript(source: string): Promise<void> {
     target: "standalone",
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    inferModuleStrictArguments: false,
   });
   expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
   expect(result.imports).toEqual([]);

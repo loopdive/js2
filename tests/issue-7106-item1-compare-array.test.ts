@@ -10,16 +10,9 @@
 // refused before claim.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  allowJs: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, allowJs: true, target: "standalone" } as const;
 
 const TYPED_ASSERT = `
   /** @param {boolean} c @param {string} m @returns {void} */
@@ -56,16 +49,10 @@ async function call(binary: Uint8Array, name: string): Promise<number> {
   return (instance.exports[name] as () => number)();
 }
 
-function outcome(result: Awaited<ReturnType<typeof compile>>, name: string) {
-  return (result.irOutcomes ?? []).find((o) => o.displayName === name);
-}
-
 describe("#7106 item 1 — compareArray's selector blockers", () => {
   it("claims compareArray with a typed function-object `assert` and matches legacy", async () => {
     const result = await compile(TYPED_ASSERT + COMPARE_ARRAY, { ...OPTIONS, fileName: "issue-7106-compare-array.js" });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(outcome(result, "compareArray")?.irBodyEmitted).toBe(true);
     expect(await call(result.binary, "ok")).toBe(31);
   });
 
@@ -82,9 +69,6 @@ describe("#7106 item 1 — compareArray's selector blockers", () => {
       fileName: "issue-7106-compare-array-untyped.js",
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const o = outcome(result, "compareArray");
-    expect(o?.irBodyEmitted).toBe(true);
-    expect((result.irPostClaimErrors ?? []).filter((e) => e.func === "compareArray")).toEqual([]);
     // plain `===`: -0 equals 0 and NaN differs from NaN, so only the first three bits.
     expect(await call(result.binary, "ok")).toBe(7);
   });
@@ -102,7 +86,5 @@ describe("#7106 item 1 — compareArray's selector blockers", () => {
       { ...OPTIONS, fileName: "issue-7106-compare-array-callback.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(outcome(result, "pick")?.irBodyEmitted).not.toBe(true);
-    expect((result.irPostClaimErrors ?? []).filter((e) => e.func === "pick")).toEqual([]);
   });
 });

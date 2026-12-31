@@ -5,17 +5,31 @@
 //
 //     import { __cjs_load as __cjs_dep0 } from "./x";
 //     var __cjs_module = null;
-//     function __cjs_body(module, exports) { …const x = __cjs_dep0();… }
+//     function ${COMMONJS_BODY}(module, exports) { …const x = __cjs_dep0();… }
 //     export function __cjs_load() { … }
 //
 // So a module runs when Node runs it, a cycle sees the exports so far, and importers get the final `module.exports`.
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
-import { type RequireCall, type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
+import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
+import {
+  type RequireCall,
+  type UnsupportedUse,
+  type WrapperNames,
+  wrapperNames,
+  memberName,
+} from "./cjs-wrapper-names.js";
+import {
+  isDeleteOperand,
+  isJsPropertyDeclarationTarget,
+  isStoredInto,
+  isStoreTarget,
+} from "./shared/binding-writes.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
-import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
+import { jsonInitializer } from "./shared/json-initializer.js";
 import { ts } from "./ts-api.js";
 
 interface TextEdit {
@@ -24,12 +38,23 @@ interface TextEdit {
   readonly text: string;
 }
 
+/** The CommonJS file that a program runs as its main one, as one of its files sees it. */
+export interface MainModule {
+  readonly isThisFile: boolean;
+  /** Its guest filename, where the program has guest paths. */
+  readonly filename: string | undefined;
+}
+
 /** Which modules a CommonJS file's text is linked to. */
 export interface CommonJsLinks {
   /** The specifiers the graph has a module for. */
   readonly linked: ReadonlySet<string>;
-  /** Whether `require.main` is undefined, as in a program whose entry is an ES module. */
-  readonly entryIsEsModule: boolean;
+  /** What `require.main` is. Undefined where nothing runs a CommonJS file as the main one. */
+  readonly main?: MainModule;
+  /** This file starts in an unmodified realm before any other user module can run. */
+  readonly freshModule?: boolean;
+  /** Guest filenames in a WASI command or a project with an instance-local filesystem. */
+  readonly paths?: { readonly filename: string; readonly resolve: (relative: string) => string | undefined };
 }
 
 /** `base`, or a longer name that the file's text does not have. */
@@ -63,7 +88,10 @@ export class Aborts {
   /** `use` replaced by an abort. */
   edit({ node, isCallee, what }: UnsupportedUse): TextEdit {
     const abort = isCallee ? this.name(what) : this.call(what);
-    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? `${node.getText()}: ${abort}` : abort);
+    const { parent } = node;
+    if (ts.isShorthandPropertyAssignment(parent)) return replacement(node, `${node.getText()}: ${abort}`);
+    const isExportedName = ts.isExportSpecifier(parent) && !parent.propertyName;
+    return replacement(node, isExportedName ? `${abort} as ${node.getText()}` : abort);
   }
 }
 
@@ -86,11 +114,13 @@ export function requireFunction(
   uses: RequireUses,
   loaders: ReadonlyMap<string, string>,
   aborts: Aborts,
+  closedModuleAlias = false,
 ): string {
   if (!uses.passesRequire) return `function ${name}(id) {\n  ${MISSING_MODULE}}\n`;
   const isOneOf = (specifiers: readonly string[]) =>
     specifiers.map((specifier) => `id === ${JSON.stringify(specifier)}`).join(" || ");
   const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
+  if (closedModuleAlias) return `function ${name}(id) {\n${loads.join("")}  ${MISSING_MODULE}}\n`;
   const missing = [...requiredSpecifiers(uses)].filter((specifier) => !loaders.has(specifier));
   const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
   return `function ${name}(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
@@ -151,8 +181,87 @@ export function linkRequireCalls(
   return { loaders, imports, edits };
 }
 
+/**
+ * The global `process`, for a file that reads it. No target has the global: it is the default export of Node's module,
+ * as there (`node-library/shipped-modules.ts`).
+ */
+export const PROCESS_IMPORT = `import process from "node:process";\n`;
+
+/** These uses were already checked against lexical bindings by wrapperNames.
+ * Only replace a whole resolve call when the sole argument cannot have effects. */
+function pathRead(
+  { what, node, isCallee }: UnsupportedUse,
+  paths: CommonJsLinks["paths"],
+  stableResolver: boolean,
+): TextEdit | undefined {
+  if (!paths) return;
+  if (what === "__filename" || what === "__dirname") {
+    // Deleting a binding and deleting the value of a string literal give different results.
+    if (isDeleteOperand(node)) return;
+    const value =
+      what === "__filename" ? paths.filename : paths.filename.slice(0, paths.filename.lastIndexOf("/")) || "/";
+    const text = JSON.stringify(value);
+    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? what + ": " + text : text);
+  }
+  if (
+    what !== "require.resolve" ||
+    !stableResolver ||
+    !isCallee ||
+    !ts.isPropertyAccessExpression(node) ||
+    ts.isOptionalChain(node)
+  )
+    return;
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 1) return;
+  const arg = call.arguments[0]!;
+  if (!ts.isStringLiteral(arg) || !/^\.\.?\//.test(arg.text) || arg.text.includes("\\")) return;
+  const path = paths.resolve(arg.text);
+  return path === undefined ? undefined : replacement(call, JSON.stringify(path));
+}
+
+export function wrapperEdits(names: WrapperNames, paths: CommonJsLinks["paths"], aborts?: Aborts): TextEdit[] {
+  // A non-call use may replace or delete the wrapper's resolve property.
+  const stableResolver =
+    !names.passesRequire && !names.unsupported.some(({ what, isCallee }) => what === "require.resolve" && !isCallee);
+  const edits: TextEdit[] = [];
+  for (const use of names.unsupported) {
+    const edit = pathRead(use, paths, stableResolver) ?? aborts?.edit(use);
+    if (edit) edits.push(edit);
+  }
+  return edits;
+}
+
+/** `require.main === module` answered, its filename where it has one; an abort for its other members. */
+function mainEdits(
+  { mainReads, comparesModule }: WrapperNames,
+  main: MainModule | undefined,
+  aborts: Aborts,
+): TextEdit[] {
+  return mainReads.map((read) => {
+    const parent = read.parent as ts.Expression;
+    const equals = comparesModule(read);
+    if (equals !== undefined) return replacement(parent, String(equals === (main?.isThisFile === true)));
+    if (!main) return replacement(read, "(void 0)");
+    const member = memberName(parent);
+    const isChanged = member !== undefined && (isStoreTarget(parent) || isDeleteOperand(parent));
+    if (main.filename === undefined || isChanged || (member !== undefined && member !== "filename"))
+      return replacement(read, aborts.call("require.main of a CommonJS entry"));
+    const filename = JSON.stringify(main.filename);
+    return member ? replacement(parent, filename) : replacement(read, `({ filename: ${filename} })`);
+  });
+}
+
+/** The text of a CommonJS entry that stays an ES module, with its reads of `require.main` answered. */
+export function withMainAnswered(source: ts.SourceFile, main: MainModule | undefined): string {
+  const names = source.text.includes("require") ? wrapperNames(source) : undefined;
+  if (!names?.mainReads.length) return source.text;
+  const aborts = new Aborts(source);
+  const text = applyEdits(source.text, mainEdits(names, main, aborts));
+  return [text, ...aborts.functions.values()].join("\n");
+}
+
 /** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
-function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJsLinks) {
+function linkSource(source: ts.SourceFile, { linked, main, freshModule, paths }: CommonJsLinks) {
   const names = wrapperNames(source);
   const aborts = new Aborts(source);
   const calls = linkRequireCalls(source, names.requires, new Map(linked.entries()), "require");
@@ -162,15 +271,13 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJs
   const edits = [
     ...thisEdits,
     ...calls.edits,
-    ...names.unsupported.map((use) => aborts.edit(use)),
-    ...names.mainReads.map((read) =>
-      replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
-    ),
+    ...wrapperEdits(names, paths, aborts),
+    ...mainEdits(names, main, aborts),
   ];
   const leavesRequire = names.keepsRequire || !names.requires.every(({ specifier }) => loaders.has(specifier));
-  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts) : "";
-  // No target has the global: it is the default export of Node's module, as there (`node-library/shipped-modules.ts`).
-  if (names.readsProcess) imports.push(`import process from "node:process";\n`);
+  const closed = names.moduleAlias === "closed" || (freshModule === true && names.moduleAlias === "fresh");
+  const requireText = leavesRequire ? requireFunction("require", names, loaders, aborts, closed) : "";
+  if (names.readsProcess) imports.push(PROCESS_IMPORT);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
     text: applyEdits(source.text, edits),
@@ -213,14 +320,14 @@ export function loadedCommonJs(
       ? ""
       : `import { __cjs_link } from ${JSON.stringify(cycleSpecifier)};\n__cjs_link(__cjs_load);\n`;
   return `${prelude}${link}var __cjs_module = null;
-function __cjs_body(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
+function ${COMMONJS_BODY}(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
 ${text}
 }
 export function __cjs_load() {
   if (__cjs_module === null) {
     __cjs_module = ${module};
     try {
-      __cjs_body(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
+      ${COMMONJS_BODY}(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
     } catch (error) {
       __cjs_module = null;
       throw error;
@@ -244,26 +351,15 @@ export function __cjs_load() {
 }
 `;
 
-/** Whether JSON text is valid and means the same as a literal, which takes a key `__proto__` for the prototype. */
-function isLiteralJson(text: string): boolean {
-  let hasProtoKey = false;
-  try {
-    JSON.parse(text, (key) => void (hasProtoKey ||= key === "__proto__"));
-  } catch {
-    return false;
-  }
-  return !hasProtoKey;
-}
-
 /**
  * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
  * TypeScript importer can read any member.
  */
 export function jsonLoader(json: string): string {
-  const text = json.trim();
-  return `let __cjs_value;
+  const { helpers, value } = jsonInitializer(json.replace(/^\uFEFF/, ""));
+  return `${helpers}let __cjs_value;
 export function __cjs_load() {
-  return (__cjs_value ??= ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`});
+  return (__cjs_value ??= ${value});
 }
 `;
 }
@@ -272,11 +368,13 @@ export function __cjs_load() {
  * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. As in
  * Node, each is read once, when the file has run, and is undefined if it is no own property or its getter throws.
  */
-export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>): string {
+export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>, nodeMarker = false): string {
   const reads: string[] = [];
   const exported = ["__cjs_exports as default"];
+  // Node 23+ also names the snapshot itself, even if the object has an own property by this name.
+  if (nodeMarker) exported.push('__cjs_exports as "module.exports"');
   for (const name of names) {
-    if (name === "default") continue;
+    if (name === "default" || (nodeMarker && name === "module.exports")) continue;
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
     const variable = `__cjs_export${reads.length}`;
@@ -309,4 +407,27 @@ export function __cjs_load() {
   return __cjs_exports;
 }
 `;
+}
+
+/** The names that only a file has at its top which js2 made of a CommonJS module. */
+const COMMONJS_MARKS = [DEFAULT_EXPORT, LOADER_EXPORT];
+
+/**
+ * (#9710) Whether `name` is the `module` or `exports` that js2 gives a CommonJS module, in a file that puts nothing else
+ * in it: an object in every run.
+ */
+export function isModuleObject(name: ts.Identifier, checker: ts.TypeChecker): boolean {
+  if (name.text !== "module" && name.text !== "exports") return false;
+  const declarations = checker
+    .getSymbolAtLocation(name)
+    ?.declarations?.filter((of) => !isJsPropertyDeclarationTarget(of));
+  const [declaration, second] = declarations ?? [];
+  const file = name.getSourceFile();
+  if (!declaration || second || isStoredInto(file, name.text, ts.getNameOfDeclaration(declaration))) return false;
+  const owner = declaration.parent;
+  if (ts.isFunctionDeclaration(owner)) return owner.name?.text === COMMONJS_BODY;
+  return (
+    owner.parent.parent === file &&
+    COMMONJS_MARKS.some((mark) => checker.resolveName(mark, file, ts.SymbolFlags.Value, false))
+  );
 }

@@ -57,12 +57,12 @@ describe("the members a program gets", () => {
   });
 });
 
-/** Every file that fails, by directory: it needs another language, another calendar or a second realm. */
+/** Every file that fails, by directory: it needs another calendar or a second realm. */
 const LATER: Record<string, readonly string[]> = JSON.parse(
   readFileSync(new URL("./fixtures/intl402-later.json", import.meta.url), "utf8"),
 );
 
-describe("test262 in node, with Temporal, and English as the only language", () => {
+describe("test262 in node, with Temporal and all languages", () => {
   const libraries = `{ ${temporalGlobalLibrary()} }\n${linkedIntlLibrary()}`;
   it.each(Object.entries(LATER))(
     "%s",

@@ -1,15 +1,24 @@
 {
   "name": "@loopdive/js2",
-  "version": "0.72.0",
+  "version": "0.73.0",
   "description": "Direct AOT compilation from JavaScript and TypeScript to WebAssembly GC",
   "license": "Apache-2.0",
   "exports": {
     ".": "./dist/index.js",
     "./runtime": "./dist/runtime.js",
-    "./optimize": "./dist/optimize.js"
+    "./optimize": "./dist/optimize.js",
+    "./threads": "./dist/threads.js"
   },
   "publish": {
-    "include": ["dist/**/*.js", "dist/**/*.d.ts", "README.md", "LICENSE", "package.json", "jsr.json"],
+    "include": [
+      "dist/**/*.js",
+      "dist/**/*.d.ts",
+      "README.md",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "package.json",
+      "jsr.json"
+    ],
     "exclude": ["!dist"]
   }
 }

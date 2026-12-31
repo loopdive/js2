@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
 import { walkInstructions } from "../wasm/model/instruction-walk.js";
+import type { MemoryDef } from "../wasm/model/module-records.js";
+import { type FinishedModule, unpacked } from "./finished-module.js";
+import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import type {
   BlockType,
   FieldDef,
@@ -12,6 +15,9 @@ import type {
   WasmModule,
 } from "../ir/types.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
+
+const memoryLimits = ({ min, max, shared }: MemoryDef): string =>
+  [min, ...(max === undefined ? [] : [max]), ...(shared ? ["shared"] : [])].join(" ");
 
 // (#1916 S3) Debug-WAT func-handle resolution. Instruction immediates may hold
 // stable func handles (STABLE_FUNC_BASE + ordinal) whose raw magnitude is not
@@ -118,7 +124,8 @@ export function escapeWatString(s: string): string {
 }
 
 /** Emit a WAT text representation of the IR module */
-export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> }): string {
+export function emitWat(program: FinishedModule, opts?: { onlyFunctions?: Set<string> }): string {
+  const mod = gcProgram(unpacked(program));
   const lines: string[] = [];
   const indent = (depth: number) => "  ".repeat(depth);
   const explicit = mod.types.some((type) => type.kind === "rec");
@@ -159,7 +166,7 @@ export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> })
           : imp.desc.kind === "table"
             ? `(table ${imp.desc.min} ${imp.desc.max ?? ""} ${imp.desc.elementType})`
             : imp.desc.kind === "memory"
-              ? `(memory ${imp.desc.min}${imp.desc.max !== undefined ? ` ${imp.desc.max}` : ""})`
+              ? `(memory ${memoryLimits(imp.desc)})`
               : `(tag (type ${imp.desc.typeIdx}))`;
     lines.push(`${indent(1)}(import "${escapeWatString(imp.module)}" "${escapeWatString(imp.name)}" ${desc})`);
   }
@@ -178,13 +185,7 @@ export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> })
 
   // Memories
   if (mod.memories) {
-    for (const mem of mod.memories) {
-      if (mem.max !== undefined) {
-        lines.push(`${indent(1)}(memory ${mem.min} ${mem.max})`);
-      } else {
-        lines.push(`${indent(1)}(memory ${mem.min})`);
-      }
-    }
+    for (const memory of mod.memories) lines.push(`${indent(1)}(memory ${memoryLimits(memory)})`);
   }
 
   // Elements
@@ -226,12 +227,13 @@ export function emitWat(mod: WasmModule, opts?: { onlyFunctions?: Set<string> })
 
   // Exports
   for (const exp of mod.exports) {
-    lines.push(`${indent(1)}(export "${escapeWatString(exp.name)}" (${exp.desc.kind} ${exp.desc.index}))`);
+    const index = exp.desc.kind === "func" ? resolveFuncIdx(exp.desc.index) : exp.desc.index;
+    lines.push(`${indent(1)}(export "${escapeWatString(exp.name)}" (${exp.desc.kind} ${index}))`);
   }
 
   // Start function (#907)
   if (mod.startFuncIdx !== undefined) {
-    lines.push(`${indent(1)}(start ${mod.startFuncIdx})`);
+    lines.push(`${indent(1)}(start ${resolveFuncIdx(mod.startFuncIdx)})`);
   }
 
   // Data segments (active, and passive since #4540, for linear memory)
@@ -546,6 +548,21 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "f32.store":
     case "f64.load":
     case "f64.store":
+    case "i32.atomic.load":
+    case "i64.atomic.load":
+    case "i32.atomic.store":
+    case "i64.atomic.store":
+    case "i32.atomic.rmw.add":
+    case "i32.atomic.rmw.cmpxchg":
+    case "i64.atomic.rmw.cmpxchg":
+    case "i32.atomic.load8_u":
+    case "i32.atomic.load16_u":
+    case "i32.atomic.store8":
+    case "i32.atomic.store16":
+    case "i32.atomic.rmw8.cmpxchg_u":
+    case "i32.atomic.rmw16.cmpxchg_u":
+    case "memory.atomic.notify":
+    case "memory.atomic.wait32":
       return `${instr.op} offset=${instr.offset} align=${1 << instr.align}`;
     // SIMD v128 instructions
     case "v128.const": {

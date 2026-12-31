@@ -37,33 +37,14 @@ import { describe, expect, it } from "vitest";
 
 // Side-effect import: registers the `flushLateImportShifts` codegen delegate
 // that `addUnionImports` requires (same pattern as the S5.0–S5.3 tests).
-import "../src/codegen/expressions.js";
-import { addUnionImports, createCodegenContext } from "../src/codegen/index.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
-import { ensureFmod } from "../src/codegen/fmod.js";
+
 import { FMOD_FN } from "../src/shared/contracts/number-remainder-helpers.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
 import { analyzeSource } from "../src/checker/index.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { repairStructTypeMismatches } from "../src/codegen/fixups.js";
-import { peepholeOptimize } from "../src/codegen/peephole.js";
-import { stackBalance } from "../src/codegen/stack-balance.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import {
-  irDynamic,
-  irVal,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
-  type IrFunction,
-  type IrLowerResolver,
-  type IrType,
-} from "../src/ir/index.js";
-import { makeDynamicLowering } from "../src/legacy/ir-bridge/integration.js";
-import { createEmptyModule } from "../src/ir/types.js";
-import type { FuncTypeDef } from "../src/ir/types.js";
+import { irDynamic, irVal, type IrFunction, type IrType } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-2949-s5-5-dyn-arith");
@@ -88,108 +69,6 @@ function irFromSource(src: string, paramTypes: readonly IrType[], returnType: Ir
 
 function instrKinds(fn: IrFunction): string[] {
   return fn.blocks.flatMap((b) => b.instrs.map((i) => i.kind));
-}
-
-// ---------------------------------------------------------------------------
-// Harness — real context, production handle, production encoder (S5.3 style)
-// ---------------------------------------------------------------------------
-
-function makeHostCtx(): CodegenContext {
-  const ctx = createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker, {});
-  // What preregisterDynamicSupport does for a host module carrying
-  // dyn.to_number / dyn.truthy: the classifier/box/__unbox_number/__is_truthy
-  // import family (arithmetic needs no extra host imports beyond it).
-  addUnionImports(ctx);
-  ensureFmod(ctx);
-  return ctx;
-}
-
-function resolverFor(ctx: CodegenContext): IrLowerResolver {
-  const dyn = makeDynamicLowering(ctx);
-  return {
-    resolveFunc: (ref) => {
-      const idx = ctx.funcMap.get(ref.name);
-      if (idx === undefined) throw new Error(`test resolver: unknown func ${ref.name}`);
-      return idx;
-    },
-    resolveGlobal: () => {
-      throw new Error("test resolver: no globals");
-    },
-    resolveType: () => {
-      throw new Error("test resolver: no type refs");
-    },
-    internFuncType: (t: FuncTypeDef) => addFuncType(ctx, t.params, t.results, t.name),
-    resolveDynamic: () => (dyn ? dyn.carrier : { kind: "externref" }),
-    resolveDynamicLowering: () => dyn,
-  };
-}
-
-function install(ctx: CodegenContext, fns: IrFunction[]): void {
-  const resolver = resolverFor(ctx);
-  for (const f of fns) {
-    const { func } = lowerIrFunctionToWasm(f, resolver);
-    const handle = mintDefinedFunc(ctx);
-    pushDefinedFunc(ctx, handle, func);
-    // Register by name so a later hand-built wrapper can `call` it (the gc
-    // runtime tests box an f64 into the carrier and call the from-ast fn).
-    ctx.funcMap.set(f.name, handle);
-    ctx.mod.exports.push({ name: f.name, desc: { kind: "func", index: handle } });
-  }
-}
-
-async function instantiateCtx(
-  ctx: CodegenContext,
-  env: Record<string, unknown> = {},
-): Promise<Record<string, (...args: unknown[]) => unknown>> {
-  repairStructTypeMismatches(ctx.mod);
-  peepholeOptimize(ctx.mod);
-  stackBalance(ctx.mod);
-  const binary = emitBinary(ctx.mod);
-  const jsString: Record<string, unknown> = {
-    concat: (a: string, b: string) => `${a}${b}`,
-    length: (s: string) => s.length,
-    equals: (a: unknown, b: unknown) => (a === b ? 1 : 0),
-    substring: (s: string, a: number, b: number) => s.substring(a, b),
-    charCodeAt: (s: string, i: number) => s.charCodeAt(i),
-    fromCharCode: (c: number) => String.fromCharCode(c),
-  };
-  const { instance } = await WebAssembly.instantiate(binary as BufferSource, {
-    env,
-    "wasm:js-string": jsString,
-  });
-  return instance.exports as Record<string, (...args: unknown[]) => unknown>;
-}
-
-// Realistic host import stubs — `__unbox_number` MUST mean `Number(v)` and
-// `__is_truthy` MUST mean JS truthiness (a `() => 0` fallback would silently
-// answer 0 for everything and hide the semantics under test).
-function hostEnvFor(ctx: CodegenContext): Record<string, unknown> {
-  const stub = (name: string): unknown => {
-    if (name.startsWith("__typeof_")) {
-      const t = name.slice("__typeof_".length);
-      // biome-ignore lint/suspicious/useValidTypeof: t derives from the import name.
-      return (v: unknown) => (typeof v === t ? 1 : 0);
-    }
-    switch (name) {
-      case "__box_number":
-        return (v: number) => v;
-      case "__box_boolean":
-        return (v: number) => Boolean(v);
-      case "__unbox_number":
-        return (v: unknown) => Number(v);
-      case "__unbox_boolean":
-        return (v: unknown) => (v ? 1 : 0);
-      case "__is_truthy":
-        return (v: unknown) => (v ? 1 : 0);
-      default:
-        return () => 0;
-    }
-  };
-  const env: Record<string, unknown> = {};
-  for (const imp of ctx.mod.imports) {
-    if (imp.module === "env" && imp.desc.kind === "func") env[imp.name] = stub(imp.name);
-  }
-  return env;
 }
 
 // ---------------------------------------------------------------------------

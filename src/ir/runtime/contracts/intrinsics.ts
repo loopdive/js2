@@ -64,6 +64,8 @@ export const EXTERN_BOUNDARY_RUNTIME_FEATURES = Object.freeze(["js.extern.is_und
 /** (#7354 D1) Dynamic-value feature rows, 1:1 with their intrinsic IDs. */
 export const DYNAMIC_VALUE_RUNTIME_FEATURES = Object.freeze([
   "js.value.as_string",
+  "js.value.emulate_undefined",
+  "js.value.emulates_undefined",
   "js.value.is_boolean",
   "js.value.is_function",
   "js.value.is_number",
@@ -88,8 +90,6 @@ export const INTRINSIC_RUNTIME_FEATURES = Object.freeze([
 
 export type PureMathRuntimeFeature = (typeof PURE_MATH_RUNTIME_FEATURES)[number];
 
-export type NumericCoercionRuntimeFeature = (typeof NUMERIC_COERCION_RUNTIME_FEATURES)[number];
-
 export type NumberBoundaryRuntimeFeature = (typeof NUMBER_BOUNDARY_RUNTIME_FEATURES)[number];
 
 export type BooleanBoundaryRuntimeFeature = (typeof BOOLEAN_BOUNDARY_RUNTIME_FEATURES)[number];
@@ -107,7 +107,5 @@ export type RuntimeFeature = (typeof INTRINSIC_RUNTIME_FEATURES)[number];
  * `Math.random` cannot accidentally enter through a stringly import name.
  */
 export const PURE_MATH_HOST_CAPABILITIES = Object.freeze([] as const);
-
-export type HostCapability = (typeof PURE_MATH_HOST_CAPABILITIES)[number];
 
 export type IntrinsicDefinition = CoreIntrinsicDefinition<RuntimeFeature>;

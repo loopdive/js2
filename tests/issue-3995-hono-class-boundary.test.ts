@@ -1,54 +1,37 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, compileProject } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import type { CompileResult } from "../src/index.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
+import { compileApart, compileFilesApart } from "./helpers/child-compile.js";
 
-async function run(source: string, exportName = "test"): Promise<unknown> {
-  const result = await compile(source, { platform: "web" });
-  if (!result.success) {
-    throw new Error(
-      `Compile failed:\n${result.errors.map((error) => `  L${error.line}: ${error.message}`).join("\n")}`,
-    );
-  }
-  const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+const WEB = { platform: "web", prefer: "quick-build" } as const;
+
+async function exportsOfWeb(result: CompileResult): Promise<Record<string, (...args: unknown[]) => unknown>> {
+  expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
+  const imports = buildCompiledImports(
+    result,
+    { dateNow: Date.now },
+    { pageAccess: "trusted", pageGlobals: { Response } },
+  );
+  const { instance } = await WebAssembly.instantiate(
+    result.binary as BufferSource,
+    imports as unknown as WebAssembly.Imports,
+  );
   imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
-  return (instance.exports as Record<string, (...args: unknown[]) => unknown>)[exportName]!();
+  return wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => unknown>;
 }
 
+async function run(source: string, exportName = "test"): Promise<unknown> {
+  return (await exportsOfWeb(await compileApart(source, WEB)))[exportName]!();
+}
+
+/** The answer of `test` in `./entry.js`. */
 async function runProject(files: Record<string, string>): Promise<unknown> {
-  const directory = mkdtempSync(join(tmpdir(), "js2-hono-async-project-"));
-  try {
-    for (const [name, source] of Object.entries(files)) writeFileSync(join(directory, name), source);
-    const result = await compileProject(join(directory, "entry.js"), {
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      platform: "web",
-      deferTopLevelInit: true,
-    });
-    if (!result.success) {
-      throw new Error(
-        `Compile failed:\n${result.errors.map((error) => `  L${error.line}: ${error.message}`).join("\n")}`,
-      );
-    }
-    const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    imports.setInstance?.(instance);
-    imports.__setInstance?.(instance);
-    instance.exports.__module_init?.();
-    return (instance.exports as Record<string, (...args: unknown[]) => unknown>).test!();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  const options = { ...WEB, allowJs: true, skipSemanticDiagnostics: true } as const;
+  return (await exportsOfWeb(await compileFilesApart(files, "./entry.js", options))).test!();
 }
 
 describe("#3995 Hono erased class boundary regressions", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("invokes a compiled prototype setter through an any-typed write", async () => {
+  it("invokes a compiled prototype setter through an any-typed write", async () => {
     expect(
       await run(`
         class ContextLike {
@@ -117,8 +100,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("appends every element from a runtime native array spread", async () => {
+  it("appends every element from a runtime native array spread", async () => {
     expect(
       await run(`
         type Route = [string, number];
@@ -263,8 +245,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("returns a Promise from a concise arrow IIFE instead of a default null", async () => {
+  it("returns a Promise from a concise arrow IIFE instead of a default null", async () => {
     expect(
       await run(`
         export async function test(): Promise<number> {
@@ -320,7 +301,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
   it("does not reclassify a linear await because of an unrelated synchronous guard", async () => {
     expect(
       await run(`
-        export function test(): number {
+        export function test(): Promise<number> {
           async function leaf(): Promise<number> {
             return 7;
           }
@@ -328,14 +309,13 @@ describe("#3995 Hono erased class boundary regressions", () => {
             if (depth < 0) return -1;
             return await leaf();
           }
-          return inner(1) as any as number;
+          return inner(1);
         }
       `),
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("resumes a recursive await nested in a conditional branch", async () => {
+  it("resumes a recursive await nested in a conditional branch", async () => {
     expect(
       await run(`
         export async function test(): Promise<number> {
@@ -349,8 +329,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps a conditionally recursive async sibling on its reserved Promise ABI", async () => {
+  it("keeps a conditionally recursive async sibling on its reserved Promise ABI", async () => {
     expect(
       await run(`
         export async function test(): Promise<number> {
@@ -367,8 +346,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps a forward sibling caller on the conditionally async callee's Promise ABI", async () => {
+  it("keeps a forward sibling caller on the conditionally async callee's Promise ABI", async () => {
     expect(
       await run(`
         export async function test(): Promise<number> {
@@ -385,8 +363,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("admits a conditional await owned by a top-level host-visible async function", async () => {
+  it("admits a conditional await owned by a top-level host-visible async function", async () => {
     expect(
       await run(`
         export async function test(): Promise<number> {
@@ -401,8 +378,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("awaits a dynamically stored middleware before recursive dispatch settles", async () => {
+  it("awaits a dynamically stored middleware before recursive dispatch settles", async () => {
     expect(
       await run(`
         type ContextLike = { finalized: boolean; response: number; phase: number };
@@ -448,8 +424,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("settles recursive middleware through try branches before its caller resumes", async () => {
+  it("settles recursive middleware through try branches before its caller resumes", async () => {
     expect(
       await run(`
         type ContextLike = { finalized: boolean; response: number; phase: number; error?: any };
@@ -514,8 +489,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("awaits a synchronous host Response through recursive middleware dispatch", async () => {
+  it("awaits a synchronous host Response through recursive middleware dispatch", async () => {
     expect(
       await run(`
         class ContextLike {
@@ -587,11 +561,10 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("awaits a synchronous host value through an imported recursive dispatcher", async () => {
+  it("awaits a synchronous host value through an imported recursive dispatcher", async () => {
     expect(
       await runProject({
-        "compose.js": `
+        "./compose.js": `
           export function compose(middleware, onError, onNotFound) {
             return (context, next) => {
               let index = -1;
@@ -624,7 +597,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
             };
           }
         `,
-        "middleware.js": `
+        "./middleware.js": `
           export function trailing() {
             return async function trailing2(context, next) {
               await next();
@@ -635,7 +608,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
             };
           }
         `,
-        "entry.js": `
+        "./entry.js": `
           import { compose } from "./compose.js";
           import { trailing } from "./middleware.js";
 
@@ -673,8 +646,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("awaits a conditionally recursive Promise inside an async IIFE", async () => {
+  it("awaits a conditionally recursive Promise inside an async IIFE", async () => {
     expect(
       await run(`
         async function leaf(depth: number): Promise<number> {
@@ -696,8 +668,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves an omitted captured option through an async closure resume", async () => {
+  it("preserves an omitted captured option through an async closure resume", async () => {
     expect(
       await run(`
         async function leaf(depth: number): Promise<number> {
@@ -720,46 +691,24 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(7);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("activates a dynamic const-call nested-await continuation", async () => {
-    const result = await compile(
-      `
-        declare function pending(): Promise<any>;
-
+  it("calls a method of what a constant function answers for an awaited value", async () => {
+    expect(
+      await run(`
+        const pending = async (value: any): Promise<any> => value;
+        let commits = 0;
         const consume = (value: any) => ({
           commit(): void {
             if (value === undefined) throw new Error("missing value");
+            commits += value;
           },
         });
-
-        const callback = async (): Promise<void> => {
-          consume(await pending()).commit();
-        };
-
-        export function test(): number {
-          return typeof callback === "function" ? 1 : 0;
+        const callback = async (): Promise<void> => { consume(await pending(6)).commit(); };
+        export async function test(): Promise<number> {
+          await callback();
+          return commits;
         }
-      `,
-      { platform: "web" },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.wat).toContain("__async_resume_fanon_");
-
-    const typedScalar = await compile(
-      `
-        declare function pending(): Promise<number>;
-        const consume = (value: number): void => { void value; };
-        const callback = async (): Promise<void> => {
-          consume(await pending());
-        };
-        export function test(): number {
-          return typeof callback === "function" ? 1 : 0;
-        }
-      `,
-      { platform: "web" },
-    );
-    expect(typedScalar.success, typedScalar.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(typedScalar.wat).not.toContain("__async_resume_fanon_");
+      `),
+    ).toBe(6);
   });
 
   it("invokes a path-extension predicate through a closure", async () => {
@@ -773,14 +722,13 @@ describe("#3995 Hono erased class boundary regressions", () => {
     ).toBe(1);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("commits a private router selection after a caught fallback", async () => {
+  it("commits a private router selection after a caught fallback", async () => {
     expect(
       await runProject({
-        "errors.js": `
+        "./errors.js": `
           export class UnsupportedPathError extends Error {}
         `,
-        "routers.js": `
+        "./routers.js": `
           import { UnsupportedPathError } from "./errors.js";
           export class RejectingRouter {
             name = "rejecting";
@@ -794,7 +742,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
             match(_method, _path) { return this.value; }
           }
         `,
-        "smart.js": `
+        "./smart.js": `
           import { UnsupportedPathError } from "./errors.js";
           export class SmartRouter {
             #routers = [];
@@ -831,7 +779,7 @@ describe("#3995 Hono erased class boundary regressions", () => {
             }
           }
         `,
-        "entry.js": `
+        "./entry.js": `
           import { RejectingRouter, WorkingRouter } from "./routers.js";
           import { SmartRouter } from "./smart.js";
           export function test() {

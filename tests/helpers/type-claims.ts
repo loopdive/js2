@@ -3,9 +3,12 @@
 // (#8869) Runs a program and compares the value of each expression with the type that the file analysis states for it. What the compiler
 // proves is left out, because it refuses some of the programs.
 import { createRequire } from "node:module";
+import typescript from "typescript";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
+import { canMeet, INDEX, NUMBERED } from "../../src/ir/analysis/object-flow/objects.ts";
 import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
+import { wrappedSource } from "../../scripts/lib/wrapped-source.mts";
 import { typeName } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
@@ -20,9 +23,12 @@ export interface Checked {
   readonly thrown?: unknown;
 }
 
+/** An internal function of the package, which js2's copy of the parser leaves out. */
+const { isExpressionNode } = typescript as unknown as { isExpressionNode(node: ts.Node): boolean };
+
 /** An expression that is computed, and not a name of something. */
 const isValue = (node: ts.Node): node is ts.Expression =>
-  (ts as unknown as { isExpressionNode(node: ts.Node): boolean }).isExpressionNode(node) &&
+  isExpressionNode(node) &&
   !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
   !ts.isParenthesizedExpression(node) &&
   !ts.isExpressionWithTypeArguments(node);
@@ -78,26 +84,16 @@ function calledWith(node: ts.Expression, value: unknown): { call: ts.CallExpress
     : undefined;
 }
 
-/** `source` with a call of `check` around each expression. */
-function instrument(source: string, stated: readonly { readonly node: ts.Node }[]): string {
-  const marks = stated.flatMap(({ node }, index) => [
-    { at: node.getStart(), length: node.getWidth(), text: `(__check(${index},(` },
-    { at: node.end, length: -node.getWidth(), text: ")))" },
-  ]);
-  // Where one ends, the next begins; and the longer one is outside.
-  marks.sort((a, b) => a.at - b.at || Math.sign(a.length) - Math.sign(b.length) || b.length - a.length);
-  let [out, from] = ["", 0];
-  for (const { at, text } of marks) {
-    out += source.slice(from, at) + text;
-    from = at;
-  }
-  return out + source.slice(from);
-}
+/** The names that keys such as `i` and `name + i` can have. */
+const isElement = (name: string): boolean => canMeet(INDEX, name) || canMeet(NUMBERED, name);
 
-/** What an object has that its layout does not say; before its constructor is done, fields can still be missing. */
+/**
+ * What an object has that its layout does not say; before its constructor is done, fields can still be missing. (#10187) A
+ * layout says nothing of elements, which a struct holds elsewhere.
+ */
 export function differsFrom({ fields }: SealedLayout, value: object, isDone: boolean): string | undefined {
   const own = Object.getOwnPropertyDescriptors(value);
-  const other = Object.keys(own).find((name) => !fields.some((field) => field.name === name));
+  const other = Object.keys(own).find((name) => !isElement(name) && !fields.some((field) => field.name === name));
   if (other) return `has the field ${other}`;
   for (const { name, type } of fields) {
     // Only its class can look at a private field.
@@ -164,7 +160,8 @@ export async function checkClaims(source: string): Promise<Checked> {
     return value;
   };
   // The exports are not needed to run a module.
-  const code = instrument(source, stated).replace(/^export (?:default |\{.*)?/gm, "");
+  const wraps = stated.map(({ node }, index) => ({ node, before: `(__check(${index},(`, after: ")))" }));
+  const code = wrappedSource(source, wraps).replace(/^export (?:default |\{.*)?/gm, "");
   const AsyncFunction = (async () => {}).constructor as FunctionConstructor;
   const names = ["__check", "require", "module", "exports"];
   const run = ts.isExternalModule(entryFile)

@@ -19,7 +19,7 @@ describe("#1510 for-await-of destructuring", () => {
     // `const [a, b, c]` declares fresh locals scoped to the loop body.
     // We export via captured outer state.
     const src = `
-      export function main(): number {
+      export async function main(): Promise<number> {
         let aOut: number = -1, cOut: number = -1, dOut: number = -1;
         const iterArr: number[][] = [[2, 4]];
         async function run(): Promise<void> {
@@ -29,19 +29,19 @@ describe("#1510 for-await-of destructuring", () => {
             dOut = d;
           }
         }
-        run();
+        await run();
         // a=2, c=4, d=13 (default — only 2 elements in inner array)
         return (aOut === 2 && cOut === 4 && dOut === 13) ? 1 : 0;
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(1);
+    expect(await exports.main()).toBe(1);
   });
 
   it("destructures array elements as assignment-target with defaults (typed)", async () => {
     // The previously-crashing case (#1510 root cause): boxed-capture with default.
     const src = `
-      export function main(): number {
+      export async function main(): Promise<number> {
         let v2: number = -1, vUndef: number = -1, vOob: number = -1;
         const iterArr: number[][] = [[2, 4]];
         async function run(): Promise<void> {
@@ -51,7 +51,7 @@ describe("#1510 for-await-of destructuring", () => {
           // param, overwriting the ref-cell.
           for await ([v2 = 10, vUndef = 13, vOob = 14] of iterArr) {}
         }
-        run();
+        await run();
         // expected: v2=2 (extracted), vUndef=4 (extracted — no undefined here),
         // vOob=14 (out-of-bounds → default fires).
         if (v2 === 2 && vUndef === 4 && vOob === 14) return 1;
@@ -59,12 +59,12 @@ describe("#1510 for-await-of destructuring", () => {
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(1);
+    expect(await exports.main()).toBe(1);
   });
 
   it("destructures with rest collecting all remaining elements", async () => {
     const src = `
-      export function main(): number {
+      export async function main(): Promise<number> {
         let okHead = 0, okRestLen = 0, okRest1 = 0, okRest2 = 0;
         const iterArr: any[] = [[1, 2, 3, 4]];
         async function run(): Promise<void> {
@@ -75,19 +75,19 @@ describe("#1510 for-await-of destructuring", () => {
             if (rest[1] === 3) okRest2 = 1;
           }
         }
-        run();
+        await run();
         return okHead + okRestLen + okRest1 + okRest2;
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(4);
+    expect(await exports.main()).toBe(4);
   });
 
   it("destructures a yielded sync iterator with rest", async () => {
     const src = `
       // The yielded value is a sync generator — destructuring must use the
       // iterator protocol, not indexed access (gen[0] would be undefined).
-      export function main(): number {
+      export async function main(): Promise<number> {
         let okLen = 0, okFirst = 0, okSecond = 0;
         function* g() { yield 10; yield 20; yield 30; }
         const iter: any[] = [g()];
@@ -98,12 +98,12 @@ describe("#1510 for-await-of destructuring", () => {
             if (rest[1] === 20) okSecond = 1;
           }
         }
-        run();
+        await run();
         return okLen + okFirst + okSecond;
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(3);
+    expect(await exports.main()).toBe(3);
   });
 
   it("accepts `in` inside for-await-of array-element initializer (parser)", async () => {
@@ -112,7 +112,7 @@ describe("#1510 for-await-of destructuring", () => {
     // (the loop is for-of, not for-in). This test compiles successfully
     // when the parser permits the `in` keyword inside the initializer.
     const src = `
-      export function main(): number {
+      export async function main(): Promise<number> {
         const iterArr: number[][] = [[]];
         async function run(): Promise<void> {
           // 'a' in {a: 1} is a no-throw expression; we just want this to parse.
@@ -120,11 +120,11 @@ describe("#1510 for-await-of destructuring", () => {
             void x;
           }
         }
-        run();
+        await run();
         return 1; // compilation success is the success criterion
       }
     `;
     const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(1);
+    expect(await exports.main()).toBe(1);
   });
 });

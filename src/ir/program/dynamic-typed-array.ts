@@ -10,9 +10,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import { lengthOfArrayLike, requireInBounds, whereImmutable } from "./dynamic-array-like.js";
 import type { PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { TYPED_LENGTH_PREFIX } from "../../runtime/contracts/realm-buffer-family.js";
+import { checkedIndex } from "./dynamic-number-steps.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { listedOrItself } from "./dynamic-iterable-list.js";
 import { ELEMENT_CONSTRUCTORS, requireContentType } from "./dynamic-typed-array-content.js";
@@ -114,16 +116,29 @@ function typedArrayConstruction(
 ): IrInstr[] {
   // GetPrototypeFromConstructor precedes iteration and buffer offset coercion, but follows ToIndex of a primitive length.
   const first = args[0];
-  const ofLength: Arm = (r) => {
+  const ofLength = (kind: CarrierKind, r: IrValueId) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, first, length), ...allocate(allocated(length)(element))(r)];
+    // Only strings and numbers can convert to an out-of-range primitive length.
+    const steps =
+      first !== undefined && (kind === "string" || kind === "number")
+        ? checkedIndex(b, instr, first, length, (message) => {
+            const [prefix, text] = [b.fresh(), b.fresh()];
+            return [
+              b.text(TYPED_LENGTH_PREFIX, prefix),
+              ...b.stringOf(instr, first, text, [kind]),
+              b.concat(prefix, text, message),
+            ];
+          })
+        : toIndex(b, instr, first, length);
+    return [...steps, ...allocate(allocated(length)(element))(r)];
   };
-  if (first === undefined) return ofLength(result);
+  if (first === undefined) return ofLength("undefined", result);
   return b.answeringProxies.kindChain(
     instr,
     first,
     result,
-    (kind, r) => (IS_OBJECT[kind] ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(r)),
+    (kind, r) =>
+      IS_OBJECT[kind] ? allocate((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(kind, r),
     b.kinds.kindsOf(first),
     CARRIER,
   );
@@ -173,8 +188,9 @@ export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: 
  * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `name` on `object` into the Boolean `result`: where
  * `object` is a TypedArray and `name` an index or a canonical numeric string (`js.object.typed-array-key` answers an
  * index, -1 for one past the elements), the conversion of `value` first, then the element write, which ignores an
- * invalid index; else `ordinary`. The realm's `js.object.set` writes a Number to a Number element itself, so where
- * every element is one a value that is a Number is `ordinary`'s.
+ * invalid index, (#9725) or `false` before both where its buffer is immutable; else `ordinary`. The realm's
+ * `js.object.set` writes a Number to a Number element itself, so where every element is one a value that is a Number is
+ * `ordinary`'s.
  */
 export function typedArrayElementWrite(
   b: ObjectStaticBuilders,
@@ -187,9 +203,13 @@ export function typedArrayElementWrite(
 ): IrInstr[] {
   if (!holdsFamily(b.program, "bigintArray") && b.kinds.kindsOf(value).every((kind) => kind === "number"))
     return ordinary(result);
-  const writeAt =
-    (index: IrValueId): Arm =>
-    (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
+  const writeAt = (index: IrValueId): Arm =>
+    whereImmutable(
+      b,
+      object,
+      (r) => [booleanConst(false, r)],
+      (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)],
+    );
   if ("index" in name) {
     const typed = b.fresh();
     return [

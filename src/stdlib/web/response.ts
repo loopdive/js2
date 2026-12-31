@@ -3,7 +3,7 @@
 import { Body, takeContent } from "./body.js";
 import { Headers, immutableHeaders } from "./headers.js";
 import { normalUrl } from "./url.js";
-import { argumentCount, defineClass, isObject, text } from "./values.js";
+import { argumentCount, globalClass, isObject, text } from "./values.js";
 
 interface ResponseOptions {
   readonly status?: number;
@@ -105,4 +105,4 @@ class Response extends Body {
   }
 }
 
-defineClass(Response);
+Object.defineProperty(globalThis, "Response", globalClass(Response));

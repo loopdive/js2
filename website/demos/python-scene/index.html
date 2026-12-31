@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — A 3D scene in Python</title>
+    <meta
+      name="description"
+      content="Edit the Python code of a 3D scene while it runs. js2 compiles it to WebAssembly in your browser, and WebGPU draws it."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>A 3D scene in Python</h1>
+      <p>
+        Change the Python code while the scene runs. js2 compiles it to WebAssembly here in your browser, and the new
+        version goes on where the old one was. There is no Python interpreter and no server behind this page.
+      </p>
+    </header>
+
+    <main>
+      <p class="facts">
+        Open this example in the playground in
+        <a id="play-python" href="../../playground/?example=python/3d/swarm.py">Python</a>
+        or
+        <a id="play-js" href="../../playground/?example=js/3d/swarm.js">JavaScript</a>
+        .
+      </p>
+      <div id="scene" style="margin-top: 16px"></div>
+
+      <section>
+        <h2>How it works</h2>
+        <p>
+          The program is ordinary Python with type annotations, and regular Python runs the same file. Its list
+          <code>things</code>
+          holds the balls or boxes, and
+          <code>labels</code>
+          the texts. For each frame the page calls the function
+          <code>update</code>
+          and hands the list to WebGPU. The texts are HTML elements on top of the picture, so you can select them.
+        </p>
+        <p>
+          A new version starts beside the running one. It takes over the places and speeds of the things and then
+          replaces it. Code that does not compile leaves the old version running, and the page stops a program that
+          never ends.
+        </p>
+      </section>
+
+      <section>
+        <h2>What this does not show</h2>
+        <ul>
+          <li>
+            js2 compiles a part of Python: numbers, strings, lists, classes, loops, and the
+            <code>math</code>
+            module. This page cannot import others.
+          </li>
+          <li>The renderer and the page are JavaScript and WGSL. Only the scene is Python.</li>
+          <li>The first visit loads the compiler, about 2 MB.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The source is in
+        <a href="https://github.com/loopdive/js2/tree/main/website/demos/python-scene">website/demos/python-scene</a>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

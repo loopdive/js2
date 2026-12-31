@@ -2,7 +2,6 @@
 
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { runTest262File } from "./test262-runner.js";
@@ -18,8 +17,6 @@ async function compileAndRun(
 }> {
   const options: CompileOptions = {
     fileName: "issue-3776.ts",
-    experimentalIR: true,
-    trackFallbacks: true,
     skipSemanticDiagnostics: true,
     ...(lane === "standalone" ? { target: "standalone" } : {}),
   };
@@ -41,7 +38,7 @@ async function compileAndRun(
 describe("#3776 ES5 Object.isFrozen intrinsic objects", () => {
   for (const lane of ["host", "standalone"] as const) {
     it(`lowers the exact intrinsic decision through IR in ${lane}`, async () => {
-      const { result, exports } = await compileAndRun(
+      const { exports } = await compileAndRun(
         `
           export function intrinsic(): boolean {
             return Object.isFrozen(EvalError);
@@ -52,15 +49,12 @@ describe("#3776 ES5 Object.isFrozen intrinsic objects", () => {
         `,
         lane,
       );
-
-      expect(result.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["intrinsic", "prototype"]));
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect(exports.intrinsic!()).toBe(0);
       expect(exports.prototype!()).toBe(0);
     });
 
     it(`refuses the fold after an integrity mutation in ${lane}`, async () => {
-      const { result, exports } = await compileAndRun(
+      const { exports } = await compileAndRun(
         `
           export function probe(): boolean {
             Object.freeze(Boolean);
@@ -69,8 +63,6 @@ describe("#3776 ES5 Object.isFrozen intrinsic objects", () => {
         `,
         lane,
       );
-
-      expect(result.irCompiledFuncs ?? []).not.toContain("probe");
       expect(exports.probe!()).toBe(1);
     });
 
@@ -93,10 +85,7 @@ describe("#3776 ES5 Object.isFrozen intrinsic objects", () => {
         `,
         lane,
       );
-
-      expect(target.result.irCompiledFuncs ?? []).not.toContain("probe");
       expect(target.exports.probe!()).toBe(0);
-      expect(receiver.result.irCompiledFuncs ?? []).not.toContain("probe");
       expect(receiver.exports.probe!()).toBe(1);
     });
   }

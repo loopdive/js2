@@ -1,23 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A class of the program as a type: its instances are the structs that JavaScript's sealed classes use too. */
-import { irClassTypeRef } from "../../ir/abi-bindings.js";
-import {
-  IR_CLASS_SHAPE_CELL,
-  type IrClassFieldDescriptor,
-  type IrClassShape,
-  type IrType,
-} from "../../ir/core/types.js";
+import type { IrClassFieldDescriptor, IrType } from "../../ir/core/types.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
+import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
+import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { EXTERNREF, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
+import { EXTERNREF, OBJECT, ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
 
 /** The special methods whose meaning this frontend knows, and what they return. */
-const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
+export const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
   ["__init__", "None"],
+  ["__lt__", "bool"],
   ["__str__", "str"],
   ["__repr__", "str"],
+  ...NUMBER_METHODS,
 ]);
 
 /** The field for `InstanceType.addHolder`. */
@@ -27,8 +25,10 @@ export class InstanceType extends ReferenceType {
   /** An instance or None, which is the null reference: CPython does not check an annotation, so every value can be None. */
   readonly irType: IrType;
   /** An instance that is surely one. */
-  readonly present: Extract<IrType, { kind: "class" }>;
+  readonly present: StructTypes["present"];
   private readonly fields = new Map<string, ValueType>();
+  /** Where `__init__` first assigns the fields that nothing declares (`places.ts`). */
+  private readonly places = new Map<string, Node>();
   /** The struct's fields. They grow while `__init__` is translated, before the first instance is made. */
   private readonly layout: IrClassFieldDescriptor[] = [];
   private readonly contents: IrType[] = [];
@@ -39,18 +39,9 @@ export class InstanceType extends ReferenceType {
     classId: IrClassId,
   ) {
     super();
-    const { name } = definition;
-    const typeRef = irClassTypeRef(classId, name);
-    this.irType = { kind: "val", val: { kind: "ref_null", typeIdx: 0 }, typeRef };
-    const shape: IrClassShape = {
-      [IR_CLASS_SHAPE_CELL]: true,
-      classId,
-      className: name,
-      fields: this.layout,
-      methods: [],
-      constructorParams: this.contents,
-    };
-    this.present = { kind: "class", shape };
+    const { irType, present } = structTypes(classId, definition.name, this.layout, this.contents);
+    this.irType = irType;
+    this.present = present;
   }
 
   /**
@@ -82,6 +73,10 @@ export class InstanceType extends ReferenceType {
     return this.fields.get(name);
   }
 
+  placeOf(field: string): Node | undefined {
+    return this.places.get(field);
+  }
+
   /** What the class itself declares. */
   defineMembers(): void {
     const { fields, methods } = this.definition;
@@ -89,10 +84,16 @@ export class InstanceType extends ReferenceType {
     for (const method of methods) this.checkSpecial(method);
   }
 
+  /** The field that `__init__` first assigns at `at`: what else the program assigns to it can change its type. */
+  defineOpenField(name: string, type: ValueType, at: Node): void {
+    this.defineField(name, type, at);
+    this.places.set(name, at);
+  }
+
   defineField(name: string, type: ValueType, at: Node): void {
     if (name.startsWith("__")) refuse(`the field '${name}' is not supported`, at);
     if (this.knows(name)) refuse(`the field '${name}' is declared twice`, at);
-    if (this.method(name)) refuse(`'${name}' is a field and a method`, at);
+    if (this.hasMethod(name)) refuse(`'${name}' is a field and a method`, at);
     const storage = ownStorage(type);
     this.fields.set(name, type);
     this.layout.push({ name, type: storage });
@@ -103,19 +104,67 @@ export class InstanceType extends ReferenceType {
   private checkSpecial(definition: FunctionDefinition): void {
     const { name } = definition;
     if (!name.startsWith("__")) return;
-    const result = SPECIAL_METHODS.get(name) ?? refuse(`the method '${name}' is not supported`, definition);
-    const { parameters, returns } = this.method(name)!;
-    if (returns !== result) refuse(`${name} has to return ${result}`, definition);
-    if (result === "str" && parameters.length > 1) refuse(`${name} takes the instance alone`, definition);
+    if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
+    // The version for instances needs the fields, so `special` checks it.
+    if (name === "__init__" || !this.isUntyped(name)) this.checkSignature(this.method(name)!);
+  }
+
+  private checkSignature({ definition, parameters, returns }: PythonFunction): void {
+    const { name } = definition;
+    const result = SPECIAL_METHODS.get(name);
+    // A direct obj.__int__() can return anything. Check the result at conversion time.
+    if (
+      result &&
+      !NUMBER_METHODS.has(name) &&
+      returns !== result &&
+      (typeof returns === "string" || definition.returns)
+    )
+      refuse(`${name} has to return ${result}`, definition);
+    if (name === "__lt__" && (parameters.length !== 2 || parameters[1] !== this))
+      refuse(`${name} takes the instance and another ${this}`, definition);
+    if (name !== "__init__" && name !== "__lt__" && parameters.length > 1)
+      refuse(`${name} takes the instance alone`, definition);
+  }
+
+  hasMethod(name: string): boolean {
+    return this.module.definition(methodName(this.definition.name, name)) !== undefined;
   }
 
   method(name: string): PythonFunction | undefined {
     return this.module.function(methodName(this.definition.name, name));
   }
 
+  /** A special method, which Python calls with instances of the class. */
+  special(name: string): PythonFunction | undefined {
+    if (!this.isUntyped(name)) return this.method(name);
+    const own = methodName(this.definition.name, name);
+    const { parameters } = this.module.definition(own) as FunctionDefinition;
+    const types = parameters.map(({ annotation }) => (annotation ? this.module.typeOf(annotation) : this));
+    const found = this.module.version(own, types);
+    this.checkSignature(found);
+    return found;
+  }
+
+  /** Whether the program leaves out types of the method `name`. */
+  private isUntyped(name: string): boolean {
+    return this.module.isUntyped(methodName(this.definition.name, name));
+  }
+
+  /** Whether the class has no annotation at all. */
+  get isPlain(): boolean {
+    const { fields, methods } = this.definition;
+    const isPlain = ({ parameters: [, ...others], returns }: FunctionDefinition): boolean =>
+      !returns && !others.some(({ annotation }) => annotation);
+    return !fields.length && methods.every(isPlain);
+  }
+
   /** What reads or writes a field of a foreign class. */
   accessor(kind: "get" | "set", field: string): PythonFunction | undefined {
     return this.method(`${kind} ${field}`);
+  }
+
+  override get key(): string {
+    return `${this.module.name}.${this}`;
   }
 
   override toString(): string {

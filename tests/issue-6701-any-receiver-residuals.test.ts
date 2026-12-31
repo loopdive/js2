@@ -12,6 +12,7 @@
 //     `__apply_closure` nor `__call_fn_method_<n>` packed one.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(src: string, js = false): Promise<unknown> {
   const opts: Record<string, unknown> = { target: "standalone" };
@@ -20,8 +21,8 @@ async function runStandalone(src: string, js = false): Promise<unknown> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = new WebAssembly.Module(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = new WebAssembly.Instance(mod, {});
-  return (exports as { test: () => unknown }).test();
+  const instance = new WebAssembly.Instance(mod, r.importObject);
+  return wrapCompiledExports(r, instance).test!();
 }
 
 const ID = `function id(v: any): any { return v; }`;

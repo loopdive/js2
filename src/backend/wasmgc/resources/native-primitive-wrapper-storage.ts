@@ -247,33 +247,6 @@ export function fillNativePrimitiveWrapperStorageResources(
   owner.filled = true;
 }
 
-/** All ten functions are filled; the self-checks compare the stateful bodies again. No broader provider grant. */
-export function requireCompletedNativePrimitiveWrapperStorage(
-  tx: PhysicalModuleReservations,
-  pack: NativePrimitiveWrapperStorageReservations,
-  expectedPlan: NativePrimitiveWrapperStoragePlan,
-  expectedDependencies: NativePrimitiveWrapperStorageDependencies,
-): NativePrimitiveWrapperStorageReservations {
-  requireNativePrimitiveWrapperStorageReservations(tx, pack, expectedPlan, expectedDependencies);
-  const owner = owners.get(pack)!;
-  if (!owner.filled) fail("missing canonical fill");
-  owner.functions.forEach((token) => tx.assertCompletedReservation(token));
-  if (preparedValidationEnabled() && owner.dependencies.layoutDependencies.realmState) {
-    const canonical = definitions(tx, owner);
-    owner.functions.forEach((token, index) => {
-      const expected = canonical[index]!;
-      if (
-        preparedIrDataMismatch(
-          { locals: token.object.locals, body: token.object.body },
-          { locals: expected.locals, body: tx.storedBody(expected.body) },
-        )
-      )
-        fail("noncanonical stateful wrapper body");
-    });
-  }
-  return pack;
-}
-
 export function nativePrimitiveWrapperStorageReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativePrimitiveWrapperStorageReservations,

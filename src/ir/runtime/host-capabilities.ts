@@ -76,7 +76,6 @@ import {
   type RuntimeHostCapabilityExportRecord,
   type RuntimeHostCapabilityRecord,
   type HostCallbackExceptionPolicy,
-  type ResolvedRuntimeHostCapabilityFuncFamilyRow,
 } from "../../runtime/contracts/host-capability-schema.js";
 export {
   RUNTIME_HOST_CAPABILITY_FUNC_IDS,
@@ -103,7 +102,6 @@ export type {
   RuntimeHostCapabilityValueType,
   RuntimeHostCapabilityFuncModule,
   RuntimeHostCapabilityGlobalModule,
-  RuntimeHostCapabilityKind,
   RuntimeHostCapabilityFieldScheme,
   RuntimeHostCapabilityGlobalField,
   RuntimeHostCapabilityFuncFamilyFieldScheme,
@@ -119,7 +117,6 @@ export type {
   RuntimeHostCapabilityExportRecord,
   RuntimeHostCapabilityRecord,
   HostCallbackExceptionPolicy,
-  ResolvedRuntimeHostCapabilityFuncFamilyRow,
 } from "../../runtime/contracts/host-capability-schema.js";
 
 const RUNTIME_HOST_CAPABILITY_ID_SET: ReadonlySet<string> = new Set(RUNTIME_HOST_CAPABILITY_IDS);
@@ -129,10 +126,6 @@ const RUNTIME_HOST_CAPABILITY_FUNC_FAMILY_ID_SET: ReadonlySet<string> = new Set(
 );
 const RUNTIME_HOST_CAPABILITY_GLOBAL_ID_SET: ReadonlySet<string> = new Set(RUNTIME_HOST_CAPABILITY_GLOBAL_IDS);
 const RUNTIME_HOST_CAPABILITY_EXPORT_ID_SET: ReadonlySet<string> = new Set(RUNTIME_HOST_CAPABILITY_EXPORT_IDS);
-
-export function isRuntimeHostCapabilityId(value: string): value is RuntimeHostCapabilityId {
-  return RUNTIME_HOST_CAPABILITY_ID_SET.has(value);
-}
 
 /** Runtime twin of the func half of the id union (the `host-callable` domain). */
 export function isRuntimeHostCapabilityFuncId(value: string): value is RuntimeHostCapabilityFuncId {
@@ -846,79 +839,6 @@ export function resolveRuntimeHostCapabilityRecord(
   const found = records.find((candidate) => candidate.capability === capability);
   if (!found) throw new Error(`host capability catalog does not define ${capability}`);
   assertCanonicalRuntimeHostCapabilityRecord(found);
-  return found;
-}
-
-/**
- * Resolve one selected FAMILY id at one arity, fail-closed on misses, kind and
- * range. This is the ONLY place a family's physical field name is derived; no
- * consumer may rebuild `prefix + arity` itself.
- */
-export function resolveRuntimeHostCapabilityFuncFamilyRecord(
-  records: readonly RuntimeHostCapabilityRecord[],
-  capability: RuntimeHostCapabilityFuncFamilyId,
-  arity: number,
-): ResolvedRuntimeHostCapabilityFuncFamilyRow {
-  const found = resolveRuntimeHostCapabilityRecord(records, capability);
-  if (found.kind !== "func-family") {
-    throw new Error(`host capability ${capability} is not a host capability family`);
-  }
-  const { min, max, repeat } = found.params;
-  if (!Number.isSafeInteger(arity) || arity < min || (max !== null && arity > max)) {
-    throw new Error(
-      `host capability family ${capability} does not cover arity ${String(arity)} (${min}..${max ?? "unbounded"})`,
-    );
-  }
-  return Object.freeze({
-    module: found.module,
-    field: `${found.field.prefix}${arity}`,
-    // (#3526 F3-S2) `leading ++ repeat x arity`. The fixed prefix comes first
-    // because that is the physical order the retired host-call fallback
-    // registered (callee, this, then the args).
-    params: Object.freeze([...(found.params.leading ?? []), ...Array.from({ length: arity }, () => repeat)]),
-    results: found.results,
-  });
-}
-
-/**
- * (#3526 F2-S8) Resolve one selected GLOBAL ID, fail-closed on both misses and
- * kind — the exact twin of {@link resolveRuntimeHostCapabilityFuncRecord}.
- *
- * {@link resolveRuntimeHostCapabilityRecord} is deliberately kind-AGNOSTIC (the
- * manifest freeze publishes records of every kind through it), so a consumer
- * that wants a global — the string-literal storage seam is the first — needs
- * its own guard rather than reusing the func one, whose whole job is to refuse
- * exactly this kind. A global record carries a field SCHEME rather than a field
- * name, because the field IS the literal.
- */
-export function resolveRuntimeHostCapabilityGlobalRecord(
-  records: readonly RuntimeHostCapabilityRecord[],
-  capability: RuntimeHostCapabilityGlobalId,
-): RuntimeHostCapabilityGlobalRecord {
-  const found = resolveRuntimeHostCapabilityRecord(records, capability);
-  if (found.kind !== "global") {
-    throw new Error(`host capability ${capability} is not a global host capability`);
-  }
-  return found;
-}
-
-/**
- * (#3526 F3-S2) Resolve one selected EXPORT ID, fail-closed on both misses and
- * kind — the twin of {@link resolveRuntimeHostCapabilityGlobalRecord}.
- *
- * An export row carries a `name`/`alias` pair and a publication gate where a
- * func row carries a module and a field, so a consumer that wants an export
- * needs its own guard rather than reusing the func one, whose whole job is to
- * refuse exactly this kind.
- */
-export function resolveRuntimeHostCapabilityExportRecord(
-  records: readonly RuntimeHostCapabilityRecord[],
-  capability: RuntimeHostCapabilityExportId,
-): RuntimeHostCapabilityExportRecord {
-  const found = resolveRuntimeHostCapabilityRecord(records, capability);
-  if (found.kind !== "export") {
-    throw new Error(`host capability ${capability} is not an export host capability`);
-  }
   return found;
 }
 

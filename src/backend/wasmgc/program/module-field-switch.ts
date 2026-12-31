@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -13,6 +13,19 @@ const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const local = (op: NeutralInstr | undefined, i: number) => op?.op === "local.get" && op.index === i;
 const minimumCases = 6;
 const maximumCases = 32;
+
+// A forwarded value may be observed after the switch. Keep both instructions.
+function forwards(store: NeutralInstr | undefined, load: NeutralInstr | undefined) {
+  return store?.op === "local.set" && local(load, store.index);
+}
+
+function caseBranch(branch: NeutralInstr | undefined) {
+  if (branch?.op !== "if" || branch.then[0]?.op !== "i32.const") return;
+  const type = branch.blockType;
+  if (type.kind === "empty") {
+    if (branch.then.length === 2 && branch.then[1]?.op === "local.set") return branch;
+  } else if (type.kind === "val" && type.type.kind === "i32" && branch.then.length === 1) return branch;
+}
 
 /** The original chain is replayable on a miss because every preceding read
  * had a non-null live data payload and every comparison was object identity.
@@ -67,73 +80,77 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage<Neutral
     )
       return;
     at += 7;
-    const saved = ops[at];
-    const save = !direct && saved?.op === "local.set" ? saved : undefined;
+    if (owner.index === subject.index || scratch.index === subject.index) return;
+    let operands: NeutralInstr[] = [subject];
+    let right = scratch.index;
     if (!direct) {
-      if (!save || !local(ops[at + 2], save.index)) return;
-      at += 3;
+      const save = ops[at];
+      if (save?.op !== "local.set" || save.index === subject.index) return;
+      right = save.index;
+      const start = at;
+      at += 2; // local.set value, local.get subject
+      const relay = ops[at];
+      if (relay?.op === "local.set") {
+        if (relay.index === right || relay.index === subject.index || !forwards(relay, ops[at + 1])) return;
+        at += 2;
+      }
+      if (!local(ops[at], right)) return;
+      operands = [get(scratch.index), ...ops.slice(start, at)];
+      at++;
     }
-    const test = ops[at],
-      branch = ops[at + 1];
-    if (!calls(test, identity) || branch?.op !== "if" || branch.blockType.kind !== "empty" || branch.then.length !== 2)
-      return;
-    const [key, result] = branch.then;
-    if (key?.op !== "i32.const" || result?.op !== "local.set") return;
-    if ([owner.index, scratch.index, save?.index].some((i) => i === subject.index || i === result.index)) return;
+    const branch = caseBranch(ops[at + 1]);
+    if (!calls(ops[at], identity) || !branch) return;
     return {
       subject: subject.index,
-      result: result.index,
+      branch,
+      operands,
+      right,
       end: at + 2,
-      next: branch.else,
       prepare: [source, owner, ...ops.slice(valueStart, valueStart + 5)],
-      scratch: scratch.index,
-      save,
-      hit: branch.then,
     };
   }
   function chain(ops: NeutralInstr[], start: number) {
     const first = row(ops, start);
     if (!first) return;
-    const rows = [first];
-    for (let next = first.next; next?.length; ) {
-      const current = row(next, 0);
-      if (
-        !current ||
-        current.end !== next.length ||
-        current.subject !== first.subject ||
-        current.result !== first.result ||
-        rows.length === maximumCases
-      )
-        return;
-      rows.push(current);
-      next = current.next;
+    const rows = [{ ...first, tail: [] as NeutralInstr[] }];
+    const type = first.branch.blockType;
+    let rest = first.branch.else;
+    while (rest?.length) {
+      if (type.kind === "val" && rest.length === 1 && rest[0]?.op === "i32.const") break;
+      if (rows.length === maximumCases) return;
+      const current = row(rest, 0);
+      if (!current || current.subject !== first.subject || current.branch.blockType.kind !== type.kind) return;
+      const tail = rest.slice(current.end);
+      if (tail.length && !(type.kind === "val" && tail.length === 2 && forwards(tail[0], tail[1]))) return;
+      rows.push({ ...current, tail });
+      rest = current.branch.else;
     }
-    if (rows.length < minimumCases) return;
+    if (rows.length < minimumCases || (type.kind === "val" && !rest?.length)) return;
     const subject = get(first.subject);
     const object = { op: "object.is", type: slots.object } as const;
-    // Only the subject needs the object proof for strict equality. The
-    // other operand must be a live payload, never the null binder sentinel.
     const live = { op: "object.is", type: COMPARABLE_OBJECT } as const;
     const cast = { op: "object.as", type: COMPARABLE_OBJECT, nullable: true } as const;
     const eqz = { op: "i32.eqz" } as const;
-    const fast: NeutralInstr[] = [subject, object, eqz, miss];
-    for (const { prepare, scratch, save, hit } of rows) {
-      fast.push(
+    // Retain the original result flow. Each enclosing else adds one
+    // label between a failed payload check and the original chain.
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const { prepare, operands, right, branch, tail } = rows[i]!;
+      rest = [
         ...prepare,
         live,
         eqz,
-        miss,
-        ...(save ? [get(scratch), save] : []),
-        subject,
+        { op: "br_if", depth: i },
+        ...operands,
         cast,
-        get(scratch),
+        get(right),
         cast,
         { op: "object.same" },
-        ifEmpty([...hit, { op: "br", depth: 2 }]),
-      );
+        { ...branch, ...(rest ? { else: rest } : {}) },
+        ...tail,
+      ];
     }
-    fast.push({ op: "br", depth: 1 });
-    return { fast, end: first.end };
+    const fast: NeutralInstr[] = [subject, object, eqz, miss, ...rest!, { op: "br", depth: 1 }];
+    return { fast, type, end: first.end };
   }
   const functions = mod.functions.map((fn, i) => {
     if (!candidates.has(i)) return fn;
@@ -154,7 +171,7 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage<Neutral
         changed = true;
         out.push({
           op: "block",
-          blockType: empty,
+          blockType: match.type,
           body: [{ op: "block", blockType: empty, body: match.fast }, ...ops.slice(i, match.end)],
         });
         i = match.end - 1;

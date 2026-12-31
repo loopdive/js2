@@ -21,9 +21,9 @@ export async function measureStart(start) {
   return { cold, warm: (warm * 1000) / rounds };
 }
 
-/** What `worker.js` beside the page answers to `question`, in a worker of its own. */
-export function askWorker(question) {
-  const worker = new Worker("./worker.js", { type: "module" });
+/** What the worker `script`, else that beside the page, answers to `question`. Each question has a worker of its own. */
+export function askWorker(question, script = "./worker.js") {
+  const worker = new Worker(script, { type: "module" });
   const answer = new Promise((resolve, reject) => {
     worker.addEventListener("error", ({ message }) => reject(new Error(message || "the worker did not start")));
     worker.addEventListener("message", ({ data }) =>

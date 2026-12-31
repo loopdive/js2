@@ -4,28 +4,33 @@
  * TypeScript file becomes the JavaScript file TypeScript itself would emit, and what the compiler relies on is what it
  * proves from the values.
  */
+import { isJavaScriptSyntax } from "../shared/js-source-file.js";
 import { erasedModuleSyntax } from "../shared/module-requests.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
+import { isErased, isTypeOnly } from "../shared/type-only-syntax.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { planFixedWidthTypes } from "./fixed-width-types.js";
 import { appendHostEntries, dropReplacedExports, hostEntries } from "./host-functions.js";
 import { replaceChild, SourceEdits } from "./source-edits.js";
+import { type FindTypes, ownChecker } from "./own-checker.js";
+import { sourceProgram, type OwnProgram } from "./source-program.js";
 
 /**
  * `program` without its hints and with the conversions of its fixed-width types (#8930), and an error at each place that
  * cannot be given such a type. `parse` answers a file of the program as it is before a program binds it.
  */
 export function withoutTypeHints(
-  program: ts.Program,
+  program: OwnProgram,
   entry: string,
   host: ts.CompilerHost,
   parse: (source: ts.SourceFile) => ts.SourceFile,
-): { readonly program: ts.Program; readonly refusals: readonly ts.Diagnostic[] } {
-  const checker = program.getTypeChecker();
+  findTypes: FindTypes | undefined,
+): { readonly program: OwnProgram; readonly refusals: readonly ts.Diagnostic[] } {
   const sources = program.getSourceFiles().filter((source) => !source.isDeclarationFile);
-  const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const edited = new Map<string, ts.SourceFile>();
   const entrySource = program.getSourceFile(entry)!;
+  const checker = ownChecker(program, entrySource, findTypes);
+  const { edits: planned, refusals } = planFixedWidthTypes(checker, sources);
   const called = isTypeScript(entrySource) ? hostEntries(checker, entrySource) : [];
   for (const source of sources) {
     const edits = planned.get(source) ?? new SourceEdits();
@@ -41,12 +46,12 @@ export function withoutTypeHints(
   if (edited.size === 0) return { program, refusals };
   const getSourceFile = (name: string) => edited.get(name) ?? program.getSourceFile(name);
   return {
-    program: ts.createProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
+    program: sourceProgram(program.getRootFileNames(), program.getCompilerOptions(), { ...host, getSourceFile }),
     refusals,
   };
 }
 
-const isTypeScript = (source: ts.SourceFile): boolean => (source.flags & ts.NodeFlags.JavaScriptFile) === 0;
+const isTypeScript = (source: ts.SourceFile): boolean => !isJavaScriptSyntax(source);
 
 /** Takes the hints out of `file`, which no program has bound yet, but for `kept`. */
 function eraseTypeHints(file: ts.SourceFile, kept: ReadonlySet<ts.Node>): void {
@@ -82,26 +87,4 @@ const isAnnotated = (node: ts.Node): node is Annotated =>
 function erasedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isExpressionWithTypeArguments(node)) return ts.isHeritageClause(node.parent) ? undefined : node.expression;
   return unwrapTypeErasedExpression(node as ts.Expression);
-}
-
-const isTypeOnly = (node: ts.Node): boolean =>
-  ts.isInterfaceDeclaration(node) ||
-  ts.isTypeAliasDeclaration(node) ||
-  (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node));
-
-/** JavaScript has nothing in its place. */
-function isErased(node: ts.Node): boolean {
-  if (ts.isTypeNode(node)) return false;
-  if (isTypeOnly(node)) return true;
-  if (ts.isHeritageClause(node)) return node.token === ts.SyntaxKind.ImplementsKeyword;
-  if (ts.isParameter(node)) return ts.isIdentifier(node.name) && node.name.text === "this";
-  // The signature of an overload, an index signature.
-  if (ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body === undefined) return true;
-  const { modifiers } = node as { modifiers?: ts.NodeArray<ts.ModifierLike> };
-  return (
-    modifiers?.some(
-      ({ kind }) =>
-        kind === ts.SyntaxKind.DeclareKeyword || (kind === ts.SyntaxKind.AbstractKeyword && !ts.isClassLike(node)),
-    ) === true
-  );
 }

@@ -76,7 +76,6 @@
  * `.tmp/` — only the MEASUREMENTS are committed.
  */
 
-import "./lib/direct-path.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -625,82 +624,6 @@ async function main() {
     },
   };
 
-  // The dynamic tier, measured separately and NEVER blended into the numbers
-  // above: none of the corpus programs link it (they are typed, eval-free).
-  const qjs = join(REPO_ROOT, ".tmp", "quickjs-artifact", "libquickjs.wasm");
-  let dynamicTier = null;
-  if (existsSync(qjs)) {
-    const cw = join(WORK, "cwasm", "libquickjs.cwasm");
-    const ao = join(WORK, "aot", "libquickjs.aot");
-    sh(TOOLS.wasmtime, ["compile", qjs, "-o", cw], "wasmtime compile quickjs");
-    sh(TOOLS.wamrc, ["-o", ao, qjs], "wamrc quickjs");
-    dynamicTier = {
-      note: "The QuickJS boxed-tier artifact (#4236), built by scripts/quickjs-artifact/build.sh at -O2. Reported SEPARATELY and never blended with the corpus: no corpus program links it (all are typed and eval-free). This is what a program WITH a dynamic residue would additionally pay.",
-      source: ".tmp/quickjs-artifact/libquickjs.wasm",
-      buildInfo: JSON.parse(readFileSync(join(REPO_ROOT, ".tmp", "quickjs-artifact", "build-info.json"), "utf-8")),
-      size: {
-        "wasm-jit": sizes(qjs),
-        "wasmtime-aot": sizes(cw),
-        "wamr-aot": sizes(ao),
-      },
-    };
-
-    // The recommended route, exercised on the hardest input the project has.
-    // A recommendation that only survives 5 KB corpus programs would be worth
-    // very little: this links the WHOLE engine into one native executable and
-    // evaluates JavaScript in it. Needs a native wasm2c (see the TOOLS note).
-    const qjsC = join(WORK, "c", "qjs.c");
-    const w2c = spawnSync(TOOLS.wasm2c, [qjs, "-n", "qjs", "-o", qjsC], { encoding: "utf-8" });
-    if (w2c.status !== 0) {
-      dynamicTier.wasm2cNative = {
-        status: "FAILED",
-        detail: `${TOOLS.wasm2c} could not translate the engine: ${(w2c.stderr ?? "").split("\n")[0].slice(0, 200)}`,
-        note: "Recorded as a failure rather than dropped. If this is the npm `wabt` build, it is the known heap limit — build wabt natively.",
-      };
-    } else {
-      const qjsBin = join(WORK, "bin", "qjs-native");
-      sh(
-        TOOLS.cc,
-        [
-          "-O2",
-          "-fwrapv",
-          "-o",
-          qjsBin,
-          `-I${TOOLS.wasmRt}`,
-          `-I${join(WORK, "c")}`,
-          join(REPO_ROOT, "scripts", "native-aot-corpus", "qjs-driver.c"),
-          qjsC,
-          join(TOOLS.wasmRt, "wasm-rt-impl.c"),
-          join(TOOLS.wasmRt, "wasm-rt-mem-impl.c"),
-          "-lm",
-        ],
-        "cc (quickjs native)",
-      );
-      spawnSync("strip", [qjsBin]);
-      // Correctness first: it must actually evaluate JavaScript, not merely link.
-      const evalChecks = [
-        ["1+1", "2"],
-        ['[1,2,3].map(x=>x*7).join("-")', "7-14-21"],
-        ["JSON.stringify({a:1,b:[2,3]})", '{"a":1,"b":[2,3]}'],
-      ];
-      const evalResults = evalChecks.map(([src, want]) => {
-        const got = sh(qjsBin, [src], "quickjs native eval").stdout.trim();
-        if (got !== want) throw new Error(`quickjs native: ${src} -> ${got}, expected ${want}`);
-        return { src, got };
-      });
-      const qjsStartup = timeLanes({ "quickjs-native": { bin: qjsBin, args: ["1+1"] } }, runs);
-      dynamicTier.wasm2cNative = {
-        status: "ok",
-        note: "The whole engine linked into ONE self-contained native executable via the recommended route, evaluating real JavaScript. Nothing else ships alongside it. Startup includes instantiating a QuickJS runtime + context and evaluating `1+1`. The five wasi_snapshot_preview1 imports are implemented in scripts/native-aot-corpus/qjs-driver.c — about forty lines, no uvwasi, no WASI SDK at run time.",
-        generatedCBytes: statSync(qjsC).size,
-        size: sizes(qjsBin),
-        evalResults,
-        startup: qjsStartup["quickjs-native"],
-        execFloor: qjsStartup.execFloor,
-      };
-    }
-  }
-
   const artifact = {
     issue: 4544,
     part: "A",
@@ -730,8 +653,6 @@ async function main() {
       size: "Raw and gzip -9. The honest size for a lane is artifact + whatever must ship with it: see denominators.runtimeSizes. wasm2c-native ships nothing else, so its binary IS its shipped size.",
       correctness:
         "Every lane is re-run on a REAL argument and all four lane outputs must agree with each other AND with Node before any timing is recorded. Agreement is checked at 6 significant digits because iwasm's `-f` printer is lossy; raw per-lane outputs are kept in each program's `outputs`.",
-      dynamicTier:
-        "Measured separately. No corpus program links QuickJS (all are typed and eval-free), so the corpus numbers are what a normal program pays.",
     },
     toolchain: {
       wasmtime: toolVersion(TOOLS.wasmtime),
@@ -756,7 +677,6 @@ async function main() {
     runs,
     programs,
     denominators: { cFloor, execFloor, nodeFloor, runtimeSizes },
-    dynamicTier,
   };
 
   mkdirSync(dirname(outPath), { recursive: true });

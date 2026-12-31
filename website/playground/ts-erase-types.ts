@@ -16,7 +16,29 @@
 // back to `ts.transpileModule` (correct JS, shifted offsets, no hover mapping).
 // A silent wrong answer would be worse than an honest fallback.
 
-import type * as TS from "typescript";
+import type * as TS from "../../src/frontend/typescript-syntax/syntax.js";
+import { ts } from "../../src/frontend/typescript.js";
+
+/** Only unchanged offsets let the AST explorer link a parsed node back to the editor. */
+export function javascriptForAst(editorSource: string): { code: string; mapsToEditor: boolean } {
+  try {
+    const erased = eraseTypesPreservingOffsets(ts, editorSource, "playground.ts");
+    if (erased && !erased.unsupported) return { code: erased.code, mapsToEditor: true };
+  } catch {
+    // A malformed source can trip the eraser's AST walk; transpile instead.
+  }
+  try {
+    // ESNext leaves decorators in the input, which the compiled Acorn parser cannot read.
+    const out = ts.transpileModule(editorSource, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, removeComments: false },
+      reportDiagnostics: false,
+    });
+    return { code: out.outputText, mapsToEditor: false };
+  } catch {
+    // Give acorn the raw text and let it report the real syntax error.
+    return { code: editorSource, mapsToEditor: true };
+  }
+}
 
 /** Half-open [start, end) range in the original source. */
 type Span = [number, number];

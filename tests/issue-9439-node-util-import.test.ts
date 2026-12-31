@@ -12,6 +12,13 @@ import { runOnIrPath } from "./helpers/ir-path-program.js";
 describe("#9439 what a file takes of a module", () => {
   it.each([
     ["a default import by its members", `import util from "util"; util.inspect(util.types);`, ["inspect", "types"]],
+    ["a local function name", `import util from "util"; const f = function util() {}; util.types;`, ["types"]],
+    ["a local class name", `import util from "util"; const C = class util {}; util.types;`, ["types"]],
+    [
+      "a read in a named function",
+      `import util from "util"; const f = function inspect() { return util.types; };`,
+      ["types"],
+    ],
     ["a namespace by its members", `import * as util from "util"; util.inspect(1);`, ["inspect"]],
     ["named imports", `import { inspect as i, types } from "util";`, ["inspect", "types"]],
     ["the default by name", `import { default as util } from "util"; util.inspect(1);`, ["inspect"]],
@@ -75,9 +82,10 @@ describe("#9439 what comes with a member", () => {
 
   it("holds a file and a binding only for who asks for them", () => {
     const { files, bindings } = held("util", "types");
-    expect(files).toEqual(["internal/util", "internal/util/debuglog", "internal/util/types", "util"]);
+    expect(files).toEqual(["internal/util/types", "util"]);
     expect(bindings).not.toContain("config");
     expect(held("util", "inspect").files).toContain("internal/util/inspect");
+    expect(held("util", "debuglog").files).toContain("internal/util/debuglog");
   });
 
   it("holds of Node's files what the read members of `process` ask for", () => {

@@ -1,0 +1,212 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** A tensor of up to four dimensions: a to d are its sizes, ta to td the steps between its elements. */
+export const SHAPES = String.raw`
+#define SHAPE int a, int b, int c, int d
+#define STEPS(x) int x##a, int x##b, int x##c, int x##d
+`;
+
+/**
+ * What `torch` asks of `_kernels`, besides the memory (`../memory-kernels.ts`). Every element of a tensor has four bytes.
+ * The random numbers are PyTorch's for the same seed.
+ */
+export const TORCH_KERNELS = String.raw`
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+${SHAPES}#define EACH for (int i = 0; i < a; i++) for (int j = 0; j < b; j++) for (int k = 0; k < c; k++) for (int l = 0; l < d; l++)
+#define AT(x) x[i * x##a + j * x##b + k * x##c + l * x##d]
+
+void kernel_copy(int *to, const int *from, SHAPE, STEPS(to), STEPS(from)) { EACH AT(to) = AT(from); }
+void kernel_fill(float *to, float value, SHAPE, STEPS(to)) { EACH AT(to) = value; }
+void kernel_fill_int(int *to, int value, SHAPE, STEPS(to)) { EACH AT(to) = value; }
+void kernel_fill_where(float *to, const int *mask, float value, SHAPE, STEPS(to), STEPS(mask)) {
+  EACH if (AT(mask)) AT(to) = value;
+}
+
+void kernel_fill_int_where(int *to, const int *mask, int value, SHAPE, STEPS(to), STEPS(mask)) {
+  EACH if (AT(mask)) AT(to) = value;
+}
+
+/* The operators, in the order of the numbers that tensors.ts gives them. */
+#define COMBINE(result, operator) EACH *result++ = AT(one) operator AT(two)
+#define COMBINATIONS(type)                    \
+  switch (operator) {                         \
+    case 0: COMBINE(to, +); break;            \
+    case 1: COMBINE(to, -); break;            \
+    case 2: COMBINE(to, *); break;            \
+    case 3: COMBINE(to, /); break;            \
+    case 4: COMBINE(truth, <); break;         \
+    case 5: COMBINE(truth, <=); break;        \
+    case 6: COMBINE(truth, >); break;         \
+    case 7: COMBINE(truth, >=); break;        \
+    case 8: COMBINE(truth, ==); break;        \
+    case 9: COMBINE(truth, !=); break;        \
+  }
+static void combine_ints(int operator, int *to, const int *one, const int *two, SHAPE, STEPS(one), STEPS(two)) {
+  int *truth = to;
+  COMBINATIONS(int)
+}
+void kernel_combine(int operator, float *to, const float *one, const float *two, SHAPE, STEPS(one), STEPS(two)) {
+  int *truth = (int *)to;
+  if (operator >= 16) {
+    combine_ints(operator - 16, truth, (const int *)one, (const int *)two, a, b, c, d, onea, oneb, onec, oned, twoa, twob, twoc, twod);
+    return;
+  }
+  COMBINATIONS(float)
+}
+
+void kernel_count(int *to, int start, int count) {
+  for (int i = 0; i < count; i++) to[i] = start + i;
+}
+void kernel_lower_triangle(float *at, int rows, int columns) {
+  for (int row = 0; row < rows; row++)
+    for (int column = row + 1; column < columns; column++) at[row * columns + column] = 0;
+}
+
+/*
+ * PyTorch's own kernels, which clang has compiled (generated/pytorch-kernels.ts). With by_rows, the rows of b are the
+ * columns of the usual matrix product.
+ */
+void __pytorch_multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows, float *block);
+void __pytorch_softmax(float *to, const float *x, int rows, int n);
+void __pytorch_seed(double seed);
+double __pytorch_uniform_double(void);
+void __pytorch_uniform(float *to, int count, float from, float end);
+void __pytorch_normal(float *to, int count, double mean, double deviation);
+void __pytorch_gelu(float *to, const float *x, int count);
+void __pytorch_gelu_tanh(float *to, const float *x, int count);
+void __pytorch_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, float epsilon);
+
+static void multiply(float *to, const float *a, const float *b, int rows, int inner, int columns, int by_rows) {
+  char *start = kernel_mark();
+  __pytorch_multiply(to, a, b, rows, inner, columns, by_rows, kernel_allocate(8 * (inner + 1)));
+  kernel_reset(start);
+}
+void kernel_matmul(float *to, const float *a, const float *b, int rows, int inner, int columns) {
+  multiply(to, a, b, rows, inner, columns, 0);
+}
+void kernel_matmul_batch(float *to, const float *a, const float *b, int count, int rows, int inner, int columns) {
+  for (int i = 0; i < count; i++)
+    kernel_matmul(to + i * rows * columns, a + i * rows * inner, b + i * inner * columns, rows, inner, columns);
+}
+void kernel_linear(float *to, const float *x, const float *weight, const float *bias, int rows, int inner, int columns) {
+  multiply(to, x, weight, rows, inner, columns, 1);
+  if (bias)
+    for (int row = 0; row < rows; row++)
+      for (int column = 0; column < columns; column++) to[row * columns + column] += bias[column];
+}
+/* 0 for an index outside of the vocabulary. */
+int kernel_embedding(float *to, const int *indices, const float *weight, int count, int vocabulary, int size) {
+  for (int i = 0; i < count; i++) {
+    if (indices[i] < 0 || indices[i] >= vocabulary) return 0;
+    memcpy(to + i * size, weight + indices[i] * size, size * 4);
+  }
+  return 1;
+}
+void kernel_layer_norm(float *to, const float *x, const float *scale, const float *offset, int rows, int n, double epsilon) {
+  __pytorch_layer_norm(to, x, scale, offset, rows, n, epsilon);
+}
+
+static float largest(const float *x, int n) {
+  float most = x[0];
+  for (int i = 1; i < n; i++) if (x[i] > most) most = x[i];
+  return most;
+}
+void kernel_softmax(float *to, const float *x, int rows, int n) { __pytorch_softmax(to, x, rows, n); }
+/* The mean of the rows whose target is not ignored; 0 for a target that is no class. */
+int kernel_cross_entropy(float *to, const float *logits, const int *targets, int rows, int classes, int ignored) {
+  double loss = 0;
+  int count = 0;
+  for (int row = 0; row < rows; row++, logits += classes) {
+    if (targets[row] == ignored) continue;
+    if (targets[row] < 0 || targets[row] >= classes) return 0;
+    double most = largest(logits, classes), sum = 0;
+    for (int i = 0; i < classes; i++) sum += exp(logits[i] - most);
+    loss += log(sum) - (logits[targets[row]] - most);
+    count++;
+  }
+  *to = loss / count;
+  return 1;
+}
+
+void kernel_gelu(float *to, const float *x, int count) { __pytorch_gelu(to, x, count); }
+void kernel_gelu_tanh(float *to, const float *x, int count) { __pytorch_gelu_tanh(to, x, count); }
+void kernel_relu(float *to, const float *x, int count) {
+  for (int i = 0; i < count; i++) to[i] = x[i] > 0 ? x[i] : 0;
+}
+void kernel_exponentials(float *at, int count) {
+  for (int i = 0; i < count; i++) at[i] = expf(at[i]);
+}
+
+/* batch heads, each with rows queries on columns keys of size numbers and values of width numbers. */
+void kernel_attention(float *to, const float *queries, const float *keys, const float *values, int batch, int rows,
+                      int columns, int size, int width, int causal) {
+  float scale = 1 / sqrtf(size);
+  char *start = kernel_mark();
+  float *weights = kernel_allocate(rows * columns);
+  for (int head = 0; head < batch; head++) {
+    multiply(weights, queries, keys, rows, size, columns, 1);
+    for (int row = 0; row < rows; row++)
+      for (int i = 0; i < columns; i++)
+        weights[row * columns + i] = causal && i > row ? -INFINITY : weights[row * columns + i] * scale;
+    kernel_softmax(weights, weights, rows, columns);
+    kernel_matmul(to, weights, values, rows, columns, width);
+    to += rows * width;
+    queries += rows * size;
+    keys += columns * size;
+    values += columns * width;
+  }
+  kernel_reset(start);
+}
+
+/* The k largest of each row, the largest first. */
+void kernel_topk(float *values, int *indices, const float *from, int rows, int n, int k) {
+  for (int row = 0; row < rows; row++, values += k, indices += k, from += n)
+    for (int i = 0; i < n; i++) {
+      int place = i < k ? i : k;
+      while (place > 0 && from[i] > values[place - 1]) {
+        if (place < k) {
+          values[place] = values[place - 1];
+          indices[place] = indices[place - 1];
+        }
+        place--;
+      }
+      if (place < k) {
+        values[place] = from[i];
+        indices[place] = i;
+      }
+    }
+}
+
+void kernel_manual_seed(double seed) { __pytorch_seed(seed); }
+void kernel_uniform(float *at, int count, float from, float to) { __pytorch_uniform(at, count, from, to); }
+void kernel_normal(float *at, int count, double mean, double deviation) {
+  __pytorch_normal(at, count, mean, deviation);
+}
+/*
+ * One sample of each row: the largest quotient of a weight and an exponential number. 1 for a weight that is none, 2 for
+ * a row without weights.
+ */
+int kernel_multinomial(int *to, const float *weights, int rows, int n) {
+  for (int row = 0; row < rows; row++) {
+    float sum = 0;
+    for (int i = 0; i < n; i++) {
+      float weight = weights[row * n + i];
+      if (!(weight >= 0 && weight <= 3.4028234663852886e38f)) return 1;
+      sum += weight;
+    }
+    if (sum <= 0) return 2;
+  }
+  for (int row = 0; row < rows; row++, weights += n) {
+    float most = -1;
+    for (int i = 0; i < n; i++) {
+      float quotient = weights[i] / (float)-log1p(-__pytorch_uniform_double());
+      if (quotient > most) {
+        most = quotient;
+        to[row] = i;
+      }
+    }
+  }
+  return 0;
+}
+`;

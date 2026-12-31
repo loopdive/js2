@@ -27,6 +27,10 @@
     "bytes": "",
     "isClosed": false
   },
+  "/body-once": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 15\r\n\r\nHÃ¼tte â ð",
+    "isClosed": false
+  },
   "/body-with-pauses": {
     "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 2\r\n\r\n15",
     "isClosed": false
@@ -53,6 +57,10 @@
   },
   "/empty": {
     "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 0\r\n\r\n",
+    "isClosed": false
+  },
+  "/error-nobody-hears": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 21\r\n\r\nTypeError undefined a",
     "isClosed": false
   },
   "/events": {
@@ -103,6 +111,14 @@
     "bytes": "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nKeep-Alive: timeout=9\r\nDate: -\r\nContent-Length: 1\r\n\r\nx",
     "isClosed": false
   },
+  "/last-answer": {
+    "bytes": "HTTP/1.1 200 OK\r\nConnection: close\r\nDate: -\r\nContent-Length: 1\r\n\r\nx",
+    "isClosed": true
+  },
+  "/last-answer, seen": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 25\r\n\r\n[\"end\",true,\"close\",true]",
+    "isClosed": false
+  },
   "/no-content": {
     "bytes": "HTTP/1.1 204 No Content\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n",
     "isClosed": false
@@ -121,6 +137,14 @@
   },
   "/order, seen": {
     "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 99\r\n\r\n[\"after end\",true,true,false,\"written\",\"ended\",\"finish\",true,\"close\",\"request end\",\"request close\"]",
+    "isClosed": false
+  },
+  "/read-after-answer": {
+    "bytes": "HTTP/1.1 200 OK\r\nConnection: close\r\nDate: -\r\nContent-Length: 1\r\n\r\nx",
+    "isClosed": true
+  },
+  "/read-after-answer, seen": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 14\r\n\r\n[\"abc\",\"read\"]",
     "isClosed": false
   },
   "/request": {
@@ -173,6 +197,10 @@
   },
   "/writes-with-length": {
     "bytes": "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\nabc",
+    "isClosed": false
+  },
+  "/wrong-status-code": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 63\r\n\r\nRangeError ERR_HTTP_INVALID_STATUS_CODE Invalid status code: 99",
     "isClosed": false
   },
   "CONNECT": {
@@ -262,6 +290,10 @@
   "a header that goes on": {
     "bytes": "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n",
     "isClosed": true
+  },
+  "a header with the name of a member": {
+    "bytes": "HTTP/1.1 200 OK\r\nDate: -\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nContent-Length: 1961\r\n\r\n[\"GET\",\"/request\",[\"1.1\",1,1],{\"host\":\"a\",\"constructor\":\"a\"},[\"Host\",\"a\",\"Constructor\",\"a\"],false,[true,true],[\"ACL\",\"BIND\",\"CHECKOUT\",\"CONNECT\",\"COPY\",\"DELETE\",\"GET\",\"HEAD\",\"LINK\",\"LOCK\",\"M-SEARCH\",\"MERGE\",\"MKACTIVITY\",\"MKCALENDAR\",\"MKCOL\",\"MOVE\",\"NOTIFY\",\"OPTIONS\",\"PATCH\",\"POST\",\"PROPFIND\",\"PROPPATCH\",\"PURGE\",\"PUT\",\"QUERY\",\"REBIND\",\"REPORT\",\"SEARCH\",\"SOURCE\",\"SUBSCRIBE\",\"TRACE\",\"UNBIND\",\"UNLINK\",\"UNLOCK\",\"UNSUBSCRIBE\"],{\"100\":\"Continue\",\"101\":\"Switching Protocols\",\"102\":\"Processing\",\"103\":\"Early Hints\",\"200\":\"OK\",\"201\":\"Created\",\"202\":\"Accepted\",\"203\":\"Non-Authoritative Information\",\"204\":\"No Content\",\"205\":\"Reset Content\",\"206\":\"Partial Content\",\"207\":\"Multi-Status\",\"208\":\"Already Reported\",\"226\":\"IM Used\",\"300\":\"Multiple Choices\",\"301\":\"Moved Permanently\",\"302\":\"Found\",\"303\":\"See Other\",\"304\":\"Not Modified\",\"305\":\"Use Proxy\",\"307\":\"Temporary Redirect\",\"308\":\"Permanent Redirect\",\"400\":\"Bad Request\",\"401\":\"Unauthorized\",\"402\":\"Payment Required\",\"403\":\"Forbidden\",\"404\":\"Not Found\",\"405\":\"Method Not Allowed\",\"406\":\"Not Acceptable\",\"407\":\"Proxy Authentication Required\",\"408\":\"Request Timeout\",\"409\":\"Conflict\",\"410\":\"Gone\",\"411\":\"Length Required\",\"412\":\"Precondition Failed\",\"413\":\"Payload Too Large\",\"414\":\"URI Too Long\",\"415\":\"Unsupported Media Type\",\"416\":\"Range Not Satisfiable\",\"417\":\"Expectation Failed\",\"418\":\"I'm a Teapot\",\"421\":\"Misdirected Request\",\"422\":\"Unprocessable Entity\",\"423\":\"Locked\",\"424\":\"Failed Dependency\",\"425\":\"Too Early\",\"426\":\"Upgrade Required\",\"428\":\"Precondition Required\",\"429\":\"Too Many Requests\",\"431\":\"Request Header Fields Too Large\",\"451\":\"Unavailable For Legal Reasons\",\"500\":\"Internal Server Error\",\"501\":\"Not Implemented\",\"502\":\"Bad Gateway\",\"503\":\"Service Unavailable\",\"504\":\"Gateway Timeout\",\"505\":\"HTTP Version Not Supported\",\"506\":\"Variant Also Negotiates\",\"507\":\"Insufficient Storage\",\"508\":\"Loop Detected\",\"509\":\"Bandwidth Limit Exceeded\",\"510\":\"Not Extended\",\"511\":\"Network Authentication Required\"}]",
+    "isClosed": false
   },
   "a header without a colon": {
     "bytes": "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n",

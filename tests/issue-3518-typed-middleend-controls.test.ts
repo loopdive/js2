@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import * as ownership from "../src/ir/analysis/ownership.js";
 import * as escapeAnalysis from "../src/ir/analysis/escape.js";
@@ -8,9 +9,9 @@ import * as dominance from "../src/ir/analysis/dominance.js";
 import * as fold from "../src/ir/passes/constant-fold.js";
 import * as dead from "../src/ir/passes/dead-code.js";
 import * as cfg from "../src/ir/passes/simplify-cfg.js";
-import * as gvn from "../src/ir/passes/gvn.js";
 import * as core from "../src/ir/passes/gvn-core.js";
 import * as mono from "../src/ir/passes/monomorphize.js";
+import * as inlinedBodies from "../src/ir/prepared-program/inlined-bodies.js";
 import * as inline from "../src/ir/passes/inline-small.js";
 import * as tagged from "../src/ir/passes/tagged-unions.js";
 import * as batch from "../src/ir/passes/batch-string-concat.js";
@@ -18,17 +19,13 @@ import * as allocations from "../src/ir/verify-alloc.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { asBlockId, asValueId, type IrFunction } from "../src/ir/nodes.js";
 import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.js";
-import {
-  optimizePreparedIrProgram,
-  resolveIrPreparationControlsFromEnv,
-  runHygienePasses,
-} from "../src/ir/prepared-program/program-middleend.js";
-import { runHygienePassesIr } from "../src/ir/prepared-program/function-passes.js";
+import { resolveIrPreparationControlsFromEnv } from "../src/ir/prepared-program/program-middleend.js";
 import {
   optimizePreparedIrProgramIr,
   type IrPreparationControls,
 } from "../src/ir/prepared-program/program-middleend-ir.js";
 import {
+  cleanedUp,
   duplicateFunction,
   evaluateNumeric,
   f64,
@@ -37,6 +34,31 @@ import {
   sourceId,
   unitId,
 } from "./helpers/typed-middleend-fixtures.js";
+
+// A recursive call keeps the unit reference through inlining. A leaf has no calls to specialize.
+function withCall(fn: IrFunction): IrFunction {
+  const block = fn.blocks[0]!;
+  const result = asValueId(fn.valueCount);
+  return {
+    ...fn,
+    valueCount: fn.valueCount + 1,
+    blocks: [
+      {
+        ...block,
+        instrs: [
+          ...block.instrs,
+          {
+            kind: "call",
+            target: irUnitFuncRef(fn),
+            args: [asValueId(fn.valueCount - 1)],
+            result,
+            resultType: fn.resultTypes[0]!,
+          },
+        ],
+      },
+    ],
+  };
+}
 
 const disabled: IrPreparationControls = Object.freeze({
   gvnMode: "off",
@@ -79,53 +101,22 @@ describe("resolved middle-end controls and historical compatibility", () => {
     },
   );
 
-  it.each(["off", "1", "true", "poison"])(
-    "historical hygiene still calls gvnFromEnv and agrees with resolved mode %s",
-    (mode) => {
-      vi.stubEnv("JS2WASM_IR_GVN", mode);
-      const legacy = vi.spyOn(gvn, "gvnFromEnv");
-      const fn = duplicateFunction();
-      const before = structuredClone(fn);
-      const historical = runHygienePasses(fn);
-      expect(legacy).toHaveBeenCalled();
-      const calls = legacy.mock.calls.length;
-      const resolved = runHygienePassesIr(
-        fn,
-        undefined,
-        resolveIrPreparationControlsFromEnv().gvnMode,
-        core.createGvnCounters(),
-      );
-      expect(resolved).toEqual(historical);
-      expect(evaluateNumeric(resolved)).toBe(mode === "poison" ? 424247 : 10);
-      expect(legacy).toHaveBeenCalledTimes(calls);
-      expect(fn).toEqual(before);
-    },
-  );
-
   it.each([false, true])(
     "preserves fold/GVN/dead/CFG order and identity termination (force ten rounds=%s)",
     (changing) => {
       const events: string[] = [];
-      vi.spyOn(fold, "constantFold").mockImplementation((fn) => {
-        events.push("fold");
-        return changing ? { ...fn } : fn;
-      });
-      vi.spyOn(core, "gvnCore").mockImplementation((fn) => {
-        events.push("gvn");
-        return fn;
-      });
-      vi.spyOn(dead, "deadCode").mockImplementation((fn) => {
-        events.push("dead");
-        return fn;
-      });
-      vi.spyOn(cfg, "simplifyCFG").mockImplementation((fn) => {
-        events.push("cfg");
-        return fn;
-      });
+      const step = (name: string, changed: boolean) => () => {
+        events.push(name);
+        return changed;
+      };
+      vi.spyOn(fold, "foldConstants").mockImplementation(step("fold", changing));
+      vi.spyOn(core, "reuseValues").mockImplementation(step("gvn", false));
+      vi.spyOn(dead, "dropDeadCode").mockImplementation(step("dead", false));
+      vi.spyOn(cfg, "joinBlocks").mockImplementation(step("cfg", false));
       const fn = identityFunction();
-      const result = runHygienePassesIr(fn, undefined, "on", core.createGvnCounters());
+      // The steps only say that they changed something, so the function comes back as it is.
+      expect(cleanedUp(fn, "on", core.createGvnCounters())).toBe(fn);
       expect(events).toEqual(Array.from({ length: changing ? 10 : 1 }, () => ["fold", "gvn", "dead", "cfg"]).flat());
-      expect(result === fn).toBe(!changing);
     },
   );
 
@@ -135,7 +126,6 @@ describe("resolved middle-end controls and historical compatibility", () => {
       ambient(mode === "off" ? "1" : "off");
       const input = producerInput([duplicateFunction()]);
       const counters = core.createGvnCounters();
-      const legacy = vi.spyOn(gvn, "gvnFromEnv");
       const naive = vi.spyOn(dominance, "crossCheckDominance");
       const result = optimizePreparedIrProgramIr(
         input,
@@ -146,12 +136,11 @@ describe("resolved middle-end controls and historical compatibility", () => {
       expect(result.ir.functions).toHaveLength(1);
       expect(evaluateNumeric(result.ir.functions[0]!)).toBe(mode === "poison" ? 424247 : 10);
       expect(counters).toEqual({
-        // One round of two iterations; the later rounds skip a function no pass changes any more (#8730).
-        functions: mode === "off" ? 0 : 2,
+        // The round after it only looks for constants (#9544), later calls skip a function no pass changes (#8730).
+        functions: mode === "off" ? 0 : 1,
         merged: mode === "on" ? 1 : 0,
         poisoned: mode === "poison" ? 1 : 0,
       });
-      expect(legacy).not.toHaveBeenCalled();
       expect(naive).not.toHaveBeenCalled();
       expect(result.derivedUnits).toEqual([]);
     },
@@ -195,7 +184,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
       }));
     const naive = vi.spyOn(dominance, "crossCheckDominance");
     optimizePreparedIrProgramIr(
-      producerInput(),
+      producerInput([withCall(identityFunction())]),
       new AllocSiteRegistry(),
       { ...disabled, verifyDominanceNaive: enabled },
       core.createGvnCounters(),
@@ -278,15 +267,17 @@ describe("resolved middle-end controls and historical compatibility", () => {
     },
   );
 
-  it("preserves module pass order and uses the same counter for the additional batching hygiene", () => {
+  it.each([true, false])("preserves module pass order and counters when batching applies: %s", (concat) => {
     ambient("off");
+    // Run all passes on an unchanged body so only batching adds another GVN pass.
+    vi.spyOn(inlinedBodies, "hasUnitReferences").mockReturnValue(true);
     const events: string[] = [];
     const implementations = {
       inline: inline.inlineSmall,
       mono: mono.monomorphize,
       tagged: tagged.runTaggedUnions,
       batch: batch.batchStringConcat,
-      gvn: core.gvnCore,
+      gvn: core.reuseValues,
     };
     vi.spyOn(inline, "inlineSmall").mockImplementation((...args) => {
       events.push("inline");
@@ -305,47 +296,47 @@ describe("resolved middle-end controls and historical compatibility", () => {
       return { ...implementations.batch(...args) };
     });
     const counter = core.createGvnCounters();
-    vi.spyOn(core, "gvnCore").mockImplementation((...args) => {
+    vi.spyOn(core, "reuseValues").mockImplementation((...args) => {
       events.push("gvn");
       expect(args[2]).toBe(counter);
       return implementations.gvn(...args);
     });
-    const input = producerInput();
+    const fn = identityFunction();
+    const string = { kind: "string" } as const;
+    const input = producerInput([
+      concat
+        ? {
+            ...fn,
+            params: [{ name: "x", type: string, value: asValueId(0) }],
+            resultTypes: [string],
+            valueCount: 2,
+            blocks: [
+              {
+                ...fn.blocks[0]!,
+                instrs: [
+                  {
+                    kind: "string.concat",
+                    lhs: asValueId(0),
+                    rhs: asValueId(0),
+                    result: asValueId(1),
+                    resultType: string,
+                  },
+                ],
+                terminator: { kind: "return", values: [asValueId(1)] },
+              },
+            ],
+          }
+        : fn,
+    ]);
     const result = optimizePreparedIrProgramIr(
       { ...input, policy: { ...input.policy, stringConcatMany: { batch: "native" } } },
       new AllocSiteRegistry(),
       { ...disabled, gvnMode: "on" },
       counter,
     );
-    expect(events).toEqual(["gvn", "inline", "mono", "tagged", "batch", "gvn"]);
-    expect(counter).toEqual({ functions: 2, merged: 0, poisoned: 0 });
+    expect(events).toEqual(["gvn", "inline", "mono", "tagged", ...(concat ? ["batch", "gvn"] : [])]);
+    expect(counter).toEqual({ functions: concat ? 2 : 1, merged: 0, poisoned: 0 });
     expect(result.ir.functions[0]).toEqual(input.ir.functions[0]);
-  });
-
-  it("historical optimizer records once in finally and does not mask a post-merge sentinel", () => {
-    ambient("1");
-    const sentinel = Object.freeze({ phase: "after-hygiene" });
-    const record = vi.spyOn(gvn, "recordLegacyGvnCountersOnce");
-    vi.spyOn(inline, "inlineSmall").mockImplementation(() => {
-      throw sentinel;
-    });
-    const run = () => optimizePreparedIrProgram(producerInput([duplicateFunction()]), new AllocSiteRegistry());
-    let caught: unknown;
-    try {
-      run();
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(sentinel);
-    expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0]![0]).toEqual({ functions: 2, merged: 1, poisoned: 0 });
-    try {
-      run();
-    } catch {
-      /* The same sentinel escapes the second independent transaction. */
-    }
-    expect(record).toHaveBeenCalledTimes(2);
-    expect(record.mock.calls[1]![0]).not.toBe(record.mock.calls[0]![0]);
   });
 
   // Deliberate producer-output controls: natural clone discovery is separately
@@ -353,7 +344,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
   it.each(["valid", "contradictory", "missing-owner"])(
     "preserves derived insertion order and exact owners: %s",
     (scenario) => {
-      const input = producerInput([identityFunction(0), identityFunction(1)]);
+      const input = producerInput([withCall(identityFunction(0)), identityFunction(1)]);
       vi.spyOn(mono, "monomorphize").mockImplementation((module) => {
         const parents = [...module.functions].reverse();
         const records = parents.map((parent, ordinal) => {

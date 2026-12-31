@@ -9,6 +9,7 @@ import {
   hasScriptOnlyEarlyError,
   parseEvalSource,
   type ParsedEvalScript,
+  sloppyScriptCertainlyThrows,
 } from "../../frontend/eval/script.js";
 import { isCommaExpression } from "../../shared/binding-writes.js";
 import {
@@ -54,7 +55,7 @@ export interface LiteralEvalSite {
   readonly text: string;
   readonly script: ParsedEvalScript;
   readonly names: FoldedEvalDeclarationNames;
-  /** The refusal check (`foldedEvalStaticSyntaxError`): every parse diagnostic and every early error it finds counts. */
+  /** The refusal check (`foldedEvalStaticSyntaxError`), whose every parse diagnostic and early error counts, or the proof. */
   readonly mayThrow: boolean;
   /** An otherwise valid text has an error that the scopes around the call give it: the site throws. */
   readonly callerRejects: boolean;
@@ -81,7 +82,9 @@ export function evalTextSite(call: ts.CallExpression, direct: boolean, text: str
   const inheritedStrict = direct && isStrictContext(call);
   const script = parseEvalSource(text, inheritedStrict, inheritedStrict);
   const names = foldedEvalDeclarationNames(script.sourceFile);
-  const ownError = foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined;
+  const ownError =
+    foldedEvalStaticSyntaxError(call, direct, script, names, undefined) !== undefined ||
+    evalTextCertainlyThrows(call, direct, script);
   const callerRejects = !ownError && !script.evalIsStrict && collidesWithCallerLexical(call, direct, names.varNames);
   return {
     direct,
@@ -144,4 +147,10 @@ function incrementorClause(comma: ts.BinaryExpression): boolean {
   let node: ts.Expression = comma;
   while (ts.isBinaryExpression(node.parent) && isCommaExpression(node.parent)) node = node.parent;
   return ts.isForStatement(node.parent) && node.parent.incrementor === node;
+}
+
+/** The sloppy global text `text`; undefined where it certainly throws a SyntaxError. */
+export function validSloppyScript(text: string): ts.SourceFile | undefined {
+  const file = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  return sloppyScriptCertainlyThrows(file) ? undefined : file;
 }

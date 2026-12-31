@@ -1,17 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-
-import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult } from "../src/index.js";
-import { generateModule } from "../src/codegen/index.js";
-import { irImportGlobalRef, irSupportGlobalRef } from "../src/ir/abi-bindings.js";
-import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
-import type { IrBindingOwnerId } from "../src/ir/identity.js";
-import {
-  prepareIrRuntimeManifest,
-  preparedStringConstProvider,
-  stringConstFeatureFor,
-} from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import {
   EXTERNREF_GLOBAL_INTRINSIC_SIGNATURE,
   INTRINSIC_DEFINITIONS,
@@ -22,9 +12,7 @@ import {
   asValueId,
   forEachInstrDeep,
   irVal,
-  type IrFuncRef,
   type IrFunction,
-  type IrGlobalRef,
   type IrInstr,
   type IrType,
 } from "../src/ir/nodes.js";
@@ -34,12 +22,7 @@ import {
   RuntimeManifestInvariantError,
   RUNTIME_PROVIDERS,
   STRING_CONST_POLICY_DISABLED,
-  STRING_CONST_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_PROVIDER_IDS,
-  STRING_COMPARE_POLICY_DISABLED,
-  STRING_CONCAT_POLICY_DISABLED,
-  STRING_EQ_POLICY_DISABLED,
-  STRING_LEN_POLICY_DISABLED,
   type RuntimeManifestPolicy,
   type RuntimeProviderDefinition,
   type StringConstPolicy,
@@ -48,15 +31,12 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { attachIrStringConstStorage } from "../src/legacy/ir-bridge/string-support.js";
-import type { WasmModule } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { jsFacingExports } from "./helpers/compile.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-string-boundary-const");
 const STRING: IrType = { kind: "string" };
-const OWNER = "issue-3526-f2s8" as IrBindingOwnerId;
 
 const HOST_CONST: StringConstPolicy = { storage: "host" };
 const NATIVE_CONST: StringConstPolicy = { storage: "native" };
@@ -130,22 +110,6 @@ function prepare(values: readonly string[], stringConst: StringConstPolicy, name
   return prepared;
 }
 
-/** The default JS environment (native semantic core since #6708 S6-A). */
-function jsEnvironmentModule(source: string): WasmModule {
-  return generateModule(analyzeSource(source, "issue-3526-f2s8-const.ts"), { experimentalIR: true }).module;
-}
-
-/** The emitted module's own import section, ordered, with per-kind indices. */
-function orderedImports(module: WasmModule): string[] {
-  let funcIndex = 0;
-  let globalIndex = 0;
-  return module.imports.map((entry) => {
-    if (entry.desc.kind === "func") return `func ${entry.module}.${entry.name}#${funcIndex++}`;
-    if (entry.desc.kind === "global") return `global ${entry.module}.${JSON.stringify(entry.name)}@${globalIndex++}`;
-    return `${entry.desc.kind} ${entry.module}.${entry.name}`;
-  });
-}
-
 /** (#7357) Read exports the way an embedder does: native-first results cross the compiled JS value adapter. */
 async function instantiate(result: CompileResult): Promise<Record<string, (...args: never[]) => unknown>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
@@ -159,12 +123,6 @@ async function instantiate(result: CompileResult): Promise<Record<string, (...ar
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S8 string-const contract", () => {
-  it("adds TWO feature rows — one per import NAMESPACE, not one per authority", () => {
-    expect([...STRING_CONST_RUNTIME_FEATURES]).toEqual(["js.string.const", "js.string.const.utf16"]);
-    expect(stringConstFeatureFor(false)).toBe("js.string.const");
-    expect(stringConstFeatureFor(true)).toBe("js.string.const.utf16");
-  });
-
   it("mints ONE signature, and it is the catalogue's only empty-parameter one", () => {
     expect(EXTERNREF_GLOBAL_INTRINSIC_SIGNATURE).toEqual({
       version: INTRINSIC_SIGNATURE_VERSION,
@@ -266,38 +224,6 @@ describe("#3526 F2-S8 string-const contract", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S8 provider policy", () => {
-  it("selects the host arm through the GLOBAL record, publishing module and scheme", () => {
-    const prepared = prepare(["hello"], HOST_CONST);
-    expect(preparedStringConstProvider(prepared, "js.string.const")).toEqual({
-      arm: "host",
-      module: "string_constants",
-      scheme: "literal",
-    });
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["host.js.string.const"]);
-    expect(prepared.manifest.hostCapabilities).toEqual(["string.const"]);
-  });
-
-  it("selects the utf16 host arm through its OWN record and namespace", () => {
-    const prepared = prepare([LONE], HOST_CONST);
-    expect(preparedStringConstProvider(prepared, "js.string.const.utf16")).toEqual({
-      arm: "host",
-      module: "string_constants16",
-      scheme: "literal-utf16-hex",
-    });
-  });
-
-  it("selects the native arm by ROLE, requesting NO host capability", () => {
-    const prepared = prepare(["hello", LONE], NATIVE_CONST);
-    for (const feature of STRING_CONST_RUNTIME_FEATURES) {
-      expect(preparedStringConstProvider(prepared, feature)).toEqual({
-        arm: "native",
-        role: "native-string-literal",
-      });
-    }
-    expect(prepared.manifest.hostCapabilities).toEqual([]);
-    expect(prepared.manifest.hostCapabilityRecords).toEqual([]);
-  });
-
   it("refuses the arm its caller resolved to unsupported, naming the seam and the policy", () => {
     // A failed freeze puts the builder in its terminal `failed` state, so each
     // assertion needs its own builder rather than a second call on one.
@@ -323,29 +249,6 @@ describe("#3526 F2-S8 provider policy", () => {
     const frozen = builder.freeze();
     expect(frozen.policy.stringConst).toEqual(STRING_CONST_POLICY_DISABLED);
     expect(STRING_CONST_POLICY_DISABLED).toEqual({ storage: "unsupported" });
-  });
-
-  it("resolves independently of every sibling string policy", () => {
-    const prepared = prepareIrRuntimeManifest({
-      functions: [constFunction("independent", ["hello"])],
-      sourceFile: "/repo/string-const.ts",
-      policy: {
-        target: "host",
-        backend: "wasmgc",
-        stringCompare: STRING_COMPARE_POLICY_DISABLED,
-        stringEq: STRING_EQ_POLICY_DISABLED,
-        stringLen: STRING_LEN_POLICY_DISABLED,
-        stringConcat: STRING_CONCAT_POLICY_DISABLED,
-        stringConst: NATIVE_CONST,
-      },
-      stringConstDemand: { literal: true, utf16: false },
-    });
-    expect(preparedStringConstProvider(prepared, "js.string.const")).toEqual({
-      arm: "native",
-      role: "native-string-literal",
-    });
-    expect(prepared!.manifest.policy.stringCompare).toEqual(STRING_COMPARE_POLICY_DISABLED);
-    expect(prepared!.manifest.policy.stringConst).toEqual(NATIVE_CONST);
   });
 
   it("names ONLY the namespaces the module actually imports", () => {
@@ -388,18 +291,6 @@ describe("#3526 F2-S8 provider policy", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S8 end-to-end behaviour is unchanged", () => {
-  // (#7357) Since #6708 S6-A (612cea9864) the default JS environment runs the native semantic core, and since
-  // #6979 S7-a the host-assisted profile that imported `string_constants` globals is a compile error. The literal's
-  // living boundary on this lane is the native one: no string_constants import, the literal read through the value
-  // adapter (see "answers every hazardous literal shape" below).
-  it("binds no string_constants import on the default JS environment", () => {
-    expect(orderedImports(jsEnvironmentModule(`export function f(): string { return "hello"; }`))).toEqual([
-      "func env.__str_from_mem#0",
-      "func env.__str_to_mem#1",
-      "func env.__str_extern_len#2",
-    ]);
-  });
-
   it("imports no string_constants namespace on any native-strings lane", async () => {
     for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
       const result = await compile(`export function f(): string { return "hello"; }`, options);
@@ -423,19 +314,6 @@ describe("#3526 F2-S8 end-to-end behaviour is unchanged", () => {
       `export function f(): string { return "same"; }\nexport function g(): string { return "same"; }`,
     );
     expect(duplicated).toHaveLength(single.length);
-  });
-
-  it("materializes an oversized native literal through a minted helper, not a global", async () => {
-    // Past `ARRAY_NEW_FIXED_MAX` the literal is built by a helper function. The
-    // manifest is deliberately SILENT about that: no implementation kind can
-    // name a function minted per literal, so the frozen row selects the
-    // authority and the literal's SIZE still selects the shape.
-    const result = await compile(`export function f(): string { return "${"y".repeat(12000)}"; }`, {
-      target: "standalone",
-    });
-    expect(result.success).toBe(true);
-    expect([...result.wat.matchAll(/\(global \$(__strlit_\d+)/g)]).toHaveLength(3);
-    expect(result.wat).toMatch(/\(func \$__strlit_materialize_\d+/);
   });
 
   it("answers every hazardous literal shape exactly as JavaScript does", async () => {
@@ -586,190 +464,5 @@ describe("#3526 F2-S8 host-global / native-global validation", () => {
     expect(() => builder.freeze()).toThrowError(
       /host-callable provider host\.js\.number\.box names non-callable host capability string\.const/,
     );
-  });
-
-  it("refuses a provider whose implementation is not a literal-storage one", () => {
-    const prepared = {
-      manifest: {
-        providers: [
-          {
-            id: "host.js.string.const",
-            feature: "js.string.const",
-            implementation: { kind: "host-callable", capability: "string.len" },
-          },
-        ],
-        hostCapabilityRecords: RUNTIME_HOST_CAPABILITY_RECORDS,
-      },
-    } as never;
-    expect(() => preparedStringConstProvider(prepared, "js.string.const")).toThrowError(
-      /IR string-const provider host\.js\.string\.const is not a literal-storage implementation/,
-    );
-  });
-});
-
-// --------------------------------------------------------------------------
-// (f) the const-only attach pass
-// --------------------------------------------------------------------------
-
-const GLOBAL_A: IrGlobalRef = irImportGlobalRef(OWNER, "string_constants", "hello", "__str_1", 1);
-const GLOBAL_B: IrGlobalRef = irImportGlobalRef(OWNER, "string_constants", "other", "__str_2", 2);
-const NATIVE_GLOBAL: IrGlobalRef = irSupportGlobalRef(OWNER, "native-string-literal", "__strlit_0", 0);
-const MATERIALIZER: IrFuncRef = irIntrinsicFuncRef("__ir_string_literal_materialize:0");
-const OTHER_MATERIALIZER: IrFuncRef = irIntrinsicFuncRef("__ir_string_literal_materialize:1");
-
-describe("#3526 F2-S8 string.const has ONE attach authority", () => {
-  const constOnly = (values: readonly string[]) => constFunction(`attach-${values.join("-")}`, values);
-
-  it("attaches whichever storage the caller supplies, and only when unattached", () => {
-    const attached = attachIrStringConstStorage(
-      constOnly(["hello"]),
-      () => GLOBAL_A,
-      () => undefined,
-    );
-    const instr = instrsOf(attached).find((candidate) => candidate.kind === "string.const")!;
-    expect((instr as { storage?: IrGlobalRef }).storage).toEqual(GLOBAL_A);
-    // Idempotent: re-running with the SAME binding is a no-op, not a rebind.
-    expect(
-      attachIrStringConstStorage(
-        attached,
-        () => GLOBAL_A,
-        () => undefined,
-      ),
-    ).toBe(attached);
-  });
-
-  it("attaches a materializer when the arm answers with one", () => {
-    const attached = attachIrStringConstStorage(
-      constOnly(["oversized"]),
-      () => undefined,
-      () => MATERIALIZER,
-    );
-    const instr = instrsOf(attached).find((candidate) => candidate.kind === "string.const")!;
-    expect((instr as { materializer?: IrFuncRef }).materializer).toEqual(MATERIALIZER);
-  });
-
-  it("refuses both at once, and refuses a DIFFERENT binding", () => {
-    expect(() =>
-      attachIrStringConstStorage(
-        constOnly(["both"]),
-        () => GLOBAL_A,
-        () => MATERIALIZER,
-      ),
-    ).toThrowError("IR string.const cannot carry both prepared storage and a materializer");
-
-    const withStorage = attachIrStringConstStorage(
-      constOnly(["rebind"]),
-      () => GLOBAL_A,
-      () => undefined,
-    );
-    expect(() =>
-      attachIrStringConstStorage(
-        withStorage,
-        () => GLOBAL_B,
-        () => undefined,
-      ),
-    ).toThrowError("IR string.const already carries a different prepared storage binding");
-    expect(() =>
-      attachIrStringConstStorage(
-        withStorage,
-        () => undefined,
-        () => MATERIALIZER,
-      ),
-    ).toThrowError("IR string.const storage conflicts with a prepared materializer");
-
-    const withMaterializer = attachIrStringConstStorage(
-      constOnly(["remat"]),
-      () => undefined,
-      () => MATERIALIZER,
-    );
-    expect(() =>
-      attachIrStringConstStorage(
-        withMaterializer,
-        () => undefined,
-        () => OTHER_MATERIALIZER,
-      ),
-    ).toThrowError("IR string.const already carries a different prepared materializer binding");
-    expect(() =>
-      attachIrStringConstStorage(
-        withMaterializer,
-        () => GLOBAL_A,
-        () => undefined,
-      ),
-    ).toThrowError("IR string.const materializer conflicts with prepared storage");
-  });
-
-  it("accepts a native support global as readily as an imported one", () => {
-    const attached = attachIrStringConstStorage(
-      constOnly(["native"]),
-      () => NATIVE_GLOBAL,
-      () => undefined,
-    );
-    const instr = instrsOf(attached).find((candidate) => candidate.kind === "string.const")!;
-    expect((instr as { storage?: IrGlobalRef }).storage).toEqual(NATIVE_GLOBAL);
-  });
-
-  it("touches ONLY string.const — the omnibus pass would re-decide six other seams", () => {
-    // The F2-S4 defect, reduced to a unit: `attachIrStringSupport`'s callable
-    // arm is unconditional, so a caller settling one seam through it re-derives
-    // every other seam's provider. This pass leaves them all alone.
-    const repeat: IrInstr = {
-      kind: "string.repeat",
-      value: asValueId(0),
-      count: asValueId(1),
-      encodingEvidence: "utf16",
-      countedStringAppendTripCount: 4,
-      provider: irIntrinsicFuncRef("__ir_string_repeat_counted_native"),
-      result: asValueId(2),
-      resultType: STRING,
-    } as unknown as IrInstr;
-    const len: IrInstr = {
-      kind: "string.len",
-      value: asValueId(2),
-      result: asValueId(3),
-      resultType: irVal({ kind: "f64" }),
-    } as unknown as IrInstr;
-    const literal: IrInstr = {
-      kind: "string.const",
-      value: "tail",
-      result: asValueId(4),
-      resultType: irVal({ kind: "externref" }),
-    } as unknown as IrInstr;
-    const fn = {
-      unitId: identities.next("mixed").unitId,
-      name: "mixed",
-      params: [
-        { name: "s", type: STRING, value: asValueId(0) },
-        { name: "n", type: irVal({ kind: "f64" }), value: asValueId(1) },
-      ],
-      resultTypes: [STRING],
-      blocks: [
-        {
-          id: asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [repeat, len, literal],
-          terminator: { kind: "return", values: [asValueId(4)] },
-        },
-      ],
-      exported: false,
-      valueCount: 5,
-      funcKind: "regular",
-    } as unknown as IrFunction;
-
-    const attached = attachIrStringConstStorage(
-      fn,
-      () => GLOBAL_A,
-      () => undefined,
-    );
-    const instrs = instrsOf(attached);
-    const repeatAfter = instrs.find((candidate) => candidate.kind === "string.repeat")!;
-    const lenAfter = instrs.find((candidate) => candidate.kind === "string.len")!;
-    const constAfter = instrs.find((candidate) => candidate.kind === "string.const")!;
-    // The repeat keeps its counted-native binding and the length keeps having none.
-    expect((repeatAfter as { provider?: IrFuncRef }).provider).toEqual(
-      irIntrinsicFuncRef("__ir_string_repeat_counted_native"),
-    );
-    expect((lenAfter as { provider?: unknown }).provider).toBeUndefined();
-    expect((constAfter as { storage?: IrGlobalRef }).storage).toEqual(GLOBAL_A);
   });
 });

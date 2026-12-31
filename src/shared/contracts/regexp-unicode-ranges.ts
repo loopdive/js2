@@ -128,15 +128,19 @@ export interface UnicodeProperty {
   readonly names: readonly string[];
   readonly bounds: readonly number[];
 }
+/** The names that `texts` spell in a `\p{…}` or `\P{…}`, whether or not they are properties. */
+export function spelledPropertyNames(texts: Iterable<string>): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const text of texts) for (const [, name] of text.matchAll(/\\[pP]\{([\w=]+)\}/g)) names.add(name!);
+  return names;
+}
 /** The properties `texts` spell in a `\p{…}` or `\P{…}`, but for the names `known` answers. Aliases share a row. */
 export function spelledUnicodeProperties(
   texts: Iterable<string>,
   known: (name: string) => boolean,
 ): readonly UnicodeProperty[] {
-  const names = new Set<string>();
-  for (const text of texts) for (const [, name] of text.matchAll(/\\[pP]\{([\w=]+)\}/g)) names.add(name!);
   const rows = new Map<string, { names: string[]; bounds: readonly number[] }>();
-  for (const name of names) {
+  for (const name of spelledPropertyNames(texts)) {
     if (known(name) || !namesProperty(name)) continue;
     const bounds = hostUnicodeClassRanges(`\\p{${name}}`, "u", (reason) => new RangeError(reason)).flat();
     const row = rows.get(bounds.join());

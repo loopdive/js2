@@ -22,6 +22,7 @@
  *
  * Every case compiles standalone with ZERO host imports.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -31,8 +32,8 @@ async function runStandalone(src: string): Promise<number> {
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, "standalone module must have zero host imports").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#2864 F1 boxed-any native generator carrier (standalone)", () => {
@@ -493,7 +494,7 @@ export function test(): number {
 
   // (#6979 S7-f / #7263) Refused with the #680 standalone diagnostic instead of
   // lowered; fails identically on 6a20eb9f18 and upstream/main ed76cef7a0.
-  it.fails("a resume binding preceding the yield* survives mid-delegation .next(v) values", async () => {
+  it("a resume binding preceding the yield* survives mid-delegation .next(v) values", async () => {
     expect(
       await runStandalone(`function* inner3() { yield 10; yield 20; }
 function* outer3(): Generator<number, void, number> {

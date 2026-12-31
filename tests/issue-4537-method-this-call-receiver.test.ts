@@ -1,15 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #4537 — `helper.call(this, …)` INSIDE a class method dropped the receiver.
-//
-// `receiverIsAdmitted` (named-this-call.ts) admitted a `this`-keyword receiver
-// only when the enclosing function reads `__current_this`; a class method's
-// `this` is its receiver PARAM (localMap carries "this"), so the admission
-// refused it and the legacy lowering evaluated-and-dropped the receiver — the
-// callee's `this.<field>` read undefined and every receiver-guarded write was
-// silently skipped. This is acorn's exact `finishNode` → `finishNodeAt.call`
-// shape (the range[1] writes behind `this.options.ranges` never ran).
-
+// (#4537) `helper.call(this, ...)` in a method passes the object on, as acorn's `finishNode` does.
 import { describe, expect, it } from "vitest";
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
@@ -24,7 +14,7 @@ describe("issue #4537: .call(this) inside a class method", () => {
       export function fromMethod(): string { return new Parser({ranges: true}).viaMethod(); }
       export function fromTop(): string { const p = new Parser({ranges: true}); return helper.call(p); }
     `;
-    const result = await compile(SRC, { testRuntime: true, fileName: "issue-4537.ts", skipSemanticDiagnostics: true });
+    const result = await compile(SRC, { fileName: "issue-4537.ts", skipSemanticDiagnostics: true });
     expect(result.success, result.errors?.map((e) => e.message).join("; ")).toBe(true);
     const instance = await instantiateWithRuntime(result);
     const wrapped = instance.exports as Record<string, any> as {
@@ -60,7 +50,7 @@ describe("issue #4537: .call(this) inside a class method", () => {
         return JSON.stringify([n.end, n.range]);
       }
     `;
-    const result = await compile(SRC, { testRuntime: true, fileName: "issue-4537b.ts", skipSemanticDiagnostics: true });
+    const result = await compile(SRC, { fileName: "issue-4537b.ts", skipSemanticDiagnostics: true });
     expect(result.success, result.errors?.map((e) => e.message).join("; ")).toBe(true);
     const instance = await instantiateWithRuntime(result);
     const wrapped = instance.exports as Record<string, any> as { t: () => string };

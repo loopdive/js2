@@ -6,7 +6,7 @@
  */
 import { outermostTransparent } from "./transparent-expressions.js";
 import { storesRightOperand } from "./binding-writes.js";
-import { phase1PropertyName } from "./property-key-fold.js";
+import { phase1PropertyName, setsLiteralPrototype } from "./property-key-fold.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -21,6 +21,22 @@ export function isAnonymousFunctionDefinition(expr: ts.Expression): boolean {
   if (ts.isArrowFunction(expr)) return true;
   if (ts.isClassExpression(expr) && !expr.name) return true;
   return false;
+}
+
+/** Whether `node` gives a function its `name`: `function at() {}`, `at = () => 1`, and each default of that kind. */
+export function namesFunction(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) return parent.name === node;
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent))
+    return (
+      parent.name === node && parent.initializer !== undefined && isAnonymousFunctionDefinition(parent.initializer)
+    );
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    storesRightOperand(parent.operatorToken.kind) &&
+    isAnonymousFunctionDefinition(parent.right)
+  );
 }
 
 /**
@@ -156,7 +172,10 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   ) {
     return "default";
   }
-  if ((ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) && parent.initializer === node) {
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent) || ts.isParameter(parent)) &&
+    parent.initializer === node
+  ) {
     return ts.isIdentifier(parent.name) ? parent.name.text : "";
   }
   // (#5144 cluster F) Shorthand DEFAULT in an object ASSIGNMENT pattern —
@@ -166,7 +185,11 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   if (ts.isShorthandPropertyAssignment(parent) && parent.objectAssignmentInitializer === node) {
     return parent.name.text;
   }
-  if (ts.isPropertyAssignment(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
+    // The predicate would narrow `parent` to nothing in the other arm.
+    const isPrototype: boolean = setsLiteralPrototype(parent);
+    return isPrototype ? "" : propertyKeyFunctionName(parent.name);
+  }
   if (ts.isPropertyDeclaration(parent) && parent.initializer === node) return propertyKeyFunctionName(parent.name);
   if (
     ts.isBinaryExpression(parent) &&

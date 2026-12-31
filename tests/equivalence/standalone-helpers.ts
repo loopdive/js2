@@ -18,6 +18,7 @@
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { WASI } from "node:wasi";
 import {
   compile as compileSource,
   compileMulti as compileMultiSource,
@@ -25,12 +26,12 @@ import {
   type CompileOptions,
   type CompileResult,
 } from "../../src/index.js";
-import { wrapCompiledExports } from "../../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../../src/runtime.js";
 import { assertEquivalentWith, evaluateAsJs } from "./helpers.js";
 import { isTextBridgeDiagnostic, textBridgePrelude, withTextBridge } from "./standalone-text-bridge.js";
 
 /** The options every equivalence compile runs with; a caller's own options win. */
-export const STANDALONE_EQUIVALENCE_OPTIONS = { target: "standalone", hostBridge: "always" } as const;
+export const STANDALONE_EQUIVALENCE_OPTIONS = { target: "standalone" } as const;
 
 /**
  * Build once; when a string can cross the boundary, build again with the text
@@ -111,17 +112,28 @@ export function jsFacingExports(result: CompileResult, instance: WebAssembly.Ins
 }
 
 /**
- * Instantiate a standalone result with no imports and return an
+ * Instantiate a standalone result with no imports, or run a WASI command's `_start`, and return an
  * instance-shaped `{ exports }` whose functions go through the value adapter.
  */
 export async function instantiateWithRuntime(result: CompileResult): Promise<WebAssembly.Instance> {
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const module = new WebAssembly.Module(result.binary as BufferSource);
+  if (WebAssembly.Module.exports(module).some(({ name }) => name === "_start")) {
+    const wasi = new WASI({ version: "preview1", returnOnExit: true });
+    const { instance } = await WebAssembly.instantiate(result.binary, wasi.getImportObject() as WebAssembly.Imports);
+    const code = wasi.start(instance);
+    if (code !== 0) throw new Error(`the command exited with ${code}`);
+    return instance;
+  }
+  const { instance } = await WebAssembly.instantiate(
+    result.binary,
+    buildCompiledImports(result, { dateNow: Date.now }),
+  );
   return { exports: jsFacingExports(result, instance) } as unknown as WebAssembly.Instance;
 }
 
 /** Compile TS source on the standalone target, instantiate it, and return its exports. */
-export async function compileToWasm(source: string): Promise<Record<string, Function>> {
-  const result = await compile(source);
+export async function compileToWasm(source: string, options?: CompileOptions): Promise<Record<string, Function>> {
+  const result = await compile(source, options);
   if (!result.success) {
     throw new Error(
       `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
@@ -153,17 +165,13 @@ export function assertEquivalent(
   return assertEquivalentWith(compileToWasm, source, testCases);
 }
 
-/**
- * The `ir-slice*` IR-vs-legacy pairs: compile with `{ experimentalIR }` on the
- * standalone target, then call one export with the given args.
- */
-export async function compileAndRunIRVariant(
+/** Compiles the program and calls one export of it. */
+export async function compileAndRun(
   source: string,
   fnName: string,
   args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
 ): Promise<unknown> {
-  const r = await compile(source, { experimentalIR });
+  const r = await compile(source);
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
   }
@@ -174,3 +182,12 @@ export async function compileAndRunIRVariant(
 export { evaluateAsJs };
 export { readFileSync } from "node:fs";
 export { resolve } from "node:path";
+
+/**
+ * `source` with its `test` under the name `testNumber` as well, typed as a
+ * number: WASI exports only functions that carry plain data, which an untyped
+ * `test` does not.
+ */
+export function withTestNumber(source: string): string {
+  return `${source}\nexport function testNumber() { return Number(test()); }`;
+}

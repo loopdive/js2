@@ -6,7 +6,6 @@ import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import {
   buildIrModuleInitPlan,
   IrModuleInitPlanInvariantError,
-  reconcileIrModuleInitPlan,
   verifyIrModuleInitPlan,
 } from "../src/ir/modules/module-init-plan.js";
 import type { IrModuleInitPlan, IrModuleInitTarget } from "../src/ir/program/startup.js";
@@ -164,22 +163,5 @@ describe("startup data contract separation", () => {
       );
     }
     expect(IrModuleInitPlanInvariantError.prototype).toBeInstanceOf(Error);
-  });
-
-  it("keeps nonempty legacy-order observation and duplicate queue evidence visible", () => {
-    const { ast, plan } = build("let count = 0; count += 1;");
-    const legacy = { liveFunctionNames: [], staticEntries: [], moduleStatements: [...ast.sourceFile.statements] };
-    expect(reconcileIrModuleInitPlan(plan, ast.sourceFile, legacy)).toMatchObject({
-      aligned: true,
-      plannedEntryCount: 2,
-      legacyEntryCount: 2,
-    });
-    const repeated = reconcileIrModuleInitPlan(plan, ast.sourceFile, {
-      ...legacy,
-      moduleStatements: [...legacy.moduleStatements, legacy.moduleStatements[1]],
-    });
-    expect(repeated).toMatchObject({ aligned: false, plannedEntryCount: 2, legacyEntryCount: 3 });
-    expect(repeated.extraInLegacy).toEqual([plan.evaluations[1].legacyKey]);
-    expect(plan.evaluations).toHaveLength(2);
   });
 });

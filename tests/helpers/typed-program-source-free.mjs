@@ -30,7 +30,7 @@ const forbidden = [
 if (admissionOnly)
   forbidden.push(
     /\/src\/compiler\//,
-    /\/src\/ir\/(prepared-program\/program|program-input|alloc-registry|prepared-program\/program-prepare-ir|prepared-program\/program-codec|prepared-program\/program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(prepared-program\/program|program\/input|alloc-registry|prepared-program\/program-prepare-ir|prepared-program\/program-codec|prepared-program\/program-observation|program-validation|program\/runtime-validation|verify)\.[cm]?[jt]s$/,
     /\/src\/ir\/(runtime-[^/]+|prepared-program\/runtime-[^/]+|eval\/runtime-[^/]+|async\/[^/]+|intrinsic[^/]*|string-runtime)\.[cm]?[jt]s$/,
     /\/src\/runtime\/(?!contracts\/)/,
   );
@@ -109,13 +109,13 @@ try {
     report.admissionRoundTrip = encodeTypedPacket({ input, options: controls }) === text;
     if (!report.admissionRoundTrip) throw new Error("admission or its registry changed the source packet");
     if (report.nextAllocation !== report.allocations) throw new Error("restored next allocation ID changed");
-    if (probe) await import("../../src/ir/program-input.ts");
+    if (probe) await import("../../src/ir/program/input.ts");
     for (const [flag, suffix] of [
       ["--probe-forbidden-query", "?admission-guard"],
       ["--probe-forbidden-fragment", "#admission-guard"],
     ]) {
       if (!flags.includes(flag)) continue;
-      const url = new URL("../../src/ir/program-input.ts" + suffix, import.meta.url).href;
+      const url = new URL("../../src/ir/program/input.ts" + suffix, import.meta.url).href;
       // Separately exercise this exact loader in plain Node: tsx strips query
       // suffixes before this process's guard sees them. Rejection occurs before
       // TypeScript loading, so this control does not need a TS loader.

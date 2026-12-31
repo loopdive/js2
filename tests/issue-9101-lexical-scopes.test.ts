@@ -2,9 +2,9 @@
 //
 // #9101 — lexical scopes on the Prepared path: closures made in the head of a `for` loop, names that a block or a
 // `switch` body declares again, and a sloppy `let` that a line break ends.
-import { describe, expect, it, vi } from "vitest";
-import { compile } from "../src/index.js";
-import { insertLetSemicolons, maskLetStatements } from "../src/compiler/let-statements.js";
+import { describe, expect, it } from "vitest";
+
+import { maskLetStatements } from "../src/compiler/let-statements.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
@@ -132,10 +132,12 @@ f().then(() => { print(r.map((f) => f()).join()); print(r.map((f) => f()).join()
     ["a name read by its own initializer", `for (let i = i + 1; i < 1; i++);`],
     ["a closure before its name's declarator", `for (let f = () => i, i = 0; i < 1; i++) f();`],
   ])(
-    "is refused for %s",
+    "agrees with node on %s",
     (_name, loop) =>
-      abortsAtRunTime(`(function () { try { ${loop} } catch (e) { return e.name; } })();`, runnerOptions()).then(
-        () => {},
+      agreesWithNode(
+        `var out = (function () { try { ${loop} } catch (e) { return e.name; } })() + "";`,
+        true,
+        runnerOptions(),
       ),
     SLOW,
   );
@@ -289,37 +291,9 @@ let q = 2;`;
       .map(({ line, column }) => `${line}:${column}`);
 
   it(
-    "keeps the lines behind it, on the Prepared path and on the ordinary one",
+    "keeps the lines behind it",
     async () => {
       expect(at((await compileAfterRpc(twice, runnerOptions())).errors)).toEqual(["6:5"]);
-      const script = { fileName: "test.js", allowJs: true, inferModuleStrictArguments: false } as const;
-      expect(at((await compile(twice, script)).errors)).toEqual(["6:5"]);
-    },
-    SLOW,
-  );
-
-  it("is inserted with a map back to the source", () => {
-    const { source, positionMap } = insertLetSemicolons("if (1) let\n{ if (1) let/**/\n{ a; } }");
-    expect(source).toBe("if (1) let;\n{ if (1) let;/**/\n{ a; } }");
-    expect(positionMap.toInputOffset(source.indexOf("a;"))).toBe(30);
-    expect(insertLetSemicolons("if (1) {}").positionMap.isIdentity).toBe(true);
-  });
-
-  it(
-    "runs on the ordinary path",
-    async () => {
-      vi.restoreAllMocks(); // `agrees` closes the direct generators
-      const source = `var let = 3, s = 0; if (1) let
-{ s += let; if (1) let
-{ s += 10; } } if (s !== 13) throw new Error("s");`;
-      const result = await compile(source, {
-        fileName: "test.js",
-        allowJs: true,
-        inferModuleStrictArguments: false,
-      });
-      expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-      const { instance } = await WebAssembly.instantiate(result.binary, {});
-      expect(() => (instance.exports.__module_init as (() => void) | undefined)?.()).not.toThrow();
     },
     SLOW,
   );

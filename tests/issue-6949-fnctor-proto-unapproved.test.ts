@@ -4,6 +4,7 @@
 // reaching a dynamic `inst.m()` threw `called value is not a function`
 // (Octane richards `packet.addTo`, crypto `rng_state.init`). Real JS source
 // through the public `compile()` on standalone, compared with node.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { tryNativeExnRender } from "../scripts/lib/wasm-exn-render.mjs";
 import { compile } from "../src/index.ts";
@@ -22,8 +23,8 @@ async function runStandalone(src: string): Promise<string> {
   });
   expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
   try {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const v = (instance.exports.main as () => unknown)();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const v = (wrapCompiledExports(result, instance).main as () => unknown)();
     return v !== null && typeof v === "object" ? (tryNativeExnRender(instance, v) ?? "[wasm-object]") : String(v);
   } catch (e) {
     return `threw: ${String((e as Error)?.message ?? e)}`;

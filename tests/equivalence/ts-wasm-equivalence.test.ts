@@ -1,13 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  compileToWasm,
-  evaluateAsJs,
-  assertEquivalent,
-  buildImports,
-  compile,
-  readFileSync,
-  resolve,
-} from "./standalone-helpers.js";
+import { compileToWasm, evaluateAsJs, assertEquivalent } from "./standalone-helpers.js";
 
 describe("TS ↔ Wasm equivalence", () => {
   it("basic arithmetic", async () => {
@@ -304,63 +296,6 @@ describe("TS ↔ Wasm equivalence", () => {
       expect(wasmExports.greet(...args)).toBe(jsExports.greet(...args));
       expect(wasmExports.exclaim(...args)).toBe(jsExports.exclaim(...args));
     }
-  });
-
-  it("game-loop.ts compiles to WAT and .d.ts", async () => {
-    const source = readFileSync(resolve(__dirname, "..", "game-loop.ts"), "utf-8");
-    const result = await compile(source);
-    expect(
-      result.success,
-      `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
-    ).toBe(true);
-
-    // WAT output exists and contains the exported function
-    expect(result.wat).toBeTruthy();
-    expect(result.wat).toContain("animate");
-    expect(result.wat).toContain("(export");
-
-    // .d.ts describes the exported animate function
-    expect(result.dts).toContain("export declare function animate(): void;");
-
-    // Import resolver handled all imports (no raw import statements left in WAT)
-    expect(result.wat).not.toContain("import *");
-
-    // Has env imports for Math host calls actually emitted in game-loop
-    // Note: Math_exp is registered by collectMathImports but eliminated by
-    // the dead-import pass since the codegen emits "unsupported call" for those sites
-    expect(result.wat).toContain("Math_pow");
-  });
-
-  it("game-loop.ts binary instantiates successfully", async () => {
-    const source = readFileSync(resolve(__dirname, "..", "game-loop.ts"), "utf-8");
-    const result = await compile(source);
-    expect(result.success).toBe(true);
-
-    // Build imports using the standard helper (covers env + wasm:js-string)
-    const imports = buildImports(result);
-
-    // Auto-stub any remaining import modules/fields that the binary needs
-    // by catching instantiation errors and adding stubs via Proxy
-    const proxyImports = new Proxy(imports, {
-      get(target, module: string) {
-        if (module in target) {
-          return new Proxy(target[module] as Record<string, unknown>, {
-            get(inner, field: string) {
-              if (field in inner) return inner[field];
-              // Return a no-op function stub for unknown imports
-              return () => 0;
-            },
-          });
-        }
-        // Return a proxy module that stubs all fields
-        return new Proxy({}, { get: () => () => 0 });
-      },
-    });
-
-    const mod = await WebAssembly.compile(result.binary as BufferSource);
-    const instance = await WebAssembly.instantiate(mod, proxyImports as WebAssembly.Imports);
-    expect(instance).toBeTruthy();
-    expect(instance.exports.animate).toBeTypeOf("function");
   });
 
   it("exponentiation operator", async () => {

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <title>JS² — Benchmarks</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -42,7 +42,7 @@
         max-width: 1400px;
         margin: 0 auto;
         padding: 88px 56px;
-        scroll-margin-top: 40px;
+        scroll-margin-top: 72px;
       }
       section + section {
         position: relative;
@@ -57,7 +57,15 @@
         border-top: 1px solid var(--line);
       }
       section:first-of-type {
-        padding-top: 136px;
+        padding-top: 48px;
+      }
+      /* Below the navigation while the sections scroll by. */
+      benchmark-targets {
+        position: sticky;
+        top: 76px;
+        z-index: 10;
+        width: fit-content;
+        margin: 96px auto 0;
       }
       h1,
       h2 {
@@ -98,6 +106,38 @@
         text-decoration-color: var(--fg-faint);
         text-underline-offset: 3px;
       }
+      #application-results > div {
+        overflow-x: auto;
+        margin: 28px 0;
+      }
+      #application-results table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+      }
+      #application-results :is(th, td) {
+        padding: 18px 12px;
+        text-align: right;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      #application-results th:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      #application-results td strong {
+        color: #87ddc0;
+      }
+      #application-results td.problem strong {
+        color: #ffae91;
+      }
+      #application-results small {
+        display: block;
+        margin-top: 5px;
+        font-weight: 400;
+        color: var(--fg-soft);
+      }
       benchmark-table {
         margin-top: 44px;
       }
@@ -106,13 +146,15 @@
           padding: 64px 24px;
         }
         section:first-of-type {
-          padding-top: 104px;
+          padding-top: 32px;
         }
       }
     </style>
   </head>
   <body>
     <site-nav base="../"></site-nav>
+
+    <benchmark-targets></benchmark-targets>
 
     <section>
       <h1>Every benchmark, cold and warm.</h1>
@@ -128,14 +170,39 @@
         is the speed after enough runs for V8 to optimize the program. The trend is the warm speed over time, with the
         change since its first run.
       </p>
+      <p class="lead">
+        js2 compiles the same program to WebAssembly with garbage collection (WasmGC), to WebAssembly with linear
+        memory, or to a native executable. LLVM optimizes the last two. Only the programs that change a web page have a
+        linear memory build without LLVM.
+      </p>
       <benchmark-table section="overview"></benchmark-table>
+    </section>
+
+    <section id="applications">
+      <h2>Real-world benchmarks</h2>
+      <p>
+        Node.js supplies the expected output for both WebAssembly builds. We compare complete HTML for React and check
+        10,000 in-memory API responses when the module starts successfully. No network traffic is involved.
+      </p>
+      <div id="application-results" aria-live="polite">Loading application results…</div>
+      <p>
+        <a href="./results/applications.json">Raw results</a>
+        ·
+        <a href="https://github.com/loopdive/js2/tree/main/benchmarks/applications">Source and method</a>
+        ·
+        <a href="../npm-compat.html">Package compatibility</a>
+      </p>
     </section>
 
     <section id="acorn">
       <h2>Acorn</h2>
       <p>
-        The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js and in Wasmtime. Cold starts
-        with opening the parser's file in a new process.
+        The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js, in Wasmtime and as a native
+        program. Cold starts with opening the parser's file in a new process.
+      </p>
+      <p>
+        Where a trained build is shown, js2 uses profiles from parsing esbuild and Axios to guide a second compilation.
+        Native builds also use LLVM profiles from those two packages. The measured self-parse stays out of training.
       </p>
       <benchmark-table section="acorn" columns="cold warm"></benchmark-table>
     </section>
@@ -186,9 +253,9 @@
     <section id="wasmtime">
       <h2>In Wasmtime, without a JavaScript engine</h2>
       <p>
-        What one request costs on an edge server. AOT is the program compiled by js2, Interpreter a small module that
-        uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside. The bars compare with
-        JavaScript in V8.
+        What one request costs on an edge server. WasmGC and Linear memory are the program compiled by js2, Interpreter
+        a small module that uses an interpreter loaded before, Engine a module with a whole JavaScript engine inside.
+        The bars compare with JavaScript in V8.
       </p>
       <benchmark-table
         section="wasmtime"
@@ -202,22 +269,40 @@
     <section id="eval">
       <h2>Code from eval</h2>
       <p>
-        A text of code that only exists at run time: a sum over 10,000 numbers. The white line is QuickJS here, not V8.
+        <code>eval</code>
+        gets a loop of 10,000 turns as a text, again on every call. What js2 does depends on when the text is known.
+      </p>
+      <p>
+        <strong>Known at compile time:</strong>
+        js2 compiles the text like the rest of the program. Nothing is left to do at run time.
+      </p>
+      <p>
+        <strong>Known only at run time:</strong>
+        by itself, js2 links QuickJS, a small JavaScript interpreter, into the program. That starts at once, but runs
+        slower than V8. The other way is just-in-time compilation: a host that has js2 beside the program compiles the
+        text to a side module and links it. That takes over a second for each new text, shown in a column of its own,
+        and then runs about as fast as V8: here it is ahead of QuickJS after about 2,000 calls. The program asks its
+        host for that,
+        <code>eval</code>
+        does not do it by itself. A native program cannot load side modules.
+      </p>
+      <p>
         The
-        <a href="./results/runtime-eval-engines.json">raw samples</a>
-        were measured once, on 12 August 2026 on an Apple M4.
+        <a href="./results/runtime-eval.json">raw figures</a>
+        were measured on 28 December 2026 on a cloud machine with 4 cores, in Node.js and as native programs. The side
+        modules are built without optimizers, linear memory with QuickJS without LLVM. js2 itself is not in the size.
       </p>
       <benchmark-table
         section="eval"
-        columns="cold warm prepared"
-        no-builds
-        baseline="QuickJS"
-        cold="new process, first eval"
+        columns="cold warm compile size"
+        compile="at run time, per text"
+        cold="first eval, without compiling"
         warm="eval again on every call"
-        prepared="compiled once, then only run"
+        size="modules or program"
       ></benchmark-table>
     </section>
 
+    <script type="module" src="../components/benchmark-applications.js"></script>
     <script type="module" src="../components/benchmark-table.js"></script>
     <script src="../components/site-nav.js"></script>
   </body>

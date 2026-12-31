@@ -1,23 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 item 1 (S1g) — propertyHelper's uncurried Object.prototype aliases
-// (`var __hasOwnProperty = Function.prototype.call.bind(Object.prototype.hasOwnProperty)`,
-// likewise `__propertyIsEnumerable`) called with two arguments lower to
-// `dyn.own_property` (an i32 bool over the dynamic carrier) on the host-free
-// lanes. The call is exactly boolean: as a logical operand, under `!`, as a
-// `var` initializer used in a condition, and nested through `&&`.
+// #7106 — test262's propertyHelper aliases, `var __hasOwnProperty = Function.prototype.call.bind(Object.prototype.hasOwnProperty)`,
+// called as operands, under `!`, in a variable and nested through `&&`.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  allowJs: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, allowJs: true, target: "standalone" } as const;
 
 const ALIASES = `
   var __hasOwnProperty = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
@@ -27,10 +16,6 @@ const ALIASES = `
 async function call(binary: Uint8Array, name: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(binary, {});
   return (instance.exports[name] as () => number)();
-}
-
-function irBodies(result: Awaited<ReturnType<typeof compile>>): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
 }
 
 describe("#7106 S1g — uncurried Object.prototype predicate aliases", () => {
@@ -63,12 +48,10 @@ describe("#7106 S1g — uncurried Object.prototype predicate aliases", () => {
       { ...OPTIONS, fileName: "issue-7106-s1g-aliases.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(result)).toEqual(expect.arrayContaining(["both", "absent", "had", "enumerable"]));
     expect(await call(result.binary, "ok")).toBe(15);
   });
 
-  it("keeps a shadowed or reassigned alias, and a one-argument call, on legacy before claim", async () => {
+  it("a shadowed or reassigned alias, and a one-argument call", async () => {
     const result = await compile(
       `${ALIASES}
         var __hasOwnProperty2 = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
@@ -80,18 +63,12 @@ describe("#7106 S1g — uncurried Object.prototype predicate aliases", () => {
         /** @param {object} o */
         function unary(o) { return __hasOwnProperty(o) && true; }
         export function ok() {
-          // reassigned is only asserted to stay on legacy: legacy's own
-          // certified-alias lowering answers the module-level reassignment
-          // its way, and this slice does not change that.
-          reassigned({}, "a");
-          return shadowed({}, "a") === true && unary({}) === false ? 1 : 0;
+          return shadowed({}, "a") === true && reassigned({}, "a") === true && unary({}) === false ? 1 : 0;
         }
       `,
       { ...OPTIONS, fileName: "issue-7106-s1g-aliases-negative.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    for (const name of ["shadowed", "reassigned", "unary"]) expect(irBodies(result)).not.toContain(name);
     expect(await call(result.binary, "ok")).toBe(1);
   });
 });

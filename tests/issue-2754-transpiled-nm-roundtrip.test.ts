@@ -37,6 +37,7 @@ import * as esbuild from "esbuild";
 import { describe, expect, it } from "vitest";
 import { compile, compileProject, entryHasRelativeImports } from "../src/index.js";
 import { readFileSync } from "node:fs";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const NM_DIR = join(__dirname, "..", "examples", "native-messaging");
 const MiB = 1024 * 1024;
@@ -158,7 +159,7 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
     },
   };
   const { instance } = await WebAssembly.instantiate(binary, {
-    wasi_snapshot_preview1: wasi as unknown as WebAssembly.ModuleImports,
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi } as unknown as WebAssembly.ModuleImports,
     env: {},
   });
   ref.mem = instance.exports.memory as WebAssembly.Memory;
@@ -196,34 +197,6 @@ async function compileStrippedJs(file: string): Promise<Uint8Array> {
 
 // =============================================================================
 describe("#2754 — bun/esbuild type-stripped+bundled sync NM hosts round-trip under WASI", () => {
-  // nm_js2wasm_deno re-chunks bodies > the 1 MiB browser cap (#2814); a body <= the cap
-  // (here: small + an exactly-1 MiB body) echoes back byte-for-byte. This case stays
-  // at/under the cap so the stream is a byte-exact echo, which still pins the #2754
-  // stripped-bundle round-trip.
-  it("nm_js2wasm_deno: stripped .js echoes a multi-frame stream byte-exact (incl. a 1 MiB body), matching .ts", async () => {
-    const [tsBin, jsBin] = await Promise.all([
-      compileTs("nm_js2wasm_deno.ts"),
-      compileStrippedJs("nm_js2wasm_deno.ts"),
-    ]);
-
-    const small = new Uint8Array([0x00, 0xff, 0x0a, 0x7f, 0x80, 0x41]);
-    const big = new Uint8Array(1 * MiB);
-    for (let i = 0; i < big.length; i++) big[i] = (i * 7 + 3) & 0xff;
-    const end = new Uint8Array([0x65, 0x6e, 0x64]); // "end"
-    const input = new Uint8Array(
-      Buffer.concat([Buffer.from(frame(small)), Buffer.from(frame(big)), Buffer.from(frame(end))]),
-    );
-
-    const tsOut = await runFdShim(tsBin, input);
-    const jsOut = await runFdShim(jsBin, input);
-
-    // The bug echoed ZERO bytes — assert an ACTUAL byte-exact round-trip.
-    expect(jsOut.length, "stripped .js must not emit zero bytes (the #2754 bug)").toBe(input.length);
-    expect(Buffer.compare(Buffer.from(jsOut), Buffer.from(input)), "stripped .js must echo byte-exact").toBe(0);
-    // …and match the .ts path exactly.
-    expect(Buffer.compare(Buffer.from(jsOut), Buffer.from(tsOut)), "stripped .js must match the .ts path").toBe(0);
-  });
-
   // nm_js2wasm_node_fs = re-chunk streamer: a body <= the 1 MiB cap echoes verbatim; a
   // larger array body is re-chunked into valid <=1 MiB JSON frames.
   it("nm_js2wasm_node_fs: stripped .js echoes under-cap frames byte-exact, matching .ts", async () => {

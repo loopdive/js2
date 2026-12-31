@@ -11,13 +11,26 @@
  * change is involved. (The compile-time literal-alternation trie is a pure
  * speed optimisation and is not reproduced.)
  */
-import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
+  LOOKAROUND_READ_ONLY,
+  LOOKAROUND_INDEX_SHIFT,
+  INSTR_WIDTH,
+  ReOp,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+} from "../../../contracts/regexp-bytecode.js";
 import {
   ERR_UNSUPPORTED,
   F_CI,
+  F_CTAB,
+  F_CLEN,
   F_DOTALL,
   F_MULTI,
   F_NSCR,
+  F_NODES,
   F_PC,
   F_PEND,
   F_PENDLEN,
@@ -52,6 +65,7 @@ import {
   N_NEXT,
   ST,
   ag,
+  arrRef,
   as,
   bail,
   defineRxFn,
@@ -67,18 +81,24 @@ import {
   allOf,
   and,
   anyOf,
+  block,
+  br,
+  brIf,
   c,
   call,
   drop,
   eq,
   eqz,
   ge,
+  geU,
   get,
   gt,
   if_,
   inc,
+  loop,
   lt,
   mul,
+  ne,
   or,
   ret,
   sel,
@@ -87,12 +107,18 @@ import {
   shrU,
   sub,
   whileLoop,
+  xor,
+  type Locals,
   type X,
 } from "./dsl.js";
+import { ASCII_WORDS, asciiRange } from "../regexp-class-table.js";
+import { alternativeStarts } from "../regexp-alternative-starts.js";
 import { isAsciiLetter } from "./core.js";
 
 const emit = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => call(E.fn.emit, ST, c(op), a, b);
 const emitV = (E: RxEnv, op: number, a: X = c(0), b: X = c(0)): X => drop(emit(E, op, a, b));
+/** `bit` where the state's `flag` is set, else 0. */
+const bitWhere = (E: RxEnv, flag: number, bit: number): X => sel(I32, sg(E, flag), c(bit), c(0));
 const progOperand = (pc: X, slot: X): X => add(mul(pc, c(3)), slot);
 const patchAt = (E: RxEnv, pc: X, slot: X, value: X): X => as(E, sg(E, F_PROG), progOperand(pc, slot), value);
 const patch = (E: RxEnv, pc: X, slot: number, value: X): X => patchAt(E, pc, c(slot), value);
@@ -107,13 +133,13 @@ const restore = (E: RxEnv, state: X): X => [
   ...ss(E, F_REV, and(shrU(state, c(3)), c(1))),
 ];
 
-export function defineEmitter(E: RxEnv): void {
+export function defineEmitter(E: RxEnv, prepared = false): void {
   defineEmitNode(E);
   defineLists(E);
   defineLoops(E);
   defineAnalyses(E);
   defineEmitChar(E);
-  defineDrain(E);
+  defineDrain(E, prepared);
 }
 
 function defineEmitNode(E: RxEnv): void {
@@ -155,13 +181,18 @@ function defineEmitNode(E: RxEnv): void {
         ),
         ...ret(),
       ]),
-      ...on(K_BOL, emitV(E, ReOp.BOL, sg(E, F_MULTI))),
-      ...on(K_EOL, emitV(E, ReOp.EOL, sg(E, F_MULTI))),
+      ...on(K_BOL, emitV(E, ReOp.BOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
+      ...on(K_EOL, emitV(E, ReOp.EOL, allOf(sg(E, F_MULTI), eqz(get(A))))),
       ...on(K_WB, if_(lt(CHILD, c(0)), emitV(E, ReOp.WBOUND, get(A)), call(fn.emitNode, ST, CHILD))),
       // The matcher compares a backreference by ASCII letters alone.
       ...on(K_BACKREF, [
         ...if_(allOf(sg(E, F_CI), or(sg(E, F_UMODE), sg(E, F_WIDE))), bail(E, ERR_UNSUPPORTED)),
-        ...emitV(E, ReOp.BACKREF, get(A), sg(E, F_CI)),
+        ...emitV(
+          E,
+          ReOp.BACKREF,
+          get(A),
+          or(bitWhere(E, F_CI, BACKREF_FOLDS), bitWhere(E, F_UMODE, BACKREF_CODE_POINTS)),
+        ),
       ]),
       ...on(K_LOOK, [
         ...set(PC, emit(E, ReOp.LOOKAROUND, c(0), or(get(A), shl(nf(E, get(N), N_B), c(1))))),
@@ -487,14 +518,169 @@ function defineEmitChar(E: RxEnv): void {
   });
 }
 
+// A closed body through MATCH may contain an assertion proved independently.
+// Reject captures, progress slots and every unfamiliar opcode.
+const readOnlyOps = [
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.CPCLASS,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.LOOKAROUND,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.MATCH,
+].reduce((mask, op) => mask | (1 << op), 0);
+
+function markReadOnly(E: RxEnv, owner: X, end: X, L: Locals): X {
+  const pc = L.add("pc"),
+    op = L.add("opcode"),
+    mask = L.add("starts");
+  const flags = progGet(E, owner, 2);
+  const start = progGet(E, owner, 1);
+  // All classes have been emitted. Reuse an uncommitted tail after a
+  // failed proof, clearing its partial bits before the next traversal.
+  const table = L.add("table", arrRef(E));
+  const offset = sg(E, F_CLEN);
+  const limit = add(offset, c(ASCII_WORDS));
+  const begin: X = [
+    ...brIf("unknown", geU(offset, c(-1 >>> LOOKAROUND_INDEX_SHIFT))),
+    ...set(table, call(E.fn.grow, sg(E, F_CTAB), limit)),
+    ...ss(E, F_CTAB, get(table)),
+    ...get(table),
+    ...offset,
+    ...c(0),
+    ...c(ASCII_WORDS),
+    { op: "sequence.fill", type: E.arr },
+    ...set(mask, shl(add(offset, c(1)), c(LOOKAROUND_INDEX_SHIFT))),
+  ];
+  const scan = alternativeStarts(
+    E.arr,
+    sg(E, F_PROG),
+    sg(E, F_CTAB),
+    mul(start, c(INSTR_WIDTH)),
+    { cursor: pc, resume: L.add("resume"), budget: L.add("budget"), mask, ranges: op },
+    { outer: L.add("outer"), begin, include: asciiRange(E, L, table, offset) },
+  );
+  return block("unproven", [
+    ...set(pc, start),
+    ...whileLoop("proof", lt(get(pc), end), [
+      ...set(op, progGet(E, get(pc), 0)),
+      ...brIf("unproven", or(geU(get(op), c(32)), eqz(and(c(readOnlyOps), shl(c(1), get(op)))))),
+      ...if_(eq(get(op), c(ReOp.LOOKAROUND)), [
+        ...brIf("unproven", eqz(and(progGet(E, get(pc), 2), c(LOOKAROUND_READ_ONLY)))),
+      ]),
+      ...inc(pc),
+    ]),
+    ...set(mask, c(0)),
+    ...if_(eqz(and(flags, c(2))), scan),
+    ...if_(get(mask), ss(E, F_CLEN, limit)),
+    ...patch(E, owner, 2, or(or(flags, c(LOOKAROUND_READ_ONLY)), get(mask))),
+  ]);
+}
+
+/** Bound a depth-first traversal of the non-consuming prefix. A bit in
+ * SAVE(0).b rejects a whole group of four ASCII units. The first unproved
+ * arm, nullable prefix, or excess work leaves that field zero. Only follow
+ * SPLIT and trivial assertions before the first unit. The proof visits at
+ * most 64 instructions in all, so failing on that unit cannot exhaust the
+ * VM step budget. A path reaching SAVE or MATCH without a unit cancels it. */
+function markExcludedStarts(E: RxEnv, L: Locals): X {
+  const pc = L.add("prefixPc"),
+    steps = L.add("prefixSteps"),
+    top = L.add("prefixTop");
+  const op = L.add("prefixOp"),
+    a = L.add("prefixA"),
+    b = L.add("prefixB"),
+    mask = L.add("excluded");
+  const count = L.add("ranges"),
+    prev = L.add("firstGap"),
+    lo = L.add("lo"),
+    hi = L.add("hi");
+  const stack = sg(E, F_NODES); // the parse tree is dead once all the assertions have been emitted
+  const cls = (offset: number) => ag(E, sg(E, F_CTAB), add(get(a), c(offset)));
+  const reject = (condition: X) => brIf("noFilter", condition);
+  // A range that touches even one unit in a group admits the whole group.
+  const allow = (low: X, high: X) => {
+    const last = sel(I32, lt(high, c(128)), high, c(127));
+    const bits = and(shl(c(-1), shrU(low, c(2))), shrU(c(-1), sub(c(31), shrU(last, c(2)))));
+    return if_(and(lt(low, c(128)), ge(high, low)), set(mask, and(get(mask), xor(bits, c(-1)))));
+  };
+  const maxSteps = 64;
+  return block("noFilter", [
+    ...reject(lt([...stack, { op: "sequence.length" }], c(maxSteps))),
+    // The ordinary leading-literal scan already knows an exact CHAR.
+    ...reject(eq(progGet(E, c(1), 0), c(ReOp.CHAR))),
+    ...set(pc, c(1)),
+    ...set(mask, c(-1)),
+    ...loop("prefix", [
+      ...inc(steps),
+      ...reject(gt(get(steps), c(maxSteps))),
+      ...set(op, progGet(E, get(pc), 0)),
+      ...set(a, progGet(E, get(pc), 1)),
+      ...set(b, progGet(E, get(pc), 2)),
+      ...if_(eq(get(op), c(ReOp.SPLIT)), [
+        ...as(E, stack, get(top), get(b)),
+        ...inc(top),
+        ...set(pc, get(a)),
+        ...br("prefix"),
+      ]),
+      // Only a single-unit assertion followed by MATCH is guaranteed
+      // not to exhaust its own execution budget. Its result can only narrow the prefix.
+      ...if_(eq(get(op), c(ReOp.LOOKAROUND)), [
+        ...reject(gt(progGet(E, get(a), 0), c(ReOp.CLASS))),
+        ...reject(ne(progGet(E, add(get(a), c(1)), 0), c(ReOp.MATCH))),
+        ...inc(pc),
+        ...br("prefix"),
+      ]),
+      ...if_(eq(get(op), c(ReOp.CHAR)), allow(get(a), get(a)), [
+        ...reject(ne(get(op), c(ReOp.CLASS))),
+        ...set(count, cls(0)),
+        // classNode stores sorted, merged ranges. For a negated class,
+        // admit the gaps, including the final one after the last interval.
+        ...reject(gt(get(count), c(maxSteps))),
+        ...set(prev, c(0)),
+        ...whileLoop("ranges", get(count), [
+          ...set(lo, cls(1)),
+          ...set(hi, cls(2)),
+          ...if_(get(b), allow(get(prev), sub(get(lo), c(1))), allow(get(lo), get(hi))),
+          ...set(prev, add(get(hi), c(1))),
+          ...inc(a, 2),
+          ...inc(count, -1),
+        ]),
+        ...if_(get(b), allow(get(prev), c(127))),
+      ]),
+      ...reject(eqz(get(mask))),
+      ...if_(get(top), [...inc(top, -1), ...set(pc, ag(E, stack, get(top))), ...br("prefix")]),
+    ]),
+    ...patch(E, c(0), 2, get(mask)),
+  ]);
+}
+
 /** drain(st): emit queued lookaround bodies (each + MATCH), FIFO; bodies may
  *  queue further lookarounds. */
-function defineDrain(E: RxEnv): void {
+function defineDrain(E: RxEnv, prepared: boolean): void {
   const { fn } = E;
   defineRxFn(E, "drain", [], [], (L) => {
     const I = L.add("i");
     const SAVED = L.add("saved");
     const pend = (k: number): X => ag(E, sg(E, F_PEND), add(get(I), c(k)));
+    // Each child was queued after its parent. In reverse order its flags are
+    // final, and the next body's start is the exclusive end of this one.
+    const proof = prepared
+      ? [
+          ...set(SAVED, sg(E, F_PC)),
+          ...whileLoop("proofs", get(I), [
+            ...inc(I, -3),
+            ...markReadOnly(E, pend(1), get(SAVED), L),
+            ...set(SAVED, progGet(E, pend(1), 1)),
+          ]),
+          ...markExcludedStarts(E, L),
+        ]
+      : [];
     return [
       ...whileLoop("queue", lt(get(I), sg(E, F_PENDLEN)), [
         ...patch(E, pend(1), 1, sg(E, F_PC)),
@@ -505,6 +691,7 @@ function defineDrain(E: RxEnv): void {
         ...restore(E, get(SAVED)),
         ...inc(I, 3),
       ]),
+      ...proof,
     ];
   });
 }

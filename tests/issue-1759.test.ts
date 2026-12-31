@@ -50,7 +50,7 @@ async function runWasi(source: string): Promise<{ stdout: string; stderr: string
   const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasiImports });
   ref.mem = (instance.exports as Record<string, unknown>).memory as WebAssembly.Memory;
   wasi.setMemory(ref.mem);
-  (instance.exports as Record<string, () => void>).main?.();
+  (instance.exports as Record<string, () => void>)._start!();
 
   return {
     stdout: Buffer.from(stdoutBytes).toString("latin1"),

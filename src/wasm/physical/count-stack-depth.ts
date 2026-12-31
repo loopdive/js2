@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * A recursion without end throws a RangeError that the program can catch. WebAssembly's own stack overflow is no
+ * exception of the program: neither its handlers nor `catch_all` get it.
+ *
+ *     function f() { f(); }  try { f(); } catch (e) {}
+ *
+ *     f:    own = level; if (own) { if (own > LIMIT) throw RangeError; level = own + the size of a frame of f }  …
+ *           level = own; return
+ *     try:  before = level; if (!before) level = 1; try { … level = before } catch { level = before; … }
+ *
+ * Outside of every `try` the level is 0 and nothing is counted: there an overflow ends the program either way.
+ */
+import { guardedCycles } from "../../shared/contracts/guarded-cycles.js";
+import {
+  atPosition,
+  type BlockType,
+  type FuncHandle,
+  type LocalDef,
+  SOURCE_POS,
+  type SourcePos,
+  type ValType,
+} from "../model/instructions.js";
+import { isTailCall, replaceChildren, someInstruction, walkInstructionDag } from "../model/instruction-walk.js";
+import type { FuncTypeDef, WasmFunction } from "../model/module-records.js";
+import type { NeutralInstr, TryTable } from "../model/neutral-instructions.js";
+import { callsIn, callsOf, targetOf } from "./call-targets.js";
+import { countingPlaces } from "./counting-places.js";
+import { frameSizes } from "./frame-size.js";
+import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { indexPhysicalTypes } from "./type-layout.js";
+import { importCount, physicalFunctionType } from "./validate-module.js";
+
+/** V8 has 984 KB unless it is told otherwise. The rest is for who calls the program, and where an estimate is too low. */
+const LIMIT = 640_000;
+
+const I32: ValType = { kind: "i32" };
+
+/** `program` with its depth counted, where a recursion can end in a handler. `overflow` throws the RangeError. */
+export function countStackDepth<M extends PhysicalModuleStorage<NeutralInstr>>(program: M, overflow: FuncHandle): M {
+  const calls = callsOf(program);
+  const { recursive, guards } = guardedCycles(calls.all, triesOf(program));
+  if (guards.size === 0) return program;
+  const imports = importCount(program, "func");
+  const level = importCount(program, "global") + program.globals.length;
+  const sizes = frameSizes(program);
+  const { entries, atCall } = countingPlaces(recursive, calls, (index) => sizes[index - imports]!);
+  const functions = program.functions.map((fn, position) => {
+    const index = imports + position;
+    const bytesAt = (instr: NeutralInstr): number | undefined => {
+      const target = targetOf(program, instr);
+      return target === undefined ? undefined : atCall(index, target);
+    };
+    const depth: Depth = { level, deeper: imports + program.functions.length, guards, bytesAt };
+    const parameters = physicalFunctionType(program, fn.typeIdx);
+    return new CountedFunction(fn, parameters, depth).withDepth(entries.get(index));
+  });
+  const deeper: WasmFunction<NeutralInstr> = {
+    name: "__stack_deeper",
+    typeIdx: indexPhysicalTypes(program.types).entries.length,
+    locals: [{ name: "$own", type: I32 }],
+    body: deeperBody(level, overflow),
+    exported: false,
+  };
+  const type: FuncTypeDef = { kind: "func", name: "$stack_deeper_type", params: [I32], results: [I32] };
+  const global = { name: "$stack_level", type: I32, mutable: true, init: [constant(0)] };
+  return {
+    ...program,
+    types: [...program.types, type],
+    functions: [...functions, deeper],
+    globals: [...program.globals, global],
+  };
+}
+
+/** Goes as many bytes deeper as its parameter says, if a `try` is running. Answers the level of its caller. */
+const deeperBody = (level: number, overflow: FuncHandle): NeutralInstr[] => [
+  { op: "global.get", index: level },
+  { op: "local.tee", index: 1 },
+  when([
+    { op: "local.get", index: 1 },
+    constant(LIMIT),
+    { op: "i32.gt_s" },
+    when([constant(0), { op: "global.set", index: level }, { op: "call", funcIdx: overflow }]),
+    { op: "local.get", index: 1 },
+    { op: "local.get", index: 0 },
+    { op: "i32.add" },
+    { op: "global.set", index: level },
+  ]),
+  { op: "local.get", index: 1 },
+];
+
+/** What each `try` runs. */
+function triesOf(
+  program: PhysicalModuleStorage<NeutralInstr>,
+): ReadonlyMap<TryTable<NeutralInstr>, ReadonlySet<number>> {
+  const tries = new Map<TryTable<NeutralInstr>, ReadonlySet<number>>();
+  for (const { body } of program.functions)
+    walkInstructionDag(body, (instr) => {
+      if (instr.op === "try_table") tries.set(instr, callsIn(program, instr.body));
+    });
+  return tries;
+}
+
+interface Depth {
+  /** The global. */
+  readonly level: number;
+  /** The function that counts ({@link deeperBody}). */
+  readonly deeper: number;
+  readonly guards: ReadonlySet<TryTable<NeutralInstr>>;
+  /** The bytes that a call counts, if it does. */
+  readonly bytesAt: (instr: NeutralInstr) => number | undefined;
+}
+
+/** A place that a branch or a handler goes on at. */
+interface Label {
+  /** How many `try`s are open there. */
+  readonly tries: number;
+  isTarget?: true;
+  /** The local that keeps the level of the code around it, once a handler goes on there. */
+  before?: number;
+}
+
+class CountedFunction {
+  private readonly locals: LocalDef[];
+  /** The local that keeps the level of the caller. */
+  private own: number | undefined;
+  /** The local that keeps the level around a call that counts. */
+  private callLevel: number | undefined;
+
+  constructor(
+    private readonly fn: WasmFunction<NeutralInstr>,
+    private readonly signature: FuncTypeDef,
+    private readonly depth: Depth,
+  ) {
+    this.locals = [...fn.locals];
+  }
+
+  withDepth(frame: number | undefined): WasmFunction<NeutralInstr> {
+    const { fn, signature } = this;
+    const end: Label = { tries: 0 };
+    const code = frame === undefined ? this.code(fn.body, [end], []) : this.entered(frame, end);
+    if (this.locals.length === fn.locals.length) return fn;
+    const whole = end.isTarget ? this.landing(end, { op: "block", blockType: resultOf(signature), body: code }) : code;
+    const body = this.own === undefined ? whole : [...whole, ...this.write(this.own)];
+    return { ...fn, locals: this.locals, body };
+  }
+
+  /**
+   * The body, counting `frame` bytes once it is known that there is something to do. Many a setup of the runtime only
+   * finds that it is done, and `withoutFinishedSetups` knows it by that question.
+   */
+  private entered(frame: number, end: Label): NeutralInstr[] {
+    const { body } = this.fn;
+    this.own = this.newLocal("own_level");
+    const place = firstPosition(body);
+    const enter = this.enter(this.own, frame).map((instr) => atPosition(instr, place));
+    const at = Math.max(
+      0,
+      body.findIndex((instr) => isWork(instr) && !endsInThrow(instr)),
+    );
+    const question = body
+      .slice(0, at)
+      .map((instr) =>
+        endsInThrow(instr) ? { ...instr, then: [...enter, ...this.code(instr.then, [{ tries: 0 }, end], [])] } : instr,
+      );
+    return [...question, ...enter, ...this.code(body.slice(at), [end], [])];
+  }
+
+  private newLocal(name: string): number {
+    this.locals.push({ name: `$${name}_${this.locals.length}`, type: I32 });
+    return this.signature.params.length + this.locals.length - 1;
+  }
+
+  private read = (local: number): NeutralInstr[] => [
+    { op: "global.get", index: this.depth.level },
+    { op: "local.set", index: local },
+  ];
+  private write = (local: number): NeutralInstr[] => [
+    { op: "local.get", index: local },
+    { op: "global.set", index: this.depth.level },
+  ];
+
+  /** Keeps the level in `own` and goes `bytes` deeper. */
+  private enter = (own: number, bytes: number): NeutralInstr[] => [
+    constant(bytes),
+    { op: "call", funcIdx: this.depth.deeper },
+    { op: "local.set", index: own },
+  ];
+
+  private counted(call: NeutralInstr, bytes: number): NeutralInstr[] {
+    this.callLevel ??= this.newLocal("call_level");
+    const enter = this.enter(this.callLevel, bytes).map((instr) => atPosition(instr, call[SOURCE_POS]));
+    return [...enter, call, ...this.write(this.callLevel)];
+  }
+
+  /** `labels`: those around `body`, innermost first. `tries`: the locals that keep the level around each open `try`. */
+  private code(body: readonly NeutralInstr[], labels: readonly Label[], tries: readonly number[]): NeutralInstr[] {
+    return body.flatMap((instr) => {
+      if (instr.op === "return" || isTailCall(instr)) return [...this.leaving(tries), instr];
+      switch (instr.op) {
+        case "br":
+          return [...this.jumping(labels, tries, [instr.depth]), instr];
+        case "br_if":
+        case "br_on_non_null": {
+          const left = this.jumping(labels, tries, [instr.depth]);
+          return left.length ? [...left, instr, ...this.guard()] : [instr];
+        }
+        case "br_table":
+          return [...this.jumping(labels, tries, [...instr.targets, instr.defaultDepth]), instr];
+        case "try_table":
+          if (this.depth.guards.has(instr)) return this.guarded(instr, labels, tries);
+      }
+      const bytes = this.depth.bytesAt(instr);
+      if (bytes !== undefined) return this.counted(instr, bytes);
+      const label: Label = { tries: tries.length };
+      const next = replaceChildren<NeutralInstr>(instr, (children) => this.code(children, [label, ...labels], tries));
+      return this.landing(label, next);
+    });
+  }
+
+  /** What stands before an exit from the function. */
+  private leaving(tries: readonly number[]): NeutralInstr[] {
+    const level = this.own ?? tries[0];
+    return level === undefined ? [] : this.write(level);
+  }
+
+  /**
+   * What stands before a branch to one of `targets`: the level around the outermost `try` that all of them leave. One
+   * that leaves more puts its level back where it lands.
+   */
+  private jumping(labels: readonly Label[], tries: readonly number[], targets: readonly number[]): NeutralInstr[] {
+    const landings = targets.map((target) => labels[target]!);
+    const most = Math.max(...landings.map((label) => label.tries));
+    for (const label of landings) {
+      label.isTarget = true;
+      if (label.tries < most) label.before ??= this.newLocal("landing_level");
+    }
+    const level = tries[most];
+    return level === undefined ? [] : this.write(level);
+  }
+
+  /** Written without an `if`, by whose place a profile names an arm. */
+  private guard = (): NeutralInstr[] => [
+    { op: "global.get", index: this.depth.level },
+    { op: "global.get", index: this.depth.level },
+    { op: "i32.eqz" },
+    { op: "i32.add" },
+    { op: "global.set", index: this.depth.level },
+  ];
+
+  private guarded(instr: TryTable<NeutralInstr>, labels: readonly Label[], tries: readonly number[]): NeutralInstr[] {
+    for (const { depth } of instr.catches) {
+      const handler = labels[depth]!;
+      handler.isTarget = true;
+      handler.before ??= this.newLocal("handler_level");
+    }
+    const before = this.newLocal("try_level");
+    const label: Label = { tries: tries.length };
+    const body = this.code(instr.body, [label, ...labels], [...tries, before]);
+    return [...this.read(before), ...this.guard(), ...this.landing(label, { ...instr, body }), ...this.write(before)];
+  }
+
+  /** `instr`, behind which a handler may go on: it has whatever level the exception left. */
+  private landing({ before }: Label, instr: NeutralInstr): NeutralInstr[] {
+    if (before === undefined) return [instr];
+    if (instr.op === "loop") return [...this.read(before), { ...instr, body: [...this.write(before), ...instr.body] }];
+    return [...this.read(before), instr, ...this.write(before)];
+  }
+}
+
+const QUESTION: ReadonlySet<string> = new Set(["global.get", "i32.const", "i32.eq", "if", "return"]);
+const isWork = (instr: NeutralInstr): boolean => someInstruction([instr], ({ op }) => !QUESTION.has(op));
+/** An arm that nothing goes on behind, so what it counts ends with it. */
+const endsInThrow = (instr: NeutralInstr): instr is Extract<NeutralInstr, { op: "if" }> =>
+  instr.op === "if" &&
+  !instr.else &&
+  instr.then.at(-1)?.op === "throw" &&
+  !someInstruction(instr.then, ({ op }) => op.startsWith("br"));
+const constant = (value: number): NeutralInstr => ({ op: "i32.const", value });
+const when = (then: NeutralInstr[]): NeutralInstr => ({ op: "if", blockType: { kind: "empty" }, then });
+const resultOf = ({ results }: FuncTypeDef): BlockType =>
+  results[0] ? { kind: "val", type: results[0] } : { kind: "empty" };
+
+function firstPosition(body: readonly NeutralInstr[]): SourcePos | undefined {
+  let first: SourcePos | undefined;
+  walkInstructionDag(body, (instr) => (first ??= instr[SOURCE_POS]));
+  return first;
+}

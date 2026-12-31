@@ -32,6 +32,7 @@
 // `__date_format` (native Date-to-string) is the one genuinely harder sub-part
 // and overlaps the standalone Date cluster — it is deferred to #3174, so it is
 // out of scope here.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -59,8 +60,8 @@ async function standaloneProbe(src: string): Promise<StandaloneProbe> {
     .map((i) => i.name);
   // Instantiate against an EMPTY import object — any leaked `env::*` import
   // would throw a LinkError here, so this is the strongest possible guard.
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const result = (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const result = Number((wrapCompiledExports(r, instance) as { test: () => unknown }).test());
   return { envImports, result };
 }
 

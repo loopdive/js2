@@ -15,8 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
-import { type Build, type BuildRequest, buildProgram } from "./run-program.js";
+import { type Build, type BuildRequest, type BuildSupplies, buildProgram } from "./run-program.js";
 
 const MB = 1024 * 1024;
 /**
@@ -71,8 +70,13 @@ function readAll(socket: Socket): Promise<Buffer> {
   });
 }
 
-/** Runs in the background and answers builds in `folder` until `idleMs` pass without one. */
-export function serveBuilds(folder: string, idleMs: number, libraries: readonly RealmLibrarySupply[]): void {
+/** Runs in the background and answers builds in `folder` until `idleMs` pass without one or it holds `mostMemory`. */
+export function serveBuilds(
+  folder: string,
+  idleMs: number,
+  supplies: BuildSupplies,
+  mostMemory: number = MOST_MEMORY,
+): void {
   const { pid } = process;
   setFlagsFromString("--expose-gc");
   const collectGarbage = runInNewContext("gc") as () => void;
@@ -89,13 +93,22 @@ export function serveBuilds(folder: string, idleMs: number, libraries: readonly 
   // A call that claimed this compiler at the last moment is still answered, unless it ended before it connected.
   const stopWhenIdle = (): void => (changeState(folder, pid, "idle", "busy") ? stop() : waitForCall(stop));
 
+  let openAnswers = 0;
   const answer = async (socket: Socket): Promise<void> => {
     clearTimeout(waiting);
+    openAnswers++;
+    socket.once("close", () => {
+      // (#9815) The next call can be answered already, and a process that ends would cut that answer off.
+      if (--openAnswers > 0) return;
+      if (process.memoryUsage().heapUsed > HEAP_TO_CLEAN) collectGarbage();
+      if (process.memoryUsage.rss() > mostMemory) stopWhenIdle();
+      else waitForCall(stopWhenIdle);
+    });
     const { directory, ...request } = deserialize(await readAll(socket)) as RemoteRequest;
     process.chdir(directory);
     // `ps` shows what is compiled, as for a call that compiles itself.
     process.title = `js2 ${request.file}`;
-    const build = await buildProgram({ ...request, libraries }).catch(
+    const build = await buildProgram({ ...request, ...supplies }).catch(
       (error: unknown): Build => ({ failure: `js2: ${error instanceof Error ? error.message : String(error)}` }),
     );
     const answered = serialize(build);
@@ -103,11 +116,7 @@ export function serveBuilds(folder: string, idleMs: number, libraries: readonly 
     process.title = "js2 idle";
     // Free before the call ends, so that the call after it finds this compiler. It waits while memory is cleaned up.
     changeState(folder, pid, "busy", "idle");
-    socket.end(answered, () => {
-      if (process.memoryUsage().heapUsed > HEAP_TO_CLEAN) collectGarbage();
-      if (process.memoryUsage.rss() > MOST_MEMORY) stopWhenIdle();
-      else waitForCall(stopWhenIdle);
-    });
+    socket.end(answered);
   };
 
   createServer({ allowHalfOpen: true }, (socket) => {

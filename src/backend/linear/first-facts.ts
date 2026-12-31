@@ -13,7 +13,8 @@ export interface Beginning {
   readonly image: Uint8Array;
   /** Where the first block of the image starts. */
   readonly start: number;
-  global(index: number): number | bigint;
+  /** Nothing for an object that whoever reads the global knows: the image need not have it. */
+  global(index: number): number | bigint | undefined;
 }
 
 export function tellFirstFacts(
@@ -26,7 +27,10 @@ export function tellFirstFacts(
   const held = new HeldReferences(shapes, image, facts);
   held.inObjects(start);
   held.inCaches();
-  program.globals.forEach(({ type }, index) => held.inGlobal(index, type, global(index)));
+  program.globals.forEach(({ type }, index) => {
+    const value = global(index);
+    if (value !== undefined) held.inGlobal(index, type, value);
+  });
 
   const enter = (handle: number): void => {
     const fn = physicalFunctionIndex(program, handle);

@@ -25,16 +25,11 @@ afterEach(() => vi.restoreAllMocks());
 const lines = (): string[] => printed.splice(0).flatMap(([text]) => String(text).split("\n"));
 const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function compileFor(ir: boolean): Promise<CompileResult> {
-  const result = await compile(SOURCE, { fileName: "app.ts", target: "standalone", ir });
-  expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
-  return result;
-}
-
-describe.each([true, false])("#9396 console output with ir: %s", (ir) => {
+describe("#9396 console output", () => {
   let result: CompileResult;
   beforeAll(async () => {
-    result = await compileFor(ir);
+    result = await compile(SOURCE, { fileName: "app.ts", target: "standalone" });
+    expect(result.errors.filter((error) => error.severity === "error")).toEqual([]);
   }, 120_000);
 
   it("shows the start, each call, its promise jobs and the text before an error, each once", async () => {

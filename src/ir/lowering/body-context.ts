@@ -8,7 +8,7 @@
  */
 
 import type { BackendEmitter } from "../backend/emitter.js";
-import type { IrVecLowering } from "../backend/handles.js";
+import type { IrVecLayout } from "../backend/handles.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import type { WasmInt32CoercionScratch } from "../backend/wasm-int32-coercion.js";
 import type { WasmMathMinMaxScratch } from "../backend/wasm-math-minmax.js";
@@ -34,9 +34,9 @@ export interface IrBodyLoweringContext<S> {
   readonly typeOf: (value: IrValueId) => IrType;
   /** `typeOf` for fast-path inspection: null where the type is not recorded, instead of throwing. */
   readonly tryTypeOf: (value: IrValueId) => IrType | null;
-  /** The numeric constant `value` is defined as, when it is one. */
-  readonly tryConstOf: (value: IrValueId) => number | null;
-  readonly resolveVecType: (type: IrType, alloc?: AllocSiteId) => IrVecLowering | null;
+  /** The instruction that defines `value`, where that is one of this body. */
+  readonly definitionOf: (value: IrValueId) => IrInstr | undefined;
+  readonly resolveVecType: (type: IrType, alloc?: AllocSiteId) => IrVecLayout | null;
   /** Wasm local index of a function slot. */
   readonly slotWasmIdx: (slotIndex: number) => number;
   /** Narrow the sink to raw Wasm instructions; throws on a backend whose sink is not `Instr[]`. */
@@ -52,10 +52,9 @@ export interface IrBodyLoweringContext<S> {
 
   // --- scratch locals, allocated on first use and shared by the body --------
   readonly dynamicScratch: IrDynamicScratchLocals;
-  readonly ensureJsBitwiseTmp: () => number;
-  readonly ensureJsBitwiseScratch: (rhsIsI32: boolean) => { rhs: number; tmp: number };
-  readonly ensureJsBitwiseRhsI32: () => number;
-  readonly ensureJsBitwiseI64Scratch: () => WasmInt32CoercionScratch;
+  /** Where the right operand of `Math.imul` waits. */
+  readonly ensureMathImulRhs: () => number;
+  readonly ensureBitwiseScratch: () => WasmInt32CoercionScratch;
   readonly ensureMathMinMaxScratch: () => WasmMathMinMaxScratch;
   readonly ensureDateSnapshotScratch: () => { timestamp: number; packed: number; year: number };
   readonly ensureVecDataScratch: (arrayTypeIdx: number) => number;

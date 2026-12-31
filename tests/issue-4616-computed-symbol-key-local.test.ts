@@ -1,19 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4616 (jest Replaceable "Type null is not support") — a literal with a
-// computed SYMBOL key (`{ a: 1, [symbolKey]: 3 }`) routes its VALUE to the
-// host plain-object path (#2126), but the un-annotated local's slot stayed
-// struct-typed: the store null-cast and every later read answered NULL in
-// the lifted-closure lanes. The local typing now consults the SAME
-// `objectLiteralForcesHostPath` predicate as the literal routing (#2804
-// lockstep discipline).
-
+// (#4616) An object literal with a symbol as a computed key, in a variable that an inner function reads (from jest).
 import { describe, expect, it } from "vitest";
 
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4616-computed-symbol.ts",
     skipSemanticDiagnostics: true,
   });

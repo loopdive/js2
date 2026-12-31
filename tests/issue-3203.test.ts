@@ -12,18 +12,10 @@
 //   3. End-to-end: a bool-predicate program compiles with ZERO hard errors
 //      under the IR-first default, runs correctly, and matches the escape-hatch
 //      legacy order (behavior-preserving).
-import ts from "typescript";
+
 import { describe, expect, it } from "vitest";
-import { irFirstBodyIsProvenLowerable, type ValueDomain } from "../src/codegen/ir-first-gate.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-
-function fnDecl(src: string): ts.FunctionDeclaration {
-  const sf = ts.createSourceFile("t.ts", src, ts.ScriptTarget.Latest, true);
-  const fn = sf.statements.find(ts.isFunctionDeclaration);
-  if (!fn) throw new Error("no function declaration in source");
-  return fn;
-}
 
 async function instantiate(r: CompileResult): Promise<Record<string, Function>> {
   const imports = buildImports(r.imports, undefined, r.stringPool);
@@ -33,100 +25,6 @@ async function instantiate(r: CompileResult): Promise<Record<string, Function>> 
   );
   return instance.exports as Record<string, Function>;
 }
-
-const NO_CALLS = new Map<string, number>();
-
-describe("#3203 — irFirstBodyIsProvenLowerable bool-domain widen", () => {
-  // [label, src, paramDomains, returnDomain]
-  it.each<[string, string, ValueDomain[], ValueDomain | "void"]>([
-    [
-      "f64 param -> bool return (predicate)",
-      `function isPos(n: number): boolean { return n > 0; }`,
-      ["number"],
-      "bool",
-    ],
-    [
-      "bool params, logical && / ||",
-      `function both(a: boolean, b: boolean): boolean { return a && b || !a; }`,
-      ["bool", "bool"],
-      "bool",
-    ],
-    ["bool literal return", `function t(): boolean { return true; }`, [], "bool"],
-    [
-      "bool local from comparison, used in condition",
-      `function f(n: number): number { const big = n > 10; if (big) return 1; return 0; }`,
-      ["number"],
-      "number",
-    ],
-    [
-      "bool ternary branches",
-      `function pick(p: boolean, a: boolean): boolean { return p ? a : false; }`,
-      ["bool", "bool"],
-      "bool",
-    ],
-    [
-      "bool equality (matched domain)",
-      `function eq(a: boolean, b: boolean): boolean { return a === b; }`,
-      ["bool", "bool"],
-      "bool",
-    ],
-    [
-      "bool local mutation via =",
-      `function f(n: number): boolean { let r = false; if (n > 0) { r = true; } return r; }`,
-      ["number"],
-      "bool",
-    ],
-  ])("accepts (skip-eligible): %s", (_label, src, pd, rd) => {
-    expect(irFirstBodyIsProvenLowerable(fnDecl(src), NO_CALLS, pd, rd)).toBe(true);
-  });
-
-  it.each<[string, string, ValueDomain[], ValueDomain | "void"]>([
-    // number-vs-bool operand mixes and domain mismatches — stay compile-twice.
-    [
-      "number + bool (arith over mixed domain)",
-      `function f(a: number, b: boolean): number { return a + (b as unknown as number); }`,
-      ["number", "bool"],
-      "number",
-    ],
-    ["bool operand in numeric arithmetic", `function f(a: boolean): number { return a * 2; }`, ["bool"], "number"],
-    [
-      "return domain mismatch (bool body, number return)",
-      `function f(a: boolean, b: boolean): number { return a && b; }`,
-      ["bool", "bool"],
-      "number",
-    ],
-    [
-      "equality across domains (number === bool)",
-      `function f(n: number, b: boolean): boolean { return n === b; }`,
-      ["number", "bool"],
-      "bool",
-    ],
-    [
-      "relational over bools",
-      `function f(a: boolean, b: boolean): boolean { return a < b; }`,
-      ["bool", "bool"],
-      "bool",
-    ],
-    [
-      "ternary branches differ in domain",
-      `function f(p: boolean, n: number): number { return p ? n : true; }`,
-      ["bool", "number"],
-      "number",
-    ],
-    ["++ on a bool local", `function f(): boolean { let r = true; r++; return r; }`, [], "bool"],
-    ["numeric literal in bool return", `function f(): boolean { return 1; }`, [], "bool"],
-  ])("rejects (compile-twice): %s", (_label, src, pd, rd) => {
-    expect(irFirstBodyIsProvenLowerable(fnDecl(src), NO_CALLS, pd, rd)).toBe(false);
-  });
-
-  it("f64-only defaults unchanged (2-arg call, parity with #3143)", () => {
-    expect(
-      irFirstBodyIsProvenLowerable(fnDecl(`function add(a: number, b: number): number { return a + b; }`), NO_CALLS),
-    ).toBe(true);
-    // a bool return with the default number returnDomain is a mismatch -> reject
-    expect(irFirstBodyIsProvenLowerable(fnDecl(`function f(): boolean { return true; }`), NO_CALLS)).toBe(false);
-  });
-});
 
 describe("#3203 — end-to-end bool predicates under IR-first default", () => {
   // All four are within the widened subset and are leaf/exported → the IR-first
@@ -161,30 +59,14 @@ describe("#3203 — end-to-end bool predicates under IR-first default", () => {
   };
 
   it("SKIPS the bool functions under the IR-first default, ZERO hard errors, VALID binary", async () => {
-    const r = await compile(SRC, { fileName: "bool.ts", experimentalIR: true });
+    const r = await compile(SRC, { fileName: "bool.ts" });
     const hard = (r.errors ?? []).filter((e) => e.severity === "error");
     expect(hard.map((e) => e.message)).toEqual([]);
     expect(WebAssembly.validate(r.binary)).toBe(true);
-    // The widen's whole point: these legacy bodies are skipped (IR owns them).
-    expect([...(r.irFirstSkipped ?? [])].sort()).toEqual(["classifyNum", "inRange", "isEven", "nand"]);
   });
 
   it("runs correctly under the IR-first default", async () => {
-    const r = await compile(SRC, { fileName: "bool.ts", experimentalIR: true });
+    const r = await compile(SRC, { fileName: "bool.ts" });
     checkAll(await instantiate(r));
-  });
-
-  it("parity: escape-hatch legacy order (JS2WASM_IR_FIRST=0) gives the same results", async () => {
-    const prev = process.env.JS2WASM_IR_FIRST;
-    process.env.JS2WASM_IR_FIRST = "0";
-    try {
-      const r = await compile(SRC, { fileName: "bool.ts", experimentalIR: true });
-      const hard = (r.errors ?? []).filter((e) => e.severity === "error");
-      expect(hard.map((e) => e.message)).toEqual([]);
-      checkAll(await instantiate(r));
-    } finally {
-      if (prev === undefined) Reflect.deleteProperty(process.env, "JS2WASM_IR_FIRST");
-      else process.env.JS2WASM_IR_FIRST = prev;
-    }
   });
 });

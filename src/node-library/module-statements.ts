@@ -44,9 +44,11 @@ export function wholeNames(statement: ts.ImportDeclaration): string[] {
 export const loaderName = (statement: ts.ImportDeclaration): string | undefined =>
   namedElements(statement).find((element) => elementMember(element) === LOADER_EXPORT)?.name.text;
 
-/** The members it takes by name; `"all"` where an export passes the module on as a whole. */
+/** The members it takes by name, without types; `"all"` where an export passes the module on as a whole. */
 export function namedMembers(statement: ModuleStatement): Set<string> | "all" {
-  const members = namedElements(statement).map(elementMember);
+  const members = namedElements(statement)
+    .filter(({ isTypeOnly }) => !isTypeOnly)
+    .map(elementMember);
   if (ts.isExportDeclaration(statement) && (takesNamespace(statement) || members.includes("default"))) return "all";
   return new Set(members.filter((name) => name !== "default" && name !== LOADER_EXPORT));
 }

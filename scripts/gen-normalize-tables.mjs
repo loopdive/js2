@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Generate the pinned Unicode 17.0.0 normalization tables used by the native
- * standalone `String.prototype.normalize` helper.
+ * Generate the pinned Unicode 17.0.0 normalization tables behind
+ * `String.prototype.normalize`.
  *
  * Unlike the historical case-table generator, this tool does not sample the
  * Node/ICU normalizer. It consumes the normative UCD source records directly,
@@ -93,11 +93,6 @@ const HANGUL_L_COUNT = 19;
 const HANGUL_V_COUNT = 21;
 const HANGUL_T_COUNT = 28;
 const HANGUL_N_COUNT = HANGUL_V_COUNT * HANGUL_T_COUNT;
-
-// `array.new_fixed` is used to materialise each generated table in the Wasm
-// module. Keep every serialized slice within the engine limit documented by
-// src/runtime/wasmgc/values/string-literal-bodies.ts.
-const ARRAY_NEW_FIXED_MAX = 10_000;
 
 // Biome intentionally refuses files at or above 1 MiB. Keep the generated
 // NormalizationTest payload below that boundary without weakening repository
@@ -692,86 +687,103 @@ function assertGeneratedFixtureFileSize(label, source) {
   return byteLength;
 }
 
-function assertWasmFixedArrayBounds(tables) {
-  const serialized = [
-    ["canonical keys", tables.canonicalIndex.keys],
-    ["canonical offsets", tables.canonicalIndex.offsets],
-    ["canonical lengths", tables.canonicalIndex.lengths],
-    ["canonical values", tables.canonicalValues],
-    ["compatibility keys", tables.compatibilityIndex.keys],
-    ["compatibility offsets", tables.compatibilityIndex.offsets],
-    ["compatibility lengths", tables.compatibilityIndex.lengths],
-    ["compatibility values", tables.compatibilityValues],
-    ["CCC ranges", tables.cccRanges],
-    ["composition pairs", tables.composition],
-  ];
-  let largest = 0;
-  for (const [name, values] of serialized) {
-    if (values.length > ARRAY_NEW_FIXED_MAX) {
-      fail(`${name} has ${values.length} values, exceeding Wasm array.new_fixed maximum ${ARRAY_NEW_FIXED_MAX}`);
+/**
+ * The data for the library function (src/stdlib/unicode/normalization.ts), as texts of 16-bit units. A record is
+ * a key, the low half of a code point, with a datum. There is a section of records for each kind and plane, and a
+ * record holds up to the next key of its section; one that says nothing starts it and fills each gap.
+ *
+ * - A combining class's datum is the class.
+ * - A decomposition's is twice the place where its values start in VALUES, plus 1 for a canonical one; they end where
+ *   the next record's start. A run of single values grows with the code point.
+ * - A composition's is twice the place of its pairs, a second code point and the composite each. It holds only for its
+ *   key, the first code point.
+ */
+function packTables(tables) {
+  const valuesOf = ({ keys, offsets, lengths }, values) =>
+    new Map(keys.map((cp, i) => [cp, values.slice(offsets[i], offsets[i] + lengths[i])]));
+  const canonicalValues = valuesOf(tables.canonicalIndex, tables.canonicalValues);
+  let values = "";
+  const decompositions = [];
+  let run;
+  for (const [cp, compatible] of valuesOf(tables.compatibilityIndex, tables.compatibilityValues)) {
+    const mapped = canonicalValues.get(cp) ?? compatible;
+    const kind = canonicalValues.has(cp) ? 1 : 0;
+    if (run && run.next !== cp) decompositions.push([run.next, values.length * 2]);
+    const continues = mapped.length === 1 && run?.next === cp && run.kind === kind && run.grows === mapped[0] - cp;
+    if (!continues) {
+      decompositions.push([cp, values.length * 2 + kind]);
+      values += String.fromCodePoint(...mapped);
     }
-    largest = Math.max(largest, values.length);
+    run = { next: cp + 1, kind, grows: mapped.length === 1 ? mapped[0] - cp : undefined };
   }
-  return largest;
+  decompositions.push([run.next, values.length * 2]);
+
+  const classes = [];
+  for (let i = 0; i < tables.cccRanges.length; i += 3) {
+    const [start, end, ccc] = tables.cccRanges.slice(i, i + 3);
+    if (classes.at(-1)?.[0] === start) classes.pop();
+    classes.push([start, ccc], [end + 1, 0]);
+  }
+
+  const compositions = [];
+  for (let i = 0; i < tables.composition.length; i += 3) {
+    const [first, second, composite] = tables.composition.slice(i, i + 3);
+    if (compositions.at(-1)?.[0] !== first) compositions.push([first, values.length * 2]);
+    values += String.fromCodePoint(second, composite);
+  }
+
+  const records = [];
+  const sectionsOf = (list, gapOf) => {
+    const planes = Map.groupBy(list, ([cp]) => cp >> 16);
+    return Array.from({ length: Math.max(...planes.keys()) + 1 }, (_, plane) => {
+      const from = records.length;
+      const section = planes.get(plane);
+      records.push([0, gapOf(section[0][1])], ...section.map(([cp, datum]) => [cp & 0xffff, datum]));
+      return [from, records.length];
+    });
+  };
+  const emptyAt = (datum) => datum & ~1;
+  const sections = {
+    classes: sectionsOf(classes, () => 0),
+    decompositions: sectionsOf(decompositions, emptyAt),
+    compositions: sectionsOf(compositions, emptyAt),
+  };
+  // Where the values of the last record end.
+  records.push([0, values.length * 2]);
+  return {
+    sections,
+    texts: {
+      KEYS: String.fromCharCode(...records.map(([key]) => key)),
+      DATA: String.fromCharCode(...records.map(([, datum]) => datum)),
+      VALUES: values,
+    },
+  };
 }
 
-function generatedSource(tables, normalizationTestRows, normalizationPart1Scalars, largestFixedArray) {
-  const sourceComments = SOURCES.map((source) => ` * - ${source.url}\n *   sha256 ${source.sha256}`).join("\n");
-  const counts = {
-    canonicalEntries: tables.canonicalIndex.keys.length,
-    canonicalScalars: tables.canonicalValues.length,
-    compatibilityEntries: tables.compatibilityIndex.keys.length,
-    compatibilityScalars: tables.compatibilityValues.length,
-    cccRanges: tables.cccRanges.length / 3,
-    compositionPairs: tables.composition.length / 3,
-    normalizationTestRows,
-    normalizationPart1Scalars,
-    largestWasmFixedArray: largestFixedArray,
-  };
+function packedSource({ sections, texts }) {
+  const literal = (text) =>
+    `"${text.replace(/[^]/g, (unit) => (/[\w ]/.test(unit) ? unit : `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`))}"`;
+  for (const [name, { length }] of Object.entries(texts))
+    if (length > ARRAY_NEW_FIXED_MAX) fail(`${name} has ${length} units, more than one array.new_fixed takes`);
   return `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * GENERATED by scripts/gen-normalize-tables.mjs — DO NOT EDIT BY HAND.
- * Unicode ${UNICODE_VERSION} normalization data for pure-Wasm String#normalize.
-${sourceComments}
- *
- * UnicodeData.txt has no version header; its exact URL and SHA-256 above are
- * the lock. The other two source files carry verified 17.0.0 headers. The
- * generator independently validates all ${normalizationTestRows} rows of the
- * pinned NormalizationTest.txt corpus through these serialized numeric tables
- * (plus the algorithmic Hangul rules) before writing this file. It also checks
- * all ${normalizationPart1Scalars} Part-1 c1 scalars cover every generated
- * singleton transformation source required by NormalizationTest rule 2.
- *
- * Each decomposition index is serialized as parallel codePoint, valueOffset,
- * and valueLength arrays. This keeps every Wasm array.new_fixed initializer
- * within the ${ARRAY_NEW_FIXED_MAX}-element engine limit; the largest emitted
- * table has ${largestFixedArray} elements. CCC ranges are [start, end, ccc]
- * triples. Composition entries are [first, second, composite] triples. Hangul
- * decomposition/composition is algorithmic code in normalize-native.ts, not
- * an incomplete generated syllable table.
+ * Unicode ${UNICODE_VERSION} normalization data as texts of 16-bit units; \`packTables\` there says how they are laid out.
+${SOURCES.map((source) => ` * - ${source.url}\n *   sha256 ${source.sha256}`).join("\n")}
 ${UNICODE_LICENSE_V3_COMMENT} */
-export const NORMALIZE_UNICODE_VERSION = ${JSON.stringify(UNICODE_VERSION)};
 
+/** Where the records of each plane start and end in KEYS and DATA. */
 // prettier-ignore
-export const NORMALIZE_UCD_SOURCES = ${JSON.stringify(
-    SOURCES.map((source) => ({ file: source.file, url: source.url, sha256: source.sha256 })),
-    null,
-    2,
-  )} as const;
+export const NORMALIZATION_SECTIONS = {
+${Object.entries(sections)
+  .map(([kind, planes]) => `  ${kind}: [${planes.map((bounds) => `[${bounds.join(", ")}]`).join(", ")}],`)
+  .join("\n")}
+} as const;
 
-// prettier-ignore
-export const NORMALIZE_TABLE_COUNTS = ${JSON.stringify(counts, null, 2)} as const;
-
-${formatGeneratedTable("NORMALIZE_CANONICAL_KEYS", tables.canonicalIndex.keys, 12)}
-${formatGeneratedTable("NORMALIZE_CANONICAL_OFFSETS", tables.canonicalIndex.offsets, 12)}
-${formatGeneratedTable("NORMALIZE_CANONICAL_LENGTHS", tables.canonicalIndex.lengths, 12)}
-${formatGeneratedTable("NORMALIZE_CANONICAL_VALUES", tables.canonicalValues, 12)}
-${formatGeneratedTable("NORMALIZE_COMPATIBILITY_KEYS", tables.compatibilityIndex.keys, 12)}
-${formatGeneratedTable("NORMALIZE_COMPATIBILITY_OFFSETS", tables.compatibilityIndex.offsets, 12)}
-${formatGeneratedTable("NORMALIZE_COMPATIBILITY_LENGTHS", tables.compatibilityIndex.lengths, 12)}
-${formatGeneratedTable("NORMALIZE_COMPATIBILITY_VALUES", tables.compatibilityValues, 12)}
-${formatGeneratedTable("NORMALIZE_CCC_RANGES", tables.cccRanges, 9)}
-${formatGeneratedTable("NORMALIZE_COMPOSITION_PAIRS", tables.composition, 9)}`;
+${Object.entries(texts)
+  .map(([name, text]) => `// prettier-ignore\nexport const NORMALIZATION_${name} = ${literal(text)};`)
+  .join("\n")}
+`;
 }
 
 /**
@@ -970,9 +982,7 @@ async function main() {
   const parsedNormalizationTest = parseNormalizationTest(normalizationTest.text);
   const normalizationTestRows = validateNormalizationTest(parsedNormalizationTest, tables);
   const normalizationPart1Scalars = assertPart1CoversAllTransformSources(parsedNormalizationTest.part1, tables);
-  const largestWasmFixedArray = assertWasmFixedArrayBounds(tables);
-  const output = generatedSource(tables, normalizationTestRows, normalizationPart1Scalars, largestWasmFixedArray);
-  const outputPath = fileURLToPath(new URL("../src/codegen/normalize-tables.ts", import.meta.url));
+  const outputPath = fileURLToPath(new URL("../src/stdlib/unicode/normalization-data.ts", import.meta.url));
   const fixture = buildNormalizationTestFixture(parsedNormalizationTest, assignedInventory);
   const valueChunks = splitNormalizationTestValues(fixture.values);
   const fixtureOutput = generatedConformanceFixtureSource(fixture, valueChunks.length);
@@ -987,7 +997,7 @@ async function main() {
   const fixtureChunkBytes = fixtureChunkOutputs.map((chunk, index) =>
     assertGeneratedFixtureFileSize(valueChunkFileName(index), chunk),
   );
-  await writeFile(outputPath, output);
+  await writeFile(outputPath, packedSource(packTables(tables)));
   await writeFile(fixturePath, fixtureOutput);
   for (let index = 0; index < fixtureChunkOutputs.length; index++) {
     await writeFile(fixtureChunkPaths[index], fixtureChunkOutputs[index]);
@@ -1017,7 +1027,6 @@ async function main() {
         normalizationTestValueChunkPaths: fixtureChunkPaths,
         normalizationTestValueChunkBytes: fixtureChunkBytes,
         largestNormalizationTestFixtureFileBytes: Math.max(fixtureBytes, ...fixtureChunkBytes),
-        largestWasmFixedArray,
         output: outputPath,
       },
       null,

@@ -191,7 +191,6 @@ function compiled(): Promise<Exports> {
       allowJs: true,
       skipSemanticDiagnostics: true,
       platform: "web",
-      experimentalIR: true,
       emitWat: false,
       deferTopLevelInit: true,
     });
@@ -224,7 +223,7 @@ describe("#6415 a host predicate read as a value keeps its boolean crossing back
   // --- Anti-vacuity: these were already correct and must stay correct. ---
 
   // standalone gap #8076: `ArrayBuffer.isView` answers true for a plain array literal
-  it.fails("still answers not-view for a plain array literal", async () => {
+  it("still answers not-view for a plain array literal", async () => {
     const exports = await compiled();
     expect(exports.isViewOfPlainArray()).toBe("not-view");
   });

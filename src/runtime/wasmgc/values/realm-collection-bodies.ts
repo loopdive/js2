@@ -175,10 +175,12 @@ const compacted = (d: CollectionLayout): CompactedCollection => ({
   setDropped: (value) => writeSlot(d, COLLECTION_SLOT.dropped, value),
   setPlaces: (value) => writeSlot(d, COLLECTION_SLOT.places, value),
 });
-/** Turn the entry at the i32 local `index` into a tombstone that holds no value; the key last, which may be both. */
-const bury = (d: CollectionOperands, index: number): NeutralInstr[] => [
-  ...store(d, COLLECTION_SLOT.values, index, [{ op: "value.null" }]),
-  ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
+/** `body` for a collection whose entries have values of their own. */
+const whereKeyed = (d: CollectionLayout, body: NeutralInstr[]): NeutralInstr[] => [
+  ...readSlot(d, COLLECTION_SLOT.keys),
+  ...readSlot(d, COLLECTION_SLOT.values),
+  { op: "object.same" },
+  ifEmpty([], body),
 ];
 /** `for (; index < used; index++) body`, where `body` may leave the function. */
 const scan = (d: CollectionOperands, index: number, body: NeutralInstr[]): NeutralInstr[] =>
@@ -384,15 +386,23 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
  */
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
   const [INDEX, HASH] = [4, 5] as const;
-  const append = (slot: number, value: number): NeutralInstr[] => [
-    ...readSlot(d, slot),
-    { op: "value.from_object" },
-    localGet(value),
-    { op: "call", funcIdx: d.push },
-  ];
-  return {
-    locals: [i32Local("index"), i32Local("hash"), ...indexLastEntryLocals(d)],
-    body: [
+  const locals = [i32Local("index"), i32Local("hash"), ...indexLastEntryLocals(d)];
+  return castOnce(d, 4, locals, (d) => {
+    const append = (slot: number, value: number): NeutralInstr[] => [
+      ...readSlot(d, slot),
+      { op: "value.from_object" },
+      localGet(value),
+      { op: "call", funcIdx: d.push },
+    ];
+    // The key comes last, since it makes the entry. If the stack ends between the two, the values are one longer than the
+    // keys, so the next entry cuts them to the same length first.
+    const valueOfNext: NeutralInstr[] = [
+      ...readSlot(d, COLLECTION_SLOT.values),
+      ...used(d),
+      { op: "record.set", type: d.vectorTypeIdx, field: VECTOR_FIELD.length },
+      ...append(COLLECTION_SLOT.values, 3),
+    ];
+    return [
       ...toIndex(1, INDEX),
       localGet(INDEX),
       i32Const(0),
@@ -405,15 +415,12 @@ export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinitio
       localSet(HASH),
       ...mostAreRemoved(d),
       ifEmpty(compact(d)),
+      ...whereKeyed(d, valueOfNext),
       ...append(COLLECTION_SLOT.keys, 2),
-      ...readSlot(d, COLLECTION_SLOT.keys),
-      ...readSlot(d, COLLECTION_SLOT.values),
-      { op: "object.same" },
-      ifEmpty([], append(COLLECTION_SLOT.values, 3)),
       ...resize(d, 1),
       ...indexLastEntry(d, indexed(d), HASH, HASH + 1),
-    ],
-  };
+    ];
+  });
 }
 
 /** `(collection, index)`: remove the live entry `index`; where it was the first, the next live one is. */
@@ -423,8 +430,10 @@ export function buildCollectionRemove(d: CollectionOperands): SourceObjectDefini
     locals: [i32Local("index")],
     body: [
       ...toIndex(1, INDEX),
-      ...bury(d, INDEX),
+      // The tombstone first: the stack may end before the value goes.
+      ...store(d, COLLECTION_SLOT.keys, INDEX, tombstone(d)),
       ...resize(d, -1),
+      ...whereKeyed(d, store(d, COLLECTION_SLOT.values, INDEX, [{ op: "value.null" }])),
       localGet(INDEX),
       ...readSlot(d, COLLECTION_SLOT.first),
       { op: "i32.ne" },

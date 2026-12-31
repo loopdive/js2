@@ -7,13 +7,47 @@
  */
 export type BuildPreference = "fast" | "compact" | "quick-build";
 
+/**
+ * (#8495) `CompileOptions.laneWidth`: how many bits run side by side in a loop whose iterations are independent. Wasm has
+ * 128. `"open"`: whoever compiles the module further decides, for a processor whose vectors may be wider.
+ */
+export type LaneWidth = 128 | "open";
+
+/** (#10170) `CompileOptions.optimizer`: what optimizes the finished module in front of Binaryen. */
+export type ModuleOptimizer = "llvm";
+
+/** What the compile options leave to the passes over the IR. No choice changes a result. */
+export interface BuildChoices {
+  /** (#9027) `CompileOptions.prefer`. */
+  readonly prefer?: BuildPreference;
+  /** (#8495) `CompileOptions.laneWidth`. */
+  readonly laneWidth?: LaneWidth;
+  /** (#9566) `CompileOptions.threads`. */
+  readonly threads?: boolean;
+}
+
+export const buildChoices = ({ prefer, laneWidth, threads }: BuildChoices): BuildChoices => ({
+  prefer,
+  laneWidth,
+  threads,
+});
+
 export interface BuildLimits {
-  /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
+  /**
+   * (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. (#10013) The
+   * ones that its results depend on always run: dead-code elimination, realm copies and proper tail calls.
+   */
   readonly optimizes: boolean;
-  /** Whether a nest of number loops runs four outer iterations at once, beside the loop for the rest. */
-  readonly jamsLoops: boolean;
+  /** Whether a loop over numbers may run several iterations at once, beside the loop for the rest. */
+  readonly groupsIterations: boolean;
+  /** Whether a loop whose bounds may be any number runs in one of two copies, by a check of them in front (#9659). */
+  readonly checksLoopBounds: boolean;
   /** How many levels of its calls of itself a small function takes into its own body (#9381). */
   readonly recursionLevels: number;
+  /** Whether a function gets a version for the kinds that its parameters seem to have (#9569). */
+  readonly guessesParameters: boolean;
+  /** Largest number of SSA values worth copying for callers that ask only for a string length (#9835). */
+  readonly lengthVersionValues: number;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
@@ -27,8 +61,11 @@ export interface BuildLimits {
 /** 20 is Binaryen's own default. */
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
-  jamsLoops: true,
+  groupsIterations: true,
+  checksLoopBounds: true,
   recursionLevels: 3,
+  guessesParameters: true,
+  lengthVersionValues: 256,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -39,8 +76,11 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   fast: Object.freeze({ ...BALANCED, copiedCallee: 50 }),
   compact: Object.freeze({
     ...BALANCED,
-    jamsLoops: false,
+    groupsIterations: false,
+    checksLoopBounds: false,
     recursionLevels: 0,
+    guessesParameters: false,
+    lengthVersionValues: 0,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,

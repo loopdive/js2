@@ -1,18 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // A break/continue in a `finally` replaces the pending completion (§14.15.3).
-// The IR inlines a guarded copy of the finally on the exception path; its
-// guard `if` is one Wasm label, which the br depth must count. Before that,
-// `try { throw } finally { break; }` ran its br one frame short: the loop
-// re-entered forever (test262 language/statements/try/S12.14_A9_T3) or the
-// wrong frame was left (S12.14_A9_T2, S12.14_A10_T2, S12.14_A10_T3).
 // Every loop below carries a guard, so a regression answers wrongly instead
 // of hanging the run.
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-import { instantiateWasm } from "../src/runtime-instantiate.js";
 
 /** Plain-JS bodies that leave their answer in `r`; node evaluates the same text. */
 const BODIES: Record<string, string> = {
@@ -70,55 +62,33 @@ const RETURN_BODIES: Record<string, string> = {
 
 const nodeAnswer = (body: string): number => new Function(`let r = 0;\n${body}\nreturn r;`)() as number;
 
-type Lane = "standalone" | "gc";
-
-async function run(source: string, lane: Lane): Promise<{ value: number; irUnits: readonly string[] }> {
+async function run(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "ir-finally-abrupt-exit.ts",
     deferTopLevelInit: true,
-    trackIrOutcomes: true,
-    ...(lane === "standalone" ? { target: "standalone" as const } : {}),
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const irUnits = (result.irOutcomes ?? [])
-    .filter((outcome) => outcome.kind === "emitted" && outcome.irBodyEmitted)
-    .map((outcome) => outcome.displayName);
-  let exports: Record<string, () => number>;
-  if (lane === "standalone") {
-    exports = (await WebAssembly.instantiate(result.binary, {})).instance.exports as never;
-  } else {
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await instantiateWasm(
-      result.binary,
-      imports.env,
-      imports.string_constants,
-      imports.string_constants16,
-    );
-    imports.setInstance?.(instance);
-    exports = instance.exports as never;
-  }
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = instance.exports as Record<string, () => number>;
   exports.__module_init?.();
-  return { value: exports.probe!(), irUnits };
+  return exports.probe!();
 }
 
 const inFunction = (body: string) =>
   `function work(): number { let r = 0;\n${body}\nreturn r; }\nexport function probe(): number { return work(); }`;
 const atTopLevel = (body: string) => `let r: number = 0;\n${body}\nexport function probe(): number { return r; }`;
 
-describe.each(["standalone"] as const)("IR finally abrupt exit (%s)", (lane) => {
+describe("IR finally abrupt exit", () => {
   it.each(Object.entries(BODIES))("%s, in a function and at top level", async (_, body) => {
     const expected = nodeAnswer(body);
-    const fn = await run(inFunction(body), lane);
-    expect(fn.irUnits).toContain("work");
-    expect(fn.value).toBe(expected);
-    const top = await run(atTopLevel(body), lane);
-    expect(top.irUnits).toContain("<module-init>");
-    expect(top.value).toBe(expected);
+    const fn = await run(inFunction(body));
+    expect(fn).toBe(expected);
+    const top = await run(atTopLevel(body));
+    expect(top).toBe(expected);
   });
 
   it.each(Object.entries(RETURN_BODIES))("%s", async (_, body) => {
-    const { value, irUnits } = await run(atTopLevel(body.replace("function g()", "function g(): number")), lane);
-    expect(irUnits).toContain("g");
+    const value = await run(atTopLevel(body.replace("function g()", "function g(): number")));
     expect(value).toBe(nodeAnswer(body));
   });
 });

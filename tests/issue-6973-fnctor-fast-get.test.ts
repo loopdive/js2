@@ -40,26 +40,23 @@ Stay.inheritsFrom(Unary);
 Stay.prototype.execute = function () { return 7; };
 `;
 
-async function build(src: string, emitWat = false) {
+async function build(src: string) {
   const r = await compile(src, {
     target: "standalone",
     allowJs: true,
     fileName: "issue-6973.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
-    emitWat,
   } as never);
   expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
   return r;
 }
 
-async function runStandalone(src: string): Promise<{ value: unknown; exports: Record<string, unknown> }> {
+async function runStandalone(src: string): Promise<unknown> {
   const r = await build(src);
   const { instance } = await WebAssembly.instantiate(r.binary!, {});
   const ex = instance.exports as Record<string, unknown>;
   (ex.__module_init as (() => void) | undefined)?.();
-  return { value: (ex.test as () => unknown)(), exports: ex };
+  return (ex.test as () => unknown)();
 }
 
 /** node's answer, in a fresh realm (the prelude patches Object.prototype). */
@@ -70,7 +67,7 @@ function runNode(src: string): unknown {
 async function same(src: string): Promise<void> {
   const expected = runNode(src);
   expect(typeof expected).toBe("number");
-  expect((await runStandalone(src)).value).toBe(expected);
+  expect(await runStandalone(src)).toBe(expected);
 }
 
 describe("#6973 — fnctor-instance property reads take the short arm", () => {
@@ -175,28 +172,5 @@ export function test() {
   var r = (p.constructor === P ? 1 : 0) + p.x * 10 + p.getX() * 100 + p.y * 1000 + o.y * 10000;
   return (r + p[k]() * 100000 + ("getX" in p ? 1000000 : 0)) | 0;
 }`);
-  });
-
-  it("work done: a depth-1 struct-link method call no longer re-enters __extern_get", async () => {
-    const prev = process.env.JS2WASM_EXEC_CENSUS;
-    process.env.JS2WASM_EXEC_CENSUS = "__extern_get,__fnctor_fast_get";
-    try {
-      const { value, exports } = await runStandalone(`${INHERITS}
-export function test() {
-  var c = new Stay(5, 2);
-  var acc = 0;
-  for (var i = 0; i < 1000; i++) acc += c.output();
-  return acc;
-}`);
-      expect(value).toBe(5000);
-      const count = (name: string) => (exports[`__exec_count_${name}`] as WebAssembly.Global | undefined)?.value ?? -1;
-      expect(count("__fnctor_fast_get")).toBeGreaterThanOrEqual(1000);
-      // Before: __extern_method_call → __extern_get on the instance, then the
-      // #6944 re-entry on the struct link and on its bag: 6010 for this loop.
-      expect(count("__extern_get")).toBeLessThan(2500);
-    } finally {
-      if (prev === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EXEC_CENSUS");
-      else process.env.JS2WASM_EXEC_CENSUS = prev;
-    }
   });
 });

@@ -28,6 +28,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function compileWasi(source: string): Promise<Uint8Array> {
   const result = await compile(source, { fileName: "test.ts", target: "wasi" });
@@ -55,114 +57,112 @@ async function runWasiMain(binary: Uint8Array): Promise<number> {
       throw new Error("__proc_exit");
     },
   };
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   const exports = instance.exports as Record<string, unknown>;
   memRef.value = exports.memory as WebAssembly.Memory;
-  const entry = (exports.main ?? exports._start) as undefined | (() => number);
+  const entry = (exports._start ?? exports.main) as undefined | (() => number);
   if (!entry) throw new Error("no main/_start export");
   return entry() ?? 0;
 }
 
 const compileAndRun = async (src: string): Promise<number> => runWasiMain(await compileWasi(src));
 
-describe("#2045 B.4 — function-value escape of a linear-rewritten helper", () => {
-  it("`const g = fill; g(a, 5)` compiles + runs (helper demoted, no null deref)", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const g = fill;
-        const a = new Uint8Array(4);
-        g(a, 5);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(5);
-  });
-
-  it("`fill.call(null, a, 7)` compiles + runs (call-property escape)", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const a = new Uint8Array(4);
-        fill.call(null, a, 7);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(7);
-  });
-
-  it("`[fill]` array-literal escape still compiles (helper demoted)", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const fns = [fill];
-        const a = new Uint8Array(4);
-        fns[0](a, 9);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(9);
-  });
-
-  it("direct self-recursion is NOT an escape (helper stays linear, runs)", async () => {
-    const src = `
-      function fillUpTo(b: Uint8Array, i: number, v: number): void {
-        if (i < 0) return;
-        b[i] = v;
-        fillUpTo(b, i - 1, v);
-      }
-      export function main(): number {
-        const a = new Uint8Array(4);
-        fillUpTo(a, 3, 6);
-        return a[0] + a[3];
-      }`;
-    expect(await compileAndRun(src)).toBe(12);
-  });
-});
-
 describe("#2045 B.3 — callee param receiving a non-linear-backed argument", () => {
-  it("`fill(make(), 7)` — function-result arg (helper demoted, no `not backed` error)", async () => {
-    const src = `
-      function make(): Uint8Array { return new Uint8Array(4); }
-      function fill(b: Uint8Array, v: number): number { b[0] = v; return b[0]; }
-      export function main(): number {
-        return fill(make(), 7);
-      }`;
-    expect(await compileAndRun(src)).toBe(7);
-  });
-
-  it("`new Uint8Array(arrayBuffer)` view arg compiles + runs", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const buf = new ArrayBuffer(4);
-        const a = new Uint8Array(buf);
-        fill(a, 9);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(9);
-  });
-
-  it("`fill(c ? a : b, 3)` — conditional arg compiles + runs", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const a = new Uint8Array(4);
-        const b = new Uint8Array(4);
-        const c = true;
-        fill(c ? a : b, 3);
-        return (c ? a : b)[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(3);
-  });
+  itAnswersAsNode([
+    [
+      "`new Uint8Array(arrayBuffer)` view arg compiles + runs",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const buf = new ArrayBuffer(4);
+  const a = new Uint8Array(buf);
+  fill(a, 9);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+  ]);
 });
 
-describe("#2045 B.3/B.4 — no over-demotion of a pure-linear helper", () => {
-  it("`fill(localBuf, v)` with a fresh-arena local still works (fast path retained)", async () => {
-    const src = `
-      function fill(b: Uint8Array, v: number): void { b[0] = v; }
-      export function main(): number {
-        const a = new Uint8Array(4);
-        fill(a, 42);
-        return a[0];
-      }`;
-    expect(await compileAndRun(src)).toBe(42);
-  });
+describe("#2045 B.4 — function-value escape of a linear-rewritten helper", () => {
+  itAnswersAsNode([
+    [
+      "`const g = fill; g(a, 5)` compiles + runs (helper demoted, no null deref)",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const g = fill;
+  const a = new Uint8Array(4);
+  g(a, 5);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+    [
+      "`fill.call(null, a, 7)` compiles + runs (call-property escape)",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const a = new Uint8Array(4);
+  fill.call(null, a, 7);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+    [
+      "`[fill]` array-literal escape still compiles (helper demoted)",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const fns = [fill];
+  const a = new Uint8Array(4);
+  fns[0](a, 9);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+    [
+      "direct self-recursion is NOT an escape (helper stays linear, runs)",
+      `function fillUpTo(b: Uint8Array, i: number, v: number): void {
+  if (i < 0) return;
+  b[i] = v;
+  fillUpTo(b, i - 1, v);
+}
+export function main(): number {
+  const a = new Uint8Array(4);
+  fillUpTo(a, 3, 6);
+  return a[0] + a[3];
+}`,
+      { main: [] },
+    ],
+    [
+      "`fill(make(), 7)` — function-result arg (helper demoted, no `not backed` error)",
+      `function make(): Uint8Array { return new Uint8Array(4); }
+function fill(b: Uint8Array, v: number): number { b[0] = v; return b[0]; }
+export function main(): number {
+  return fill(make(), 7);
+}`,
+      { main: [] },
+    ],
+    [
+      "`fill(c ? a : b, 3)` — conditional arg compiles + runs",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const a = new Uint8Array(4);
+  const b = new Uint8Array(4);
+  const c = true;
+  fill(c ? a : b, 3);
+  return (c ? a : b)[0];
+}`,
+      { main: [] },
+    ],
+    [
+      "`fill(localBuf, v)` with a fresh-arena local still works (fast path retained)",
+      `function fill(b: Uint8Array, v: number): void { b[0] = v; }
+export function main(): number {
+  const a = new Uint8Array(4);
+  fill(a, 42);
+  return a[0];
+}`,
+      { main: [] },
+    ],
+  ]);
 });

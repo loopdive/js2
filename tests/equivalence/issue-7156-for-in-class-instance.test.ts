@@ -1,43 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #7156 — `for (k in o)` over a closed static shape is unrolled at compile time
-// from the checker's property list. For a class instance that list carried
-// private names, methods and accessors (`#x,y,m` instead of `y`) and put the
-// derived class's fields before the base's; for `{...a, z}` it listed `z`
-// first. Each row is diffed against native JS on the
-// standalone and wasi lanes. The joined key string is read back one char code
-// at a time so the standalone lane needs no string marshalling.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
-
-const LANES = [
-  { lane: "standalone", options: { target: "standalone" } },
-  { lane: "wasi", options: { target: "wasi" } },
-] as const;
-
-const READ = `export function test(i: number) { const s = run(); return i < 0 ? s.length : s.charCodeAt(i); }`;
-
-function decode(f: (i: number) => unknown): string {
-  const n = Number(f(-1));
-  let out = "";
-  for (let i = 0; i < n; i++) out += String.fromCharCode(Number(f(i)));
-  return out;
-}
-
-async function expectSameOnLanes(
-  body: string,
-  lanes: readonly (typeof LANES)[number][] = LANES,
-  pinned?: string,
-): Promise<void> {
-  const src = `${body}\n${READ}`;
-  const expected = pinned ?? decode(evaluateAsJs(src).test as (i: number) => unknown);
-  for (const { lane, options } of lanes) {
-    const result = await compile(src, { fileName: "probe.ts", ...options });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect(decode(instance.exports.test as (i: number) => unknown), lane).toBe(expected);
-  }
-}
+// #7156: `for…in` over an instance or a literal lists its own enumerable keys, in the order they were made.
+import { rowsAgreeWithNode, runRows } from "../helpers/rows-in-one-module.js";
 
 const keysOf = (expr: string): string =>
   `function run(): string { const keys: string[] = []; for (const k in ${expr}) keys.push(k); return keys.join(); }`;
@@ -150,8 +113,6 @@ const NOT_SIMPLE: Record<string, string> = {
 };
 
 // Object/Reflect writers reached through an alias, `.call` or `Reflect.apply`
-// (review round 6). On wasi these programs trap on the base too (pre-existing,
-// outside #7156), so they run on standalone only.
 const WRITER_ALIASES: Record<string, string> = {
   "assign destructured from an ObjectConstructor parameter (sorted)": `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nfunction f({ assign }: ObjectConstructor, src: any): void { assign(p, src); }\nf(Object, { m: () => 2 });\n${sortedKeysOf("p")}`,
   "Function called on a string (sorted)": `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nconst f = Function("o", "k", "o[k] = 5");\nf(p, "m");\n${sortedKeysOf("p")}`,
@@ -165,56 +126,14 @@ const WRITER_ALIASES: Record<string, string> = {
   "alias used in a constructor (sorted)": `const assign = Object.assign;\nclass C { a = 1; m(): number { return 1; } constructor(opts: any) { assign(this, opts); } }\n${sortedKeysOf("new C({ m: 3 })")}`,
 };
 
-describe("#7156 static for-in unroll lists only own enumerable keys, in order", () => {
-  for (const [label, body] of Object.entries(CASES)) {
-    it(label, () => expectSameOnLanes(body));
-  }
-  for (const [label, body] of Object.entries(NOT_SIMPLE)) {
-    it(`not simple: ${label}`, () => expectSameOnLanes(body));
-  }
-  for (const [label, body] of Object.entries(WRITER_ALIASES)) {
-    it(`not simple: ${label} (standalone)`, () =>
-      expectSameOnLanes(
-        body,
-        LANES.filter((l) => l.lane !== "wasi"),
-      ));
-  }
-  // Reading the value back through the key. On wasi `o[k]` over a WasmGC
-  // struct reads `undefined` for a plain object literal too (pre-existing,
-  // outside #7156), so that lane is left out of this row.
-  // A class-typed parameter keeps the checker's list (methods included), as
-  // before #7156: node prints "y". Pinned so a change here is deliberate (#4138).
-  it("class-typed parameter keeps the old key list (pinned)", () =>
-    expectSameOnLanes(
-      `class C { y = 2; m() {} }\nfunction f(c: C): string { const keys: string[] = []; for (const k in c) keys.push(k); return keys.join(); }\nfunction run(): string { return f(new C()); }`,
-      LANES,
-      "y,m",
-    ));
-  // A constructor that returns an object replaces the instance, so `new C()`
-  // proves nothing; the chain keeps the old list. On wasi the dynamic result
-  // reads wrong on the base too (pre-existing), so that lane is left out.
-  it("not simple: constructor returns another object (standalone)", () =>
-    expectSameOnLanes(
-      `class C { a = 1; m(): number { return 1; } constructor() { return { z: 1 } as any; } }\n${keysOf("new C()")}`,
-      LANES.filter((l) => l.lane !== "wasi"),
-    ));
-  // Known limitation (review round 7): a cast instance passed as
-  // \`Record<string, number>\` and given a number in a method slot. The
-  // primitive-valued index signature is exempt, so \`m\` is dropped (node: "a,m").
-  it("cast instance written through Record<string, number> (pinned)", () =>
-    expectSameOnLanes(
-      `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nfunction put(o: Record<string, number>, k: string, v: number): void { o[k] = v; }\nput(p as any, "m", 5);\n${sortedKeysOf("p")}`,
-      LANES,
-      "a",
-    ));
-  it("values read through the key (standalone)", () =>
-    expectSameOnLanes(
-      `class C { #x = 1; y = 2; z = 3; m() {} }\nfunction run(): string { const c = new C(); let s = ""; for (const k in c) s += k + "=" + (c as any)[k] + ";"; return s; }`,
-      LANES.filter((l) => l.lane !== "wasi"),
-    ));
-  it("declare field assigned in the constructor, values summed (standalone)", () =>
-    expectSameOnLanes(
-      `class C { declare a: number; b = 2; constructor() { this.a = 40; } }\nfunction run(): string { const c = new C(); let n = 0; for (const k in c) n += (c as any)[k]; return String(n); }`,
-      LANES.filter((l) => l.lane !== "wasi"),
-    ));
+const MORE: Record<string, string> = {
+  "class-typed parameter keeps the old key list": `class C { y = 2; m() {} }\nfunction f(c: C): string { const keys: string[] = []; for (const k in c) keys.push(k); return keys.join(); }\nfunction run(): string { return f(new C()); }`,
+  "not simple: constructor returns another object": `class C { a = 1; m(): number { return 1; } constructor() { return { z: 1 } as any; } }\n${keysOf("new C()")}`,
+  "cast instance written through Record<string, number>": `class P { a = 1; m(): number { return 1; } }\nconst p = new P();\nfunction put(o: Record<string, number>, k: string, v: number): void { o[k] = v; }\nput(p as any, "m", 5);\n${sortedKeysOf("p")}`,
+  "values read through the key": `class C { #x = 1; y = 2; z = 3; m() {} }\nfunction run(): string { const c = new C(); let s = ""; for (const k in c) s += k + "=" + (c as any)[k] + ";"; return s; }`,
+  "declare field assigned in the constructor, values summed": `class C { declare a: number; b = 2; constructor() { this.a = 40; } }\nfunction run(): string { const c = new C(); let n = 0; for (const k in c) n += (c as any)[k]; return String(n); }`,
+};
+
+rowsAgreeWithNode(runRows({ ...CASES, ...NOT_SIMPLE, ...WRITER_ALIASES, ...MORE }), {
+  compile: { skipSemanticDiagnostics: true },
 });

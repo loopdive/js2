@@ -36,6 +36,10 @@ export function emitNumberRemainder(
 
   if (plan.kind === "none") return exactFallback();
   if (plan.kind === "direct-i64") return fastI64();
+  if (plan.dividesByOne) {
+    const fraction = builder.emitBinary("f64.sub", lhs, builder.emitUnary("f64.trunc", lhs, f64), f64);
+    return builder.emitBinary("f64.copysign", fraction, lhs, f64);
+  }
   if (forcesMiss()) return exactFallback();
 
   let condition: IrValueId | undefined;

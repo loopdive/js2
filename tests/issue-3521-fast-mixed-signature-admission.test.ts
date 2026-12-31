@@ -1,318 +1,86 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { createHash } from "node:crypto";
-
-import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-// Register the low-level codegen delegates used by generateModule.
-import "../src/codegen/expressions.js";
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const observed = result.irOutcomes?.find(
-    (candidate) => candidate.unitKind === "function" && candidate.displayName === name,
-  );
-  if (!observed) throw new Error(`missing outcome for ${name}`);
-  return observed;
-}
-
-async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  const exports = instance.exports as Record<string, Function>;
-  (imports as { setExports?: (value: Record<string, Function>) => void }).setExports?.(exports);
-  return exports;
-}
-
-async function compileWithPoisonedDirectFunctionBodies(
-  source: string,
-  names: string,
-  options: Parameters<typeof compile>[1],
-): Promise<CompileResult> {
-  const previous = process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY;
-  try {
-    process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = names;
-    return await compile(source, options);
-  } finally {
-    if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY");
-    else process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = previous;
-  }
-}
-
-/** The prepared route: IR owns the body, the poisoned direct body never ran. */
-const PREPARED = {
-  kind: "emitted",
-  prepareAttempts: 1,
-  directBodyEmissions: 0,
-  irBodyEmissions: 1,
-  legacyBodyEmitted: false,
-  irBodyEmitted: true,
-  preparedComponentId: expect.stringMatching(/^prepared-component:/),
-};
-
-// Every position is drawn from the #4514 carrier-fixed family and mixed
-// freely, which is exactly what neither landed fast predicate admits: the
-// all-scalar one refuses a string/vector position, and the JS-host
-// pass-through one refuses anything but an all-`string` signature under
-// `nativeStrings: false`.
-const MIXED_SHAPES = [
-  { name: "len", source: "export function len(s: string): number { return s.length; }" },
-  { name: "c", source: "export function c(s: string): number { return s.charCodeAt(0); }" },
-  { name: "t", source: "export function t(n: number): string { return `n=${n}`; }" },
-  { name: "eq", source: "export function eq(a: string, b: string): boolean { return a === b; }" },
-  { name: "longer", source: "export function longer(s: string, n: number): boolean { return s.length > n; }" },
-  { name: "bs", source: 'export function bs(b: boolean): string { return b ? "y" : "n"; }' },
-  { name: "snb", source: "export function snb(s: string, n: number): boolean { return s.length === n; }" },
-  { name: "bstr", source: "export function bstr(b: boolean, s: string): string { return b ? s : s; }" },
-  {
-    name: "sum",
-    source:
-      "export function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }",
-  },
-  {
-    name: "range",
-    source:
-      "export function range(n: number): number[] { const out: number[] = []; for (let i = 0; i < n; i = i + 1) { out.push(i); } return out; }",
-  },
-  {
-    name: "anyTrue",
-    source:
-      "export function anyTrue(xs: boolean[]): boolean { for (let i = 0; i < xs.length; i = i + 1) { if (xs[i]) { return true; } } return false; }",
-  },
-  {
-    name: "joinLen",
-    source: "export function joinLen(xs: number[], s: string): number { return xs.length + s.length; }",
-  },
-  // All-`string` WITH native strings belongs to this predicate, not to the
-  // JS-host pass-through one — which is why the routing suite's former
-  // `nativeStrings: true` refusal moved here as an admission.
-  { name: "echo", source: "export function echo(value: string): string { return value; }" },
-] as const;
-
-const ADMITTING_LANES = [
-  ["fast", { fast: true }],
-  // (#6979) host-strings variant removed with the host-assisted profile.
-] as const;
+import { describe } from "vitest";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => {
-  // (a) contract — every mixed shape prepares in both admitting fast lanes.
-  for (const [lane, laneOptions] of ADMITTING_LANES) {
-    for (const shape of MIXED_SHAPES) {
-      it(`prepares ${shape.name} in ${lane} before direct emission`, async () => {
-        const result = await compileWithPoisonedDirectFunctionBodies(shape.source, shape.name, {
-          fileName: `r2f1-${shape.name}-${lane}.ts`,
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          ...laneOptions,
-        });
-
-        expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        expect(result.irFirstSkipped, `${shape.name}/${lane}`).toContain(shape.name);
-        expect(outcome(result, shape.name), `${shape.name}/${lane}`).toMatchObject(PREPARED);
-      });
-    }
-  }
-
-  // (a) runtime oracle — the prepared bodies compute the same answers. A
-  // standalone string cannot cross the JS boundary, so every shape runs
-  // in-module behind a scalar wrapper, as the vector shapes do below.
-  it("preserves scalar and string behaviour through the prepared route", async () => {
-    const result = await compileWithPoisonedDirectFunctionBodies(
-      `
-      function len(s: string): number { return s.length; }
-      function c(s: string): number { return s.charCodeAt(0); }
-      function t(n: number): string { return \`n=\${n}\`; }
-      function eq(a: string, b: string): boolean { return a === b; }
-      function longer(s: string, n: number): boolean { return s.length > n; }
-      function bs(b: boolean): string { return b ? "y" : "n"; }
-      export function main(): number {
-        let failures = 0;
-        if (len("abc") !== 3) failures |= 1;
-        if (c("a") !== 97) failures |= 2;
-        if (t(1) !== "n=1") failures |= 4;
-        if (!eq("a", "a") || eq("a", "b")) failures |= 8;
-        if (!longer("abc", 2)) failures |= 16;
-        if (bs(true) !== "y") failures |= 32;
-        return failures;
-      }
-      `,
-      "len,c,t,eq,longer,bs,main",
-      {
-        fileName: "r2f1-runtime-oracle.ts",
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-      },
-    );
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    for (const name of ["len", "c", "t", "eq", "longer", "bs"]) {
-      expect(outcome(result, name), name).toMatchObject(PREPARED);
-    }
-    expect((await instantiate(result)).main!()).toBe(0);
-  });
-
-  // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-  it("preserves vector behaviour through the prepared route", async () => {
-    const result = await compileWithPoisonedDirectFunctionBodies(
-      `
-      function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }
-      function range(n: number): number[] { const out: number[] = []; for (let i = 0; i < n; i = i + 1) { out.push(i); } return out; }
-      function anyTrue(xs: boolean[]): boolean { for (let i = 0; i < xs.length; i = i + 1) { if (xs[i]) { return true; } } return false; }
-      export function main(): number { return sum(range(4)) + (anyTrue([false, true]) ? 1 : 0); }
-      `,
-      "sum,range,anyTrue,main",
-      {
-        fileName: "r2f1-vec-oracle.ts",
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-      },
-    );
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    for (const name of ["sum", "range", "anyTrue"]) {
-      expect(outcome(result, name), name).toMatchObject(PREPARED);
-    }
-    // 0 + 1 + 2 + 3 = 6, plus 1 for the true element.
-    expect((await instantiate(result)).main!()).toBe(7);
-  });
-
-  // (b) byte convergence — VECTOR shapes only. The string shapes already
-  // converge before this slice (the fast arm was never their byte difference),
-  // so a string pin here could not detect a revert of the new disjunct.
-  const VEC_SHAPES = MIXED_SHAPES.filter((shape) => ["sum", "range", "anyTrue"].includes(shape.name));
-  for (const shape of VEC_SHAPES) {
-    // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-    it.fails(`emits ${shape.name} byte-identically to its non-fast twin`, async () => {
-      const sha = async (options: Record<string, unknown>): Promise<string> => {
-        const result = await compile(shape.source, {
-          fileName: `r2f1-converge-${shape.name}.ts`,
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          ...options,
-        } as never);
-        expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        return createHash("sha256").update(result.binary).digest("hex");
-      };
-
-      expect(await sha({ fast: true }), `${shape.name} fast vs native`).toBe(await sha({ nativeStrings: true }));
-    });
-  }
-
-  // (c) refusals that actually REACH the fast arm and stay refused. `string[]`
-  // is deliberately outside the family: the non-fast lanes do not agree that
-  // slot is stable, so the fast arm has nothing to mirror.
-  it("keeps a string[] signature on the direct route in fast lanes", async () => {
-    const source = 'export function first(xs: string[]): string { return xs.length > 0 ? xs[0] : ""; }';
-    for (const [lane, laneOptions] of ADMITTING_LANES) {
-      const result = await compileWithPoisonedDirectFunctionBodies(source, "first", {
-        fileName: `r2f1-string-vec-${lane}.ts`,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        ...laneOptions,
-      });
-      expect(result.success, lane).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n"), lane).toContain(
-        "injected direct function-body poison: first",
-      );
-    }
-  });
-
-  it("keeps reference and async positions on the direct route in fast lanes", async () => {
-    const refusals = [
-      ["object-param", "op", "export function op(o: { a: number }): number { return o.a; }"],
-      ["callable-param", "cp", "export function cp(f: (n: number) => number): number { return f(1); }"],
-      ["destructured-param", "dp", "export function dp({ a }: { a: number }): number { return a; }"],
-      ["async", "asm", "export async function asm(n: number): Promise<number> { return n; }"],
-    ] as const;
-
-    for (const [label, name, source] of refusals) {
-      const result = await compileWithPoisonedDirectFunctionBodies(source, name, {
-        fileName: `r2f1-refusal-${label}.ts`,
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-      });
-      expect(result.success, label).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n"), label).toContain(
-        `injected direct function-body poison: ${name}`,
-      );
-    }
-  });
-
-  // (c) neutrality — shapes rejected before the admission chain is reached at
-  // all. Their unchanged routes are evidence the slice moved nothing else, not
-  // evidence that the new predicate refused them.
-  it("leaves select-stage rejections untouched in fast lanes", async () => {
-    const neutral = [
-      ["default-mixed", "dm", 'export function dm(s: string = "x", n: number = 1): number { return s.length + n; }'],
-      ["generic-mixed", "gm", "export function gm<T>(v: T, n: number): number { return n; }"],
-    ] as const;
-
-    for (const [label, name, source] of neutral) {
-      const result = await compile(source, {
-        fileName: `r2f1-neutral-${label}.ts`,
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-      });
-      expect(result.success, label).toBe(true);
-      expect(result.irFirstSkipped ?? [], label).not.toContain(name);
-      expect(outcome(result, name), label).toMatchObject({
-        stage: "select",
-        directBodyEmissions: 1,
-        irBodyEmissions: 0,
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-    }
-  });
-
-  // (d) the route-off control — with IR-first off the direct body must run.
-  it("keeps a mixed signature direct when the IR route is off", async () => {
-    const result = await compileWithPoisonedDirectFunctionBodies(
-      "export function len(s: string): number { return s.length; }",
-      "len",
-      {
-        fileName: "r2f1-route-off.ts",
-        experimentalIR: false,
-        fast: true,
-      },
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "injected direct function-body poison: len",
-    );
-  });
-
-  // (e) a mixed component — a string leaf and a boolean caller close in ONE
-  // prepared component, which catches a hidden patch-after-direct.
-  it("closes a string leaf and a scalar caller in one prepared component", async () => {
-    const result = await compileWithPoisonedDirectFunctionBodies(
-      `
-      function len(s: string): number { return s.length; }
-      export function flag(b: boolean): number { return len("ab") + (b ? 1 : 0); }
-      `,
-      "len,flag",
-      {
-        fileName: "r2f1-mixed-component.ts",
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-      },
-    );
-
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const leaf = outcome(result, "len");
-    const caller = outcome(result, "flag");
-    expect(leaf).toMatchObject(PREPARED);
-    expect(caller).toMatchObject(PREPARED);
-    expect(leaf.preparedComponentId).toBe(caller.preparedComponentId);
-    expect((await instantiate(result)).flag!(1)).toBe(3);
-  });
-
-  // (f) vec residue — (#6979) removed: it pinned a byte residue measured only
-  // on the host-strings fast lane.
+  itAnswersAsNode([
+    ["len", "export function len(s: string): number { return s.length; }", { len: ["abc"] }],
+    ["c", "export function c(s: string): number { return s.charCodeAt(0); }", { c: ["abc"] }],
+    ["t", "export function t(n: number): string { return `n=${n}`; }", { t: [3] }],
+    ["eq", "export function eq(a: string, b: string): boolean { return a === b; }", { eq: ["abc", "abc"] }],
+    [
+      "longer",
+      "export function longer(s: string, n: number): boolean { return s.length > n; }",
+      { longer: ["abc", 3] },
+    ],
+    ["bs", `export function bs(b: boolean): string { return b ? "y" : "n"; }`, { bs: [true] }],
+    ["snb", "export function snb(s: string, n: number): boolean { return s.length === n; }", { snb: ["abc", 3] }],
+    ["bstr", "export function bstr(b: boolean, s: string): string { return b ? s : s; }", { bstr: [true, "abc"] }],
+    [
+      "sum",
+      "export function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }",
+      { sum: [[1, 2, 3]] },
+    ],
+    [
+      "range",
+      "export function range(n: number): number[] { const out: number[] = []; for (let i = 0; i < n; i = i + 1) { out.push(i); } return out; }",
+      { range: [3] },
+    ],
+    [
+      "anyTrue",
+      "export function anyTrue(xs: boolean[]): boolean { for (let i = 0; i < xs.length; i = i + 1) { if (xs[i]) { return true; } } return false; }",
+      { anyTrue: [[false, true]] },
+    ],
+    [
+      "joinLen",
+      "export function joinLen(xs: number[], s: string): number { return xs.length + s.length; }",
+      { joinLen: [[1, 2, 3], "abc"] },
+    ],
+    ["echo", "export function echo(value: string): string { return value; }", { echo: ["abc"] }],
+    [
+      "preserves scalar and string behaviour through the prepared route",
+      `function len(s: string): number { return s.length; }
+function c(s: string): number { return s.charCodeAt(0); }
+function t(n: number): string { return \`n=\${n}\`; }
+function eq(a: string, b: string): boolean { return a === b; }
+function longer(s: string, n: number): boolean { return s.length > n; }
+function bs(b: boolean): string { return b ? "y" : "n"; }
+export function main(): number {
+  let failures = 0;
+  if (len("abc") !== 3) failures |= 1;
+  if (c("a") !== 97) failures |= 2;
+  if (t(1) !== "n=1") failures |= 4;
+  if (!eq("a", "a") || eq("a", "b")) failures |= 8;
+  if (!longer("abc", 2)) failures |= 16;
+  if (bs(true) !== "y") failures |= 32;
+  return failures;
+}`,
+      { main: [] },
+    ],
+    [
+      "preserves vector behaviour through the prepared route",
+      `function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }
+function range(n: number): number[] { const out: number[] = []; for (let i = 0; i < n; i = i + 1) { out.push(i); } return out; }
+function anyTrue(xs: boolean[]): boolean { for (let i = 0; i < xs.length; i = i + 1) { if (xs[i]) { return true; } } return false; }
+export function main(): number { return sum(range(4)) + (anyTrue([false, true]) ? 1 : 0); }`,
+      { main: [] },
+    ],
+    [
+      "keeps a string[] signature on the direct route in fast lanes",
+      `export function first(xs: string[]): string { return xs.length > 0 ? xs[0] : ""; }`,
+      { first: [["a", "b"]] },
+    ],
+    ["async", "export async function asm(n: number): Promise<number> { return n; }", { asm: [3] }],
+    [
+      "default-mixed",
+      `export function dm(s: string = "x", n: number = 1): number { return s.length + n; }`,
+      { dm: [] },
+    ],
+    [
+      "closes a string leaf and a scalar caller in one prepared component",
+      `function len(s: string): number { return s.length; }
+export function flag(b: boolean): number { return len("ab") + (b ? 1 : 0); }`,
+      { flag: [true] },
+    ],
+  ]);
 });

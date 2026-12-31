@@ -15,9 +15,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
-import { JsTag, emitIsUndefF64, jsStaticType, pushUndefF64, UNDEF_F64_BITS } from "../src/codegen/value-tags.js";
-import { ts } from "../src/ts-api.js";
-import type { Instr } from "../src/ir/types.js";
+import { JsTag } from "../src/ir/js-tag.js";
 
 describe("#2104 JsTag enum — matches runtime box-helper tags", () => {
   it("tag values match the __any_box_* helpers", () => {
@@ -30,68 +28,6 @@ describe("#2104 JsTag enum — matches runtime box-helper tags", () => {
     expect(JsTag.String).toBe(5);
     expect(JsTag.Object).toBe(6);
     expect(JsTag.Function).toBe(7);
-  });
-});
-
-describe("#2104 jsStaticType classifier", () => {
-  function classify(src: string): string {
-    // Wrap an expression and read the type of the cast operand.
-    const full = `const __x = (${src}); export const __y = __x;`;
-    const sf = ts.createSourceFile("t.ts", full, ts.ScriptTarget.Latest, true);
-    const host = ts.createCompilerHost({});
-    host.getSourceFile = (f) => (f === "t.ts" ? sf : undefined);
-    host.readFile = () => full;
-    host.fileExists = (f) => f === "t.ts";
-    const prog = ts.createProgram(["t.ts"], { noLib: true, types: [] }, host);
-    const checker = prog.getTypeChecker();
-    let result = "unset";
-    function visit(n: ts.Node): void {
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === "__x" && n.initializer) {
-        result = jsStaticType(checker.getTypeAtLocation(n.initializer));
-      }
-      ts.forEachChild(n, visit);
-    }
-    visit(sf);
-    return result;
-  }
-
-  it("classifies primitive literals", () => {
-    expect(classify("42")).toBe("number");
-    expect(classify("1.5")).toBe("number");
-    expect(classify("true")).toBe("boolean");
-    expect(classify('"x"')).toBe("string");
-    expect(classify("null")).toBe("null");
-    expect(classify("undefined")).toBe("undefined");
-    expect(classify("10n")).toBe("bigint");
-  });
-
-  it("classifies object and function types", () => {
-    expect(classify("({a: 1})")).toBe("object");
-    expect(classify("[1, 2]")).toBe("object");
-    expect(classify("(() => 1)")).toBe("function");
-  });
-
-  it("returns unknown for any and undefined input", () => {
-    expect(classify("(0 as any)")).toBe("unknown");
-    expect(jsStaticType(undefined)).toBe("unknown");
-  });
-});
-
-describe("#2104 UNDEF_F64 sentinel helpers", () => {
-  const opNames = (instrs: Instr[]) => instrs.map((i) => i.op);
-
-  it("pushUndefF64 emits the i64 bit pattern then reinterprets to f64", () => {
-    const body: Instr[] = [];
-    pushUndefF64(body);
-    expect(opNames(body)).toEqual(["i64.const", "f64.reinterpret_i64"]);
-    expect((body[0] as { value: bigint }).value).toBe(UNDEF_F64_BITS);
-    expect(UNDEF_F64_BITS).toBe(0x7ff00000deadc0den);
-  });
-
-  it("emitIsUndefF64 compares the i64 bits (not f64.eq, which fails for NaN)", () => {
-    const body: Instr[] = [];
-    emitIsUndefF64(body);
-    expect(opNames(body)).toEqual(["i64.reinterpret_f64", "i64.const", "i64.eq"]);
   });
 });
 

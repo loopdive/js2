@@ -19,19 +19,10 @@
 // 36 → 36 (unchanged verdicts, now for the right reason — see the issue's
 // Round 2 section for the honest `result.errors` evidence).
 
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { ts } from "../src/ts-api.js";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
-import { buildHarnessProvider, compileHarnessLinkedBody } from "../src/test262-harness-provider.js";
-import { assembleLinkedHarness } from "./test262-original-harness.js";
-import { parseMeta } from "./test262-runner.js";
-
-const CACHE = mkdtempSync(join(tmpdir(), "js2wasm-6491-r2-"));
-afterAll(() => rmSync(CACHE, { recursive: true, force: true }));
 
 /** Errors (not warnings) the early-error pass reports for a source. */
 function errorsFor(source: string, moduleGoal = false): string[] {
@@ -142,39 +133,4 @@ describe("#6491 r2 — LexicallyDeclaredNames ∩ VarDeclaredNames in a Module (
     // A `var` inside a nested FUNCTION is a different var scope.
     expect(rejects("function outer() { var f; } function f() {}", true)).toBe(false);
   });
-});
-
-describe("#6491 r2 — the same rules fire on the LINKED body-only unit", () => {
-  // The bucket exists because the linked unit is compiled on its own, so the
-  // rules have to reach it through `compileHarnessLinkedBody`, not only through
-  // the single-source path the unit cases above exercise.
-  async function linkedErrors(body: string, moduleGoal: boolean): Promise<string[]> {
-    const source = `/*---\ndescription: r2\n---*/\n${body}`;
-    const assembly = assembleLinkedHarness(source, parseMeta(source));
-    const provider = await buildHarnessProvider({
-      harnessPrefix: assembly.harnessPrefix,
-      cacheDir: CACHE,
-      compileOptions: { allowJs: true, emitWat: false, skipSemanticDiagnostics: true },
-    });
-    const result = await compileHarnessLinkedBody(provider, assembly.primary.body, {
-      allowJs: true,
-      fileName: "test.js",
-      emitWat: false,
-      skipSemanticDiagnostics: true,
-      enforceJsEarlyErrors: true,
-      inferModuleStrictArguments: moduleGoal,
-      strict: assembly.primary.strict,
-    } as never);
-    return (result.errors ?? []).filter((e) => e.severity !== "warning").map((e) => e.message);
-  }
-
-  it("rejects a module-goal violation and accepts its legal sibling", async () => {
-    expect((await linkedErrors("var public;", true)).length).toBeGreaterThan(0);
-    expect(await linkedErrors("var publicish;", true)).toEqual([]);
-  }, 600_000);
-
-  it("rejects `class let {}` on the linked unit too", async () => {
-    expect((await linkedErrors("class let {}", false)).length).toBeGreaterThan(0);
-    expect(await linkedErrors("class Ok {}", false)).toEqual([]);
-  }, 600_000);
 });

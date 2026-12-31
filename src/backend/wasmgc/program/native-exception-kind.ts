@@ -8,6 +8,11 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
+import {
+  REALM_RAISED_ERROR,
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+} from "../../../shared/contracts/realm-error-contracts.js";
 import { buildStdoutCharDefinition } from "../../../runtime/wasmgc/values/stdout-bodies.js";
 import { kernelGetInto } from "../../../runtime/wasmgc/values/kernel-get-body.js";
 import {
@@ -15,7 +20,9 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "../resources/native-builtin-functions.js";
 import { nativeStringLiteralInstrs } from "../resources/native-string-literals.js";
+import type { NativeStringFlattenReservations } from "../resources/native-string-flatten.js";
 import type { NativeRealmReservations, EmittedNativeRealmSlots } from "./native-realm.js";
+import type { NativeStringValueReservations } from "./native-string-values.js";
 
 const { kind: KIND, unit: CHAR, tag: TAG } = THROWN_VALUE_EXPORTS;
 const missing: NeutralInstr[] = [{ op: "i32.const", value: -1 }, { op: "return" }];
@@ -26,35 +33,47 @@ function fieldIndex({ object }: TypeReservation, name: string): number {
   return object.fields.findIndex((field) => field.name === name);
 }
 
-/** Read a slot of `THROWN_SLOT`. Only objects can report a kind or a message, and only a string is a text.
+/** (#10075) The operations that only make the runtime's own errors. */
+const ERROR_MAKERS: ReadonlySet<string> = new Set([REALM_TYPE_ERROR, REALM_RANGE_ERROR, REALM_RAISED_ERROR]);
+
+/** Whether the program can throw an object with properties. */
+const looksIntoObjects = ({ requirements: { description, source } }: NativeRealmReservations): boolean =>
+  source !== undefined ||
+  description.globalKeys !== undefined ||
+  description.intrinsics.length > 0 ||
+  description.features.some((feature) => !ERROR_MAKERS.has(feature));
+
+const slotIs = (slot: number): NeutralInstr[] => [
+  { op: "local.get", index: 1 },
+  { op: "i32.const", value: slot },
+  { op: "i32.eq" },
+];
+
+/**
+ * Puts what a slot of an object holds in the place of the value, or answers that it holds none.
  * A thrown function must never identify itself as an instance by its own name.
- * Let failed lookups propagate so the host discards both slots on a throwing getter. */
-function kindBody(
+ * Let failed lookups propagate so the host discards both slots on a throwing getter.
+ */
+function readObject(
   tx: PhysicalModuleReservations,
   realm: NativeRealmReservations,
   kernel: NativeBuiltinFunctionReservations,
-  flatGlobalIdx: number,
 ): NeutralInstr[] {
-  const { strings, number } = realm.strings;
-  const { nativeStrTypeIdx, anyStrTypeIdx } = strings.layout;
+  const { strings } = realm.strings;
   const { objectTypeIdx } = nativeBuiltinFunctionOperands(tx, kernel);
-  const slotIs = (slot: number): NeutralInstr[] => [
-    { op: "local.get", index: 1 },
-    { op: "i32.const", value: slot },
-    { op: "i32.eq" },
-  ];
-  const readsMessage = strings.literals.some(({ text }) => text === "message");
   const read = (key: string): NeutralInstr[] =>
-    kernelGetInto(
-      kernel.functions.get.handle,
-      [
-        { op: "local.get", index: 0 },
-        ...nativeStringLiteralInstrs(tx, strings, key),
-        { op: "value.from_object" },
-        { op: "local.get", index: 0 },
-      ],
-      0,
-    );
+    strings.literals.some(({ text }) => text === key)
+      ? kernelGetInto(
+          kernel.functions.get.handle,
+          [
+            { op: "local.get", index: 0 },
+            ...nativeStringLiteralInstrs(tx, strings, key),
+            { op: "value.from_object" },
+            { op: "local.get", index: 0 },
+          ],
+          0,
+        )
+      : [...missing];
   const errorType = realm.substrate.errors.type;
   const errorField = (name: string): NeutralInstr[] => [
     ...payload,
@@ -71,54 +90,72 @@ function kindBody(
     { op: "object.is", type: objectTypeIdx },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...missing] },
-    ...bySlot(readsMessage ? read("message") : [...missing], [
+    ...bySlot(read("message"), [
       ...slotIs(THROWN_SLOT.constructorName),
       { op: "if", blockType: { kind: "empty" }, then: read("constructor") },
       ...read("name"),
     ]),
   ];
   // The runtime's own error, in a program that never looks at one: it has no prototype to read from.
-  const readError: NeutralInstr[] = [
+  return [
     ...payload,
     { op: "object.is", type: errorType.typeIndex },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: bySlot(errorField("message"), errorField("name")),
-      else: readMember,
+      else: looksIntoObjects(realm) ? readMember : [...missing],
     },
   ];
+}
+
+/** Read a slot of `THROWN_SLOT`. Only objects can report a kind or a message (`readMember`), only a string is a text. */
+function kindBody(
+  { stringPack, flatten }: NativeStringFlattenReservations,
+  readMember: NeutralInstr[],
+  flatGlobalIdx: number,
+): NeutralInstr[] {
+  const { nativeStrTypeIdx, anyStrTypeIdx } = stringPack.layout;
   return [
     ...slotIs(THROWN_SLOT.text),
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: readError },
+    { op: "if", blockType: { kind: "empty" }, then: readMember },
     ...payload,
     { op: "object.is", type: anyStrTypeIdx },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...missing] },
     ...payload,
     { op: "object.as", type: anyStrTypeIdx },
-    { op: "call", funcIdx: number!.flatten.flatten.handle },
+    { op: "call", funcIdx: flatten.handle },
     { op: "global.set", index: flatGlobalIdx },
     { op: "global.get", index: flatGlobalIdx },
     { op: "record.get", type: nativeStrTypeIdx, field: 0 },
   ];
 }
 
+/** What a program without a realm has of it. */
+const NO_REALM: EmittedNativeRealmSlots = Object.freeze({
+  functions: [],
+  types: new Set<number>(),
+  globals: new Set<number>(),
+  sourceObjects: [],
+});
+
 /**
- * Share the realm's lookup and flattening resources, but never its stdout buffer. (#8759) The readers are the program's
- * also on a library, which has none: their export belongs to the module that runs.
+ * Share the program's lookup and flattening resources, but never its stdout buffer. (#8759) The readers are the
+ * program's also on a library, which has none: their export belongs to the module that runs. A program without a realm
+ * throws no object, but a text.
  */
 export function reserveExceptionReader(
   tx: PhysicalModuleReservations,
+  values: NativeStringValueReservations | undefined,
   realm: NativeRealmReservations | undefined,
   kernel: NativeBuiltinFunctionReservations | undefined,
   exceptionTag: TagReservation | TagImportReservation | undefined,
 ) {
-  if (!realm || !kernel || !exceptionTag) return;
-  const { strings, number } = realm.strings;
-  if (!number || !["constructor", "name"].every((text) => strings.literals.some((l) => l.text === text))) return;
-  const { nativeStrTypeIdx: flatTypeIdx, nativeStrDataTypeIdx: dataTypeIdx } = strings.layout;
+  const flatten = values?.number?.flatten ?? values?.flatten;
+  if (!flatten || !exceptionTag) return;
+  const { nativeStrTypeIdx: flatTypeIdx, nativeStrDataTypeIdx: dataTypeIdx } = flatten.stringPack.layout;
   const buf = tx.reserveGlobal(
     "inspection:flat",
     "__exception_name",
@@ -148,14 +185,15 @@ export function reserveExceptionReader(
     fill(): ReadonlySet<string> {
       const flatGlobalIdx = tx.physicalIndex(buf);
       tx.fillGlobal(buf, [{ op: "object.null", type: flatTypeIdx }]);
-      tx.fillFunction(kind, { locals: [], body: kindBody(tx, realm, kernel, flatGlobalIdx) });
+      const readMember = realm && kernel ? readObject(tx, realm, kernel) : [...missing];
+      tx.fillFunction(kind, { locals: [], body: kindBody(flatten, readMember, flatGlobalIdx) });
       tx.fillFunction(chr, buildStdoutCharDefinition({ flatGlobalIdx, flatTypeIdx, dataTypeIdx }));
       tx.defineExport("inspection:kind-export", KIND, kind);
       tx.defineExport("inspection:char-export", CHAR, chr);
       tx.defineExport("publication:exception", TAG, exceptionTag);
       return new Set([KIND, TAG]);
     },
-    complete(slots: EmittedNativeRealmSlots): EmittedNativeRealmSlots {
+    complete(slots: EmittedNativeRealmSlots = NO_REALM): EmittedNativeRealmSlots {
       tx.assertCompletedReservation(buf);
       const readers = functions.map((fn) => Object.freeze({ key: fn.key, index: tx.physicalIndex(fn) }));
       return Object.freeze({

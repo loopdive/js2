@@ -38,7 +38,6 @@ const REDECLARED: Record<string, string> = {
   "a shorter array over the one of a loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { { const a = [1]; ${missing} } } return s;`,
 };
 
-/** The legacy lowering reads the variable outside where a block declares a function or class of its name. */
 const PREPARED: Record<string, string> = {
   ...EVERYWHERE,
   "a function in a block over a counter":
@@ -79,12 +78,9 @@ function parsed(body: string) {
 }
 
 describe("#8639 declarations that hide an int32 name", () => {
-  it.each([
-    ["ordinary", {}],
-    ["legacy", { experimentalIR: false }],
-  ] as const)("computes what JS computes on the %s pipeline", async (_, options) => {
+  it("computes what JS computes", async () => {
     const programs = { ...EVERYWHERE, ...REDECLARED };
-    const result = await compile(declared(programs), { fileName: "t.ts", target: "standalone", ...options });
+    const result = await compile(declared(programs), { fileName: "t.ts", target: "standalone" });
     if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
     expect(results(result.binary, Object.keys(programs).length)).toEqual(inJs(programs));
   });

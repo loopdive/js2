@@ -21,14 +21,13 @@ async function instantiate(result: CompileResult): Promise<WebAssembly.Exports> 
   return instance.exports;
 }
 
-async function run(source: string, experimentalIR = true): Promise<number> {
+async function run(source: string): Promise<number> {
   const result = await compile(source, {
     allowJs: true,
     fileName: "native-string-optional.js",
     platform: "node",
     skipSemanticDiagnostics: true,
     target: "standalone",
-    experimentalIR,
   });
   const exports = await instantiate(result);
   return (exports.runCase as () => number)();
@@ -81,25 +80,5 @@ describe("#4292 native-string optional index/method chain", () => {
         export function runCase() { return probe("/", "/api"); }
       `),
     ).toBe(42);
-  });
-
-  it("does not re-read a getter receiver while property-chain dispatch stays deferred", async () => {
-    expect(
-      await run(
-        `
-        class Box {
-          count = 0;
-          get value() { this.count++; return "/"; }
-        }
-        function probe(box) { return box.value?.at(-1); }
-        export function runCase() {
-          const box = new Box();
-          probe(box);
-          return box.count;
-        }
-      `,
-        false,
-      ),
-    ).toBe(1);
   });
 });

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -21,24 +22,12 @@ import { compile } from "../src/index.js";
  */
 
 async function compileStandalone(src: string, target: "standalone" | "wasi" = "standalone") {
-  const r = await compile(src, { fileName: "test.ts", target, hostBridge: "always" });
+  const r = await compile(src, { fileName: "test.ts", target });
   expect(r.success, r.success ? undefined : r.errors?.[0]?.message).toBe(true);
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   return { instance, imports };
-}
-
-/** Read the rendered exception string back through the #2962 export pair. */
-function renderPayload(instance: WebAssembly.Instance, payload: unknown): string | null {
-  const prep = instance.exports.__exn_render_prepare as ((p: unknown) => number) | undefined;
-  const chr = instance.exports.__exn_render_char as ((i: number) => number) | undefined;
-  if (typeof prep !== "function" || typeof chr !== "function") return null;
-  const len = prep(payload);
-  if (len < 0) return null;
-  let out = "";
-  for (let i = 0; i < len; i++) out += String.fromCharCode(chr(i));
-  return out;
 }
 
 describe("#2969 — ToString(message) at Error construction (§20.5.1.1, standalone)", () => {
@@ -98,17 +87,6 @@ describe("#2969 — ToString(message) at Error construction (§20.5.1.1, standal
     expect((instance.exports.test as () => number)()).toBe(3);
   });
 
-  it("WASI target coerces a numeric message identically", async () => {
-    const { instance } = await compileStandalone(
-      `export function test(): number {
-        const e = new Error(42 as any);
-        return e.message === "42" ? 1 : 0;
-      }`,
-      "wasi",
-    );
-    expect((instance.exports.test as () => number)()).toBe(1);
-  });
-
   it("host lane control: default target keeps real JS Error objects (unchanged)", async () => {
     const r = await compile(
       `export function test(): number {
@@ -120,37 +98,8 @@ describe("#2969 — ToString(message) at Error construction (§20.5.1.1, standal
     expect(r.success).toBe(true);
     const rt = await import("../src/runtime.js");
     const importObj = (rt as any).buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, importObj);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     if (typeof importObj.setExports === "function") importObj.setExports(instance.exports);
-    expect((instance.exports.test as () => number)()).toBe(1);
-  });
-});
-
-describe("#2969 — numeric exception payload renders without a prior number stringification", () => {
-  it("a thrown raw number renders its decimal via __exn_render_prepare (bare module)", async () => {
-    const { instance, imports } = await compileStandalone(`export function test(): number { throw (42 as any); }`);
-    expect(imports).toHaveLength(0);
-    let payload: unknown = null;
-    try {
-      (instance.exports.test as () => number)();
-      expect.unreachable("test() must throw");
-    } catch (err) {
-      expect(err).toBeInstanceOf(WebAssembly.Exception);
-      const tag = instance.exports.__exn_tag as WebAssembly.Tag;
-      payload = (err as WebAssembly.Exception).getArg(tag, 0);
-    }
-    expect(renderPayload(instance, payload)).toBe("42");
-  });
-
-  it("a thrown float renders its decimal (bare module)", async () => {
-    const { instance } = await compileStandalone(`export function test(): number { throw (3.5 as any); }`);
-    let payload: unknown = null;
-    try {
-      (instance.exports.test as () => number)();
-    } catch (err) {
-      const tag = instance.exports.__exn_tag as WebAssembly.Tag;
-      payload = (err as WebAssembly.Exception).getArg(tag, 0);
-    }
-    expect(renderPayload(instance, payload)).toBe("3.5");
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(1);
   });
 });

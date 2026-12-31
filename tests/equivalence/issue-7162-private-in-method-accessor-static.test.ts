@@ -6,10 +6,9 @@
 // brand: the constructor and its prototype answer false, #7160); a static
 // private name is in `v` exactly when `v` IS the declaring constructor (a
 // subclass constructor answers false). Non-objects throw TypeError (#7150).
-// Each row is diffed against native JS on the standalone
-// and wasi lanes.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+// Each row is diffed against native JS.
+import { describe } from "vitest";
+import { rowsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
 const PRELUDE = `
 class C {
@@ -107,22 +106,6 @@ ROWS.push(
   ],
 );
 
-async function expectSameOnAllLanes(body: string): Promise<void> {
-  const src = `${PRELUDE}function value(): number { ${body} }\nexport function test(): number { return value(); }`;
-  const expected = evaluateAsJs(src).test!();
-  for (const target of ["standalone", "wasi"] as const) {
-    const lane = target;
-    const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
-
 describe("#7162 `#m in v` for private methods, accessors and static private names", () => {
-  for (const [name, body] of ROWS) {
-    it(name, async () => {
-      await expectSameOnAllLanes(body);
-    });
-  }
+  rowsAgreeWithNode(ROWS, { prelude: PRELUDE });
 });

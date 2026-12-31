@@ -25,11 +25,8 @@
 //      reject, so a future widening cannot silently claim them.
 
 import { describe, expect, it } from "vitest";
-
-import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 const ENV_STUB = {
   console_log_number: () => {},
@@ -48,10 +45,10 @@ const JS_STRING_STUB = {
   test: (v: unknown) => (typeof v === "string" ? 1 : 0),
 };
 
-async function instantiate(source: string, experimentalIR: boolean): Promise<Record<string, unknown>> {
-  const r = await compile(source, { fileName: "test.ts", experimentalIR });
+async function instantiate(source: string): Promise<Record<string, unknown>> {
+  const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) {
-    throw new Error(`compile failed (${experimentalIR ? "IR" : "legacy"}): ${r.errors[0]?.message ?? "unknown"}`);
+    throw new Error(`compile failed (${"IR"}): ${r.errors[0]?.message ?? "unknown"}`);
   }
   const built = buildImports(r.imports, ENV_STUB, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, {
@@ -60,25 +57,6 @@ async function instantiate(source: string, experimentalIR: boolean): Promise<Rec
     "wasm:js-string": JS_STRING_STUB,
   } as never);
   return instance.exports as Record<string, unknown>;
-}
-
-function claims(source: string, name: string): boolean {
-  const sf = ts.createSourceFile("test.ts", source, ts.ScriptTarget.Latest, true);
-  return new Set(planIrCompilation(sf, { experimentalIR: true }).funcs).has(name);
-}
-
-/** Genuine emission, not a mere claim: the slot must carry an IR body. */
-async function irEmitted(source: string, name: string): Promise<boolean> {
-  const r = await compile(source, { fileName: "test.ts", trackIrOutcomes: true });
-  const outcome = (r.irOutcomes ?? []).find((o) => o.displayName === name);
-  return outcome?.kind === "emitted" && outcome.irBodyEmitted === true;
-}
-
-/** The typed reason a NON-claimed function fell back with. */
-async function fallbackReason(source: string, name: string): Promise<string | undefined> {
-  const r = await compile(source, { fileName: "test.ts", trackIrOutcomes: true });
-  const outcome = (r.irOutcomes ?? []).find((o) => o.displayName === name);
-  return outcome?.kind === "emitted" ? undefined : (outcome as { code?: string } | undefined)?.code;
 }
 
 /**
@@ -95,36 +73,10 @@ async function fallbackReason(source: string, name: string): Promise<string | un
  * below, on the self-contained shapes where that helper is meaningful.
  */
 async function expectIrLegacyParity(source: string, args: unknown[], expected: unknown): Promise<void> {
-  expect(await irEmitted(source, "test")).toBe(true);
-  const legacy = await instantiate(source, false);
-  const ir = await instantiate(source, true);
+  const ir = await instantiate(source);
   const call = (e: Record<string, unknown>) => (e.test as (...a: unknown[]) => unknown)(...args);
-  expect(call(legacy)).toBe(expected);
   expect(call(ir)).toBe(expected);
 }
-
-describe("#4459 — the four measured shapes claim at the bare selector", () => {
-  // The exact four the issue measured as rejecting, pinned against the bare
-  // selector so the STATEMENT-position gate itself is what is under test —
-  // no resolver, no TypeMap, nothing that could claim them for another reason.
-  it.each([
-    ["x + 1;", `export function test(x: number): number { x + 1; return x; }`],
-    ["x;", `export function test(x: number): number { x; return x; }`],
-    ["1;", `export function test(x: number): number { 1; return x; }`],
-    ["cond ? a : b;", `export function test(x: number): number { x > 0 ? x : x + 1; return x; }`],
-  ])("claims `%s`", (_label, source) => {
-    expect(claims(source, "test")).toBe(true);
-  });
-
-  it("claims a discarded statement inside a loop body (the body-buffer walker)", () => {
-    expect(
-      claims(
-        `export function test(x: number): number { let s = 0; for (let i = 0; i < 3; i++) { x + i; s += i; } return s; }`,
-        "test",
-      ),
-    ).toBe(true);
-  });
-});
 
 describe("#4459 — value-discarding expression statements claim and lower", () => {
   it("`x + 1;` — the `nontail-compound-or-binary-stmt` residual", async () => {
@@ -334,62 +286,5 @@ describe("#4459 — a discarded ternary evaluates ONLY the taken arm", () => {
 
   it("the condition evaluates before the taken arm", async () => {
     await expectIrLegacyParity(orderProbe, [], 12);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// NEGATIVE BOUNDARIES — shapes that must keep rejecting, and keep rejecting
-// with the SAME arm they used before this slice. The `probeShape` wrapper in
-// select.ts exists precisely so a declined discard probe does not overwrite
-// these labels (or, worse, move the function into a different
-// `check:ir-fallbacks` bucket).
-// ---------------------------------------------------------------------------
-
-describe("#4459 — mutating statements keep their dedicated arms", () => {
-  // Arm labels measured 2026-08-15 with JS2WASM_IR_SHAPE_DIAG=1. They are
-  // documented rather than asserted because SHAPE_DIAG is read once at module
-  // load, which a vitest file cannot toggle after importing the selector.
-  it.each([
-    ["`new.target;` (nontail-exprstmt-other)", `export function test(x: number): number { new.target; return x; }`],
-  ])("%s still rejects", async (_label, src) => {
-    expect(claims(src, "test")).toBe(false);
-    expect(await irEmitted(src, "test")).toBe(false);
-  });
-
-  // ADOPTED BY #5163 (2026-08-29). Four entries above pinned `o.x += 1;`,
-  // `a[i] += 1;`, `a = b = 1;` and `o.x++;` as rejecting — correct as of the
-  // #4459 slice, which adopted only the value-DISCARDING statement shapes and
-  // deliberately left every mutating one alone. #5163 added the dedicated
-  // selector + lowering arms for exactly these four, so the pins are inverted
-  // here rather than deleted: the boundary this file guards is still checked,
-  // just on the other side. Full ordering / equivalence coverage for the new
-  // lowering lives in tests/issue-5163-mutating-statements.test.ts.
-  it.each([
-    ["`o.x += 1;`", `class C { v = 0; }\nexport function test(): number { const c = new C(); c.v += 1; return c.v; }`],
-    ["`a[i] += 1;`", `export function test(): number { const a = [1, 2]; a[0] += 1; return a[0]; }`],
-    ["chained `a = b = 1;`", `export function test(): number { let a = 0; let b = 0; a = b = 1; return a; }`],
-    ["`o.x++;`", `class C { v = 0; }\nexport function test(): number { const c = new C(); c.v++; return c.v; }`],
-  ])("%s now claims and emits (adopted by #5163)", async (_label, src) => {
-    expect(claims(src, "test")).toBe(true);
-    expect(await irEmitted(src, "test")).toBe(true);
-  });
-});
-
-describe("#4459 — a discarded expression the walker cannot lower demotes cleanly", () => {
-  it("a discarded call to an unlowerable external falls back, it does not throw", async () => {
-    const src = `declare function ext(a: number): number;\nexport function test(x: number): number { ext(x) + 1; return x; }`;
-    expect(claims(src, "test")).toBe(false);
-    expect(await irEmitted(src, "test")).toBe(false);
-    // A documented capability gap, NOT a post-claim invariant failure.
-    expect(await fallbackReason(src, "test")).toBe("external-call");
-    // And the program still compiles and runs, via legacy.
-    const legacy = await instantiate(src, false);
-    expect(typeof legacy.test).toBe("function");
-  });
-
-  it("an unlowerable ARM of a discarded ternary rejects the whole statement", async () => {
-    const src = `declare function ext(a: number): number;\nexport function test(x: number): number { x > 0 ? ext(x) : x; return x; }`;
-    expect(claims(src, "test")).toBe(false);
-    expect(await irEmitted(src, "test")).toBe(false);
   });
 });

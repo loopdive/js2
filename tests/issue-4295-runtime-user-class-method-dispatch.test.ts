@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function run(source: string): Promise<number> {
   const result = await compile(source, {
@@ -16,15 +16,8 @@ async function run(source: string): Promise<number> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(
-    result.binary,
-    imports.env,
-    imports.string_constants,
-    imports.string_constants16,
-  );
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports.runCase as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).runCase as () => number)();
 }
 
 describe("#4295 runtime user-class method dispatch", () => {
@@ -73,8 +66,7 @@ describe("#4295 runtime user-class method dispatch", () => {
     ).toBe(42);
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves a dynamic spread argument vector for the selected class method", async () => {
+  it("preserves a dynamic spread argument vector for the selected class method", async () => {
     expect(
       await run(`
         class WrongRouter {

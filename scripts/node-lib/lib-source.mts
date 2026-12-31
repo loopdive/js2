@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 
 import { LibraryFiles } from "../../src/node-library/library-file.ts";
 
+import { idnaBinding } from "./idna.mts";
+import { stdlibBinding, stdlibBindings } from "./stdlib-bindings.mts";
+
 export { COMPUTED_SPECIFIER, type LibraryFile, libraryFacts } from "../../src/node-library/library-file.ts";
 
 const RUNTIME = fileURLToPath(new URL("runtime/", import.meta.url));
@@ -33,15 +36,23 @@ export class NodeLibrary extends LibraryFiles {
   }
 
   protected text(id: string, standIn: boolean): string | undefined {
+    // Node bundles minimatch under deps/ and exposes it to its loader as an internal module.
+    if (!standIn && id === "internal/deps/minimatch/index") return read(join(this.checkout, "deps/minimatch/index.js"));
     return read(join(standIn ? join(RUNTIME, "lib") : join(this.checkout, "lib"), `${id}.js`));
   }
 
   runtime(name: string): string | undefined {
-    return read(join(RUNTIME, `${name}.js`));
+    if (name === "bindings/idna") return idnaBinding();
+    return read(join(RUNTIME, `${name}.js`)) ?? stdlibBinding(name);
   }
 
   bindingNames(): string[] {
-    return scripts(join(RUNTIME, "bindings"));
+    return [...scripts(join(RUNTIME, "bindings")), "idna", ...stdlibBindings()];
+  }
+
+  /** The parts of js2 in the directory `path`. */
+  partsIn(path: string): string[] {
+    return scripts(join(RUNTIME, path)).map((name) => path + name);
   }
 
   ids(): string[] {

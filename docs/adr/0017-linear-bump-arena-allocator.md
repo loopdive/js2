@@ -1,6 +1,7 @@
 # ADR-0017: Linear-backend bump/arena allocator; one fixed GC strategy, not a pluggable one
 
-Status: Accepted
+Status: Accepted. `allocator: "arena-reset"` left with the older compiler (#8896); the
+IR path frees at the end of a call by itself.
 
 ## Context
 
@@ -88,4 +89,50 @@ lie inside each other; the call from the host is the outermost. Freeing a single
 
 A loop whose memory had to stay closes its region and opens the next one only after twice as many bytes as before, 16 KB at
 first and 256 MB at most. Bytes count from one run of the loop to the next. A region that gives something back brings the
-wait down to 16 KB again.
+wait down to 16 KB again. (#9466) A collection halves the wait: where it comes first each time, no region would ever show that
+the loop has stopped building.
+
+## Amendment 2026-12-25 (#9441): one collector, only for programs that keep objects
+
+The need deferred above has come: a server that keeps one object per request ran out of memory. The strategy is one
+tracing collector, not reference counts, and it is not pluggable.
+
+- It copies what is in use, and only between two calls from the host. No function is active then, so compiled code neither
+  counts references nor describes its variables, and pays nothing.
+- A module whose calls provably keep no object, and one that hands references to its host, gets none. Values that cross as
+  numbers are no references. Nothing is collected while a call waits for the page, which may call the program.
+- Regions stay the first choice: they free memory at a known place and need no search.
+
+## Amendment 2026-12-25 (#9466): the collector also runs in loops
+
+A loop that runs for the whole life of a program never gets to the end of a call. The collector therefore also runs before
+a pass of a loop, for what the loop has allocated since it began to run. The functions that called this one got their
+values before that, so their variables need no description. An inner loop leaves the work to one around it unless it
+allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
+older, and stay where they are. So a module whose calls keep no object, or whose host holds references, also has the
+collector when one of its loops allocates.
+
+## Amendment 2026-12-27 (#10017): and where a recursive function ends
+
+Recursion can allocate as much as a loop, and without a loop around it nothing was freed before the outermost call ended.
+The collector therefore also runs where a function ends that leads back to itself by calls that name their function, for
+what it has allocated since it began. Only its results, globals and older objects can refer to that. It collects when it
+has allocated 1 MB, and four times as much as the work costs: to read what is older, and to copy twice what the last such
+function kept. The functions that have ended since the last collection must have allocated as much as the work, too: on the
+way up of a chain of calls nobody needs the memory. Recursion through function values is not covered, because such a call may reach every function.
+
+## Amendment 2026-12-27 (#10157): and where a function ends that may have built much
+
+What a function had built stayed until the host's next call when the function ran outside a loop. So the collector also
+runs where a function ends that has an allocating loop, and where one ends that gets an object from such a function. It
+collects when the function has allocated 32 MB and when what is new is at least half of the work. What the last such
+collection kept counts as new, too, but at fewer and fewer ends, so that data in use is not copied at each. The threshold is higher
+than the one in a recursion, because such a function may have built what the program goes on using, and then the copy is in
+vain. `memory-at-end.ts` decides which functions look.
+
+## Amendment 2026-12-27 (#10191): much memory moves in place
+
+Copies need as much room again as what is in use, so above 2 GB nothing could be freed. More than 256 MB now move without
+copies: a bitmap behind the heap marks what is in use, a table says how much of that lies before each place, and the objects
+move down in the order of their addresses. That goes twice over all references, and takes a 43rd of the memory instead of
+as much again.

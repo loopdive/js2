@@ -1,32 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Standalone native Promises are WasmGC `$Promise` structs rather than
-// `$Object`s. Keep ordinary own-property semantics on that representation: Deno
-// stores an async op's promise id under a private Symbol and later reads the
-// same property in refOpPromise/unrefOpPromise.
-
+// A promise takes properties of its own, as Deno's `refOpPromise` needs: it keeps an id under a symbol.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
-async function instantiateStandalone(source: string): Promise<WebAssembly.Exports> {
-  const result = await compile(source, {
-    target: "standalone",
-    experimentalIR: false,
-    fileName: "promise-expando-canary.ts",
-    skipSemanticDiagnostics: true,
-    deferTopLevelInit: true,
-  });
-  expect(result.success, result.success ? "" : result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const module = new WebAssembly.Module(result.binary!);
-  expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = new WebAssembly.Instance(module, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
-}
-
-describe("standalone native Promise own properties", () => {
-  it("passes the exact Deno promise-id expando canary", async () => {
-    const exports = await instantiateStandalone(`
+describe("own properties of a promise", () => {
+  it("has a value under a symbol and under a name", async () => {
+    const exports = await js2Exports(`
       const promiseIdSymbol: any = Symbol.for("Deno.core.internalPromiseId");
       export function test(): number {
         const wrappedPromise: any = Promise.resolve(1);
@@ -36,11 +16,11 @@ describe("standalone native Promise own properties", () => {
           (wrappedPromise.named === 43 ? 2 : 0);
       }
     `);
-    expect((exports.test as () => number)()).toBe(3);
+    expect(exports.test!()).toBe(3);
   });
 
-  it("keys the property bag by Promise identity", async () => {
-    const exports = await instantiateStandalone(`
+  it("two promises have properties of their own", async () => {
+    const exports = await js2Exports(`
       const key: any = Symbol.for("promise.identity");
       export function test(): number {
         const first: any = Promise.resolve(1);
@@ -54,11 +34,11 @@ describe("standalone native Promise own properties", () => {
           second[key] === 21 && second.named === 22 ? 1 : 0;
       }
     `);
-    expect((exports.test as () => number)()).toBe(1);
+    expect(exports.test!()).toBe(1);
   });
 
-  it("keeps Promise.prototype methods visible through the dynamic carrier path", async () => {
-    const exports = await instantiateStandalone(`
+  it("still has the methods of `Promise.prototype`", async () => {
+    const exports = await js2Exports(`
       const retainedPromisePrototype: any = Promise.prototype;
       export function test(): number {
         const promise: any = Promise.resolve(1);
@@ -69,12 +49,11 @@ describe("standalone native Promise own properties", () => {
           typeof promise.finally === "function" ? 1 : 0;
       }
     `);
-    expect((exports.test as () => number)()).toBe(1);
+    expect(exports.test!()).toBe(1);
   });
 
-  it("invokes dynamically-read then, catch, and finally methods", async () => {
-    const exports = await instantiateStandalone(`
-      declare function __drain_microtasks(): void;
+  it("`then`, `catch` and `finally` in variables", async () => {
+    const exports = await js2Exports(`
       const retainedPromisePrototype: any = Promise.prototype;
       let score = 0;
       export function test(): number {
@@ -86,15 +65,17 @@ describe("standalone native Promise own properties", () => {
         thenMethod.call(fulfilled, (value: number) => { score += value; });
         catchMethod.call(rejected, (reason: number) => { score += reason; });
         finallyMethod.call(fulfilled, () => { score += 100; });
-        __drain_microtasks();
-        return retainedPromisePrototype !== undefined ? score : -1;
+        return retainedPromisePrototype !== undefined ? 1 : -1;
       }
+      export function read(): number { return score; }
     `);
-    expect((exports.test as () => number)()).toBe(112);
+    expect(exports.test!()).toBe(1);
+    await Promise.resolve();
+    expect(exports.read!()).toBe(112);
   });
 
-  it("exposes string and Symbol expandos through own-property reflection", async () => {
-    const exports = await instantiateStandalone(`
+  it("shows them to `Reflect`", async () => {
+    const exports = await js2Exports(`
       const key: any = Symbol.for("promise.reflection");
       export function test(): number {
         const promise: any = Promise.resolve(1);
@@ -114,6 +95,6 @@ describe("standalone native Promise own properties", () => {
           symbolic !== undefined && symbolic.value === 31 && sawNamed ? 1 : 0;
       }
     `);
-    expect((exports.test as () => number)()).toBe(1);
+    expect(exports.test!()).toBe(1);
   });
 });

@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import {
-  HOST_CALLBACK_EXCEPTION_POLICY,
-  type HostCallbackExceptionPolicy,
-  type RuntimeHostCapabilityFuncRecord,
-} from "./host-capability-schema.js";
+import type { RuntimeHostCapabilityFuncRecord } from "./host-capability-schema.js";
 
 export const ASYNC_HOST_CAPABILITY_IDS = Object.freeze([
   "async.callback.wrap",
@@ -27,16 +23,6 @@ export type AsyncHostCapabilityId = (typeof ASYNC_HOST_CAPABILITY_IDS)[number];
  * an async name.
  */
 export type AsyncHostAdapterValueType = "externref" | "i32";
-
-/**
- * Exception policy at the host reaction boundary. A compiled throw crosses
- * that boundary as a WebAssembly.Exception carrying the original JS value in
- * this module's exception tag. The host Promise must observe that value, not
- * the Wasm carrier. Foreign tags and runtime traps are deliberately excluded.
- */
-export const ASYNC_CALLBACK_EXCEPTION_POLICY = HOST_CALLBACK_EXCEPTION_POLICY;
-
-export type AsyncCallbackExceptionPolicy = HostCallbackExceptionPolicy;
 
 /**
  * Exact concrete capability record selected by the frozen semantic manifest.

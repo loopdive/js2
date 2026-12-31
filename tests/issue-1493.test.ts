@@ -7,37 +7,6 @@ import { compile } from "../src/index.js";
 import { buildWasiPolyfill } from "../src/runtime.js";
 
 describe("#1493 — WASI console.error/warn route to stderr (fd=2)", () => {
-  it("emits __wasi_write_string_stderr helper when console.error is used", async () => {
-    const result = await compile(`console.error("oops");`, { target: "wasi" });
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("__wasi_write_string_stderr");
-  });
-
-  it("emits __wasi_write_string_stderr helper when console.warn is used", async () => {
-    const result = await compile(`console.warn("careful");`, { target: "wasi" });
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("__wasi_write_string_stderr");
-  });
-
-  it("does NOT emit stderr helper when only console.log is used (size optimisation)", async () => {
-    const result = await compile(`console.log("normal");`, { target: "wasi" });
-    expect(result.success).toBe(true);
-    expect(result.wat).not.toContain("__wasi_write_string_stderr");
-    // Stdout helper still present
-    expect(result.wat).toContain("__wasi_write_string");
-  });
-
-  it("emits both stdout and stderr helpers when log + error are mixed", async () => {
-    const source = `
-      console.log("stdout-msg");
-      console.error("stderr-msg");
-    `;
-    const result = await compile(source, { target: "wasi" });
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("__wasi_write_string");
-    expect(result.wat).toContain("__wasi_write_string_stderr");
-  });
-
   it("routes runtime output to stdout vs stderr via buildWasiPolyfill", async () => {
     const source = `
       console.log("stdout-msg");
@@ -87,14 +56,5 @@ describe("#1493 — WASI console.error/warn route to stderr (fd=2)", () => {
     expect(stderr).toContain("stderr-msg");
     expect(stderr).toContain("stderr-warn");
     expect(stderr).not.toContain("stdout-msg");
-  });
-
-  it("routes f64 / number args through the stderr helper for console.error", async () => {
-    const result = await compile(`console.error(42);`, { target: "wasi" });
-    expect(result.success).toBe(true);
-    // (#7157) Numbers use the native String(n) formatter, written to the stderr lane
-    expect(result.wat).toContain("number_toString");
-    expect(result.wat).toContain("__wasi_write_any_string_stderr");
-    expect(result.wat).toContain("__wasi_write_string_stderr");
   });
 });

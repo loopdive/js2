@@ -1,69 +1,52 @@
 # js2wasm
 
-Direct AOT compilation from JavaScript and TypeScript to machine code (current target WebAssembly GC).
+js2 compiles JavaScript and TypeScript ahead of time to native executables and WebAssembly.
+In this checkout, the default compiler builds a typed intermediate representation (IR) of the
+whole program. It can store objects in WebAssembly GC or in linear memory.
 
-> **Status: early-stage research prototype — a tech demo, not a production-ready compiler.**
-> `js2wasm` is an experimental ahead-of-time JavaScript/TypeScript-to-WasmGC compiler under active development. It explores one specific point in the design space: full ECMAScript backwards compatibility via direct AOT compilation, with no JavaScript engine or interpreter bundled into the output. It does **not** claim production readiness, full language coverage, or stable APIs — expect rough edges, gaps, and breaking changes. Beyond the auto-updated conformance figure below, live numbers live in **[STATUS.md](./STATUS.md)** (they change frequently and are not otherwise duplicated here).
+**Research prototype.** Language coverage is incomplete and APIs can change.
+Check [current results](STATUS.md) and test your program before relying on it.
 
-`js2wasm` compiles source code into WasmGC binaries without embedding a JavaScript interpreter or shipping a bundled runtime. That avoids the runtime tax common in the interpreter-based and engine-embedding approaches — where a JavaScript interpreter or full engine is compiled to Wasm and shipped inside every module — and keeps the output aligned with Wasm-native deployment models.
+- [Compile and run a first program](docs/getting-started.md) in Node.js, a browser or a WASI runtime.
+- [Tour the compiler](docs/compiler.md) from source to two working binaries, with links to the implementation.
+- [Choose CLI options](docs/cli.md) or [troubleshoot a runtime](docs/running-outside-node.md).
+- [Contribute a fix](CONTRIBUTING.md) and check it against JavaScript.
 
 `js2wasm` is a free and open-source project developed by **Loopdive GmbH** and released under the **Apache License 2.0 with LLVM Exceptions**. It is developed fully in the open, including its agentic engineering workflow: the repository contains the compiler source, the complete planning surface (`plan/`), and the agent coordination infrastructure (`.claude/`) that a small team uses to ship fixes in parallel.
 
-Conformance is measured on the standalone path and auto-updates on every merge to `main`:
+The standalone figure below comes from the [recorded high-water mark](STATUS.md#test262-conformance).
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,560 / 48,232 (88.2 %)
+**standalone (host-free) test262 conformance**: 48,621 / 48,621 (100.0 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
-The line above is the **standalone path** (`--target standalone`/`wasi`): pure WasmGC with no JS host. It is the only WasmGC mode on `main`. The former JavaScript-host mode (`web`, `node`, `deno`, `gc`) lives on branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode); naming one of its targets on `main` is a compile error. Its last results, from 2026-10-12, stay on the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) as history. The report's edition scores add up every edition up to the one selected, so "ES2026" there includes ES5 to ES2025.
+This figure measures standalone conformance. The former JavaScript-host targets
+(`web`, `node`, `deno`, `gc`) live on branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode).
+The [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html)
+retains historical results. Compare runs with the same compiler path, backend
+and test selection. The target alone does not identify a whole-program IR run.
 
 <!-- AUTO:conformance-scope-start -->
 
-The figure above is scored against **48,232** official tests (47,146 ECMAScript standard + 1,086 Annex B). The 503 TC39 proposal-stage tests are excluded.
+The figure above is scored against **48,621** official tests. The 503 TC39 proposal-stage tests are excluded.
 
 <!-- AUTO:conformance-scope-end -->
 
-Full breakdowns, the trend graph, and benchmarks are in **[STATUS.md](./STATUS.md)**, the [Playground](https://js2wasm.loopdive.com/playground/), and the [Roadmap](./ROADMAP.md).
+See [how to verify an IR result](STATUS.md#how-to-read-the-results),
+try the [Playground](https://js2wasm.loopdive.com/playground/) or read
+the [Roadmap](ROADMAP.md).
 
-## Value proposition
+## What ships with a program
 
-Most JavaScript-on-Wasm systems work by putting a JavaScript engine inside a Wasm module. That approach inherits good compatibility, but it also inherits the cost of shipping and initializing the engine. `js2wasm` takes the opposite approach:
-
-- **Direct AOT compilation to WasmGC** instead of interpreter bundling
-- **No embedded JS engine or interpreter** in the deployed module — no runtime tax just to execute application code
-- **Wasm-native deployment model** for runtimes, serverless platforms, and embedded hosts
-
-This matters for infrastructure workloads where artifact size, cold start, density, and host integration are first-order constraints — edge and serverless runtimes, Wasm-first platforms, plugin and extension systems, embedders that want JavaScript semantics without shipping an interpreter, and desktop applications that want a lighter, safer alternative to Electron-style runtime bundling (e.g. shipping compiler output as executable Wasm artifacts under a host like Tauri instead of bundling a full browser-plus-JS-engine).
-
-It may also matter for security boundaries — supply-chain defense, plugin systems, multi-tenant execution — but compiling to Wasm is not one by itself. A compiled module reaches the outside world only through its imports. A standalone module has none, and a WASI module has the WASI functions its runtime grants. Runtime `eval` / `new Function` strings are the exception: they add an import of a separate evaluator module, which you choose to supply or not (see [the eval design](docs/architecture/runtime-eval-interpreter.md)).
-
-The open question the project is testing is whether direct AOT compilation can become a viable alternative to bundling a runtime for these workloads. That is not settled — it is what the conformance and benchmark work is investigating.
-
-## AOT JavaScript compilation landscape
-
-There are several established ways to get JavaScript running on WebAssembly. Each makes a different, reasonable trade-off, and most have years of engineering behind them. The point of this map is not to rank them — it is to locate the specific gap `js2wasm` is exploring, described by architecture rather than by product:
-
-- **Interpreter-based approach** — compile a JavaScript *interpreter* to Wasm and run the user's program on top of it. Gets broad ECMAScript compatibility more or less for free, because a real interpreter is doing the work. The cost: every deployed module ships and initializes the interpreter, which adds size and startup overhead and means application code runs interpreted rather than compiled.
-
-- **Engine-embedding approach** — compile a full production JavaScript *engine* to Wasm (optionally specialized per-script, e.g. via partial evaluation). Inherits mature, battle-tested engine semantics and very high compatibility. The cost: the engine is large, and even when specialized the engine itself is still part of what ships.
-
-- **Typed JS/TS subset languages** — a statically typed language with JavaScript-like or TypeScript-like syntax that compiles ahead of time to compact Wasm. Output is small and fast precisely *because* it deliberately does **not** accept full ECMAScript: dynamic semantics are excluded by design and the type system is the contract. Excellent when you can write to that language; not a path to running existing JavaScript unchanged.
-
-- **Linear-memory AOT compilers** — compile JavaScript ahead of time to Wasm using linear memory, implementing object model, allocation, and (typically) a garbage collector inside the module. This shares the "compile, don't embed a runtime" goal; the distinguishing axis from `js2wasm` is the lowering target (linear memory and a self-managed heap vs. host-managed WasmGC) and, in current projects, how much of full ECMAScript compatibility is an explicit goal.
-
-**Where `js2wasm` sits.** Direct AOT compilation to **WasmGC** (objects, closures, and arrays lower to host-managed GC structs/arrays/references), with **full ECMAScript backwards compatibility as the explicit goal**, and **no JavaScript engine or interpreter bundled into the output**. Where the compiler can prove stable types and shapes it lowers them directly; where JavaScript stays dynamic it inserts guards, boxed representations, or host fallbacks.
-
-The structural observation behind the project is that this *combination* of trade-offs is largely unoccupied: the typed-subset languages excluded full ECMAScript compatibility on purpose; the linear-memory AOT compilers do not currently center it; and the interpreter-based and engine-embedding approaches reach compatibility only by shipping a runtime. Targeting WasmGC + full backwards compatibility + no bundled runtime is a point that has not been seriously attempted. Projects in this category usually take years to reach meaningful semantic coverage; a large part of the Loopdive thesis is that an AI-native compiler workflow can compress that timeline substantially without giving up on the harder target.
-
-## Current status
-
-What exists today:
-
-- one native semantic core passing a substantial subset of Test262 (the figure above), standalone (no JS host) and on WASI
-- a public browser [Playground](https://js2wasm.loopdive.com/playground/)
-- continuous conformance and benchmark reporting on every change
+The compiler emits Wasm instructions for the application and includes runtime
+helpers for operations such as property lookup, coercion and string handling.
+For a numeric function the resulting module can have no imports at all. A
+program using a clock, timers or other services can require an implementation
+from the embedding environment. Check the emitted module's imports before
+deploying it. See [running untrusted code](docs/untrusted-code.md) for the
+limits of isolation. For background, see the [comparison of compilation strategies](website/docs/whitepaper.md#9-competitive-landscape) and the [design decisions](docs/adr/README.md).
 
 ## Quick start
 
@@ -76,44 +59,50 @@ npm install -g @loopdive/js2
 On Node.js older than 24.14 and on Macs with an Intel processor, npm leaves out the native
 optimizer. There, `npm install -g binaryen` makes the output smaller.
 
-Compile a file:
+Build a native executable with clang 15 or newer:
 
 ```bash
-js2wasm input.ts --target standalone          # writes input.wasm (+ .wat, .d.ts, .imports.js) into the current directory
-js2wasm input.ts --target standalone -o dist  # -o is an existing output DIRECTORY, not a file
+js2 hello.ts
+./hello
 ```
 
-`standalone` is the default on `main`. Release 0.71.0 still defaults to the former
+For WebAssembly, use `js2 --target standalone` or the `js2wasm` command.
+
+```bash
+js2wasm input.ts --target standalone          # writes input.wasm (+ .d.ts, .imports.js) into the current directory
+mkdir -p dist
+js2wasm input.ts --target standalone -o dist  # dist is an output directory
+```
+
+`standalone` is the default for `js2wasm` and the library API. Release 0.71.0 still defaults to the former
 JavaScript-host mode, so name the target there. The
 [getting-started guide](docs/getting-started.md) goes from the install to a running
 program in Node.js, the browser and Wasmtime.
 
-Programmatic API:
+Since 0.73.0 js2 has one compiler. Check `js2wasm --version` and `js2wasm --help` for the installed CLI.
 
-> The compile functions — `compile`, `compileMulti`, `compileFiles`,
-> `compileToWat`, `compileProject`, and `createIncrementalCompiler().compile` —
-> are async: they return a `Promise`, so `await` them. This keeps the optional
-> Binaryen optimizer out of standalone bundles by loading it lazily only when
-> `optimize` is requested.
+### Compile from JavaScript
 
-```ts
+Install `@loopdive/js2` locally in your project and run this as an ES module.
+The [compile functions](docs/compiler.md#choose-the-entry-point) are asynchronous.
+
+```js
 import { compile } from "@loopdive/js2";
 
 const result = await compile(
-  `
-  export function add(a: number, b: number): number {
-    return a + b;
-  }
-`,
-  { target: "standalone" },
+  "export function add(a: number, b: number): number { return a + b; }",
+  { fileName: "add.ts", target: "standalone" },
 );
+if (!result.success) throw new Error(result.errors.map(e => e.message).join("\n"));
 
-if (result.success) {
-  // a standalone module imports nothing, so {} is sufficient
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  console.log((instance.exports as any).add(2, 3)); // → 5
-}
+const { instance } = await WebAssembly.instantiate(result.binary, {});
+console.log(instance.exports.add(2, 3)); // 5
 ```
+
+This function uses only numbers. For strings, arrays and objects, see
+[the generated loader example](docs/getting-started.md#pass-strings-arrays-and-objects).
+
+### Build the CLI from source
 
 Standalone CLI bundle, built from a clone of this repository after `pnpm install`:
 
@@ -126,65 +115,53 @@ bun build --compile --target=node --outfile js2wasm dist/js2wasm-standalone.mjs
 
 `build:standalone-cli` creates a relocatable `dist/js2wasm-standalone.mjs`
 bundle for native-executable workflows. Unlike the normal npm library build, it
-bundles the core compiler dependencies and embeds TypeScript's `lib.*.d.ts`
-declarations, so the generated file does not need to remain next to
-`node_modules/typescript/lib` after it is moved or compiled. The `--ts7`
+bundles the `typescript` package, which `--check-types` uses, so the generated file
+works without `node_modules` after it is moved or compiled. The `--ts7`
 preview backend and Binaryen optimizer remain development/optimization opt-ins
 and are not bundled into this standalone artifact. If you use `-O` with the
 standalone CLI, install `binaryen` next to the runner or put `wasm-opt` on PATH;
 you can also run `wasm-opt` directly on the emitted `.wasm` afterward.
 
-Runtime requirements: the package needs Node.js ≥ 20 (`engines` in
-`package.json`). Deno ≥ 2.8.1 and Bun ≥ 1.3.14 are only needed for the optional
-`deno compile` / `bun build --compile` steps above; they are not package
-dependencies.
+The package requires Node.js ≥ 20 (`engines` in `package.json`). To compile
+and run the [getting-started examples](docs/getting-started.md#1-install),
+use a runtime with WebAssembly GC and `try_table` exception handling.
+Node.js 25.9.0 supports both. Only the optional `deno compile` and
+`bun build --compile` steps require Deno ≥ 2.8.1 and Bun ≥ 1.3.14 respectively.
 
-### Compile modes and imports
+### Compile modes and imports in this checkout
 
 The imports a module needs depend on the compile target:
 
-- **`--target standalone`** (the default) emits pure WasmGC with no imports,
-  unless the program evaluates strings at run time. It
-  instantiates with `WebAssembly.instantiate(binary, {})` wherever WasmGC is
-  available. A plain call to an export carries numbers (a boolean arrives as 0 or 1).
-  Strings, arrays and objects cross through the generated `.imports.js` loader, or
-  through `wrapCompiledExports` from `@loopdive/js2/runtime` when you compile from JavaScript.
-  These also show on the console what the program prints with `console.log`.
-- **`--target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
-  for runtimes such as Wasmtime.
-- **`--target linear`** emits a linear-memory module without WasmGC.
+- **`--target standalone`** (default for `js2wasm`) uses WasmGC. For this example,
+  `WebAssembly.Module.imports(module)` returns an empty list.
+- **`--target wasi`** uses WasmGC and [WASI Preview 1](docs/standalone-io.md) by default. Select a 0.2 or 0.3 component with [`--wasi-version`](docs/cli.md#--wasi-version).
+- **`--target linear`** stores objects in linear memory. Use `--beside-linear`
+  to build both representations of a standalone program.
+- **[`--native`](docs/cli.md#--native)** (default for `js2`) builds an executable via LLVM and clang.
 
-Useful local commands:
-
-```bash
-pnpm typecheck
-pnpm lint
-npm test
-pnpm run test:262
-pnpm dev
-```
+See [the compiler guide](docs/compiler.md#compiler-path) for the differences
+between a request with `--ir` and one without.
 
 ### Exact Test262 selections
 
-The default Test262 runner discovers its maintained category list. For an
-auditable original-file cohort that includes a path outside that list, pass a
-newline-delimited canonical `test/...` manifest instead:
+The [runner](scripts/run-test262-vitest.sh) defaults to target
+`standalone`. Set `TEST262_TARGET=linear` for linear memory.
+The runner normally discovers files from its category list. To include files
+outside that list, pass a manifest with one canonical `test/...` path per line.
 
 ```bash
-TEST262_EXACT_MANIFEST_FILE=scripts/test262-es2015-11778-manifest.txt pnpm run test:262
+TEST262_TARGET=standalone TEST262_EXACT_MANIFEST_FILE=scripts/test262-es2015-11778-manifest.txt pnpm run test:262
 ```
 
 Exact manifests are validated against the provisioned Test262 corpus before a
 compiler build, then snapshotted so completion is checked against the original
 selection. They cannot be combined with `TEST262_PATH_FILTER` or
 `TEST262_PATH_FILTER_FILE`. The committed ES2015 manifest contains 11,778
-original paths, including 74 `intl402` paths omitted by default discovery; it
-is a selection/completeness input, not evidence that those paths pass at
-runtime.
+original paths, including 74 `intl402` paths. Check the resulting verdicts separately.
 
 To independently cross-check compiler compatibility with test262.fyi's
 literal, unmodified harness assembler, initialize its optional data submodule
-and run the separate comparison lane:
+and run the separate comparison.
 
 ```bash
 git submodule update --init --checkout test262-fyi/data
@@ -201,13 +178,12 @@ use `--help` for output and target options.
 
 ## Running compiled output
 
-`js2wasm` emits WasmGC modules that use several post-MVP WebAssembly proposals.
-Current engines have them on by default. Wasmtime does since version 47, so
-`wasmtime out.wasm` works. For older versions, enable exactly the proposals the
-compiler emits:
+WasmGC modules need a runtime with the features used by the program. For
+a WASI command such as the [hello example](docs/getting-started.md#5-compile-a-complete-program),
+use a compatible Wasmtime with the necessary features enabled.
 
 ```bash
-wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y out.wasm
+wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 
 The proposals the compiler actually relies on are:
@@ -232,129 +208,37 @@ not supported on this compiler configuration` and exits before running anything,
 regardless of module content (js2wasm output contains zero stack-switching
 opcodes). Stick to the targeted flag set above.
 
-**Recommended version:** Wasmtime **46+** — earlier releases either reject the
-GC types or carry WasmGC bugs that can cause memory leaks or poor performance.
-
-What was tried on Wasmtime, Cloudflare's `workerd`, Deno, Bun and others, and
-what is missing, is in
-[docs/running-outside-node.md](./docs/running-outside-node.md). Browsers
-(Chrome 119+, Firefox 120+) and Node.js 22+ run standalone modules without extra
-flags.
-
-For reading STDIN and writing STDOUT/STDERR from standalone (`--target wasi`)
-output, see [docs/standalone-io.md](./docs/standalone-io.md).
+See [the runtime matrix](docs/running-outside-node.md) for measured engine
+versions and [Standalone I/O](docs/standalone-io.md) for standard streams and
+filesystem access. A module that exports functions needs a caller to invoke them.
 
 ## Current coverage and limitations
 
-`js2wasm` passes a substantial subset of Test262 — enough that a
-large, useful slice of the language works — but there are real gaps, and you
-will hit them. The current pass rate lives in [STATUS.md](./STATUS.md) and the
-full [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html);
-this section is the qualitative high-level shape, and the report is the
-authoritative per-feature detail. Note that Test262 measures conformance to the
-ECMAScript *language* specification — it does **not** cover Web APIs, Node.js
-host behavior, or whether an arbitrary real-world npm package runs unchanged. A
-high pass rate is necessary but not sufficient for "runs real JavaScript."
+Test262 measures the ECMAScript language. See [the IR results](STATUS.md#how-to-read-the-results)
+for the compiler path, revision and measured scope. Test262 does not cover
+Web APIs, Node.js behaviour or compatibility with an arbitrary npm package.
+Use [real-package tests](tests/dogfood/README.md) to check those workloads.
 
-**Solid** (broadly works):
-
-- arithmetic, comparison, and scalar operations
-- functions, closures, recursion, and most control-flow forms
-- classes, inheritance, methods, and object operations
-- arrays and array methods, destructuring, spread, template literals
-- strings and common string methods
-- `try`/`catch`/`finally` and `throw`
-- `async`/`await`, generators, and iterators
-
-**Partial** (works in common cases, with gaps):
-
-- standard-library built-ins — many are implemented, but not the full surface;
-  some methods are missing or only handle the common overloads
-- `Map`, `Set`, `RegExp`, `JSON` — present but not fully spec-complete
-- getters/setters and other highly dynamic patterns — limited
-
-**Gaps** (implemented to a degree, not spec-complete — the measured pass rate
-of each area is in the generated table in [STATUS.md](./STATUS.md)):
-
-- runtime `eval` and dynamic `Function` construction — constant strings are
-  compiled away; runtime strings run in an interpreter that is a separate module. See
-  [the eval design](docs/architecture/runtime-eval-interpreter.md)
-- `Proxy` / `Reflect`, `Temporal`, `SharedArrayBuffer` / `Atomics`, `WeakRef` /
-  `FinalizationRegistry` — present, with the gaps shown in that table
-- dropping in an arbitrary npm package unchanged — not guaranteed
-
-If a pattern you rely on does not work, check the
-[Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) or
-open an issue.
-
-## FAQ
-
-**Won't you eventually re-implement a JavaScript engine?**
-That is the real risk, treated as an empirical question, not a solved one. The
-design is compiled-code-first: resolve what can be resolved statically and lower
-it directly, with no interpreter on the common paths. The genuinely unstatic
-corners (`eval`, dynamic `Function`) go through a small interpreter fallback that
-runs only on those paths — not a full engine in every module (see
-[the eval design](docs/architecture/runtime-eval-interpreter.md)). Whether that
-fallback stays small, and how much real code avoids it, is what the prototype is
-testing. If compatibility turns out to require shipping an engine, that is a
-negative result worth knowing. (For why *not* to just embed an interpreter or
-engine outright, or extend a typed subset, see
-[the landscape map above](#aot-javascript-compilation-landscape).)
-
-**Why WasmGC rather than linear memory?**
-WasmGC gives the compiler host-managed structs, arrays, references, and function
-references, which map onto JavaScript objects, closures, and arrays fairly
-directly and let the host GC manage memory instead of shipping a collector inside
-the module. Linear-memory AOT compilation is a legitimate alternative with its
-own trade-offs (more control, broader runtime support today, but a self-managed
-heap); `js2wasm` keeps a linear-memory backend, selected with `target: "linear"`
-(`--target linear`; `--target wasi` is WasmGC-based), so this is a per-target
-choice rather than a one-way bet. See the
-[ADRs](./docs/adr/README.md) for the reasoning.
-
-**What is the realistic timeline to production-ready?**
-Unknown, and a firm date would be a guess dressed up as a commitment. The
-viability of the core bet — full ECMAScript backwards compatibility, AOT-compiled
-to WasmGC, no bundled runtime — is still being established. The conformance and
-benchmark trends are public so progress can be judged from data. Until they say
-otherwise, treat it as something to evaluate, not to deploy.
+The [CLI reference](docs/cli.md#--ir) lists options and source patterns
+that js2 cannot handle. `eval` and `new Function` with strings that only run time
+knows put QuickJS into the module, which interprets them ([limits](docs/run-time-code.md)).
+For more on types, memory and runtime helpers, see the [FAQ](docs/faq.md).
 
 ## Methodology
 
-Loopdive develops `js2wasm` with an **Automated Agile Team** model. The goal is not novelty for its own sake — it is to compress the feedback loop between product intent, compiler implementation, and conformance verification. This is a bet that a tight, automated feedback loop lets a small team iterate on a hard compatibility target faster than a conventional one would; whether that bet pays off is part of what this prototype is testing.
-
-### Operating roles
-
-- **Product Owner**: defines goals with the human stakeholder, plans sprints, prioritizes work, and keeps the backlog aligned with the product surface.
-- **Technical Delivery Lead**: orchestrates sprint execution, coordinates task flow, manages merge discipline, and owns process retrospectives.
-- **Compiler Engineer (AI)**: implements ECMA-262 behavior, compiler pipeline changes, WasmGC lowering, and code generation details.
-- **QA Engineer (Automated)**: runs CI-based conformance and regression feedback loops, especially around Test262 trend tracking and behavioral drift.
-- **Architect (Human / Loopdive)**: owns system design, strategic constraints, runtime boundaries, and platform-facing product decisions.
-
-### Open agentic development
-
-The workflow is not hidden behind a consultancy. It is **in this repository**:
-
-- `plan/issues/` — one file per open and completed work item: the problem, acceptance criteria and status, plus an architect-written implementation plan for the harder ones (about one in five carries one)
-- `plan/log/dependency-graph.md` — current priorities and what's blocked on what
-- `plan/issues/sprints/` — sprint plans and retrospectives
-- `.claude/agents/` — agent role definitions (product owner, architect, tech lead, developer, senior developer)
-- `.claude/hooks/` — safety scripts (pre-commit gates, path checks)
-- `.claude/skills/` — reusable workflow protocols (test-and-merge, self-merge, harvest-errors)
-- `.claude/memory/` — accumulated feedback and learnings shared across sessions
-
-Anyone with a [Claude Code](https://docs.claude.com/claude-code) subscription can clone the repo, spawn a `developer` agent from `.claude/agents/developer.md`, point it at a `status: ready` issue under `plan/issues/`, and contribute a real fix through the same pipeline the core team uses. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the agentic contribution path.
-
-For a long-form, technical account of the methodology — how the team is structured, how correctness is anchored across multiple test suites, where the human/agent decision boundaries are drawn, what has gone wrong, and how the methodology has evolved — see [`docs/methodology.md`](./docs/methodology.md). It is written for senior engineers who are skeptical but curious, cites concrete numbers, names the failure modes the team has hit, and synthesizes the raw planning material in `plan/` (the primary source if the two ever diverge).
+The project publishes its [development methodology](docs/methodology.md),
+[issue plans](plan/issues/) and [architecture decisions](docs/adr/README.md).
+[Contributing](CONTRIBUTING.md) explains how to set up a checkout, select
+tests and submit changes.
 
 ## Testing
 
-`js2wasm` validates correctness through three complementary test layers:
-
-- **Unit & equivalence tests** — `npm test` (vitest). Targeted regression coverage and JS↔Wasm equivalence assertions. See `tests/equivalence/`.
-- **Test262 conformance** — `pnpm run test:262` runs the ECMAScript test suite and reports per-edition / per-path pass rates. The headline figures are scored against the official scope (proposals excluded; the exact denominator is generated in the conformance section at the top). CI runs the sharded run in the merge queue, not at PR time, and the [report](https://js2wasm.loopdive.com/benchmarks/report.html) is regenerated on each merge.
-- **Differential testing vs V8** — `pnpm run test:diff` (#1203). For each program in `tests/differential/corpus/`, the harness runs Node-V8 directly and the compiled `.wasm` and compares stdout. test262 measures spec compliance; differential testing measures whether real programs actually produce the right answer. CI gates each merge candidate (in the merge queue, not at PR level) on a delta against `benchmarks/results/diff-test-baseline.json` — no new mismatches allowed. That baseline is re-landed on every push to `main` by the `refresh-baseline` job in `.github/workflows/diff-test.yml`, so the delta stays attributable to the candidate; refresh it by hand with `pnpm run test:diff && pnpm run test:diff:gate -- --update`. Use `pnpm run test:diff:triage` to bucket mismatches by category for follow-up filing.
+- [Verify a compiled example](docs/compiler.md#build-and-check-both-outputs)
+  against an expected result on both backends.
+- [Run scoped tests and Test262](CONTRIBUTING.md#test262) to check a language change.
+- `pnpm run test:diff` compares the output of the
+  [differential corpus](tests/differential/corpus/) with Node.js.
+  Use `pnpm run test:diff:triage` to group mismatches.
 
 ## Licensing
 
@@ -367,7 +251,8 @@ Additional contributor workflow details, including CLA terms, are in [CONTRIBUTI
 
 ## Architecture decisions
 
-The foundational design choices behind `js2wasm` — why WasmGC instead of linear memory, why AOT instead of an embedded engine, how TypeScript annotations are treated, how closures are lowered — are documented as Architecture Decision Records in [`docs/adr/`](./docs/adr/README.md). Each record states the context, the decision, and the consequences in 200–600 words. Start with [ADR-002 (architectural approach)](./docs/adr/0002-architectural-approach.md) and [ADR-001 (hybrid compilation strategy)](./docs/adr/0001-hybrid-compilation-strategy.md); the rest are sub-decisions within that frame.
+The [decision records](docs/adr/README.md) explain the design as it evolved.
+The [compiler guide](docs/compiler.md) follows the implementation on this branch.
 
 ## Further reading
 
@@ -375,7 +260,7 @@ The foundational design choices behind `js2wasm` — why WasmGC instead of linea
 - [Status & live numbers](./STATUS.md)
 - [Roadmap](./ROADMAP.md)
 - [Architecture Decisions](./docs/adr/README.md)
-- [Architecture Notes](./CLAUDE.md)
+- [Compiler guide](docs/compiler.md)
 - [Contributing](./CONTRIBUTING.md)
 
 ## Trademark disclaimer

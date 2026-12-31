@@ -4,7 +4,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { RealmLibrarySupply } from "../src/compiler/realm-library-supply.js";
-import { TEST262_REALM_LIBRARIES } from "../scripts/test262-realm-libraries.mjs";
 import { linkedIntlLibrary } from "./helpers/intl-library.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -26,7 +25,7 @@ describe("#9549 the libraries of a program", () => {
     answers(
       `var out = new Intl.DurationFormat("en").format(Temporal.Duration.from({ hours: 1, minutes: 2 }));`,
       "1 hr, 2 min",
-      TEST262_REALM_LIBRARIES as RealmLibrarySupply[],
+      [],
     ),
   );
 

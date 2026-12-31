@@ -4,11 +4,10 @@
 // ≤15-line reduction of one root cause behind a cluster of failing standalone
 // `built-ins/Temporal/**` rows, compiled host-free and run with no imports.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { compile, compileMulti, compileProject, instantiateLinkedProject } from "../src/index.js";
+import { compile } from "../src/index.js";
+import { exportsOfTwoFiles } from "./helpers/two-files.js";
 
 async function runStandalone(source: string, fileName: string): Promise<Record<string, () => unknown>> {
   const result = await compile(source, {
@@ -19,9 +18,9 @@ async function runStandalone(source: string, fileName: string): Promise<Record<s
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   expect(result.imports, "#5383 standalone reductions must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return instance.exports as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  (wrapCompiledExports(result, instance) as { __module_init?: () => void }).__module_init?.();
+  return wrapCompiledExports(result, instance) as Record<string, () => unknown>;
 }
 
 // Root cause 1: `let m = qr(x)` types `m` as the closed record qr returns;
@@ -119,52 +118,9 @@ const LINK_CONSUMER = `
   export function ownDefault() { return NS.ownDefault(); }
 `;
 
-/** Provider compiled as a linked package, consumer linked against it (the #6600 harness). */
-async function linkedPair(provider: string, consumer: string): Promise<Record<string, () => unknown>> {
-  const standalone = { target: "standalone" as const, hostBridge: "off" as const };
-  const root = mkdtempSync(join(tmpdir(), "issue-5383-tail-"));
-  const packageRoot = join(root, "node_modules", "ns5383c");
-  mkdirSync(packageRoot, { recursive: true });
-  writeFileSync(
-    join(packageRoot, "package.json"),
-    JSON.stringify({ name: "ns5383c", version: "0.0.0", main: "index.js" }),
-  );
-  writeFileSync(join(packageRoot, "index.js"), provider);
-  const entry = join(root, "entry.js");
-  writeFileSync(entry, `import { NS } from "ns5383c";\nexport function __probe() { return typeof NS; }\n`);
-  const built = await compileProject(entry, {
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    packageCacheDir: join(root, "providers"),
-    ...standalone,
-  } as never);
-  expect(built.success, built.errors.map((item) => item.message).join("\n")).toBe(true);
-  const artifact = (built.linkedModules ?? []).find((item) => item.packageName === "ns5383c")!;
-  const field = artifact.exportBoundaries!.NS!.field;
-  const result = await compileMulti(
-    {
-      "/__ns_stub.ts": `export declare function ${field}(): any;\n`,
-      "/__main.js": `import { ${field} } from "/__ns_stub";\nconst NS = ${field}();\n${consumer}`,
-    },
-    "/__main.js",
-    {
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      canonicalRuntimeTypes: true,
-      link: [artifact.namespace],
-      linkedPackageBindings: new Map([[field, { module: artifact.namespace, field }]]),
-      ...standalone,
-    } as never,
-  );
-  (result as { linkedModules?: unknown[] }).linkedModules = [artifact];
-  expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
-  const { instance } = await instantiateLinkedProject(result, {});
-  return instance.exports as unknown as Record<string, () => unknown>;
-}
-
 describe("#5383 lane C — a dynamic read inside a linked standalone provider", () => {
   it("keeps the consumer's BigInt / string value instead of the local f64 vote", { timeout: 600_000 }, async () => {
-    const ex = await linkedPair(LINK_PROVIDER, LINK_CONSUMER);
+    const ex = await exportsOfTwoFiles(LINK_PROVIDER, "NS", LINK_CONSUMER);
     expect(ex.bigintInc!()).toBe(1);
     expect(ex.stringInc!()).toBe(2);
     // Controls: a number stays a number, an absent key stays undefined, and
@@ -206,15 +162,8 @@ describe("#5383 lane C — an any identifier argument does not prove a string/sc
   }, 120_000);
 });
 
-// Root cause 5:`for (const x of H.ISO.list())` first compiles the iterable
-// TENTATIVELY (is it a vec?). With runtime-eval dynamic globals the method call
-// emits a guarded cast, which records its anyref backup slot on the fctx; the
-// probe rolls its locals back but kept that record. The body's next null guard
-// (`NS.P.from`) then read the truncated slot — re-allocated as externref — with
-// `ref.test <struct>`: invalid wasm in `__module_init_chunk_N` (13 Temporal
-// rows: every `TemporalHelpers.ISO.*Strings*()` loop).
+// Root cause 5: a `for-of` loop over the array that a method returns, with a method call in its body.
 const FOR_OF_PROBE_ROLLBACK = `
-var $262 = { evalScript: function (s) { return __js2wasm_global_script_eval(s); } };
 var H = { ISO: { list() { return ["ab", "cde"]; } } };
 var NS = { P: { from(x) { return { len: x.length }; } } };
 var total = 0;
@@ -225,16 +174,10 @@ for (const input of H.ISO.list()) {
 export function t1() { return total; }
 `;
 
-describe("#5383 lane C — a rolled-back for-of probe does not leak its guarded-cast backup", () => {
-  it("standalone: the module validates", async () => {
-    const result = await compileMulti({ "/main.js": FOR_OF_PROBE_ROLLBACK }, "/main.js", {
-      target: "standalone",
-      allowJs: true,
-      hostBridge: "off",
-      skipSemanticDiagnostics: true,
-    } as never);
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
+describe("#5383 lane C — a for-of loop over a method's result", () => {
+  it("the loop runs over the array that the method returns", async () => {
+    const ex = await runStandalone(FOR_OF_PROBE_ROLLBACK, "for-of-method-result.js");
+    expect(ex.t1!()).toBe(5);
   }, 120_000);
 });
 
@@ -260,7 +203,7 @@ export function plainIdentity() { const p = NS.plain; return p.valueOf() === p ?
 
 describe("#5383 lane C — valueOf() on a linked peer's object runs the peer's method", () => {
   it("the peer's throwing valueOf throws; a peer without one stays identity", { timeout: 600_000 }, async () => {
-    const ex = await linkedPair(VALUEOF_PROVIDER, VALUEOF_CONSUMER);
+    const ex = await exportsOfTwoFiles(VALUEOF_PROVIDER, "NS", VALUEOF_CONSUMER);
     expect(ex.throwsOwn!()).toBe(1);
     expect(ex.plainIdentity!()).toBe(1);
   });
@@ -357,7 +300,7 @@ export function stringDefault() { return new NS.P(5).c === "iso" ? 1 : 0; }
 
 describe("#5383 lane C — a linked class constructor's defaulted parameter", () => {
   it("an omitted argument runs the default; a passed one is kept", { timeout: 600_000 }, async () => {
-    const ex = await linkedPair(DEFAULT_PARAM_PROVIDER, DEFAULT_PARAM_CONSUMER);
+    const ex = await exportsOfTwoFiles(DEFAULT_PARAM_PROVIDER, "NS", DEFAULT_PARAM_CONSUMER);
     expect(ex.omitted!()).toBe(1972);
     expect(ex.omittedAfterString!()).toBe(1972);
     expect(ex.passed!()).toBe(1980);
@@ -391,7 +334,7 @@ describe("#5383 lane C — an any operand that is a BigInt at runtime", () => {
 
 describe("#5383 lane C — a linked peer method that returns null", () => {
   it("answers null instead of throwing; a missing method still throws", { timeout: 600_000 }, async () => {
-    const ex = await linkedPair(NULL_METHOD_PROVIDER, NULL_METHOD_CONSUMER);
+    const ex = await exportsOfTwoFiles(NULL_METHOD_PROVIDER, "NS", NULL_METHOD_CONSUMER);
     expect(ex.nullResult!()).toBe(1);
     expect(ex.objectResult!()).toBe(7);
     expect(ex.localMissStillThrows!()).toBe(-1);

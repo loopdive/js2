@@ -206,11 +206,11 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').sleep", "internalBinding('util').sleep"],
-    ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
+    ["a value of a binding", "() => internalBinding('constants').trace", "internalBinding('constants').trace"],
     ["a value of process", "() => process.title", "process.title"],
     ["an assignment to process", "() => { process.title = 1; }", "process.title"],
     ["a version of process", "() => process.versions.uv", "process.versions.uv"],
-    ["a method of process", "() => process.hrtime()", "process.hrtime"],
+    ["a method of process", "() => process.cpuUsage()", "process.cpuUsage"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
     const ask = require("a");
@@ -222,14 +222,14 @@ describe("#8802 Node's modules behind js2's loader", () => {
   it("puts js2's own file in the place of one that needs more than there is", () => {
     const files = {
       a: `const { isURL } = require("internal/url"); module.exports = [isURL({}), isURL({ href: "h", protocol: "p" })];`,
-      b: `module.exports = require("internal/url").URL;`,
+      b: `module.exports = require("internal/url").URLParse;`,
       "internal/url": `internalBinding("nope"); require("nowhere");`,
     };
     expect(missingParts(library(files), "a")).toEqual([]);
     expect(load(files, "a").require("a")).toEqual([false, true]);
     const { gaps, require } = load(files, "b");
-    expect(() => require("b")).toThrow("js2 does not provide internal/url.URL");
-    expect(gaps).toEqual(["internal/url.URL"]);
+    expect(() => require("b")).toThrow("js2 does not provide internal/url.URLParse");
+    expect(gaps).toEqual(["internal/url.URLParse"]);
   });
 
   it("takes Node's `internal/url` only for a program with `url`", () => {
@@ -286,9 +286,9 @@ exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("w
     const files = {
       util: `const defineLazyProperties = () => {};
 defineLazyProperties(module.exports, 'internal/encoding', ['TextDecoder', 'TextEncoder']);
-defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
+defineLazyProperties(module.exports, 'internal/lacking', ['Lacking']);`,
       "internal/encoding": "() => require('string_decoder');",
-      "internal/blob": "internalBinding('nope');",
+      "internal/lacking": "internalBinding('nope');",
       string_decoder: "",
       "internal/util/comparisons": "",
       ...WARNING_FILES,
@@ -297,7 +297,7 @@ defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
       libraryFiles(library(files), ["util"], (name) => words.includes(name)).map(({ id }) => id);
     expect(held()).not.toContain("internal/encoding");
     expect(held("TextEncoder")).toEqual(expect.arrayContaining(["internal/encoding", "string_decoder"]));
-    expect(held("Blob")).toEqual(held());
+    expect(held("Lacking")).toEqual(held());
   });
 
   it("does not build a module that would read an undefined member or option", () => {
@@ -392,7 +392,7 @@ setTickCallback(() => { tickInfo[0] = 0; log.push(...ticks.splice(0)); later.pop
 exports.end = () => require.library.enter(() => {});
 require("internal/process/task_queues"); require("timers");`,
       // Node's file answers when the next list is due: negative where nothing waits for it, 0 for none.
-      "internal/timers": `const due = [-20, 20, 0, 0];
+      "internal/timers": `const due = [-20, 20, 0, 20, 0, 0];
 exports.immediateInfoFields = { kCount: 0, kRefCount: 1, kHasOutstanding: 2 };
 exports.getTimerCallbacks = () => ({
   processTimers() {
@@ -430,8 +430,9 @@ exports.getTimerCallbacks = () => ({
     timers.immediateInfo[1] = 1;
     timers.toggleImmediateRef(true);
     await quiet();
-    expect(log.splice(0).sort()).toEqual(["immediates", "timers"]);
-    // The one that is due is not waited for until the program asks for it again, and no immediate runs meanwhile.
+    // The program does not wait for the second and the third, but goes on for the timer of `quiet`.
+    expect(log.splice(0).sort()).toEqual(["immediates", "timers", "timers", "timers"]);
+    // Without a reference no immediate runs.
     timers.toggleImmediateRef(true);
     await quiet();
     expect(log.splice(0)).toEqual([]);
@@ -441,7 +442,7 @@ exports.getTimerCallbacks = () => ({
       timers.toggleTimerRef(true);
     };
     later.push(start, () => {});
-    timers.toggleTimerRef(true);
+    start();
     await quiet();
     expect(log.splice(0)).toEqual(["timers", "timers", "timers"]);
     expect(timers.getLibuvNow()).toBe(21);
@@ -574,6 +575,8 @@ exports.codes = {
       "..\\..\\up", "file:c|/dir/..", "file://localhost/%2e%2E/x", "D:/x", "http://0x7f.1/", "http://1.2.3.4.5/", "http://256/",
       "http://[1:0:0:4::8]/", "http://[::1.2.3.4]:8080", "http://[::1", "http://a b/", "http:///h", "foo:/.//p",
       "foo://[::1]:0/", "\t java\nscript:alert(1) ", "http://%41.com/%zz\ud800é", "ws://h:80", "http://@/", "http://a:b@h:/",
+      "http://é.com", "https://例え。テスト:8443/path?q=1#frag", "http://xn--bcher-kva.de/", "foo://é.com/",
+      "https://%C3%B1.test/", "http://ü＠b.de/", "file://BÜCHER.DE/share", "http://a\u200d.de/",
     ];
     for (const base of bases)
       for (const input of inputs) {
@@ -587,7 +590,17 @@ exports.codes = {
         expect(node.href.slice(pathStart, end)).toBe(node.pathname);
         expect(port === 0xffffffff ? "" : String(port)).toBe(node.port);
       }
-    expect(() => parse("http://é.com", undefined, false)).toThrow("internalBinding('url').idna");
+  });
+
+  it("applies Ada's 16 KiB IDNA limit to decoded UTF-8 bytes", () => {
+    const { domainToASCII, domainToUnicode } = binding("url");
+    const atLimit = "é".repeat(8192);
+    expect(domainToASCII(atLimit)).toBe(new URL(`http://${atLimit}/`).hostname);
+    expect(domainToASCII(atLimit + "a")).toBe("");
+    expect(domainToASCII("%78".repeat(16385))).toBe("");
+    const plain = "a".repeat(16385);
+    expect(domainToASCII(plain)).toBe(plain);
+    expect(domainToUnicode("xn--a.xn--bcher-kva.de")).toBe("xn--a.bücher.de");
   });
 
   it("changes a part of a URL as Node 24's setters do", () => {
@@ -603,6 +616,8 @@ exports.codes = {
       ["foo:/a", "host", "", "foo:///a"],
       ["file://h/x", "host", "localhost", "file:///x"],
       ["http://h:81/a", "hostname", "h2:99", "http://h:81/a"],
+      ["http://h:81/a", "hostname", "españa.es", "http://xn--espaa-rta.es:81/a"],
+      ["http://h:81/a", "host", "a\u200d.de:90", "http://h:81/a"],
       ["http://h:81/a", "port", "8a", "http://h:8/a"],
       ["http://h:81/a", "port", "x", "http://h:81/a"],
       ["http://h:81/a", "port", "70000", "http://h:81/a"],
@@ -686,7 +701,7 @@ describe("#8802 a CommonJS program as one script", () => {
       ]),
     );
     const lib = library({
-      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.hrtime();",
+      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.cpuUsage();",
     });
     const lines: string[] = [];
     const context = vm.createContext({
@@ -740,7 +755,7 @@ out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('nod
       { "main.js": { greet: { builtin: "greet" } } },
     );
     expect([...out]).toEqual(["end"]);
-    expect(ending).toBe("not provided: process.hrtime, the module 'fs'");
+    expect(ending).toBe("not provided: process.cpuUsage, the module 'fs'");
   });
 });
 

@@ -2,40 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
 
-const OPTIONS = {
-  target: "standalone",
-  skipSemanticDiagnostics: true,
-  trackIrOutcomes: true,
-  deferTopLevelInit: true,
-} as const;
-
-function moduleInit(result: CompileResult) {
-  const rows = (result.irOutcomes ?? []).filter((row) => row.unitKind === "module-init");
-  expect(rows, JSON.stringify(result.irOutcomes)).toHaveLength(1);
-  return rows[0]!;
-}
-
-function requirePrepared(result: CompileResult, name: string): void {
-  const rows = (result.irOutcomes ?? []).filter((row) => row.displayName === name);
-  expect(rows, JSON.stringify(result.irOutcomes)).toHaveLength(1);
-  const row = rows[0]!;
-  expect(row).toMatchObject({
-    kind: "emitted",
-    irBodyEmitted: true,
-    legacyBodyEmitted: false,
-    directBodyEmissions: 0,
-    preparedComponentId: expect.any(String),
-  });
-  expect(row).not.toHaveProperty("r2Withdrawal");
-}
-
-function requireDirect(result: CompileResult, name: string): void {
-  const rows = (result.irOutcomes ?? []).filter((row) => row.displayName === name);
-  expect(rows, JSON.stringify(result.irOutcomes)).toHaveLength(1);
-  expect(rows[0]!.legacyBodyEmitted).toBe(true);
-  expect(rows[0]!.preparedComponentId).toBeUndefined();
-  // An overlay may also record irBodyEmitted; that is not prepared ownership.
-}
+const OPTIONS = { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true } as const;
 
 async function initializeAndRun(result: CompileResult): Promise<number> {
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -54,8 +21,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    for (const name of ["subject", "<module-init>", "run"]) requirePrepared(result, name);
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 
@@ -65,8 +30,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    requireDirect(result, "<module-init>");
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 
@@ -76,8 +39,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    requireDirect(result, "<module-init>");
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 
@@ -87,8 +48,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    requireDirect(result, "<module-init>");
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 
@@ -101,9 +60,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    requireDirect(result, "<module-init>");
-    requireDirect(result, "subject");
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 
@@ -113,8 +69,6 @@ describe("#7106 exact function-member module initializer admission", () => {
       OPTIONS,
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    moduleInit(result);
-    requireDirect(result, "<module-init>");
     expect(await initializeAndRun(result)).toBe(1);
   }, 35_000);
 });

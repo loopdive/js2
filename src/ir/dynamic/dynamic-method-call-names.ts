@@ -32,20 +32,6 @@ export function irWrapperSymbol(prefix: string, method: string, arity: number): 
   return `${prefix}${method}_${arity}`;
 }
 
-/** Inverse of {@link irWrapperSymbol} for one prefix; undefined for any other symbol. */
-export function parseIrWrapperSymbol(
-  prefix: string,
-  symbol: string,
-): { readonly method: string; readonly arity: number } | undefined {
-  if (!symbol.startsWith(prefix)) return undefined;
-  const rest = symbol.slice(prefix.length);
-  const cut = rest.lastIndexOf("_");
-  if (cut <= 0) return undefined;
-  const method = rest.slice(0, cut);
-  const arity = Number(rest.slice(cut + 1));
-  return irWrapperSymbolIsNameable(method, arity) ? { method, arity } : undefined;
-}
-
 /**
  * Does `recv.<method>(…arity args)` on a dynamic receiver need the wrapper?
  * The generic `__ir_dyn_method_call_0/1` → `__extern_method_call` serves a
@@ -60,11 +46,4 @@ export function irDynamicMethodCallNeedsWrapper(method: string, arity: number): 
 
 export function irDynamicMethodCallHelperName(method: string, arity: number): string {
   return irWrapperSymbol(IR_DYN_MCALL_PREFIX, method, arity);
-}
-
-/** Inverse of {@link irDynamicMethodCallHelperName}; undefined for any other symbol. */
-export function parseIrDynamicMethodCallHelperName(
-  symbol: string,
-): { readonly method: string; readonly arity: number } | undefined {
-  return parseIrWrapperSymbol(IR_DYN_MCALL_PREFIX, symbol);
 }

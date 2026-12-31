@@ -48,7 +48,8 @@ export function identifyTimeZone(name) {
     if (offset === undefined) return undefined
     const minutes = (offset < 0 ? -offset : offset) / 6e10
     const text = `${offset < 0 ? '-' : '+'}${twoDigits(floor(minutes / 60))}:${twoDigits(minutes % 60)}`
-    return {identifier: text, dataZone: text}
+    // An offset of zero has the names of Greenwich Mean Time, as in ICU.
+    return {identifier: text, dataZone: offset === 0 ? 'Etc/GMT' : text}
   }
   for (let index = 0; index < name.length; index++) if (name[index] > '\x7f') return undefined
   const upper = apply(toUpperCase, name, [])

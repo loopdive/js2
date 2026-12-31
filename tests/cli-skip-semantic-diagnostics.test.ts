@@ -10,16 +10,13 @@ import { describe, expect, it } from "vitest";
 // `js2wasm <plain-js-package>` aborted at the diagnostic gate on type errors
 // that never reach codegen.
 //
-// The fixture is reduced from acorn 8.16.0 dist/acorn.mjs:3620 — `var elt =
-// (void 0)` narrows to `undefined`, so the later `elt = null` is a semantic
-// error. That single pattern (5 occurrences) is what stopped the real package
-// from compiling; codegen handles it fine.
+// Types stop a compile only with `--check-types` (#9870), and only in TypeScript.
 
 const CLI = path.resolve("src/cli.ts");
 const TSX = path.resolve("node_modules/.bin/tsx");
 
-const ACORN_SHAPED_JS = `export function f(flag) {
-  var elt = (void 0);
+const WRONGLY_TYPED = `export function f(flag: boolean): number {
+  var elt: number = 1;
   if (flag) { elt = null; }
   return elt === null ? 1 : 0;
 }
@@ -31,9 +28,9 @@ function runCli(extraArgs: string[]): {
   dir: string;
 } {
   const dir = mkdtempSync(path.join(tmpdir(), "cli-skip-semantic-"));
-  writeFileSync(path.join(dir, "noise.mjs"), ACORN_SHAPED_JS);
+  writeFileSync(path.join(dir, "noise.ts"), WRONGLY_TYPED);
   try {
-    execFileSync(TSX, [CLI, path.join(dir, "noise.mjs"), "--quiet", "-o", dir, ...extraArgs], {
+    execFileSync(TSX, [CLI, path.join(dir, "noise.ts"), "--standalone", "--quiet", "-o", dir, ...extraArgs], {
       cwd: process.cwd(),
       stdio: "pipe",
       encoding: "utf-8",
@@ -46,15 +43,15 @@ function runCli(extraArgs: string[]): {
 }
 
 describe("CLI --skip-semantic-diagnostics", () => {
-  it("without the flag, a semantic error aborts the compile and writes nothing", () => {
-    const { status, stderr, dir } = runCli([]);
+  it("with `--check-types` alone, a semantic error aborts the compile and writes nothing", () => {
+    const { status, stderr, dir } = runCli(["--check-types"]);
     expect(status).not.toBe(0);
-    expect(stderr).toContain("Type 'null' is not assignable to type 'undefined'");
+    expect(stderr).toContain("Type 'null' is not assignable to type 'number'");
     expect(existsSync(path.join(dir, "noise.wasm"))).toBe(false);
   }, 120_000);
 
   it("with the flag, the same source compiles and emits its artifacts", () => {
-    const { status, stderr, dir } = runCli(["--skip-semantic-diagnostics"]);
+    const { status, stderr, dir } = runCli(["--check-types", "--skip-semantic-diagnostics"]);
     expect(status).toBe(0);
     expect(stderr).not.toContain("is not assignable to type");
     expect(existsSync(path.join(dir, "noise.wasm"))).toBe(true);

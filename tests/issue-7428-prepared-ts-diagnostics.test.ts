@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #7428: the test262 worker refuses a Prepared result on the ordinary lane's predicate, so a warning does not refuse it.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   capturePreparedJobRequest,
@@ -11,19 +10,12 @@ import {
 const warning = { severity: "warning", code: 2350, message: "Only a void function can be called with 'new'." };
 const error = { severity: "error", code: "body-shape-rejected", message: "ir/from-ast: refused" };
 
-describe("#7428 one compile-refusal predicate for both test262 lanes", () => {
+describe("#7428 a warning does not refuse a compiled test262 row", () => {
   it("refuses an unsuccessful result or an error-severity entry, never a warning alone", () => {
     expect(compileResultHasErrors({ success: true, errors: [] })).toBe(false);
     expect(compileResultHasErrors({ success: true, errors: [warning] })).toBe(false);
     expect(compileResultHasErrors({ success: true, errors: [warning, error] })).toBe(true);
     expect(compileResultHasErrors({ success: false, errors: [] })).toBe(true);
-  });
-
-  it("the worker's ordinary and Prepared refusals both ask it", () => {
-    const worker = readFileSync("scripts/test262-worker.mjs", "utf8");
-    expect(worker).toContain("const hasErrors = compileResultHasErrors(result);");
-    expect(worker).toContain("if (preparedRequest && hasErrors) {");
-    expect(worker).toContain("preparedCompilationSucceeded = !compileResultHasErrors(result);");
   });
 
   it("the execution report accepts a compiled result that carries only warnings", () => {

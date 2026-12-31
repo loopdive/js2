@@ -11,7 +11,6 @@ import type {
 import type { ProgramAbiInventory } from "./abi-inventory.js";
 import { irSourceGlobalBindingKey } from "../core/binding-key-primitives.js";
 
-export type ProgramAbiSlotPolicy = "required" | "alias" | "none";
 /** The three independent index spaces owned by ModuleAssembler. */
 export type ProgramAbiSlotSpace = "function" | "global" | "type";
 export interface ProgramAbiCallableSignature {
@@ -31,6 +30,15 @@ export interface ProgramAbiDerivedUnitRecord {
   readonly sourceId: IrSourceId;
   readonly role: IrSyntheticUnitRole;
   readonly ordinal: number;
+}
+
+/** The unit of a function that only the runtime calls, and that belongs to `owner`. */
+export function runtimeSupportUnit(
+  owner: { readonly id: IrUnitId; readonly sourceId: IrSourceId },
+  role: Extract<IrSyntheticUnitRole, `runtime-support:${string}`>,
+): ProgramAbiDerivedUnitRecord {
+  const origin = { parentId: owner.id, role, ordinal: 0 };
+  return { ...origin, id: createDerivedIrUnitId(origin), sourceId: owner.sourceId, terminalOwnerId: owner.id };
 }
 
 export type ProgramAbiIntent =
@@ -309,13 +317,27 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
   private readonly units = new Map<IrUnitId, ProgramAbiKnownUnitRecord>();
   private readonly classes = new Map<IrClassId, ProgramAbiInventory["classes"][number]>();
   private readonly terminalUnits = new Set<IrUnitId>();
+  private readonly base?: ProgramAbiMap<TInventory>;
+  private ordered?: readonly ProgramAbiPlanEntry[];
   private sealed = false;
   private complete = false;
 
   constructor(
     readonly inventory: TInventory,
-    derivedUnits: readonly ProgramAbiDerivedUnitRecord[] = [],
+    derivedUnits: readonly ProgramAbiDerivedUnitRecord[] | ProgramAbiMap<TInventory> = [],
   ) {
+    if (derivedUnits instanceof ProgramAbiMap) {
+      derivedUnits.assertPlanSealed();
+      if (derivedUnits.inventory !== inventory) throw new Error("ABI base belongs to a different inventory");
+      this.base = derivedUnits;
+      // Registration is complete before the constructor returns. Index spaces,
+      // supplemental plans and the binding status are private to each session.
+      this.sourceOrders = derivedUnits.sourceOrders;
+      this.units = derivedUnits.units;
+      this.classes = derivedUnits.classes;
+      this.terminalUnits = derivedUnits.terminalUnits;
+      return;
+    }
     for (const source of inventory.sources) this.sourceOrders.set(source.id, source.order);
     for (const unit of inventory.allUnits) this.units.set(unit.id, unit);
     for (const classRecord of inventory.classes) this.classes.set(classRecord.id, classRecord);
@@ -323,11 +345,16 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
     this.registerDerivedUnits(derivedUnits);
   }
 
+  /** Keep a private immutable description even when the planner owns mutable input. */
+  protected snapshot(entry: ProgramAbiPlanEntry): ProgramAbiPlanEntry {
+    return freezePlan(entry);
+  }
+
   plan(entry: ProgramAbiPlanEntry): void {
     if (this.sealed) {
       throw new ProgramAbiInvariantError("planning-sealed", `cannot plan ${entry.id} after ABI planning was sealed`);
     }
-    if (this.planned.has(entry.id)) {
+    if (this.get(entry.id)) {
       throw new ProgramAbiInvariantError("duplicate-binding-plan", `binding ${entry.id} was planned more than once`);
     }
     if (
@@ -350,7 +377,7 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
       );
     }
     const structuralOrder = orderKey(entry.order);
-    const previousOrderOwner = this.orderOwners.get(structuralOrder);
+    const previousOrderOwner = this.orderOwner(structuralOrder);
     if (previousOrderOwner) {
       throw new ProgramAbiInvariantError(
         "duplicate-plan-order",
@@ -396,21 +423,37 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
       }
     }
     this.validateInventoryMembership(entry);
-    this.planned.set(entry.id, freezePlan(entry));
+    this.planned.set(entry.id, this.snapshot(entry));
     this.orderOwners.set(structuralOrder, entry.id);
   }
 
+  private orderOwner(key: string): IrBindingId | undefined {
+    return this.orderOwners.get(key) ?? this.base?.orderOwner(key);
+  }
+
   entries(): readonly ProgramAbiPlanEntry[] {
-    return Object.freeze([...this.planned.values()].sort((a, b) => compareOrder(a.order, b.order)));
+    if (this.ordered) return this.ordered;
+    if (this.base && !this.planned.size) return this.base.entries();
+    const rows = this.base ? [...this.base.entries(), ...this.planned.values()] : [...this.planned.values()];
+    const ordered = Object.freeze(rows.sort((a, b) => compareOrder(a.order, b.order)));
+    if (this.sealed) this.ordered = ordered;
+    return ordered;
   }
 
   get(id: IrBindingId): ProgramAbiPlanEntry | undefined {
-    return this.planned.get(id);
+    return this.planned.get(id) ?? this.base?.get(id);
   }
 
   sealPlan(): void {
     if (this.sealed) return;
-    const entries = this.entries();
+    // A sealed alias can only name a binding already in its plan. Additions
+    // cannot shadow that binding or reuse its order. Only new exports need
+    // to check names against the entire plan, in structural order.
+    const extra = this.base && [...this.planned.values()];
+    const entries =
+      extra && !extra.some((entry) => entry.intent.kind === "export")
+        ? extra.sort((a, b) => compareOrder(a.order, b.order))
+        : this.entries();
     const exportNames = new Map<string, IrBindingId>();
     for (const entry of entries) {
       if (entry.intent.kind !== "export") continue;
@@ -426,7 +469,7 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
 
     for (const entry of entries) {
       if (entry.slotPolicy !== "alias") continue;
-      const directTarget = this.planned.get(entry.aliasOf);
+      const directTarget = this.get(entry.aliasOf);
       if (!directTarget) {
         throw new ProgramAbiInvariantError(
           "missing-alias-target",
@@ -442,7 +485,7 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
       }
 
       if (entry.intent.kind === "export") {
-        const declaredTarget = this.planned.get(entry.intent.targetId);
+        const declaredTarget = this.get(entry.intent.targetId);
         if (!declaredTarget) {
           throw new ProgramAbiInvariantError(
             "missing-alias-target",
@@ -503,6 +546,7 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
         );
       }
     }
+    if (!this.base) this.ordered = entries;
     this.sealed = true;
   }
 
@@ -819,20 +863,21 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
   }
 
   private requireEntry(id: IrBindingId): ProgramAbiPlanEntry {
-    const entry = this.planned.get(id);
+    const entry = this.get(id);
     if (!entry) throw new ProgramAbiInvariantError("unknown-binding", `binding ${id} was not planned`);
     return entry;
   }
 
   private canonicalEntry(id: IrBindingId): ProgramAbiPlanEntry {
     let current = this.requireEntry(id);
+    if (current.slotPolicy !== "alias") return current;
     const visited = new Set<IrBindingId>();
     while (current.slotPolicy === "alias") {
       if (visited.has(current.id)) {
         throw new ProgramAbiInvariantError("alias-cycle", `alias cycle includes binding ${current.id}`);
       }
       visited.add(current.id);
-      const target = this.planned.get(current.aliasOf);
+      const target = this.get(current.aliasOf);
       if (!target) {
         throw new ProgramAbiInvariantError(
           "missing-alias-target",

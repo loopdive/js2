@@ -3,12 +3,12 @@
 import { expect, it } from "vitest";
 import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import type { ValType } from "../src/ir/types.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
+import { neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const value: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
@@ -41,16 +41,16 @@ function calls(body: NeutralInstr[], mutable = false) {
   mod.functions.push(
     { name: "check", typeIdx: 1, locals: [], exported: false, body: [{ op: "unreachable" }] },
     { name: "unbox", typeIdx: 2, locals: [], exported: false, body: [{ op: "unreachable" }] },
-    { name: "subject", typeIdx: 3, locals: [], exported: false, body },
+    { name: "subject", typeIdx: 3, locals: [{ name: "other", type: value }], exported: false, body },
   );
   mod.funcOrdinalToPosition.push(1, 0);
   registerNumberSlots(mod.types, { isNumber: 0, unboxNumber: 1, primitiveTests: [], boxedNumber: 0 });
   const original = structuredClone(body);
-  const out = specializeNumberRegions(mod, mod);
+  const out = onColumns((packed) => specializeNumberRegions(mod, packed), mod);
   expect(body).toEqual(original);
   const names: string[] = [];
   walkInstructions(out.functions[2]!.body, (op) => {
-    if (op.op === "call") names.push(out.functions[absoluteFuncIndex(out, op.funcIdx)]!.name);
+    if (op.op === "call") names.push(out.functions[physicalFunctionIndex(out, op.funcIdx)]!.name);
   });
   return names;
 }
@@ -107,4 +107,45 @@ it("shares only demanded payloads from the current local definition under a domi
     expect(calls(guard(ops)), label).toEqual(["check", "unbox"]);
   }
   expect(calls([...guard(read()), ...rebind, ...guard(read())])).toEqual(["__project_number", "__project_number"]);
+});
+
+it("carries a saved Number witness only to its own true edge and definition", () => {
+  const store: NeutralInstr = { op: "local.set", index: 1 };
+  const branch: NeutralInstr = { op: "if", blockType: empty, then: read(), else: read() };
+  const saved = [arg, check, store];
+  expect(calls([...saved, flag, branch, ...read()])).toEqual(["__project_number", "unbox", "unbox"]);
+  expect(calls([arg, check, { op: "local.tee", index: 1 }, branch])).toEqual(["__project_number", "unbox"]);
+  // A fresh test after reassigning the input is independent of the old flag.
+  expect(calls([...saved, ...rebind, arg, check, drop, flag, branch])).toEqual(["check", "check", "unbox", "unbox"]);
+  const overwrite: NeutralInstr[] = [{ op: "i32.const", value: 1 }, store];
+  // Both blocks refer to the same packed list, only one has the original flag.
+  const shared: NeutralInstr[] = [flag, branch];
+  const block: NeutralInstr = { op: "block", blockType: empty, body: shared };
+  expect(calls([...saved, block, ...overwrite, block])).toEqual(["check", "unbox", "unbox", "unbox", "unbox"]);
+  const blocks: NeutralInstr[][] = [
+    [...overwrite, flag, branch],
+    [flag, { op: "if", blockType: empty, then: overwrite }, flag, branch],
+    [{ op: "loop", blockType: empty, body: [flag, branch, ...overwrite, flag, { op: "br_if", depth: 0 }] }],
+    [{ op: "loop", blockType: empty, body: [flag, branch, ...rebind, flag, { op: "br_if", depth: 0 }] }],
+  ];
+  for (const body of blocks) expect(calls([...saved, ...body])).toEqual(["check", "unbox", "unbox"]);
+});
+
+it("uses a saved conjunction as proof for both inputs and rejects disjunctions", () => {
+  const other: NeutralInstr = { op: "local.get", index: 2 };
+  const subject = (op: "i32.and" | "i32.or", before: NeutralInstr[] = []) =>
+    calls([
+      arg,
+      check,
+      other,
+      check,
+      { op },
+      { op: "local.set", index: 1 },
+      ...before,
+      flag,
+      { op: "if", blockType: empty, then: [...read(), other, unbox, drop] },
+    ]);
+  expect(subject("i32.and")).toEqual(["__project_number", "__project_number"]);
+  expect(subject("i32.and", rebind)).toEqual(["check", "__project_number", "unbox"]);
+  expect(subject("i32.or")).toEqual(["check", "check", "unbox", "unbox"]);
 });

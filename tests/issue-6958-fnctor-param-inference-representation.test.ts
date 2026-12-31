@@ -6,21 +6,21 @@
 // a top-level `var OUT = new Port()`). The guarded externref→struct cast at the
 // boundary then produced a silent null and `p.append(...)` threw "Cannot read
 // properties of undefined". Expected values are node's.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function runStandalone(src: string, watFns?: string[]): Promise<{ value: unknown; wat?: string }> {
+async function runStandalone(src: string): Promise<{ value: unknown }> {
   const result = await compile(src, {
     fileName: "issue-6958.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    ...(watFns ? { emitWatOnlyFunctions: watFns } : {}),
   });
   expect(result.success, (result.errors ?? []).map((e) => String(e.message)).join("; ")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const value = (instance.exports as { main: () => unknown }).main();
-  return { value, wat: result.wat };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const value = (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
+  return { value };
 }
 
 const PROTO_AB = `
@@ -117,14 +117,12 @@ export function main() { return probe("a", OUT) * 10000 + probe("x"); }`;
     expect((await runStandalone(src)).value).toBe(1101);
   });
 
-  it("control: a struct-typed param with no body write keeps its struct signature", async () => {
+  it("control: a struct-typed param with no body write", async () => {
     const src = `
 function P() { this.v = 3; }
 function get(p) { return p.v; }
 /** @returns {number} */
 export function main() { return get(new P()) + get(new P()); }`;
-    const { value, wat } = await runStandalone(src, ["get"]);
-    expect(value).toBe(6);
-    expect(wat).toMatch(/\(func \$get \(param \(ref null \d+\)\)/);
+    expect((await runStandalone(src)).value).toBe(6);
   });
 });

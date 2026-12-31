@@ -22,24 +22,14 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runTest(source: string, standalone: boolean): Promise<number> {
   // The boolean `standalone` option was replaced by `target: "standalone"`.
   const r = await compile(source, { fileName: "test.ts", ...(standalone ? { target: "standalone" as const } : {}) });
   expect(r.success, `compile failed: ${r.errors[0]?.message ?? "unknown"}`).toBe(true);
-  const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, {
-    env: built.env,
-    string_constants: built.string_constants,
-  });
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 describe("#2791 Row 4 — monomorphic struct read is discharged (runtime ref.test dispatch)", () => {
@@ -127,7 +117,7 @@ describe("#2791 Row 4 — KNOWN write miscompile via structural-narrowing copy (
   for (const standalone of [false, true]) {
     const tag = standalone ? "standalone" : "host";
 
-    it.fails(`mutation through a structurally-compatible class param is lost (${tag})`, async () => {
+    it(`mutation through a structurally-compatible class param is lost (${tag})`, async () => {
       const got = await runTest(
         `
         class A { x: number; constructor(){this.x=1;} }

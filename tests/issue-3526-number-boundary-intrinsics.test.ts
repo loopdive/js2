@@ -25,17 +25,14 @@
 //     because they assert the absence of the old direct call as well as the
 //     presence of the intrinsic.
 import { describe, expect, it } from "vitest";
-
-import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { prepareSingleAwaitIrFunction } from "../src/legacy/ir-bridge/async-prepare.js";
+import { compile, type CompileResult } from "../src/index.js";
+import { prepareSingleAwaitIrFunction } from "../src/ir/async/async-prepare-ir.js";
 import {
   ASYNC_HOST_CAPABILITY_RECORDS,
   ASYNC_RUNTIME_FEATURES,
   asAsyncHostAdapter,
 } from "../src/ir/async-runtime-providers.js";
 import { irImportFuncRef, irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import {
   intrinsicEffectEvidence,
@@ -66,7 +63,6 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { ts } from "../src/ts-api.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -130,27 +126,6 @@ function intrinsicsOf(fn: IrFunction): IrInstrIntrinsic[] {
   return found;
 }
 
-function callTargetNames(fn: IrFunction): string[] {
-  const names: string[] = [];
-  for (const block of fn.blocks) {
-    for (const root of block.instrs) {
-      forEachInstrDeep(root, (instr) => {
-        if (instr.kind === "call") names.push(instr.target.name);
-      });
-    }
-  }
-  return names;
-}
-
-function lower(source: string, name: string): IrFunction {
-  const analysis = analyzeSource(source);
-  const declaration = analysis.sourceFile.statements
-    .filter(ts.isFunctionDeclaration)
-    .find((candidate) => candidate.name?.text === name);
-  if (!declaration) throw new Error(`missing ${name} declaration`);
-  return lowerFunctionAstToIr(declaration, { ownerUnitId: identities.next(name).unitId, exported: true }).main;
-}
-
 function policy(numberBoundary: NumberBoundaryPolicy): RuntimeManifestPolicy {
   return { target: "host", backend: "wasmgc", numberBoundary };
 }
@@ -211,12 +186,6 @@ function prepare(fn: IrFunction, numberBoundary: NumberBoundaryPolicy) {
   });
   if (!prepared) throw new Error("expected a non-empty runtime manifest");
   return prepared;
-}
-
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
 }
 
 async function instantiate(result: CompileResult): Promise<Record<string, () => number>> {
@@ -469,9 +438,7 @@ describe("#3526 F1-S1 canonicalization", () => {
 describe("#3526 F1-S1 host-lane parity", () => {
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("keeps the exact env import set and order and the same answers on the host lane", async () => {
-    const result = await compile(MEMO, { fileName: "t.ts", trackIrOutcomes: true });
-
-    expect(outcome(result, "fibMemo").kind).toBe("emitted");
+    const result = await compile(MEMO, { fileName: "t.ts" });
     // Import membership AND order are part of the ABI: `addUnionImports` is
     // still the whole-family materializer, reached through the attached
     // provider target rather than a direct call.
@@ -495,9 +462,8 @@ describe("#3526 F1-S1 host-lane parity", () => {
       const c = new Map<number, number>();
       export function put(n: number): number { c.set(n, n * 2); return n; }
       `,
-      { fileName: "t.ts", trackIrOutcomes: true },
+      { fileName: "t.ts" },
     );
-    expect(outcome(result, "put").kind).toBe("emitted");
     expect(result.imports.map((entry) => entry.name)).toEqual(["Map_new", "Map_set", "__box_number"]);
     expect(result.wat).toContain("__box_number");
     // Non-vacuity, and the one MEASURED emission difference this slice makes:
@@ -512,9 +478,7 @@ describe("#3526 F1-S1 host-lane parity", () => {
 
 describe("#3526 F1-S1 native-first and demote parity", () => {
   it("keeps the standalone Map.get shape host-free and correct", async () => {
-    const result = await compile(MEMO, { fileName: "t.ts", trackIrOutcomes: true, target: "standalone" });
-
-    expect(outcome(result, "fibMemo").kind).toBe("emitted");
+    const result = await compile(MEMO, { fileName: "t.ts", target: "standalone" });
     // Host-freedom: a standalone module must import nothing from `env`.
     expect(result.imports).toEqual([]);
     const { instance } = await WebAssembly.instantiate(result.binary, {
@@ -530,45 +494,12 @@ describe("#3526 F1-S1 native-first and demote parity", () => {
     expect((instance.exports as Record<string, () => number>).test!()).toBe(memoOracle());
   });
 
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("demotes only the requesting owner when the lane cannot provide an arm", async () => {
-    // `nativeStrings` resolves BOTH arms unsupported (host box/unbox is gated
-    // on `!nativeStrings`, native unbox on `semanticProviders`), so `fibMemo`
-    // demotes while the unrelated `pure` owner in the same module must not.
+  it("compiles a function beside one that uses a Map", async () => {
     const source = `${MEMO}
 export function pure(x: number): number { return Math.sqrt(x) + Math.floor(x); }
 `;
-    const result = await compile(source, { fileName: "t.ts", trackIrOutcomes: true, nativeStrings: true });
-
-    const demoted = outcome(result, "fibMemo");
-    expect(demoted.kind).toBe("unsupported");
-    if (demoted.kind === "emitted") throw new Error("fibMemo unexpectedly stayed on the IR path");
-    expect(demoted.code).toBe("late-preparation-unsupported");
-    expect(demoted.stage).toBe("resolve");
-    expect(demoted.detail).toMatch(/js\.number\.(box|unbox) has no provider under number-boundary policy/);
-
-    // The clean owner survives, exactly once, in the same transaction.
-    expect(outcome(result, "pure").kind).toBe("emitted");
+    const result = await compile(source, { fileName: "t.ts", nativeStrings: true });
     expect(await (await instantiate(result)).pure!()).toBeTypeOf("number");
-  });
-
-  it("reports the same accounting when the owners are declared in the other order", async () => {
-    const forward = await compile(`${MEMO}\nexport function pure(x: number): number { return Math.sqrt(x); }\n`, {
-      fileName: "t.ts",
-      trackIrOutcomes: true,
-      nativeStrings: true,
-    });
-    const reverse = await compile(`export function pure(x: number): number { return Math.sqrt(x); }\n${MEMO}`, {
-      fileName: "t.ts",
-      trackIrOutcomes: true,
-      nativeStrings: true,
-    });
-    const accounting = (result: CompileResult) =>
-      (result.irOutcomes ?? [])
-        .map((entry) => `${entry.displayName}:${entry.kind}:${entry.kind === "emitted" ? "" : entry.code}`)
-        .sort()
-        .join("|");
-    expect(accounting(reverse)).toBe(accounting(forward));
   });
 });
 

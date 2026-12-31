@@ -1,8 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Direction } from "./branch-hints.js";
-import { OP } from "./opcodes.js";
+import { GC, OP } from "./opcodes.js";
 import { closesBlock, opensBlock } from "../wasm/code-immediates.js";
 import { type DecodedBody, LoopExits, type OpenBlock } from "./loop-exits.js";
+
+// The decoder packs prefixed instructions into one number in a branch profile.
+const gc = (sub: number) => GC.prefix + 256 * (1 + sub);
+const REF_TEST = gc(GC.ref_test);
+const STRUCT_GET = gc(GC.struct_get);
+
+/** A specialized access usually finds a non-null reference of the expected type.
+ * The emitted br_if often leaves that path on a failed identity check or a set flag.
+ * These are layout hints only. Both paths and the original tests remain in the code. */
+export function referenceBranchDirection(ops: readonly number[], i: number): Direction {
+  const test = ops[i - 1];
+  const negated = test === OP.i32_eqz ? ops[i - 2] : undefined;
+  if (test === OP.ref_is_null || negated === REF_TEST) return 0;
+  if (ops[i] === OP.if) return test === REF_TEST ? 1 : null;
+  return test === STRUCT_GET || negated === OP.ref_eq || negated === gc(GC.ref_test_null) ? 0 : null;
+}
 
 /** How some code ends. */
 interface Exit {
@@ -100,12 +116,18 @@ function likelyArm(answer: Direction, then: Arm, otherwise: Arm, leavesLoop: (ex
 }
 
 /**
+ * `result; result != exception; br_if; drop`: the quick way had an answer. A `br_if` with another test may take a value
+ * along, too, but then mostly a constant, for a check that failed.
+ */
+const takesResultAlong = (opcodes: readonly number[], i: number): boolean =>
+  opcodes[i + 1] === OP.drop && opcodes[i - 1] === OP.i64_ne && opcodes[i - 2] === OP.i64_const;
+
+/**
  * One direction per `if` and `br_if` of a decoded function, read off its instructions alone. A wrong guess costs time,
  * never correctness.
  *
- * `br_if; drop` is a jump that takes a value along: it leaves a block early with the result of its quick test, and that
- * is the usual case. One that leaves a loop, or goes round it from its end, gets no guess. Any other one leaves the code
- * that usually runs, and is rare.
+ * A `br_if` leaves the code that usually runs, and is rare, but for one that takes the result of a quick test along.
+ * One that leaves a loop, or goes round it from its end, gets no guess.
  */
 export function staticBranchDirections(body: DecodedBody): Direction[] {
   const { opcodes, depths } = body;
@@ -152,7 +174,7 @@ export function staticBranchDirections(body: DecodedBody): Direction[] {
       } else if (opensBlock(op)) frames.push({ opener: op, end: exits.ends.get(i), arm: emptyArm() });
       else if (op === OP.br_if) {
         const isExit = exits.byJump(frames, depths.get(i)!) !== exits.from(frames, i + 1);
-        directions.push(isExit ? null : opcodes[i + 1] === OP.drop ? 1 : 0);
+        directions.push(isExit ? null : takesResultAlong(opcodes, i) ? 1 : 0);
       }
     }
   }

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { inlineBoundFieldTests } from "../src/backend/wasmgc/program/literal-field-tests.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { type WasmModule } from "../src/ir/types.js";
 import {
   i32Const as n,
@@ -18,10 +18,11 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
-
+import { forgetCode } from "../src/wasm/physical/code-columns.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -30,6 +31,9 @@ const script = `
   function read(o) { return o.foo; }
   note(read(new Number(1))); note(read(new Boolean(false))); note(read(new String("s")));
   function C(o) { this.options = o; }
+  // The tests of fields are for programs with compact records; those with wide records read fields another way (#9685).
+  function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+  new Small();
   ${Array.from({ length: 132 }, (_, i) => `C.prototype.f${i} = ${i};`).join("\n")}
   C.prototype.touch = function() {
     note(this.f0); note(this.f1); note(this.f2); note(this.f3); note(this.f4); note(this.f5);
@@ -103,7 +107,7 @@ it("uses the evaluated root and only reads an exact live own data slot", async (
     expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    observe(structuredClone(lastEmitted(emission)!));
   } finally {
     emission.mockRestore();
   }
@@ -176,5 +180,6 @@ it("uses the same rooted-field budget for direct and checked forwarded reads", (
   // Without an exact carried value this root has only two distinct keys and
   // does not qualify for expansion, even for the ordinary bound reads.
   checked.else![0] = get(4);
+  forgetCode();
   expect(inlineBoundFieldTests(mod, slots, binder, predicate)).toBe(mod);
 });

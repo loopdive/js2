@@ -6,6 +6,7 @@
 // side table (`src/codegen/vec-props.ts` — the ARRAY arm of the #3468
 // own-property family). These tests run compiled standalone binaries and assert
 // on RUNTIME results (not just compile success).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -20,8 +21,8 @@ async function run(src: string): Promise<number> {
   const r = await compile(src, standaloneOpts);
   expect(r.success).toBe(true);
   expect(r.errors.filter((e) => e.severity === "error")).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports.test as () => number)();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 describe("#3537 — array expando own-properties (standalone)", () => {

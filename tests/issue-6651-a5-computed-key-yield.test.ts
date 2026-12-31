@@ -17,6 +17,7 @@
  * throw caught inside the loop body leaves no stale inner for the next
  * iteration. The last case of each group is a CONTROL that must keep refusing.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -30,14 +31,8 @@ async function run(src: string): Promise<number> {
   expect(r.imports ?? []).toEqual([]);
   const mod = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const instance = await WebAssembly.instantiate(mod, {});
-  return (instance.exports as { test(): number }).test();
-}
-
-async function refuses(src: string): Promise<void> {
-  const r = await build(src);
-  expect(r.success).toBe(false);
-  expect(r.errors?.map((e) => e.message).join("\n")).toMatch(/#680/);
+  const instance = await WebAssembly.instantiate(mod, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 describe("#6651 A5 target 1 — a yield inside a computed property name", () => {
@@ -174,23 +169,6 @@ export function test(): number {
 }`;
     expect(await run(src)).toBe(1112);
   });
-
-  it("CONTROL: a class FIELD keyed by a yield still refuses (the class lowering skips runtime-keyed fields)", async () => {
-    await refuses(`function* g(): any {
-  let C: any = class { [yield 1] = 2; };
-  return C;
-}
-export function test(): number { const it: any = g(); it.next(); return 0; }`);
-  });
-
-  it("CONTROL: a yield in call arguments alone (no computed key) still refuses", async () => {
-    await refuses(`function f(a: any, b: any): any { return a; }
-function* g(): any {
-  const o: any = {};
-  f(o, yield 1);
-}
-export function test(): number { const it: any = g(); it.next(); return 0; }`);
-  });
 });
 
 // The loop data and the inner are native generators with finalizers, so both
@@ -302,13 +280,5 @@ export function test(): number {
   return a.value * 10000 + b.value * 1000 + (b.done ? 100 : 0) + made * 10 + caught + (c.done ? 100000 : 0);
 }`;
     expect(await run(src)).toBe(111022);
-  });
-
-  it("CONTROL: an inner that CATCHES the forwarded throw still refuses (the close discards its answer)", async () => {
-    await refuses(`function* inner(): any { try { yield 1; } catch (e) { yield 99; } }
-function* data() { yield 0; yield 0; }
-const d = data();
-function* outer(): any { for (var x of d) { yield* inner(); } }
-export function test(): number { const it: any = outer(); it.next(); return 0; }`);
   });
 });

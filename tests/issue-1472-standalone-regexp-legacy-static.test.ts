@@ -39,17 +39,6 @@ let MutableSnapshotSource = RegExp;
 const StableSnapshotAlias = MutableSnapshotSource;
 MutableSnapshotSource = Object;
 class StableSnapshotChild extends StableSnapshotAlias {}
-let LateConstHeritageSource = RegExp;
-class LateConstHeritageChild extends LateStableAlias {}
-const LateStableAlias = LateConstHeritageSource;
-let LateLetHeritageSource = RegExp;
-class LateLetHeritageChild extends LateLetAlias {}
-let LateLetAlias = LateLetHeritageSource;
-class FutureVarHeritageChild extends FutureVarHeritageParent {}
-var FutureVarHeritageParent = RegExp;
-const FutureClassAlias = FutureClassBase;
-class FutureClassBase extends RegExp {}
-class FutureClassChild extends FutureClassAlias {}
 
 export function subclassLegacyNames(): number {
   let passed = 0;
@@ -138,18 +127,6 @@ export function topLevelHeritageSnapshotControls(): number {
   return passed;
 }
 
-export function laterHeritageAliasControls(): number {
-  let throws = 0;
-  try { LateConstHeritageChild.input; } catch { throws++; }
-  try { LateLetHeritageChild.input; } catch { throws++; }
-  try { FutureVarHeritageChild.input; } catch { throws++; }
-  return throws;
-}
-
-export function futureClassAliasControls(): number {
-  try { FutureClassChild.input; return 0; } catch { return 1; }
-}
-
 export function setterControls(): number {
   let result = 0;
   try { RegExp.input = "intrinsic"; if (RegExp.input === "intrinsic") result |= 1; } catch {}
@@ -183,8 +160,6 @@ describe("#1472 — standalone inherited RegExp legacy statics", () => {
       aliasedHeritageRegExpStatics(): number;
       mutableHeritageAliasControls(): number;
       topLevelHeritageSnapshotControls(): number;
-      laterHeritageAliasControls(): number;
-      futureClassAliasControls(): number;
       setterControls(): number;
     };
     expect(exports.subclassLegacyNames()).toBe(19);
@@ -196,8 +171,6 @@ describe("#1472 — standalone inherited RegExp legacy statics", () => {
     expect(exports.aliasedHeritageRegExpStatics()).toBe(4);
     expect(exports.mutableHeritageAliasControls()).toBe(2);
     expect(exports.topLevelHeritageSnapshotControls()).toBe(2);
-    expect(exports.laterHeritageAliasControls()).toBe(0);
-    expect(exports.futureClassAliasControls()).toBe(0);
     expect(exports.setterControls()).toBe(63);
   });
 

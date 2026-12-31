@@ -20,6 +20,7 @@ import {
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { BlockType, ValType } from "../types.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../try-table.js";
@@ -33,18 +34,14 @@ import {
   stringBuilderPresizedInitInstrs,
   stringBuilderReadInstrs,
 } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
-import type {
-  BackendEmitter,
-  BackendI32BitwiseOp,
-  BackendNumericConversionOp,
-  BackendScalarConstType,
-} from "./emitter.js";
+import type { BackendEmitter, BackendI32BitwiseOp, BackendNumericConversionOp } from "./emitter.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
   IrObjectStructLowering,
   IrRefCellLowering,
   IrUnionLowering,
+  IrVecLayout,
   IrVecLowering,
 } from "./handles.js";
 
@@ -155,7 +152,11 @@ export class NeutralEmitter implements BackendEmitter {
 
   // ---- vec (array) ----------------------------------------------------
 
-  emitVecLen(layout: IrVecLowering, out: LoweredInstr[]): void {
+  emitVecLen(layout: IrVecLayout, out: LoweredInstr[]): void {
+    if (layout.isBare) {
+      out.push({ op: "sequence.length" });
+      return;
+    }
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -163,7 +164,8 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitVecDataPtr(layout: IrVecLowering, out: LoweredInstr[]): void {
+  emitVecDataPtr(layout: IrVecLayout, out: LoweredInstr[]): void {
+    if (layout.isBare) return;
     out.push({
       op: "record.get",
       type: layout.vecStructTypeIdx,
@@ -171,7 +173,7 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
+  emitElemGet(layout: IrVecLayout, out: LoweredInstr[], inBounds?: true): void {
     const { kind } = layout.elementValType;
     const isPacked = kind === "i8" || kind === "i16";
     out.push({ op: isPacked ? "sequence.get_unsigned" : "sequence.get", type: layout.arrayTypeIdx, inBounds });
@@ -181,12 +183,32 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
+  }
+
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
     out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
   }
 
   emitBufferSet(array: number, out: LoweredInstr[]): void {
     out.push({ op: "sequence.set", type: array, inBounds: true });
+  }
+
+  emitBufferFill(type: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.fill", type });
+  }
+
+  emitBufferCopy(to: number, from: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.copy", to, from });
+  }
+
+  emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.matches", type, relation, direction });
   }
 
   emitMemory(instr: IrMemoryInstr, out: LoweredInstr[]): void {
@@ -205,10 +227,10 @@ export class NeutralEmitter implements BackendEmitter {
   // so stash it in `dataScratchLocal`, push the length, re-load the data ref,
   // then `struct.new`.
   emitVecNewFixed(
-    layout: IrVecLowering,
+    layout: IrVecLayout,
     count: number,
     capacity: number,
-    dataScratchLocal: number,
+    dataScratchLocal: number | undefined,
     out: LoweredInstr[],
   ): void {
     if (capacity === count) {
@@ -219,9 +241,11 @@ export class NeutralEmitter implements BackendEmitter {
     } else {
       throw new Error(`NeutralEmitter: vec capacity ${capacity} unsupported for logical length ${count}`);
     }
-    out.push({ op: "local.set", index: dataScratchLocal });
+    if (layout.isBare) return;
+    const data = dataScratchLocal!;
+    out.push({ op: "local.set", index: data });
     out.push({ op: "i32.const", value: count });
-    out.push({ op: "local.get", index: dataScratchLocal });
+    out.push({ op: "local.get", index: data });
     out.push({ op: "object.non_null" });
     out.push({ op: "record.new", type: layout.vecStructTypeIdx });
   }
@@ -256,8 +280,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
-  emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {
-    out.push(type === "f64" ? { op: "f64.const", value } : { op: "i32.const", value });
+  emitI32Const(value: number, out: LoweredInstr[]): void {
+    out.push({ op: "i32.const", value });
   }
 
   emitNumericConversion(op: BackendNumericConversionOp, out: LoweredInstr[]): void {
@@ -316,8 +340,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "br_if", depth });
   }
 
-  // ---- (a3) control-flow family (#1584 §2a). The bytecode backend realizes
-  // the same intent as JZ/JNZ/JMP + backpatch labels.
+  // ---- (a3) control-flow family (#1584 §2a).
   emitBlock(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "block", blockType, body });
   }
@@ -444,8 +467,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: layout.structTypeIdx, field: layout.capFieldIdx(index) });
   }
 
-  // ---- (a1) call family (#1584 §2a). The bytecode backend realizes the same
-  // intent as OP.CALL / OP.CALL_REF.
+  // ---- (a1) call family (#1584 §2a).
   emitCall(funcIdx: number, out: LoweredInstr[], prototypeMethod?: string): void {
     out.push({ op: "call", funcIdx, ...(prototypeMethod && { prototypeMethod }) });
   }
@@ -454,10 +476,14 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "function.call", type: funcTypeIdx });
   }
 
-  // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
-  // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
-  emitAggregateNew(layout: IrObjectStructLowering, _fieldCount: number, out: LoweredInstr[]): void {
-    out.push({ op: "record.new", type: layout.typeIdx });
+  // ---- (a2) struct/object family (#1584 §2a).
+  emitAggregateNew(
+    layout: IrObjectStructLowering,
+    _fieldCount: number,
+    out: LoweredInstr[],
+    isTemporary?: boolean,
+  ): void {
+    out.push({ op: "record.new", type: layout.typeIdx, ...(isTemporary && { isTemporary }) });
   }
 
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: LoweredInstr[]): void {
@@ -476,8 +502,7 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  // ---- (a4) try-throw family (#1584 §2a). The bytecode backend realizes the
-  // same intent as OP.THROW / OP.TRY_START+TRY_END + the exceptionTable.
+  // ---- (a4) try-throw family (#1584 §2a).
   emitThrow(tagIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "throw", tagIdx });
   }

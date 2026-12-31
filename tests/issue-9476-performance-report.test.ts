@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { Session } from "node:inspector/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PACKAGES } from "../scripts/package-modules/packages.mjs";
 import { compile } from "../src/index.js";
 import { withMeasuredTime } from "../src/ir/text/measured-time.js";
@@ -14,8 +14,6 @@ import type { PerformanceReport } from "../src/ir/text/performance-report.js";
 import { functionsOf } from "./helpers/slow-spots.js";
 
 // The path of every user, not the one that this repository's tests set (#9177).
-beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
-afterAll(() => void vi.unstubAllEnvs());
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PROGRAM = `interface Point {
@@ -159,10 +157,15 @@ describe("#9476 the command", () => {
     });
   it("writes the report beside the module, unless told not to", async () => {
     const [silent, usual] = ["silent", "usual"].map((name) => join(folder, name)) as [string, string];
-    const [off, on] = await Promise.all([command("-o", silent, "--no-performance-report"), command("-o", usual)]);
+    const [off, on] = await Promise.all([
+      command("--standalone", "-o", silent, "--no-performance-report"),
+      command("--standalone", "-o", usual),
+    ]);
     expect([off.status, on.status]).toEqual([0, 0]);
     expect(existsSync(join(silent, "app.performance.json"))).toBe(false);
-    expect(on.stdout).toMatch(/app\.performance\.json {2}\(1 of \d+ functions decide at run time/);
+    expect(on.stdout).toMatch(
+      /app\.performance\.json {2}\(types: \d+ % proven, \d+ % guessed, \d+ % dynamic; 1 of \d+ functions decide at run time/,
+    );
     expect(JSON.parse(readFileSync(join(usual, "app.performance.json"), "utf8")).functions[0].name).toBe("read");
   }, 60_000);
 

@@ -3,13 +3,14 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const subject = `
 function tag(obj) { return obj.tag; }
@@ -197,7 +198,7 @@ it("stores live own data and resumes ordinary Set once on mutation, reentry or k
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = emission.mock.calls.at(-1)?.[0];
+    const mod = lastEmitted(emission);
     if (!mod) throw Error("No captured standalone module");
     const plain = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(plain)).toEqual([]);

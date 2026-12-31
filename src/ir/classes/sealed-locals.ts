@@ -9,9 +9,10 @@ import { ts as api } from "../../ts-api.js";
 import { asVal } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import type { SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, fromContent, intoContent, valueType } from "./sealed-values.js";
+import { emptyContent, fromContent, intoContent, undefinedTest, valueType } from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -67,6 +68,29 @@ export function bindParameter(
   return { kind: "local", value: read, type: builder.typeOf(read) } as const;
 }
 
+/** A value, and what a slot for it holds. */
+interface StoredValue {
+  readonly value: IrValueId;
+  readonly storage: SlotStorage;
+}
+
+/**
+ * (#9547) A parameter that arrives as `given`, once its default is taken; `storage` holds it then. `lowerDynamicDefault`
+ * does this for a dynamic value, where neither the test nor the slot depends on a proven type.
+ */
+export function orDefault(
+  builder: IrFunctionBuilder,
+  given: StoredValue,
+  storage: SlotStorage,
+  makeDefault: () => IrValueId,
+): StoredValue {
+  const isMissing = undefinedTest(builder, given.value, given.storage);
+  const passed = (): IrValueId => intoContent(builder, given.value, storage);
+  const taken = (): IrValueId => intoContent(builder, makeDefault(), storage);
+  const content = isMissing === undefined ? passed() : builder.emitIfElseValue(isMissing, taken, passed, storage.type);
+  return { value: fromContent(builder, content, storage), storage };
+}
+
 /** The slot of a `var` without an initializer: empty, which is `undefined` where the program can see it. */
 export const declareEmptyLocal = (
   builder: IrFunctionBuilder,
@@ -106,7 +130,7 @@ export function parameterStorage(
 
 /**
  * (#9115) What the storage of a `var` that the entry of `body` binds holds: undefined until its first store. A cell has
- * no reference to a struct.
+ * no reference to a struct. `name` can be a function of `body` that hides a `var` around it.
  */
 export function hoistedVarStorage(
   name: string,
@@ -118,7 +142,10 @@ export function hoistedVarStorage(
 ): SlotStorage | undefined {
   const declarations = checker.resolveName(name, body, api.SymbolFlags.Variable, false)?.declarations ?? [];
   const isVar = (each: ts.Declaration): each is ts.VariableDeclaration =>
-    api.isVariableDeclaration(each) && api.isIdentifier(each.name) && !each.type;
+    api.isVariableDeclaration(each) &&
+    api.isIdentifier(each.name) &&
+    !each.type &&
+    enclosingFunctionBody(each) === body;
   if (declarations.length === 0 || !declarations.every(isVar) || hasOwnFrame(body.parent as ts.SignatureDeclaration))
     return undefined;
   const type = typeOfLocal(declarations[0]!);

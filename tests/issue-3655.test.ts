@@ -62,7 +62,7 @@ afterAll(() => {
 
 describe("#3655 — static CommonJS JSON modules", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("materializes nested JSON values with their JavaScript types", async () => {
+  it("materializes nested JSON values with their JavaScript types", async () => {
     const result = await compileProject(join(fixtureRoot, "entry.js"), {
       allowJs: true,
       target: "standalone",

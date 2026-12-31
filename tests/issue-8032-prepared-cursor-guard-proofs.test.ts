@@ -3,13 +3,14 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter, instrumentCursorProofs, type ForcedCursorMiss } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -132,7 +133,7 @@ async function compileScanner() {
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     for (const [i] of cases.entries()) run(mod, i);
-    return structuredClone(spy.mock.calls.at(-1)![0]);
+    return structuredClone(lastEmitted(spy)!);
   } finally {
     spy.mockRestore();
   }

@@ -40,8 +40,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");
@@ -318,6 +318,17 @@ describe("#3934 — test262-paths-match.sh mirrors the &test262-paths allowlist"
     const path = samplePath(pattern);
     expect(anchorRegex(pattern).test(path), `sample ${path} must match its own pattern`).toBe(true);
     expect(matcherVerdict(path)).toBe("true");
+  });
+
+  it("names files that exist, the same ones on both sides", () => {
+    const named = readFileSync(join(ROOT, "scripts/test262-paths-match.sh"), "utf8")
+      .split("is_test262_path() {")[1]!
+      .split("*) return 1")[0]!
+      .replace(/#.*/g, "")
+      .match(/[\w.-]+(?:\/[\w.*-]+)*\.\w+(?=[ )])/g)!;
+    const allowed = patterns.filter((pattern) => !pattern.includes("*"));
+    expect(named.filter((path) => !path.includes("*")).sort()).toEqual([...allowed].sort());
+    expect(allowed.filter((path) => !existsSync(join(ROOT, path)))).toEqual([]);
   });
 
   // Both sides must agree these are IRRELEVANT. The first five are the files

@@ -310,3 +310,12 @@ export function isTypeofOrDeleteOperand(node: ts.Identifier): boolean {
   const parent = outermostParenthesized(node).parent;
   return ts.isTypeOfExpression(parent) || ts.isDeleteExpression(parent);
 }
+
+/** A declaration that binds a single literal without looking anything up or running user code. */
+export function literalBindingType({ name, initializer }: ts.VariableDeclaration): "number" | "boolean" | undefined {
+  if (!ts.isIdentifier(name) || !initializer) return undefined;
+  if (ts.isNumericLiteral(initializer)) return "number";
+  if (initializer.kind === ts.SyntaxKind.TrueKeyword || initializer.kind === ts.SyntaxKind.FalseKeyword)
+    return "boolean";
+  return undefined;
+}

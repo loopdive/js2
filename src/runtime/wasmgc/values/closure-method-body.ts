@@ -2,6 +2,7 @@
 
 import { orProxyTest } from "./proxy-realm-bodies.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { copied } from "../../../wasm/model/instruction-builders.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
@@ -119,7 +120,7 @@ export function buildClosureInvocationBoundary(
     { op: "local.set", index: slots.previousExtras },
     buildStandardTryTable(
       { kind: "empty" },
-      [...structuredClone([...body]), { op: "local.set", index: slots.result, nativeInvocationResult: true }],
+      [...copied(body), { op: "local.set", index: slots.result, nativeInvocationResult: true }],
       [
         {
           kind: "catch",

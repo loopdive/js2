@@ -22,30 +22,11 @@ any other environment read it as the project directory (the hooks use
 `git remote -v` and follow the dispatch brief; pull requests always target the
 upstream `main`.
 
-## ⚠ IR migration: foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
+## ⚠ Foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
 
-**Applies to every session and agent working on the IR migration.**
-
-**The goal is measured on the Prepared whole-program path (decision of
-2026-11-16).** "IR-only" means a test passes under `TEST262_COMPILER_PATH=ir`
-(front door `wholeProgram: { kind: "prepared-program-required" }`), the figure
-the merge queue gates on for every edition through `gatedThrough`
-(`scripts/test262-current-edition.json`, ES2015: a pass → not-pass of those
-editions parks the PR, #7551, #8864) and CI measures daily for the whole corpus, which
-is what the site publishes and shows by default (#7537), plus the current
-edition's figure from the newest landed merge when that is newer, with its own
-commit and date (#7616). On 2026-11-16 that
-path passed no positive ES5 test: every test stops inside the shared harness
-prelude. It shares only `lowerFunctionAstToIr` with the ordinary pipeline, not
-the selector or the codegen-backed resolver, so a file with zero legacy units
-in the ordinary pipeline does not count. Current plan:
-`plan/issues/7354-prepared-path-harness-prelude-milestone.md`. New mechanisms
-are built as pure, backend-independent code that both pipelines ask.
-
-Background: until 2026-11-15 the working measure was ES5 files with zero legacy
-units in the ordinary pipeline. Narrow slices (one refusal label at a time)
-moved that from 17.5 % to about 19 % of 8,591 files: 2 to 55 files per slice,
-because almost every blocked file carries several reasons.
+Until 2026-11-15 the measure was the number of files without legacy units. Narrow
+slices (one refusal label at a time) moved it by 2 to 55 files each, because
+almost every blocked file carried several reasons.
 
 - **Build the mechanisms many files need, before narrow slices.** In order of
   measured size: function values and closures, object literals as open
@@ -54,15 +35,8 @@ because almost every blocked file carries several reasons.
 - **Measure before planning.** A yield number in a plan comes from a run on
   current main, with its date and head. An estimate is labelled as one. (On
   2026-11-15 a slice planned at +16 files delivered +2.)
-- **Do not over-orient on the legacy compiler.** Where it speeds the migration
-  or gives a better result, the IR chooses its own representation instead of
-  mirroring legacy's slot types, closure ABI or per-site special cases: for
-  example by owning a whole file, or by changing what standalone legacy stores
-  so the IR can share it. A legacy behaviour that is wrong is not preserved.
 - **What still holds:** standalone only; the IR code-quality rule above; no
-  regression in test verdicts or in a completed edition; JS-environment output
-  byte-identical while that lane exists; refuse at select, never claim a unit
-  and then withdraw it.
+  regression in test verdicts or in a completed edition.
 
 ## Hooks and ratchet gates — never skipped, always before the commit
 
@@ -134,10 +108,10 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   - **Still prefer file copies for a revert-and-measure (A/B) cycle** even when alone: the copies survive a crash, can be diffed, and let you flip back and forth without touching shared refs at all.
   - **The file-copy A/B pattern:**
     ```bash
-    cp src/codegen/peephole.ts .tmp/new.ts
-    git show HEAD:src/codegen/peephole.ts > .tmp/base.ts
-    cp .tmp/base.ts src/codegen/peephole.ts    # measure baseline
-    cp .tmp/new.ts  src/codegen/peephole.ts    # restore
+    cp src/ir/lower.ts .tmp/new.ts
+    git show HEAD:src/ir/lower.ts > .tmp/base.ts
+    cp .tmp/base.ts src/ir/lower.ts    # measure baseline
+    cp .tmp/new.ts  src/ir/lower.ts    # restore
     ```
   - **Capture `.tmp/base.ts` at the FIRST edit — the measurement rationale is
     stronger than the stash-safety one (2026-08-15, #2916/#4433 cross-audit).**
@@ -158,22 +132,29 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 ## Architecture Principles
 
-- **One native semantic core (#6708)** — every environment compiles with the same Wasm-native semantic core (`semanticProviders: "native-first"`, the default since S6). A JS environment adds only the value adapter (boundary wrappers), explicit platform capabilities, and named opt-in accelerators (`wasm:js-string`, host RegExp/Date/Intl — #6978). No new feature may depend on a host semantic import. The S6 `host-assisted` rollback is gone (#6979 S7-a): `semanticProviders: "host-assisted"`/`"auto"` and `nativeStrings: false` on the JS target are compile errors.
-- There is **no JS-host mode** any more, only environments: standalone/WASI (pure Wasm) and a JavaScript environment (same core + value adapter + capabilities + accelerators). The separate JS-host test262 lane was retired on 2026-10-12; its frozen snapshot is published by `scripts/preserve-frozen-host-baseline.mjs` and drawn as a background series on the conformance trend graph (#6979 S7-e). The accelerators are what remains of the old dual backends (#679 strings, #682 RegExp).
-- **Two orthogonal axes in codegen** (see #1527):
-  - **Backend lowering**: `src/codegen/` (WasmGC) vs `src/codegen-linear/` (linear memory). These are **alternatives, not one superseding the other** — the choice depends on target (browser/WasmGC vs WASI/linear) and tradeoffs. Both stay.
-  - **Front-end**: direct AST→Wasm (legacy, accumulated hacks) vs IR (`src/ir/`, typed representation). IR **replaces the hacks**; it does **not** compete with the backend choice. IR adopts AST node kinds step by step, only for parts that do not yet need to decide between linear and WasmGC lowering. IR-path failures currently demote to a warning channel (#2855 phases this fallback out).
-  - Full discussion: [docs/architecture/codegen-axes.md](docs/architecture/codegen-axes.md). Per-AST-kind adoption status: [plan/log/ir-adoption.md](plan/log/ir-adoption.md).
+- **One native semantic core (#6708).** No new feature may depend on a host
+  semantic import. The former JS environment and its host accelerators live
+  on the `js-host-mode` branch. A JavaScript caller of a standalone module can
+  still use a generated value bridge and supply explicit capabilities.
+- **One compiler, two backends.** The compiler prepares a typed IR program, and
+  both WasmGC and linear memory consume it. The older compiler was removed
+  (#8896); branch `direct-codegen` keeps its last version.
+  `--target wasi` selects WasmGC with WASI Preview 1. See the [compiler
+  tour](compiler.md#output-and-execution) and [codegen axes](architecture/codegen-axes.md).
 
 ## Project Structure
 
-- Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`, `src/codegen/type-coercion.ts`, `src/codegen/peephole.ts`
-- WIT generator: `src/wit-generator.ts` (TypeScript → WIT interface generation)
+- Follow [one compile](compiler.md#follow-one-compile) from
+  `src/ir-option/compile.ts` through `src/compiler/ir-program-driver.ts`
+  to `src/compiler/prepared-lowering.ts`.
 - Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration), `src/wasm-opt-path.ts` (which executable)
 - Tests: `tests/equivalence/` (main suite, a directory — gated by `scripts/equivalence-gate.mjs`), `tests/test262.test.ts` (conformance dashboard, non-failing)
 - Test262 runner: `tests/test262-runner.ts` — TEST_CATEGORIES list
-- Test262 runner (preferred): `pnpm run test:262` — vitest-based, auto-worktree, disk cache, default 3 forks. Use `TEST262_WORKERS=5` for solo runs (no dev agents).
-- Test262 runner history: `runs/index.json` is appended by the vitest runner after each run. `website/public/benchmarks/results/report.html` reads this for the trend graph.
+- To exercise the standalone IR path, set `TEST262_COMPILER_PATH=ir`
+  and `TEST262_TARGET=standalone` for `pnpm run test:262`. Check the
+  [runner](../scripts/run-test262-vitest.sh) log for the source tree used.
+  A dirty checkout or failed worktree creation can select the current tree.
+  See [Test262](../CONTRIBUTING.md#test262) and [result provenance](../STATUS.md#how-to-read-the-results).
 - Backlog: `plan/issues/backlog/backlog.md`
 - Sprints (rolling budget-window model, #2751): live work is tagged `sprint: current` and forms one long, priority-ordered, over-provisioned TaskList (auto-synced by `scripts/sync-current-tasklist.mjs`). A numbered `plan/issues/sprints/{N}.md` is the **frozen retrospective record** written by `scripts/freeze-sprint.mjs` at token-budget rollover (≥99% spent or ≤1h left): done `current` issues are re-tagged `sprint: {N}`, not-done ones roll forward as `current`. See `plan/issues/SCHEMA.md` and #2751.
 - Issues: **flat** at `plan/issues/<id>-<slug>.md` (#1616). The on-disk
@@ -256,38 +237,18 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 ## Key Patterns
 
-- `VOID_RESULT` sentinel in `src/codegen/shared.ts` — `InnerResult = ValType | null | typeof VOID_RESULT`
-- Ref cells for mutable closure captures — `struct (field $value (mut T))`
-- FunctionContext must include `labelMap: new Map()` and `isGenerator?: boolean` in all object literals
-- `as unknown as Instr` double-casts eliminated (#1095) — the `Instr` union now covers every emitted opcode (i64.store added) and the emitter's `default` case is a `never` exhaustiveness check, so a new union variant without an encoding case is a compile error. Prefer adding the op to the union over any cast; `as Instr` single-assertions remain for the few computed-`op` sites.
-- f64.promote_f32 IS now in the Instr union (added for Math.fround)
+- Prefer adding an opcode to the `Instr` union over any cast: the emitter's `default` case is a `never` exhaustiveness check (#1095).
 - `return_call` / `return_call_ref` for tail call optimization in return position
-- Peephole pass removes redundant `ref.as_non_null` after `ref.cast`
-- Native type annotations: `type i32 = number` → emits i32 locals and i32 arithmetic
-- `nativeStrings` compile option decouples WasmGC string arrays from fast mode (auto-enables for WASI and standalone; there is no `--nativeStrings` CLI flag — see CLI Flags)
 - **New codegen needing type info: use `ctx.oracle` (`src/checker/oracle.ts`), not the raw TS checker.** Raw `checker.getTypeAtLocation`/`ctxChecker` calls trip the oracle-ratchet gate (#1930/#3273) — 5+ independent PRs hit this same wall in one session (#3169/#3171/#3176/#3178/#3188) before landing, each needing the identical fix (route through `ctx.oracle.signatureOf`/equivalent, or grant `oracle-ratchet-allow:` only when the query genuinely needs raw `ts.Type` identity that the oracle can't express — e.g. a wasm-lowering `ValType` question, which is deliberately ABOVE what `ctx.oracle` can answer). Check the oracle's existing dispatch before reaching for `checker.*` directly.
-
-## Type Coercion (now in `src/codegen/type-coercion.ts`)
-
-- ref/ref_null → externref: use `extern.convert_any` (in coerceType)
-- f64 → externref: use `__box_number` import
-- i32 → externref: use `f64.convert_i32_s` + `__box_number`
-- null/undefined in f64 context: emit `f64.const 0` / `f64.const NaN` directly (avoids externref roundtrip)
-
-## addUnionImports
-
-- Late import addition shifts function indices — `addUnionImports` in `src/codegen/registry/imports.ts`
-- Must also shift `ctx.currentFunc.body` (the current function being compiled)
-- `body: []` in FunctionContext (NOT `body: func.body`) — shared references break savedBody/swap pattern
 
 ## Test262
 
 **Cadence (#7551, owner decision 2026-11-26; #7537, 2026-11-27).**
 
 - **Merge queue:** the required `merge shard reports` check runs test262 on
-  the IR path (`TEST262_COMPILER_PATH=ir`, standalone), for every
-  edition through `gatedThrough` (`scripts/test262-current-edition.json`, ES5
-  and ES2015, 48 shards, #8864).
+  the IR path (`TEST262_COMPILER_PATH=ir`, standalone) for every numbered ES
+  edition including the draft (`gatedThrough: "all"` in
+  `scripts/test262-current-edition.json`, 100 shards, #10335).
   - It diffs per test against the IR measurement of the group's base commit.
   - To move a test out of the edition on purpose, list it with a reason in
     `scripts/test262-edition-reclassified.json` in the same PR. Otherwise it
@@ -308,92 +269,37 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
       `scripts/lib/test262-timeout-watch.mjs`.
   - A crashed report or a failed baseline download is infra: the queue
     retries, nothing is parked.
-  - With no comparable baseline, the summary says "No baseline — not
-    compared". That happens on the first run, after an edition switch, or
-    after an eval-engine change.
+  - When the old baseline covers fewer editions or has expired, the queue
+    uses the protected pass history and full measurements of main. A gap
+    on the unchanged pin at the transition fails the check as infrastructure.
   - A push after a queue merge reuses the queue's measurement. A direct push
     measures again.
-- **Every push to main (#7537): the legacy lane's COMPLETED editions** (those
-  with `completed: true` in the ratchet baseline; ES5 today, 16 shards,
-  `completedChunks` in `scripts/test262-current-edition.json`). They are
-  checked after the merge, test by test, against the previous push's
-  measurement, with the same re-check and timeout rule. A push never
-  promotes.
-  - A confirmed new failure fails the push run: **main is red**, and stays
-    red while the rows fail (the completed rule is absolute).
-  - Phase 1 is **label and alarm only**. The PR the push merged gets
-    `post-merge-regression`. When the push carried several PRs, all of them
-    get `post-merge-regression-unattributed`.
-    - One comment on each, and one on #8775, posted by the separate
-      `post-merge test262 alarm (#7537)` job (the only job with write scopes;
-      it runs no measured code).
-    - A later push that only finds the same rows labels nothing.
-    - With no earlier measurement, the completed rule (every row passes but
-      the ratchet's exceptions) is the baseline: a failure still fails the
-      run, but no PR is labelled; one "not attributed" notice goes to #8775.
-    - The alarm trusts no number in the report: PR numbers must be merges on
-      main's history, and a repeat's origin is re-read from the baseline run.
-  - **The lead reverts by hand, after 24 h:** the author has 24 h from the
-    label for a fix-forward PR. After that, if the latest push run on main
-    still fails the rows, the lead opens a plain revert PR through the queue.
-    Nothing reverts automatically.
-  - The lead records each incident (real or false positive) in
-    `plan/issues/7537-ci-test262-current-edition-scope.md`; after one week the
-    owner decides whether to automate the revert.
+- **After a merge:** `test262-protected.yml` measures the ever-green tests
+  outside the gated editions (#8864). A confirmed loss there, or a timeout that
+  the queue's measurement confirms, labels the merged PR
+  `post-merge-regression` (`-unattributed` when several PRs are in range) and
+  posts one comment on each and one on #8775. **The lead reverts by hand, after
+  24 h**, if no fix-forward PR landed. Nothing reverts automatically.
 - **Daily (schedule, 21:17 UTC; it fires hours late, measured 6.2–10.3 h on
-  the old 02:23 slot) and dispatch:**
-  the full legacy matrix runs with its gates (high-water floor, edition
-  ratchet, #1897 guard), then baseline promotion, plus the full-corpus IR
-  measurement. Both matrices are capped at `max-parallel: 20`, so the queue
-  keeps runners.
-  - A regression in the legacy lane, or in another edition, is therefore
-    **detected after the fact, not blocked**. The scheduled run fails, and its
-    summary names the commits merged since the last green full run (daily or
-    `full_run` dispatch).
-  - Landing-page and baseline numbers are as of the last green daily run.
+  the old 02:23 slot) and dispatch:** the full corpus, at
+  `max-parallel: 100`. The job `check the full IR
+  measurement` applies the high-water floor and the edition ratchet.
+  - A regression it finds is **detected after the fact, not blocked**: the run
+    fails and names the edition.
   - **Before a release, dispatch the full run by hand
-    (`gh workflow run test262-sharded.yml --ref main -f full_run=true`); it must be green.** `full_run` runs exactly what the daily schedule runs. Do not add `compiler_path_measurement=true`: that is IR only.
-  - `refresh-baseline.yml` is dispatch-only. **Nothing forces a baseline
-    refresh automatically.** A floor older than 48 h (the day plus the worst
-    measured start delay plus run time) fails `baseline-floor-staleness-alert.yml` loudly,
-    with the age and the last green full run, and that is all it does. Its
-    auto-heal was removed (owner decision 2026-11-26), because after a failed
-    run it would bank the regression. A forced refresh is a manual dispatch.
+    (`gh workflow run test262-sharded.yml --ref main`); it must be green.**
   - Known limit: an infrastructure failure in the queue gate (baseline
     download, report crash) is retried by the queue without a cap; there is
     no retry counter.
-- **Rollback:** this is the gate only; the alert-only staleness rule stays.
-  A plain `git revert` of the Part B commits conflicts. Instead, restore the
-  gate's files from the last Part A commit `27a77da585`. The exact
-  `git checkout` command is in `docs/ci-policy.md` ("The merge-queue test262
-  gate").
 
-**Corrected:** the JS-host test262 lane no longer runs (`if: false # JS-host
-Test262 is retired` in `test262-sharded.yml`); this paragraph is kept for the
-linked-oracle mechanism and the scheduled audit only.
-
-**The authoritative host oracle is the LINKED harness (#3451 slice 6, oracle
-v14, 2026-09-17).** CI's host (`gc`) shards run `TEST262_ORACLE_MODE=linked`:
-the harness prefix is compiled once per include-set and each test body is
-linked against it, so published host verdicts carry `oracle_lane:
-linked-harness`. The honest whole-assembly lane is kept as the **scheduled
-audit** (`test262-honest-audit`, nightly cron / `honest_audit=true` dispatch) —
-never required, never in the merge queue. Standalone is untouched (the linked
-oracle is host-only). Measured before flipping: 98.15 % agreement, net −57
-passes (#6486 P3e, run 35178155322).
-
-- **Local runs stay honest** — `scripts/run-test262-vitest.sh` leaves the flag
-  unset, so `pnpm run test:262` measures the audit lane. Reproduce a CI verdict
-  with `TEST262_ORACLE_MODE=linked pnpm run test:262`; a local/CI disagreement
-  on ~1.85 % of rows is expected, not automatically a bug.
-- test262.test.ts has no assertions — all vitest tests pass; conformance is tracked via report
+- Conformance is read from the report: the vitest tests have no assertions.
 - Skip filters — **verified against `tests/test262-runner.ts` on 2026-07-26 (#24); this is now the
   complete list, not a historical one.** `shouldSkip` skips exactly:
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set — compiler hangs)
   - `language/import/import-defer/` (proposal, no harness), off the IR path only (#9306)
   - anything `classifyTestScope` calls a **proposal**, unless `TEST262_INCLUDE_PROPOSALS=1`
-  - one **feature** skip only: `IsHTMLDDA`. (`top-level-await` was listed here
+  - no **feature** (#9722: `IsHTMLDDA` runs too). (`top-level-await` was listed here
     until 2026-08-15 but is NOT skipped — `shouldSkip` has no such branch;
     `tests/test262-runner.ts` ~L3269 explicitly HANDLES those files via the
     #1612 synchronous TLA wrapper, so they run and count. The stale line
@@ -417,8 +323,10 @@ passes (#6486 P3e, run 35178155322).
 
 | File                                                      | Lives in                    | Authoritative for                                                                                                          | Refreshed by                                                           | Validated by                                                                                                                                              |
 | --------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `benchmarks/results/test262-current.json`                 | main repo (committed, ~kB)  | landing-page summary, pass/total badges — **as of the last green daily run** (#7537)                                        | `test262-sharded.yml` `promote-baseline` job (daily schedule, after the legacy gates pass; #7537)  | (none)                                                                                                                                                    |
-| `test262-current.jsonl` (in `loopdive/js2wasm-baselines`) | separate repo               | daily legacy-lane regression baseline (no longer a merge-queue gate, #7551); `dev-self-merge` Step 4 bucket-by-path regression analysis (#1528) | `test262-sharded.yml` `promote-baseline` job (daily schedule; #7537)    | `pnpm run test:262:validate-baseline` spot-checks 50 random `pass` entries against HEAD (#1218) — a manual tool, not a per-PR workflow and not a required check (`docs/ci-policy.md`) |
+| `test262-ir-standalone-measurement` (artifact of `test262-sharded.yml`) | GitHub Actions | the full corpus: the site's figures, the high-water mark, the conformance numbers | the daily run or a dispatch | `check the full IR measurement` |
+| `test262-ir-standalone-edition-measurement` (artifact) | GitHub Actions | the merge queue's baseline for the gated editions | every queue run | `merge shard reports` |
+| `benchmarks/results/test262-standalone-highwater.json` | main repo (committed) | the standalone pass-count floor; the conformance line in the docs | `baseline-summary-sync.yml`, hourly | `check the full IR measurement` |
+| `benchmarks/results/test262-current.json`, `test262-standalone-current.json`, the `test262-*` files of `loopdive/js2wasm-baselines` | main repo / separate repo | the last results of the removed compiler, frozen (#8896) | nothing | (none) |
 | `benchmarks/results/playground-benchmark-sidebar.json`    | main repo (committed, ~1KB) | landing-page sidebar wasm/js perf chart; `benchmark-refresh.yml` regression diff baseline                                  | `benchmark-refresh.yml` auto-commit step on every push to main (#1216) | (none)                                                                                                                                                    |
 | `benchmarks/results/npm-compat.json` (+ `-perf`, `-history`, and the `website/public/` twins) | main repo (committed) | the whole `npm-compat.html` dashboard — every package card's compile/validate, tests and perf | `npm-compat-refresh.yml` on every push to main, 6h cron backstop (#3988); promotes via a **PR on `ci/npm-compat-refresh`**, not a direct push | pre-promote check in that workflow: refuses to publish <20 packages or entries missing `name`/`compile` |
 
@@ -444,7 +352,7 @@ deferrals until a push landed in a live group anyway. The artifact diff touches
 nothing on the `&test262-paths` anchor, so the PR's merge group skips the shard
 matrix — **never add `package.json`, `pnpm-lock.yaml` or any source file to that
 branch.** The gate script stays for `benchmark-refresh.yml` and
-`refresh-baseline.yml`, which still push directly. See `docs/ci-policy.md`.
+`baseline-summary-sync.yml`, which push directly. See `docs/ci-policy.md`.
 
 **The refresh job is ~24 min — LONGER than the interval between merges to main.
 That is load-bearing for anything you change about it (#3988).** Its first cut
@@ -563,55 +471,6 @@ lower bound, so it can never cause a false failure.
 `tests/test262-edition-ratchet.test.ts` asserts the gate FAILS when it should,
 not just that it passes — including the count-neutral swap case.
 
-## IR Fallback Budget (#1376) — being phased out (#2855)
-
-The IR retirement gate `pnpm run check:ir-fallbacks` walks every `.ts` file
-under `website/playground/examples/` with `trackFallbacks: true` and aggregates
-rejection reasons against `scripts/ir-fallback-baseline.json`. CI fails when
-any **unintended** bucket grows.
-
-**Direction**: this budget is a transitional safety net, not a permanent
-ceiling. #2855 prioritises ratcheting the unintended buckets down so the
-IR path becomes the only path for the affected node kinds. A bucket reaching
-zero in `scripts/ir-fallback-baseline.json` is **necessary but not sufficient**
-to add its reason to `STRICT_IR_REASONS` in `src/codegen/index.ts` (#3341): the
-baseline is measured on the playground corpus only, and most rejection reasons
-describe constructs the IR may legitimately decline, which the legacy path must
-still catch — promoting one would turn a legitimate fallback into a hard compile
-error. A reason is promoted only once it is genuinely unreachable (the IR always
-claims and lowers that construct, so a rejection is a bug). The set is empty
-today; the bar and the promotion order are the comment above it, and post-claim
-codes are the promotion vector that works. Per-bucket ownership + target dates
-live in `plan/log/ir-adoption.md`.
-
-| Reason                       | Category   | Reduces with                         |
-| ---------------------------- | ---------- | ------------------------------------ |
-| `body-shape-rejected`        | unintended | #1370 (class methods), #1373 (async) |
-| `external-call`              | unintended | #1371 (whitelist Math.\* / parseInt) |
-| `call-graph-closure`         | unintended | #1370, #1373                         |
-| `param-shape-rejected`       | unintended | #1372 (destructuring params)         |
-| `param-type-not-resolvable`  | unintended | better TypeMap propagation           |
-| `return-type-not-resolvable` | unintended | better TypeMap propagation           |
-| `type-resolution-failure`    | unintended | better TypeMap propagation           |
-| `async-generator`            | deferred   | (out of scope long-term)             |
-| `deferred-feature`           | deferred   | (eval / Proxy / with — wont-fix)     |
-| `type-parameters`            | deferred   | (generics specialisation, future)    |
-| `non-export-modifier`        | deferred   | (`async` / declare-only — narrow)    |
-| `unnamed`                    | deferred   | (anonymous default exports)          |
-
-Refresh the baseline on PRs that intentionally retire a bypass:
-
-```bash
-pnpm run check:ir-fallbacks -- --update
-git add scripts/ir-fallback-baseline.json
-```
-
-**Ratchet** (#2855): `pnpm run check:ir-fallbacks -- --update-on-decrease`
-auto-writes the new (lower) counts to `scripts/ir-fallback-baseline.json`
-when a PR shrinks any unintended bucket. Growth still fails. The
-post-merge CI job is the intended caller of this mode so improvements
-bank automatically; use `--verbose` on either mode to print the per-file
-rejection breakdown.
 
 ## Team & Workflow
 
@@ -621,7 +480,7 @@ the implementation itself is done by an Opus subagent working from that plan.**
 Fable writes plans (measurements, exact functions/files, order-preservation
 constraints, acceptance criteria); Opus implements and validates against them.
 
-See [plan/method/team-setup.md](plan/method/team-setup.md) for full team config, roles, memory budget, communication protocol, and merge lessons. Agent preferences and rules are in `.claude/memory/` (MEMORY.md index).
+See [plan/method/team-setup.md](../plan/method/team-setup.md) for full team config, roles, memory budget, communication protocol, and merge lessons. Agent preferences and rules are in `.claude/memory/` (MEMORY.md index).
 
 **Checklists** (read at the right moment, not at spawn time):
 
@@ -754,7 +613,7 @@ The shepherd owns the queue end-to-end:
 
 - **Sweep** `gh pr list -R loopdive/js2 --state open` every loop.
 - **One-shot enqueue** every CLEAN, non-`hold`, non-draft PR not already in the queue, via the GraphQL `enqueuePullRequest` mutation with the **user PAT** (NOT `GITHUB_TOKEN`, which suppresses the `merge_group` event; NOT `gh pr merge --auto`, which silently no-ops on an already-green `CLEAN` PR). Verify the PR appears in the queue. **NEVER re-enqueue** — a single one-shot enqueue per PR. Re-adding a PR **that is in the in-flight merge group** cancels its run; appending a not-yet-queued PR to the tail is safe (re-verified 2026-08-02 — see `project_merge_queue_requeue_cancels_run`). A re-enqueue *loop* on the head is the hazard.
-- **Check every open PR's checks every sweep, not just enqueue candidates (#3121 gap).** A dev correctly goes quiet in CI-wait per its own protocol; if CI resolves (pass OR fail) while it's idle, nothing wakes it back up — a fire-and-forget background watcher inside a dev's own turn does not reliably survive that dev's session going idle. Don't treat "not CLEAN" as "not my problem": `BEHIND`/`BLOCKED` with no failing check is legitimately "wait for auto-refresh," but any PR with a `FAILURE`-conclusion required check is a real finding. If it's not your own PR, diagnose (fetch the job log, name the specific gate + file) and message the owning dev directly with the fix — don't fix it in their branch yourself, and don't just skip it either. This was caught manually by the tech lead on 2026-07-16 after #3114/#3115/#3118 sat failing, unnoticed, for a while.
+- **Check every open PR's checks every sweep, not just enqueue candidates (#3121 gap).** A dev does not wait for CI; if a check fails while it is idle and it has no subscription to the PR, nothing wakes it up. Don't treat "not CLEAN" as "not my problem": `BEHIND`/`BLOCKED` with no failing check is legitimately "wait for auto-refresh," but any PR with a `FAILURE`-conclusion required check is a real finding. If it's not your own PR, diagnose (fetch the job log, name the specific gate + file) and message the owning dev directly with the fix — don't fix it in their branch yourself, and don't just skip it either. This was caught manually by the tech lead on 2026-07-16 after #3114/#3115/#3118 sat failing, unnoticed, for a while.
 - **Monitor `merge_group` results** and handle parks/ejections per the auto-park rules below.
 - **Escalate real regressions** to the lead (regressions >10, single bucket >50, or a genuine merged-baseline regression behind a bot park-hold); ordinary drift/flake is the shepherd's to resolve, not an escalation.
 
@@ -762,7 +621,7 @@ The lead steps in only on the shepherd's escalations, and runs the sweep itself 
 
 #### Auto-park handling rules (`auto-park-bot:merge-group-failure`)
 
-When **`github-actions[bot]`** adds a `hold` label together with an **`auto-park-bot:merge-group-failure`** comment, that marks a **REAL merged-baseline regression** caught only in the `merge_group` re-validation (test262 "merge shard reports" — since #7551 the IR current-edition per-test gate, whose regressed tests the comment lists — / `quality`) — a class of failure that **PR-level checks DO NOT catch** (the PR was green). Treat a bot park-hold as a signal of a genuine regression, not noise:
+When **`github-actions[bot]`** adds a `hold` label together with an **`auto-park-bot:merge-group-failure`** comment, that marks a **REAL merged-baseline regression** caught only in the `merge_group` re-validation (test262 "merge shard reports" — the per-test gate for every numbered ES edition, whose regressed tests the comment lists — / `quality`) — a class of failure that **PR-level checks DO NOT catch** (the PR was green). Treat a bot park-hold as a signal of a genuine regression, not noise:
 
 - **(a) NEVER remove a bot park-hold without first diagnosing the cited failed run.** Read the run the comment points at and identify the failing gate before touching the label.
 - **(b) A bot park-hold is NOT a dev's own manual label — don't conflate the two.** A dev's own `hold` (a deliberate WIP/do-not-merge pause it set) is different from a bot park-hold (an automated regression flag). Removing a bot park-hold thinking it was your own manual label re-admits a regressing PR (a dev did exactly this on #1960 — removed the bot's park-hold believing it was its own).
@@ -783,7 +642,7 @@ Sprint planning is a collaborative process, not a solo tech lead activity:
 
 ### Agent work dispatch
 
-- **Two lanes run concurrently — partition the queue + gate every dispatch ([plan/method/lane-partition.md](plan/method/lane-partition.md)).** The queue is split by goal (Lane A = lead/opus: runtime-eval, error-model, dogfood, core-semantics, **all CI/infra/pipeline**; Lane B = fable/porffor: backend-agnostic-ir, ir-full-coverage, Porffor #3288, value-rep, standalone-gap #2860; broad goals = claim-first-wins). **Before dispatching ANY agent on #N, run `node scripts/pre-dispatch-gate.mjs <N>`** (exit 0 clear / 1 STOP / 2 caution). It checks merged-ness from the issue FILE on main, open PRs, the `origin/issue-assignments` claim ref, issues that CITE #N, and — the check the hand-run version lacked — **issues that share #N's distinctive title terms**, plus those issues' own claims. Any BLOCKER ⇒ adopt/close/route, do NOT start a parallel impl.
+- **Two lanes run concurrently — partition the queue + gate every dispatch ([plan/method/lane-partition.md](../plan/method/lane-partition.md)).** The queue is split by goal (Lane A = lead/opus: runtime-eval, error-model, dogfood, core-semantics, **all CI/infra/pipeline**; Lane B = fable/porffor: backend-agnostic-ir, ir-full-coverage, Porffor #3288, value-rep, standalone-gap #2860; broad goals = claim-first-wins). **Before dispatching ANY agent on #N, run `node scripts/pre-dispatch-gate.mjs <N>`** (exit 0 clear / 1 STOP / 2 caution). It checks merged-ness from the issue FILE on main, open PRs, the `origin/issue-assignments` claim ref, issues that CITE #N, and — the check the hand-run version lacked — **issues that share #N's distinctive title terms**, plus those issues' own claims. Any BLOCKER ⇒ adopt/close/route, do NOT start a parallel impl.
   - **Do NOT rely on `git log --grep="#N"` alone.** PR numbers and issue ids share ONE sequence, so it matches `Merge pull request #N` and reads as "already merged" when it is not (hit 2026-07-25 on #3571).
   - **It caught nothing that day because the old gate could not.** All three hand checks PASSED for #3571 while #3603's S1 slice was the same work, actively claimed by another lane — overlap by _idiom_, not by id, with neither issue citing the other.
   - **REMAINING BLIND SPOT the script cannot close:** a lane that has started but not yet claimed or pushed leaves no trace in main, open PRs, or the claim ref. **Claim at DISPATCH time** (`claim-issue.mjs <id> <agent> --branch <b>`), not at first push, or the next dispatcher is unprotected. `claim-issue.mjs` exit 0 is advisory (shared slug). Where the environment pushes to a personal fork, push there so GitHub rejects dup PRs. This is the fix for the 2026-07-17 duplication (#3310/#3311/#3341/#3308 re-implemented by both lanes).
@@ -799,8 +658,8 @@ Sprint planning is a collaborative process, not a solo tech lead activity:
 - **Dev self-check, then stand down — the SERVER-SIDE workflow enqueues (#2786)**: the gate is GitHub's checks API, not any committed feed. When the PR's **required checks are all green or skipped** — on a PR only `cla-check` and the cheap gate really run, see the #7558 bullet below — (`gh pr checks <N>` / `gh pr view <N> --json statusCheckRollup,mergeStateStatus,isDraft,labels` — authoritative list in `docs/ci-policy.md` §7 — **six**, re-verify with `gh api repos/loopdive/js2/rules/branches/main --jq '[.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context]'`: `cheap gate (main-ancestor + lint)`, `quality`, `merge shard reports`, plus `equivalence-gate`, `check for test262 regressions`, `cla-check`; `linear-tests` is NOT required, #3934), `mergeStateStatus == CLEAN`, the PR is not a draft and carries no `hold` label — the dev marks the task completed and **stands down. The dev does NOT enqueue.** The single enqueuer is now the server-side `.github/workflows/auto-enqueue.yml` (`scripts/enqueue-green-prs.mjs`): its `workflow_run`-on-completion trigger fires right after the required-check workflows finish, and with the grace window now **0** (#2786) it enqueues every just-green PR within ~one workflow-startup — without depending on any agent surviving. **Why the change:** the old "dev self-enqueue once" model relied on a backgrounded CI watcher that **died with the dev process** on stand-down, so green PRs stranded un-enqueued (#2225, #2247). Moving enqueue to the GitHub Actions workflow — the one actor that is long-lived and outside agent lifecycle — closes that hole. The merge queue still re-validates required checks on the merged state (`merge_group`), and `auto-park` (#2547) `hold`-labels any PR that fails the re-run. **NEVER enqueue or re-enqueue from a dev/agent** — re-enqueue **loops** on the queue head caused the ~3.5h cancellation churn of 2026-06-20 (re-adding the PR that is in the in-flight group rebuilds it and CANCELS its run; the workflow that drove that loop has since been deleted — memory `project_merge_queue_requeue_cancels_run`, re-verified 2026-08-02); the workflow's single trailing-add never loops. See `.claude/skills/dev-self-merge/SKILL.md`. **Backstops (not the mechanism):** the workflow's ~30-min cron and the tech lead's per-loop open-PR sweep catch the rare stray the responsive run misses (e.g. a PR the queue dropped on main-advance). Manual `node scripts/enqueue-green-prs.mjs` forces a sweep now. Drafts and PRs labelled `hold`/`do-not-merge`/`wip` are never auto-enqueued. **Security:** the workflow's author-trust gate is now load-bearing — it enqueues only OWNER/MEMBER/COLLABORATOR PRs; external-contributor PRs require a deliberate maintainer enqueue plus a green `cla-check`.
 - **The per-PR CI status feed (one JSON file per PR under a .claude/ci-status directory) is RETIRED and was deleted in #6796 — do not look for it, wait on it, or gate on it.** Its three writer workflows (ci-status-feed, ci-status-basic, ci-status-pending) were `workflow_dispatch`-only stubs and were deleted with it; the newest feed file had been from the PR-471 era and the directory was last touched 2026-07-05. A current PR will NEVER get a feed file — treating its absence as "CI still in flight" strands you forever. Query the checks API directly (`gh pr checks <N>`, `gh pr view <N> --json statusCheckRollup,mergeStateStatus`).
 - **A green PR proves almost nothing — the merge queue is the only gate (#7558).** On `pull_request` only `cla-check` and `cheap gate (main-ancestor + lint)` (typecheck + lint, and only when a test262-sharded path changed — otherwise it is a green stub) really run, plus `issue-tests.yml` when its own machinery changes; `quality` and `equivalence-gate` report `skipped` (ci.yml's two root jobs carry `if: github.event_name != 'pull_request'`), and `merge shard reports` / `check for test262 regressions` are the green no-ops below. A PR is therefore enqueue-eligible within ~2 minutes; everything else runs in `merge_group`, and a failure there auto-parks the PR with `hold`. `quality` only aggregates the parallel `quality-lane (<lane>)` matrix jobs (#7563): read the red lane's log, not `quality`'s.
-- **PR-level `check for test262 regressions` (and `merge shard reports`) green is a DESIGNED no-op on `pull_request` — NOT conformance evidence.** No test262 runs on a PR (#2519 slim-down), so on a PR both jobs green-skip. Never read a green PR-level regression check as "this PR causes no regressions". Since #7551 the queue's test262 gate is the **IR current-edition per-test diff** in `merge shard reports`, run in the **`merge_group` re-validation on the merged state**; the legacy-lane gates (standalone floor/net #1897/#2097, edition ratchet) run in the **daily** full run, and the completed-edition check on every push to main (#7537), and catch other regressions after the fact (see "Test262 → Cadence"). `check for test262 regressions` is a no-op in every event (its gates are host-only; cleanup #7552). That is why `auto-park` (#2547) exists and why a fully-green PR can still fail the queue and be parked with a bot `hold` label.
-- **Silence vs. pings is the dev health signal.** A dev correctly waiting on CI runs a **background watcher** and goes quiet (see `developer.md` CI-wait protocol) — silence is the healthy state, do NOT poke a silent dev. By contrast, **repeated `idle_notification` pings mean the opposite**: a dev with no background watcher idling in-context, or one wedged (e.g. a tool-param failure loop). Treat a stream of idle pings as an escalation/health signal — redirect to unowned work, send `shutdown_request` if idle, or recognize a wedged agent (it pings but can't ack shutdown; clears on lead-session end). Don't mistake an agent waiting on an already-merged PR for one doing work — reconcile the TaskList (`completed` on merge) so it learns its PR landed.
+- **PR-level `check for test262 regressions` (and `merge shard reports`) green is a DESIGNED no-op on `pull_request` — NOT conformance evidence.** No test262 runs on a PR (#2519 slim-down), so on a PR both jobs green-skip. Never read a green PR-level regression check as "this PR causes no regressions". Since #7551 the queue's test262 gate is the **IR per-test diff for all numbered ES editions** in `merge shard reports`, run in the **`merge_group` re-validation on the merged state**; the legacy-lane gates (standalone floor/net #1897/#2097, edition ratchet) run in the **daily** full run, and the completed-edition check on every push to main (#7537), and catch other regressions after the fact (see "Test262 → Cadence"). `check for test262 regressions` is a no-op in every event (its gates are host-only; cleanup #7552). That is why `auto-park` (#2547) exists and why a fully-green PR can still fail the queue and be parked with a bot `hold` label.
+- **Silence vs. pings is the dev health signal.** A dev with an open PR works on its next task and does not poll (see `/dev-self-merge`, "After you open the PR") — silence is the healthy state, do NOT poke a silent dev. By contrast, **repeated `idle_notification` pings mean the opposite**: a dev idling in-context, or one wedged (e.g. a tool-param failure loop). Treat a stream of idle pings as an escalation/health signal — redirect to unowned work, send `shutdown_request` if idle, or recognize a wedged agent (it pings but can't ack shutdown; clears on lead-session end). Don't mistake an agent waiting on an already-merged PR for one doing work — reconcile the TaskList (`completed` on merge) so it learns its PR landed.
 - **Devs contact tech lead for**: TaskList empty, blocked >30 min, CI ESCALATE result (immediately — do not wait to be asked), net < 0 result.
 - Dev agents do NOT run full test262 locally — scoped checks only, CI validates conformance.
 
@@ -929,7 +788,7 @@ instead of opening another**. Only open a new docs PR when none is open.
   or scan open PR titles for a docs prefix. If you cannot reach `gh`, ask the
   tech lead rather than opening a speculative second PR.
 
-**Authoritative ruleset**: see [`docs/ci-policy.md`](docs/ci-policy.md) for
+**Authoritative ruleset**: see [`docs/ci-policy.md`](ci-policy.md) for
 the required-checks list, reviewer rules, force-push policy, linear-history
 mode, and the admin script (`scripts/enable-branch-protection.sh`) that
 applies them. Required checks today are **six** (`docs/ci-policy.md` §7):

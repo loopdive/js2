@@ -1,14 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9496) A read of a literal key from a wide record, by its slot (`wide-record-places.ts`).
-import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  block,
+  localSlotTable,
+  nullableRef,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { trainOwnRead } from "./wide-field-training.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { arrayMethodNames } from "./realm-feature-groups.js";
+import { SIZED_COLLECTIONS, nativeCollectionMembers } from "../../../shared/contracts/keyed-collections.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { sameLocal } from "./operand-start.js";
-import { block, hashedKey, readBody } from "./wide-record-access.js";
-import { loadWideValue, type WideLayout } from "./wide-record-layout.js";
-import { type GeneralAccess, placeAccess, type PlacedAccess } from "./wide-record-places.js";
+import { hashedKey, readBody } from "./wide-record-access.js";
+import { type WideLayout } from "./wide-record-layout.js";
+import { loadRow } from "./wide-record-values.js";
+import {
+  cachedRows,
+  type GeneralAccess,
+  loadWideRecord,
+  placeAccess,
+  type PlacedAccess,
+} from "./wide-record-places.js";
+import { firstTableRead, tableKeyRead } from "./wide-record-tables.js";
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
 interface GeneralRead extends GeneralAccess {
@@ -17,45 +33,102 @@ interface GeneralRead extends GeneralAccess {
 
 const [OBJECT, KEY, KEY_PLACE] = [0, 1, 2];
 
+// Only choose where to probe. A catalog name does not prove that the prototype or method is original.
+const collectionMethods = new Set<string>(
+  SIZED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
+);
+
 /** (object, key, place): Get of a literal key. */
-export function wideKeyReader(
+function wideKeyReader(d: WideLayout, typeIdx: number, slow: number, method = false): WasmFunction<NeutralInstr> {
+  const table = firstTableRead(d, KEY_PLACE, method);
+  const first = KEY_PLACE + 1 + table.locals.length;
+  const { at, locals } = localSlotTable(first, {
+    owner: { name: "wide", type: nullableRef(d.record) },
+    shape: { name: "shape", type: nullableRef(d.shape) },
+  });
+  const rows = cachedRows(d, KEY_PLACE, first + locals.length, at.shape);
+  return {
+    name: method ? "__read_collection_method" : "__read_wide_key",
+    typeIdx,
+    exported: false,
+    locals: [...table.locals, ...locals, ...rows.locals],
+    body: [
+      table.body,
+      block([
+        ...loadWideRecord(d, at.owner, at.shape),
+        ...rows.tryRows([
+          ...loadRow(d, at.owner, [get(rows.row)]),
+          ...trainOwnRead(d, KEY_PLACE, OBJECT),
+          { op: "return" },
+        ]),
+      ]),
+      get(OBJECT),
+      get(KEY),
+      get(KEY_PLACE),
+      { op: "return_call", funcIdx: slow },
+    ],
+  };
+}
+
+/** Keep the general getter and the full shape search out of the first probe's frame. */
+export function wideKeyFallback(
   d: WideLayout,
   typeIdx: number,
   calls: { readonly slot: number; readonly get: number },
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals, body, trySlots, remember } = placeAccess(d, KEY_PLACE);
+  const { at, locals, body, remember } = placeAccess(d, KEY_PLACE);
   const ask = (funcIdx: number): NeutralInstr[] => [
     get(OBJECT),
     get(KEY),
     general.kind === "fused" ? n(0) : get(OBJECT),
     { op: "call", funcIdx },
   ];
+  const table = tableKeyRead(d, 3 + locals.length);
+  const access = { kind: "get", get: calls.get, receiver: OBJECT } as const;
   return {
-    name: "__read_wide_key",
+    name: "__module_cold_chunk_wide_key",
     typeIdx,
     exported: false,
-    locals,
+    locals: [...locals, ...table.locals],
     body: body(
       [
-        ...trySlots([...loadWideValue(d, at.owner, at.slot), { op: "return" }]),
         block([
           ...guardLiveRecord(d, OBJECT, at.owner),
           ...hashedKey(d, at),
-          ...readBody(d, at, calls, { kind: "get", get: calls.get, receiver: OBJECT }, remember),
+          ...readBody(d, at, calls, access, {
+            found: remember,
+            loaded: trainOwnRead(d, KEY_PLACE, OBJECT),
+            ...table.inherited,
+          }),
         ]),
       ],
       ask(general.index),
-      ask(general.ordinary),
+      [table.body, ...ask(general.ordinary)],
     ),
   };
 }
 
-export const placedRead = ({ kind, index }: GeneralRead, withPlace: number): PlacedAccess => ({
+export const placedRead = (
+  d: WideLayout,
+  { kind, index }: GeneralRead,
+  type: number,
+  slow: number,
+  append: (fn: WasmFunction<NeutralInstr>) => number,
+): PlacedAccess => ({
+  kind: "read",
   index,
-  withPlace,
-  keyOf(ops, i) {
-    const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
-    return (kind === "fused" ? last?.op === "i32.const" : sameLocal(object, last)) ? key : undefined;
+  withPlace: append(wideKeyReader(d, type, slow)),
+  takes: () => true,
+  variant: {
+    takes: (name) =>
+      (d.arrays?.prototype !== undefined && arrayMethodNames.has(name)) ||
+      (!!d.holdsCollections && collectionMethods.has(name)),
+    emit: () => wideKeyReader(d, type, slow, true),
+  },
+  keyOf: (code) => (row, start) => {
+    const [object, key, last] = [row - 3, row - 2, row - 1];
+    if (kind === "fused") return key >= start && code.is(last, "i32.const") ? key : undefined;
+    return object >= start && code.sameLocal(object, last) ? key : undefined;
   },
 });

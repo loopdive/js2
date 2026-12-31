@@ -1,10 +1,14 @@
-import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { describe, expect, it } from "vitest";
+import { analyzeSource } from "../src/checker/index.js";
+import { generateWit, type WitGeneratorOptions } from "../src/index.js";
+
+const witOf = (source: string, options?: WitGeneratorOptions) =>
+  generateWit(analyzeSource(source, "input.ts"), options);
 
 describe("WIT generator", () => {
-  it("generates WIT for exported functions with primitive types", async () => {
-    const result = await compile(
-      `
+  it("generates WIT for exported functions with primitive types", () => {
+    const wit = witOf(`
       export function add(a: number, b: number): number {
         return a + b;
       }
@@ -15,13 +19,7 @@ describe("WIT generator", () => {
         return n % 2 === 0;
       }
       export function doWork(): void {}
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    expect(result.wit).toBeDefined();
-    const wit = result.wit!;
+      `);
 
     // Should have package declaration
     expect(wit).toContain("package js2wasm:input;");
@@ -38,9 +36,8 @@ describe("WIT generator", () => {
     expect(wit).toContain("export do-work: func();");
   });
 
-  it("generates WIT records from exported interfaces", async () => {
-    const result = await compile(
-      `
+  it("generates WIT records from exported interfaces", () => {
+    const wit = witOf(`
       export interface Point {
         x: number;
         y: number;
@@ -48,12 +45,7 @@ describe("WIT generator", () => {
       export function distance(a: Point, b: Point): number {
         return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
       }
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
+      `);
 
     // Should generate a record for Point
     expect(wit).toContain("record point {");
@@ -64,9 +56,8 @@ describe("WIT generator", () => {
     expect(wit).toContain("export distance: func(a: point, b: point) -> f64;");
   });
 
-  it("generates WIT records from exported type aliases", async () => {
-    const result = await compile(
-      `
+  it("generates WIT records from exported type aliases", () => {
+    const wit = witOf(`
       export type Config = {
         width: number;
         height: number;
@@ -75,12 +66,7 @@ describe("WIT generator", () => {
       export function createWindow(config: Config): boolean {
         return true;
       }
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
+      `);
 
     // Should generate a record for Config
     expect(wit).toContain("record config {");
@@ -89,9 +75,8 @@ describe("WIT generator", () => {
     expect(wit).toContain("title: string,");
   });
 
-  it("maps array types to list<T>", async () => {
-    const result = await compile(
-      `
+  it("maps array types to list<T>", () => {
+    const wit = witOf(`
       export function sum(nums: number[]): number {
         let total = 0;
         for (let i = 0; i < nums.length; i++) total += nums[i];
@@ -100,82 +85,51 @@ describe("WIT generator", () => {
       export function concat(strs: string[]): string {
         return strs.join("");
       }
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
+      `);
 
     expect(wit).toContain("export sum: func(nums: list<f64>) -> f64;");
     expect(wit).toContain("export concat: func(strs: list<string>) -> string;");
   });
 
-  it("maps nullable types to option<T>", async () => {
-    const result = await compile(
-      `
+  it("maps nullable types to option<T>", () => {
+    const wit = witOf(`
       export function find(id: number): string | null {
         return null;
       }
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
+      `);
 
     expect(wit).toContain("export find: func(id: f64) -> option<string>;");
   });
 
-  it("uses camelCase to kebab-case conversion", async () => {
-    const result = await compile(
-      `
+  it("uses camelCase to kebab-case conversion", () => {
+    const wit = witOf(`
       export function getUserName(userId: number): string {
         return "test";
       }
-      `,
-      { wit: true },
-    );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
+      `);
 
     expect(wit).toContain("export get-user-name: func(user-id: f64) -> string;");
   });
 
-  it("supports custom package and world names", async () => {
-    const result = await compile(
+  it("supports custom package and world names", () => {
+    const wit = witOf(
       `
       export function hello(): string { return "hi"; }
       `,
-      { wit: { packageName: "myorg:mypackage", worldName: "my-world" } },
+      { packageName: "myorg:mypackage", worldName: "my-world" },
     );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
 
     expect(wit).toContain("package myorg:mypackage;");
     expect(wit).toContain("world my-world {");
   });
 
-  it("does not include wit when option is not set", async () => {
-    const result = await compile(`export function add(a: number, b: number): number { return a + b; }`);
-
-    expect(result.success).toBe(true);
-    expect(result.wit).toBeUndefined();
-  });
-
-  it("skips non-exported functions", async () => {
-    const result = await compile(
+  it("skips non-exported functions", () => {
+    const wit = witOf(
       `
       function helper(): number { return 42; }
       export function main(): number { return helper(); }
       `,
-      { wit: true },
     );
-
-    expect(result.success).toBe(true);
-    const wit = result.wit!;
 
     // Should only include exported function
     expect(wit).toContain("export main: func() -> f64;");

@@ -20,8 +20,8 @@ import {
 import { occurrenceAt, type NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import type { NativeStringValueReservationInput } from "./native-string-values.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
-import { preparedValueTypes } from "../../../ir/program/prepared-value-types.js";
-import { preparedIrCallableSignature, preparedIrTypeKeys } from "../../../ir/program/abi-signatures.js";
+import { physicalValueTypes } from "../../../ir/program/prepared-value-types.js";
+import { sameSignature, preparedIrCallableSignature, preparedIrTypeKeys } from "../../../ir/program/abi-signatures.js";
 import {
   preparedIrRuntimeAbiAnchor,
   preparedIrRuntimeCallableBindingId,
@@ -152,12 +152,12 @@ export function nativeCallAbiBindings(
   const anchor = preparedIrRuntimeAbiAnchor(demands.program.inventory);
   const bindings = new Map<string, NativeCallAbiBinding>();
   const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
-  const ownerTypes = new Map(demands.projection.prepared.functions.map((fn) => [fn.unitId, preparedValueTypes(fn)]));
+  const ownerTypes = physicalValueTypes(demands.program, demands.projection);
   const typeKey = preparedIrTypeKeys();
   for (const use of uses) {
     const call = occurrenceAt(demands, use.occurrence)!.instruction;
     if (call.kind !== "call") throw new Error(`${label}: lost selected call`);
-    const types = ownerTypes.get(use.ownerUnitId);
+    const types = ownerTypes(use.ownerUnitId);
     if (!types) throw new Error(`${label}: selected call has no physical owner`);
     const signature = preparedIrCallableSignature(
       call.args.map((id) => types.get(id)!),
@@ -170,7 +170,13 @@ export function nativeCallAbiBindings(
     const retained = bindings.get(route);
     if (retained) {
       // The first call of the route settled its entry; a later one can differ only in signature and resource.
-      if (preparedIrDataMismatch(retained.entry.intent, intent) || retained.resourceKey !== use.resourceKey)
+      const previous = retained.entry.intent;
+      if (
+        previous.kind !== "callable" ||
+        previous.origin !== "intrinsic" ||
+        !sameSignature(previous.signature, signature) ||
+        retained.resourceKey !== use.resourceKey
+      )
         throw new Error(`${label}: inconsistent call signatures`);
       continue;
     }
@@ -190,7 +196,7 @@ export function nativeCallAbiBindings(
         preparedIrDataMismatch(old.plan, { ...entry, order: old.plan.order, displayName: old.plan.displayName }) ||
         old.contract.kind !== "callable" ||
         preparedIrDataMismatch(old.contract.ref.binding, reference.binding) ||
-        preparedIrDataMismatch(preparedIrCallableSignature(old.contract.params, old.contract.results), signature)
+        !sameSignature(preparedIrCallableSignature(old.contract.params, old.contract.results, typeKey), signature)
       )
         throw new Error(`${label}: existing callable differs from selected source signature`);
       entry = old.plan;

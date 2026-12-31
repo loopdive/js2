@@ -1,9 +1,9 @@
 #!/bin/bash
-# Gate route selection before the package entrypoint builds compiler bundles.
+# Refuse a target or compiler path that is gone before the package entrypoint builds the compiler bundle.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-COMPILER_PATH="${TEST262_COMPILER_PATH:-legacy}"
+COMPILER_PATH="${TEST262_COMPILER_PATH:-ir}"
 TARGET="standalone"
 next=""
 for arg in "$@"; do
@@ -22,15 +22,10 @@ case "$TARGET" in
   *) echo "Target must be standalone or wasi" >&2; exit 2 ;;
 esac
 case "$COMPILER_PATH" in
-  legacy) ;;
-  ir)
-    node "$SCRIPT_DIR/check-test262-compiler-path.mjs" --compiler-path ir \
-      --status "$ROOT/benchmarks/results/test262-$TARGET-ir-status.json"
-    exit 2
-    ;;
-  *) echo "Compiler path must be legacy or ir" >&2; exit 2 ;;
+  ir) ;;
+  legacy) echo "The old AST-to-Wasm compiler is gone (#8896); the only compiler path is ir" >&2; exit 2 ;;
+  *) echo "Compiler path must be ir" >&2; exit 2 ;;
 esac
-export TEST262_COMPILER_PATH="$COMPILER_PATH"
 cd "$ROOT"
 if [ "${TEST262_FYI_SMOKE:-}" != "1" ]; then node scripts/test262-fyi-runtime.mjs; fi
 pnpm run build:compiler-bundle

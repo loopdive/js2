@@ -16,11 +16,22 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 import { compilePreparedBenchmark } from "../../src/benchmarks/prepared-compile.ts";
+import { normalizeMultiFileName } from "../../src/checker/multi-file-paths.ts";
 import { resolvedProgram } from "../lib/resolved-program.mjs";
 import { corpusVersion, INSTALL, installProblem } from "../npm-corpus/program.mts";
 import { PACKAGES } from "./packages.mjs";
 import { measuredReport } from "./measure.mts";
-import { callModule, loaderSource, type PackageModule, PROGRAM_EXPORTS, programSource } from "./program.mts";
+import { observedTypes } from "./observed-types.mts";
+import {
+  callModule,
+  ENTRY,
+  exampleRequests,
+  loaderSource,
+  type ModuleExports,
+  type PackageModule,
+  PROGRAM_EXPORTS,
+  programSource,
+} from "./program.mts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const OUT = join(REPO_ROOT, "website/public/packages");
@@ -83,10 +94,27 @@ async function compile(pkg: PackageModule) {
 }
 
 /** Writes what the page shows about the speed of `pkg`. */
-async function writeReport(pkg: PackageModule, { program, built }: Awaited<ReturnType<typeof compile>>): Promise<void> {
-  const report = await measuredReport(pkg, built.reported!, basename(program));
+async function writeReport(
+  pkg: PackageModule,
+  { program, input, built }: Awaited<ReturnType<typeof compile>>,
+): Promise<void> {
+  const wrapper = basename(program);
+  // The module that carries the calls and the entry in front of it are no part of the package.
+  const operations = built.reported!.operations.filter(({ file }) => file !== wrapper && file !== ENTRY);
+  const entry = Object.keys(input.files).find((file) => normalizeMultiFileName(file) === wrapper)!;
+  const observed = await observedTypes(input, operations, entry, (exports) => {
+    for (const request of exampleRequests(pkg)) callModule(exports as ModuleExports, request);
+  });
+  const report = await measuredReport(pkg, built.reported!, wrapper);
   const functions = report.functions.slice(0, SHOWN_FUNCTIONS).map(({ wasmFunctions: _, ...shown }) => shown);
-  const shown = { version: corpusVersion(pkg.name), built: today(), commit: commit(), ...report, functions };
+  const shown = {
+    version: corpusVersion(pkg.name),
+    built: today(),
+    commit: commit(),
+    ...report,
+    ...observed,
+    functions,
+  };
   writeFileSync(join(OUT, `${pkg.name}.performance.json`), `${JSON.stringify(shown)}\n`);
 }
 

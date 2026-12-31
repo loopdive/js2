@@ -20,8 +20,7 @@ Example: `{ op: "record.get", type: 7, field: 1 }` becomes `struct.get 7 1`, or 
   in it.
 - `lowerPreparedProgram` in `src/compiler/prepared-lowering.ts` is the one place that turns a Prepared program into its WasmGC or linear
   form, behind the passes.
-- GC code that takes such a body converts it with `neutralToGc`. GC code handed into one is marked with `gcFragment`; only
-  the frozen direct compiler does that.
+- GC code that takes such a body converts it with `neutralToGc`.
 - No runtime body branches on the backend.
 
 ## A branch that changed the runtime before #8417 or a pass before #8446

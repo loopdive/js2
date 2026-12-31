@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { createCounts } from "./test262-counts.mjs";
 import { irRootCause } from "./test262-ir-root-causes.ts";
-import { legacyRootCause } from "./test262-legacy-root-causes.mjs";
 
 const emptyBucket = ({ id, issues = [], label }) => ({
   id,
@@ -71,29 +70,23 @@ export const rootCauseLines = ({ buckets }) =>
   });
 
 /**
- * The failures of a run by cause, the most frequent first. A row of the IR path names its own cause (#9509); one of the
- * direct path goes into the first curated bucket that matches, or stays unclassified.
+ * The failures of a run by cause, the most frequent first. Every row names its own cause (#9509).
  *
  * @param {readonly any[]} records the rows that neither pass nor were skipped
- * @param {{ target: string, compilerPath?: string, maxUnclassified?: number, fileEditions: Map<string, string> | null }} run
+ * @param {{ target: string, fileEditions: Map<string, string> | null }} run
  */
-export function buildRootCauseMap(records, { target, compilerPath, maxUnclassified, fileEditions }) {
-  const causeOf = compilerPath === "ir" ? irRootCause : legacyRootCause;
+export function buildRootCauseMap(records, { target, fileEditions }) {
   const buckets = new Map();
-  const unclassified = emptyBucket({ id: "unclassified", label: "Unclassified standalone failures" });
   for (const record of records) {
-    const cause = causeOf(record);
-    if (cause && !buckets.has(cause.id)) buckets.set(cause.id, emptyBucket(cause));
-    countFailure(cause ? buckets.get(cause.id) : unclassified, record, fileEditions);
+    const cause = irRootCause(record);
+    if (!buckets.has(cause.id)) buckets.set(cause.id, emptyBucket(cause));
+    countFailure(buckets.get(cause.id), record, fileEditions);
   }
   return {
     target,
     total_non_pass_non_skip: records.length,
-    classified: records.length - unclassified.count,
-    unclassified_threshold: maxUnclassified ?? null,
     // Whether `by_edition` can be trusted: an empty one means "none in that edition" only if the index was read.
     has_edition_breakdown: fileEditions !== null,
     buckets: [...buckets.values()].sort((a, b) => b.count - a.count),
-    unclassified,
   };
 }

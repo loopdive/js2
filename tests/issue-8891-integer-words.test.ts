@@ -76,7 +76,8 @@ describe("#8891 the IR of integers", () => {
   it("knows the last value that a loop in another function lets a global have", () => {
     const walk =
       "export function walk() { let i = 0; for (; i < 50; i++) if (BYTES[i] === 7) break; position = i; return 0; }";
-    const loop = loopOf("let n = 0; for (let i = 0; i < 9; i++) n = n ^ (position * 40000000); return n;", walk);
+    const body = "let n = 0; for (let i = 0; i < 9; i++) { n = n ^ (position * 40000000); position = i; } return n;";
+    const loop = loopOf(body, walk);
     expect(loop).toContain("i32.trunc_sat_f64_s");
   });
 

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Values a compiled program throws, as JavaScript sees them. */
+import { unshownText } from "./console-output.js";
 import { ES5_ERROR_CONSTRUCTORS } from "./contracts/realm-error-family.js";
+import { reportedText } from "../shared/contracts/native-output.js";
 import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../shared/contracts/thrown-value-abi.js";
 
 type Exports = Record<string, any>;
@@ -19,15 +21,17 @@ export function hostError(name: string, message?: string): Error {
 
 /**
  * (#9181) `payload`, which a module of the IR path threw, from the module's own answers: an error with its name and
- * message, a string as itself. `undefined` when the module has no reader.
+ * message, a string as itself. Without a reader it is the error that the module's output reports, or `undefined`.
  */
 export function readThrownValue(payload: unknown, exports: Exports): unknown {
   const open = exports[THROWN_VALUE_EXPORTS.kind];
   const unit = exports[THROWN_VALUE_EXPORTS.unit];
-  if (typeof open !== "function" || typeof unit !== "function") return undefined;
+  if (typeof open !== "function" || typeof unit !== "function") return reportedError(exports);
   const read = (slot: number): string | undefined => {
     const length = open(payload, slot) as number;
     if (length < 0) return undefined;
+    const read = exports.__js2b_exception_text;
+    if (typeof read === "function") return read(0, length);
     let text = "";
     for (let index = 0; index < length; index++) text += String.fromCharCode(unit(index));
     return text;
@@ -42,4 +46,16 @@ export function readThrownValue(payload: unknown, exports: Exports): unknown {
     // A getter of the value threw.
   }
   return new Error("The program threw a value that JavaScript cannot read");
+}
+
+/** What the module reports of the trap `error`, which its code ran into on purpose. */
+export const trapReason = (error: unknown, exports: Exports): Error | undefined =>
+  error instanceof WebAssembly.RuntimeError ? reportedError(exports) : undefined;
+
+/** `ValueError: what is wrong` as an error with that name and message. */
+function reportedError(exports: Exports): Error | undefined {
+  const report = reportedText(unshownText(exports))?.error;
+  if (report === undefined) return undefined;
+  const [name, ...message] = report.split(": ");
+  return hostError(name!, message.join(": "));
 }

@@ -33,7 +33,7 @@ export class HeapBlocks {
   constructor(types: DeclaredTypes, layouts: Layouts) {
     this.#types = types;
     this.#layouts = layouts;
-    this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
+    this.#typeOfNumber = types.byNumber();
   }
 
   type(memory: DataView, address: number): number {

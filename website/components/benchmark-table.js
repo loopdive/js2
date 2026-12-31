@@ -1,10 +1,13 @@
 // <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
 //
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
-// program with a source or a trend opens to show both. `cold`, `warm`, `prepared` and `size` say in a few words what
-// their column measures, `baseline` names the white line, `no-builds` leaves out the column with the js2 build.
+// program with a source or a trend opens to show both. `cold`, `warm`, `compile` and `size` say in a few words what their
+// column measures, `no-builds` leaves out the column with the js2 build.
+// <benchmark-targets> chooses which lanes it shows.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
-import { loadSection, medianLanes } from "./benchmark-programs.js";
+import { groupsFor, loadSection, medianLanes } from "./benchmark-programs.js";
+import { lacksChosen, notMeasured } from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-targets.js";
 import { date, sparkline, trendChart } from "./benchmark-trend.js";
 
 const hasTrend = ({ trend }) => trend?.length > 1;
@@ -29,18 +32,24 @@ const speedColumn = (title, kind, speedOf) => ({
   cell: (lane) => element("td", "", speedBar(kind, speedOf(lane))),
 });
 
+const textColumn = (title, name) => ({
+  title,
+  kind: "size",
+  cell: (lane) => element("td", "size", lane[name] ?? "–"),
+});
+
 const COLUMNS = {
   cold: speedColumn("Cold", "cold", ({ cold }) => cold),
   warm: speedColumn("Warm", "warm", ({ warm }) => warm),
-  prepared: speedColumn("Prepared", "warm", ({ prepared }) => prepared),
-  size: { title: "Size", kind: "size", cell: ({ size }) => element("td", "size", size ?? "–") },
+  compile: textColumn("Compile", "compile"),
+  size: textColumn("Size", "size"),
   trend: { title: "Trend", kind: "trend", cell: trendCell },
 };
 
-function heading(name, note, baseline) {
+function heading(name, note) {
   const { title, kind } = COLUMNS[name];
   const cell = element("th", `head ${kind}`, element("span", "title", title), element("span", "note", note));
-  if (kind === "cold" || kind === "warm") cell.append(speedScale(baseline));
+  if (kind === "cold" || kind === "warm") cell.append(speedScale("V8"));
   cell.scope = "col";
   return cell;
 }
@@ -124,34 +133,45 @@ const OVERVIEW = {
 const OTHER_RUNTIMES = ["Interpreter", "Engine"];
 
 /** The median program of every section. */
-async function overview() {
+async function overview(choice) {
   const programs = await Promise.all(
     Object.entries(OVERVIEW).map(async ([section, name]) => {
-      const lanes = (await medianLanes(section)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
-      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: "Not measured yet" });
-      return { name, note: lanes[0].program, href: `#${section}`, lanes };
+      const lanes = (await medianLanes(section, choice)).filter(({ build }) => !OTHER_RUNTIMES.includes(build));
+      if (lanes.length === 0) lanes.push({ build: "", warm: null, problem: notMeasured(choice) });
+      return { name, note: lanes[0].program ?? "", href: `#${section}`, lanes };
     }),
   );
   return [{ programs }];
 }
 
 class BenchmarkTable extends HTMLElement {
-  async connectedCallback() {
+  connectedCallback() {
     if (this.shadowRoot) return;
     const root = this.attachShadow({ mode: "open" });
     const layout = element("link");
     layout.rel = "stylesheet";
     layout.href = new URL("./benchmark-table.css", import.meta.url).href;
-    root.append(element("style", "", BAR_STYLE), layout);
-    root.append(...(await this._content()));
+    const content = element("div");
+    root.append(element("style", "", BAR_STYLE), layout, content);
+    let latest;
+    whenChosen(async (choice) => {
+      latest = choice;
+      const parts = await this._content(choice);
+      // Another choice may have been made while the results loaded.
+      if (latest === choice) content.replaceChildren(...parts);
+    });
   }
 
-  async _content() {
+  async _content(choice) {
     const section = this.getAttribute("section");
     try {
-      const groups = await (section === "overview" ? overview() : loadSection(section));
+      if (section === "overview") return (await overview(choice)).map((group) => this._table(group));
+      const groups = await loadSection(section);
       if (!groups) return [element("p", "message", "Not measured yet.")];
-      return groups.map((group) => this._table(group));
+      const shown = groupsFor(choice, groups);
+      const lanes = groups.flatMap(({ programs }) => programs.flatMap((program) => program.lanes));
+      const missing = lacksChosen(choice, lanes) ? [element("p", "message", `${notMeasured(choice)}.`)] : [];
+      return [...shown.map((group) => this._table(group)), ...missing];
     } catch (error) {
       return [element("p", "message", `The results failed to load: ${error.message}`)];
     }
@@ -160,9 +180,7 @@ class BenchmarkTable extends HTMLElement {
   _table({ title = "", programs }) {
     const columns = (this.getAttribute("columns") ?? "cold warm trend").split(" ");
     const showBuild = !this.hasAttribute("no-builds");
-    const headings = columns.map((name) =>
-      heading(name, this._note(name, programs), this.getAttribute("baseline") ?? "V8"),
-    );
+    const headings = columns.map((name) => heading(name, this._note(name, programs)));
     if (showBuild) headings.unshift(element("th", "head build"));
     return element(
       "table",

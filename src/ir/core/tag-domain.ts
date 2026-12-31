@@ -50,8 +50,7 @@
  * `tests/issue-3954-phase3-nonjs-domain.test.ts` ran the falsification with a
  * synthetic non-JS domain. Result: **this seam is real for the type lattice
  * and NOMINAL for every operation on a dynamic value.** A foreign domain's
- * partitions ride an `IrType` through the production lowerer and execute on
- * the bytecode VM, but `unbox`/`tag.test`/`box`-with-a-proven-partition were
+ * partitions ride an `IrType` through the production lowerer, but `unbox`/`tag.test`/`box`-with-a-proven-partition were
  * `JsTag` end to end — the node fields (`nodes.ts`), the verifier
  * (`verify.ts` read `defaultTagDomain()` and had no channel to be told
  * otherwise), the builder API and the frozen `IrDynamicLowering` contract.
@@ -68,8 +67,7 @@
  *
  * **Still open**: LOWERING a dynamic value (W2/W6 — the #3029-S1-frozen
  * `IrDynamicLowering` contract is `JsTag`-typed member by member, so `lower.ts`
- * crosses through `jsTagOf` and throws on a foreign id) and the bytecode
- * backend's lack of a boxed-value representation (W1, #1584). Do not read this
+ * crosses through `jsTagOf` and throws on a foreign id). Do not read this
  * interface's existence as evidence that a second producer would work today.
  */
 

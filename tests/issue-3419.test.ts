@@ -12,7 +12,6 @@ const opts = {
   fileName: "test.ts",
   allowJs: true,
   skipSemanticDiagnostics: true,
-  inferModuleStrictArguments: false,
 } as const;
 
 async function compileErrors(src: string, extra: Record<string, unknown> = {}) {
@@ -65,9 +64,7 @@ export function test() { return t(); }
   });
 
   it("module goal keeps duplicate top-level functions as SyntaxError (§16.2.1.1)", async () => {
-    const errs = await compileErrors("function x() {}\nfunction x() {}\n", {
-      inferModuleStrictArguments: true,
-    });
+    const errs = await compileErrors("function x() {}\nfunction x() {}\nexport {};\n", {});
     expect(errs.some((m) => m.includes("Duplicate identifier 'x'"))).toBe(true);
   });
 

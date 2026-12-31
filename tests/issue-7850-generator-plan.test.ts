@@ -2,24 +2,16 @@
 // #7850 B2a — the generator plan kind: its ABI, the suspend causes each plan kind admits, and an unchanged async
 // plan contract.
 import { describe, expect, it } from "vitest";
-
-import {
-  asAsyncStateId,
-  canonicalPromiseAbi,
-  hashIrAsyncPlan,
-  serializeIrAsyncPlan,
-  verifyIrAsyncPlan,
-} from "../src/ir/analysis/async-plan.js";
+import { asAsyncStateId, canonicalPromiseAbi, verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { generatorAbi } from "../src/ir/analysis/generator-plan-abi.js";
-import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async/async-linear-prepare.js";
 import type {
   IrAsyncFunctionPlan,
   IrAsyncState,
   IrAsyncSuspendTerminator,
   IrGeneratorPlan,
 } from "../src/ir/core/async-plan.js";
-import { asBlockId, asValueId, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
-import { irDynamic, irVal, type IrType } from "../src/ir/core/types.js";
+import { asValueId } from "../src/ir/core/nodes.js";
+import { irDynamic, irVal } from "../src/ir/core/types.js";
 
 const F64 = irVal({ kind: "f64" });
 const EXTERN = irVal({ kind: "externref" });
@@ -175,55 +167,5 @@ describe("#7850 generator plan verifier", () => {
       ["unknown-runtime-intent", "runtime intent promise.react is not generator vocabulary"],
       ["missing-runtime-intent", "runtime intent promise.number.bridge is required"],
     ]);
-  });
-});
-
-describe("#7850 async plan contract is unchanged", () => {
-  const F = (lhs: number, rhs: number, result: number): IrInstr => ({
-    kind: "binary",
-    op: "f64.add",
-    lhs: asValueId(lhs),
-    rhs: asValueId(rhs),
-    result: asValueId(result),
-    resultType: F64,
-  });
-
-  function chain(resultTypes: readonly IrType[]): IrFunction {
-    return {
-      unitId: "ir-unit:v1:issue-7850-golden" as IrFunction["unitId"],
-      name: "chain",
-      params: [{ name: "seed", value: asValueId(0), type: F64 }],
-      resultTypes,
-      blocks: [
-        {
-          id: asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [
-            { kind: "const", value: { kind: "f64", value: 1 }, result: asValueId(1), resultType: F64 },
-            F(0, 1, 2),
-            { kind: "const", value: { kind: "null", ty: EXTERN }, result: asValueId(3), resultType: EXTERN },
-            { kind: "await", operand: asValueId(3), result: asValueId(4), resultType: F64 },
-            { kind: "await", operand: asValueId(2), result: asValueId(5), resultType: F64 },
-            F(4, 5, 6),
-          ],
-          terminator: { kind: "return", values: resultTypes.length ? [asValueId(6)] : [] },
-        },
-      ],
-      exported: false,
-      valueCount: 7,
-      funcKind: "async",
-    };
-  }
-
-  // Pinned on main 98e072f2, before the generator plan kind existed.
-  it.each([
-    ["Promise<number>", [F64], "ir-async-plan:v1:2cc5fbe7fcfd93d6", 2428],
-    ["Promise<void>", [], "ir-async-plan:v1:d7e84187a24b2923", 2405],
-  ] as const)("keeps the canonical JSON and hash of a linear %s plan", (_name, resultTypes, hash, length) => {
-    const plan = prepareLinearSuspendingIrFunction(chain(resultTypes), ASYNC_SUSPENSION)!.main.asyncPlan!;
-    expect(serializeIrAsyncPlan(plan)).not.toContain('"cause"');
-    expect(serializeIrAsyncPlan(plan)).toHaveLength(length);
-    expect(hashIrAsyncPlan(plan)).toBe(hash);
   });
 });

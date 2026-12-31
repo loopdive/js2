@@ -36,6 +36,16 @@ function randomPattern(next: (bound: number) => number, depth: number): string {
 }
 
 describe("#8988 direct matchers", () => {
+  it("writes absent and empty capture bounds into zeroed storage (#10664)", () => {
+    const [matcher] = nativeRegExpSearches([{ pattern: "(a)?(b*)", flags: "" }]);
+    expect(matcher!.direct).toBe(true);
+    for (const engine of ["direct", "interpreter"] as const) {
+      for (const text of ["", "b"]) {
+        expect(matcher!.search(engine, { text })).toEqual([0, text.length, -1, -1, 0, text.length]);
+      }
+    }
+  });
+
   it.each([1, 2, 3])("find what the interpreter finds, random patterns %i", (seed) => {
     const next = numbers(seed);
     const literals: { pattern: string; flags: string }[] = [];
@@ -61,10 +71,10 @@ describe("#8988 direct matchers", () => {
     }
   });
 
-  it("keep the interpreter for what they do not know", () => {
+  it("compile plain backreferences but keep unsupported assertions and long patterns in the VM", () => {
     const patterns = ["(a)\\1", "a(?=b)", "(?<!a)b", "a".repeat(500), "a+b"];
     const searched = nativeRegExpSearches(patterns.map((pattern) => ({ pattern, flags: "" })));
-    expect(searched.map(({ direct }) => direct)).toEqual([false, false, false, false, true]);
+    expect(searched.map(({ direct }) => direct)).toEqual([true, false, false, false, true]);
     expect(searched[1]!.search("direct", { text: "aab" })).toEqual([1, 2]);
   });
 

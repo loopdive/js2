@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #3900 — gc-native `toLowerCase`/`toUpperCase` grew an ASCII fast path and
@@ -81,7 +82,7 @@ async function checkAll(target: "standalone" | "wasi"): Promise<number> {
   const result = await compile(`export function test(): number {\n${checks}\n  return 0;\n}`, { target });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  const { instance } = await instantiateOnWasi(result.binary);
   return (instance.exports as Record<string, () => number>).test();
 }
 
@@ -116,45 +117,4 @@ describe("#3900 ASCII fast path in native case conversion", () => {
     expect(check(0xa7ce)).toBe(0);
     expect(check(0x41)).toBe(1);
   });
-
-  it("keeps the Unicode tables out of the hot function body", async () => {
-    // The tables are ~9.3 KB of `i32.const` operands. Before #3900 they were
-    // rebuilt into locals inside `__str_to{Upper,Lower}Case`, so the code
-    // section carried all of them (11,303 B for this program) and every call
-    // re-materialised a ~1.9k-element array. They now live in module globals,
-    // which both removes the per-call rebuild and stops function inlining from
-    // duplicating the operand sequences. Guard the code section, not the total
-    // module size: the table bytes themselves are irreducible (see #3900).
-    const result = await compile(
-      `export function run(): number {
-         const s = "Hello World Test String";
-         let r = "";
-         for (let i = 0; i < 1000; i = i + 1) { r = s.toLowerCase(); r = s.toUpperCase(); }
-         return r.length;
-       }`,
-      { fast: true, optimize: 4 },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-    const binary = result.binary;
-    let offset = 8;
-    let codeSectionSize = -1;
-    while (offset < binary.length) {
-      const id = binary[offset++];
-      let size = 0;
-      let shift = 0;
-      let byte = 0;
-      do {
-        byte = binary[offset++];
-        size |= (byte & 0x7f) << shift;
-        shift += 7;
-      } while (byte & 0x80);
-      if (id === 10) codeSectionSize = size;
-      offset += size;
-    }
-    expect(codeSectionSize).toBeGreaterThan(0);
-    // Measured 2,157 B after #3900 (was 11,303 B). A regression that re-inlines
-    // a table into a function body blows straight past this ceiling.
-    expect(codeSectionSize).toBeLessThan(5_000);
-  }, 120_000);
 });

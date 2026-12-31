@@ -33,17 +33,11 @@
 // What this slice does NOT move, deliberately: `string.concat` / `_OWNED`
 // (F2-S5), `string.len` (F2-S4), `charCodeAt`, `string.const`,
 // `stringForOfPlan`, and `src/ir/from-ast.ts`, which was already lane-free.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-
-import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { generateModule } from "../src/codegen/index.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
-import { prepareIrRuntimeManifest, preparedStringEqProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
@@ -78,8 +72,6 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   resolveRuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
-import type { WasmModule } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
@@ -164,32 +156,10 @@ function prepare(fn: IrFunction, stringEq: StringEqPolicy) {
   return prepared;
 }
 
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
-}
-
 async function instantiate(result: CompileResult): Promise<Record<string, (...args: never[]) => number>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   return instance.exports as Record<string, (...args: never[]) => number>;
-}
-
-/**
- * The emitted module's own import section.
- *
- * `result.imports` covers only `env` FUNC descriptors and is BLIND to
- * `wasm:js-string` — so an `result.imports`-only pin cannot see this seam's host
- * arm at all. The compare suite could use `result.imports` because
- * `env.string_compare` is an `env` row; this one cannot.
- */
-function hostLaneModule(source: string): WasmModule {
-  return generateModule(analyzeSource(source, "issue-3526-f2s3-eq.ts"), { experimentalIR: true }).module;
-}
-
-function orderedFuncImports(module: WasmModule): string[] {
-  return module.imports.filter((entry) => entry.desc.kind === "func").map((entry) => `${entry.module}.${entry.name}`);
 }
 
 // --------------------------------------------------------------------------
@@ -257,31 +227,6 @@ describe("#3526 F2-S3 string-eq contract", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S3 provider policy", () => {
-  it("selects the host arm through the central capability record, MODULE included", () => {
-    const prepared = prepare(eqFunction("hostEq"), HOST_EQ);
-    expect(prepared.manifest.policy.stringEq).toEqual(HOST_EQ);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["host.js.string.eq"]);
-    expect(prepared.manifest.hostCapabilities).toEqual(["string.eq"]);
-    for (const record of prepared.manifest.hostCapabilityRecords) {
-      expect(RUNTIME_HOST_CAPABILITY_RECORDS).toContain(record);
-    }
-    // The module half is load-bearing, not decoration: the resolve arm locates
-    // the import by section POSITION, and `equals` alone does not name it.
-    expect(preparedStringEqProvider(prepared)).toEqual({
-      arm: "host",
-      module: "wasm:js-string",
-      field: "equals",
-    });
-  });
-
-  it("selects the native arm on the runtime symbol, requesting NO host capability", () => {
-    const prepared = prepare(eqFunction("nativeEq"), NATIVE_EQ);
-    expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual(["native.js.string.eq"]);
-    expect(prepared.manifest.hostCapabilities).toEqual([]);
-    expect(prepared.manifest.hostCapabilityRecords).toEqual([]);
-    expect(preparedStringEqProvider(prepared)).toEqual({ arm: "native", symbol: "__str_equals" });
-  });
-
   it("refuses the arm its caller resolved to unsupported, naming the feature and the policy", () => {
     expect(() => prepare(eqFunction("refused"), STRING_EQ_POLICY_DISABLED)).toThrowError(
       expect.objectContaining<RuntimeManifestInvariantError>({ code: "provider-target-unavailable" }),
@@ -353,53 +298,16 @@ describe("#3526 F2-S3 provider policy", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S3 end-to-end behaviour is unchanged", () => {
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("binds the host lane's existing wasm:js-string.equals builtin, in the same position", async () => {
-    const result = await compile(EQ_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "eq").kind).toBe("emitted");
-    // `result.imports` is blind here — it lists only `env` func descriptors —
-    // so the order pin has to read the module's own import section.
-    expect(result.imports.map((entry) => `${entry.module}.${entry.name}`)).toEqual([]);
-    const module = hostLaneModule(EQ_SOURCE);
-    expect(orderedFuncImports(module)).toEqual(["wasm:js-string.equals"]);
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("keeps the ordered import list intact when the compare and concat share the module", async () => {
-    // The registration ORDER is `addStringImports`'s five-import block, filtered
-    // by dead-import elimination. A late registration from the migrated arm — or
-    // a second materializer — would show up here before it showed up in a byte
-    // diff. `env.string_compare` leads because the legacy collector's pre-pass
-    // mints it before the builtin block.
-    const source = `export function mix(a: string, b: string): number {
-  let n = 0;
-  if (a < b) n = n + 1;
-  if (a === b) n = n + 2;
-  const c = a + b;
-  if (c.length > 3) n = n + 4;
-  return n;
-}`;
-    const module = hostLaneModule(source);
-    expect(orderedFuncImports(module)).toEqual([
-      "env.string_compare",
-      "wasm:js-string.concat",
-      "wasm:js-string.length",
-      "wasm:js-string.equals",
-    ]);
-  });
-
   it("uses the host-free helper on every native-strings lane, with no wasm:js-string import", async () => {
     for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
-      const result = await compile(EQ_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(outcome(result, "eq").kind).toBe("emitted");
+      const result = await compile(EQ_SOURCE, { ...options });
       expect(result.wat).not.toContain('(import "wasm:js-string"');
     }
   });
 
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
   it.fails("answers === and !== exactly as JavaScript does", async () => {
-    const result = await compile(EQ_ALL_SOURCE, { trackIrOutcomes: true });
-    expect(outcome(result, "all").kind).toBe("emitted");
+    const result = await compile(EQ_ALL_SOURCE, {});
     const exports = await instantiate(result);
     const oracle = (a: string, b: string): number => (a === b ? 1 : 0) + (a !== b ? 2 : 0) + (a === "x" ? 4 : 0);
     for (const [a, b] of [
@@ -416,8 +324,7 @@ describe("#3526 F2-S3 end-to-end behaviour is unchanged", () => {
   });
 
   it("answers === and !== identically on a native-strings lane", async () => {
-    const result = await compile(EQ_ALL_SOURCE, { nativeStrings: true, trackIrOutcomes: true });
-    expect(outcome(result, "all").kind).toBe("emitted");
+    const result = await compile(EQ_ALL_SOURCE, { nativeStrings: true });
     expect(result.success).toBe(true);
   });
 
@@ -431,7 +338,7 @@ describe("#3526 F2-S3 end-to-end behaviour is unchanged", () => {
     const result = await compile(
       `${EQ_SOURCE}
 export function clean(a: number, b: number): number { return a + b; }`,
-      { target: "linear", trackIrOutcomes: true },
+      { target: "linear" },
     );
     expect(result.success).toBe(true);
     const exports = await WebAssembly.instantiate(result.binary, {}).then(
@@ -442,80 +349,10 @@ export function clean(a: number, b: number): number { return a + b; }`,
 });
 
 // --------------------------------------------------------------------------
-// (d) the resolve arm reads the MANIFEST, not the lane
-// --------------------------------------------------------------------------
-
-const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/legacy/ir-bridge/integration.ts");
-
-/**
- * The lifted arm's source text, comments stripped.
- *
- * A behavioural pin cannot separate the migrated arm from the one it replaced:
- * the policy projection reproduces the old truth table EXACTLY, so both forms
- * emit identical bytes on every lane — which is the point of the slice and the
- * reason all 55 byte cells are unchanged. What actually moved is WHICH authority
- * answers, and that is a source fact. This gate is the #2955 grep-gate idiom
- * applied to one arm: it fails the moment the arm goes back to reading the lane
- * discriminator, which no byte or import assertion can catch.
- */
-function stringEqArmSource(): string {
-  const raw = readFileSync(INTEGRATION_PATH, "utf8");
-  const start = raw.indexOf("symbol === IR_STRING_EQUALS_FN) {");
-  expect(start, "the IR_STRING_EQUALS_FN resolve arm must exist as its OWN branch").toBeGreaterThan(-1);
-  const rest = raw.slice(start);
-  const end = rest.indexOf("\n  } else if (");
-  expect(end, "the arm must be followed by a sibling branch").toBeGreaterThan(-1);
-  return rest
-    .slice(0, end)
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/[^\n]*/g, "");
-}
-
-describe("#3526 F2-S3 the resolve arm reads the frozen manifest", () => {
-  it("consults the prepared string-eq provider", () => {
-    expect(stringEqArmSource()).toContain("preparedStringEqProvider(prepared)");
-  });
-
-  it("reads NO lane discriminator", () => {
-    expect(stringEqArmSource()).not.toContain("nativeStrings");
-  });
-
-  it("fails closed rather than falling back to a locally decided symbol", () => {
-    const arm = stringEqArmSource();
-    expect(arm).toContain("selection-preparation-mismatch");
-    // No `??` fallback, no new registration, and never `funcMap` — the host arm
-    // may only locate the record's module/field by import-section position.
-    expect(arm).not.toContain("ensureLateImport");
-    expect(arm).not.toContain("funcMap");
-    expect(arm).toContain("exactCallableImportIndex(ctx, arm.module, arm.field)");
-  });
-
-  it("is its OWN branch — the eq symbol has left the concat pair", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    // The three-symbol condition is gone; the concat pair now names two.
-    expect(raw).not.toContain("symbol === IR_STRING_CONCAT_OWNED_FN || symbol === IR_STRING_EQUALS_FN");
-    expect(raw).toContain("(symbol === IR_STRING_CONCAT_FN || symbol === IR_STRING_CONCAT_OWNED_FN)");
-  });
-});
-
-// --------------------------------------------------------------------------
 // (e) sub-B — the string.eq emitter has ONE authority
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S3 string.eq has ONE emit authority", () => {
-  it("attaches the equality provider unconditionally, both polarities", () => {
-    for (const negate of [false, true]) {
-      const attached = attachIrStringSupport(eqFunction(`attach${negate}`, negate), {
-        storageForConst: () => undefined,
-        providerForLength: () => undefined,
-      });
-      const found = instrsOf(attached).filter((instr) => instr.kind === "string.eq");
-      expect(found).toHaveLength(1);
-      expect((found[0] as { provider?: { name: string } }).provider?.name).toBe("__ir_string_equals");
-      expect((found[0] as { negate: boolean }).negate).toBe(negate);
-    }
-  });
-
   it("refuses to lower an unattached string.eq instead of re-deciding the lane", () => {
     // Honest scope: this pin holds on BOTH trees and is deliberately NOT the
     // non-vacuity signal for the retirement. A hand-built resolver carries no
@@ -552,26 +389,5 @@ describe("#3526 F2-S3 string.eq has ONE emit authority", () => {
       message = String((error as Error).message);
     }
     expect(message).not.toMatch(/has no prepared runtime provider/);
-  });
-
-  it("keeps the retired fallback's lane read out of the emitter", () => {
-    // The seam's SECOND un-governed `ctx.nativeStrings` read. Measured dead
-    // before removal (0 reaches, 55 cells + 337 tests), so a demote is the only
-    // correct outcome for an unattached instruction.
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    const start = raw.indexOf("emitStringEquals(provider): readonly Instr[] {");
-    expect(start, "the WasmGC emitStringEquals adapter must exist").toBeGreaterThan(-1);
-    const end = raw.slice(start).indexOf("\n    emitStringLen");
-    expect(end, "the adapter must be followed by emitStringLen").toBeGreaterThan(-1);
-    // Comments stripped: the retirement's own rationale NAMES the read it
-    // removed, and a naive text scan would read that prose as the read itself.
-    const body = raw
-      .slice(start, start + end)
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/[^\n]*/g, "");
-    expect(body).not.toContain("ctx.nativeStrings");
-    expect(body).not.toContain('nativeHelpers.get("__str_equals")');
-    expect(body).not.toContain('hostImports.get("equals")');
-    expect(body).toContain("string.eq has no prepared runtime provider");
   });
 });

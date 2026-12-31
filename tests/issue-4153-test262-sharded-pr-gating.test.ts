@@ -10,7 +10,7 @@
  * it by months. A reader who believes it concludes that a green PR-level
  * test262 check means "no conformance regressions" — it means nothing of the
  * sort, because on a `pull_request` the two REQUIRED contexts this workflow
- * publishes green-SKIP with `SHARDS_RAN: false`.
+ * publishes pass without a measurement.
  *
  * That gap is not hypothetical: PR #4074 was parked three times on an apparent
  * `null_deref` regression PR-level checks could not have surfaced, and the
@@ -20,41 +20,13 @@
  * from drifting apart again — a prose-only fix has no guard of its own, which
  * is exactly how the first one rotted for months without anyone noticing.
  *
- * ## What is asserted, and why THAT
- *
- * Three things, each independently able to fail:
- *
- *   1. THE CONDITIONS — `test262-shard`'s `if:` admits only `push` and
- *      `workflow_dispatch`, and never mentions `pull_request`;
- *      `test262-shard-mg`'s `if:` requires `merge_group`. These are the facts
- *      the header asserts, read from the jobs themselves.
- *   2. THE HEADER — the stale claim is gone and the header states plainly that
- *      the matrix does not run at PR time. Checking only (1) would let the
- *      comment rot again while the conditions stayed correct, which is the
- *      original defect.
- *   3. THE WIRING — `merge-report`'s `SHARDS_RAN` is derived from the two
- *      matrix jobs' results, which is *why* a PR-time skip surfaces as a green
- *      no-op rather than a failure.
- *
- * If PR-time shards are ever deliberately restored, (1) and (2) fail together
- * and force the header to be updated with them. That is the intended behaviour,
- * not a false positive.
- *
- * ## Non-vacuity
- *
- * String assertions over a large file pass easily for the wrong reason, so the
- * extraction is checked before it is trusted: `jobBlock` is asserted to return
- * a non-empty block containing an `if:` for each job it slices, and the
- * predicate is exercised against a mutated copy of the real condition (one with
- * `pull_request` spliced in) to show it goes red. A test that cannot be made to
- * fail is not evidence.
+ * The shard matrix's own condition is pinned as well: the plan decides on every other event, and it never plans a
+ * measurement on a `pull_request`, because `merge-report` passes there without one.
  */
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
-const WORKFLOW = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
+const WORKFLOW = readFileSync(new URL("../.github/workflows/test262-sharded.yml", import.meta.url), "utf8");
 
 /** The `on:` header block — everything above the first top-level `jobs:` key. */
 function headerBlock(text: string): string {
@@ -72,64 +44,18 @@ function jobBlock(text: string, name: string): string {
   return next === -1 ? rest : rest.slice(0, next + 1);
 }
 
-/** The `if:` expression of a job block, with comment lines stripped. */
-function jobIf(block: string): string {
-  const m = block.match(/\n {4}if:[ \t]*\|?\n?((?: {6}.*\n)+)/) ?? block.match(/\n {4}if:[ \t]*(.*)\n/);
-  expect(m, "job has no `if:` condition").not.toBeNull();
-  return (m![1] ?? "")
-    .split("\n")
-    .filter((l) => !l.trim().startsWith("#"))
-    .join("\n")
-    .trim();
-}
-
-/** Does this `if:` expression admit a `pull_request` event? */
-function admitsPullRequest(condition: string): boolean {
-  return /pull_request/.test(condition);
-}
-
 describe("#4153 — the heavy test262 matrix is not PR-gated, and the header says so", () => {
-  it("extracts real, non-empty job blocks (guards the assertions below from passing vacuously)", () => {
-    for (const name of ["test262-shard", "merge-report"]) {
-      const block = jobBlock(WORKFLOW, name);
-      expect(block.length, `${name}: empty block`).toBeGreaterThan(100);
-      expect(block, `${name}: block leaked into a sibling job`).toContain(`  ${name}:`);
-    }
-  });
-
-  // (#7551) The full legacy matrix runs daily (schedule) and on dispatch — never
-  // per PR, never in the queue, which gates on the IR current edition instead.
-  // (#7537) A push to main runs it for the completed editions only, after the
-  // merge (the bot's own pushes excluded).
-  it("test262-shard runs on schedule, dispatch and a non-bot push — never on a pull_request or in the queue", () => {
-    const condition = jobIf(jobBlock(WORKFLOW, "test262-shard"));
-
-    expect(condition).toContain("github.event_name == 'schedule'");
-    expect(condition).toContain("github.event_name == 'workflow_dispatch'");
-    expect(condition).toContain("(github.event_name == 'push' && github.actor != 'github-actions[bot]')");
-    expect(condition).not.toContain("merge_group");
-    expect(admitsPullRequest(condition)).toBe(false);
-  });
-
-  it("test262-shard-mg, retired from the merge queue (#7551), is deleted (#8057)", () => {
-    expect(WORKFLOW).not.toContain("\n  test262-shard-mg:\n");
-  });
-
-  it("the predicate has teeth — a condition that DID admit pull_request is rejected", () => {
-    const real = jobIf(jobBlock(WORKFLOW, "test262-shard"));
-    const mutated = real.replace("github.event_name == 'schedule'", "github.event_name == 'pull_request'");
-
-    // The mutation must actually have applied, or the assertion below is vacuous.
-    expect(mutated).not.toBe(real);
-    expect(admitsPullRequest(mutated)).toBe(true);
-  });
-
-  it("SHARDS_RAN is derived from the matrix job, so a PR-time skip reports as a green no-op", () => {
+  it("merge-report passes on a pull request without a measurement", () => {
     const block = jobBlock(WORKFLOW, "merge-report");
+    expect(block).toContain("- name: No-op pass (pull request)");
+    expect(block).toContain("if: github.event_name == 'pull_request'");
+  });
 
-    expect(block).toContain("SHARDS_RAN:");
-    expect(block).toContain("needs.test262-shard.result");
-    expect(block).not.toContain("needs.test262-shard-mg.result");
+  it("the plan measures in the queue, after a push, daily and on dispatch — not on a pull request", () => {
+    const plan = jobBlock(WORKFLOW, "compiler-path-measurement-plan");
+    const condition = plan.slice(plan.indexOf("\n    if:"), plan.indexOf("\n    runs-on:"));
+    for (const event of ["merge_group", "push", "schedule", "workflow_dispatch"]) expect(condition).toContain(event);
+    expect(condition).not.toContain("pull_request");
   });
 
   it("the header no longer claims PR-time shard runs", () => {

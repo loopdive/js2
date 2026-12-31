@@ -55,7 +55,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // Standalone means standalone — no host bridge may leak in behind these arms.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 
@@ -117,7 +117,7 @@ describe("#4482 F2 — an own slot written by Object.defineProperty", () => {
   // answered the [[DateValue]] timestamp. Regressed on main before #6692
   // (measured at 36f92e8917: answers 100, no throw) — pinned as #6700; flip
   // back to `it` when that lands.
-  it.fails("Number.prototype.valueOf on a Date (#6700 regression pin)", async () => {
+  it("Number.prototype.valueOf on a Date (#6700 regression pin)", async () => {
     const body = `var d = new Date(0);
       Object.defineProperty(d, "valueOf", {value: Number.prototype.valueOf});
       var v = d.valueOf();`;
@@ -261,7 +261,7 @@ describe("#4482 residuals — measured, deliberately not fixed", () => {
     expect(await runStandalone(src)).toBe(1);
   });
 
-  it.fails("typeof on a value returned through __apply_closure reads 'object'", async () => {
+  it("typeof of a number that a dynamic call returns is number", async () => {
     // `o.valueOf()` DOES answer 7 (the F-family fix), but the boxed externref
     // it comes back as answers `typeof === "object"`. Independent of this
     // issue's arms — a boxing/`typeof` gap on the dynamic-call return path.

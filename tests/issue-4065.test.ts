@@ -22,6 +22,7 @@
 //      construct, two answers, depending only on anchoring.
 //
 // Node is the oracle for every expectation here.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -58,14 +59,14 @@ export function test(): number {
     ${check}
   } catch (e: any) {
     const m: any = e.message;
-    return m === "Unsupported dynamic regular expression pattern" ? 7 : 8;
+    return m.includes("RegExp pattern outside the run-time compiler") ? 7 : 8;
   }
 }`;
   const r = await compile(src, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module failed WebAssembly.validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const code = (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const code = (wrapCompiledExports(r, instance) as { test: () => number }).test();
   if (code === 1) return "AGREES_WITH_NODE";
   if (code === 0) return "MATCHED_DIFFERENT_TEXT";
   if (code === -1) return "NO_MATCH";

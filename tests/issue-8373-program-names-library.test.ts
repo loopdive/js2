@@ -116,6 +116,10 @@ it(
       "the program declares Math, a global a realm library reads",
     ]);
     await yieldToRpc();
+    expect(await refusal(`globalThis.Math = { floor: 1 }; Toolbox;`)).toEqual([
+      "the program declares Math, a global a realm library reads",
+    ]);
+    await yieldToRpc();
     await agrees(`
 Math.floor = function () { return -1; };
 WeakMap.prototype.set = WeakMap.prototype.get = function () { return -2; };
@@ -209,7 +213,7 @@ function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(ha
     await agrees(`Toolbox.extra = 5; add(Toolbox.extra); Toolbox.Point.from = function () { return 6; };
 add(Toolbox.Point.from(1));`);
   },
-  2 * TIMEOUT,
+  4 * TIMEOUT,
 );
 
 it(

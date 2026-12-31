@@ -6,8 +6,10 @@ import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { testEachKey } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
+import { guardOrdinaryObject } from "./fresh-ordinary-record-body.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
+  FROZEN_OBJECT,
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   storeOwnDataValue,
@@ -18,8 +20,13 @@ import { localGet as get, localSet as set, localTee as tee, i32Const as i32, nul
 const empty = { kind: "empty" } as const;
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
-/** The entire group requires ordinary, unmarked storage. */
-function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): NeutralInstr[] {
+/** Single reads also admit array tables and integrity flags. All writes still require unmarked ordinary storage. */
+function admitOrdinaryReceiver(
+  d: BuiltinFunctionPrototypeOperands,
+  owner: number,
+  receiver: number,
+  allowed = 0,
+): NeutralInstr[] {
   return [
     { op: "global.get", index: d.state },
     i32(BUILTIN_REALM_INITIALIZED),
@@ -33,27 +40,34 @@ function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: numbe
     miss,
     get(receiver),
     { op: "object.as", type: d.objectTypeIdx },
-    tee(owner),
-    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
-    miss,
-    ...(d.stringWrapperType === undefined
-      ? []
-      : [get(owner), { op: "object.is", type: d.stringWrapperType } as const, miss]),
+    set(owner),
+    ...guardOrdinaryObject(
+      { objectType: d.objectTypeIdx, stringWrapperType: d.stringWrapperType },
+      owner,
+      miss,
+      allowed,
+    ),
   ];
 }
 
-const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: boolean, depth = 0): NeutralInstr[] => [
-  ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
-  i32(writable ? flags.writable : 0),
+const ownFlags = (
+  d: BuiltinFunctionPrototypeOperands,
+  entry: number,
+  required: boolean | "fixed",
+  depth = 0,
+): NeutralInstr[] => [
+  ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, required),
+  i32(required === true ? flags.writable : 0),
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
 
 /** What an own data access answers where the ordinary one is to be made. */
-export const OWN_DATA_MISS = { read: { op: "value.null" }, write: i32(0) } as const satisfies Record<
-  "read" | "write",
-  NeutralInstr
->;
+export const OWN_DATA_MISS = {
+  read: { op: "value.null" },
+  fixed: { op: "value.null" },
+  write: i32(0),
+} as const satisfies Record<string, NeutralInstr>;
 
 /** Resolve only existing data. The ordinary access owns every miss, including realm-wide excluded names, a read's data
  * payload of JS null and (#9153) a write to data that is read only. */
@@ -61,7 +75,7 @@ export function buildOrdinaryOwnDataAccess(
   d: BuiltinFunctionPrototypeOperands,
   string: number,
   excluded: ReadonlyMap<number, readonly (readonly NeutralInstr[])[]>,
-  access: "read" | "write",
+  access: keyof typeof OWN_DATA_MISS,
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const writing = access === "write";
   const writtenValue = 2;
@@ -85,7 +99,9 @@ export function buildOrdinaryOwnDataAccess(
         op: "block",
         blockType: empty,
         body: [
-          ...admitOrdinaryReceiver(d, owner, scratch),
+          // An array's length and exposed indices are ordinary own entries.
+          // A dense index absent from the table still takes the full access.
+          ...admitOrdinaryReceiver(d, owner, scratch, writing ? 0 : FROZEN_OBJECT | flags.arrayExotic),
           get(1),
           { op: "value.to_object" },
           tee(scratch),
@@ -113,7 +129,7 @@ export function buildOrdinaryOwnDataAccess(
           tee(entry),
           { op: "object.is_null" },
           miss,
-          ...ownFlags(d, entry, writing),
+          ...ownFlags(d, entry, access === "fixed" ? "fixed" : writing),
           ...answer,
           { op: "return" },
         ],
@@ -123,7 +139,7 @@ export function buildOrdinaryOwnDataAccess(
   };
 }
 
-function admitOrdinaryTable(
+export function admitOrdinaryTable(
   d: BuiltinFunctionPrototypeOperands,
   owner: number,
   map: number,

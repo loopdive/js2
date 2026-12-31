@@ -15,14 +15,16 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, localsWritten, rowsOf, seek, siteAt } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
-import { inspectReceiverSites } from "./receiver-helper-sites.js";
 import type { HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
+import { layoutLoad, layoutType } from "./receiver-arguments.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const keyCount = 8;
@@ -53,6 +55,48 @@ function literalKeys(
     keys.push(key);
   }
   return keys;
+}
+
+function orderedCopies(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  keys: readonly number[],
+  descriptor: (index: number) => NeutralInstr[],
+) {
+  // Read at each assignment: an earlier destination may also be a later source.
+  const writes: NeutralInstr[] = [];
+  for (let source = 0; source < keyCount; source += 2)
+    writes.push(
+      ...descriptor(source + 1),
+      ...descriptor(source),
+      recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
+      descriptorValueStore(mod, slots, keys[source + 1]),
+    );
+  return writes;
+}
+
+/** A save in this same list dominates the use, including on loop backedges.
+ * Calls may change the live cells, but never this receiver's immutable view.
+ * Any write to either local, even in a nested arm, ends the proof. */
+export function savedCopyView(
+  ops: NeutralInstr[],
+  start: number,
+  layout: Parameters<typeof layoutLoad>[3],
+  localType: (index: number) => ValType | undefined,
+) {
+  const owner = ops[start];
+  if (owner?.op !== "local.get") return;
+  for (let i = start - 1; i >= 3; i--) {
+    const save = ops[i];
+    if (save?.op !== "local.set" || save.index === owner.index || !layoutLoad(ops, i - 1, owner.index, layout))
+      continue;
+    // A precise branch result can be saved into a broader anyref. The
+    // generated sequence.get consumes the declared type of local.get.
+    if (!layoutType(localType(save.index), layout)) return;
+    const writes = localsWritten(ops.slice(i + 1, start));
+    if (!writes.includes(owner.index) && !writes.includes(save.index)) return save.index;
+    return;
+  }
 }
 
 function copyHelper(
@@ -136,18 +180,9 @@ function copyHelper(
             ],
           },
         ];
-  const writes: NeutralInstr[] = [];
-  const descriptor = (index: number) =>
-    marker === undefined ? [get(first + index)] : loadCell(lookup.ownSlot(keys[index]!)!);
-  // Read each live value at its assignment: an earlier destination may also
-  // be a later source. Payload stores cannot invalidate these descriptors.
-  for (let source = 0; source < keyCount; source += 2)
-    writes.push(
-      ...descriptor(source + 1),
-      ...descriptor(source),
-      recordGet(propEntry, PROP_ENTRY_FIELD.value),
-      descriptorValueStore(mod, slots, keys[source + 1]),
-    );
+  const writes = orderedCopies(mod, slots, keys, (index) =>
+    marker === undefined ? [get(first + index)] : loadCell(lookup.ownSlot(keys[index]!)!),
+  );
   return {
     name,
     typeIdx,
@@ -208,21 +243,22 @@ export function reserveFourCopySlots(
 ): string[] {
   const target = slots.records?.copyFour;
   if (target === undefined) return [];
-  const matches = directCallMatcher(mod);
   const added = new Set<number>();
   const batches = new Map<string, number[]>();
+  const sought = seek([], mod, { calls: [target] });
   for (const fn of mod.functions)
-    inspectReceiverSites(fn, (ops, i, op) => {
-      if (!matches(op, target)) return;
+    for (const row of rowsOf(fn.body, sought)) {
+      const { ops, i, op } = siteAt(row);
+      if (op.op !== "call") continue;
       const keys = literalKeys(mod, slots, ops, i);
-      if (!keys) return;
+      if (!keys) continue;
       if (new Set(keys).size === keyCount) batches.set(keys.join(","), keys);
-      if (added.size >= keyCount) return;
+      if (added.size >= keyCount) continue;
       const missing = keys.filter((key) => layout.ownSlot(key) === undefined);
-      if (missing.length !== 1) return;
+      if (missing.length !== 1) continue;
       layout.reserve(missing[0]!, false);
       added.add(missing[0]!);
-    });
+    }
   // Each private marker costs one cell on every promoted receiver.
   return [...batches]
     .filter(([, keys]) => keys.every((key) => layout.ownSlot(key) !== undefined))
@@ -237,13 +273,14 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage<Neutra
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
   markers: ReadonlyMap<string, number>,
+  misses: number,
 ): M {
   const target = slots.records?.copyFour;
   if (target === undefined) return mod;
   const matches = directCallMatcher(mod);
   const helpers = new Map<string, number>();
   const extra: WasmFunction<NeutralInstr>[] = [];
-  const signature = indexPhysicalTypes(mod.types).entries.length;
+  const types = indexPhysicalTypes(mod.types).entries;
 
   const helper = (keys: readonly number[]) => {
     const id = keys.join(",");
@@ -251,12 +288,19 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage<Neutra
     if (existing !== undefined) return existing;
     const created = mod.functions.length + extra.length;
     extra.push(
-      copyHelper(mod, slots, lookup, keys, target, signature, "__copy_bound_four_" + helpers.size, markers.get(id)),
+      copyHelper(mod, slots, lookup, keys, target, types.length, "__copy_bound_four_" + helpers.size, markers.get(id)),
     );
     helpers.set(id, created);
     return created;
   };
+  const propMap = receiverViewType(slots);
+  const layout = { receiverType: lookup.receiver, field: lookup.resolved, misses, propMap };
+  const copies = callersOf(mod, [target]);
   const functions = mod.functions.map((fn) => {
+    if (!copies(fn.body)) return fn;
+    const sig = types[fn.typeIdx]?.definition;
+    const localType = (index: number) =>
+      sig?.kind === "func" ? fn.locals[index - sig.params.length]?.type : undefined;
     let changed = false;
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
@@ -267,7 +311,24 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage<Neutra
       for (const [i, op] of ops.entries()) {
         const keys = matches(op, target) ? literalKeys(mod, slots, ops, i) : undefined;
         if (keys && keys.filter((key) => lookup.ownSlot(key) !== undefined).length >= 2) {
-          out.splice(out.length - keyCount, keyCount, call(helper(keys)));
+          const fallback = call(helper(keys));
+          const marker = markers.get(keys.join(","));
+          const start = i - keyCount - 1;
+          const view = marker === undefined ? undefined : savedCopyView(ops, start, layout, localType);
+          if (view === undefined || marker === undefined) out.splice(out.length - keyCount, keyCount, fallback);
+          else {
+            // Only a successful bind of these eight own descriptors clears
+            // this marker. The shared miss vector never clears it. Structural
+            // and descriptor changes retire the marker in the live vector.
+            const load = (slot: number): NeutralInstr[] => [get(view), n(slot), { op: "sequence.get", type: propMap }];
+            const writes = orderedCopies(mod, slots, keys, (j) => load(lookup.ownSlot(keys[j]!)!));
+            out.splice(out.length - keyCount - 1, keyCount + 1, ...load(marker), isNull, {
+              op: "if",
+              blockType: { kind: "val", type: { kind: "i32" } },
+              then: [...writes, n(1)],
+              else: [ops[start]!, fallback],
+            });
+          }
           changed = true;
         } else out.push(rewriteChildren(op, rewrite));
       }

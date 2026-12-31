@@ -3,14 +3,10 @@ import { numberBoxes, numberJoins, numberSlots } from "../analysis/number-homes.
 import { isNumberReader } from "../analysis/tested-numbers.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import {
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrIf,
-  type IrSlotDef,
-  type IrValueId,
-} from "../core/nodes.js";
+import type { IrFunction, IrInstrIf, IrSlotDef, IrValueId } from "../core/nodes.js";
+import { choiceInSlot, writeSlot } from "../core/statements.js";
+import { appendTo, changeFunction, changeInstruction, rewriteInstructions } from "../packed/edits.js";
+import { onPacked, readingOf } from "../packed/reading.js";
 
 /**
  * V8 compiles a function with thousands of locals and branches in time and memory that grow with their product. A
@@ -28,9 +24,10 @@ export function joinsInSlots(fn: IrFunction): IrFunction {
   const candidates = handingOn(fn);
   if (candidates.size === 0) return fn;
   const { fn: tried, slotOf } = inSlots(fn, candidates);
-  const boxes = numberBoxes(tried);
-  const joins = numberJoins(tried, boxes);
-  const split = numberSlots(tried, (value) => boxes.has(value) || joins.has(value));
+  const packed = readingOf(tried);
+  const boxes = numberBoxes(packed);
+  const joins = numberJoins(packed, boxes);
+  const split = numberSlots(packed, (value) => boxes.has(value) || joins.has(value));
   const chosen = new Set([...candidates].filter((value) => split.has(slotOf.get(value)!)));
   if (chosen.size === candidates.size) return tried;
   return chosen.size === 0 ? fn : inSlots(fn, chosen).fn;
@@ -41,7 +38,8 @@ function handingOn(fn: IrFunction): Set<IrValueId> {
   const types = irValueTypes(fn);
   const read = new Set<IrValueId>();
   /** The values that `split-numbers.ts` may keep in parts. */
-  const apart = new Set(numberJoins(fn, numberBoxes(fn)).keys());
+  const packed = readingOf(fn);
+  const apart = new Set<number>(numberJoins(packed, numberBoxes(packed)).keys());
   const joins: IrInstrIf[] = [];
   forEachBodyInstruction(fn, (instr) => {
     if (isNumberReader(instr)) read.add(instr.args[0]!);
@@ -63,25 +61,23 @@ function handingOn(fn: IrFunction): Set<IrValueId> {
 function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
   const slots: IrSlotDef[] = [...(fn.slots ?? [])];
   const slotOf = new Map<IrValueId, number>();
-  const rewrite = (ops: readonly IrInstr[]): IrInstr[] =>
-    ops.flatMap((op): IrInstr[] => {
-      const instr = mapNestedBuffers(op, rewrite);
-      if (instr.kind !== "if" || !values.has(instr.result!)) return [instr];
-      const { cond, rare, result, resultType, site } = instr;
+  const assigned = onPacked(fn, (packed) => {
+    rewriteInstructions(packed, (instr, out) => {
+      out.add(instr);
+      const join = packed.sources[instr]!;
+      if (join.kind !== "if" || !values.has(join.result!)) return;
       const slotIndex = slots.length;
       slots.push({ index: slotIndex, name: `join${slotIndex}`, type: { kind: "externref" } });
-      slotOf.set(result!, slotIndex);
-      const arm = (body: readonly IrInstr[], value: IrValueId): IrInstr[] => [
-        ...body,
-        { kind: "slot.write", slotIndex, value, result: null, resultType: null, site },
-      ];
-      const then = arm(instr.then, instr.thenValue);
-      const otherwise = arm(instr.else, instr.elseValue);
-      return [
-        { kind: "if.stmt", cond, then, else: otherwise, ...(rare && { rare }), result: null, resultType: null, site },
-        { kind: "slot.read", slotIndex, result, resultType, site },
-      ];
+      slotOf.set(join.result!, slotIndex);
+      const { statement, read } = choiceInSlot(join, slotIndex);
+      [join.thenValue, join.elseValue].forEach((value, arm) =>
+        appendTo(packed, packed.buffers[instr]! + arm, [{ ...writeSlot(slotIndex, value), site: join.site }]),
+      );
+      changeInstruction(packed, instr, statement);
+      out.push(read);
     });
-  const blocks = fn.blocks.map((block) => ({ ...block, instrs: rewrite(block.instrs) }));
-  return { fn: { ...fn, blocks, slots }, slotOf };
+    changeFunction(packed, { slots });
+    return true;
+  });
+  return { fn: assigned, slotOf };
 }

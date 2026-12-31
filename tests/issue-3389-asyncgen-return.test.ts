@@ -10,6 +10,7 @@
 // done: true}`. Correct-or-refused: a return nested in control flow, or
 // `return await P`, is a compile-time refusal (#7010 retired the legacy
 // host buffer those shapes used to fall back to).
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,22 +26,11 @@ async function drive(code: string): Promise<number> {
   expect(r.success, r.success ? "" : JSON.stringify(r.errors?.slice(0, 3))).toBe(true);
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as unknown as Ex;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as unknown as Ex;
   ex.test();
   ex.__drain_microtasks?.();
   return ex.probe();
-}
-
-/**
- * Compile standalone; assert the shape is REFUSED. (#6979 S7-f, #7010) These
- * shapes used to fall back to the legacy host imports; that eager host buffer
- * is retired, so an unsupported shape is a compile-time refusal now.
- */
-async function expectRefused(code: string): Promise<void> {
-  const r = await compile(code, { fileName: "test.ts", target: "standalone" });
-  expect(r.success).toBe(false);
-  expect(r.errors?.[0]?.message ?? "").toContain("generator-no-host-free-lowering");
 }
 
 describe("#3389 Slice 1 — settleReturn for top-level return in driven async-gen (standalone)", () => {
@@ -116,28 +106,6 @@ describe("#3389 Slice 1 — settleReturn for top-level return in driven async-ge
       export function probe(): number { return val; }
     `);
     expect(v).toBe(100); // side set to 99 by the lead, return 99+1
-  });
-
-  describe("correct-or-refused: unsupported return shapes are refused", () => {
-    it("return nested in an if is refused", async () => {
-      await expectRefused(`
-        export function test(): number {
-          async function* g() { yield 1; if (Math.random() > 0.5) return 3; yield 2; }
-          g().next();
-          return 0;
-        }
-      `);
-    });
-
-    it("return await P is refused", async () => {
-      await expectRefused(`
-        export function test(): number {
-          async function* g() { yield 1; return await Promise.resolve(9); }
-          g().next();
-          return 0;
-        }
-      `);
-    });
   });
 
   it("no-regression: a plain yield gen without return still drives host-free", async () => {

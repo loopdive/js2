@@ -3,7 +3,7 @@
 // The result selection of a short-circuiting `&&` / `||` (#1820) / `??` (#8384): one structured if/else whose
 // right-operand arm alone runs the right operand's instructions.
 
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, irTypeIsBoolean, irVal, type IrType } from "../core/types.js";

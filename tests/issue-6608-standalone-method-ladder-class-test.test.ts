@@ -28,12 +28,12 @@
 // they have NO instance fields — the strongest form of the collision, and the
 // shape the Temporal polyfill actually uses. The "DIFFERENT field names" `it`
 // covers the other one: one field each, different names, identical layout.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 const STANDALONE = {
   target: "standalone" as const,
-  hostBridge: "off" as const,
   fileName: "/p.ts",
   allowJs: true,
   skipSemanticDiagnostics: true,
@@ -49,8 +49,8 @@ async function runStandaloneString(expression: string): Promise<string> {
   // An empty import object: a leaked host import fails the test outright
   // rather than being papered over by a JS shim.
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as {
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as {
     prepare: () => number;
     at: (i: number) => number;
   };

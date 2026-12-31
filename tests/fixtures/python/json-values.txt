@@ -1,0 +1,317 @@
+5
++ unsupported operand type(s) for +: 'int' and 'str'
++ unsupported operand type(s) for +: 'int' and 'NoneType'
+4.5
++ unsupported operand type(s) for +: 'float' and 'str'
++ unsupported operand type(s) for +: 'float' and 'NoneType'
++ can only concatenate str (not "int") to str
+aba
++ can only concatenate str (not "NoneType") to str
++ can only concatenate list (not "int") to list
++ can only concatenate list (not "str") to list
++ can only concatenate list (not "NoneType") to list
++ unsupported operand type(s) for +: 'dict' and 'int'
++ unsupported operand type(s) for +: 'dict' and 'str'
++ unsupported operand type(s) for +: 'dict' and 'NoneType'
++ unsupported operand type(s) for +: 'NoneType' and 'int'
++ unsupported operand type(s) for +: 'NoneType' and 'str'
++ unsupported operand type(s) for +: 'NoneType' and 'NoneType'
+3
++ unsupported operand type(s) for +: 'bool' and 'str'
++ unsupported operand type(s) for +: 'bool' and 'NoneType'
++ can only concatenate str (not "int") to str
+12a
++ can only concatenate str (not "NoneType") to str
+6
+aaa
+* unsupported operand type(s) for *: 'int' and 'NoneType'
+5.0
+* can't multiply sequence by non-int of type 'float'
+* unsupported operand type(s) for *: 'float' and 'NoneType'
+abab
+* can't multiply sequence by non-int of type 'str'
+* can't multiply sequence by non-int of type 'NoneType'
+[1, 'x', 1, 'x']
+* can't multiply sequence by non-int of type 'str'
+* can't multiply sequence by non-int of type 'NoneType'
+* unsupported operand type(s) for *: 'dict' and 'int'
+* can't multiply sequence by non-int of type 'dict'
+* unsupported operand type(s) for *: 'dict' and 'NoneType'
+* unsupported operand type(s) for *: 'NoneType' and 'int'
+* can't multiply sequence by non-int of type 'NoneType'
+* unsupported operand type(s) for *: 'NoneType' and 'NoneType'
+2
+a
+* unsupported operand type(s) for *: 'bool' and 'NoneType'
+1212
+* can't multiply sequence by non-int of type 'str'
+* can't multiply sequence by non-int of type 'NoneType'
+1.5
+/ unsupported operand type(s) for /: 'int' and 'str'
+/ unsupported operand type(s) for /: 'int' and 'NoneType'
+1.25
+/ unsupported operand type(s) for /: 'float' and 'str'
+/ unsupported operand type(s) for /: 'float' and 'NoneType'
+/ unsupported operand type(s) for /: 'str' and 'int'
+/ unsupported operand type(s) for /: 'str' and 'str'
+/ unsupported operand type(s) for /: 'str' and 'NoneType'
+/ unsupported operand type(s) for /: 'list' and 'int'
+/ unsupported operand type(s) for /: 'list' and 'str'
+/ unsupported operand type(s) for /: 'list' and 'NoneType'
+/ unsupported operand type(s) for /: 'dict' and 'int'
+/ unsupported operand type(s) for /: 'dict' and 'str'
+/ unsupported operand type(s) for /: 'dict' and 'NoneType'
+/ unsupported operand type(s) for /: 'NoneType' and 'int'
+/ unsupported operand type(s) for /: 'NoneType' and 'str'
+/ unsupported operand type(s) for /: 'NoneType' and 'NoneType'
+0.5
+/ unsupported operand type(s) for /: 'bool' and 'str'
+/ unsupported operand type(s) for /: 'bool' and 'NoneType'
+/ unsupported operand type(s) for /: 'str' and 'int'
+/ unsupported operand type(s) for /: 'str' and 'str'
+/ unsupported operand type(s) for /: 'str' and 'NoneType'
+False
+< '<' not supported between instances of 'int' and 'str'
+< '<' not supported between instances of 'int' and 'NoneType'
+False
+< '<' not supported between instances of 'float' and 'str'
+< '<' not supported between instances of 'float' and 'NoneType'
+< '<' not supported between instances of 'str' and 'int'
+False
+< '<' not supported between instances of 'str' and 'NoneType'
+< '<' not supported between instances of 'list' and 'int'
+< '<' not supported between instances of 'list' and 'str'
+< '<' not supported between instances of 'list' and 'NoneType'
+< '<' not supported between instances of 'dict' and 'int'
+< '<' not supported between instances of 'dict' and 'str'
+< '<' not supported between instances of 'dict' and 'NoneType'
+< '<' not supported between instances of 'NoneType' and 'int'
+< '<' not supported between instances of 'NoneType' and 'str'
+< '<' not supported between instances of 'NoneType' and 'NoneType'
+True
+< '<' not supported between instances of 'bool' and 'str'
+< '<' not supported between instances of 'bool' and 'NoneType'
+< '<' not supported between instances of 'str' and 'int'
+True
+< '<' not supported between instances of 'str' and 'NoneType'
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not int
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not float
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+False
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not list
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not dict
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not NoneType
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+in 'in <string>' requires string as left operand, not bool
+in argument of type 'NoneType' is not iterable
+in argument of type 'int' is not iterable
+False
+in argument of type 'NoneType' is not iterable
+[] 'int' object is not subscriptable
+[] 'int' object is not subscriptable
+[] 'int' object is not subscriptable
+[] 'float' object is not subscriptable
+[] 'float' object is not subscriptable
+[] 'float' object is not subscriptable
+[] string index out of range
+[] string indices must be integers, not 'str'
+[] string indices must be integers, not 'NoneType'
+[] list index out of range
+[] list indices must be integers or slices, not str
+[] list indices must be integers or slices, not NoneType
+[] 2
+None
+[] None
+[] 'NoneType' object is not subscriptable
+[] 'NoneType' object is not subscriptable
+[] 'NoneType' object is not subscriptable
+[] 'bool' object is not subscriptable
+[] 'bool' object is not subscriptable
+[] 'bool' object is not subscriptable
+[] string index out of range
+[] string indices must be integers, not 'str'
+[] string indices must be integers, not 'NoneType'
+for 'int' object is not iterable
+for 'int' object is not iterable
+for 'int' object is not iterable
+for 'float' object is not iterable
+for 'float' object is not iterable
+for 'float' object is not iterable
+a b 
+a b 
+a b 
+1 x 
+1 x 
+1 x 
+a 
+a 
+a 
+for 'NoneType' object is not iterable
+for 'NoneType' object is not iterable
+for 'NoneType' object is not iterable
+for 'bool' object is not iterable
+for 'bool' object is not iterable
+for 'bool' object is not iterable
+1 2 
+1 2 
+1 2 
+get 'int' object has no attribute 'get'
+get 'int' object has no attribute 'get'
+get 'int' object has no attribute 'get'
+get 'float' object has no attribute 'get'
+get 'float' object has no attribute 'get'
+get 'float' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+get 'list' object has no attribute 'get'
+get 'list' object has no attribute 'get'
+get 'list' object has no attribute 'get'
+None
+None
+None
+get 'NoneType' object has no attribute 'get'
+get 'NoneType' object has no attribute 'get'
+get 'NoneType' object has no attribute 'get'
+get 'bool' object has no attribute 'get'
+get 'bool' object has no attribute 'get'
+get 'bool' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+get 'str' object has no attribute 'get'
+3.0 3
+3.0 3
+3.0 3
+2.5 2
+2.5 2
+2.5 2
+float could not convert string to float: 'ab'
+float could not convert string to float: 'ab'
+float could not convert string to float: 'ab'
+float float() argument must be a string or a real number, not 'list'
+float float() argument must be a string or a real number, not 'list'
+float float() argument must be a string or a real number, not 'list'
+float float() argument must be a string or a real number, not 'dict'
+float float() argument must be a string or a real number, not 'dict'
+float float() argument must be a string or a real number, not 'dict'
+float float() argument must be a string or a real number, not 'NoneType'
+float float() argument must be a string or a real number, not 'NoneType'
+float float() argument must be a string or a real number, not 'NoneType'
+1.0 1
+1.0 1
+1.0 1
+12.0 12
+12.0 12
+12.0 12
+unpack cannot unpack non-iterable int object
+unpack cannot unpack non-iterable int object
+unpack cannot unpack non-iterable int object
+unpack cannot unpack non-iterable float object
+unpack cannot unpack non-iterable float object
+unpack cannot unpack non-iterable float object
+a b
+a b
+a b
+1 x
+1 x
+1 x
+unpack not enough values to unpack (expected 2, got 1)
+unpack not enough values to unpack (expected 2, got 1)
+unpack not enough values to unpack (expected 2, got 1)
+unpack cannot unpack non-iterable NoneType object
+unpack cannot unpack non-iterable NoneType object
+unpack cannot unpack non-iterable NoneType object
+unpack cannot unpack non-iterable bool object
+unpack cannot unpack non-iterable bool object
+unpack cannot unpack non-iterable bool object
+1 2
+1 2
+1 2
+{'name': 'demo', 'sizes': [1, 2.5, -300.0], 'nested': {'on': True, 'off': None}}
+{'name': 'demodemo', 'sizes': [2, 5.0, -600.0], 'nested': {'on': 2, 'off': None}}
+demo! 3 2 True
+sizes [1, 2.5, -300.0, {'x': []}]
+nested {'on': True, 'off': None, 'more': [6, 2]}
+[2.5, -300.0] [6, 2] default
+True True
+{"name": "Ada", "tags": ["x", "\u20ac\n"], "n": 3, "sub": {"a": [], "b": {}}, "none": null}
+{
+  "n": 3,
+  "name": "Ada",
+  "none": null,
+  "sub": {
+    "a": [],
+    "b": {}
+  },
+  "tags": [
+    "x",
+    "€\n"
+  ]
+}
+{"name":"Ada","tags":["x","\u20ac\n"],"n":3,"sub":{"a":[],"b":{}},"none":null} [
+	1,
+	[
+		2
+	]
+] [] {}
+[1, "a", null] {"1": 2.0} {"true": 1e+22} {"0.5": 5e-324} null
+[Infinity, -Infinity, NaN] [nan, inf, -inf, 0, -0.0]
+1 2.5
+2 None
+[{"id": 1, "v": 2.5}, {"id": 2, "v": null}] [1, 2.5, 'a'] {1: 'a', 'b': 2} [[1], ['a'], []] [None, None]
+Expecting value: line 1 column 1 (char 0)
+Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+Expecting value: line 1 column 4 (char 3)
+Illegal trailing comma before end of array: line 1 column 3 (char 2)
+Expecting ':' delimiter: line 1 column 5 (char 4)
+Illegal trailing comma before end of object: line 1 column 7 (char 6)
+Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+Unterminated string starting at: line 1 column 1 (char 0)
+Invalid \escape: line 1 column 3 (char 2)
+Invalid \uXXXX escape: line 1 column 4 (char 3)
+Invalid control character at: line 1 column 3 (char 2)
+Extra data: line 1 column 3 (char 2)
+Expecting value: line 1 column 1 (char 0)
+Extra data: line 1 column 2 (char 1)
+Extra data: line 1 column 2 (char 1)
+Extra data: line 1 column 2 (char 1)
+Expecting value: line 1 column 1 (char 0)
+Expecting ',' delimiter: line 1 column 4 (char 3)
+Expecting value: line 3 column 2 (char 9)
+Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)
+"\/
+	€
+no JSON
+Out of range float values are not JSON compliant: -inf
+keys must be str, int, float, bool or None, not tuple
+12
+-7
+1000
+invalid literal for int() with base 10: '1__0'
+invalid literal for int() with base 10: ''
+invalid literal for int() with base 10: '1.5'
+invalid literal for int() with base 10: '_1'
+12.0
+-7.25
+1.0005
+0.5
+5.0
+could not convert string to float: '.'
+could not convert string to float: '1e'
+inf
+-inf
+nan
+inf
+5e-324
+97 € ababab [1, 2, 1, 2] [1, 2, 3] [1, 2] 6 5

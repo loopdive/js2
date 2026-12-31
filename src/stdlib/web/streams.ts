@@ -3,7 +3,8 @@
  * (#9351) `ReadableStream` with its default reader (Streams Standard §4). Byte streams, `pipeTo` and `pipeThrough` are not
  * there.
  */
-import { concatenate, defineClass, isObject, OWN } from "./values.js";
+import { ChunkQueue, invalidState, type Strategy } from "./stream-queue.js";
+import { concatenate, globalClass, isObject, OWN } from "./values.js";
 
 interface Source {
   readonly start?: (controller: ReadableStreamDefaultController) => unknown;
@@ -12,20 +13,12 @@ interface Source {
   readonly type?: string;
 }
 
-interface Strategy {
-  readonly highWaterMark?: number;
-  readonly size?: (chunk: unknown) => number;
-}
-
 interface PendingRead {
   readonly resolve: (result: ReadResult) => void;
   readonly reject: (reason: unknown) => void;
 }
 
 type ReadResult = { readonly value: unknown; readonly done: boolean };
-
-const invalidState = (message: string): TypeError =>
-  Object.assign(new TypeError(`Invalid state: ${message}`), { code: "ERR_INVALID_STATE" });
 
 /** The queue between the source and the reader of a stream. */
 class Channel {
@@ -37,9 +30,7 @@ class Channel {
   isDisturbed = false;
   reader: ReadableStreamDefaultReader | undefined;
   private settle!: { resolve(): void; reject(reason: unknown): void };
-  private readonly chunks: { readonly chunk: unknown; readonly size: number }[] = [];
   private readonly requests: PendingRead[] = [];
-  private size = 0;
   private isStarted = false;
   private isClosing = false;
   private isPulling = false;
@@ -47,8 +38,7 @@ class Channel {
 
   constructor(
     private readonly source: Source,
-    private readonly highWaterMark: number,
-    private readonly sizeOf: (chunk: unknown) => number,
+    private readonly queue: ChunkQueue,
   ) {
     this.controller = new ReadableStreamDefaultController(OWN, this);
     this.closed = new Promise((resolve, reject) => (this.settle = { resolve, reject }));
@@ -64,7 +54,7 @@ class Channel {
   }
 
   get room(): number | null {
-    return this.state === "errored" ? null : this.state === "closed" ? 0 : this.highWaterMark - this.size;
+    return this.state === "errored" ? null : this.state === "closed" ? 0 : this.queue.room;
   }
 
   private get canPull(): boolean {
@@ -95,20 +85,14 @@ class Channel {
     if (this.isClosing || this.state !== "readable") throw invalidState("Controller is already closed");
     const request = this.requests.shift();
     if (request) request.resolve({ value: chunk, done: false });
-    else {
-      const size = this.measure(chunk);
-      this.chunks.push({ chunk, size });
-      this.size += size;
-    }
+    else this.keep(chunk);
     this.pull();
   }
 
-  /** What `chunk` takes of the queue; a strategy that cannot say ends the stream. */
-  private measure(chunk: unknown): number {
+  /** Puts `chunk` in the queue; a strategy that cannot say its size ends the stream. */
+  private keep(chunk: unknown): void {
     try {
-      const size = Number(this.sizeOf(chunk));
-      if (size >= 0 && size < Infinity) return size;
-      throw new RangeError(`The size of a chunk must not be ${size}`);
+      this.queue.add(chunk, this.queue.measure(chunk));
     } catch (error) {
       this.fail(error);
       throw error;
@@ -118,7 +102,7 @@ class Channel {
   close(): void {
     if (this.isClosing || this.state !== "readable") throw invalidState("Controller is already closed");
     this.isClosing = true;
-    if (this.chunks.length === 0) this.finish();
+    if (this.queue.isEmpty) this.finish();
   }
 
   private finish(): void {
@@ -131,7 +115,7 @@ class Channel {
     if (this.state !== "readable") return;
     this.state = "errored";
     this.error = error;
-    this.chunks.length = 0;
+    this.queue.clear();
     for (const { reject } of this.requests.splice(0)) reject(error);
     this.settle.reject(error);
   }
@@ -140,16 +124,15 @@ class Channel {
     this.isDisturbed = true;
     if (this.state === "errored") return Promise.reject(this.error);
     if (this.state === "closed") return Promise.resolve({ value: undefined, done: true });
-    const first = this.chunks.shift();
-    if (first === undefined)
+    if (this.queue.isEmpty)
       return new Promise((resolve, reject) => {
         this.requests.push({ resolve, reject });
         this.pull();
       });
-    this.size -= first.size;
-    if (this.isClosing && this.chunks.length === 0) this.finish();
+    const value = this.queue.take();
+    if (this.isClosing && this.queue.isEmpty) this.finish();
     else this.pull();
-    return Promise.resolve({ value: first.chunk, done: false });
+    return Promise.resolve({ value, done: false });
   }
 
   /** The reader leaves: what it still waits for never comes. */
@@ -162,7 +145,7 @@ class Channel {
     this.isDisturbed = true;
     if (this.state === "errored") throw this.error;
     if (this.state === "closed") return;
-    this.chunks.length = 0;
+    this.queue.clear();
     this.finish();
     await this.source.cancel?.(reason);
   }
@@ -239,9 +222,7 @@ class ReadableStreamDefaultReader {
 class ReadableStream {
   constructor(source: Source | null = {}, strategy: Strategy | null = {}) {
     if (source?.type === "bytes") throw new TypeError("js2 has no byte streams: leave out type 'bytes'");
-    const highWaterMark = Number(strategy?.highWaterMark ?? 1);
-    if (!(highWaterMark >= 0)) throw new RangeError(`The highWaterMark of a stream must not be ${highWaterMark}`);
-    channels.set(this, new Channel(source ?? {}, highWaterMark, strategy?.size ?? (() => 1)));
+    channels.set(this, new Channel(source ?? {}, new ChunkQueue(strategy)));
   }
 
   static from(items: Iterable<unknown> | AsyncIterable<unknown>): ReadableStream {
@@ -323,9 +304,9 @@ class ReadableStream {
   }
 }
 
-defineClass(ReadableStreamDefaultController);
-defineClass(ReadableStreamDefaultReader);
-defineClass(ReadableStream);
+Object.defineProperty(globalThis, "ReadableStreamDefaultController", globalClass(ReadableStreamDefaultController));
+Object.defineProperty(globalThis, "ReadableStreamDefaultReader", globalClass(ReadableStreamDefaultReader));
+Object.defineProperty(globalThis, "ReadableStream", globalClass(ReadableStream));
 Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
   value: ReadableStream.prototype.values,
   writable: true,

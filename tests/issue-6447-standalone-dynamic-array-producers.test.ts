@@ -27,30 +27,12 @@
 // `slice`/`reverse`/`at` (#6683, array-slice-native.ts), `flat` (#2717) and
 // `splice` (#6701, array-splice-native.ts) have since joined the arm.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { js2Exports } from "./helpers/both-answers.js";
 
-const STANDALONE = {
-  target: "standalone" as const,
-  hostBridge: "off" as const,
-  fileName: "/p.ts",
-  allowJs: true,
-  skipSemanticDiagnostics: true,
-};
+const OPTIONS = { fileName: "/p.ts", allowJs: true, skipSemanticDiagnostics: true };
 
-/**
- * Compile `source` standalone, instantiate with an EMPTY import object (so a
- * leaked host import fails the test rather than being papered over), and run
- * the exported `run`.
- */
-async function runStandalone(source: string): Promise<number> {
-  const result = await compile(source, STANDALONE);
-  if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
-  const binary = result.binary as Uint8Array;
-  const module = await WebAssembly.compile(binary);
-  expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return Number((instance.exports as { run: () => number }).run());
-}
+/** What the export `run` of `source` answers. */
+const runStandalone = async (source: string): Promise<number> => Number((await js2Exports(source, OPTIONS)).run!());
 
 describe("#6447 — Array producer methods on an `any` receiver, standalone", () => {
   it("concat through an untyped parameter keeps every element", async () => {

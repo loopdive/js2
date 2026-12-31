@@ -19,15 +19,13 @@
 // structured blocks. This maps 1:1 onto Wasm's structured `if/else/end`
 // without building a dominator tree.
 //
-// Per-block emission strategy:
-//   - Walk `block.instrs` in order. For each instruction whose result is
-//     used in a *different* block, emit the defining subtree followed by
-//     `local.set` — this materializes the value so successor blocks can
-//     read it via `local.get`. (Params are already in locals, so they
-//     never need this.)
-//   - Skip emission for intra-block single-use and multi-use values — those
-//     are handled at the use site: single-use via inline tree emission,
-//     multi-use via `tree + local.tee` on first use and `local.get` after.
+// Per-block emission strategy, by the `Place` of each value (`analysis/value-places.ts`):
+//   - Walk `block.instrs` in order. A value that is `stored` is emitted here,
+//     followed by `local.set`; its uses are `local.get`. (Params are already
+//     in locals, so they never need this.)
+//   - All others are handled at the use site: one that is computed `atUse` via
+//     inline tree emission, one that is `kept` via `tree + local.tee` on first
+//     use and `local.get` after.
 //   - Lower the terminator:
 //       * `return` → emit each value, then a Wasm `return` op.
 //       * `br_if`  → emit the condition, then a Wasm structured `if/else`
@@ -54,7 +52,7 @@ import {
 } from "./lowering/string-builder.js";
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
-import type { IrVecLowering } from "./backend/handles.js";
+import type { IrVecLayout } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
 import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
@@ -68,22 +66,10 @@ import {
   type IrType,
   type IrValueId,
   asVal,
-  collectTerminatorUses,
-  forEachNestedBuffer,
 } from "./nodes.js";
-// #2134 — what an instruction reads and writes, and the independent check of the emission schedule.
-import {
-  effectsOf,
-  effectsArePure,
-  effectsConflict,
-  canRunInside,
-  isSideEffecting,
-  verifyEmissionSchedule,
-  type IrEffects,
-} from "./effects.js"; // #3954 — the TagId → JsTag crossings at the frozen IrDynamicLowering contract
 import { IrInvariantError } from "./outcomes.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import { placeNestedValues, splitDeepTrees, stackifyMovableNestedValues } from "./nested-stackification.js";
+import { Place } from "./analysis/value-places.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { BlockType, LocalDef, ValType } from "./types.js";
@@ -91,7 +77,6 @@ import { type IrBodyLoweringContext } from "./lowering/body-context.js";
 import { emitAsyncInstr } from "./lowering/async-instructions.js";
 import { emitBinaryInstr } from "./lowering/binary-instructions.js";
 import { emitBoxingInstr } from "./lowering/boxing-instructions.js";
-import { collectIrUses, collectNestedUses, latchBuffer } from "./lowering/buffer-walks.js";
 import { emitCallInstr } from "./lowering/call-instructions.js";
 import { emitClosureInstr } from "./lowering/closure-instructions.js";
 import {
@@ -110,7 +95,11 @@ import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitMemoryInstr } from "./lowering/memory-instructions.js";
-import { emitVecInstr } from "./lowering/vec-instructions.js";
+import { adjacentStores } from "./analysis/adjacent-stores.js";
+import { emitAdjacentStores } from "./lowering/adjacent-stores.js";
+import { placeValues } from "./analysis/value-placement.js";
+import { bareArrayLowering, emitVecInstr } from "./lowering/vec-instructions.js";
+import { NONE } from "./packed/packed-function.js";
 
 /**
  * Validate the one semantic-to-physical parameter exception currently owned by
@@ -182,7 +171,10 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
 
 /** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
 const hasResolvedCarrier = (type: IrType): boolean =>
-  type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+  type.kind === "vec" ||
+  type.kind === "string" ||
+  type.kind === "dynamic" ||
+  (type.kind === "val" && type.typeRef !== undefined);
 
 /** The local of a slot. A reference slot names its type (`typeRef`), whose index is known only now. */
 function slotTypes(
@@ -197,9 +189,8 @@ function slotTypes(
 /**
  * #1584 (a0-tail): the real lowering, generic over the emitter sink `S`. With
  * `S = Instr[]` (WasmGC, the default) the emitted stream is byte-identical to
- * the pre-#1584 monolith. With `S = BytecodeSink` the SAME drive shape produces
- * a flat opcode stream — the bytecode arm is then produced by the REAL
- * `lower.ts`, not a hand-lowerer (the (a0) acceptance criterion).
+ * the pre-#1584 monolith. Every emitter of today writes `Instr[]`; the bytecode
+ * emitter that did not was removed with #10186.
  *
  * Op families that structurally embed nested `Instr[]` sub-buffers into a raw
  * WasmGC `Instr` (loop / try / await — see `requireInstrSink` below) are still
@@ -231,17 +222,6 @@ export function lowerIrFunctionBody<S, Slot>(
     );
   }
 
-  // #1584 (a0-tail): guard for op families that build nested instruction arrays and EMBED them into one
-  // instruction (`{op:"loop", body: loopBody}`, `{op:"try", body: tryBody}`, the `await` `if` arms). A sink
-  // that is no array, such as `BytecodeSink`, cannot hold them and is refused here. See plan/issues/1584 §2a.
-  const requireInstrSink = (out: S): LoweredInstr[] => {
-    if (!Array.isArray(out)) {
-      throw new Error(
-        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
-      );
-    }
-    return out;
-  };
   if (func.blocks.length === 0) {
     throw new Error(`ir/lower: function ${func.name} has no blocks`);
   }
@@ -249,41 +229,28 @@ export function lowerIrFunctionBody<S, Slot>(
     throw new Error(`ir/lower: Phase 1 entry block must not declare block args (${func.name})`);
   }
 
-  // --- index maps ---------------------------------------------------------
+  // An immediate scalar store needs no local or scratch allocation.
+  const stores = adjacentStores(func);
+  if (stores) return finish(emitAdjacentStores(func, stores, resolver, emitter), []);
+
+  // Nested instruction arrays require an array sink (#1584).
+  const requireInstrSink = (out: S): LoweredInstr[] => {
+    if (!Array.isArray(out)) {
+      throw new Error(
+        `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait. See plan/issues/1584 §2a.`,
+      );
+    }
+    return out;
+  };
+  const places = placeValues(func);
 
   const paramIdx = new Map<IrValueId, number>();
-  func.params.forEach((p, idx) => paramIdx.set(p.value, idx));
-
-  const defBy = new Map<IrValueId, IrInstr>();
-  const defBlockOf = new Map<IrValueId, number>();
   const paramTypeOf = new Map<IrValueId, IrType>();
-  for (const p of func.params) paramTypeOf.set(p.value, p.type);
-  // Slice 6 (#1169e): also walk inside `forof.vec` body buffers so SSA
-  // definitions made in a loop body register in the def maps. The body
-  // is treated as a continuation of its containing block for SSA-scope
-  // purposes (a value defined inside the body is reachable only from
-  // there, but multi-use of an OUTER value across the boundary is what
-  // we care about for cross-block local materialisation).
-  const registerInstrDefs = (instr: IrInstr, blockId: number): void => {
-    if (instr.result !== null) {
-      if (defBy.has(instr.result)) {
-        throw new Error(`ir/lower: duplicate SSA def for ${instr.result} in ${func.name}`);
-      }
-      defBy.set(instr.result, instr);
-      defBlockOf.set(instr.result, blockId);
-    }
-    // Descend into every nested buffer (if arms, loop cond/body/update, for-of
-    // bodies, try/catch/finally) so SSA defs inside register in the def maps.
-    // (#1922) The buffer list is now the single authority in nodes.ts.
-    forEachNestedBuffer(instr, (buffer) => {
-      for (const sub of buffer) registerInstrDefs(sub, blockId);
-    });
-  };
-  for (const block of func.blocks) {
-    for (const instr of block.instrs) {
-      registerInstrDefs(instr, block.id as number);
-    }
-  }
+  func.params.forEach((p, idx) => {
+    paramIdx.set(p.value, idx);
+    paramTypeOf.set(p.value, p.type);
+  });
+  const { packed, place, definitionOf } = places;
 
   /**
    * IrType of an SSA value — looks up params first, then the defining instr's
@@ -293,329 +260,38 @@ export function lowerIrFunctionBody<S, Slot>(
   const typeOf = (v: IrValueId): IrType => {
     const paramT = paramTypeOf.get(v);
     if (paramT) return paramT;
-    const d = defBy.get(v);
+    const d = definitionOf(v);
     if (!d || !d.resultType) {
       throw new Error(`ir/lower: value ${v} has no known IrType in ${func.name}`);
     }
     return d.resultType;
   };
 
-  // --- use counting -------------------------------------------------------
-  //
-  // For each SSA value, count how many times it is referenced from each
-  // block (instructions + terminator). A value is:
-  //   - "cross-block" if any block other than its def block references it.
-  //   - "multi-use"   if its total reference count exceeds 1.
-  // Both classes need a dedicated Wasm local. Cross-block values are
-  // materialized eagerly at def time (local.set); intra-block-only
-  // multi-use values are materialized lazily at first use (local.tee).
-
-  const usesPerBlock = new Map<IrValueId, Map<number, number>>();
-  const totalUses = new Map<IrValueId, number>();
-  const recordUse = (v: IrValueId, blockId: number): void => {
-    totalUses.set(v, (totalUses.get(v) ?? 0) + 1);
-    let m = usesPerBlock.get(v);
-    if (!m) {
-      m = new Map();
-      usesPerBlock.set(v, m);
-    }
-    m.set(blockId, (m.get(blockId) ?? 0) + 1);
-  };
-  for (const block of func.blocks) {
-    const blockId = block.id as number;
-    for (const instr of block.instrs) {
-      for (const u of collectIrUses(instr)) recordUse(u, blockId);
-      // A use inside a nested buffer counts as one of block -1: a loop may run it again and an arm may not run it at
-      // all, so an outer value it reads has to be in a Wasm local before `instr` runs.
-      for (const u of collectNestedUses(instr)) recordUse(u, -1);
-    }
-    for (const u of collectTerminatorUses(block)) recordUse(u, blockId);
-  }
-
-  const crossBlock = new Set<IrValueId>();
-  const needsLocal = new Set<IrValueId>();
-  for (const [v, m] of usesPerBlock) {
-    if (paramIdx.has(v)) continue;
-    const total = totalUses.get(v) ?? 0;
-    if (total > 1) needsLocal.add(v);
-    const defBlk = defBlockOf.get(v);
-    if (defBlk === undefined) continue; // should not happen after duplicate-def check
-    for (const b of m.keys()) {
-      if (b !== defBlk) {
-        crossBlock.add(v);
-        needsLocal.add(v);
-        break;
-      }
-    }
-  }
-
-  // The lexical regions of nested buffers (negative ids) and of blocks decide
-  // where a buffer-internal value is emitted (`placeNestedValues`).
-  const lexicalDefRegion = new Map<IrValueId, number>();
-  const lexicalUseRegions = new Map<IrValueId, Set<number>>();
-  const lexicalUseCounts = new Map<IrValueId, number>();
-  const lexicalDefPoints = new Map<IrValueId, { readonly region: number; readonly index: number }>();
-  const lexicalUsePoints = new Map<
-    IrValueId,
-    Array<{ readonly region: number; readonly index: number; readonly consumer?: IrInstr }>
-  >();
-  const lexicalInstrsByRegion = new Map<number, readonly IrInstr[]>();
-  let nextNestedRegion = -1;
-  const recordLexicalUse = (value: IrValueId, region: number, index: number, consumer?: IrInstr): void => {
-    lexicalUseCounts.set(value, (lexicalUseCounts.get(value) ?? 0) + 1);
-    const regions = lexicalUseRegions.get(value) ?? new Set<number>();
-    regions.add(region);
-    lexicalUseRegions.set(value, regions);
-    const points = lexicalUsePoints.get(value) ?? [];
-    points.push({ region, index, ...(consumer ? { consumer } : {}) });
-    lexicalUsePoints.set(value, points);
-  };
-  const visitLexicalBuffer = (instrs: readonly IrInstr[], region: number): void => {
-    lexicalInstrsByRegion.set(region, instrs);
-    for (let index = 0; index < instrs.length; index++) {
-      const instr = instrs[index]!;
-      if (instr.result !== null) {
-        lexicalDefRegion.set(instr.result, region);
-        lexicalDefPoints.set(instr.result, { region, index });
-      }
-      for (const value of collectIrUses(instr)) recordLexicalUse(value, region, index, instr);
-      const childRegions: number[] = [];
-      forEachNestedBuffer(instr, (buffer) => {
-        const childRegion = nextNestedRegion--;
-        childRegions.push(childRegion);
-        visitLexicalBuffer(buffer, childRegion);
-      });
-      if (instr.kind === "if") {
-        const thenRegion = childRegions[0];
-        const elseRegion = childRegions[1];
-        if (thenRegion !== undefined) recordLexicalUse(instr.thenValue, thenRegion, instr.then.length);
-        if (elseRegion !== undefined) recordLexicalUse(instr.elseValue, elseRegion, instr.else.length);
-      }
-      if ((instr.kind === "while.loop" || instr.kind === "for.loop") && instr.nexts) {
-        const latch = latchBuffer(instr);
-        const latchRegion = childRegions.find((child) => lexicalInstrsByRegion.get(child) === latch)!;
-        for (const next of instr.nexts) recordLexicalUse(next, latchRegion, latch.length);
-      }
-    }
-  };
-  for (const block of func.blocks) {
-    const region = block.id as number;
-    visitLexicalBuffer(block.instrs, region);
-    for (const value of collectTerminatorUses(block)) recordLexicalUse(value, region, block.instrs.length);
-  }
-  const instrEffects = new Map<IrInstr, IrEffects>();
-  placeNestedValues({
-    crossBlock,
-    needsLocal,
-    definitions: defBy,
-    defRegions: lexicalDefRegion,
-    useRegions: lexicalUseRegions,
-    useCounts: lexicalUseCounts,
-    effects: instrEffects,
-  });
-  // A loop stores its parameters, whoever reads them.
-  for (const [value, def] of defBy) {
-    if (def.kind !== "loop.param") continue;
-    crossBlock.add(value);
-    needsLocal.add(value);
-  }
-  // Numeric/null constants are cheaper and safer to rematerialize at each use
-  // than to reserve a function local and emit local.tee/local.get traffic.
-  // Unlike computed pure values, this remains a win across loop boundaries:
-  // the Wasm const itself is the complete value and has no producer subtree to
-  // repeat. This mirrors the direct backend's literal emission strategy.
-  for (const value of [...needsLocal]) {
-    if (defBy.get(value)?.kind !== "const") continue;
-    needsLocal.delete(value);
-    crossBlock.delete(value);
-  }
-  // --- #1982: effects-aware emission scheduling ---------------------------
-  //
-  // Lazy use-site emission re-emits a value's defining tree at its consumer,
-  // which silently moves order-sensitive READS (slot.read, class.get, …) and
-  // EFFECTS (calls) past instructions that execute in between. Repro:
-  // `const t = b.v + 0; b.v = b.v * 10; return t + b.v` — the `b.v` read
-  // inside `t` was emitted after both `class.set`s.
-  //
-  // Resolve, bottom-up per block, where each instr's tree will actually be
-  // EMITTED ("emission point"): in-place instrs (void result, crossBlock,
-  // eager side-effect drop) emit at their own index; lazy values at their
-  // first consumer's emission point (multi-use tees at first use, later uses
-  // are local.gets and re-execute nothing); dead pure values never. A
-  // non-pure lazy candidate is then ANCHORED at its def position (emit +
-  // local.set, exactly like the crossBlock path) when some instr between its
-  // def and its emission point executes before the candidate's tree AND
-  // conflicts with it (read-vs-write / write-vs-anything / same slot).
-  //
-  // Two values collapsing into the SAME emission point execute in tree
-  // order. That matches def order only when one transitively consumes the
-  // other: operands emit before their consumer, unless `canRunInside` says
-  // it reads before them, and SSA puts the operand's def first. Unrelated
-  // siblings are conservatively conflict-checked: consumer operand order need
-  // not match def order (`select` emits its condition last; values defined by
-  // earlier statements are referenced in arbitrary operand positions).
-  //
-  // Buffer-internal values (loop bodies, if arms, try) are exempt: their
-  // uses are recorded against the synthetic -1 block, so any used value is
-  // already crossBlock-materialized at its def position. The IR itself is in
-  // program order — this is purely an emission-scheduling fix.
-  const anchorEager = new Set<IrValueId>();
-  {
-    const fxCache = new Map<IrInstr, IrEffects>();
-    const NEVER = Number.POSITIVE_INFINITY;
-    for (const block of func.blocks) {
-      const instrs = block.instrs;
-      const n = instrs.length;
-      if (n === 0) continue;
-
-      // Block-level consumers of each SSA value (terminator = index n).
-      // Buffer-internal uses are intentionally absent (crossBlock covers them).
-      const consumersOf = new Map<IrValueId, number[]>();
-      const addConsumer = (v: IrValueId, i: number): void => {
-        const list = consumersOf.get(v);
-        if (list) list.push(i);
-        else consumersOf.set(v, [i]);
-      };
-      instrs.forEach((instr, i) => {
-        for (const u of collectIrUses(instr)) addConsumer(u, i);
-      });
-      for (const u of collectTerminatorUses(block)) addConsumer(u, n);
-
-      const defIdxOf = new Map<IrValueId, number>();
-      instrs.forEach((instr, i) => {
-        if (instr.result !== null) defIdxOf.set(instr.result, i);
-      });
-
-      const emissionIdx: number[] = new Array(n).fill(NEVER);
-      const isLazyAt: boolean[] = new Array(n).fill(false);
-
-      // Does `instrs[k]`'s lazily-emitted tree transitively consume `target`?
-      // Walks only same-block lazy defs — anchored / in-place operands are
-      // local.gets at the use site and execute nothing. Defs at indices below
-      // `target`'s def cannot reach it (SSA def-before-use), so the default
-      // false for not-yet-processed entries only prunes irrelevant paths.
-      const treeConsumes = (k: number, target: IrValueId): boolean => {
-        const seen = new Set<number>();
-        const stack = [k];
-        while (stack.length > 0) {
-          const cur = stack.pop()!;
-          if (seen.has(cur)) continue;
-          seen.add(cur);
-          for (const u of collectIrUses(instrs[cur])) {
-            if (u === target) return true;
-            const d = defIdxOf.get(u);
-            if (d !== undefined && isLazyAt[d]) stack.push(d);
-          }
-        }
-        return false;
-      };
-
-      for (let i = n - 1; i >= 0; i--) {
-        const instr = instrs[i];
-        const r = instr.result;
-        const uses = r === null ? 0 : (totalUses.get(r) ?? 0);
-        if (r === null || crossBlock.has(r) || (uses === 0 && isSideEffecting(instr, instrEffects))) {
-          emissionIdx[i] = i; // emitted in place by emitBlockBody
-          continue;
-        }
-        if (uses === 0) continue; // dead pure value — never emitted
-        const consumers = consumersOf.get(r);
-        if (!consumers || consumers.length === 0) continue; // defensive: buffer-only uses are crossBlock
-        let e = NEVER;
-        for (const c of consumers) e = Math.min(e, c === n ? n : emissionIdx[c]);
-        if (e === NEVER) continue; // consumed only by dead chains — never emitted
-        const fx = effectsOf(instr, fxCache);
-        let anchored = false;
-        if (!effectsArePure(fx)) {
-          for (let k = i + 1; k <= e && k < n; k++) {
-            const ek = emissionIdx[k];
-            if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
-            // Same tree: operands emit before consumers, unless one reads before them. Asked last, since the answer walks the tree.
-            if (ek === e && canRunInside(fx, instrs[k]) && treeConsumes(k, r)) continue;
-            anchored = true;
-            break;
-          }
-        }
-        if (anchored) {
-          anchorEager.add(r);
-          needsLocal.add(r);
-          emissionIdx[i] = i;
-        } else {
-          emissionIdx[i] = e;
-          isLazyAt[i] = true;
-        }
-      }
-
-      // #2134 slice 2 — independent post-hoc verification of the computed
-      // schedule: pairwise over emitted effectful instrs, program order must
-      // be preserved for conflicting effects (an algorithmically separate
-      // re-derivation, so an anchor-pass bug cannot hide itself). The throw
-      // is caught by the integration loop and typed as a verifier Invariant.
-      // Invariants are hard failures in hybrid and IR-only policy alike, so
-      // this tripwire can never miscompile silently or demote by environment.
-      const scheduleViolations = verifyEmissionSchedule(instrs, emissionIdx, isLazyAt, collectIrUses, fxCache);
-      if (scheduleViolations.length > 0) {
-        throw new IrInvariantError(
-          "verifier-failure",
-          "verify",
-          `emission-schedule verify: ${scheduleViolations[0]!.reason}` +
-            (scheduleViolations.length > 1 ? ` (+${scheduleViolations.length - 1} more)` : "") +
-            ` in ${func.name} [#2134]`,
-        );
-      }
-    }
-  }
-
-  // Reuses the lexical schedule and effects computed above.
-  stackifyMovableNestedValues({
-    crossBlock,
-    needsLocal,
-    anchorEager,
-    totalUses,
-    definitions: defBy,
-    definitionPoints: lexicalDefPoints,
-    usePoints: lexicalUsePoints,
-    instructionsByRegion: lexicalInstrsByRegion,
-    effects: instrEffects,
-  });
-  splitDeepTrees({ crossBlock, needsLocal, anchorEager, definitions: defBy }, collectIrUses);
-  // --- local allocation ---------------------------------------------------
-  // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
+  // In program order, every value that is not computed at its use gets one
   // internal emission slot, placed after the function's parameter slots.
   // Keep both its current Wasm-facing ValType and its logical IrType: the
   // former still drives the existing index-based emitters, while the latter
   // is what TypeConverter must see when assembling backend-neutral metadata.
   // Reconstructing an IrType from a ValType would erase facts such as unsigned
-  // i32/i64, making a materialized Porffor local disagree with the same value
+  // i32/i64, making a materialized local disagree with the same value
   // when carried as a parameter or result.
   type InternalLocalDef = LocalDef & { readonly logicalType: IrType };
   const locals: InternalLocalDef[] = [];
-  const localIdx = new Map<IrValueId, number>();
-  // Slice 6 (#1169e): walk into `forof.vec` body buffers so SSA values
-  // defined inside a body get Wasm locals allocated alongside the
-  // outer-block SSA values. The body's def order is preserved (locals
-  // appear in the order their defining instr is encountered).
-  const allocLocalForInstr = (instr: IrInstr): void => {
-    if (instr.result !== null && needsLocal.has(instr.result)) {
-      if (!instr.resultType) {
-        throw new Error(`ir/lower: local-bound SSA value ${instr.result} has no resultType in ${func.name}`);
-      }
-      const idx = func.params.length + locals.length;
-      locals.push({
-        name: instr.kind === "loop.param" ? `$loop_${instr.name}` : `$ir${instr.result}`,
-        type: lowerIrTypeToValType(instr.resultType, resolver, func.name),
-        logicalType: instr.resultType,
-      });
-      localIdx.set(instr.result, idx);
+  const localIdx = new Int32Array(place.length);
+  packed.forEachInstruction((row) => {
+    const value = packed.result[row]!;
+    if (value === NONE || place[value] === Place.atUse) return;
+    const instr = packed.sources[row]!;
+    if (!instr.resultType) {
+      throw new Error(`ir/lower: local-bound SSA value ${value} has no resultType in ${func.name}`);
     }
-    forEachNestedBuffer(instr, (buffer) => buffer.forEach(allocLocalForInstr));
-  };
-  for (const block of func.blocks) {
-    for (const instr of block.instrs) {
-      allocLocalForInstr(instr);
-    }
-  }
+    localIdx[value] = func.params.length + locals.length;
+    locals.push({
+      name: instr.kind === "loop.param" ? `$loop_${instr.name}` : `$ir${value}`,
+      type: lowerIrTypeToValType(instr.resultType, resolver, func.name),
+      logicalType: instr.resultType,
+    });
+  });
 
   // Slice 6 (#1169e): append slot locals AFTER all SSA-driven locals.
   // `slotWasmIdx(slotIndex)` returns the absolute Wasm local index for
@@ -627,40 +303,18 @@ export function lowerIrFunctionBody<S, Slot>(
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
-  // Slice 11 (#1169n) — JS bitwise ops need TWO scratch f64 locals:
-  //   - $js_bitwise_rhs: stash the right operand while we apply
-  //     ToInt32 to the left.
-  //   - $js_bitwise_tmp: scratch slot used INSIDE `emitJsToInt32` to
-  //     duplicate the truncated value for modulo reduction.
-  // Both are allocated lazily; one pair per function, reused across
-  // every bitwise op in the body.
-  //
-  // #1126 Stage 3 — when one operand of a bitwise op is already
-  // i32-typed in the IR, we need a SECOND rhs slot of i32 type for
-  // those calls. This keeps the f64-rhs slot reusable for legacy paths
-  // and avoids type-mismatched local stores. Both slots are allocated
-  // lazily on first use of their type.
-  let jsBitwiseRhsIdxF64: number | null = null;
-  let jsBitwiseRhsIdxI32: number | null = null;
-  let jsBitwiseTmpIdx: number | null = null;
-  let mathMinMaxScratch: WasmMathMinMaxScratch | null = null;
-  let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | null = null;
-  const ensureDateSnapshotScratch = (): { timestamp: number; packed: number; year: number } => {
-    if (dateSnapshotScratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "i64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      dateSnapshotScratch = {
-        timestamp: alloc("$date_snapshot_timestamp"),
-        packed: alloc("$date_snapshot_packed"),
-        year: alloc("$date_snapshot_year"),
-      };
-    }
-    return dateSnapshotScratch;
+  const addScratchLocal = (name: string, type: ValType): number => {
+    const idx = func.params.length + locals.length;
+    locals.push({ name, type, logicalType: { kind: "val", val: type } });
+    return idx;
   };
+  let dateSnapshotScratch: { timestamp: number; packed: number; year: number } | undefined;
+  const ensureDateSnapshotScratch = () =>
+    (dateSnapshotScratch ??= {
+      timestamp: addScratchLocal("$date_snapshot_timestamp", { kind: "i64" }),
+      packed: addScratchLocal("$date_snapshot_packed", { kind: "i64" }),
+      year: addScratchLocal("$date_snapshot_year", { kind: "i64" }),
+    });
   // #1373b C-1 — scratch externref local for the native-carrier `await`
   // unwrap (holds the operand across the ref.test/if discrimination, exactly
   // like `emitStandaloneAwaitUnwrap`'s temp local). Allocated lazily on the
@@ -702,73 +356,23 @@ export function lowerIrFunctionBody<S, Slot>(
     vecElementScratch.set(key, idx);
     return idx;
   };
-  // #3733 — tmp-only accessor, split out of `ensureJsBitwiseScratch` so the
-  // `x | 0` / `x ^ 0` zero-operand fast path below (which needs only the
-  // ToInt32 scratch, not an rhs-holding slot) doesn't allocate an unused
-  // rhs local on every call.
-  const ensureJsBitwiseTmp = (): number => {
-    if (jsBitwiseTmpIdx === null) {
-      jsBitwiseTmpIdx = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_tmp", type, logicalType: { kind: "val", val: type } });
-    }
-    return jsBitwiseTmpIdx;
-  };
-  // (#3739) Lazily-allocated i64 scratch pool for `emitJsToInt32`'s fast
-  // path (WasmGC/linear only — see that function). Kept
-  // separate from `jsBitwiseTmpIdx` (f64) since the fast path doesn't use it.
-  let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
-  const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
-    if (jsBitwiseI64Scratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "i64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      jsBitwiseI64Scratch = {
-        bits: alloc("$js_bitwise_i64_bits"),
-        exponent: alloc("$js_bitwise_i64_e"),
-        sign: alloc("$js_bitwise_i64_sign"),
-      };
-    }
-    return jsBitwiseI64Scratch;
-  };
-  const ensureJsBitwiseRhsI32 = (): number => {
-    if (jsBitwiseRhsIdxI32 === null) {
-      jsBitwiseRhsIdxI32 = func.params.length + locals.length;
-      const type: ValType = { kind: "i32" };
-      locals.push({ name: "$js_bitwise_rhs_i32", type, logicalType: { kind: "val", val: type } });
-    }
-    return jsBitwiseRhsIdxI32;
-  };
-  const ensureJsBitwiseScratch = (rhsIsI32: boolean): { rhs: number; tmp: number } => {
-    const tmp = ensureJsBitwiseTmp();
-    if (rhsIsI32) {
-      return { rhs: ensureJsBitwiseRhsI32(), tmp };
-    }
-    if (jsBitwiseRhsIdxF64 === null) {
-      jsBitwiseRhsIdxF64 = func.params.length + locals.length;
-      const type: ValType = { kind: "f64" };
-      locals.push({ name: "$js_bitwise_rhs", type, logicalType: { kind: "val", val: type } });
-    }
-    return { rhs: jsBitwiseRhsIdxF64, tmp };
-  };
-  const ensureMathMinMaxScratch = (): WasmMathMinMaxScratch => {
-    if (mathMinMaxScratch === null) {
-      const alloc = (name: string): number => {
-        const idx = func.params.length + locals.length;
-        const type: ValType = { kind: "f64" };
-        locals.push({ name, type, logicalType: { kind: "val", val: type } });
-        return idx;
-      };
-      mathMinMaxScratch = {
-        left: alloc("$math_minmax_left"),
-        right: alloc("$math_minmax_right"),
-      };
-    }
-    return mathMinMaxScratch;
-  };
+  // Keep the original f64 for the exact conversion and reuse both i64 temporaries.
+  let bitwiseScratch: WasmInt32CoercionScratch | undefined;
+  const ensureBitwiseScratch = () =>
+    (bitwiseScratch ??= {
+      input: addScratchLocal("$js_bitwise_input", { kind: "f64" }),
+      exponent: addScratchLocal("$js_bitwise_i64_e", { kind: "i64" }),
+      sign: addScratchLocal("$js_bitwise_i64_sign", { kind: "i64" }),
+    });
+  // Math.imul saves its converted right operand while ToInt32 uses the same temporaries for the left.
+  let mathImulRhsIdx: number | undefined;
+  const ensureMathImulRhs = () => (mathImulRhsIdx ??= addScratchLocal("$math_imul_rhs", { kind: "i32" }));
+  let mathMinMaxScratch: WasmMathMinMaxScratch | undefined;
+  const ensureMathMinMaxScratch = () =>
+    (mathMinMaxScratch ??= {
+      left: addScratchLocal("$math_minmax_left", { kind: "f64" }),
+      right: addScratchLocal("$math_minmax_right", { kind: "f64" }),
+    });
   const dynamicScratch = createIrDynamicScratchLocals(func.params.length, locals);
 
   // #1126 Stage 3 — best-effort `typeOf` that returns null instead of
@@ -784,7 +388,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
-  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLowering | null => {
+  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLayout | null => {
     if (type.kind === "vec") {
       const elementValType = lowerIrTypeToValType(type.elementType, resolver, func.name);
       if (type.layout) {
@@ -805,25 +409,13 @@ export function lowerIrFunctionBody<S, Slot>(
       return resolver.resolveVecForElement?.(elementValType, alloc) ?? null;
     }
     const valType = asVal(type);
-    return valType ? (resolver.resolveVec?.(valType) ?? null) : null;
-  };
-
-  // #3733 — best-effort constant-value peek, same defensive shape as
-  // `tryTypeOf`. Used by the `js.bitor`/`js.bitxor` zero-operand fast path
-  // below to recognise the `x | 0` / `x ^ 0` ToInt32-coercion idiom without
-  // requiring the operand to already be i32-typed in IR (an untyped `number`
-  // literal like the `0` in `s = (s + i) | 0` lowers as f64, so the existing
-  // "both already i32" fast path above doesn't catch it).
-  const tryConstOf = (v: IrValueId): number | null => {
-    const d = defBy.get(v);
-    if (!d || d.kind !== "const") return null;
-    const c = d.value;
-    return c.kind === "i32" || c.kind === "f64" ? c.value : null;
+    return valType ? (resolver.resolveVec?.(valType) ?? null) : bareArrayLowering(type, resolver, func.name);
   };
 
   // --- emission -----------------------------------------------------------
 
-  const materialized = new Set<IrValueId>();
+  /** Whether the local of a value holds it on the path that is being written. */
+  const isInLocal = new Uint8Array(place.length);
 
   // --- #2952 slice 2 — lowering-time label→depth resolver (Design A3) ------
   //
@@ -858,53 +450,39 @@ export function lowerIrFunctionBody<S, Slot>(
   // labeled break of this very loop) lands AT that close call, so the
   // resolver emits nothing extra on a match — only on a cross.
   const ctrlStack: ControlFrame[] = [];
-  const allocScratchLocal = (name: string, type: ValType): number => {
-    const idx = func.params.length + locals.length;
-    locals.push({
-      name: `${name}_${idx}`,
-      type,
-      logicalType: { kind: "val", val: type },
-    });
-    return idx;
-  };
+  const allocScratchLocal = (name: string, type: ValType) =>
+    addScratchLocal(`${name}_${func.params.length + locals.length}`, type);
   const stringBuilderCx = createStringBuilderLowering(slotDefs, emitter, slotWasmIdx, allocScratchLocal, {
     emitValue: (value, out) => emitValue(value, out),
-    inlineDef: (value) =>
-      paramIdx.has(value) || needsLocal.has(value) || anchorEager.has(value) ? undefined : defBy.get(value),
+    inlineDef: (value) => (place[value] === Place.atUse ? definitionOf(value) : undefined),
   });
 
   /**
-   * Emit a nested buffer as a statement sequence with the standard SSA
-   * materialisation rules (void instrs emit in place; cross-block results
-   * emit + local.set; intra-buffer multi-use values tee at their use site).
-   * Every arm that owns a nested buffer emits it through this.
+   * Emit the rows of a block or a nested buffer in order: what runs where it stands. A value that is computed at its
+   * use is left out; its use emits it.
    */
-  const emitBufferAsStatements = (bodyInstrs: readonly IrInstr[], target: S): void => {
-    for (const bodyInstr of bodyInstrs) {
-      if (bodyInstr.result === null) {
-        emitInstrTree(bodyInstr, target);
-      } else if (crossBlock.has(bodyInstr.result)) {
-        emitInstrTree(bodyInstr, target);
-        emitter.emitLocalSet(localIdx.get(bodyInstr.result)!, target);
-        materialized.add(bodyInstr.result);
-      } else if ((totalUses.get(bodyInstr.result) ?? 0) === 0 && isSideEffecting(bodyInstr, instrEffects)) {
-        // (#2856) Zero-use side-effecting instr inside a nested buffer —
-        // same eager emit + drop contract as `emitBlockBody`. Without this
-        // arm, a statement-position call whose unused NON-VOID result never
-        // gets consumed (e.g. `map.set(k, v);` in a loop body — Map_set
-        // returns the map) was silently SKIPPED, dropping its side effect.
-        emitInstrTree(bodyInstr, target);
-        emitter.emitDrop(target);
+  const emitBufferAsStatements = (instrs: readonly IrInstr[], out: S): void => {
+    for (const instr of instrs) {
+      const value = instr.result;
+      if (value === null) emitInstrTree(instr, out);
+      else if (place[value] === Place.stored) {
+        emitInstrTree(instr, out);
+        storeValue(value, out);
+      } else if (places.isDropped(value)) {
+        emitInstrTree(instr, out);
+        emitter.emitDrop(out);
       }
-      // Intra-buffer multi-use: handled at use site via the tee pattern.
     }
   };
 
+  /** Pop the value on the stack into its local. */
+  const storeValue = (value: IrValueId, out: S): void => {
+    emitter.emitLocalSet(localIdx[value]!, out);
+    isInLocal[value] = 1;
+  };
+
   const storeValues = (values: readonly IrValueId[], out: S): void => {
-    for (let index = values.length - 1; index >= 0; index--) {
-      emitter.emitLocalSet(localIdx.get(values[index]!)!, out);
-      materialized.add(values[index]!);
-    }
+    for (let index = values.length - 1; index >= 0; index--) storeValue(values[index]!, out);
   };
 
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
@@ -920,8 +498,8 @@ export function lowerIrFunctionBody<S, Slot>(
    * #1303 — Defensive coercion for bitwise op operands.
    *
    * Bitwise ops (`&`, `|`, `^`, `<<`, `>>`, `>>>`) require f64 on the
-   * stack — their lowering chain `emitJsToInt32` starts with `f64.trunc`
-   * which traps validation if the operand is not f64. The IR generator's
+   * stack — their lowering chain reinterprets the bits of an f64, which
+   * does not validate for another operand. The IR generator's
    * `requireF64` guard in `from-ast.ts` is supposed to prevent any
    * non-f64-val IR `binary` instruction from reaching the lowerer, but
    * on lodash `partial.js`'s `mergeData` the lowered operand still
@@ -963,10 +541,8 @@ export function lowerIrFunctionBody<S, Slot>(
     emitter.pushRaw(out, { op: "call", funcIdx });
   };
   const emitValue = (v: IrValueId, out: S): void => {
-    // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
-    // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
-    // bytecode arm works and the WasmGC arm stays byte-identical.
+    // #1584 (a0-tail): local.get/tee ARE trait primitives. Route them through the
+    // typed methods, NOT pushRaw.
     const pi = paramIdx.get(v);
     if (pi !== undefined) {
       emitter.emitLocalGet(pi, out);
@@ -980,20 +556,17 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       return;
     }
-    if (materialized.has(v)) {
-      emitter.emitLocalGet(localIdx.get(v)!, out);
+    if (isInLocal[v]) {
+      emitter.emitLocalGet(localIdx[v]!, out);
       return;
     }
-    const d = defBy.get(v);
+    const d = definitionOf(v);
     if (!d) throw new Error(`ir/lower: undefined SSA value ${v} in ${func.name}`);
-    if (needsLocal.has(v)) {
-      // Intra-block multi-use only reaches here (cross-block values are
-      // pre-materialized by `emitBlockBody` before the terminator). Use the
-      // tee pattern: first use emits the tree and leaves the value on the
-      // stack while also storing it; later uses become `local.get`.
+    if (place[v] !== Place.atUse) {
+      // The first use of a value that others use too: keep it for them.
       emitInstrTree(d, out);
-      emitter.emitLocalTee(localIdx.get(v)!, out);
-      materialized.add(v);
+      emitter.emitLocalTee(localIdx[v]!, out);
+      isInLocal[v] = 1;
       return;
     }
     emitInstrTree(d, out);
@@ -1054,6 +627,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "object.new":
       case "object.get":
       case "object.set":
+      case "object.temporary":
       case "fnctor.new":
       case "fnctor.get":
       case "class.new":
@@ -1177,6 +751,9 @@ export function lowerIrFunctionBody<S, Slot>(
       case "buffer.value":
       case "buffer.get":
       case "buffer.set":
+      case "buffer.fill":
+      case "buffer.copy":
+      case "buffer.matches":
         emitBufferInstr(instr, bodyContext, out);
         return;
       case "memory.load":
@@ -1199,19 +776,12 @@ export function lowerIrFunctionBody<S, Slot>(
         return;
       case "iter.next":
       case "iter.done":
-      case "iter.value": {
-        // #1620 v2: __iterator_next now returns multi-value (i32 done, externref
-        // value) and the separate __iterator_done / __iterator_value imports are
-        // gone. These standalone single-result instrs assumed a stored result
-        // object read by separate done/value calls — that model no longer exists.
-        // Only `forof.iter` (which consumes the multi-value directly) is emitted
-        // by the frontend; these are unreachable scaffolding. Fail loudly rather
-        // than resolve a removed import if a future caller emits them.
+      case "iter.value":
+        // #1620 v2: `__iterator_next` answers both at once, and only `forof.iter`, which takes both, is emitted.
         throw new Error(
           `IR lowering: '${instr.kind}' is no longer supported — __iterator_next ` +
             `returns multi-value (done, value); use forof.iter instead (#1620 v2)`,
         );
-      }
       case "iter.return":
         emitRuntimeCall("__iterator_return", instr.iter, out);
         return;
@@ -1314,7 +884,7 @@ export function lowerIrFunctionBody<S, Slot>(
     coerceToF64ForBitwise,
     typeOf,
     tryTypeOf,
-    tryConstOf,
+    definitionOf,
     resolveVecType,
     slotWasmIdx,
     requireInstrSink,
@@ -1322,10 +892,8 @@ export function lowerIrFunctionBody<S, Slot>(
     storeValues,
     ctrlStack,
     dynamicScratch,
-    ensureJsBitwiseTmp,
-    ensureJsBitwiseScratch,
-    ensureJsBitwiseRhsI32,
-    ensureJsBitwiseI64Scratch,
+    ensureMathImulRhs,
+    ensureBitwiseScratch,
     ensureMathMinMaxScratch,
     ensureDateSnapshotScratch,
     ensureVecDataScratch,
@@ -1335,43 +903,7 @@ export function lowerIrFunctionBody<S, Slot>(
   };
 
   const emitBlockBody = (block: IrBlock, out: S): void => {
-    for (const instr of block.instrs) {
-      if (instr.result === null) {
-        // Void-producing instrs (global.set, raw.wasm with no result).
-        emitInstrTree(instr, out);
-        continue;
-      }
-      if (crossBlock.has(instr.result) || anchorEager.has(instr.result)) {
-        // Pre-materialize for successor blocks (crossBlock) or because the
-        // value's tree observes mutable state that a later instruction in
-        // this block writes before the use site (#1982 anchorEager).
-        // `local.set` is a trait primitive (emitLocalSet) — byte-identical
-        // on WasmGC, OP.STORE on bytecode.
-        emitInstrTree(instr, out);
-        emitter.emitLocalSet(localIdx.get(instr.result)!, out);
-        materialized.add(instr.result);
-        continue;
-      }
-      // #1267 — side-effecting instr whose result is unused (e.g. a
-      // method call in expression-statement position: `c.bump();`).
-      // The lazy-emission pattern below only fires at a USE SITE; if the
-      // result has zero uses, the instruction (and its observable side
-      // effect) gets silently dropped. For side-effecting kinds —
-      // `class.call`, `extern.call`, `call`, `closure.call`, etc. (see
-      // analysis/effects.ts:isSideEffecting) — we eagerly emit the instruction
-      // and follow with a Wasm `drop` so the produced value is removed
-      // from the operand stack. The DCE pass already keeps these instrs
-      // live in the IR; this is the matching emission contract.
-      const useCount = totalUses.get(instr.result) ?? 0;
-      if (useCount === 0 && isSideEffecting(instr, instrEffects)) {
-        emitInstrTree(instr, out);
-        emitter.emitDrop(out);
-      }
-      // Intra-block-only with at least one use: single-use inlines at
-      // use site, multi-use uses the lazy-tee pattern at first
-      // reference. Skip emission here.
-    }
-
+    emitBufferAsStatements(block.instrs, out);
     const t = block.terminator;
     const from = emittedCount(out);
     switch (t.kind) {
@@ -1400,7 +932,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // (a converging mid-body `if` guard reaches its continuation from both
         // the then-block's `br` and this `br_if`'s false edge — see
         // `lowerStatementList`'s non-terminating-if rewrite in from-ast.ts).
-        // `materialized` tracks "this value's local has been assigned on the
+        // `isInLocal` tracks "this value's local has been assigned on the
         // CURRENT path"; it is function-global. An intra-block multi-use value
         // defined in the duplicated successor is lazily tee'd on first use, so
         // the then-arm copy marks it materialized — then the else-arm copy sees
@@ -1409,15 +941,11 @@ export function lowerIrFunctionBody<S, Slot>(
         // def). Snapshot at the branch and restore before the else arm (and
         // after the `if`) so each path re-materializes its own locals. Values
         // materialized BEFORE the branch (on `out`) stay live in both arms.
-        const preBranchMaterialized = new Set(materialized);
-        const restoreMaterialized = (): void => {
-          materialized.clear();
-          for (const v of preBranchMaterialized) materialized.add(v);
-        };
+        const inLocalBefore = isInLocal.slice();
         emitBlockBody(thenBlock, thenOps);
-        restoreMaterialized();
+        isInLocal.set(inLocalBefore);
         emitBlockBody(elseBlock, elseOps);
-        restoreMaterialized();
+        isInLocal.set(inLocalBefore);
         const blockType: BlockType = { kind: "empty" };
         emitter.emitIf(blockType, thenOps, elseOps, out);
         placeEmitted(out, from, t.site);
@@ -1449,44 +977,36 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const body: S = emitter.newSink();
   emitBlockBody(func.blocks[0], body);
-  // A br_if-terminated entry leaves fallthrough after the structured `if`.
-  // Wasm's validator requires the function body to end with an op that
-  // produces the return-type-shape on stack — `unreachable` is polymorphic
-  // and satisfies that contract without emitting a real value.
-  //
-  // #1584 (a0-tail): this trailing-op fix-up inspects the last emitted `Instr`
-  // (`.op === "return"`), which is a WasmGC-shaped peek. It applies only when
-  // S = Instr[] (`Array.isArray`). On a non-`Instr[]` sink (bytecode), an
-  // in-subset function's entry block ends in a `return` terminator, so no
-  // trailing `unreachable` is needed; a function that didn't would surface the
-  // missing terminal downstream, not here.
-  if (Array.isArray(body)) {
-    const wasmBody = body;
-    const last = wasmBody[wasmBody.length - 1];
-    if (!last || last.op !== "return") {
-      emitter.emitUnreachable(body);
+  return finish(body, locals);
+
+  function finish(body: S, locals: InternalLocalDef[]): IrLoweredBody<S, Slot> {
+    // Branches can fall through. A final unreachable supplies any result shape.
+    if (Array.isArray(body)) {
+      const last = body[body.length - 1];
+      if (!last || last.op !== "return") {
+        emitter.emitUnreachable(body);
+      }
     }
+
+    const signature = projectIrFunctionSignatureWithConverter(func, resolver, emitter, typeConverter);
+    return {
+      name: func.name,
+      body,
+      params: signature.params,
+      locals: locals.map((local) => ({
+        name: local.name,
+        slots: (() => {
+          const slots = typeConverter.convertType(local.logicalType);
+          if (slots.length === 0) {
+            throw new Error(
+              `ir/lower: ${emitter.backend} type converter produced no slots for local ${local.name} in ${func.name}`,
+            );
+          }
+          return [...slots];
+        })(),
+      })),
+      results: signature.results,
+      exported: func.exported,
+    };
   }
-
-  const signature = projectIrFunctionSignatureWithConverter(func, resolver, emitter, typeConverter);
-
-  return {
-    name: func.name,
-    body,
-    params: signature.params,
-    locals: locals.map((local) => ({
-      name: local.name,
-      slots: (() => {
-        const slots = typeConverter.convertType(local.logicalType);
-        if (slots.length === 0) {
-          throw new Error(
-            `ir/lower: ${emitter.backend} type converter produced no slots for local ${local.name} in ${func.name}`,
-          );
-        }
-        return [...slots];
-      })(),
-    })),
-    results: signature.results,
-    exported: func.exported,
-  };
 }

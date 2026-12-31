@@ -9,10 +9,10 @@
 // slots, exports with their index space, start adapter, exception tag) and,
 // just as importantly, every resource this increment cannot yet materialize.
 // A gap is a located, typed `unsupported` at ACCEPTANCE time; it is never a
-// smaller module. The returned plan is deep-frozen data over A's types; this
-// Native string declarations are borrowed from the canonical backend recipe;
-// no resource allocation, codegen context or frontend code enters this plan.
+// smaller module. The frozen plan borrows native strings from the canonical backend
+// recipe. No resource allocation, codegen context or frontend code enters this plan.
 
+import { sealPhysicalSlots } from "./seal-physical-slots.js";
 import type { PhysicalSealedClass } from "./program-sealed-classes.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import {
@@ -32,15 +32,10 @@ import {
 import { numberBoxDemandGap } from "../program/host-number-boundary-setup.js";
 import { planHostAsyncDynamicUnits, preparedHostAsyncDynamicCarrier } from "../program/host-async-dynamic.js";
 import { irGlobalBindingKey, irTypeBindingKey, irSupportGlobalRef, irSourceTypeRef } from "../abi-bindings.js";
-import {
-  irCallableBindingKey,
-  irUnitCallableBindingId,
-  irSupportFuncRef,
-  irRuntimeFuncRef,
-} from "../callable-bindings.js";
+import { irCallableBindingKey, irUnitCallableBindingId, irSupportFuncRef } from "../callable-bindings.js";
 import type { IrFuncRef, IrGlobalRef } from "../core/value-references.js";
 import type { IrTypeRef } from "../core/types.js";
-import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
+import { physicalAbi, type PhysicalAbi, type ProgramAbiPlanEntry } from "../program/physical-abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
 import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
@@ -94,13 +89,7 @@ import type { ValType } from "../types.js";
 import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
 import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "../program/native-vector-resources.js";
-import { assertPreparedIrProgram } from "../program-validation.js";
-import {
-  deriveNativeValueResourcePlan,
-  assertNativeValueResourcePlanFor,
-  type NativeValueResourcePlan,
-  type NativeValueStringRepresentation,
-} from "../program/native-value-resources.js";
+import { assertNativeValueResourcePlanFor } from "../program/native-value-resources.js";
 
 import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "../program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "../program/native-ref-cell-requirements.js";
@@ -274,34 +263,7 @@ export function planNativeVectorResources(
   });
 }
 
-export {
-  planNativePromiseResources,
-  planPreparedNativeDelayCombinatorResources,
-  reservePreparedNativeDelayCombinatorResources,
-  preparedNativeDelayCombinatorReservationInventory,
-} from "./program-native-async-resources.js";
-
-/** Authenticate the complete program and current projection before deriving value requirements. */
-export function planNativeValueResources(
-  program: PreparedIrProgram,
-  options: PreparedIrBackendOptions,
-  projection: PreparedIrProgramRuntimeProjection,
-  strings: NativeValueStringRepresentation,
-): NativeValueResourcePlan {
-  // No compile path calls this entry; its callers hand it programs built in tests, so it validates them itself.
-  assertPreparedIrProgram(program);
-  if (
-    !program.runtime.includes(projection) ||
-    projection.backend !== options.backend ||
-    projection.target !== options.target
-  ) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native value resources: selected projection does not belong to the requested program/backend/target",
-    );
-  }
-  return deriveNativeValueResourcePlan(program, projection, strings);
-}
+export { planNativePromiseResources } from "./program-native-async-resources.js";
 
 function scalar(type: IrType): ValType | undefined {
   return type.kind === "val" ? type.val : undefined;
@@ -449,7 +411,7 @@ interface NativeAbiContext {
   readonly program: PreparedIrProgram;
   readonly resources: NativeResourceRecipe;
   readonly entries: ReadonlyMap<IrBindingId, PreparedIrAbiEntry>;
-  readonly abi: ProgramAbiMap;
+  readonly abi: PhysicalAbi;
 }
 
 /** An attached carrier must name this recipe's AnyString declaration structurally. */
@@ -554,8 +516,7 @@ function nativeStringSetup(
     assertNativeValueResourcePlanFor(input.valueRequirements, program, projection, "native-string");
   } else if (input.valueRequirements !== undefined)
     nativeInvalid("literal-only plan unexpectedly carries value requirements");
-  const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
-  for (const row of program.abi.entries) abi.plan(row.plan);
+  const abi = physicalAbi(program);
   abi.sealPlan();
   const context: NativeAbiContext = {
     program,
@@ -669,8 +630,7 @@ function nativeStringSetup(
   if (seen.size !== owners.size || bindings.some((row) => !seen.has(row.resourceKey)))
     nativeInvalid("resource binding population does not equal complete recipe");
   // Validate new IDs/orders and alias contracts using the same ABI rules as emission.
-  const joined = new ProgramAbiMap(program.inventory, program.derivedUnits);
-  for (const row of program.abi.entries) joined.plan(row.plan);
+  const joined = physicalAbi(program);
   for (const [id, { entry }] of first) if (!context.entries.has(id)) joined.plan(entry);
   joined.sealPlan();
   return { resources: input.plan, bindings, ...(formatterScratch ? { formatterScratch } : {}) };
@@ -678,9 +638,7 @@ function nativeStringSetup(
 
 /** Validate the complete joined owner vector before any physical allocation. */
 function sealNativeBindingPlan(program: PreparedIrProgram, bindings: readonly NativeStringValueAbiBinding[]): void {
-  const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
-  const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row.plan]));
-  for (const entry of entries.values()) abi.plan(entry);
+  const abi = physicalAbi(program);
   const owners = new Map<string, IrBindingId>();
   const resources = new Map<IrBindingId, string>();
   const routes = new Map<string, string>();
@@ -697,11 +655,10 @@ function sealNativeBindingPlan(program: PreparedIrProgram, bindings: readonly Na
     owners.set(binding.resourceKey, binding.entry.id);
     resources.set(binding.entry.id, binding.resourceKey);
     routes.set(nativeReferenceKey(binding.reference), binding.resourceKey);
-    const existing = entries.get(binding.entry.id);
+    const existing = abi.get(binding.entry.id);
     if (existing) nativeSame(binding.entry, existing, "joined native ABI entry differs from its existing owner");
     else {
       abi.plan(binding.entry);
-      entries.set(binding.entry.id, binding.entry);
     }
   }
   abi.sealPlan();
@@ -726,8 +683,7 @@ function nativeFormatterLayoutSetup(
   const scratch = planNativeNumberFormatScratch(requirements, resources.key, resources);
   const baseOrder = nativeSupplementalOrder(program);
   const entries = abiEntryIndex(program.abi.entries).byId;
-  const abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
-  for (const row of program.abi.entries) abi.plan(row.plan);
+  const abi = physicalAbi(program);
   abi.sealPlan();
   const context: NativeAbiContext = { program, resources, entries, abi };
   const bindings: NativeStringValueAbiBinding[] = [];
@@ -882,13 +838,12 @@ function physicalSignatureConverter(
   program: PreparedIrProgram,
   vectors: NativeVectorResourcePlan,
   gaps: Gaps,
-  native?: PhysicalNativeStringSetup,
-  dynamicUnits: readonly IrUnitId[] = [],
+  native: PhysicalNativeStringSetup | undefined,
+  dynamicUnits: ReadonlySet<IrUnitId>,
   sourceClosures?: NativeSourceClosureRequirements,
 ) {
-  const abi = native ? new ProgramAbiMap(program.inventory, program.derivedUnits) : undefined;
+  const abi = native ? physicalAbi(program) : undefined;
   if (abi) {
-    for (const row of program.abi.entries) abi.plan(row.plan);
     abi.sealPlan();
   }
   const context =
@@ -929,7 +884,7 @@ function physicalSignatureConverter(
       }
       const value =
         scalar(type) ??
-        (unitId !== undefined && dynamicUnits.includes(unitId) ? preparedHostAsyncDynamicCarrier(type) : undefined);
+        (unitId !== undefined && dynamicUnits.has(unitId) ? preparedHostAsyncDynamicCarrier(type) : undefined);
       if (
         type.kind === "support-ref" &&
         native?.formatterScratch &&
@@ -1048,7 +1003,7 @@ function planPhysicalFunctionSlots(
   physical: readonly IrFunction[],
   entries: ReadonlyMap<IrBindingId, PreparedIrAbiEntry>,
   convert: ReturnType<typeof physicalSignatureConverter>,
-  dynamicUnits: readonly IrUnitId[],
+  dynamicUnits: ReadonlySet<IrUnitId>,
   gaps: Gaps,
 ): PhysicalFunctionSlot[] {
   const functions: PhysicalFunctionSlot[] = [];
@@ -1064,7 +1019,7 @@ function planPhysicalFunctionSlots(
       unitId: fn.unitId,
       bindingId,
       name: fn.name,
-      ...(dynamicUnits.includes(fn.unitId) ? { dynamicCarrier: { kind: "externref" as const } } : {}),
+      ...(dynamicUnits.has(fn.unitId) ? { dynamicCarrier: { kind: "externref" as const } } : {}),
       params: convert(own.contract.params, `body ${fn.name} params`, fn.unitId),
       results: convert(own.contract.results, `body ${fn.name} results`, fn.unitId),
     });
@@ -1256,10 +1211,11 @@ export function planPhysicalSetup(
   const nativeIds = new Set(nativeBindings.map((row) => row.entry.id));
   const dynamic = planHostAsyncDynamicUnits(program, projection, asyncFrames);
   for (const gap of dynamic.gaps) gaps.add(gap.detail, gap.unitId);
-  const convert = physicalSignatureConverter(program, vectors, gaps, nativeStrings, dynamic.units, sourceClosures);
+  const dynamicUnits = new Set(dynamic.units);
+  const convert = physicalSignatureConverter(program, vectors, gaps, nativeStrings, dynamicUnits, sourceClosures);
 
-  const functions = planPhysicalFunctionSlots(physical, entries, convert, dynamic.units, gaps);
-  const f64Leaves = planF64Leaves(program, projection, [
+  const functions = planPhysicalFunctionSlots(physical, entries, convert, dynamicUnits, gaps);
+  const f64Leaves = planF64Leaves(program, projection, entries, [
     ...nativeBindings.map((row) => row.entry),
     ...(asyncFrames?.entries ?? []),
   ]);
@@ -1472,6 +1428,6 @@ export function planPhysicalSetup(
     exports,
     startup,
   };
-  // Deep-frozen, null-prototype copy: nested records and arrays included.
+  sealPhysicalSlots(functions, definedGlobals);
   return { kind: "planned", plan: freezePreparedIrValue(plan) as PhysicalSetupPlan };
 }

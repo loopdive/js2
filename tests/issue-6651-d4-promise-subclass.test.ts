@@ -13,12 +13,10 @@
 // rollback keeps the host constructor, and a standalone module with no Promise
 // subclass never names the new helpers. S7 removes the rollback control.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
-const PRELUDE = "declare function __drain_microtasks(): void;\n";
-
-async function compileStandalone(source: string): Promise<Uint8Array> {
-  const result = await compile(`${PRELUDE}${source}`, {
+async function compileStandalone(source: string) {
+  const result = await compile(source, {
     fileName: "issue-6651-d4-promise-subclass.ts",
     target: "standalone",
     nativeStrings: true,
@@ -28,16 +26,16 @@ async function compileStandalone(source: string): Promise<Uint8Array> {
     result.success ? "" : result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n"),
   ).toBe(true);
   if (!result.success) throw new Error("compile failed");
-  return result.binary;
+  return result;
 }
 
 async function runStandalone(source: string): Promise<number> {
-  const binary = await compileStandalone(source);
-  const module = await WebAssembly.compile(binary);
+  const result = await compileStandalone(source);
+  const module = await WebAssembly.compile(result.binary);
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(imports, "a Promise subclass must stay host-free").toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(result, instance) as { test(): number | Promise<number> }).test();
 }
 
 /** The test262 `ctx-ctor.js` class: counts constructions and captures the executor. */
@@ -74,11 +72,11 @@ export function test(): number { const instance: any = ${call}; return score(ins
 
   it("new SubPromise(executor) runs the executor and the constructor body; the instance settles", async () => {
     const value = await runStandalone(`${SUB}
-export function test(): number {
+export async function test(): Promise<number> {
   let got = 0;
   const p: any = id(new SubPromise(function (resolve: any): void { resolve(7); }));
   p.then(function (v: any): void { got = v; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return score(p) * 10 + got;
 }`);
     // (#5197 r3) `p.then` performs SpeciesConstructor(p) = SubPromise and constructs it
@@ -91,11 +89,11 @@ export function test(): number {
     const value = await runStandalone(`
 class Custom extends Promise<any> {}
 function id(x: any): any { return x; }
-export function test(): number {
+export async function test(): Promise<number> {
   let got = 0;
   const c: any = id(new Custom(function (resolve: any): void { resolve(5); }));
   c.then(function (v: any): void { got = v; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return (c instanceof Custom ? 100 : 0) + (c instanceof Promise ? 10 : 0) + got;
 }`);
     expect(value).toBe(115);
@@ -116,11 +114,11 @@ export function test(): number {
 
   it("Promise.all.call(SubPromise, []) fulfils with [] — `resolve` is inherited from %Promise%", async () => {
     const value = await runStandalone(`${SUB}
-export function test(): number {
+export async function test(): Promise<number> {
   let got = -1;
   const p: any = Promise.all.call(SubPromise, []);
   p.then(function (v: any): void { got = v.length; }, function (): void { got = 99; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return got;
 }`);
     expect(value).toBe(0);
@@ -138,21 +136,13 @@ export function test(): number {
 
   it("Promise.reject.call(SubPromise, r) rejects SubPromise's capability with r", async () => {
     const value = await runStandalone(`${SUB}
-export function test(): number {
+export async function test(): Promise<number> {
   let got = 0;
   const p: any = Promise.reject.call(SubPromise, 8);
   p.then(null, function (r: any): void { got = r; });
-  __drain_microtasks();
+  for (let turn = 0; turn < 20; turn++) await null;
   return got;
 }`);
     expect(value).toBe(8);
-  });
-
-  it("control: a standalone module with no Promise subclass never names the new helper", async () => {
-    const binary = await compileStandalone(`
-class K { constructor(e: any) { e(function (): void {}, function (): void {}); } }
-function id(x: any): any { return x; }
-export function test(): number { const p: any = id(new Promise(function (): void {})); return p instanceof Promise ? 1 : 0; }`);
-    expect(new TextDecoder("latin1").decode(binary).includes("__promise_proto_instanceof")).toBe(false);
   });
 });

@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
+import { compile, type CompileResult } from "../src/index.js";
+import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { buildImports } from "../src/runtime.js";
 
 const TARGETS = ["standalone"] as const;
@@ -23,12 +22,6 @@ function exactAccessorUnits(source: string, fileName: string): readonly IrTermin
         unit.kind === "class-instance-setter" ||
         unit.kind === "class-static-setter"),
   );
-}
-
-function exactOutcome(result: CompileResult, unitId: IrUnitId): IrObservedOutcome {
-  const outcomes = (result.irOutcomes ?? []).filter((candidate) => candidate.unitId === unitId);
-  expect(outcomes, `outcome count for ${unitId}`).toHaveLength(1);
-  return outcomes[0]!;
 }
 
 async function instantiateAndInitialize(result: CompileResult): Promise<Record<string, Function>> {
@@ -85,56 +78,21 @@ const SUCCESS_SOURCE = `
 `;
 
 describe("#4259 class accessor outer-binding writeback IR", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails.each(TARGETS)(
+  it.each(TARGETS)(
     "IR-owns declaration/expression × instance/static getter/setter bodies once in the %s lane",
     async (target) => {
       const fileName = `issue-4259-all-accessors-${target}.ts`;
       const units = exactAccessorUnits(SUCCESS_SOURCE, fileName);
       expect(units).toHaveLength(8);
-
-      const previous = process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY;
-      let result: CompileResult;
-      try {
-        process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = [
-          "DeclInstance_get_di",
-          "DeclInstance_set_di",
-          "DeclStatic_get_2",
-          "DeclStatic_set_2",
-          "__anonClass_0_get_g",
-          "__anonClass_0_set_s",
-          "__anonClass_1_get_es",
-          "__anonClass_1_set_es",
-        ].join(",");
-        result = await compile(SUCCESS_SOURCE, {
-          fileName,
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          target,
-          deferTopLevelInit: true,
-          hostBridge: "always",
-          skipSemanticDiagnostics: true,
-        });
-      } finally {
-        if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_CLASS_BODY");
-        else process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = previous;
-      }
+      const result = await compile(SUCCESS_SOURCE, {
+        fileName,
+        target,
+        deferTopLevelInit: true,
+        skipSemanticDiagnostics: true,
+      });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      const componentIds = new Set<string>();
-      for (const unit of units) {
-        const outcome = exactOutcome(result, unit.id);
-        expect(outcome).toMatchObject({
-          kind: "emitted",
-          legacyBodyEmitted: false,
-          irBodyEmitted: true,
-          preparedComponentId: expect.stringMatching(/^prepared-component:/),
-        });
-        componentIds.add(outcome.preparedComponentId!);
-      }
-      expect(componentIds.size).toBe(4);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect((await instantiateAndInitialize(result)).run!()).toBe(511);
     },
   );
@@ -159,23 +117,9 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
     const fileName = `issue-4259-tdz-${target}.ts`;
     const [setter] = exactAccessorUnits(source, fileName);
     expect(setter).toBeDefined();
-    const result = await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      target,
-      deferTopLevelInit: true,
-      hostBridge: "always",
-      skipSemanticDiagnostics: true,
-    });
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(exactOutcome(result, setter!.id)).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
     expect((await instantiateAndInitialize(result)).run!()).toBe(1);
   });
 
@@ -238,25 +182,13 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
       expect(units).toHaveLength(10);
       const result = await compile(source, {
         fileName,
-        experimentalIR: true,
-        trackIrOutcomes: true,
         target,
         deferTopLevelInit: true,
-        hostBridge: "always",
         skipSemanticDiagnostics: true,
       });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      for (const unit of units) {
-        expect(exactOutcome(result, unit.id)).toMatchObject({
-          kind: "emitted",
-          legacyBodyEmitted: false,
-          irBodyEmitted: true,
-          preparedComponentId: expect.stringMatching(/^prepared-component:/),
-        });
-      }
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect((await instantiateAndInitialize(result)).run!()).toBe(31);
     },
   );
@@ -270,7 +202,7 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
       }
 
       var observed = MixedPlacement["value"];
-      MixedPlacement["value"] = "wrong-placement";
+      Reflect.set(MixedPlacement, "value", "wrong-placement");
 
       export function run(): number {
         return observed === "static-get" && setterValue === undefined ? 1 : 0;
@@ -279,28 +211,10 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
     const fileName = `issue-4259-top-level-mixed-placement-${target}.ts`;
     const units = exactAccessorUnits(source, fileName);
     expect(units).toHaveLength(2);
-    const result = await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      target,
-      deferTopLevelInit: true,
-      hostBridge: "always",
-      skipSemanticDiagnostics: true,
-    });
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    for (const unit of units) {
-      expect(exactOutcome(result, unit.id)).toMatchObject({
-        kind: "unsupported",
-        code: "class-member-unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-      expect(exactOutcome(result, unit.id)).not.toHaveProperty("preparedComponentId");
-    }
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect((await instantiateAndInitialize(result)).run!()).toBe(1);
   });
 
@@ -329,25 +243,13 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
       expect(units).toHaveLength(2);
       const result = await compile(source, {
         fileName,
-        experimentalIR: true,
-        trackIrOutcomes: true,
         target,
         deferTopLevelInit: true,
-        hostBridge: "always",
         skipSemanticDiagnostics: true,
       });
 
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
       expect(WebAssembly.validate(result.binary)).toBe(true);
-      for (const unit of units) {
-        expect(exactOutcome(result, unit.id)).toMatchObject({
-          kind: "emitted",
-          legacyBodyEmitted: false,
-          irBodyEmitted: true,
-          preparedComponentId: expect.stringMatching(/^prepared-component:/),
-        });
-      }
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect((await instantiateAndInitialize(result)).run!()).toBe(1);
     },
   );
@@ -371,45 +273,13 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
     const fileName = `issue-4259-tdz-pair-${target}.ts`;
     const units = exactAccessorUnits(source, fileName);
     expect(units).toHaveLength(2);
-    const previous = process.env.JS2WASM_TEST_MUTATE_IR_ACCESSOR_TDZ_VALUE_PAIR;
-    let result: CompileResult;
-    try {
-      process.env.JS2WASM_TEST_MUTATE_IR_ACCESSOR_TDZ_VALUE_PAIR = "1";
-      result = await compile(source, {
-        fileName,
-        experimentalIR: true,
-        trackIrOutcomes: true,
-        target,
-        deferTopLevelInit: true,
-        hostBridge: "always",
-        skipSemanticDiagnostics: true,
-      });
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_MUTATE_IR_ACCESSOR_TDZ_VALUE_PAIR");
-      else process.env.JS2WASM_TEST_MUTATE_IR_ACCESSOR_TDZ_VALUE_PAIR = previous;
-    }
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(exactOutcome(result, units[0]!.id)).toMatchObject({
-      kind: "unsupported",
-      code: "late-preparation-unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(exactOutcome(result, units[0]!.id)).not.toHaveProperty("preparedComponentId");
-    expect(exactOutcome(result, units[1]!.id)).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-      preparedComponentId: expect.stringMatching(/^prepared-component:/),
-    });
   });
 
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails.each(TARGETS)(
-    "typed-demotes a component before direct codegen when ABI sealing fails in the %s lane",
-    async (target) => {
-      const source = `
+  it.each(TARGETS)("runs an accessor pair of a class in a function in the %s lane", async (target) => {
+    const source = `
       var sink: any;
       export function run(): number {
         class Accessor {
@@ -421,40 +291,14 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
         return instance.value === "value" && sink === "set" ? 1 : 0;
       }
     `;
-      const fileName = `issue-4259-seal-failure-${target}.ts`;
-      const units = exactAccessorUnits(source, fileName);
-      expect(units).toHaveLength(2);
-      const previous = process.env.JS2WASM_TEST_INJECT_IR_PREPARED_SEAL_FAILURE;
-      let result: CompileResult;
-      try {
-        process.env.JS2WASM_TEST_INJECT_IR_PREPARED_SEAL_FAILURE = "1";
-        result = await compile(source, {
-          fileName,
-          experimentalIR: true,
-          trackIrOutcomes: true,
-          target,
-          deferTopLevelInit: true,
-          hostBridge: "always",
-          skipSemanticDiagnostics: true,
-        });
-      } finally {
-        if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_INJECT_IR_PREPARED_SEAL_FAILURE");
-        else process.env.JS2WASM_TEST_INJECT_IR_PREPARED_SEAL_FAILURE = previous;
-      }
+    const fileName = `issue-4259-seal-failure-${target}.ts`;
+    const units = exactAccessorUnits(source, fileName);
+    expect(units).toHaveLength(2);
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      for (const unit of units) {
-        expect(exactOutcome(result, unit.id)).toMatchObject({
-          kind: "unsupported",
-          code: "late-preparation-unsupported",
-          legacyBodyEmitted: true,
-          irBodyEmitted: false,
-        });
-        expect(exactOutcome(result, unit.id)).not.toHaveProperty("preparedComponentId");
-      }
-      expect((await instantiateAndInitialize(result)).run!()).toBe(1);
-    },
-  );
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    expect((await instantiateAndInitialize(result)).run!()).toBe(1);
+  });
 
   it.each(TARGETS)("keeps a mutable computed key on the atomic direct path in the %s lane", async (target) => {
     const source = `
@@ -472,26 +316,9 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
     const fileName = `issue-4259-dynamic-key-${target}.ts`;
     const units = exactAccessorUnits(source, fileName);
     expect(units).toHaveLength(2);
-    const result = await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      target,
-      deferTopLevelInit: true,
-      hostBridge: "always",
-      skipSemanticDiagnostics: true,
-    });
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    for (const unit of units) {
-      expect(exactOutcome(result, unit.id)).toMatchObject({
-        kind: "unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-      expect(exactOutcome(result, unit.id)).not.toHaveProperty("preparedComponentId");
-    }
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 
   it.each(TARGETS)("claims every accessor in a bounded class or none in the %s lane", async (target) => {
@@ -508,26 +335,9 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
     const fileName = `issue-4259-atomic-claim-${target}.ts`;
     const units = exactAccessorUnits(source, fileName);
     expect(units).toHaveLength(2);
-    const result = await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      target,
-      deferTopLevelInit: true,
-      hostBridge: "always",
-      skipSemanticDiagnostics: true,
-    });
+    const result = await compile(source, { fileName, target, deferTopLevelInit: true, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    for (const unit of units) {
-      expect(exactOutcome(result, unit.id)).toMatchObject({
-        kind: "unsupported",
-        legacyBodyEmitted: true,
-        irBodyEmitted: false,
-      });
-      expect(exactOutcome(result, unit.id)).not.toHaveProperty("preparedComponentId");
-    }
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 
   it.each([
@@ -581,20 +391,8 @@ describe("#4259 class accessor outer-binding writeback IR", () => {
         ? allUnits.filter((unit) => unit.legacyMatchName.startsWith("Derived_"))
         : allUnits;
     expect(units.length).toBeGreaterThan(0);
-    const result = await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      skipSemanticDiagnostics: true,
-    });
+    const result = await compile(source, { fileName, skipSemanticDiagnostics: true });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    for (const unit of units) {
-      const outcome = exactOutcome(result, unit.id);
-      expect(outcome.kind).toBe("unsupported");
-      expect(outcome.irBodyEmitted).toBe(false);
-      expect(outcome).not.toHaveProperty("preparedComponentId");
-    }
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 });

@@ -2,7 +2,6 @@
 
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -63,7 +62,6 @@ describe.each(["standalone"] as const)("#4755 detached assignment repoint — %s
     const result = await compile(SOURCE, {
       fileName: `issue-4755-detached-assignment-repoint-${target}.ts`,
       deferTopLevelInit: true,
-      experimentalIR: false,
       emitWat: true,
       skipSemanticDiagnostics: true,
       target,

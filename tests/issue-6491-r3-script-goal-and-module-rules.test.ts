@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 
 import { ts } from "../src/ts-api.js";
 import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
-import { isModuleGoal, isScriptGoal } from "../scripts/test262-module-goal.mjs";
+import { isModuleGoal, isScriptGoal } from "./test262-module-goal.mjs";
 
 function errorsFor(source: string, opts: { moduleGoal?: boolean; scriptGoal?: boolean } = {}): string[] {
   const sf = ts.createSourceFile("t.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

@@ -2,15 +2,17 @@
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength } from "./emit-idioms.js";
 import { flatStringParams } from "./string-flat-params.js";
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 /** Construct a native view after the caller has proved a valid ordered source range. */
 export function buildFlatStringView(
-  typeIdx: number,
+  nativeStrTypeIdx: number,
   start: number,
   end: number,
   offset: number,
   backing: readonly NeutralInstr[],
+  hashedStrTypeIdx = -1,
 ): NeutralInstr[] {
   return [
     { op: "local.get", index: end },
@@ -20,7 +22,7 @@ export function buildFlatStringView(
     { op: "local.get", index: start },
     { op: "i32.add" },
     ...backing,
-    { op: "record.new", type: typeIdx },
+    ...wrapNativeWtf16String({ nativeStrTypeIdx, hashedStrTypeIdx }, 0),
   ];
 }
 

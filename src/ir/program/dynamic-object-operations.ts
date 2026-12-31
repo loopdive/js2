@@ -9,9 +9,9 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { namedKey, realmCall, type NamedGet } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 import { sharedCall, sharedFunctionFamily } from "./shared-function-family.js";
 
 /** The operands of each operation, by name; the operation is named like its realm body. */
@@ -76,6 +76,19 @@ export const objectOperation = <O extends RealmOperation>(
   b.kinds.kindsOf(operands[0]!).includes("proxy")
     ? sharedObjectOperation(operation, operands, result)
     : realmCall(realmBodyOf(operation), operands, result);
+
+/** Test an own property without walking the prototype chain. An arm reads its value on a hit,
+ * while a presence or enumerability query answers true. Only a miss needs `otherwise`. */
+export const ownOr =
+  (b: ChainBuilders, own: IrValueId, key: IrValueId, held: Arm | "present" | "enumerable", otherwise: Arm): Arm =>
+  (r) => {
+    const has = b.fresh();
+    const read = typeof held === "function";
+    return [
+      ...b.selectorCall("js.object.has-own", [own, key], Number(held === "enumerable"), has),
+      b.branch(has, read ? held : (s) => [booleanConst(true, s)], otherwise, r, read ? CARRIER : BOOLEAN),
+    ];
+  };
 
 /** Get(`object`, `name`) into `result`, and the key it reads: `getNamed` of an object that may be a proxy. */
 export function getNamedOf(

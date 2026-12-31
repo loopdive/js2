@@ -14,7 +14,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
-import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr, type RecordFactory } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { objectHeader } from "./record-allocation.js";
@@ -45,9 +45,9 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly record: number;
   /** How many fields the ordinary object has; the record's own come after them. */
   readonly offset: number;
-  readonly appendWitness?: true;
+  /** A change to object flags materializes every live record before it takes effect. */
+  readonly retireBeforeFlags?: boolean;
 }
-export const appendWitnessField = 3 + RECORD_WIDTH;
 export const shapeKey = (d: RecordLayout, index: number) => recordGet(d.shape, 3 + index);
 export const readKey = (d: RecordLayout, index: number) => [recordGet(d.record, d.offset), shapeKey(d, index)];
 const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
@@ -128,7 +128,6 @@ export function shapeType(d: RecordLayout): StructTypeDef {
       { name: "added", type: nullableRef(d.hashedString), mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: false },
       ...recordSlots.map((i) => ({ name: "key" + i, type: nullableRef(d.hashedString), mutable: false })),
-      ...(d.appendWitness ? [{ name: "appendGeneration", type: { kind: "i32" } as const, mutable: true }] : []),
     ],
   };
 }
@@ -137,6 +136,7 @@ export function recordType(parent: StructTypeDef, d: RecordLayout): StructTypeDe
   return {
     kind: "struct",
     name: "$CompactRecord",
+    role: "object",
     final: true,
     superTypeIdx: d.object,
     fields: [
@@ -153,6 +153,7 @@ export function allocateRecord(
   d: RecordLayout,
   prototype: number,
   initial?: { readonly shape: number; readonly values: readonly NeutralInstr[][] },
+  factory?: RecordFactory,
 ): NeutralInstr[] {
   return [
     ...objectHeader(d, prototype, d.offset, initial?.values.length),
@@ -160,7 +161,7 @@ export function allocateRecord(
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
     ...inlineSlots.flatMap((i) => initial?.values[i] ?? [objectNull(ANY_OBJECT)]),
-    { op: "record.new", type: d.record },
+    { op: "record.new", type: d.record, ...(factory && { factory }) },
   ];
 }
 

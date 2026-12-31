@@ -15,6 +15,7 @@ import {
   open,
   STRING,
   UNDEFINED,
+  Reason,
 } from "../known.js";
 import { ANY, argumentsFrom, type Cell } from "../objects.js";
 import type { Call } from "./calls.js";
@@ -28,8 +29,8 @@ interface Site {
   /** What a method runs on, and what a function such as `Object.assign` changes. */
   readonly changed: Cell;
   readonly result: Cell;
-  /** How much was known when it ran last. */
-  growth: number;
+  /** The round in which it ran last. */
+  round: number;
 }
 
 export class AnyFunctions {
@@ -44,11 +45,13 @@ export class AnyFunctions {
     const isMethod = path.endsWith(`.prototype${ANY_FUNCTION}`);
     site.passed.add(isMethod ? join(self, given) : given);
     site.changed.add(keep(isMethod ? self : given, (type) => !isPrimitive(type)));
-    if (path.startsWith("Function.")) site.result.add(open("what a text gives as code", at, From.code));
-    // A function that it calls can be such a function too: the next round goes on from there.
+    if (path.startsWith("Function.")) site.result.add(open(Reason.codeOfText, at, From.code));
+    if (path.startsWith("JSON.")) this.builtIns.machine.parseJson();
+    // A function that it calls can be such a function too: the next round goes on from there. Going on at once, as soon as
+    // anything more is known, took EarleyBoyer six times as many calls.
     const { growth, clock } = this.builtIns.machine;
-    if (site.growth !== growth.count) {
-      site.growth = growth.count;
+    if (site.round !== growth.round) {
+      site.round = growth.round;
       clock.at(clock.now, () => this.#run(site, at));
     }
     return site.result;
@@ -58,7 +61,7 @@ export class AnyFunctions {
     const { machine } = this.builtIns;
     const result = machine.cellAt(at, "any function");
     if (!this.#sites.has(result))
-      this.#sites.set(result, { passed: machine.cell(), changed: machine.cell(), result, growth: -1 });
+      this.#sites.set(result, { passed: machine.cell(), changed: machine.cell(), result, round: -1 });
     return this.#sites.get(result)!;
   }
 

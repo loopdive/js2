@@ -9,6 +9,11 @@ import { isPrivateMethod } from "./class-syntax.js";
 export const isPrivateNameReference = (node: ts.Node): node is ts.PrivateIdentifier =>
   ts.isPrivateIdentifier(node) && !ts.isClassElement(node.parent);
 
+export type PrivateAccess = ts.PropertyAccessExpression & { readonly name: ts.PrivateIdentifier };
+
+export const isPrivateAccess = (node: ts.Node): node is PrivateAccess =>
+  ts.isPropertyAccessExpression(node) && ts.isPrivateIdentifier(node.name);
+
 /**
  * Whether the grammar has a private name where `node` is: after a `.`, as the left operand of `in` (§13.10) or as the
  * name of a class member, or in a TypeScript type query.

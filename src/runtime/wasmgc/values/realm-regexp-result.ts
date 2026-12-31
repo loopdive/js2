@@ -7,7 +7,7 @@
  */
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { appendToFreshArray, type FirstProperty, type FreshArrayAppend } from "./dense-array-bodies.js";
+import type { DenseArrayOperations, FirstProperty } from "./dense-array-bodies.js";
 import {
   counterLoopInstrs,
   i32Const as int,
@@ -31,13 +31,12 @@ export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "s
   readonly boxNumber: FuncHandle;
   /** The realm's ArrayCreate `(f64) -> array` and its array define, for the match indices. */
   readonly createArray: FuncHandle;
-  /** (#9152) A new array of the f64 length in the local, which has `properties` besides `length` from the start. */
-  readonly newArray: (length: number, properties: readonly FirstProperty[]) => readonly NeutralInstr[];
+  /** The result array takes ownership of all elements in the sequence local. */
+  readonly newArray: (filled: number, properties: readonly FirstProperty[]) => readonly NeutralInstr[];
   readonly defineArray: FuncHandle;
-  readonly arrays: FreshArrayAppend;
+  readonly arrays: DenseArrayOperations;
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
-  readonly units: number;
   /** (#8847) Whether a RegExp of the program can have the `d` flag, so the result may need `indices`. */
   readonly indices: boolean;
 }
@@ -52,7 +51,8 @@ export function regExpExecResult(
   local: (name: string, type: ValType) => number,
 ): NeutralInstr[] {
   const [array, group, start] = [local("result", EXTERNREF), local("group", I32), local("start", I32)];
-  const [length, namedGroups] = [local("length", { kind: "f64" }), local("named-groups", EXTERNREF)];
+  const namedGroups = local("named-groups", EXTERNREF);
+  const elements = local("capture-elements", { kind: "ref", typeIdx: d.arrays.elementsTypeIdx });
   const slot = (offset: number): NeutralInstr[] => [
     get(captures),
     get(group),
@@ -98,10 +98,24 @@ export function regExpExecResult(
       then: [
         ...names.object(capture),
         set(namedGroups),
+        // (#9965) The VM already has two slots per group. Fill one dense element per
+        // pair, including an own undefined for an unmatched group. Scratch slots stay out.
         ...groups(),
-        { op: "f64.convert_i32_u" },
-        set(length),
-        ...d.newArray(length, [
+        { op: "sequence.new_default", type: d.arrays.elementsTypeIdx },
+        set(elements),
+        int(0),
+        set(group),
+        ...counterLoopInstrs({
+          i: group,
+          bound: [get(elements), { op: "sequence.length" }],
+          body: [
+            get(elements),
+            get(group),
+            ...structuredClone(capture),
+            { op: "sequence.set", type: d.arrays.elementsTypeIdx },
+          ],
+        }),
+        ...d.newArray(elements, [
           property("index", [
             get(captures),
             int(0),
@@ -113,13 +127,6 @@ export function regExpExecResult(
           property("groups", [get(namedGroups)]),
         ]),
         set(array),
-        int(0),
-        set(group),
-        ...counterLoopInstrs({
-          i: group,
-          bound: groups(),
-          body: appendToFreshArray(d.arrays, [get(array)], structuredClone(capture)),
-        }),
         ...(d.indices
           ? [
               ...regExpFlagSet(d.regexp, d.carrier, RE_FLAG_D),

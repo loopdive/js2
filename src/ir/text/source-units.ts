@@ -3,7 +3,8 @@
 // (#8838) Which part of the program's source files a function of the final IR was written as.
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { isLiftedBodyRole } from "../../shared/contracts/identity-values.js";
+import { COMMONJS_BODY } from "../../shared/contracts/cjs-loader-abi.js";
+import { isLiftedBodyRole, isVersionRole } from "../../shared/contracts/identity-values.js";
 import type { IrClassRecord, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { forEachInstrDeep, type IrFunction, type IrSiteId } from "../core/nodes.js";
 import { lineStarts } from "../program/source-map-position.js";
@@ -64,8 +65,14 @@ export class SourceUnits {
     return parent === undefined ? this.units.get(unitId) : this.unitOf(parent);
   }
 
+  /** The function that a pass made `unitId` from for some kinds of arguments, else `unitId` itself. */
+  originalOf(unitId: IrUnitId): IrUnitId {
+    const derived = this.derived.get(unitId);
+    return derived && isVersionRole(derived.role) ? this.originalOf(derived.parentId as IrUnitId) : unitId;
+  }
+
   isSource(unitId: IrUnitId): boolean {
-    return this.units.has(unitId);
+    return this.units.has(this.originalOf(unitId));
   }
 
   /**
@@ -75,7 +82,7 @@ export class SourceUnits {
    */
   homeOf(fn: IrFunction): IrUnitRecord | undefined {
     const unit = this.unitOf(fn.unitId);
-    const role = this.derived.get(fn.unitId)?.role;
+    const role = this.derived.get(this.originalOf(fn.unitId))?.role;
     if (!unit || role === undefined || !isLiftedBodyRole(role)) return unit;
     let home: IrUnitRecord | undefined;
     for (const { instrs } of fn.blocks)
@@ -130,9 +137,6 @@ export class SourceUnits {
 /** What a function without a name of its own is assigned to, at the end of the text before it. */
 const ASSIGNED_TO = /([\p{ID_Continue}$.#]+)\s*[:=]\s*\(?\s*$/u;
 const LONGEST_NAME = 200;
-
-/** The function that the compiler puts around the code of a CommonJS module. */
-const COMMONJS_BODY = "__cjs_body";
 
 /** `C.m`, `C.#m` and `new C`: the inventory puts the class, `ownerLength` long, and the kind of a member before its name. */
 function memberName({ kind, displayName }: IrUnitRecord, ownerLength: number, owner: string): string {

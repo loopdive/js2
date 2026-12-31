@@ -26,7 +26,6 @@
 // This file does NOT fix any compiler bug — pure tooling, same acceptance
 // bar as the acorn harness.
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -45,6 +44,7 @@ const REPORT_PATH = join(HERE, "report", "marked-surface.json");
 // plain JS run through the TS checker, so the same TS-noise shapes apply).
 // ---------------------------------------------------------------------------
 function categorizeError(message) {
+  if (message.startsWith("js2 does not export ")) return "not-exported";
   if (/Property '.*' does not exist on type/.test(message)) return "ts-property-noise";
   if (/Cannot find name/.test(message)) return "ts-cannot-find-name";
   if (/is not assignable to/.test(message)) return "ts-not-assignable";
@@ -94,11 +94,15 @@ export async function runHarness({ quiet = false } = {}) {
   let result;
   let threw = null;
   try {
-    // Marked is published plain JavaScript, not strict-mode TypeScript. Keep
-    // the compatibility harness aligned with the Acorn dogfood lane: retain
-    // syntax/spec diagnostics while ignoring checker-only JS noise such as
-    // evolving-array inference (`[]` remaining `never[]`).
-    result = await compile(markedSource, { fileName: "marked.esm.js", skipSemanticDiagnostics: true });
+    // The pinned ESM entry includes options, setOptions and use, which return a function.
+    // Request the standalone IR data exports explicitly and retain every omitted-export
+    // diagnostic below. The differential still calls the original marked or parse export.
+    result = await compile(markedSource, {
+      fileName: "marked.esm.js",
+      skipSemanticDiagnostics: true,
+      target: "standalone",
+      ir: true,
+    });
   } catch (e) {
     threw = e instanceof Error ? `${e.message}` : String(e);
   }
@@ -261,7 +265,9 @@ export async function runHarness({ quiet = false } = {}) {
       ? {
           equal: report.diff.fixtures.filter((f) => f.status === "equal").length,
           divergent: report.diff.fixtures.filter((f) => f.status === "divergent").length,
-          errored: report.diff.fixtures.filter((f) => f.status === "compiled-parse-threw").length,
+          errored: report.diff.fixtures.filter(
+            (f) => f.status === "compiled-parse-threw" || f.status === "compiled-non-string-result",
+          ).length,
         }
       : { skipped: report.diff.fixtures.length, reason: report.diff.skippedReason },
   };

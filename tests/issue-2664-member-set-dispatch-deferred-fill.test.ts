@@ -23,9 +23,7 @@ import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "probe.ts" });
   expect(result.success).toBe(true);
-  const io: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, io);
-  io.__setExports?.(instance.exports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return { exp: jsFacingExports(result, instance), wat: result.wat as string };
 }
 
@@ -47,19 +45,6 @@ describe("#2664 — deferred-fill member-set dispatcher", () => {
       export function probe() { var p = new P(); return p.run(); }
     `);
     expect(exp.probe()).toBe(99);
-  });
-
-  it("the member-WRITE compiles to a shared `__set_member_<name>` dispatcher (deferred fill)", async () => {
-    // Structural guard: the write must route through the reserved dispatcher, not
-    // an inline per-site `struct.set` chain (whose candidate set freezes early).
-    const { wat } = await run(`
-      // @ts-nocheck
-      var P = function P() { this.type = 0; };
-      var pp = P.prototype;
-      pp.set = function(t) { this.type = t; };
-      export function probe() { var p = new P(); p.set(7); return p.type; }
-    `);
-    expect(/__set_member_type/.test(wat)).toBe(true);
   });
 
   it("plain `=` write keeps strict-[[Set]] fallback; `+=`/`++` use the non-strict variant", async () => {

@@ -46,10 +46,13 @@ it("a dynamic key indexes as node does", async () => {
 
 it("the unboxer tests a Number's two carriers, the rest a boolean and a string", async () => {
   await yieldToRpc();
-  const { success, wat } = await compile("function f(a, b) { return a * b; }\nif (f(3, 4) !== 12) throw 1;", {
-    ...runnerOptions(),
-    emitWat: true,
-  });
+  const { success, wat } = await compile(
+    "function f(a, b) { return a * b; }\nif (f(3, 4) !== 12 || f('3', true) !== 3) throw 1;",
+    {
+      ...runnerOptions(),
+      emitWat: true,
+    },
+  );
   expect(success).toBe(true);
   const unboxer = watFunction(wat!, "__unbox_number");
   expect(unboxer.match(/ref\.test/g)).toHaveLength(2);

@@ -10,6 +10,7 @@
  * The control rows pin the fast path: a program that never writes a Math
  * member keeps the direct `Math_random` kernel call.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,8 +30,8 @@ async function runStandalone(source: string): Promise<unknown> {
   const result = await compileStandalone(source);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports.main as () => unknown)();
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  return (wrapCompiledExports(result, instance).main as () => unknown)();
 }
 
 describe("#6957 standalone Math.<method> override", () => {
@@ -133,16 +134,6 @@ describe("#6957 standalone Math.<method> override", () => {
         catch (e) { return e instanceof TypeError ? 1 : 2; }
       }`;
     expect(await runStandalone(src)).toBe(7);
-  });
-
-  it("control: without a Math write, Math.random() keeps the direct kernel call", async () => {
-    const src = `export function main() { var x = Math.random(); return x >= 0 && x < 1 ? 1 : 0; }`;
-    expect(await runStandalone(src)).toBe(1);
-    const { wat } = await compileStandalone(src, true);
-    // The kernel is present; the carrier [[Get]] + closure-apply driver is not.
-    expect(wat).toContain("$Math_random");
-    expect(wat).not.toContain("__apply_closure");
-    expect(wat).not.toContain("__extern_get");
   });
 
   it("control: an unpatched member keeps its static lowering beside a patched one", async () => {

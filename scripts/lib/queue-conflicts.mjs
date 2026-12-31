@@ -23,8 +23,9 @@ export function changedPaths(gh, repo) {
 }
 
 /**
- * Whether two heads conflict: merges them as GitHub would. The merge base comes from the API, so the shallow
- * checkout of the sweep is enough, and git reads only the files it has to merge.
+ * Whether two heads conflict: merges them as GitHub would, from the one merge base its API names, also where several
+ * exist and git, which combines them, would find no conflict (#9907). So the shallow checkout of the sweep is enough,
+ * and git reads only the files it has to merge.
  */
 export function conflictChecker({ gh, git, repo }) {
   const fetched = new Set();
@@ -47,9 +48,10 @@ export function conflictChecker({ gh, git, repo }) {
 
 /**
  * The first of the PRs `ahead` that `pr` conflicts with, as `{ number, paths }` with the files both change, or
- * undefined. Only pairs that share a file are merged, and with nothing ahead nothing is read.
+ * undefined. Only pairs that share a file are merged, and with nothing ahead nothing is read. A PR ahead for which
+ * `leavesQueue(head)` holds counts for none: GitHub drops it before it could land (#9934).
  */
-export function firstConflict(pr, ahead, { pathsOf, conflicts }) {
+export function firstConflict(pr, ahead, { pathsOf, conflicts, leavesQueue = () => false }) {
   if (ahead.length === 0) return undefined;
   const listed = ahead.map((p) => ({
     number: p.number,
@@ -57,7 +59,9 @@ export function firstConflict(pr, ahead, { pathsOf, conflicts }) {
     files: pathsOf(p.number),
     head: p.headRefOid,
   }));
-  return findPathOverlaps(pathsOf(pr.number), listed).find(({ head }) => conflicts(pr.headRefOid, head));
+  return findPathOverlaps(pathsOf(pr.number), listed).find(
+    ({ head }) => conflicts(pr.headRefOid, head) && !leavesQueue(head),
+  );
 }
 
 /** The shared files of a conflict, short enough for a log line. */
@@ -73,9 +77,9 @@ export function reportConflict({ gh, repo }, pr, queued) {
   if (gh(["api", "--paginate", `${path}?per_page=100`, "--jq", ".[].body"]).includes(marker)) return;
   const text = queued
     ? `This PR conflicts with #${queued.number}, which is ahead of it in the merge queue, so it is not queued yet. ` +
-      `Both change ${sharedFiles(queued)}.\n\nNo need to wait until #${queued.number} has landed: ` +
-      `\`git fetch origin pull/${queued.number}/head && git merge FETCH_HEAD\`, resolve and push. ` +
-      `The next sweep then queues this PR behind it.`
+      `Both change ${sharedFiles(queued)}.\n\nWait until #${queued.number} has landed, then merge \`main\` once, ` +
+      `resolve and push. Do not merge #${queued.number} itself: GitHub merges from a single common ancestor, so with ` +
+      `two of them this PR conflicts again although git reports none.`
     : "This PR conflicts with `main`, so it cannot be queued. Merge `main` into it, resolve and push.";
   gh(["api", path, "-f", `body=${marker}\n${text}`]);
 }

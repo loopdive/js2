@@ -5,10 +5,6 @@ import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,
   makeIrImportedFunctionResolver,
-  projectIrIdentityImportedFunctionResolverToLegacy,
-  projectIrIdentityImportedTargetToLegacy,
-  type IrIdentityImportedFunctionResolver,
-  type IrImportedFunctionResolver,
 } from "../src/ir/modules/imported-functions.js";
 import {
   buildIrPlanningIdentityContext,
@@ -17,10 +13,6 @@ import {
   type IrPlanningIdentityInvariantCode,
 } from "../src/ir/planning-identity.js";
 import { ts } from "../src/ts-api.js";
-
-const IDENTITY_RESOLVER_IS_LEGACY_ASSIGNABLE: [IrIdentityImportedFunctionResolver] extends [IrImportedFunctionResolver]
-  ? true
-  : false = false;
 
 interface Fixture {
   readonly checker: ts.TypeChecker;
@@ -113,121 +105,6 @@ function expectPlanningError(run: () => unknown, code: IrPlanningIdentityInvaria
 }
 
 describe("#3520 imported target identity", () => {
-  it("resolves renamed and anonymous-default imports to exact declaration IDs", () => {
-    const graph = fixture({
-      "/repo/provider.ts": `
-        export function sourceName(value: number): number { return value + 1; }
-        export default function (value: number): number { return value + 2; }
-        sourceName(0);
-      `,
-      "/repo/entry.ts": `
-        import localDefault, { sourceName as renamed } from "./provider";
-        renamed(1);
-        localDefault(2);
-      `,
-    });
-    const entry = graph.byName.get("/repo/entry.ts")!;
-    const provider = graph.byName.get("/repo/provider.ts")!;
-    const namedDeclaration = functionDeclaration(provider, "sourceName");
-    const defaultDeclaration = functionDeclaration(provider);
-    const resolver = makeIrIdentityImportedFunctionResolver(graph.checker, graph.sourceFiles, graph.context);
-
-    const renamed = resolver.resolveImportedFunctionTarget(callIdentifier(entry, "renamed"))!;
-    const defaultTarget = resolver.resolveImportedFunctionTarget(callIdentifier(entry, "localDefault"))!;
-    expect(renamed).toMatchObject({
-      targetUnitId: functionId(graph.context, namedDeclaration),
-      targetName: "sourceName",
-      declaration: namedDeclaration,
-      legacyProjection: "unambiguous",
-    });
-    expect(defaultTarget).toMatchObject({
-      targetUnitId: functionId(graph.context, defaultDeclaration),
-      targetName: "default",
-      declaration: defaultDeclaration,
-      legacyProjection: "unambiguous",
-    });
-    expect(projectIrIdentityImportedTargetToLegacy(renamed)).toEqual({
-      targetName: "sourceName",
-      declaration: namedDeclaration,
-    });
-    const projectedResolver = projectIrIdentityImportedFunctionResolverToLegacy(resolver);
-    expect(projectedResolver.resolveImportedFunction(callIdentifier(entry, "renamed"))).toEqual({
-      targetName: "sourceName",
-      declaration: namedDeclaration,
-    });
-    expect(projectedResolver.resolveTopLevelFunctionValue(callIdentifier(provider, "sourceName"))).toEqual({
-      targetName: "sourceName",
-      declaration: namedDeclaration,
-    });
-
-    const overloadFactory = makeIrImportedFunctionResolver(graph.checker, graph.sourceFiles, graph.context);
-    expect(overloadFactory.resolveImportedFunctionTarget(callIdentifier(entry, "renamed"))?.targetUnitId).toBe(
-      renamed.targetUnitId,
-    );
-    expect(IDENTITY_RESOLVER_IS_LEGACY_ASSIGNABLE).toBe(false);
-    expect(
-      makeIrImportedFunctionResolver(graph.checker, graph.sourceFiles).resolveImportedFunction(
-        callIdentifier(entry, "localDefault"),
-      ),
-    ).toEqual({ targetName: "default", declaration: defaultDeclaration });
-  });
-
-  it("keeps same-labeled cross-source targets distinct and order-independent before legacy projection", () => {
-    const files = {
-      "/repo/a.ts": `export function same(value: number): number { return value + 1; }`,
-      "/repo/b.ts": `export function same(value: number): number { return value + 2; }`,
-      "/repo/entry.ts": `
-        import { same as fromA } from "./a";
-        import { same as fromB } from "./b";
-        fromA(1);
-        fromB(1);
-      `,
-    } as const;
-    const forward = fixture(files, ["/repo/entry.ts", "/repo/a.ts", "/repo/b.ts"]);
-    const reversed = fixture(
-      files,
-      ["/repo/b.ts", "/repo/a.ts", "/repo/entry.ts"],
-      ["/repo/b.ts", "/repo/entry.ts", "/repo/a.ts"],
-    );
-
-    const resolve = (
-      graph: Fixture,
-    ): readonly [
-      ReturnType<ReturnType<typeof makeIrIdentityImportedFunctionResolver>["resolveImportedFunctionTarget"]>,
-      ReturnType<ReturnType<typeof makeIrIdentityImportedFunctionResolver>["resolveImportedFunctionTarget"]>,
-    ] => {
-      const entry = graph.byName.get("/repo/entry.ts")!;
-      const resolver = makeIrIdentityImportedFunctionResolver(graph.checker, graph.sourceFiles, graph.context);
-      return [
-        resolver.resolveImportedFunctionTarget(callIdentifier(entry, "fromA")),
-        resolver.resolveImportedFunctionTarget(callIdentifier(entry, "fromB")),
-      ];
-    };
-    const [forwardA, forwardB] = resolve(forward);
-    const [reversedA, reversedB] = resolve(reversed);
-
-    expect(forwardA).toBeDefined();
-    expect(forwardB).toBeDefined();
-    expect(forwardA!.targetUnitId).not.toBe(forwardB!.targetUnitId);
-    expect([forwardA!.targetName, forwardB!.targetName]).toEqual(["same", "same"]);
-    expect([forwardA!.legacyProjection, forwardB!.legacyProjection]).toEqual(["ambiguous", "ambiguous"]);
-    expect(projectIrIdentityImportedTargetToLegacy(forwardA!)).toBeUndefined();
-    expect(projectIrIdentityImportedTargetToLegacy(forwardB!)).toBeUndefined();
-    expect([reversedA!.targetUnitId, reversedB!.targetUnitId]).toEqual([
-      forwardA!.targetUnitId,
-      forwardB!.targetUnitId,
-    ]);
-
-    const legacy = makeIrImportedFunctionResolver(forward.checker, forward.sourceFiles);
-    const forwardEntry = forward.byName.get("/repo/entry.ts")!;
-    const exact = makeIrIdentityImportedFunctionResolver(forward.checker, forward.sourceFiles, forward.context);
-    const projected = projectIrIdentityImportedFunctionResolverToLegacy(exact);
-    expect(projected.resolveImportedFunction(callIdentifier(forwardEntry, "fromA"))).toBeUndefined();
-    expect(projected.resolveImportedFunction(callIdentifier(forwardEntry, "fromB"))).toBeUndefined();
-    expect(legacy.resolveImportedFunction(callIdentifier(forwardEntry, "fromA"))).toBeUndefined();
-    expect(legacy.resolveImportedFunction(callIdentifier(forwardEntry, "fromB"))).toBeUndefined();
-  });
-
   it("rejects cloned and stale source populations with typed planning invariants", () => {
     const graph = fixture({
       "/repo/provider.ts": `export function target(value: number): number { return value; }`,

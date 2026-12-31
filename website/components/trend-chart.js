@@ -155,6 +155,18 @@ class TrendChart extends HTMLElement {
   }
 
   _buildXLabels(data, labelsKey, x, H, PAD, W) {
+    if (this.hasAttribute("utc-dates")) {
+      const key = this.getAttribute("x-key");
+      const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+      let previous = -Infinity;
+      return data
+        .map((row, i) => {
+          if (x(i) - previous < 68) return "";
+          previous = x(i);
+          return `<text x="${x(i)}" y="${H - PAD.bottom + 20}" text-anchor="middle" fill="currentColor" opacity=".7" font-size="12">${date.format(row[key])}</text>`;
+        })
+        .join("");
+    }
     const MONTHS = ["Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
     // Parse dates from labels (M/D or MM-DD), epoch fields, or timestamps
@@ -401,6 +413,11 @@ class TrendChart extends HTMLElement {
     };
 
     const leftDomain = calcDomain(leftSeries.length ? leftSeries : seriesDef);
+    const percent = seriesDef[0]?.percent;
+    if (percent) {
+      leftDomain.min = 0;
+      leftDomain.max = Math.min(100, Math.ceil(leftDomain.max / 10) * 10);
+    }
     const rightDomain = rightSeries.length ? calcDomain(rightSeries) : null;
 
     const makeY = (domain) => (val) => PAD.top + plotH - ((val - domain.min) / (domain.max - domain.min || 1)) * plotH;
@@ -520,7 +537,7 @@ class TrendChart extends HTMLElement {
       }
       // Show value label above the peak point
       if (peakIdx !== null) {
-        const peakLabel = peakVal % 1 !== 0 ? peakVal.toFixed(1) + "%" : peakVal.toLocaleString();
+        const peakLabel = percent || peakVal % 1 !== 0 ? peakVal.toFixed(1) + "%" : peakVal.toLocaleString();
         dots += `<text x="${x(peakIdx)}" y="${y(peakVal) - 8}" text-anchor="middle" fill="rgba(255,255,255,0.8)" font-size="10" font-weight="600" font-family="monospace">${peakLabel}</text>`;
       }
     }

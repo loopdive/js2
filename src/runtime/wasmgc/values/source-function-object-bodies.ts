@@ -10,6 +10,7 @@ import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./o
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import { noteLinkedProxy } from "./proxy-link-bodies.js";
 import {
   buildFunctionLengthNameSeed,
   builtinUndefined,
@@ -30,24 +31,23 @@ const linkedTextSlot = (kernel: BuiltinFunctionPrototypeOperands): number => ker
 const I32_RESULT = { kind: "val", type: { kind: "i32" } } as const;
 const TEXT_RESULT = { kind: "val", type: { kind: "externref" } } as const;
 
-/** (#8368) The source text of a linked bag, `object`, or null; `otherwise` for a bag that holds no [[Prototype]]. */
-function linkedText(
-  k: BuiltinFunctionPrototypeOperands,
-  object: readonly NeutralInstr[],
-  otherwise: NeutralInstr[],
-): NeutralInstr[] {
-  const type = k.derivedConstructorBag;
-  if (type === undefined) return otherwise;
-  return [
+/**
+ * The source text that the bag `object` holds, or null: a source function's own, unless (#9902) it was made without one,
+ * or (#8368) the one it kept when linked.
+ */
+function heldText(k: BuiltinFunctionPrototypeOperands, bag: number, object: readonly NeutralInstr[]): NeutralInstr[] {
+  const slotOf = (type: number, field: number, otherwise: NeutralInstr[]): NeutralInstr[] => [
     ...object,
     { op: "object.is", type },
     {
       op: "if",
       blockType: TEXT_RESULT,
-      then: [...object, { op: "object.as", type }, { op: "record.get", type, field: linkedTextSlot(k) }],
+      then: [...object, { op: "object.as", type }, { op: "record.get", type, field }],
       else: otherwise,
     },
   ];
+  const own = slotOf(bag, k.firstSlot, [{ op: "value.null" }]);
+  return k.derivedConstructorBag === undefined ? own : slotOf(k.derivedConstructorBag, linkedTextSlot(k), own);
 }
 
 /** (#8327) Whether a function has a source text (`check`), or the text. */
@@ -56,51 +56,30 @@ export function sourceTextBody(
   bag: number,
   check: boolean,
 ): SourceObjectDefinition {
-  const object: NeutralInstr[] = [
+  const text = heldText(k, bag, [
     get(0),
     { op: "value.to_object" },
     { op: "object.as", type: k.rootTypeIdx },
     { op: "record.get", type: k.rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
     { op: "value.to_object" },
-  ];
-  if (check)
-    return {
-      locals: [],
-      body: [
-        get(0),
-        { op: "value.to_object" },
-        { op: "object.is", type: k.rootTypeIdx },
-        {
-          op: "if",
-          blockType: I32_RESULT,
-          then: hasText(k, bag, object),
-          else: [{ op: "i32.const", value: 0 }],
-        },
-      ],
-    };
+  ]);
+  if (!check) return { locals: [], body: text };
   return {
     locals: [],
-    body: linkedText(k, object, [
-      ...object,
-      { op: "object.as", type: bag },
-      { op: "record.get", type: bag, field: k.firstSlot },
-    ]),
+    body: [
+      get(0),
+      { op: "value.to_object" },
+      { op: "object.is", type: k.rootTypeIdx },
+      {
+        op: "if",
+        blockType: I32_RESULT,
+        then: [...text, { op: "value.to_object" }, { op: "object.is_null" }, { op: "i32.eqz" }],
+        else: [{ op: "i32.const", value: 0 }],
+      },
+    ],
   };
 }
 
-/** Whether the bag `object` holds a source text: a source function's own, or (#8368) the one it kept when linked. */
-const hasText = (k: BuiltinFunctionPrototypeOperands, bag: number, object: NeutralInstr[]): NeutralInstr[] => {
-  const own: NeutralInstr[] = [...object, { op: "object.is", type: bag }];
-  if (k.derivedConstructorBag === undefined) return own;
-  return [
-    ...own,
-    ...linkedText(k, object, [{ op: "value.null" }]),
-    { op: "value.to_object" },
-    { op: "object.is_null" },
-    { op: "i32.eqz" },
-    { op: "i32.or" },
-  ];
-};
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 
 /**
@@ -271,29 +250,14 @@ export function buildLinkConstructorHeritageDefinition(
         { op: "record.get", type: kernel.objectTypeIdx, field: fieldIdx },
       ]),
       get(1),
-      ...(sourceBag === undefined ? [] : keptText(kernel, sourceBag, bag)),
+      ...(sourceBag === undefined ? [] : heldText(kernel, sourceBag, [get(bag)])),
       { op: "record.new", type: bagType },
       { op: "value.from_object" },
       { op: "record.set", type: kernel.rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
+      ...(kernel.proxyLink ? noteLinkedProxy(kernel.proxyLink, 1) : []),
     ],
   };
 }
-
-/** The source text of the bag in local `bag`, or null where it was created without one. */
-const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, bag: number): NeutralInstr[] => [
-  get(bag),
-  { op: "object.is", type: sourceBag },
-  {
-    op: "if",
-    blockType: TEXT_RESULT,
-    then: [
-      get(bag),
-      { op: "object.as", type: sourceBag },
-      { op: "record.get", type: sourceBag, field: kernel.firstSlot },
-    ],
-    else: linkedText(kernel, [get(bag)], [{ op: "value.null" }]),
-  },
-];
 
 /** (#7354 O2) `js.object.is-constructor(function) -> i32`: IsConstructor of a function object, its bag's bit. */
 export function buildSourceFunctionIsConstructorDefinition(

@@ -167,8 +167,8 @@ function classOfTag(tag: JsTag): string {
  * - Object → `always-true` is a CONFORMANCE fact (§7.1.2), not a shortcut we
  *   take because references are convenient to test. The `[[IsHTMLDDA]]`
  *   exotic object (Annex B §B.3.6, `document.all`) is the sole exception in
- *   the whole language, and js2wasm does not model it — see the `IsHTMLDDA`
- *   test262 feature skip in `tests/test262-runner.ts`.
+ *   the whole language: (#9722) a program that makes one asks for it beside
+ *   this table (`program/dynamic-undefined-emulation.ts`).
  * - Number → `payload-dependent` covers BOTH numeric carriers: the i32 carrier
  *   is falsy at `0` and the f64 carrier is additionally falsy at `-0` and
  *   `NaN`. The existing f64 lowering `abs(x) > 0` is exactly this clause

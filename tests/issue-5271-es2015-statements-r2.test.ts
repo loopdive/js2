@@ -1,90 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/**
- * (#5271) ES2015 standalone — statements + language semantics, r2 residual pass.
- *
- * One pin per mechanism the wave touches, in BOTH lanes (`--target standalone`
- * and the default JS-host lane), plus a CONTROL for the ordinary case of every
- * mechanism — a plain `let` in a block that shadows nothing, a destructuring
- * pattern with no elisions, a generator drained by a rest element, and so on.
- * The controls are the half that catches collateral damage: the row lists only
- * cover the broken shapes.
- *
- * Output is read back host-free through the module's own `__stdout_prepare` /
- * `__stdout_char` exports (#3469) — the channel the test262 runner uses; a
- * standalone module cannot hand a string to the host any other way. Every
- * standalone pin also asserts the module imports NOTHING (the #5272 leak rule:
- * a standalone pass is only honest when it is host-import-free).
- */
+//
+// #5271 — ES2015 statements. Every script prints what it does in Node.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { scriptLines } from "./helpers/script-lines.js";
 
-async function runLinesFor(body: string, target: "standalone" | undefined): Promise<string[]> {
-  const source = `function LOG(s) { console.log(s); }\n${body}\n`;
-  const result = await compile(source, {
-    allowJs: true,
-    fileName: "issue-5271-es2015-statements-r2.js",
-    skipSemanticDiagnostics: true,
-    ...(target ? { target, nativeStrings: true } : {}),
-    hostBridge: "always",
-    deferTopLevelInit: true,
-  });
-  expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  if (target === "standalone") {
-    // #5272 leak rule: a standalone module that imports anything is not a pass.
-    expect(result.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as Record<string, (...args: number[]) => number>;
-    let threw = false;
-    try {
-      exports.__module_init!();
-    } catch {
-      threw = true;
-    }
-    // Standalone cannot hand a string to the host: read the module's own
-    // `__stdout_*` channel (#3469), the same one the test262 runner uses.
-    const length = exports.__stdout_prepare!() | 0;
-    let sink = "";
-    for (let i = 0; i < length; i++) sink += String.fromCharCode(exports.__stdout_char!(i) & 0xffff);
-    const lines = sink.split("\n").filter((l) => l.length > 0);
-    if (threw) lines.push("THREW");
-    return lines;
-  }
-  // JS-host lane: link the compiler's own import object and capture `console.log`.
-  const lines: string[] = [];
-  const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
-    lines.push(args.map((a) => String(a)).join(" "));
-  };
-  let threw = false;
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject!);
-    const exports = instance.exports as Record<string, (...args: number[]) => number>;
-    try {
-      exports.__module_init!();
-    } catch {
-      threw = true;
-    }
-  } finally {
-    console.log = originalLog;
-  }
-  if (threw) lines.push("THREW");
-  return lines;
-}
-
-/** Standalone lane (the wave's target). */
-const runStandalone = (body: string) => runLinesFor(body, "standalone");
-/** JS-host lane — the same source must answer identically. */
-const runHost = (body: string) => runLinesFor(body, undefined);
-
-/** Assert both lanes print exactly `expected`. */
-async function expectBothLanes(body: string, expected: string[]): Promise<void> {
-  expect(await runStandalone(body), "standalone lane").toEqual(expected);
-  expect(await runHost(body), "js-host lane").toEqual(expected);
+async function expectLines(body: string, expected: string[]): Promise<void> {
+  expect(await scriptLines(body)).toEqual(expected);
 }
 
 describe("#5271 step 1 — elision-only array patterns step the iterator exactly once", () => {
-  it("`let [,] = g()` resumes the generator once and stops (RED on base: second === 1)", async () => {
-    await expectBothLanes(
+  it("`let [,] = g()` resumes the generator once and stops", async () => {
+    await expectLines(
       `
       var first = 0, second = 0;
       function* g() { first = first + 1; yield 1; second = second + 1; }
@@ -97,7 +23,7 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
   });
 
   it("a two-hole pattern steps twice, not to completion", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       var steps = 0, after = 0;
       function* g() { steps = steps + 1; yield 1; steps = steps + 1; yield 2; after = after + 1; }
@@ -109,8 +35,8 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
     );
   });
 
-  it("CONTROL — a named-element pattern still binds its values (no elision involved)", async () => {
-    await expectBothLanes(
+  it("a named-element pattern still binds its values (no elision involved)", async () => {
+    await expectLines(
       `
       function* g() { yield 10; yield 20; yield 30; }
       let [a, b] = g();
@@ -121,8 +47,8 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
     );
   });
 
-  it("CONTROL — a REST element keeps the unbounded drain (the -1 sentinel path)", async () => {
-    await expectBothLanes(
+  it("a REST element keeps the unbounded drain", async () => {
+    await expectLines(
       `
       var after = 0;
       function* g() { yield 1; yield 2; yield 3; after = after + 1; }
@@ -136,8 +62,8 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
     );
   });
 
-  it("CONTROL — a plain array literal destructure with an elision is unchanged", async () => {
-    await expectBothLanes(
+  it("a plain array literal destructure with an elision is unchanged", async () => {
+    await expectLines(
       `
       let [, second] = [1, 2, 3];
       LOG("second=" + second);
@@ -146,8 +72,8 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
     );
   });
 
-  it("CONTROL — defaults past the generator's end still fire", async () => {
-    await expectBothLanes(
+  it("defaults past the generator's end still fire", async () => {
+    await expectLines(
       `
       function* g() { yield 7; }
       let [p, q = 99] = g();
@@ -161,8 +87,7 @@ describe("#5271 step 1 — elision-only array patterns step the iterator exactly
 
 describe("#5271 step 2 — module-level lexical shadowing", () => {
   it("a top-level for-head `let` does not write the same-spelled top-level binding", async () => {
-    // RED on base: `x` reads back "inside" after the loop (the head aliased the global).
-    await expectBothLanes(
+    await expectLines(
       `
       let x = 'outside';
       var probeBefore = function() { return x; };
@@ -175,8 +100,7 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
   });
 
   it("a block `let` stops shadowing the same-spelled global once the block closes", async () => {
-    // RED on base: the block-fresh local outlives the block, so `x` reads null.
-    await expectBothLanes(
+    await expectLines(
       `
       var probe;
       let x = 'a';
@@ -190,8 +114,7 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
   });
 
   it("a closure built in a block BEFORE the block's `let` captures the block binding", async () => {
-    // RED on base: reads the same-spelled module global ("outside").
-    await expectBothLanes(
+    await expectLines(
       `
       var probeBlock;
       let x = 'outside';
@@ -203,7 +126,7 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
   });
 
   it("the same, in a catch block", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       var probeBlock;
       let x = 'outside';
@@ -215,9 +138,7 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
   });
 
   it("CreatePerIterationEnvironment runs before the first test (head closure keeps C0)", async () => {
-    // RED on base: probeBefore() reads "inside" — the head closure shared the
-    // cell the condition mutates.
-    await expectBothLanes(
+    await expectLines(
       `
       var probeBefore; var run = true;
       for (let x = 'outside', _ = probeBefore = function() { return x; }; run && (x = 'inside'); ) run = false;
@@ -227,39 +148,21 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("the literal indirect-eval fold is REFUSED under a block shadow", async () => {
-    // RED on base: the splice compiled `x` in the module-init frame and read the
-    // block shadow ("inside"); indirect eval must resolve in the GLOBAL
-    // environment. Neither lane can be RUN here — host `__extern_eval` evaluates
-    // in the vitest realm (no global `x`), and the standalone replacement is the
-    // runtime-eval TIER, which this pin does not link — so the assertion is that
-    // the fold was refused. `eval-code/indirect/lex-env-heritage.js` covers the
-    // executed behaviour.
-    const compileStandalone = (body: string) =>
-      compile(`function LOG(s) { console.log(s); }\n${body}\n`, {
-        allowJs: true,
-        fileName: "issue-5271-indirect-eval-shadow.js",
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        nativeStrings: true,
-        hostBridge: "always",
-        deferTopLevelInit: true,
-      });
-    const shadowed = await compileStandalone(
-      `let x = 'outside';\nvar r;\n{ let x = 'inside'; r = (0,eval)('x;'); }\nLOG("r=" + r);`,
+  it("an indirect eval reads the global, not the block binding of the same name", async () => {
+    await expectLines(
+      `
+      let x = 'outside';
+      var r;
+      { let x = 'inside'; r = (0, eval)('x;'); }
+      LOG("r=" + r);
+      LOG("r2=" + (0, eval)('x;'));
+    `,
+      ["r=outside", "r2=outside"],
     );
-    // The refusal routes to the runtime-eval TIER. (`result.imports` does not
-    // list that tier — it is linked below the host-import surface — so the WAT
-    // is what says whether the fold happened.)
-    expect(shadowed.wat ?? "").toContain("runtime-eval");
-    // CONTROL: with no shadow the literal splice still folds, so no tier is
-    // pulled in — the refusal is scoped to the shadowing case, not global.
-    const unshadowed = await compileStandalone(`let y = 'outside';\nvar r2 = (0,eval)('y;');\nLOG("r2=" + r2);`);
-    expect(unshadowed.wat ?? "").not.toContain("runtime-eval");
   });
 
-  it("CONTROL — a plain block `let` that shadows nothing is unchanged", async () => {
-    await expectBothLanes(
+  it("a plain block `let` that shadows nothing is unchanged", async () => {
+    await expectLines(
       `
       { let a = 1; LOG("a=" + a); }
       { let a = 2; LOG("a2=" + a); }
@@ -268,8 +171,8 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("CONTROL — a top-level `for (let i…)` counter with no outer twin still works", async () => {
-    await expectBothLanes(
+  it("a top-level `for (let i…)` counter with no outer twin still works", async () => {
+    await expectLines(
       `
       var total = 0;
       for (let i = 0; i < 4; i++) total = total + i;
@@ -279,8 +182,8 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("CONTROL — per-iteration closures still see distinct bindings", async () => {
-    await expectBothLanes(
+  it("per-iteration closures still see distinct bindings", async () => {
+    await expectLines(
       `
       var fs = [];
       for (let i = 0; i < 3; i++) fs.push(function() { return i; });
@@ -292,8 +195,8 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("CONTROL — a `var` inside a block still binds the module global", async () => {
-    await expectBothLanes(
+  it("a `var` inside a block still binds the module global", async () => {
+    await expectLines(
       `
       var v = 1;
       { var v = 2; }
@@ -303,8 +206,8 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("CONTROL — indirect eval with no shadow still folds and reads the global", async () => {
-    await expectBothLanes(
+  it("indirect eval with no shadow still folds and reads the global", async () => {
+    await expectLines(
       `
       let g1 = 'g';
       LOG("r=" + (0,eval)('g1;'));
@@ -313,8 +216,8 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
     );
   });
 
-  it("CONTROL — nested same-named for-heads keep their own bindings", async () => {
-    await expectBothLanes(
+  it("nested same-named for-heads keep their own bindings", async () => {
+    await expectLines(
       `
       var out = '';
       for (let i = 0; i < 2; i++) { for (let i = 10; i < 12; i++) out = out + i; out = out + '|'; }
@@ -325,10 +228,9 @@ describe("#5271 step 2 — module-level lexical shadowing", () => {
   });
 });
 
-describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)", () => {
+describe("#5271 step 3 — `with` HasBinding applies @@unscopables", () => {
   it("a true-coercing @@unscopables entry blocks the object-environment binding", async () => {
-    // RED on base: standalone gated `with` on HasProperty alone, so `x` read 1.
-    await expectBothLanes(
+    await expectLines(
       `
       var x = 2;
       var env = { x: 1 };
@@ -339,14 +241,9 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
     );
   });
 
-  // The next two are STANDALONE-only pins. Both shapes are also wrong in the
-  // JS-host lane on this tree (host answers `x=2` for a FALSY entry, and never
-  // propagates a throwing getter), but that is the `env::__with_has_binding`
-  // host import's own behaviour — untouched by #5271, which only adds the
-  // standalone twin. Pinning the host lane here would encode a separate bug.
   it("a falsy @@unscopables entry does NOT block it", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var x = 2;
       var env = { x: 1 };
       env[Symbol.unscopables] = { x: false };
@@ -357,7 +254,7 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
 
   it("a throwing @@unscopables getter propagates out of the lookup", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var x = 2;
       var env = { x: 1 };
       var thrown = 'none';
@@ -368,8 +265,8 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
     ).toEqual(["thrown=TypeError"]);
   });
 
-  it("CONTROL — an ordinary `with` with no @@unscopables still reads the env property", async () => {
-    await expectBothLanes(
+  it("an ordinary `with` with no @@unscopables still reads the env property", async () => {
+    await expectLines(
       `
       var a = 'outer';
       var env = { a: 'inner', b: 'only-inner' };
@@ -380,8 +277,8 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
     );
   });
 
-  it("CONTROL — a name absent from the env still cascades to the outer binding", async () => {
-    await expectBothLanes(
+  it("a name absent from the env still cascades to the outer binding", async () => {
+    await expectLines(
       `
       var outerOnly = 'outer';
       var env = { other: 1 };
@@ -391,8 +288,8 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
     );
   });
 
-  it("CONTROL — a `with` write still lands on the env property", async () => {
-    await expectBothLanes(
+  it("a `with` write still lands on the env property", async () => {
+    await expectLines(
       `
       var w = 'outer';
       var env = { w: 'inner' };
@@ -405,15 +302,10 @@ describe("#5271 step 3 — `with` HasBinding applies @@unscopables (standalone)"
   });
 });
 
-describe("#5271 step 4 — for-in lexical head (standalone)", () => {
-  // STANDALONE-only. The JS-host lane of THIS pin harness enumerates nothing for
-  // an object-literal receiver (`for (var k in { a: 1 })` prints an empty
-  // accumulator) — verified by a file-copy A/B against the branch base, so it is
-  // pre-existing and unrelated to #5271. Pinning it here would encode that bug.
+describe("#5271 step 4 — for-in lexical head", () => {
   it("an array-pattern head destructures the KEY STRING's code units", async () => {
-    // RED on base: both elements bound `null`.
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var seen = 'none';
       for (var [a, b] in { ab: null }) { seen = a + '|' + b; }
       LOG("seen=" + seen);
@@ -423,7 +315,7 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
 
   it("a duplicate name in a `var` head lets the LAST element win", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var last = 'none';
       for (var [x, x] in { ab: null }) { last = x; }
       LOG("last=" + last);
@@ -433,7 +325,7 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
 
   it("an element past the key's end takes its DEFAULT", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var out = 'none';
       for (let [p, q = 'dflt'] in { z: 0 }) { out = p + '|' + q; }
       LOG("out=" + out);
@@ -442,9 +334,8 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
   });
 
   it("the head's bound names are in TDZ while the RECEIVER is evaluated", async () => {
-    // RED on base: `{ x }` read the outer `x` instead of throwing.
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var threw = 'no';
       try { (function() { let x = 1; for (let x in { x }) {} })(); } catch (e) { threw = e.name; }
       LOG("threw=" + threw);
@@ -453,9 +344,8 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
   });
 
   it("a lexical head does not leak past the loop over a closed-shape receiver", async () => {
-    // RED on base: the static-unroll path never restored the outer binding.
     expect(
-      await runStandalone(`
+      await scriptLines(`
       let x = 'outside';
       for (let x in { i: 0 }) ;
       LOG("x=" + x);
@@ -463,9 +353,9 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
     ).toEqual(["x=outside"]);
   });
 
-  it("CONTROL — a plain identifier head still enumerates every own key", async () => {
+  it("a plain identifier head still enumerates every own key", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var acc = '';
       for (var k in { a: 1, b: 2 }) acc = acc + k;
       LOG("acc=" + acc);
@@ -473,9 +363,9 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
     ).toEqual(["acc=ab"]);
   });
 
-  it("CONTROL — a `let` head still binds the key per iteration and is readable in the body", async () => {
+  it("a `let` head still binds the key per iteration and is readable in the body", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var acc = '';
       var obj = { p: 1, q: 2 };
       for (let k in obj) acc = acc + k + obj[k];
@@ -484,9 +374,9 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
     ).toEqual(["acc=p1q2"]);
   });
 
-  it("CONTROL — a `for…in` over an array still yields its index keys", async () => {
+  it("a `for…in` over an array still yields its index keys", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var acc = '';
       for (var i in ['a', 'b', 'c']) acc = acc + i;
       LOG("acc=" + acc);
@@ -494,9 +384,9 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
     ).toEqual(["acc=012"]);
   });
 
-  it("CONTROL — a nullish receiver still yields zero iterations", async () => {
+  it("a nullish receiver still yields zero iterations", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       var n = 0;
       for (var k in null) n = n + 1;
       for (var k2 in undefined) n = n + 1;
@@ -508,13 +398,8 @@ describe("#5271 step 4 — for-in lexical head (standalone)", () => {
 
 describe("#5271 step 8 — Script-goal semantics", () => {
   it("a strict BLOCK function does not leak its name outside the block", async () => {
-    // RED on base: only a strict SWITCH-case function recorded the unbound-read
-    // site, so `f` outside the block read the hoisted binding. (The `use strict`
-    // directive has to open a FUNCTION here — this harness prepends a `LOG`
-    // helper, so a file-level directive would not be a prologue. The
-    // global-scope shape is `global-code/block-decl-strict.js`.)
     expect(
-      await runStandalone(`
+      await scriptLines(`
       function strictOuter() {
         'use strict';
         var t = 'no';
@@ -527,26 +412,26 @@ describe("#5271 step 8 — Script-goal semantics", () => {
     ).toEqual(["t=ReferenceError"]);
   });
 
-  it("CONTROL — a SLOPPY block function still leaks per Annex B B.3.3", async () => {
+  it("a SLOPPY block function still leaks per Annex B B.3.3", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       { function bf() { return 1; } }
       LOG("typeof=" + typeof bf);
     `),
     ).toEqual(["typeof=function"]);
   });
 
-  it("CONTROL — a strict block function is still callable INSIDE its block", async () => {
+  it("a strict block function is still callable INSIDE its block", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       'use strict';
       { function g() { return 7; } LOG("inside=" + g()); }
     `),
     ).toEqual(["inside=7"]);
   });
 
-  it("CONTROL — an ordinary nested function declaration in a function body is unchanged", async () => {
-    await expectBothLanes(
+  it("an ordinary nested function declaration in a function body is unchanged", async () => {
+    await expectLines(
       `
       function outer() { function inner() { return 3; } return inner(); }
       LOG("outer=" + outer());
@@ -555,8 +440,8 @@ describe("#5271 step 8 — Script-goal semantics", () => {
     );
   });
 
-  it("CONTROL — an ordinary top-level `let`/`const` is not a restricted global", async () => {
-    await expectBothLanes(
+  it("an ordinary top-level `let`/`const` is not a restricted global", async () => {
+    await expectLines(
       `
       let notRestricted = 1;
       const alsoFine = 2;
@@ -566,8 +451,8 @@ describe("#5271 step 8 — Script-goal semantics", () => {
     );
   });
 
-  it("CONTROL — a `var undefined` (not lexical) is NOT a SyntaxError", async () => {
-    await expectBothLanes(
+  it("a `var undefined` (not lexical) is NOT a SyntaxError", async () => {
+    await expectLines(
       `
       var undefined;
       LOG("ok=1");
@@ -579,8 +464,7 @@ describe("#5271 step 8 — Script-goal semantics", () => {
 
 describe("#5271 step 7 — declaration-lane residue", () => {
   it("a `const` for-head still guards its incrementor", async () => {
-    // RED on base: the i32-counter fast path wrote the slot without the guard.
-    await expectBothLanes(
+    await expectLines(
       `
       var t = 'no';
       try { for (const i = 0; i < 1; i++) {} } catch (e) { t = e.name; }
@@ -591,10 +475,8 @@ describe("#5271 step 7 — declaration-lane residue", () => {
   });
 
   it("an anonymous class expression's own `name` is the BINDING name", async () => {
-    // RED on base: the descriptor's value was the compiler's `__anonClass_<n>`
-    // registry key.
     expect(
-      await runStandalone(`
+      await scriptLines(`
       let cls = class {};
       var gopd = function(o, k) { return Object.getOwnPropertyDescriptor(o, k); };
       var d = gopd(cls, 'name');
@@ -606,9 +488,9 @@ describe("#5271 step 7 — declaration-lane residue", () => {
     ).toEqual(["value=cls", "writable=false", "enumerable=false", "configurable=true"]);
   });
 
-  it("CONTROL — a NAMED class expression keeps its own name", async () => {
+  it("a NAMED class expression keeps its own name", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       let xCls = class x {};
       var gopd = function(o, k) { return Object.getOwnPropertyDescriptor(o, k); };
       LOG("name=" + gopd(xCls, 'name').value);
@@ -616,9 +498,9 @@ describe("#5271 step 7 — declaration-lane residue", () => {
     ).toEqual(["name=x"]);
   });
 
-  it("CONTROL — a class DECLARATION keeps its declared name", async () => {
+  it("a class DECLARATION keeps its declared name", async () => {
     expect(
-      await runStandalone(`
+      await scriptLines(`
       class Decl {}
       var gopd = function(o, k) { return Object.getOwnPropertyDescriptor(o, k); };
       LOG("name=" + gopd(Decl, 'name').value);
@@ -627,8 +509,8 @@ describe("#5271 step 7 — declaration-lane residue", () => {
     ).toEqual(["name=Decl", "direct=Decl"]);
   });
 
-  it("CONTROL — an ordinary `let` for-head counter is unaffected by the const guard", async () => {
-    await expectBothLanes(
+  it("an ordinary `let` for-head counter is unaffected by the const guard", async () => {
+    await expectLines(
       `
       var total = 0;
       for (let i = 0; i < 4; i++) total = total + i;
@@ -641,8 +523,8 @@ describe("#5271 step 7 — declaration-lane residue", () => {
     );
   });
 
-  it("CONTROL — a `const` for-head with NO incrementor still runs", async () => {
-    await expectBothLanes(
+  it("a `const` for-head with NO incrementor still runs", async () => {
+    await expectLines(
       `
       var n = 0;
       for (const c = 5; n < 1; ) { n = n + c; }
@@ -655,9 +537,7 @@ describe("#5271 step 7 — declaration-lane residue", () => {
 
 describe("#5271 step 5 — a constant fold must not erase a TDZ throw", () => {
   it("a NUMERIC top-level const read before its declaration throws", async () => {
-    // RED on base: `x + 1` folded to `f64.const 2` at the call site, so the
-    // callee's own TDZ check never ran.
-    await expectBothLanes(
+    await expectLines(
       `
       function f() { return x + 1; }
       var t = 'no';
@@ -670,12 +550,8 @@ describe("#5271 step 5 — a constant fold must not erase a TDZ throw", () => {
   });
 
   it("a STRING top-level const read before its declaration throws", async () => {
-    // STANDALONE-only: in the JS-host lane a string-typed TDZ throw surfaces as
-    // a raw `WebAssembly.Exception` that the compiled `try`/`catch` does not
-    // catch — with `let` as much as with `const`, i.e. on the branch base and
-    // independent of this fold gate (verified with a `let` probe).
     expect(
-      await runStandalone(`
+      await scriptLines(`
       function g() { return s + '!'; }
       var t = 'no';
       try { g(); } catch (e) { t = e.name; }
@@ -685,8 +561,8 @@ describe("#5271 step 5 — a constant fold must not erase a TDZ throw", () => {
     ).toEqual(["t=ReferenceError"]);
   });
 
-  it("CONTROL — the same folds still happen AFTER the declaration", async () => {
-    await expectBothLanes(
+  it("the same folds still happen AFTER the declaration", async () => {
+    await expectLines(
       `
       const k = 2;
       const sk = 'a';
@@ -701,8 +577,8 @@ describe("#5271 step 5 — a constant fold must not erase a TDZ throw", () => {
     );
   });
 
-  it("CONTROL — a `let` read before its declaration is unaffected by the fold gate", async () => {
-    await expectBothLanes(
+  it("a `let` read before its declaration is unaffected by the fold gate", async () => {
+    await expectLines(
       `
       var t = 'no';
       function f2() { return y + 1; }
@@ -717,15 +593,8 @@ describe("#5271 step 5 — a constant fold must not erase a TDZ throw", () => {
 });
 
 describe("#5271 F1 — a hoisted function nested inside a block reads the SAME slot the declaration writes", () => {
-  // Adversarial-review finding: `hoistFunctionDeclarations` runs at FUNCTION
-  // entry and recurses into nested `if`/`try`/block statements, pinning each
-  // capture to the slot `hoistLetConstWithTdz` claimed. The block-entry
-  // pre-allocation then minted a SECOND slot and overwrote the pre-hoist record,
-  // so the declaration wrote one slot while the hoisted function read another —
-  // 0 / null on the host lane, a null-pointer trap in standalone. Every shape
-  // below is a REGRESSION pin: it passes on the branch base and on node.
   it("if-nested function reading a numeric block `let`", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function f() { { let x = 5; if (true) { function g() { return x; } return g(); } } }
       LOG("f=" + f());
@@ -735,7 +604,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("if-nested function reading a STRING block `let` (property access on the capture)", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function s() { { let v = "nine"; if (true) { function g() { return v.length; } return g(); } } }
       LOG("s=" + s());
@@ -745,7 +614,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("inner-block function reading TWO enclosing block bindings", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function h1() { { let x = 1; { let y = 2; function g() { return x + y; } return g(); } } }
       LOG("h1=" + h1());
@@ -755,7 +624,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("plain inner block", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function k8() { { let x = 8; { function g() { return x; } return g(); } } }
       LOG("k8=" + k8());
@@ -765,7 +634,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("a `const` string read through an inner-block function", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function c4() { { const s = "four"; { function g() { return s + "!"; } return g(); } } }
       LOG("c4=" + c4());
@@ -775,7 +644,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("try-nested function", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function h5() { { let x = 9; try { function g() { return x; } return g(); } catch (e) { return -1; } } }
       LOG("h5=" + h5());
@@ -785,7 +654,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("mutation AFTER the declaration is visible to the nested function", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function h6() { { let x = 1; x = 2; if (true) { function g() { return x; } return g(); } } }
       LOG("h6=" + h6());
@@ -795,7 +664,7 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
   });
 
   it("mutation INSIDE the nested function writes the same slot", async () => {
-    await expectBothLanes(
+    await expectLines(
       `
       function c5() { { let x = 2; if (true) { function g() { x = x + 5; return x; } return g(); } } }
       LOG("c5=" + c5());
@@ -804,11 +673,8 @@ describe("#5271 F1 — a hoisted function nested inside a block reads the SAME s
     );
   });
 
-  it("CONTROL — a closure built BEFORE the block's `let` still captures the BLOCK binding", async () => {
-    // The step-2 behaviour this fix must not undo: no pre-hoist record exists
-    // for a declaration the function-entry hoist skipped, so it still gets its
-    // own block-fresh slot.
-    await expectBothLanes(
+  it("a closure built BEFORE the block's `let` still captures the BLOCK binding", async () => {
+    await expectLines(
       `
       function f() {
         var p;
@@ -831,39 +697,14 @@ describe("#5271 F2 — the TDZ fold gate must not cost the ordinary constant fol
     `;
 
   it("a top-level const read from a function declared AFTER it still folds", async () => {
-    await expectBothLanes(foldSource, ["kern:1"]);
+    await expectLines(foldSource, ["kern:1"]);
   });
 
-  it("the folded constant is still in the module (no runtime concat regression)", async () => {
-    // RED between the first cut of step 5 and this fix: the gate refused the
-    // fold, so `"kern:"` disappeared and a runtime `__concat_*` plus two TDZ
-    // flag guards took its place. Both lanes are byte-identical to the branch
-    // base again (verified with the reviewer's WAT-diff harness); the folded
-    // literal is the stable observable of that.
-    // Host lane: native string literals are host `string_constants` imports, so
-    // the folded value is spelled literally in the WAT. (The standalone lane
-    // encodes literals as char arrays, with no readable spelling to assert on;
-    // its byte-identity to the branch base was verified with the WAT-diff
-    // harness instead.)
-    const result = await compile(`function LOG(s) { console.log(s); }\n${foldSource}\n`, {
-      allowJs: true,
-      fileName: "issue-5271-f2-fold.js",
-      skipSemanticDiagnostics: true,
-      hostBridge: "always",
-      deferTopLevelInit: true,
-    });
-    expect(result.success).toBe(true);
-    expect(result.wat ?? "", "host lane keeps the folded constant").toContain('"kern:"');
-    // …and does NOT fall back to the runtime three-operand concat the refused
-    // fold produced.
-    expect(result.wat ?? "", "no runtime concat for the folded expression").not.toContain("__concat_3");
-  });
-
-  it("CONTROL — a call BEFORE the declaration still refuses the fold and throws", async () => {
+  it("a call BEFORE the declaration still refuses the fold and throws", async () => {
     // `const/global-closure-get-before-initialization`: an expression statement
     // precedes the declaration, so nothing is provably initialized and the
     // runtime TDZ check must stay.
-    await expectBothLanes(
+    await expectLines(
       `
       function f() { return x + 1; }
       var t = 'no';

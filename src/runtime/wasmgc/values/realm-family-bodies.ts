@@ -211,7 +211,8 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): NeutralInst
   }
 }
 
-function internedSymbol(box: FuncHandle | undefined, id: number): NeutralInstr[] {
+/** The well-known symbol `id`, an externref. */
+export function internedSymbol(box: FuncHandle | undefined, id: number): NeutralInstr[] {
   if (box === undefined) throw new Error("realm family: well-known symbol needs the native symbol carrier");
   return [
     { op: "i32.const", value: id },
@@ -331,8 +332,8 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
 }
 
 /**
- * `js.object.has-brand(object, brand) -> i32`: whether an ordinary object (the caller tests the kind) has the realm
- * brand `brand` (`REALM_BRAND`, or `anyBrand` of several): `testBrand` for a brand known only here.
+ * `js.object.has-brand(object, brand) -> i32`: whether an object has the realm brand `brand`.
+ * A plain object compiled as a struct has the object kind but no realm header or brands.
  */
 export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): {
   locals: LocalDef[];
@@ -343,6 +344,11 @@ export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): 
   return {
     locals: [],
     body: [
+      { op: "local.get", index: 0 },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectTypeIdx },
+      { op: "i32.eqz" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
       ...brandNumber([brand]),
       {
         op: "if",

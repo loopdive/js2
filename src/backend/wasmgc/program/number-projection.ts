@@ -1,10 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { returnNumberCarriers } from "../../../runtime/wasmgc/values/number-bodies.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import {
+  type Packed,
+  packFunction,
+  type PackedFunction,
+  type PackedStorage,
+} from "../../../wasm/physical/packed-code.js";
+import { calleeIn } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { localGet as get, i32Const as bit } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 export interface NativeNumberSlots {
@@ -26,6 +33,8 @@ export interface NativeNumberSlots {
 // Keep them independent of whether the program selected any object access.
 const slotsByTypes = new WeakMap<readonly TypeDef[], NativeNumberSlots>();
 
+export const registeredNumberSlots = (types: readonly TypeDef[]) => slotsByTypes.get(types);
+
 export function registerNumberSlots(types: readonly TypeDef[], slots: NativeNumberSlots): void {
   slotsByTypes.set(types, slots);
 }
@@ -42,37 +51,7 @@ export function copyNumberSlots(original: readonly TypeDef[], copy: readonly Typ
 /** Classify the immutable carrier without running coercion. The payload is
  * meaningful only on a hit. It preserves NaN, infinities and the sign of zero. */
 function projectionBody(box: number): NeutralInstr[] {
-  return [
-    get(0),
-    { op: "object.is", type: SMALL_INTEGER },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        bit(1),
-        get(0),
-        { op: "object.as", type: SMALL_INTEGER },
-        { op: "integer.unbox" },
-        { op: "f64.convert_i32_s" },
-        { op: "return" },
-      ],
-    },
-    get(0),
-    { op: "object.is", type: box },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        bit(1),
-        get(0),
-        { op: "object.as", type: box },
-        { op: "record.get", type: box, field: 0 },
-        { op: "return" },
-      ],
-    },
-    bit(0),
-    { op: "f64.const", value: 0 },
-  ];
+  return [...returnNumberCarriers(box, () => [get(0)], "projection"), bit(0), { op: "f64.const", value: 0 }];
 }
 
 /** What a program makes of a code unit: a value, or an integer that is 0 beyond the ends of the text. */
@@ -96,7 +75,14 @@ function atLeaves(
   ];
 }
 
-export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M) {
+/**
+ * What a step has to know about Numbers and the helpers that it can ask for. A predicate that
+ * takes the end of a list is false behind it.
+ */
+export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>(
+  original: Pick<PackedStorage, "types">,
+  closed: Packed<M>,
+) {
   const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return;
   const entries = indexPhysicalTypes(closed.types).entries;
@@ -126,7 +112,13 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   )
     return;
 
-  const call = directCallMatcher(closed);
+  const { code } = closed;
+  const callee = calleeIn(closed);
+  const names = (row: number, ...targets: (number | undefined)[]) => {
+    const target = callee(row);
+    return target !== undefined && targets.includes(target);
+  };
+  const calls = (row: number, end: number, target: number | undefined) => row < end && names(row, target);
   const boxer = slots.boxNumber === undefined ? undefined : signature(slots.boxNumber);
   const boxNumber = slots.boxNumber;
   const canBox =
@@ -145,10 +137,9 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
   }
   let projection: number | undefined;
   let signedBox: number | undefined;
-  const isNumber = (op?: NeutralInstr) => call(op, slots.isNumber);
-  const isUnbox = (op?: NeutralInstr) => call(op, slots.unboxNumber);
-  const isPrimitiveTest = (op: NeutralInstr) =>
-    op.op === "object.is_null" || (op.op === "call" && primitive.has(physicalFunctionIndex(closed, op.funcIdx)));
+  const isNumber = (row: number, end: number) => calls(row, end, slots.isNumber);
+  const isUnbox = (row: number, end: number) => calls(row, end, slots.unboxNumber);
+  const isPrimitiveTest = (row: number) => code.is(row, "object.is_null") || names(row, ...primitive);
   const codeUnits = new Map<CodeUnitUse, number>();
   return {
     signature,
@@ -156,7 +147,15 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
     isNumber,
     isUnbox,
     isPrimitiveTest,
-    isCodeUnitAt: (op?: NeutralInstr) => slots.codeUnitAt !== undefined && call(op, slots.codeUnitAt),
+    returnNumber: (local: number, read: "plain" | "quiet") =>
+      returnNumberCarriers(slots.boxedNumber, () => [get(local)], read),
+    /** Whether a body can test a value for being a Number or box one. */
+    testsOrBoxes: code.holding((row) => names(row, slots.isNumber, boxNumber)),
+    /** Whether a body can turn a value or a code unit into an f64, or an integer into one and back. */
+    readsNumbers: code.holding(
+      (row) => code.is(row, "f64.convert_i32_s") || names(row, slots.unboxNumber, slots.codeUnitAt),
+    ),
+    isCodeUnitAt: (row: number) => names(row, slots.codeUnitAt),
     /** The read of a code unit that answers what `use` makes of the f64. */
     codeUnitAs(use: CodeUnitUse): NeutralInstr {
       let index = codeUnits.get(use);
@@ -172,7 +171,7 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
               ]
             : [bit(0)];
         const found: NeutralInstr[] = use === "box" ? [{ op: "integer.box" }] : [];
-        const body = atLeaves(read.body, result, found, missing);
+        const body = atLeaves(code.unpack(read.list, new Map()) as NeutralInstr[], result, found, missing);
         index = helper("__code_unit_" + use, { kind: "func", params, results: [result] }, body, read.locals);
         codeUnits.set(use, index);
       }
@@ -182,35 +181,31 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
      * instructions are primitive tests on one local and a numeric unbox. The
      * fallback must contain no labels targeting an outer block, since it moves
      * under one additional if. Its calls and writes run in their original order. */
-    conversion(ops: readonly NeutralInstr[], start: number, local: number) {
-      let k = start,
-        count = 0,
+    conversion(start: number, end: number, local: number) {
+      let row = start,
+        tests = 0,
         number = false;
-      for (;;) {
-        const arg = ops[k],
-          test = ops[k + 1];
-        if (arg?.op !== "local.get" || arg.index !== local || !test || !isPrimitiveTest(test)) break;
-        if (count && ops[k + 2]?.op !== "i32.or") break;
-        number ||= isNumber(test);
-        k += count ? 3 : 2;
-        count++;
+      while (row + 1 < end && code.is(row, "local.get", local) && isPrimitiveTest(row + 1)) {
+        if (tests && (row + 2 >= end || !code.is(row + 2, "i32.or"))) break;
+        number ||= isNumber(row + 1, end);
+        row += tests ? 3 : 2;
+        tests++;
       }
-      const op = ops[k];
+      const part = number && row < end ? code.part(row) : undefined;
+      if (part?.op !== "if" || part.blockType.kind !== "val" || part.blockType.type.kind !== "f64") return;
+      const [then, otherwise] = code.nestedIn(row);
+      const unbox = code.start(then!);
       if (
-        !number ||
-        op?.op !== "if" ||
-        op.blockType.kind !== "val" ||
-        op.blockType.type.kind !== "f64" ||
-        op.then.length !== 2 ||
-        op.then[0]?.op !== "local.get" ||
-        op.then[0].index !== local ||
-        !isUnbox(op.then[1]) ||
-        !op.else?.every((t) => t.op === "local.get" || t.op === "local.set" || t.op === "call")
+        code.end(then!) - unbox !== 2 ||
+        !code.is(unbox, "local.get", local) ||
+        !isUnbox(unbox + 1, code.end(then!)) ||
+        otherwise === undefined ||
+        !code.rowsOf(otherwise).every((at) => ["local.get", "local.set", "call"].includes(code.name(at)))
       )
         return;
-      return { op, end: k, tests: count };
+      return { row, blockType: part.blockType, tests };
     },
-    isBox: (op?: NeutralInstr) => canBox && call(op, boxNumber),
+    isBox: (row: number, end: number) => canBox && calls(row, end, boxNumber),
     boxSignedI32: (): NeutralInstr => {
       if (!canBox) throw new Error("Missing native Number boxer");
       const result = boxer.results[0]!;
@@ -239,9 +234,10 @@ export function numericProjection<M extends PhysicalModuleStorage<NeutralInstr>>
       );
       return { op: "call", funcIdx: projection };
     },
-    finish(functions: WasmFunction<NeutralInstr>[]): M {
+    finish(functions: PackedFunction[]): Packed<M> {
       if (!helpers.length) return { ...closed, functions };
-      return { ...closed, functions: [...functions, ...helpers], types: [...closed.types, ...types] };
+      const added = helpers.map((fn) => packFunction(code, fn));
+      return { ...closed, functions: [...functions, ...added], types: [...closed.types, ...types] };
     },
   };
 }

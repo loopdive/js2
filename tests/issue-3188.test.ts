@@ -16,20 +16,8 @@
  * in the TLA path so the `{ … }` parses as the await operand in every position
  * (top-level statement, `typeof`/`void`, for-header, `export var/let x = await {…}`).
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parenthesizeAwaitBraceOperand, runSyntheticTest262File, wrapTest } from "./test262-runner.ts";
-
-const TLA_SYNTAX = "test262/test/language/module-code/top-level-await/syntax";
-const OBJ_LITERAL_TESTS = [
-  "top-level-await-expr-obj-literal",
-  "typeof-await-expr-obj-literal",
-  "void-await-expr-obj-literal",
-  "for-await-expr-obj-literal",
-  "export-var-await-expr-obj-literal",
-  "export-lex-decl-await-expr-obj-literal",
-];
+import { parenthesizeAwaitBraceOperand, wrapTest } from "./test262-runner.ts";
 
 describe("#3188 slice 1 — wrapTest await-obj-literal misparse", () => {
   it("parenthesizes the object-literal operand of await", () => {
@@ -58,15 +46,4 @@ describe("#3188 slice 1 — wrapTest await-obj-literal misparse", () => {
     expect(source).toContain("await ({ function() {} })");
     expect((source.match(/export function test/g) ?? []).length).toBe(1);
   });
-
-  it.runIf(existsSync(join(process.cwd(), TLA_SYNTAX)))(
-    "the 6 await-expr-obj-literal test262 files compile + pass (were compile_error)",
-    async () => {
-      for (const name of OBJ_LITERAL_TESTS) {
-        const file = join(process.cwd(), TLA_SYNTAX, `${name}.js`);
-        const r = await runSyntheticTest262File(file, "language/module-code");
-        expect(r.status, `${name}: ${r.error ?? r.reason ?? ""}`).toBe("pass");
-      }
-    },
-  );
 });

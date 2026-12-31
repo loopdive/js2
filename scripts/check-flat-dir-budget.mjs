@@ -3,13 +3,8 @@
 //
 // #6797 — FLAT-DIRECTORY BUDGET.
 //
-// `src/codegen/` holds 800+ `.ts` files side by side (824 when #6797 was
-// filed). A flat directory that size has no visible structure: nothing says
-// which files belong to the legacy path, which to the IR bridge, which are
-// `*-native.ts` helpers half-moved to `src/backend/wasmgc/`. The
-// sub-directories already exist (`expressions/`, `context/`, `registry/`, …);
-// this gate makes them the default home for new files by failing when the
-// count of top-level files grows.
+// A flat directory of hundreds of files has no visible structure. `src/` and `src/ir/` have sub-directories by concern;
+// this gate makes them the default home for new files by failing when the count of top-level files grows.
 //
 // What is counted: the `.ts` files (no `.d.ts`) DIRECTLY in each budgeted
 // directory — non-recursive. Files in sub-directories are free.
@@ -27,7 +22,7 @@
 // ignored by the gate):
 //
 //   flat-dir-budget-allow:
-//     - src/codegen/foo-helper.ts # 2026-10-02 (#NNNN): must sit next to index.ts because …
+//     - src/ir/foo-helper.ts # 2026-10-02 (#NNNN): must sit next to verify.ts because …
 //
 // The committed budget is a low-water mark: the post-merge jobs lower it with
 // `--update-on-decrease` (never raising it), and it is the reference only when
@@ -56,7 +51,7 @@ const ROOT = realpathSync(resolve(REPO_ROOT, flagValue("--root") ?? "."));
 const BASELINE_PATH = resolve(REPO_ROOT, flagValue("--baseline") ?? "scripts/flat-dir-budget-baseline.json");
 
 /** Directories under budget when the baseline does not exist yet (seeding). */
-const DEFAULT_DIRS = ["src/codegen"];
+const DEFAULT_DIRS = ["src", "src/ir"];
 
 const isFlatTs = (name) => name.endsWith(".ts") && !name.endsWith(".d.ts");
 
@@ -163,7 +158,7 @@ if (failures.length > 0) {
       "in the same change so the count does not grow. If a new top-level file is deliberate, list it\n" +
       "in the frontmatter of this change-set's own plan/issues/*.md file:\n" +
       "  flat-dir-budget-allow:\n" +
-      "    - src/codegen/<file>.ts # <date> (#issue): <why>\n" +
+      "    - src/ir/<file>.ts # <date> (#issue): <why>\n" +
       "Do not edit scripts/flat-dir-budget-baseline.json; main's post-merge job is its sole writer.",
   );
   process.exit(1);

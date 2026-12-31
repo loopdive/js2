@@ -14,7 +14,7 @@ import { printConsoleOutput } from "./console-output.js";
  * microtask after the export returns, so the native jobs run exactly where a
  * JavaScript engine would run its own: after the current job, before timers.
  */
-export function scheduleNativeMicrotaskCheckpoint(exports: Record<string, unknown>): void {
+export function scheduleNativeMicrotaskCheckpoint(exports: Record<string, unknown>, afterDrain: () => void): void {
   const pending = exports.__microtasks_pending;
   const drain = exports.__drain_microtasks;
   if (typeof pending !== "function" || typeof drain !== "function") return;
@@ -26,5 +26,6 @@ export function scheduleNativeMicrotaskCheckpoint(exports: Record<string, unknow
     } finally {
       printConsoleOutput(exports);
     }
+    afterDrain();
   });
 }

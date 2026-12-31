@@ -13,18 +13,16 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
       "[new N(1) instanceof N, new N(2) instanceof N]",
     ],
     ["getPrototypeOf", N, "Object.getPrototypeOf(new N(1)) === N.prototype"],
-    ["a conversion to a number", `${N} N.prototype.valueOf = function () { return this.x; };`, "new N(1) + 1"],
     ["a conversion to text", `${N} N.prototype.toString = function () { return "N" + this.x; };`, "String([new N(1)])"],
-    ["a key", `${N} N.prototype.toString = function () { return "k"; };`, "({ k: 4 })[new N(1)]"],
     ["Object.prototype.toString", N, "Object.prototype.toString.call(new N(1))"],
     ["Array.isArray", N, "Array.isArray(new N(1))"],
     ["isPrototypeOf", N, "N.prototype.isPrototypeOf(new N(1))"],
     ["valueOf of every object", N, "new N(1).valueOf().x"],
     ["concat", N, "[0].concat(new N(1)).length"],
     ["a getter", `${N} N.prototype = { get twice() { return this.x * 2; } };`, "new N(4).twice"],
-    ["an object pattern", N, "(function () { var { x } = new N(1); return x; })()"],
-    ["a parameter's pattern", N, "(function ({ x }) { return x; })(new N(1))"],
-    ["an inner pattern", N, "(function () { var { a: { x } } = { a: new N(1) }; return x; })()"],
+    ["a rest of a pattern", N, "(function () { var { x, ...rest } = new N(1); return x; })()"],
+    ["a rest of a parameter's pattern", N, "(function ({ x, ...rest }) { return x; })(new N(1))"],
+    ["a rest of an inner pattern", N, "(function () { var { a: { x, ...rest } } = { a: new N(1) }; return x; })()"],
     ["an assigned pattern", N, "(function () { var x; ({ x } = new N(1)); return x; })()"],
     [
       "an iteration",
@@ -60,7 +58,17 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
   ])("makes no structs of a constructor with %s", async (what, declaration, value) => {
     await check(
       `${POINT}${declaration} function test() { var n = new N(3), p = new P(1, 2); return n.x + " " + ${value} + p.who() + p.x; }`,
-      what === "an inner pattern" ? [] : what === "an instance as a prototype" ? ["M", "P"] : ["P"],
+      what === "an instance as a prototype" ? ["M", "P"] : ["P"],
     );
   });
+
+  it.each([
+    ["a conversion to a number", `${N} N.prototype.valueOf = function () { return this.x; };`, "new N(1) + 1"],
+    ["a key", `${N} N.prototype.toString = function () { return "k"; };`, "({ k: 4 })[new N(1)]"],
+  ])("(#10199) makes structs of a constructor with %s", (_what, declaration, value) =>
+    check(`${POINT}${declaration} function test() { return new N(3).x + " " + ${value} + new P(1, 2).who(); }`, [
+      "N",
+      "P",
+    ]),
+  );
 });

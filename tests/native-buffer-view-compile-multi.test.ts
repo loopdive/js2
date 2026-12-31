@@ -61,7 +61,7 @@ describe("native buffer/view brands across compileMulti", () => {
     expect((instance.exports.test as () => number)()).toBe(77);
   });
 
-  it("does not classify a source-defined DataView name as a native backing view", async () => {
+  it("takes a type that a program calls DataView for what its value is", async () => {
     const result = await compileMulti(
       {
         "./shadow.ts": `
@@ -91,7 +91,7 @@ describe("native buffer/view brands across compileMulti", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     const instance = await WebAssembly.instantiate(module, {});
-    expect((instance.exports.test as () => number)()).toBe(0);
+    expect((instance.exports.test as () => number)()).toBe(3);
   });
 
   it("writes a packed TypedArray recovered from a reassigned global transaction table", async () => {

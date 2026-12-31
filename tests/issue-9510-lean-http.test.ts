@@ -16,7 +16,7 @@ const programsOn = createRequire(import.meta.url)("./fixtures/issue-9510/program
 
 const PROGRAMS = Object.keys(programsOn(http));
 /** Those that say in `/seen` what happened after their answer, so nothing may run beside them. */
-const SEEN = ["order", "write-after-end"];
+const SEEN = ["order", "write-after-end", "last-answer", "read-after-answer"];
 
 /** A server of `module` that runs the program its URL names. */
 function serve(module: typeof http): http.Server {
@@ -82,6 +82,7 @@ const REQUESTS: Record<string, readonly Part[]> = {
   "a body with GET": [`GET / HTTP/1.1\r\n${HOST}Content-Length: 3\r\n\r\nabc${get("/")}`],
   "blank lines first": [`\r\n\r\n${get("/")}`],
   "spaces around a value": [get("/request", "a:\t b \t\r\n")],
+  "a header with the name of a member": [get("/request", "Constructor: a\r\n")],
   "an empty value": [get("/request", "a:\r\n")],
   "a value beyond ASCII": [get("/request", "a: \xe9\r\n")],
   "headers that come twice": [

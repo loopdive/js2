@@ -13,17 +13,18 @@
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).
  */
+import { ARRAY_LITERALS } from "../../shared/contracts/array-literals.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createIndex } from "./dynamic-index-operations.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { emptyArray, setLength } from "./dynamic-array-like.js";
+import { emptyArray, setLength, unlessAppendedAtOnce } from "./dynamic-array-like.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { sharedCall } from "./shared-function-family.js";
 import { APPEND_ITERATED_HELPER } from "./to-primitive-variants.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { forEachIterated } from "./dynamic-iterated-values.js";
+import { type AtOnce, forEachIterated } from "./dynamic-iterated-values.js";
 import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, F64, numberConst, sum } from "./dynamic-value-types.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
@@ -54,8 +55,28 @@ export function arrayOfArguments(b: ObjectStaticBuilders, call: BuiltinCall, res
   return [list.count, ...emptyArray(b, result), ...list.each((value, index) => [createIndex(result, index, value)])];
 }
 
-/** (#7579) The front end's array literal call (`ARRAY_LITERAL_HELPER`): its length, then index-value pairs. */
-export function dynamicArrayLiteral(instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+/** Literal operands are length, then index-value pairs. Even a trailing hole changes the required length. */
+export function denseLiteralValues(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  { args }: LiteralCall,
+): IrValueId[] | undefined {
+  const count = (args.length - 1) / 2;
+  const matches = (at: number, expected: number) => {
+    const d = definitions.get(args[at]!);
+    return d?.kind === "const" && d.value.kind === "f64" && d.value.value === expected;
+  };
+  if (count < 1 || count > ARRAY_LITERALS.length || !Number.isInteger(count) || !matches(0, count)) return;
+  const values: IrValueId[] = [];
+  for (let i = 0; i < count; i++) {
+    if (!matches(2 * i + 1, i)) return;
+    values.push(args[2 * i + 2]!);
+  }
+  return values;
+}
+
+export function dynamicArrayLiteral(instr: LiteralCall, definitions: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
+  const values = denseLiteralValues(definitions, instr);
+  if (values) return [realmCall(ARRAY_LITERALS[values.length - 1]!, values, instr.result!)];
   const [length, ...pairs] = instr.args as [IrValueId, ...IrValueId[]];
   return [
     realmCall("js.object.create-array", [length], instr.result!),
@@ -116,13 +137,23 @@ export const spreadArrayElements = (b: ObjectStaticBuilders, instr: LiteralCall)
 export function appendIterated(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
   const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
   const slot = b.slot("array spread index", INDEX);
+  const step = (value: IrValueId): IrInstr[] => {
+    const [current, next] = [b.fresh(), b.fresh()];
+    return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
+  };
+  const atOnce: AtOnce = (source, end, steps) => {
+    const [from, next] = [b.fresh(), b.fresh()];
+    return [
+      numberConst(0, from),
+      ...unlessAppendedAtOnce(b, { source, from, to: end, target: array, at: index }, steps, [
+        sum(index, end, next),
+        writeSlot(slot, next),
+      ]),
+    ];
+  };
   return [
     writeSlot(slot, index),
-    ...forEachIterated(b, instr, iterable, "array spread", (value) => {
-      const current = b.fresh(),
-        next = b.fresh();
-      return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
-    }),
+    ...forEachIterated(b, instr, iterable, "array spread", step, atOnce),
     readSlot(slot, instr.result!),
   ];
 }

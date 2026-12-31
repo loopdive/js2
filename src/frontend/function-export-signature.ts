@@ -13,7 +13,8 @@ export type PrimitiveKind = "number" | "boolean" | "void";
 export function primitiveKind(type: ts.Type): PrimitiveKind | undefined {
   if ((type.flags & ts.TypeFlags.NumberLike) !== 0) return "number";
   if ((type.flags & ts.TypeFlags.BooleanLike) !== 0) return "boolean";
-  if ((type.flags & ts.TypeFlags.Void) !== 0) return "void";
+  // A function without a `return` answers `undefined` where the checker reads JavaScript.
+  if ((type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) !== 0) return "void";
   return undefined;
 }
 

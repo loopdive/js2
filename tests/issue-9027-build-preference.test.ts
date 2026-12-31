@@ -23,7 +23,7 @@ export function run() {
 }`;
 
 const run = (binary: Uint8Array): number =>
-  (new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource)).exports.run as () => number)();
+  (new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource)).exports.run as (n?: number) => number)(50);
 const expected = (new Function(`${PROGRAM.replace("export ", "")} return run;`)() as () => number)();
 
 describe("#9027 the Prepared path", () => {
@@ -59,7 +59,7 @@ describe("#9027 the Prepared path", () => {
 describe("#9027 the options", () => {
   const source = `
     function mix(a: number, b: number): number { return ((a * 31 + b) % 1009) * 3 + ((b * 17 + a) % 757) * 5; }
-    export function run(): number { let h = 1; for (let i = 0; i < 50; i++) h = mix(h, i) + mix(i, h); return h; }`;
+    export function run(n: number): number { let h = 1; for (let i = 0; i < n; i++) h = mix(h, i) + mix(i, h); return h; }`;
   const build = async (options: CompileOptions): Promise<Uint8Array> => {
     const { binary, success, errors } = await compile(source, options);
     if (!success) throw new Error(errors[0]?.message);

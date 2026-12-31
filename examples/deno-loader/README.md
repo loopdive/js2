@@ -12,12 +12,14 @@ mod.greet("Deno"); // "Hello, Deno!" — computed inside the Wasm module
 ```
 
 [`modules/greet.ts`](./modules/greet.ts) is ordinary TypeScript — nothing in it
-is Wasm-specific. Type annotations are what make ahead-of-time compilation
-work, so the loader wants the raw `.ts` source, not transpiled JS.
+is Wasm-specific. The loader passes the original source and filename to the
+compiler. Type annotations describe the exported parameters and return values.
 
 ## Run it
 
-Requires Deno ≥ 2 (npm specifier support). From this directory:
+This historical example uses [the locked @loopdive/js2 0.70.0](deno.lock).
+It exercises that release's loader and requires Deno 2 with npm support.
+Run it from this directory.
 
 ```bash
 deno task start
@@ -47,23 +49,21 @@ directory's [`deno.json`](./deno.json) import map to `npm:@loopdive/js2`.
    numbers, and marshalled struct/array returns).
 4. Results are cached per specifier; repeat imports reuse the instance.
 
-The compiler and runtime modules are injectable
-(`loadWasmModule(url, { compiler, runtime })`), which is how
-[`tests/issue-642-deno-loader.test.ts`](../../tests/issue-642-deno-loader.test.ts)
-exercises this exact loader against the in-repo compiler under Node/vitest —
-the loader logic is CI-validated even though CI has no Deno install.
+To test a source checkout, provide `compiler` and `runtime` through the
+[loader options](js2wasm-loader.ts). This also lets a Node.js test use the
+same loader without resolving a published package.
 
 ## Ahead-of-time alternative
 
-Compile-on-import trades startup time for zero build steps. For production,
-compile ahead of time and ship only the `.wasm` plus the thin runtime shell:
+To exercise the current source, run this from the repository root after
+`pnpm install`.
 
 ```bash
-npx js2wasm modules/greet.ts -o out          # emits out/greet.wasm
+node --import tsx src/cli.ts examples/deno-loader/modules/greet.ts --target standalone -o .tmp/deno
 ```
 
-then instantiate it with `instantiateWasmStreaming` from
-`@loopdive/js2/runtime`. See [`../edge-platform/`](../edge-platform/) for the
-standalone (`--target wasi`) deployment story and
+Use the [generated loader](../../docs/getting-started.md#pass-strings-arrays-and-objects)
+with a matching runtime for strings. See [the WASI example](../wasi/README.md)
+for a command with filesystem access and
 [`../native-messaging/`](../native-messaging/) for Deno source (`Deno.stdin` /
 `Deno.stdout`) compiled to pure WASI.

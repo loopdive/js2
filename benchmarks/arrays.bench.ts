@@ -20,8 +20,7 @@ export function run(): number {
 `;
 
 describe("push-iterate", async () => {
-  const hostExports = await tryCompileAndRun(pushIterateSource, { fast: false });
-  const gcExports = await tryCompileAndRun(pushIterateSource, { fast: true });
+  const gcExports = await tryCompileAndRun(pushIterateSource);
 
   bench("js", () => {
     const arr: number[] = [];
@@ -29,12 +28,6 @@ describe("push-iterate", async () => {
     let sum = 0;
     for (let i = 0; i < arr.length; i++) sum += arr[i];
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {
@@ -60,8 +53,7 @@ export function run(): number {
 `;
 
 describe("map-filter", async () => {
-  const hostExports = await tryCompileAndRun(mapFilterSource, { fast: false });
-  const gcExports = await tryCompileAndRun(mapFilterSource, { fast: true });
+  const gcExports = await tryCompileAndRun(mapFilterSource);
 
   bench("js", () => {
     const arr: number[] = [];
@@ -70,12 +62,6 @@ describe("map-filter", async () => {
     const evens = doubled.filter((x) => x % 4 === 0);
     void evens.length;
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {
@@ -103,8 +89,7 @@ export function run(): number {
 `;
 
 describe("sum-10k", async () => {
-  const hostExports = await tryCompileAndRun(sumSource, { fast: false });
-  const gcExports = await tryCompileAndRun(sumSource, { fast: true });
+  const gcExports = await tryCompileAndRun(sumSource);
 
   bench("js", () => {
     const arr: number[] = [];
@@ -112,12 +97,6 @@ describe("sum-10k", async () => {
     let sum = 0;
     for (let i = 0; i < arr.length; i++) sum += arr[i];
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {
@@ -147,8 +126,7 @@ export function run(): number {
 `;
 
 describe("indexOf", async () => {
-  const hostExports = await tryCompileAndRun(indexOfSource, { fast: false });
-  const gcExports = await tryCompileAndRun(indexOfSource, { fast: true });
+  const gcExports = await tryCompileAndRun(indexOfSource);
 
   bench("js", () => {
     const arr: number[] = [];
@@ -158,12 +136,6 @@ describe("indexOf", async () => {
       if (arr.indexOf(i * 10) >= 0) found++;
     }
   });
-
-  if (hostExports) {
-    bench("host-call", () => {
-      (hostExports.run as Function)();
-    });
-  }
 
   if (gcExports) {
     bench("gc-native", () => {

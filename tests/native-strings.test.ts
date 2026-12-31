@@ -7,7 +7,7 @@ import { buildImports, instantiateWasm } from "../src/runtime.js";
  * Handles setExports for marshal helpers that need memory access.
  */
 async function runFast(source: string, exportName = "test"): Promise<any> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n"));
   }
@@ -23,7 +23,7 @@ async function runFast(source: string, exportName = "test"): Promise<any> {
  * Helper: compile with fast mode, instantiate, and call with args.
  */
 async function runFastWithArgs(source: string, args: any[], exportName = "test"): Promise<any> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n"));
   }
@@ -39,12 +39,12 @@ describe("fast mode: native strings", () => {
   // ── String literal and identity ──────────────────────────────────
 
   it("compiles without errors", async () => {
-    const result = await compile(`export function test(): string { return "hello"; }`, { fast: true });
+    const result = await compile(`export function test(): string { return "hello"; }`, {});
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   });
 
   it("returns the real host eval value through a host string constant", async () => {
-    // `fast: true` uses native strings, so the `eval` lookup is recorded as
+    // `` uses native strings, so the `eval` lookup is recorded as
     // the native-string `-1` sentinel in stringGlobalMap. The host-global
     // lookup must use the separate host string-constant import: it cannot
     // receive either a NativeString struct or a `global.get -1` sentinel.
@@ -53,7 +53,7 @@ describe("fast mode: native strings", () => {
         const indirect = eval;
         return typeof indirect === "function" ? 42 : -1;
       }`,
-      { fast: true },
+      {},
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -73,7 +73,7 @@ describe("fast mode: native strings", () => {
         let value = 1;
         return result + value;
       }`,
-      { fast: true },
+      {},
     );
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -95,7 +95,7 @@ describe("fast mode: native strings", () => {
   });
 
   it("WAT contains NativeString struct type", async () => {
-    const result = await compile(`export function test(): string { return "hello"; }`, { fast: true });
+    const result = await compile(`export function test(): string { return "hello"; }`, {});
     expect(result.success).toBe(true);
     expect(result.wat).toContain("__str_data");
     expect(result.wat).toContain("NativeString");
@@ -106,7 +106,7 @@ describe("fast mode: native strings", () => {
   });
 
   it("WAT uses struct.new for string literals", async () => {
-    const result = await compile(`export function test(): string { return "hi"; }`, { fast: true });
+    const result = await compile(`export function test(): string { return "hi"; }`, {});
     expect(result.success).toBe(true);
     expect(result.wat).toContain("struct.new");
     expect(result.wat).toContain("array.new_fixed");
@@ -730,13 +730,6 @@ describe("fast mode: native strings", () => {
   });
 
   // ── Existing tests must still pass in non-fast mode ──────────────
-
-  it("non-fast mode still uses externref strings", async () => {
-    const result = await compile(`export function test(): string { return "hello"; }`);
-    expect(result.success).toBe(true);
-    expect(result.wat).toContain("externref");
-    expect(result.wat).toContain("string_constants");
-  });
 
   // ── O(1) substring view tests (offset field) ─────────────────────
 

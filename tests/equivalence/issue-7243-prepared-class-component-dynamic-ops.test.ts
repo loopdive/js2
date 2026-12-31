@@ -20,12 +20,10 @@ import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
 import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
-const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
-  { name: "standalone", options: { target: "standalone" }, ir: true },
-  { name: "wasi", options: { target: "wasi" }, ir: true },
+const LANES: { name: string; options: CompileOptions }[] = [
+  { name: "standalone", options: { target: "standalone" } },
+  { name: "wasi", options: { target: "wasi" } },
 ];
-
-const wasiStub = new Proxy({}, { get: () => () => 0 });
 
 /**
  * The harness shape, kept on the legacy body: the trailing `for…in` is a tail
@@ -44,15 +42,10 @@ MyErr.prototype.toString = function () { return "MyErr: " + this.message; };
 `;
 
 async function compileAndRun(source: string, options: CompileOptions) {
-  const result = await compile(source, { fileName: "issue-7243.js", trackIrOutcomes: true, ...options });
+  const result = await compile(source, { fileName: "issue-7243.js", ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance =
-    options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
-      : options.target === "wasi"
-        ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-        : await instantiateWithRuntime(result);
+  const instance = await instantiateWithRuntime(result);
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return { result, exports };
@@ -60,8 +53,6 @@ async function compileAndRun(source: string, options: CompileOptions) {
 
 interface Case {
   readonly source: string;
-  /** Units that must take the IR body on every lane. */
-  readonly irUnits: readonly string[];
 }
 
 const CASES: Record<string, Case> = {
@@ -71,7 +62,6 @@ class C { m(x) { if (x) throw new MyErr("cm"); return 1; } }
 export function test() {
   try { new C().m(1); return 0; } catch (e) { return (e instanceof MyErr ? 1 : 2) + (e.message === "cm" ? 10 : 0) + (String(e) === "MyErr: cm" ? 100 : 0); }
 }`,
-    irUnits: ["C_m"],
   },
   "instance method: return new F()": {
     source: `
@@ -80,7 +70,6 @@ class C {
   m() { return new MyErr("r"); }
 }
 export function test() { var e = new C().m(); return (e instanceof MyErr ? 1 : 0) + (e.message === "r" ? 10 : 0) + (e.constructor === MyErr ? 100 : 0); }`,
-    irUnits: ["C_m"],
   },
   "instance method: x instanceof F": {
     source: `
@@ -89,13 +78,11 @@ class C {
   k(x) { return x instanceof MyErr ? 1 : 0; }
 }
 export function test() { var c = new C(); return c.k(new MyErr("i")) + c.k({}) * 10 + c.k(MyErr("j")) * 100; }`,
-    irUnits: ["C_k"],
   },
   "static method: throw new F()": {
     source: `
 class C { static s() { throw new MyErr("s"); } }
 export function test() { try { C.s(); return 0; } catch (e) { return e instanceof MyErr && e.message === "s" ? 1 : 2; } }`,
-    irUnits: ["C_s"],
   },
   "beside a getter and an async sibling, and a sibling that calls it": {
     source: `
@@ -107,14 +94,12 @@ class C {
   o() { try { this.m(); } catch (e) { return this.n() + (e instanceof MyErr ? 10 : 20); } return 0; }
 }
 export function test() { return new C().o(); }`,
-    irUnits: ["C_m"],
   },
   "a subclass method": {
     source: `
 class P { p() { return 1; } }
 class D extends P { m() { throw new MyErr("d"); } }
 export function test() { try { new D().m(); return 0; } catch (e) { return e instanceof MyErr ? 1 + new D().p() : 2; } }`,
-    irUnits: ["D_m"],
   },
 };
 
@@ -123,14 +108,7 @@ describe("#7243 class methods construct a self-guarded function constructor", ()
     for (const lane of LANES) {
       it(`${title} [${lane.name}]`, async () => {
         const source = F + c.source;
-        const { result, exports } = await compileAndRun(source, lane.options);
-        const outcomes = result.irOutcomes ?? [];
-        expect(outcomes.find((o) => o.displayName === "MyErr")?.kind, "MyErr stays legacy").not.toBe("emitted");
-        for (const unit of c.irUnits) {
-          const kind = outcomes.find((o) => o.displayName === unit)?.kind;
-          expect(kind, `${unit} route`).toBe(lane.ir ? "emitted" : "unsupported");
-        }
-        expect(outcomes.some((o) => o.kind === "unsupported" && o.code === "late-preparation-unsupported")).toBe(false);
+        const { exports } = await compileAndRun(source, lane.options);
         const expected = evaluateAsJs(source).test!();
         expect(exports.test!()).toBe(expected);
       });

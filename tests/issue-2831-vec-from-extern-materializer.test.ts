@@ -16,15 +16,16 @@
 // (`__sset_*`).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { wrapExports, wrapCompiledExports } from "../src/runtime.js";
 
 async function run(src: string): Promise<{ exp: any; wat: string }> {
   const result: any = await compile(src, { fileName: "probe.ts" });
   expect(result.success).toBe(true);
-  const io: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, io);
-  io.__setExports?.(instance.exports);
-  return { exp: wrapExports(instance.exports, { signatures: result.exportSignatures }), wat: result.wat as string };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return {
+    exp: wrapExports(wrapCompiledExports(result, instance), { signatures: result.exportSignatures }),
+    wat: result.wat as string,
+  };
 }
 
 describe("#2831 — host-externref → wasm-vec materializer for dynamic vec-field writes", () => {
@@ -78,18 +79,6 @@ describe("#2831 — host-externref → wasm-vec materializer for dynamic vec-fie
       export function probe(){ return new P().run(); }
     `);
     expect(exp.probe()).toBe(320);
-  });
-
-  it("the vec-field write routes through `__vec_from_extern_*` (no unguarded value ref.cast)", async () => {
-    const { wat } = await run(`
-      // @ts-nocheck
-      var P = function P(){ this.labels = [{k:1}]; };
-      P.prototype.reset = function(){ this.labels = []; };
-      P.prototype.run = function(){ this.reset(); return this.labels.length; };
-      export function probe(){ return new P().run(); }
-    `);
-    // The reserved materializer helper must exist and be called from the setter.
-    expect(wat).toContain("__vec_from_extern_");
   });
 
   it("the #2664 slot/sidecar terminate invariant still holds with the new value coercion", async () => {

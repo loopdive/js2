@@ -20,8 +20,7 @@
 #      #7558): the tests/*.test.ts files a PR adds or modifies must pass — a test cannot be born broken, and new files are
 #      automatically inside this workflow's glob (no wiring step to forget).
 #
-# Concurrency: latest-wins, no per-SHA groups — unlike promote-baseline this
-# is a cumulative detector: the newest run covers all earlier merges.
+# Concurrency: latest-wins, no per-SHA groups: this is a cumulative detector: the newest run covers all earlier merges.
 name: issue-tests
 
 on:
@@ -53,10 +52,6 @@ jobs:
     # Must exceed KNOWN_FAILURES_STEP_TIMEOUT_MIN plus setup; a job-level timeout cannot read `env`.
     timeout-minutes: 150
     env:
-      # This broad post-merge detector intentionally stays toolchain-light and
-      # preserves its pre-#4242 outcomes. The dedicated QuickJS workflow tests
-      # the default; selector tests delete this env when asserting that default.
-      JS2WASM_EVAL_ENGINE: interpreter
       # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier): past it no
       # vitest run starts, and every file left unrun is a run error in the merge.
       KNOWN_FAILURES_STEP_TIMEOUT_MIN: "130"
@@ -81,15 +76,12 @@ jobs:
         run: |
           # (#7014) Same preparation as ci.yml `issue-tests-shard` and the
           # changed-root gate in `quality`: some root files execute pinned
-          # test262 inputs, spawn scripts/test262-worker.mjs (which imports the
+          # test262 inputs or spawn scripts/test262-worker.mjs (which imports the
           # compiler bundle — without it 10 tests died ERR_MODULE_NOT_FOUND on
-          # scripts/compiler-bundle.mjs in run 38797187257), or need the
-          # runtime bundle / runtime-eval refusal provider (#4234).
+          # scripts/compiler-bundle.mjs in run 38797187257).
           git submodule update --init --checkout test262
           git submodule update --init --checkout test262-fyi/data
           pnpm run build:compiler-bundle
-          pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
-          node scripts/build-runtime-eval-provider.mjs --refusal-only
       - name: Run root-suite shard ${{ matrix.shard }}/12
         timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}
         env:

@@ -10,10 +10,13 @@ import {
   type ElementAccess,
   type ObjectOperation,
   NO_OBJECT,
+  type SequenceMatches,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
+import { type ByteWidth, loadBytes } from "./byte-reads.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
-import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
+import { call, get, I32, i32, I64, i64, op, set, tee, trapIf } from "./emit.js";
+import { countMatches, keepInEachLane } from "./element-matches.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
 import type { FieldOfLocal } from "./loop-fields.js";
@@ -23,7 +26,7 @@ import type { Fact, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import type { Place, Places } from "./places.js";
 import { expose, type PlaceFacts } from "./program-facts.js";
-import { type Layouts, load, store } from "./record-layout.js";
+import { checkRange, type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
 import { boxAddress, boxSubtype, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
@@ -43,7 +46,7 @@ export interface ObjectModule {
 }
 /** A function is called where calls are: in `function-lowering.ts`. */
 export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" | "function.tail_call" }>;
-export type CoreKind = "i32" | "i64" | "f32" | "f64";
+export type CoreKind = "i32" | "i64" | "f32" | "f64" | "v128";
 /** The locals of a function. Code that sets a scratch local reads it before anything else is lowered. */
 export interface FunctionLocals {
   readonly facts: LocalFacts;
@@ -51,8 +54,14 @@ export interface FunctionLocals {
   fresh(kind: CoreKind): number;
   /** The variable that holds the field in the loops around. */
   kept(field: FieldOfLocal): number | undefined;
+  /**
+   * (#9205) A new local for the address of a record that the function gives back when it returns, with that code; or
+   * undefined where it cannot.
+   */
+  temporary(giveBack: (address: number) => Instr[]): number | undefined;
 }
 
+const V128: ValType = { kind: "v128" };
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
 /** The numbers behind each sequence among a scan's operands, the last sequence first. */
@@ -135,6 +144,14 @@ export class ObjectLowering {
     return known !== undefined && known >= 0 && type >= 0 && this.#types.isSubtype(known, type);
   }
 
+  /** `[fields…] -> [address]`. */
+  #makeRecord({ type, isTemporary }: { readonly type: number; readonly isTemporary?: boolean }): Instr[] {
+    const { heap } = this.#module;
+    const held = isTemporary ? this.#locals.temporary((address) => heap.giveBack(type, address)) : undefined;
+    if (held !== undefined) return [...heap.temporaryRecord(type), tee(held)];
+    return type === heap.reusedObject ? heap.temporaryRecord(type) : heap.record(type);
+  }
+
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
     const { heap, places } = this.#module;
     switch (instr.op) {
@@ -144,7 +161,7 @@ export class ObjectLowering {
         for (let field = fields.length - 1; field >= 0; field--)
           this.popTo(places.field(instr.type, field), stack, fields[field]!.type);
         const primitive = this.#types.primitive(instr.type);
-        const code = primitive ? PRIMITIVES[primitive].box() : heap.record(instr.type);
+        const code = primitive ? PRIMITIVES[primitive].box() : this.#makeRecord(instr);
         this.#produce(stack, code, reference(instr.type));
         break;
       }
@@ -181,11 +198,24 @@ export class ObjectLowering {
         break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        this.#readElement(instr, stack);
+        this.readElement(instr, stack);
         break;
       case "sequence.set":
         this.#writeElement(instr, stack);
         break;
+      case "sequence.get_lanes": {
+        const element = this.#elementAddress(instr.type, stack);
+        this.#produce(stack, [{ op: "v128.load", ...element }], V128);
+        break;
+      }
+      case "sequence.set_lanes": {
+        const value = this.#locals.scratch("v128");
+        this.popAs(stack, V128);
+        stack.emit([set(value)]);
+        const element = this.#elementAddress(instr.type, stack);
+        stack.emit([get(value), { op: "v128.store", ...element }]);
+        break;
+      }
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
         this.#popAddress(stack);
@@ -212,6 +242,9 @@ export class ObjectLowering {
         this.#produce(stack, [call(this.#module.scans[instr.scan](instr.type))], I32);
         break;
       }
+      case "sequence.matches":
+        this.#countMatches(instr, stack);
+        break;
       case "object.null":
         this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
         break;
@@ -227,6 +260,12 @@ export class ObjectLowering {
         });
         break;
       }
+      case "object.temporary": {
+        const { type } = stack.pop();
+        const held = this.#locals.temporary((address) => heap.giveBackObject(address));
+        stack.emit(held === undefined ? [op("drop")] : [...heap.addressOf(type), set(held)]);
+        break;
+      }
       case "object.same":
         this.#compare(stack);
         break;
@@ -238,7 +277,7 @@ export class ObjectLowering {
         } else this.#test(instr.type, stack);
         break;
       case "object.as":
-        this.#cast(instr.type, instr.nullable ?? false, stack);
+        this.#cast(instr, stack);
         break;
       case "value.null":
         this.#null(JS_VALUE, stack);
@@ -278,7 +317,7 @@ export class ObjectLowering {
     stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
-    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0)], type, { known: NULL });
+    this.#produce(stack, [this.#types.null(type)], type, { known: NULL });
   }
   /** The type an element of the sequence has outside of it. */
   #element(type: number): ValType {
@@ -320,7 +359,7 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(type), 2);
     const { regions } = this.#module;
     const isCached = this.#types.role(into) === "cache" && this.#types.isReference(type);
-    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type);
+    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type, into);
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];
@@ -366,15 +405,15 @@ export class ObjectLowering {
     this.#produce(stack, test, I32, { outcome: { whenTrue, whenFalse: [] } });
   }
 
-  #cast(type: number, nullable: boolean, stack: OperandStack): void {
+  #cast({ type, nullable, proven }: Extract<ObjectOperation, { op: "object.as" }>, stack: OperandStack): void {
     const operand = stack.pop();
     const before = this.known(operand);
-    const proven = this.#isProven(operand, type);
+    const isLearnt = this.#isProven(operand, type);
     this.#convertTested(operand, type);
     const from = operand.type;
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
-    const known: Known = { nonNull: before.nonNull || !nullable, type: proven ? before.type : type };
-    if (!proven) stack.emit(this.#checked(from, type, nullable, before.nonNull));
+    const known: Known = { nonNull: before.nonNull || !nullable, type: isLearnt ? before.type : type };
+    if (!isLearnt && !proven) stack.emit(this.#checked(from, type, nullable ?? false, before.nonNull));
     else if (!nullable) stack.emit(this.#trapOnNull(operand));
     this.#learn(operand, known);
     // The payload of the null `JSValue` is zero, the null address.
@@ -393,13 +432,20 @@ export class ObjectLowering {
     const { elements, elementSize } = this.#module.layouts.sequence(type);
     const element = this.#element(type);
     const sequence = this.#locals.fresh("i32");
-    const allocate = [i32(length), call(this.#module.heap.zeroed(type)), set(sequence)];
+    const { heap } = this.#module;
+    const allocate = [i32(length), call(heap.zeroed(type)), set(sequence)];
     const value = this.#locals.scratch(this.#kind(element), 2);
     for (let index = length - 1; index >= 0; index--) {
       const operand = stack.pop();
       this.convert(operand, element);
       const at = { ...elements, offset: elements.offset + index * elementSize };
-      operand.behind.push(set(value), ...(index ? [] : allocate), get(sequence), get(value), ...store(at));
+      operand.behind.push(
+        set(value),
+        ...(index ? [] : allocate),
+        get(sequence),
+        get(value),
+        ...heap.adjacent.element(store(at)),
+      );
     }
     this.#produce(stack, [...(length ? [] : allocate), get(sequence)], reference(type));
   }
@@ -408,25 +454,49 @@ export class ObjectLowering {
    * `[address, index] -> [address, index]`: traps outside of the sequence. Null needs no test of its own: its length is
    * zero or lies outside of memory.
    */
-  #testIndex(type: number): Instr[] {
+  #testIndex(type: number, width?: ByteWidth): Instr[] {
     const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
-    const { length } = this.#module.layouts.sequence(type);
-    const isOutside = [...load(length), get(index), op("i32.le_u")];
-    return [set(index), tee(sequence), ...isOutside, trapIf(), get(sequence), get(index)];
+    const layout = this.#module.layouts.sequence(type);
+    const check = width
+      ? [set(sequence), ...checkRange(sequence, index, { constant: width }, layout)]
+      : [tee(sequence), ...load(layout.length), get(index), op("i32.le_u"), trapIf()];
+    return [set(index), ...check, get(sequence), get(index)];
   }
 
-  /** `[address, index] -> [address the element's offset counts from]`, for an index that is `inBounds` or tested here. */
-  #elementBase(type: number, inBounds?: true): Instr[] {
+  /** A proven index skips the check for one element only. A wider read needs the whole range. */
+  #elementBase(type: number, inBounds?: true, width?: ByteWidth): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
-    return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
+    const check = inBounds && !width ? [] : this.#testIndex(type, width);
+    return [...check, i32(elementSize), op("i32.mul"), op("i32.add")];
   }
 
-  #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
+  /** `[sequence, index] -> [address]` of an index that is in bounds, and how an instruction names the element there. */
+  #elementAddress(type: number, stack: OperandStack): { readonly align: number; readonly offset: number } {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
-    this.#produce(stack, read, this.#element(type));
+    stack.emit(this.#elementBase(type, true));
+    const { elements, elementSize } = this.#module.layouts.sequence(type);
+    return { align: Math.log2(elementSize), offset: elements.offset };
+  }
+
+  readElement({ type, inBounds }: ElementAccess, stack: OperandStack, width?: ByteWidth): void {
+    this.popAs(stack, I32);
+    this.#unboxBelow(stack);
+    const { elements } = this.#module.layouts.sequence(type);
+    const read = width ? loadBytes(width, elements.offset) : load(elements);
+    this.#produce(stack, [...this.#elementBase(type, inBounds, width), ...read], width ? I64 : this.#element(type));
+  }
+
+  #countMatches(instr: SequenceMatches, stack: OperandStack): void {
+    const { type } = instr;
+    const address = this.#locals.scratch("i32");
+    const values = this.#locals.scratch("v128");
+    for (const operand of [I32, I32]) this.popAs(stack, operand);
+    this.#unboxBelow(stack);
+    const kept = [...keepInEachLane(values), ...this.#elementBase(type, true), set(address)];
+    const count = countMatches(instr, this.#module.layouts.sequence(type), { address, values });
+    this.#produce(stack, [...kept, ...count], I32);
   }
 
   #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {

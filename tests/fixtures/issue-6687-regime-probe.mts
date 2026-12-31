@@ -3,7 +3,6 @@
 // A native-regime compile of the assembled test262 harness exceeds the 512 MB
 // Vitest fork, so the test runs this script with a larger heap. Prints one JSON
 // array: per (file, profile) the validation error (null = valid) and a sha256.
-import "../../scripts/lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { compile } from "../../src/index.ts";
@@ -23,8 +22,6 @@ for (const file of filesArg.split(",").filter(Boolean)) {
   const source = assembleOriginalHarness(src, parseMeta(src) as never).primary.source;
   for (const profile of profilesArg.split(",")) {
     const p = PROFILES[profile]!;
-    if (p.regimeEnv) process.env.JS2WASM_NATIVE_REGIME_JS = "1";
-    else delete process.env.JS2WASM_NATIVE_REGIME_JS;
     const r = await compile(source, {
       skipSemanticDiagnostics: true,
       inferModuleStrictArguments: false,

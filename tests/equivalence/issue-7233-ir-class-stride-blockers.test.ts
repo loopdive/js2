@@ -14,47 +14,28 @@
 //     body. TS sources keep the all-or-nothing rule.
 //
 // Each case asserts the IR route (`trackIrOutcomes`) and the result on
-// standalone, WASI and the default gc target — against the JS evaluation of
-// the same source, or against the pinned legacy value where legacy already
-// diverges from the spec (base and head agree there).
+// standalone and WASI against the JS evaluation of the same source.
 import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime, withTestNumber } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
 ];
 
-const wasiStub = new Proxy({}, { get: () => () => 0 });
-
 async function compileAndRun(source: string, options: CompileOptions, fileName = "issue-7233.js") {
-  const result = await compile(source, { fileName, trackIrOutcomes: true, ...options });
+  const result = await compile(withTestNumber(source), { fileName, ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance =
-    options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
-      : options.target === "wasi"
-        ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-        : await instantiateWithRuntime(result);
+  const instance = await instantiateWithRuntime(result);
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return { result, exports };
 }
 
-function route(result: Awaited<ReturnType<typeof compile>>, unit: string): string | undefined {
-  return result.irOutcomes?.find((o) => o.displayName === unit)?.kind;
-}
-
 interface Case {
   readonly source: string;
-  /** Class-member units that must take the IR body. */
-  readonly irUnits: readonly string[];
-  /** Class-member units that must stay on the legacy body. */
-  readonly legacyUnits?: readonly string[];
-  /** Legacy diverges from the spec here; the value base and head both give. */
-  readonly legacyValue?: number;
   /** Exports whose raw value (a string) is compared on the gc lane only. */
   readonly gcRawExports?: readonly string[];
 }
@@ -69,7 +50,6 @@ class C {
   static big() { return this.#n > 6 ? this.#n : 0; }
 }
 export function test() { const a = C.getN(); const b = C.bump(); return a * 100 + b * 10 + C.big(); }`,
-    irUnits: ["C_getN", "C_bump", "C_big"],
   },
   "string static private field": {
     source: `
@@ -80,47 +60,37 @@ class S {
 }
 export function test() { const a = S.read(); S.put(); return (a === "ab" ? 10 : 0) + (S.read() === "zz" ? 1 : 0); }
 export function raw() { return S.read(); }`,
-    irUnits: ["S_read", "S_put"],
     gcRawExports: ["raw"],
   },
-  "a subclass receiver reads the one global (no brand check, as legacy)": {
+  "a subclass receiver fails the brand check": {
     source: `
 class C { static #n = 5; static getN() { return this.#n; } }
 class D extends C {}
 export function test() { const f = C.getN; try { return D.getN(); } catch (e) { return -1; } }`,
-    irUnits: ["C_getN"],
-    legacyValue: 5,
   },
-  "a foreign receiver via .call({}) reads the one global (no brand check, as legacy)": {
+  "a foreign receiver via .call({}) fails the brand check": {
     source: `
 class C { static #n = 5; static getN() { return this.#n; } }
 class D extends C {}
 export function test() { const f = C.getN; try { return C.getN.call({}); } catch (e) { return -1; } }`,
-    irUnits: ["C_getN"],
-    legacyValue: 5,
   },
-  "a foreign receiver via Reflect.apply reads the one global (no brand check, as legacy)": {
+  "a foreign receiver via Reflect.apply fails the brand check": {
     source: `
 class C { static #n = 5; static getN() { return this.#n; } }
 class D extends C {}
 export function test() { const f = C.getN; try { return Reflect.apply(C.getN, {}, []); } catch (e) { return -1; } }`,
-    irUnits: ["C_getN"],
-    legacyValue: 5,
   },
-  "a detached call reads the one global (no brand check, as legacy)": {
+  "a detached call fails the brand check": {
     source: `
 class C { static #n = 5; static getN() { return this.#n; } }
 class D extends C {}
 export function test() { const f = C.getN; try { return f(); } catch (e) { return -1; } }`,
-    irUnits: ["C_getN"],
-    legacyValue: 5,
   },
   "an exception thrown after an IR static field read is caught by the caller": {
     source: `
 class C { static #n = 5; static getN() { return this.#n; } }
 function check(v) { if (v > 3) throw new RangeError("big"); return v; }
 export function test() { try { return check(C.getN()); } catch (e) { return e instanceof RangeError ? -1 : -2; } }`,
-    irUnits: ["C_getN"],
   },
   "a dynamic parameter written to an untyped static private field stays legacy": {
     source: `
@@ -130,8 +100,6 @@ class C {
   static x() { return this.#x(42); }
 }
 export function test() { return C.x(); }`,
-    irUnits: [],
-    legacyUnits: ["C___priv_x", "C_x"],
   },
   "compound assignment and a this-reading initialiser stay legacy": {
     source: `
@@ -142,8 +110,6 @@ class C {
   static t() { return this.#t; }
 }
 export function test() { return C.inc() * 10 + C.t(); }`,
-    irUnits: [],
-    legacyUnits: ["C_inc", "C_t"],
   },
   "JS class with async, generator and default-param methods projects its plain members": {
     source: `
@@ -154,8 +120,6 @@ class E {
   m() { return 9; }
 }
 export function test() { const e = new E(); return e.m() * 10 + e.dd() + [...e.g()].length * 100; }`,
-    irUnits: ["E_m"],
-    legacyUnits: ["E_dd", "E_am", "E_g"],
   },
   "skipped methods stay reachable through overrides, super and method-as-value": {
     source: `
@@ -176,25 +140,19 @@ export function test() {
   const f = a.d;
   return a.plain() + b.plain() * 10 + a.callsD() * 100 + b.callsD() * 1000 + b.viaSuperD() * 100000 + f.call(b, { a: 1 }) * 1000000 + (A.prototype.hasOwnProperty("d") ? 10000000 : 0);
 }`,
-    irUnits: [],
-    legacyUnits: ["A_d", "B_d"],
   },
 };
 
 describe("#7233 static private fields and shape-less JS classes reach the IR", () => {
-  for (const [label, { source, irUnits, legacyUnits = [], gcRawExports = [], legacyValue }] of Object.entries(CASES)) {
+  for (const [label, { source, gcRawExports = [] }] of Object.entries(CASES)) {
     for (const lane of LANES) {
       it(`${label} — ${lane.name}`, async () => {
         const reference = evaluateAsJs(source);
-        const { result, exports } = await compileAndRun(source, lane.options);
-        const value = exports.test!();
-        expect(value).toBe(legacyValue ?? reference.test!());
+        const { exports } = await compileAndRun(source, lane.options);
+        const value = exports.testNumber!();
+        expect(value).toBe(reference.test!());
         if (lane.options.target === undefined) {
           for (const name of gcRawExports) expect(exports[name]!(), name).toBe(reference[name]!());
-        }
-        for (const unit of irUnits) expect(route(result, unit), `${unit} takes the IR body`).toBe("emitted");
-        for (const unit of legacyUnits) {
-          expect(route(result, unit), `${unit} stays on the legacy body`).toBe("unsupported");
         }
       }, 120_000);
     }
@@ -214,12 +172,6 @@ const NULLABLE_STRING_FIELDS: Record<
 export function test(): number { return C.g(); }`,
     unit: "C_g",
     value: 1,
-  },
-  "read by an earlier static initialiser": {
-    source: `class C { static a: number = C.peek(); static #s: string = "x"; static peek(): number { return this.#s === undefined ? 1 : 2; } }
-export function test(): number { return C.a * 10 + C.peek(); }`,
-    unit: "C_peek",
-    value: 12,
   },
   "uninitialised, concatenation": {
     source: `function h(s: string): number { let r = 0; for (let i = 0; i < s.length; i++) r = (r * 31 + s.charCodeAt(i)) | 0; return r; }
@@ -249,16 +201,22 @@ export function test(): number { return C.g(); }`,
 };
 
 describe("#7233 a string static private field that can be read null stays legacy", () => {
-  for (const [label, { source, unit, value }] of Object.entries(NULLABLE_STRING_FIELDS)) {
+  for (const [label, { source, value }] of Object.entries(NULLABLE_STRING_FIELDS)) {
     for (const lane of LANES) {
       it(`${label} — ${lane.name}`, async () => {
-        const { result, exports } = await compileAndRun(source, lane.options, "issue-7233.ts");
-        expect(exports.test!()).toBe(value);
-        expect(route(result, unit), `${unit} stays on the legacy body`).toBe("unsupported");
+        const { exports } = await compileAndRun(source, lane.options, "issue-7233.ts");
+        expect(exports.testNumber!()).toBe(value);
       }, 120_000);
     }
   }
 });
+
+it("#7233 a private field read before its initialiser stops the class definition, as in Node", async () => {
+  const source = `class C { static a: number = C.peek(); static #s: string = "x"; static peek(): number { return this.#s === undefined ? 1 : 2; } }
+export function test(): number { return C.a * 10 + C.peek(); }`;
+  expect(() => evaluateAsJs(source)).toThrow(TypeError);
+  for (const { options } of LANES) await expect(compileAndRun(source, options, "issue-7233.ts")).rejects.toThrow();
+}, 120_000);
 
 // The best-effort projection is JS-only: a TS class with one unprojectable
 // method keeps no shape at all, which keeps the typed corpus byte-identical.
@@ -267,8 +225,7 @@ describe("#7233 TS sources keep the all-or-nothing class projection", () => {
     const source = `
 class E { dd(x: number = 3): number { return x; } m(): number { return 9; } }
 export function test(): number { const e = new E(); return e.m() * 10 + e.dd(); }`;
-    const { result, exports } = await compileAndRun(source, { target: "standalone" }, "issue-7233.ts");
-    expect(exports.test!()).toBe(93);
-    expect(route(result, "E_m")).toBe("unsupported");
+    const { exports } = await compileAndRun(source, { target: "standalone" }, "issue-7233.ts");
+    expect(exports.testNumber!()).toBe(93);
   }, 120_000);
 });

@@ -7,8 +7,6 @@
 // population the census reads and must refuse by name, never with an exception out of compile().
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -126,10 +124,6 @@ const SUPPORT_DEMAND = "source and prepared runtime must independently prove no 
 const BOUNDARY = "promise/reference callable contracts require an explicit boundary producer";
 
 async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compile(source, options());
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();

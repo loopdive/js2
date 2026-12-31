@@ -17,16 +17,8 @@
 //   → standalone conformance could have dropped **525 passes** before #2097
 //     fired, while every run reported green. 4.3h and 37 merge commits stale.
 //
-// Two defects in series produced that, and only the first was fixed:
-//   1. #3611 — `promote-baseline` was SKIPPED on the HIT path, so the raise
-//      never ran at all. FIXED (verified: the raise now executes, run
-//      30756312728 / job 91518979710, "raised host-free mark 26546 → 27019").
-//   2. #3953 (this) — the raise now runs and writes the file, but the main-repo
-//      commit CARRYING it is dropped by the #1951 non-empty-merge-queue
-//      deferral. The deferral names `baseline-summary-sync.yml` as the fallback
-//      — and that workflow did not stage the high-water file at all (grep
-//      "highwater" → 0 hits), so the mark was load-bearing on the queue
-//      happening to be empty at promote time.
+// The raise ran, but the commit carrying it was dropped while the merge queue
+// was not empty. baseline-summary-sync.yml writes the mark now.
 //
 // THE THIRD STATE IS THE POINT. A detector that cannot see must not render as
 // "fresh" — that is the same false-empty that made the original bug invisible.

@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import * as canonical from "../src/wasm/model/instruction-walk.js";
-import * as legacy from "../src/codegen/walk-instructions.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
-
-describe("canonical instruction walker compatibility facade", () => {
-  for (const name of ["walkInstructions", "walkInstructionDag", "walkChildren"] as const)
-    it(`preserves compatibility export identity ${name}`, () => {
-      expect(legacy[name]).toBe(canonical[name]);
-    });
-});
 describe("canonical instruction traversal semantics", () => {
   it("invokes the visitor before discovering the possibly replaced child arrays", () => {
     for (const walk of [canonical.walkInstructions, canonical.walkInstructionDag]) {
@@ -96,13 +88,5 @@ describe("canonical instruction traversal semantics", () => {
     canonical.walkInstructionDag(root, (i) => dag.push(i.op));
     expect(tree).toEqual(["if", "nop", "nop"]);
     expect(dag).toEqual(["if", "nop"]);
-  });
-  it("retains allocation census across shared function/global roots", () => {
-    const shared: Instr[] = [{ op: "struct.new", typeIdx: 7 }];
-    const module = {
-      functions: [{ body: shared }, { body: shared }],
-      globals: [{ init: shared }, { init: [{ op: "struct.new", typeIdx: 9 }] }],
-    } as Parameters<typeof legacy.allocatedStructTypeIndices>[0];
-    expect([...legacy.allocatedStructTypeIndices(module)]).toEqual([7, 9]);
   });
 });

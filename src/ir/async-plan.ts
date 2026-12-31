@@ -40,13 +40,10 @@ export {
   verifyIrAsyncPlan,
   assertIrAsyncPlan,
   createIrAsyncPlan,
-  serializeIrAsyncPlan,
-  hashIrAsyncPlan,
 } from "./analysis/async-plan.js";
 export type { IrAsyncPlanInvariantCode, IrAsyncPlanVerifyError } from "./analysis/async-plan.js";
 export {
   assertPreparedIrAsyncRuntimeCurrent,
   createPreparedIrAsyncRuntime,
-  sealPreparedIrAsyncRuntimeContainers,
   preparedIrAsyncFrameCapabilityFailure,
 } from "./runtime/async-attachment.js";

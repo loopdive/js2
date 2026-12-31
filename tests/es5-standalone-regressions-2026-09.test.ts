@@ -6,6 +6,7 @@
  * blind (see scripts/test262-edition-ratchet.ts, check 3), with the test262 row
  * it reproduces. ES5 is a completed edition: none of these may regress again.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -17,12 +18,11 @@ async function run(body: string, prelude = ""): Promise<unknown> {
     fileName: "t.ts",
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
   expect(r.imports ?? []).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => unknown }).test();
 }
 
 describe("ES5 · Boolean wrapper toString reads [[BooleanData]] (S15.6.4.2_A1_T1/T2, S11.2.1_A3_T1)", () => {

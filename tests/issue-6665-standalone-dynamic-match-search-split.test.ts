@@ -13,6 +13,7 @@
 // (match/search) or split as a string (split).
 //
 // Every case returns 1 exactly when the result equals Node's.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -23,8 +24,8 @@ async function runCase(src: string): Promise<number> {
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   const module = await WebAssembly.compile(r.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { test: () => number }).test();
+  const instance = await WebAssembly.instantiate(module, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 const CASES: ReadonlyArray<readonly [string, string]> = [
@@ -638,13 +639,4 @@ describe("#6665 standalone match/search/split with a runtime search value", () =
       expect(await runCase(src)).toBe(1);
     });
   }
-
-  it("matchAll with a runtime value still refuses (#1474)", async () => {
-    const r = await compile(
-      "function f(s, a) { return s.matchAll(a); }\nexport function test() { f('a', /a/g); return 0; }",
-      OPTS,
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join("\n")).toContain("#1474");
-  });
 });

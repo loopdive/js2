@@ -6,7 +6,9 @@
  */
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrInstrCall } from "../core/nodes.js";
+import { functionContents } from "../analysis/function-contents.js";
+import { hasNestedBuffers } from "../core/node-questions.js";
+import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { countInstrs, inlineBody, inlineIntoFunction } from "./inline-small.js";
 
@@ -28,12 +30,20 @@ export function unfoldRecursion(
   const callsItself = (instr: IrInstr): boolean =>
     instr.kind === "call" && instr.target.binding.kind === "unit" && instr.target.binding.unitId === fn.unitId;
   const leadsBackThroughOthers = (instr: IrInstr): boolean =>
-    !callsItself(instr) && !hasNestedBuffer(instr) && startsAgain(instr);
-  if (countInstrs(fn, callsItself) === 0 || hasCountedStringAppend(fn)) return fn;
-  const body = inlineBody(fn, MAX_OPERATIONS, true);
-  if (!body || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
+    !callsItself(instr) && !hasNestedBuffers(instr) && startsAgain(instr);
+  // A body restored after inlining may have no packed form. Ask the same call
+  // inventory as the inliner before building columns for the recursive cases.
+  if (
+    levels <= 0 ||
+    fn.asyncPlan ||
+    !functionContents(fn).ofKind("call").some(callsItself) ||
+    hasCountedStringAppend(fn)
+  )
+    return fn;
+  const body = inlineBody(fn, 1, MAX_OPERATIONS, true);
+  if (!body || body.hasLoop || body.returnValue === undefined || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);
-  const sites = { budget: MAX_UNFOLDED_INSTRS, isHot: () => false, bodyOf: () => body, foldOf: () => undefined };
+  const sites = { isHot: () => true, isRare: () => true, bodiesOf: () => [body], foldOf: () => undefined };
   const replacedCalls: IrInstrCall[] = [];
   let unfolded = fn;
   for (let level = 0; level < levels; level++) {
@@ -46,10 +56,4 @@ export function unfoldRecursion(
   // Only now: every level copies the calls of `fn` itself, and a copy forks their sites.
   for (const call of replacedCalls) retireAllocsIn(call, registry);
   return unfolded;
-}
-
-function hasNestedBuffer(instr: IrInstr): boolean {
-  let found = false;
-  forEachNestedBuffer(instr, () => (found = true));
-  return found;
 }

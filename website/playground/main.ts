@@ -10,24 +10,46 @@ import {
   ModuleResolutionKind as MonacoModuleResolutionKind,
 } from "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
-import * as ts from "typescript";
-import "./ts-lib-files.js";
-import { compile, compileMulti, type CompileOptions, type CompileResult } from "../../src/index.js";
-import { optimizeBinaryAsync } from "../../src/optimize.js";
+import { ts } from "../../src/frontend/typescript.js";
+import { loadTypescriptPackage } from "../../src/frontend/typescript-package.js";
+import { isPythonFile } from "../../src/compiler/python-files.js";
+import type { CompileResult } from "../../src/index.js";
 import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
-import { instantiateStandalone, type StandaloneInstance } from "./standalone-embedder.js";
-import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
+import { instantiateStandalone, mainAnswer, type StandaloneInstance, usesDevice } from "./standalone-embedder.js";
+import { WasmTreemap, formatSize, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
 import { AstExplorer } from "./ast-explorer.js";
-import { eraseTypesPreservingOffsets } from "./ts-erase-types.js";
+import type { SizeMessage } from "./compiler-worker.js";
+import { BuildWorker } from "./build-worker.js";
+import { LiveEdits } from "./live-build.js";
+import { bindNewFile } from "./new-file.js";
+import { sceneSource } from "./scene-source.js";
+import { ScenePreview } from "./scene-preview.js";
+import { graphicsDevice } from "./browser-device.js";
+import { deviceFor, runNote } from "./graphics-device.js";
+import {
+  benchmarkExample,
+  type Example,
+  EXAMPLE_GROUPS,
+  exampleName,
+  type ExampleGroup,
+  loadExample,
+  nameInGroup,
+  sceneFor,
+} from "./examples.js";
+import { gzipSize } from "./gzip-size.js";
+import { isNodeProgram, runNodeProgram } from "./node-programs.js";
+import { ignoreClipboardCancellations } from "./monaco-cancellations.js";
+import type { SizeRequest } from "./optimized-build.js";
+import { measureOptimizedBuild, pauseMeasuring, resumeMeasuring, stopMeasuring } from "./optimized-size.js";
+import { optimizeInWorker } from "./optimizer.js";
+import { EditorProgram } from "./program.js";
+import { linkedProgram } from "./program-link.js";
+import { PythonPrompt } from "./python-prompt.js";
+import { javascriptForAst } from "./ts-erase-types.js";
 import DEFAULT_SOURCE from "./examples/dom/calendar.ts?raw";
-import BENCH_HELPERS_SOURCE from "./examples/benchmarks/helpers.ts?raw";
 
-const rawExampleModules = import.meta.glob("./examples/**/*.ts", {
-  query: "?raw",
-  import: "default",
-});
 const rawEquivTestModules = import.meta.glob(
   ["../../tests/equivalence/**/*.test.ts", "../../tests/ts-wasm-equivalence.test.ts"],
   {
@@ -45,32 +67,7 @@ function resolveSiteLink(path: string): string {
   return new URL(relativePath, window.location.href).toString();
 }
 
-function getErrorLike(value: unknown): { name?: unknown; message?: unknown; stack?: unknown } | null {
-  return value && typeof value === "object" ? (value as { name?: unknown; message?: unknown; stack?: unknown }) : null;
-}
-
-function isMonacoClipboardCancellation(value: unknown): boolean {
-  const err = getErrorLike(value);
-  if (!err || err.name !== "Canceled" || err.message !== "Canceled") return false;
-  const stack = typeof err.stack === "string" ? err.stack : "";
-  return stack.includes("DeferredPromise.cancel") && stack.includes("handler");
-}
-
-function installBenignCancellationFilters(): void {
-  window.addEventListener("unhandledrejection", (event) => {
-    if (isMonacoClipboardCancellation(event.reason)) {
-      event.preventDefault();
-    }
-  });
-
-  const originalConsoleError = console.error.bind(console);
-  console.error = (...args: unknown[]) => {
-    if (args.some(isMonacoClipboardCancellation)) return;
-    originalConsoleError(...args);
-  };
-}
-
-installBenignCancellationFilters();
+ignoreClipboardCancellations();
 
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
@@ -724,13 +721,14 @@ interface TsSymbolInfo {
   startLine: number;
   endLine: number;
 }
-let tsSymbolCache: { version: number; map: Map<string, TsSymbolInfo> } | null = null;
+let tsSymbolCache: { model: monaco.editor.ITextModel; version: number; map: Map<string, TsSymbolInfo> } | null = null;
 
 function getTsSymbolMap(tsModel: monaco.editor.ITextModel): Map<string, TsSymbolInfo> {
   const version = tsModel.getVersionId();
-  if (tsSymbolCache?.version === version) return tsSymbolCache.map;
+  if (tsSymbolCache?.model === tsModel && tsSymbolCache.version === version) return tsSymbolCache.map;
 
   const map = new Map<string, TsSymbolInfo>();
+  if (tsModel.getLanguageId() === "python") return map;
   const text = tsModel.getValue();
   const sf = ts.createSourceFile("example.ts", text, ts.ScriptTarget.Latest, true);
 
@@ -773,7 +771,7 @@ function getTsSymbolMap(tsModel: monaco.editor.ITextModel): Map<string, TsSymbol
   }
 
   ts.forEachChild(sf, (child) => visit(child, ""));
-  tsSymbolCache = { version, map };
+  tsSymbolCache = { model: tsModel, version, map };
   return map;
 }
 
@@ -859,14 +857,8 @@ interface FileEntry {
   compiled: boolean;
   binarySize?: number;
   binaryData?: Uint8Array;
-}
-
-function canonicalizeBenchmarkHelperImports(source: string, pathHint?: string | null): string {
-  const replacement = pathHint === "examples/benchmarks.ts" ? "./benchmarks/helpers.ts" : "./helpers.ts";
-  return source.replace(
-    /(["'])(?:\/examples\/benchmarks\/helpers\.ts|examples\/benchmarks\/helpers\.ts|\.\/benchmarks\/helpers\.ts|\.\/helpers\.ts)\1/g,
-    `"${replacement}"`,
-  );
+  /** Of what `js2wasm` writes for the program by default. */
+  optimizedGzipSize?: number;
 }
 
 function createFileEntry(
@@ -891,90 +883,113 @@ function createFileEntry(
 }
 
 const files: FileEntry[] = [
-  createFileEntry(
-    "examples/dom/calendar.ts",
-    "typescript",
-    false,
-    "input",
-    canonicalizeBenchmarkHelperImports(DEFAULT_SOURCE, null),
-  ),
+  createFileEntry("examples/dom/calendar.ts", "typescript", false, "input", DEFAULT_SOURCE),
   createFileEntry("output/example.wat", "wat", true, "output", ""),
   createFileEntry("output/example.wasm", "text", true, "output", ""),
   createFileEntry("output/example.js", "javascript", true, "output", ""),
 ];
 
-monaco.editor.createModel(
-  BENCH_HELPERS_SOURCE,
-  "typescript",
-  monaco.Uri.parse("file:///examples/benchmarks/helpers.ts"),
-);
-
 const fileMap = new Map<string, FileEntry>(files.map((f) => [f.path, f]));
+/** The file of the program that the editor shows. */
 const inputFile = fileMap.get("examples/dom/calendar.ts")!;
-let inputModelChangeDisposable: monaco.IDisposable | null = null;
+const program = new EditorProgram((path) => showProgramFile(path));
+program.open({ [inputFile.path]: DEFAULT_SOURCE }, inputFile.path);
+const live = document.querySelector<HTMLInputElement>("#live-edits")!;
+const tools = document.getElementById("program-tools")!;
+const makeEntry = document.getElementById("make-entry")!;
+tools.prepend(program.bar);
+const edits = new LiveEdits();
+const builder = new BuildWorker();
+let inputModelChangeDisposable: monaco.IDisposable | undefined;
+let runOnEdit = false;
 
-function bindInputModelPersistence(model: monaco.editor.ITextModel): void {
-  inputModelChangeDisposable?.dispose();
-  inputModelChangeDisposable = model.onDidChangeContent(() => {
-    if (t262Loading) return;
-    clearT262FailureAnnotations();
-    lastResult = null;
+function sourceChanged(): void {
+  clearT262FailureAnnotations();
+  program.showErrors([]);
+  lastResult = null;
+  runBtn.disabled = false;
+  benchBtn.disabled = true;
+  downloadWasmBtn.disabled = true;
+  forgetOptimizedSize();
+  scheduleAstRefreshFromEditor();
+  timingSpan.textContent = live.checked ? "Edited…" : "";
+  if (live.checked) edits.schedule(() => void (runOnEdit ? compileAndRun() : compileOnly()));
+  else edits.cancel();
+}
+
+live.onchange = () => {
+  if (live.checked) sourceChanged();
+  else {
+    edits.cancel();
     runBtn.disabled = false;
-    benchBtn.disabled = true;
-    downloadWasmBtn.disabled = true;
-    for (const f of files) {
-      if (f.folder === "output") f.model.setValue("");
-    }
-    scheduleAstRefreshFromEditor();
-  });
+    timingSpan.textContent = "";
+  }
+};
+
+bindNewFile(program, (path) => {
+  program.open({ ...program.sources(), [path]: "" }, program.entry);
+  showProgramFile(path);
+  editorForTab("ts-source")?.focus();
+  sourceChanged();
+});
+
+makeEntry.onclick = () => {
+  openProgram(program.sources(), inputFile.path);
+  void compileAndRun();
+};
+
+/** Put a program of one file into the editor. */
+function setInputSourceModel(path: string, source: string): void {
+  openProgram({ [path]: source }, path);
 }
 
-function languageForSourcePath(path: string): string {
-  if (/\.(?:m?js|cjs|jsx|tsx)$/i.test(path)) return "javascript";
-  if (/\.json$/i.test(path)) return "json";
-  if (/\.(?:md|markdown|txt)$/i.test(path)) return "plaintext";
-  return "typescript";
-}
-
-function setInputSourceModel(virtualPath: string, source: string): void {
-  const previousModel = inputFile.model;
-  const normalizedSource = canonicalizeBenchmarkHelperImports(source, virtualPath);
-  const uri = monaco.Uri.parse(`file:///${virtualPath}`);
-  const language = languageForSourcePath(virtualPath);
-  let model = monaco.editor.getModel(uri);
-  if (!model) {
-    model = monaco.editor.createModel(normalizedSource, language, uri);
-  } else if (model.getValue() !== normalizedSource) {
-    model.setValue(normalizedSource);
-  }
-  monaco.editor.setModelLanguage(model, language);
-  if (previousModel !== model) {
-    monaco.editor.setModelMarkers(previousModel, T262_MARKER_OWNER, []);
-  }
-  inputFile.path = virtualPath;
-  inputFile.displayName = virtualPath.split("/").pop()!;
-  inputFile.model = model;
+function openProgram(sources: Readonly<Record<string, string>>, entry: string, shown = entry): void {
+  edits.cancel();
+  endRun();
+  runOnEdit = false;
+  inputModelChangeDisposable?.dispose();
+  program.open(sources, entry);
+  showProgramFile(shown);
   syncOutputDisplayNames();
+  queueSidebarRefresh();
+}
+
+/** Show another file of the program. What the program was compiled to stays. */
+function showProgramFile(path: string): void {
+  const model = program.model(path);
+  if (inputFile.model !== model) monaco.editor.setModelMarkers(inputFile.model, T262_MARKER_OWNER, []);
+  inputFile.path = path;
+  inputFile.displayName = path.split("/").pop()!;
+  inputFile.model = model;
+  program.showChosen(path);
   (tabDefs["ts-source"] as EditorTabDef).model = model;
-  const sourcePanelId = layout.findPanelForTab("ts-source");
-  if (sourcePanelId && layout.getActiveTabForPanel(sourcePanelId) !== "ts-source") {
-    layout.switchTab(sourcePanelId, "ts-source");
-  }
-  bindInputModelPersistence(model);
+  makeEntry.hidden = path === program.entry || isNodeProgram(program.entry);
+  inputModelChangeDisposable?.dispose();
+  inputModelChangeDisposable = model.onDidChangeContent(sourceChanged);
   for (const slot of editorSlots) {
     if (!slot.panelId) continue;
     if (layout.getActiveTabForPanel(slot.panelId) !== "ts-source") continue;
     slot.editor.setModel(model);
   }
   updateTabLabel("ts-source", inputFile.displayName, undefined, tabTooltips["ts-source"]);
-  queueSidebarRefresh();
+  t262SetActive(path);
+  revealSourceTab();
+  updateAstPanel();
 }
 
-async function loadBundledExampleSource(path: string): Promise<string | null> {
-  const key = `./${path}`;
-  const loader = rawExampleModules[key] as (() => Promise<string>) | undefined;
-  if (!loader) return null;
-  return await loader();
+/**
+ * Put the example into the editor and answer true, or false if its program was there already: then only its file `shown`
+ * comes to the front, and what the visitor wrote stays.
+ */
+async function openExample(example: Example, shown = example.entry): Promise<boolean> {
+  if (program.entry === example.entry && shown !== inputFile.path) {
+    showProgramFile(shown);
+    return false;
+  }
+  const sources = await loadExample(example);
+  t262ExpandedFolders.add(`__ex_${exampleName(example.entry).split("/")[0]}__`);
+  openProgram(sources, example.entry, shown);
+  return true;
 }
 
 function resolveLocalExampleImport(fromPath: string, specifier: string): string | null {
@@ -1008,26 +1023,9 @@ function getImportSpecifierAtPosition(model: monaco.editor.ITextModel, position:
   return null;
 }
 
-async function openLocalImportedSource(specifier: string): Promise<boolean> {
-  const fromPath = inputFile.path;
-  const resolvedPath = resolveLocalExampleImport(fromPath, specifier);
-  if (!resolvedPath) return false;
-  if (!(resolvedPath.startsWith("examples/") || resolvedPath.startsWith("input/"))) return false;
-  try {
-    const content = resolvedPath.startsWith("examples/") ? await loadBundledExampleSource(resolvedPath) : null;
-    if (content == null) return false;
-    t262Loading = true;
-    clearT262FailureAnnotations();
-    setInputSourceModel(resolvedPath, content);
-    revealSourceTab();
-    t262SetActive(resolvedPath);
-    updateTabLabel("ts-source", resolvedPath.split("/").pop() ?? "example.ts", undefined, tabTooltips["ts-source"]);
-    t262Loading = false;
-    return true;
-  } catch {
-    t262Loading = false;
-    return false;
-  }
+function openLocalImportedSource(specifier: string): void {
+  const path = resolveLocalExampleImport(inputFile.path, specifier);
+  if (path !== null && program.has(path)) showProgramFile(path);
 }
 
 // ─── Editor pool ─────────────────────────────────────────────────────────
@@ -1087,7 +1085,7 @@ const fileToTab: Record<string, string> = {};
 for (const [tab, file] of Object.entries(tabToFile)) fileToTab[file] = tab;
 
 function sourceBaseName(): string {
-  return inputFile.displayName.replace(/\.[^.]+$/, "") || "example";
+  return program.entry.replace(/^.*\/|\.[^./]+$/g, "") || "example";
 }
 
 function syncOutputDisplayNames(): void {
@@ -1268,10 +1266,7 @@ function syncMobileSidebar(): void {
     if (!mobileSidebarContentEl.contains(test262Panel)) {
       mobileSidebarContentEl.appendChild(test262Panel);
     }
-    if (!t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
+    loadTest262();
   }
 }
 
@@ -1321,8 +1316,7 @@ function toggleMobileBottomPanel(): void {
   layout.onLayoutChanged?.();
 }
 
-// Session storage for input
-bindInputModelPersistence(inputFile.model);
+inputModelChangeDisposable = inputFile.model.onDidChangeContent(sourceChanged);
 
 // Create output panel elements programmatically (mounted by layout system)
 const consolePre = document.createElement("pre");
@@ -1335,6 +1329,9 @@ errorsPre.className = "error";
 
 const previewPanel = document.createElement("div");
 previewPanel.id = "preview-panel";
+
+/** It imports the Python files in the editor as they are when a command starts. */
+const pythonPrompt = new PythonPrompt(() => ({ files: program.sources(), entry: program.entry }));
 
 const treemapPanel = document.createElement("div");
 treemapPanel.id = "treemap-panel";
@@ -1350,7 +1347,10 @@ test262Panel.innerHTML = `
       </div>
       <div class="t262-sidebar-topbar-actions"></div>
     </div>
-    <div class="t262-list"></div>
+    <div class="t262-list">
+      <div class="example-list"></div>
+      <div class="suite-list"></div>
+    </div>
     <div class="t262-search-wrap">
       <input class="t262-search" type="text" placeholder="File filter" />
     </div>
@@ -1665,7 +1665,6 @@ const t262ExpandedCats = new Set<string>();
 let t262Filter = "";
 let t262Debounce: ReturnType<typeof setTimeout> | null = null;
 let t262ActivePath = inputFile.path;
-let t262Loading = false;
 let activeT262FileResult: T262FileResult | null = null;
 let pendingT262SourceDecorations: monaco.editor.IModelDeltaDecoration[] = [];
 let pendingT262WatDecorations: monaco.editor.IModelDeltaDecoration[] = [];
@@ -1973,7 +1972,6 @@ function syncT262FailureAnnotations() {
 
 async function t262LoadAndShow(filePath: string, fileResult: T262FileResult | null = null) {
   const content = await t262LoadFile(filePath);
-  t262Loading = true;
   setInputSourceModel(filePath, content);
   revealSourceTab();
   t262SetActive(filePath);
@@ -1981,7 +1979,6 @@ async function t262LoadAndShow(filePath: string, fileResult: T262FileResult | nu
   const fname = t262FileName(filePath);
   updateTabLabel("ts-source", fname, undefined, tabTooltips["ts-source"]);
   await compileOnly();
-  t262Loading = false;
   closeMobileSidebarAfterSelection();
 }
 
@@ -2039,25 +2036,20 @@ async function npmLoadAndShow(packageName: string, file: NpmCompatTestFile): Pro
   const activePath = npmCompatFileKey(packageName, file.path);
   const packagePath = packageName.replace(/[^a-zA-Z0-9._-]/g, "_");
   const virtualPath = `input/npm/${packagePath}/${file.path.replace(/^\/+/, "")}`;
-  t262Loading = true;
-  try {
-    clearT262FailureAnnotations();
-    setInputSourceModel(virtualPath, source);
-    revealSourceTab();
-    t262SetActive(activePath);
-    activeT262FileResult = {
-      file: virtualPath,
-      status: file.status,
-      ...(file.error ? { error: file.error } : {}),
-      ...(file.passed != null ? { passed: file.passed } : {}),
-      ...(file.total != null ? { total: file.total } : {}),
-      ...(file.tests ? { tests: file.tests } : {}),
-    };
-    updateTabLabel("ts-source", t262FileName(file.path), undefined, `${file.path} (${file.status})`);
-    await compileOnly();
-  } finally {
-    t262Loading = false;
-  }
+  clearT262FailureAnnotations();
+  setInputSourceModel(virtualPath, source);
+  revealSourceTab();
+  t262SetActive(activePath);
+  activeT262FileResult = {
+    file: virtualPath,
+    status: file.status,
+    ...(file.error ? { error: file.error } : {}),
+    ...(file.passed != null ? { passed: file.passed } : {}),
+    ...(file.total != null ? { total: file.total } : {}),
+    ...(file.tests ? { tests: file.tests } : {}),
+  };
+  updateTabLabel("ts-source", t262FileName(file.path), undefined, `${file.path} (${file.status})`);
+  await compileOnly();
 
   if (file.status === "pass") {
     const count = file.total != null ? ` — ${file.passed ?? 0}/${file.total} tests passed` : " — passed";
@@ -2220,91 +2212,33 @@ async function ensureBenchmarkSidebarSnapshot(): Promise<void> {
   }
 }
 
-function isBenchmarkProjectPath(path: string | null): boolean {
-  return !!path && (path === "examples/benchmarks.ts" || path.startsWith("examples/benchmarks/"));
-}
-
-function usesBenchmarkHelpers(source: string): boolean {
-  return /^\s*import\s+\{[^}]+\}\s+from\s+["']\.\/(?:benchmarks\/)?helpers\.ts["'];?\s*$/m.test(source);
-}
-
-function normalizeBenchmarkHelperImport(source: string, entryPath: string | null): string {
-  const replacement = entryPath === "examples/benchmarks.ts" ? "./benchmarks/helpers.ts" : "./helpers.ts";
-  return source.replace(
-    /(["'])(?:\/examples\/benchmarks\/helpers\.ts|examples\/benchmarks\/helpers\.ts|\.\/benchmarks\/helpers\.ts|\.\/helpers\.ts)\1/g,
-    `"${replacement}"`,
-  );
-}
-
-async function buildCompileResultForEditorSource(source: string) {
-  const options: CompileOptions = {
-    target: selectedBackend().target,
-    deferTopLevelInit: true,
-  };
-  const entryPath = isBenchmarkProjectPath(t262ActivePath)
-    ? t262ActivePath!
-    : source.includes("bench_")
-      ? "examples/benchmarks.ts"
-      : "example.ts";
-  const normalizedSource = normalizeBenchmarkHelperImport(source, entryPath);
-  if (!isBenchmarkProjectPath(t262ActivePath) && !usesBenchmarkHelpers(normalizedSource)) {
-    return await compile(normalizedSource, options);
-  }
-  return await compileMulti(
-    {
-      [entryPath]: normalizedSource,
-      "examples/benchmarks/helpers.ts": BENCH_HELPERS_SOURCE,
-    },
-    entryPath,
-    options,
-  );
-}
-
-function buildBenchmarkRuntimeJs(source: string): string {
-  const strippedSource = normalizeBenchmarkHelperImport(source, t262ActivePath)
-    .replace(/^\s*import\s+\{[^}]+\}\s+from\s+["']\.\/(?:benchmarks\/)?helpers\.ts["'];?\s*$/gm, "")
-    .replace(/^\s*import\s+["'][^"']+["'];?\s*$/gm, "")
-    .trim();
-  return `${BENCH_HELPERS_SOURCE}\n${strippedSource}`;
-}
-
 async function loadBenchmarkJsFunctions(
-  source: string,
   benchNames: string[],
 ): Promise<{ funcs: Record<string, Function>; dispose: () => void }> {
-  const helperJs = ts.transpileModule(BENCH_HELPERS_SOURCE, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-    },
-  }).outputText;
-  const helperUrl = URL.createObjectURL(new Blob([helperJs], { type: "text/javascript" }));
-  const transpiledEntry = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-    },
-  }).outputText;
-  const entryJs = transpiledEntry.replace(
-    /(["'])(?:\.\/helpers\.ts|\.\/benchmarks\/helpers\.ts|\/examples\/benchmarks\/helpers\.ts|examples\/benchmarks\/helpers\.ts)\1/g,
-    `"${helperUrl}"`,
-  );
-  const entryUrl = URL.createObjectURL(new Blob([entryJs], { type: "text/javascript" }));
+  const { entry } = program;
+  const { [entry]: entrySource, ...others } = program.sources();
+  await loadTypescriptPackage();
+  const urlOf = (source: string): string => {
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+    });
+    return URL.createObjectURL(new Blob([outputText], { type: "text/javascript" }));
+  };
+  const urls = new Map(Object.entries(others).map(([path, source]) => [path, urlOf(source)]));
+  const linked = entrySource!.replace(/(["'])(\.{1,2}\/[^"']+)\1/g, (text, _quote, specifier: string) => {
+    const url = urls.get(resolveLocalExampleImport(entry, specifier) ?? "");
+    return url ? JSON.stringify(url) : text;
+  });
+  const entryUrl = urlOf(linked);
+  const dispose = (): void => [entryUrl, ...urls.values()].forEach((url) => URL.revokeObjectURL(url));
   try {
     const mod = await import(/* @vite-ignore */ entryUrl);
     const funcs = Object.fromEntries(
       benchNames.filter((name) => typeof mod[name] === "function").map((name) => [name, mod[name] as Function]),
     );
-    return {
-      funcs,
-      dispose: () => {
-        URL.revokeObjectURL(entryUrl);
-        URL.revokeObjectURL(helperUrl);
-      },
-    };
+    return { funcs, dispose };
   } catch (err) {
-    URL.revokeObjectURL(entryUrl);
-    URL.revokeObjectURL(helperUrl);
+    dispose();
     throw err;
   }
 }
@@ -2331,66 +2265,29 @@ const t262ExpandedFolders = new Set<string>(["__ex_dom__"]);
 let t262RenderGeneration = 0;
 
 async function t262Render() {
-  const listEl = test262Panel.querySelector(".t262-list") as HTMLElement;
-  if (!listEl) return;
+  const examples = document.createDocumentFragment();
   const renderGeneration = ++t262RenderGeneration;
   const isStaleRender = () => renderGeneration !== t262RenderGeneration;
   const listFragment = document.createDocumentFragment();
 
-  await ensureBenchmarkSidebarSnapshot();
-  if (isStaleRender()) return;
-
-  // Load test262 results report
-  const report = await t262LoadReport();
-  if (isStaleRender()) return;
-
   const filter = t262Filter.toLowerCase();
 
   // ── EXAMPLES section ──
-  const exampleGroups = [
-    { folder: "dom", files: [{ name: "calendar.ts", path: "examples/dom/calendar.ts" }] },
-    {
-      folder: "js",
-      files: [
-        { name: "algorithms.ts", path: "examples/js/algorithms.ts" },
-        { name: "async.ts", path: "examples/js/async.ts" },
-        { name: "builtins.ts", path: "examples/js/builtins.ts" },
-        { name: "classes.ts", path: "examples/js/classes.ts" },
-      ],
-    },
-  ];
-
-  function renderExampleFile(ex: { name: string; path: string }, parent: HTMLElement) {
+  function renderExampleFile(group: ExampleGroup, example: Example, path: string, parent: HTMLElement) {
     const entry = document.createElement("div");
-    entry.className = "t262-file" + (t262ActivePath === ex.path ? " active" : "");
-    entry.textContent = ex.name;
-    entry.dataset.path = ex.path;
+    entry.className = "t262-file" + (t262ActivePath === path ? " active" : "");
+    entry.textContent = nameInGroup(group, path);
+    entry.dataset.path = path;
     entry.addEventListener("click", async () => {
-      const content = await loadBundledExampleSource(ex.path);
-      if (content == null) return;
-      t262Loading = true;
-      setInputSourceModel(ex.path, content);
-      revealSourceTab();
-      t262SetActive(ex.path);
-      updateTabLabel("ts-source", ex.name, undefined, tabTooltips["ts-source"]);
-      await compileAndRun();
-      t262Loading = false;
+      if (await openExample(example, path)) await compileAndRun();
       closeMobileSidebarAfterSelection();
     });
     parent.appendChild(entry);
   }
 
   async function loadBenchmarkFile(bench: BenchmarkExample) {
-    const rawContent = await loadBundledExampleSource(bench.path);
-    if (rawContent == null) return;
-    const content = normalizeBenchmarkHelperImport(rawContent, bench.path);
-    t262Loading = true;
-    setInputSourceModel(bench.path, content);
-    revealSourceTab();
-    t262SetActive(bench.path);
-    updateTabLabel("ts-source", bench.name, undefined, tabTooltips["ts-source"]);
+    await openExample(benchmarkExample(bench.path));
     await compileAndRun();
-    t262Loading = false;
     closeMobileSidebarAfterSelection();
   }
 
@@ -2504,35 +2401,38 @@ async function t262Render() {
     parent.appendChild(entry);
   }
 
-  const anyExampleMatches = exampleGroups.some(
-    (g) => !filter || g.folder.includes(filter) || g.files.some((f) => f.name.toLowerCase().includes(filter)),
-  );
-  if (anyExampleMatches) {
+  const exampleGroups = EXAMPLE_GROUPS.map((group) => {
+    const rows = group.examples.flatMap((example) =>
+      [example.entry, ...(example.files ?? [])].map((path) => ({ example, path })),
+    );
+    const matches = (path: string) => nameInGroup(group, path).toLowerCase().includes(filter);
+    return { group, rows: group.folder.includes(filter) ? rows : rows.filter(({ path }) => matches(path)) };
+  }).filter(({ rows }) => rows.length > 0);
+  if (exampleGroups.length > 0) {
     const exHeader = document.createElement("div");
     exHeader.className = "t262-section-header";
     exHeader.textContent = "EXAMPLES";
-    listFragment.appendChild(exHeader);
+    examples.appendChild(exHeader);
 
-    for (const group of exampleGroups) {
-      const groupMatches =
-        !filter || group.folder.includes(filter) || group.files.some((f) => f.name.toLowerCase().includes(filter));
-      if (!groupMatches) continue;
-      await renderTopFolder(group.folder, `__ex_${group.folder}__`, listFragment, (container) => {
+    for (const { group, rows } of exampleGroups) {
+      await renderTopFolder(group.folder, `__ex_${group.folder}__`, examples, (container) => {
         const filesEl = document.createElement("div");
         filesEl.className = "t262-files";
         filesEl.style.paddingLeft = "22px";
-        for (const f of group.files) {
-          if (filter && !f.name.toLowerCase().includes(filter) && !group.folder.includes(filter)) continue;
-          renderExampleFile(f, filesEl);
-        }
-        if (group.files.some((f) => f.path === inputFile.path)) {
-          appendOutputFolder(filesEl);
-        }
+        for (const { example, path } of rows) renderExampleFile(group, example, path, filesEl);
+        if (group.examples.some(({ entry }) => entry === program.entry)) appendOutputFolder(filesEl);
         container.appendChild(filesEl);
       });
       if (isStaleRender()) return;
     }
   }
+
+  // The examples are local. Make them usable while the reports are downloading.
+  test262Panel.querySelector(".example-list")!.replaceChildren(examples);
+  await ensureBenchmarkSidebarSnapshot();
+  if (isStaleRender()) return;
+  const report = await t262LoadReport();
+  if (isStaleRender()) return;
 
   // ── UNIT TESTS section ──
   const unitHeader = document.createElement("div");
@@ -2794,13 +2694,11 @@ async function t262Render() {
           fileEl.dataset.path = path;
           fileEl.addEventListener("click", async () => {
             const source = await loadEquivSource(t.index);
-            t262Loading = true;
             setInputSourceModel("input/example.ts", source);
             revealSourceTab();
             t262SetActive(path);
             updateTabLabel("ts-source", t.name, undefined, tabTooltips["ts-source"]);
             await compileAndRun();
-            t262Loading = false;
             closeMobileSidebarAfterSelection();
           });
           filesEl.appendChild(fileEl);
@@ -2944,7 +2842,7 @@ async function t262Render() {
       filesEl.className = "t262-files";
       filesEl.style.paddingLeft = "22px";
       for (const bench of benchMatches) renderBenchmarkFile(bench, filesEl);
-      if (benchMatches.some((bench) => bench.path === inputFile.path)) {
+      if (benchMatches.some((bench) => bench.path === program.entry)) {
         appendOutputFolder(filesEl);
       }
       container.appendChild(filesEl);
@@ -2952,7 +2850,7 @@ async function t262Render() {
     if (isStaleRender()) return;
   }
 
-  listEl.replaceChildren(listFragment);
+  test262Panel.querySelector(".suite-list")!.replaceChildren(listFragment);
 }
 
 // Wire up the search input
@@ -2968,6 +2866,12 @@ t262SearchInput.addEventListener("input", () => {
 // Lazy-load: render the test262 panel when it first becomes visible
 let t262Loaded = false;
 
+function loadTest262(): void {
+  if (t262Loaded) return;
+  t262Loaded = true;
+  void t262Render();
+}
+
 function queueSidebarRefresh(): void {
   if (!t262Loaded) return;
   void t262Render();
@@ -2975,7 +2879,7 @@ function queueSidebarRefresh(): void {
 
 // ─── AST explorer (acorn, compiled to Wasm by this compiler) ────────────────
 const astExplorer = new AstExplorer();
-let astLoadStarted = false;
+let astState: "idle" | "loading" | "ready" = "idle";
 let astDecorations: monaco.editor.IEditorDecorationsCollection | null = null;
 
 function astHighlight(range: { start: number; end: number } | null): void {
@@ -3011,38 +2915,11 @@ astExplorer.onNodeSelect = (range) => {
   });
 };
 
-/**
- * The JavaScript the AST panel should parse.
- *
- * acorn parses JavaScript; the editor holds TypeScript. Erase the TS-only
- * syntax by blanking it with spaces, which keeps every remaining character at
- * its ORIGINAL offset — so a node's range still points at the editor text and
- * hover/click keep working. Constructs that need code generation rather than
- * deletion (enum, namespace, parameter properties) can't be blanked; those fall
- * back to a real transpile, which is correct JS at shifted offsets.
- */
-function javascriptForAst(editorSource: string): { code: string; mapsToEditor: boolean } {
-  try {
-    const erased = eraseTypesPreservingOffsets(ts, editorSource, "playground.ts");
-    if (erased && !erased.unsupported) return { code: erased.code, mapsToEditor: true };
-  } catch {
-    // A malformed source can trip the eraser's AST walk; transpile instead.
-  }
-  try {
-    const out = ts.transpileModule(editorSource, {
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, removeComments: false },
-      reportDiagnostics: false,
-    });
-    return { code: out.outputText, mapsToEditor: false };
-  } catch {
-    // Give acorn the raw text and let it report the real syntax error.
-    return { code: editorSource, mapsToEditor: true };
-  }
-}
-
 /** Feed the explorer. Cheap when nothing changed. */
-function updateAstPanel(editorSource: string): void {
-  const { code, mapsToEditor } = javascriptForAst(editorSource);
+function updateAstPanel(): void {
+  if (astState !== "ready") return;
+  if (isPythonFile(inputFile.path)) return astExplorer.clear("This tab shows JavaScript and TypeScript only.");
+  const { code, mapsToEditor } = javascriptForAst(inputFile.model.getValue());
   astExplorer.setSource(code, mapsToEditor);
 }
 
@@ -3056,7 +2933,7 @@ function scheduleAstRefreshFromEditor(): void {
   if (astRefreshTimer !== null) window.clearTimeout(astRefreshTimer);
   astRefreshTimer = window.setTimeout(() => {
     astRefreshTimer = null;
-    updateAstPanel(inputFile.model.getValue());
+    updateAstPanel();
   }, 250);
 }
 
@@ -3115,10 +2992,14 @@ const tabDefs: Record<string, TabContentDef> = {
   errors: { kind: "dom", element: errorsPre },
   preview: { kind: "dom", element: previewPanel },
   console: { kind: "dom", element: consolePre },
+  python: { kind: "dom", element: pythonPrompt.element },
   treemap: { kind: "dom", element: treemapPanel },
   ast: { kind: "dom", element: astExplorer.element },
   test262: { kind: "dom", element: test262Panel },
 };
+
+const sourceView = document.createElement("div");
+sourceView.className = "source-view";
 
 const layoutRoot = document.getElementById("layout-root")!;
 const layout = new LayoutManager(layoutRoot);
@@ -3131,6 +3012,7 @@ layout.registerTab({ id: "modular-ts", title: modularFile.displayName, kind: "ed
 layout.registerTab({ id: "errors", title: "Errors", kind: "dom" });
 layout.registerTab({ id: "preview", title: "Preview", kind: "dom" });
 layout.registerTab({ id: "console", title: "Console", kind: "dom" });
+layout.registerTab({ id: "python", title: "Python", kind: "dom" });
 layout.registerTab({ id: "treemap", title: "Treemap", kind: "dom" });
 layout.registerTab({ id: "ast", title: "AST", kind: "dom" });
 layout.registerTab({ id: "test262", title: "Test262", kind: "dom" });
@@ -3149,7 +3031,10 @@ layout.onMount = (panelId: string, tabId: string, contentEl: HTMLElement) => {
     if (!slot) slot = editorSlots.find((s) => s.panelId === null);
     if (!slot) slot = createEditorSlot();
     slot.panelId = panelId;
-    contentEl.appendChild(slot.wrapper);
+    if (tabId === "ts-source") {
+      sourceView.replaceChildren(tools, slot.wrapper);
+      contentEl.appendChild(sourceView);
+    } else contentEl.appendChild(slot.wrapper);
     // Restore view state, set model
     const vs = editorViewStates.get(tabId);
     slot.editor.setModel(def.model);
@@ -3165,18 +3050,21 @@ layout.onMount = (panelId: string, tabId: string, contentEl: HTMLElement) => {
     }
   } else {
     contentEl.appendChild(def.element);
-    // Lazy-load test262 browser on first mount
-    if (tabId === "test262" && !t262Loaded) {
-      t262Loaded = true;
-      t262Render();
-    }
-    // Lazy-load the compiled acorn parser on first mount — it is a 370 KB
-    // download, so no session that never opens the tab pays for it.
-    if (tabId === "ast" && !astLoadStarted) {
-      astLoadStarted = true;
-      astExplorer.load().catch((error) => {
-        astExplorer.clear(`Could not load the compiled parser: ${error instanceof Error ? error.message : error}`);
-      });
+    if (tabId === "test262") loadTest262();
+    if (tabId === "python") pythonPrompt.load();
+    if (tabId === "ast" && astState === "idle") {
+      astState = "loading";
+      // Edits during loading are rendered from the current model once both parsers are ready.
+      Promise.all([astExplorer.load(), loadTypescriptPackage()]).then(
+        () => {
+          astState = "ready";
+          updateAstPanel();
+        },
+        (error) => {
+          astState = "idle";
+          astExplorer.clear(`Could not load the AST panel: ${error instanceof Error ? error.message : error}`);
+        },
+      );
     }
   }
 };
@@ -3250,27 +3138,11 @@ syncSidebarToggleButton();
 const fmtSize = (b: number) => (b >= 1024 ? `${(b / 1024).toFixed(1)}k` : `${b}b`);
 
 const tabTooltips: Record<string, string> = {
-  "ts-source": "Source editor (.js / .ts)",
+  "ts-source": "Source editor (.js / .ts / .py)",
   "wat-output": "WebAssembly Text Format (.wat)",
   "wasm-hex": "WebAssembly Binary (.wasm)",
   "modular-ts": "JavaScript (.js)",
 };
-
-async function gzipSize(data: Uint8Array): Promise<number | null> {
-  if (typeof CompressionStream !== "function") return null;
-  const cs = new CompressionStream("gzip");
-  const writer = cs.writable.getWriter();
-  writer.write(data);
-  writer.close();
-  const reader = cs.readable.getReader();
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-  }
-  return total;
-}
 
 function updateTabSizes() {
   for (const [tabId, filePath] of Object.entries(tabToFile)) {
@@ -3292,11 +3164,15 @@ function updateTabSizes() {
     updateTabLabel(tabId, baseTitle, undefined, tabTooltips[tabId]);
 
     // Compute gzip size async
+    const model = file.model;
+    const version = model.getVersionId();
     const gzInput = file.binaryData ?? new TextEncoder().encode(file.model.getValue());
     gzipSize(gzInput)
       .then((gz) => {
-        if (gz === null) return;
-        updateTabLabel(tabId, baseTitle, `${fmtSize(gz)} gz`, tabTooltips[tabId]);
+        if (gz === null || file.model !== model || model.getVersionId() !== version || file.displayName !== baseTitle)
+          return;
+        const optimized = file.optimizedGzipSize ? ` (${fmtSize(file.optimizedGzipSize)} optimized)` : "";
+        updateTabLabel(tabId, baseTitle, `${fmtSize(gz)} gz${optimized}`, tabTooltips[tabId]);
       })
       .catch(() => {});
   }
@@ -3355,34 +3231,23 @@ function showOutputPanel(name: string) {
 }
 
 function clearSourceEditor(): void {
-  t262Loading = true;
-  try {
-    clearT262FailureAnnotations();
-    setInputSourceModel("input/example.js", "");
-    t262SetActive(inputFile.path);
-    lastResult = null;
-    consolePre.textContent = "";
-    errorsPre.textContent = "";
-    previewPanel.innerHTML = "";
-    timingSpan.textContent = "";
-    runBtn.disabled = false;
-    benchBtn.disabled = true;
-    downloadWasmBtn.disabled = true;
-    for (const file of files) {
-      if (file.folder !== "output") continue;
-      file.model.setValue("");
-      file.compiled = false;
-      file.binarySize = undefined;
-      file.binaryData = undefined;
-    }
-    lastWasmData = null;
-    lastWasmSpans = [];
-    updateTabLabel("ts-source", "example.js", undefined, tabTooltips["ts-source"]);
-    updateTabSizes();
-    queueSidebarRefresh();
-  } finally {
-    t262Loading = false;
-  }
+  clearT262FailureAnnotations();
+  setInputSourceModel("input/example.js", "");
+  runOnEdit = true;
+  t262SetActive(inputFile.path);
+  lastResult = null;
+  forgetOptimizedSize();
+  consolePre.textContent = "";
+  errorsPre.textContent = "";
+  previewPanel.innerHTML = "";
+  timingSpan.textContent = "";
+  runBtn.disabled = false;
+  benchBtn.disabled = true;
+  downloadWasmBtn.disabled = true;
+  clearGeneratedFiles();
+  updateTabLabel("ts-source", "example.js", undefined, tabTooltips["ts-source"]);
+  updateTabSizes();
+  queueSidebarRefresh();
 }
 
 // ─── Cross-highlight functions ───────────────────────────────────────────
@@ -3699,10 +3564,36 @@ function watLineForNode(name: string, fullPath: string): { start: number; end: n
 // (Old tab management removed — handled by LayoutManager)
 
 // ─── Compile helpers ────────────────────────────────────────────────────
-function generateModularOutput(result: CompileResult): string {
+/** The lines that load the program's files and compile them. */
+function compileCall(request: SizeRequest): string {
+  const { entry, sources } = request;
+  const folder = entry.slice(0, entry.lastIndexOf("/") + 1);
+  const names = Object.keys(program.sources()).map((path) => path.slice(folder.length));
+  const imports = names.map((name, index) => `import file${index} from "./${name}?raw";`);
+  const files = names.map((name, index) => {
+    const original = program.model(folder + name).getValue();
+    const extra = sources[folder + name]!.slice(original.length);
+    return `  "${name}": file${index}${extra ? " + " + JSON.stringify(extra) : ""},`;
+  });
+  if (!program.has(entry)) files.push(`  "${entry.slice(folder.length)}": ${JSON.stringify(sources[entry])},`);
+  const single = names.length === 1 && program.has(entry) && !isPythonFile(entry);
+  const key = JSON.stringify(entry.slice(folder.length));
+  const method = single ? "compile" : "compileMulti";
+  const args = single ? `files[${key}]` : `files, ${key}`;
+  return `import { ${method} } from "@loopdive/js2";
+${imports.join("\n")}
+
+const files = {
+${files.join("\n")}
+};
+const result = await ${method}(${args}, { target: "${selectedBackend().target}", jsHost: true });`;
+}
+
+function generateModularOutput(result: CompileResult, request: SizeRequest): string {
   const requires = new Set((result.capabilityRequirements ?? []).map(({ id }) => id));
   const services = requires.has("clock") ? "{ dateNow: () => Date.now() }" : "undefined";
-  const page = requires.has("page") ? ', { domRoot: document.querySelector("#app") }' : "";
+  const page =
+    requires.has("page") || requires.has("mounted-dom") ? ', { domRoot: document.querySelector("#app") }' : "";
   const imports =
     requires.size > 0 ? `buildCompiledImports(result, ${services}${page})` : "buildCompiledImports(result)";
   // Parse "export declare function name(params): ret;" into JSDoc-annotated exports
@@ -3711,11 +3602,8 @@ function generateModularOutput(result: CompileResult): string {
   );
   const exports = exportLines.length > 0 ? exportLines.join("\n\n") : "export default program;";
 
-  return `import { compile } from "@loopdive/js2";
-import { buildCompiledImports, wrapCompiledExports } from "@loopdive/js2/runtime";
-import source from "./example.ts?raw";
-
-const result = await compile(source, { target: "${selectedBackend().target}" });
+  return `import { buildCompiledImports, wrapCompiledExports } from "@loopdive/js2/runtime";
+${compileCall(request)}
 
 if (!result.success) {
   throw new Error(
@@ -4160,7 +4048,7 @@ function setupEditorHandlers(ed: monaco.editor.IStandaloneCodeEditor) {
       if (e.event.metaKey || e.event.ctrlKey) {
         const specifier = getImportSpecifierAtPosition(model, e.target.position);
         if (specifier) {
-          void openLocalImportedSource(specifier);
+          openLocalImportedSource(specifier);
           return;
         }
       }
@@ -4174,43 +4062,129 @@ function setupEditorHandlers(ed: monaco.editor.IStandaloneCodeEditor) {
     }
   });
 
-  ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, compileOnly);
+  ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => void compileOnly());
 }
 
 // ─── Compile / Run ──────────────────────────────────────────────────────
 let lastResult: CompileResult | null = null;
 let hasCompiledOnce = false;
 
-function hasExportedMain(result: CompileResult): boolean {
-  return result.hasMain === true;
+/** The options that say what the program is, unlike those that say how the playground runs it. */
+async function programOptions(): Promise<SizeRequest["options"]> {
+  const { target } = selectedBackend();
+  const webgpu =
+    isPythonFile(program.entry) &&
+    !sceneFor(program.entry) &&
+    target !== "linear" &&
+    (await graphicsDevice()) !== undefined;
+  return { target, ...(webgpu && { webgpu }) };
 }
 
-function hasTopLevelMainDeclaration(source: string): boolean {
-  return (
-    /^\s*(?:export\s+)?(?:async\s+)?function\s+main\s*\(/m.test(source) ||
-    /^\s*(?:export\s+)?(?:const|let|var)\s+main\b/m.test(source)
-  );
+function showOptimizedSize(note: string, gzipBytes?: number | null): void {
+  treemap.showOptimizedNote(note);
+  fileMap.get("output/example.wasm")!.optimizedGzipSize = gzipBytes ?? undefined;
 }
 
-async function compileOnly() {
-  const source = inputFile.model.getValue();
-  endRun();
-  consolePre.textContent = "";
-  errorsPre.textContent = "";
-  previewPanel.innerHTML = "";
+function forgetOptimizedSize(): void {
+  stopMeasuring();
+  showOptimizedSize("");
+}
 
-  // Clear output models
-  for (const f of files) {
-    if (f.folder === "output") f.model.setValue("");
+/** (#10217) The build that runs here is made quickly, so its size says little about what `js2wasm` writes. */
+function measureOptimizedSize(request: SizeRequest): void {
+  showOptimizedSize("Optimized: measuring…");
+  const onSize = (size: SizeMessage): void => {
+    if (!size) return showOptimizedSize("Optimized: not available");
+    const compressed = size.gzipBytes === null ? "" : ` (${formatSize(size.gzipBytes)} gzip)`;
+    showOptimizedSize(`Optimized: ${formatSize(size.bytes)}${compressed}`, size.gzipBytes);
+    updateTabSizes();
+  };
+  measureOptimizedBuild({ program: request, onSize });
+}
+
+let preview: ScenePreview | undefined;
+
+function showFailure(message: string): void {
+  errorsPre.textContent = message;
+  if (preview) preview.notice(message);
+  else showOutputPanel("errors");
+}
+
+function clearGeneratedFiles(): void {
+  for (const file of files) {
+    if (file.folder !== "output") continue;
+    file.model.setValue("");
+    file.compiled = false;
+    file.binarySize = undefined;
+    file.binaryData = undefined;
   }
-  syncT262FailureAnnotations();
+  lastWasmData = null;
+  lastWasmSpans = [];
+}
 
+/** Only a build that still belongs to the editor can be run or publish diagnostics. */
+async function compileOnly() {
+  const isCurrent = edits.begin();
+  forgetOptimizedSize();
+  errorsPre.textContent = "";
+  lastResult = null;
+  benchBtn.disabled = downloadWasmBtn.disabled = true;
+  if (!preview) {
+    endRun();
+    consolePre.textContent = "";
+    previewPanel.replaceChildren();
+  }
+  if (isNodeProgram(program.entry)) {
+    clearGeneratedFiles();
+    await runStored(isCurrent);
+    return;
+  }
   const t0 = performance.now();
-  const result = await buildCompileResultForEditorSource(source);
-  const compileTime = performance.now() - t0;
+  timingSpan.textContent = "Building…";
+  try {
+    const { entry } = program;
+    const sources = program.sources();
+    const scene = sceneFor(entry);
+    const input = scene ? sceneSource(sources, entry) : { sources, entry, kept: [] };
+    const options = await programOptions();
+    if (!isCurrent()) return;
+    const request = { sources: input.sources, entry: input.entry, options };
+    const result = await builder.build(request);
+    if (!result || !isCurrent()) return;
+    await program.updatePythonTypes(sources, isCurrent);
+    if (!isCurrent()) return;
+    program.showErrors(result.errors);
+    lastResult = result;
+    publishBuild(result, request, performance.now() - t0);
+    if (!result.success) return;
+    return { isCurrent, scene, kept: input.kept };
+  } catch (error) {
+    if (!isCurrent()) return;
+    clearGeneratedFiles();
+    lastResult = null;
+    updateTabSizes();
+    runBtn.disabled = false;
+    timingSpan.textContent = "Build failed";
+    showFailure(String(error));
+  }
+}
 
-  lastResult = result;
+function publishBuild(result: CompileResult, request: SizeRequest, compileTime: number): void {
+  if (result.success) publishArtifacts(result, request);
+  else clearGeneratedFiles();
+  errorsPre.textContent = result.errors.map((error) => program.errorText(error)).join("\n");
 
+  timingSpan.textContent = `${compileTime.toFixed(1)}ms${result.success ? "" : " (failed)"}`;
+  runBtn.disabled = false;
+  benchBtn.disabled = !result.success;
+  downloadWasmBtn.disabled = !result.success;
+  if (!result.success) showFailure(errorsPre.textContent);
+  else showOutputPanel("preview");
+  updateTabSizes();
+  syncT262FailureAnnotations();
+}
+
+function publishArtifacts(result: CompileResult, request: SizeRequest): void {
   if (result.binary && result.binary.length > 0) {
     treemap.loadBinary(result.binary);
   }
@@ -4241,34 +4215,20 @@ async function compileOnly() {
     wasmFile.binaryData = new Uint8Array(bin);
     annotateHexEditor(bin, wasmData, lineLabels);
   }
-  fileMap.get("output/example.js")!.model.setValue(generateModularOutput(result));
-  updateAstPanel(source);
+  fileMap.get("output/example.js")!.model.setValue(generateModularOutput(result, request));
+  updateAstPanel();
 
   // Mark output files as compiled
   for (const f of files) {
     if (f.folder === "output") f.compiled = true;
   }
 
-  errorsPre.textContent = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`).join("\n");
-
-  timingSpan.textContent = `${compileTime.toFixed(1)}ms${result.success ? "" : " (failed)"}`;
-  runBtn.disabled = false;
-  benchBtn.disabled = !result.success;
-  downloadWasmBtn.disabled = !result.success;
-
-  // Auto-open mod.wat tab on first successful compile
-  if (result.success && !hasCompiledOnce) {
+  if (!hasCompiledOnce) {
     hasCompiledOnce = true;
-    if (!mobileLayoutMedia.matches) {
-      openFileTab(watFile.path);
-    }
+    if (!mobileLayoutMedia.matches) openFileTab(watFile.path);
   }
-
-  showOutputPanel(result.success ? "preview" : "errors");
-
-  // Update tab labels with file sizes
-  updateTabSizes();
-  syncT262FailureAnnotations();
+  // This loads a second compiler and Binaryen, 8 MB compressed: too much for a phone.
+  if (!mobileLayoutMedia.matches) measureOptimizedSize(request);
 }
 
 /** What ends the current run: its program's timers, the reading of its output, and the cycle through its demos. */
@@ -4276,6 +4236,8 @@ let runCleanups: (() => void)[] = [];
 
 /** Ends the current run and starts the list of the next one. A run whose list is no longer the current one is over. */
 function endRun(): (() => void)[] {
+  preview?.stop();
+  preview = undefined;
   runCleanups.forEach((cleanup) => cleanup());
   return (runCleanups = []);
 }
@@ -4285,18 +4247,60 @@ function endRun(): (() => void)[] {
  * (#8059): `page` stands in for `document.body`, plus the browser's clocks and
  * timers. The embedder refuses any other import.
  */
-function instantiateInPlayground(
+async function instantiateInPlayground(
   result: CompileResult,
   page: HTMLElement,
   onStdout: (line: string) => void,
   binary: Uint8Array = result.binary,
+  signal?: AbortSignal,
 ): Promise<StandaloneInstance> {
-  return instantiateStandalone(result, { page, dateNow: () => Date.now(), onStdout }, binary);
+  const device = await deviceFor(result);
+  return instantiateStandalone(result, { page, dateNow: () => Date.now(), device, signal, onStdout }, binary);
 }
 
-async function runOnly() {
-  if (!lastResult) return;
+/** A program for Node has its module already. */
+async function runStored(isCurrent: () => boolean): Promise<void> {
+  let text: string;
+  let panel = "console";
+  lastResult = null;
+  runBtn.disabled = true;
+  try {
+    text = await runNodeProgram(program.entry, program.sources());
+  } catch (error) {
+    text = (error as Error).message;
+    panel = "errors";
+  }
+  if (!isCurrent()) return;
+  timingSpan.textContent = "";
+  runBtn.disabled = false;
+  (panel === "errors" ? errorsPre : consolePre).textContent = text;
+  showOutputPanel(panel);
+}
+
+type BuiltProgram = NonNullable<Awaited<ReturnType<typeof compileOnly>>>;
+
+async function runOnly({ isCurrent, scene, kept }: BuiltProgram) {
+  if (!isCurrent() || !lastResult?.success) return;
   const result = lastResult;
+  if (scene) {
+    if (mobileBottomCollapsed) toggleMobileBottomPanel();
+    showOutputPanel("preview");
+    const print = (text: string) => {
+      if (text) consolePre.textContent = (consolePre.textContent + text).slice(-2000);
+    };
+    try {
+      preview ??= new ScenePreview(previewPanel, scene, print, showFailure);
+      const started = await preview.show(result.binary, kept, isCurrent);
+      if (started && isCurrent()) {
+        preview.notice("");
+        consolePre.textContent = "";
+        print(started.output);
+      }
+    } catch (error) {
+      if (isCurrent()) showFailure(String(error));
+    }
+    return;
+  }
   const cleanups = endRun();
   const isOver = (): boolean => runCleanups !== cleanups;
 
@@ -4314,7 +4318,10 @@ async function runOnly() {
     return;
   }
 
-  const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page");
+  const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page" || id === "mounted-dom");
+  const waiting = new AbortController();
+  cleanups.push(() => waiting.abort());
+  const compileNote = timingSpan.textContent!.replace(/ · .*/, "");
   const lines: string[] = [];
   const log = (line: string): void => {
     if (isOver()) return;
@@ -4324,19 +4331,23 @@ async function runOnly() {
 
   try {
     // This runs the top-level code too (#907).
-    const program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
-    if (isOver()) return program.stop();
-    const wasmExports = program.exports;
-    showOutputPanel(usesPage && typeof wasmExports.main === "function" ? "preview" : "console");
-    cleanups.push(program.stop);
+    if (usesDevice(result)) showOutputPanel("console"); // It prints while it runs.
+    const start = performance.now();
+    const { binary } = result;
+    const instance = await instantiateInPlayground(result, previewPanel as HTMLElement, log, binary, waiting.signal);
+    if (isOver()) return instance.stop();
+    const wasmExports = instance.exports;
+    if (isPythonFile(program.entry)) {
+      timingSpan.textContent = `${compileNote} · ${runNote(result, performance.now() - start)}`;
+    }
+    showOutputPanel(usesPage && hasMain ? "preview" : "console");
+    cleanups.push(instance.stop);
 
-    if (typeof wasmExports.main === "function") {
-      const answer = await (wasmExports.main as () => unknown)();
-      if (answer !== undefined) log(`→ ${typeof answer === "object" ? JSON.stringify(answer) : answer}`);
-    } else if (hasTopLevel) {
-      log("Executed top-level statements during module instantiation.");
-    } else {
-      log("No exported main() found in Wasm module.");
+    if (hasMain) {
+      const answer = await mainAnswer(instance);
+      if (answer !== undefined) log(answer);
+    } else if (lines.length === 0) {
+      log("The program ran and printed nothing.");
     }
 
     // Auto-cycle demos if nextDemo is exported
@@ -4353,9 +4364,9 @@ async function runOnly() {
 }
 
 async function compileAndRun() {
-  await compileOnly();
-  if (!lastResult?.success) return;
-  await runOnly();
+  runOnEdit = true;
+  const built = await compileOnly();
+  if (built) await runOnly(built);
 }
 
 function downloadWasm() {
@@ -4373,28 +4384,21 @@ function downloadWasm() {
 
 // ─── Benchmark ───────────────────────────────────────────────────────────
 
-async function runBenchmark() {
-  // If current source has no bench_* exports, load benchmarks example
-  const src = inputFile.model.getValue();
-  if (!src.includes("bench_")) {
-    const content = await loadBundledExampleSource("examples/benchmarks.ts");
-    if (content == null) {
-      benchBtn.disabled = false;
-      return;
-    }
-    t262Loading = true;
-    setInputSourceModel("examples/benchmarks.ts", normalizeBenchmarkHelperImport(content, "examples/benchmarks.ts"));
-    revealSourceTab();
-    t262SetActive("examples/benchmarks.ts");
-    updateTabLabel("ts-source", "benchmarks.ts", undefined, tabTooltips["ts-source"]);
+async function runBenchmark(): Promise<void> {
+  await compareWithJavaScript().finally(resumeMeasuring);
+}
 
+async function compareWithJavaScript(): Promise<void> {
+  // If current source has no bench_* exports, load benchmarks example
+  if (!program.model(program.entry).getValue().includes("bench_")) {
+    await openExample(benchmarkExample("examples/benchmarks.ts"));
     lastResult = null;
-    t262Loading = false;
   }
   if (!lastResult?.success) {
     await compileOnly();
     if (!lastResult?.success) return;
   }
+  pauseMeasuring();
 
   consolePre.textContent = "";
   showOutputPanel("console");
@@ -4410,22 +4414,17 @@ async function runBenchmark() {
   await yield_();
 
   log("Optimizing WASM with Binaryen…");
-  await yield_();
-  const optResult = await optimizeBinaryAsync(lastResult.binary, { level: 4 });
-  const optimizationStatus = optResult.optimized
+  const compiled = lastResult;
+  const { target } = selectedBackend();
+  const { binary, optimized, warning } = await optimizeInWorker({ binary: compiled.binary, target });
+  const optimizationStatus = optimized
     ? "Binaryen optimization applied."
-    : optResult.warning
-      ? `Binaryen optimization skipped. ${optResult.warning}`
-      : "Binaryen optimization skipped.";
-  if (optResult.optimized) {
-    log("Binaryen optimization applied.");
-  } else {
-    log("Binaryen optimization skipped.");
-  }
+    : `Binaryen optimization skipped. ${warning ?? ""}`.trimEnd();
+  log(optimizationStatus);
 
   // The Wasm side renders nothing: a detached element is its page.
-  const program = await instantiateInPlayground(lastResult, document.createElement("div"), () => {}, optResult.binary);
-  const wasmExports = program.exports as Record<string, Function>;
+  const instance = await instantiateInPlayground(compiled, document.createElement("div"), () => {}, binary);
+  const wasmExports = instance.exports as Record<string, Function>;
 
   // Discover bench_* exports
   const benchNames = Object.keys(wasmExports)
@@ -4442,9 +4441,6 @@ async function runBenchmark() {
   log("Transpiling TS → JS…");
   await yield_();
 
-  const source = inputFile.model.getValue();
-  const moduleBenchmark = isBenchmarkProjectPath(t262ActivePath) || usesBenchmarkHelpers(source);
-
   // Ensure a preview-panel element exists for DOM benchmarks (JS side)
   let tempPreview: HTMLElement | null = null;
   if (!document.getElementById("preview-panel")) {
@@ -4457,22 +4453,7 @@ async function runBenchmark() {
   let jsFuncs: Record<string, Function>;
   let disposeJsModule = () => {};
   try {
-    if (moduleBenchmark) {
-      const loaded = await loadBenchmarkJsFunctions(source, benchNames);
-      jsFuncs = loaded.funcs;
-      disposeJsModule = loaded.dispose;
-    } else {
-      const transpiled = ts.transpileModule(source, {
-        compilerOptions: {
-          target: ts.ScriptTarget.ESNext,
-          module: ts.ModuleKind.ESNext,
-        },
-      });
-      const cleanJs = transpiled.outputText.replace(/^export /gm, "");
-      const returnExpr = "return {" + benchNames.join(",") + "};";
-      const factory = new Function(cleanJs + "\n" + returnExpr); // eslint-disable-line no-new-func
-      jsFuncs = factory();
-    }
+    ({ funcs: jsFuncs, dispose: disposeJsModule } = await loadBenchmarkJsFunctions(benchNames));
   } catch (e) {
     log(`Failed to create JS functions: ${e}`);
     tempPreview?.remove();
@@ -4662,19 +4643,37 @@ mobileLayoutMedia.addEventListener("change", (event) => {
   syncResponsiveEditorOptions();
 });
 
+// ?example=python/primes.py opens one of the examples (#9877).
 // #1327 — Deep-link support: ?t262=<path>&error=<encoded-message>
 // Loads a test262 file by URL path (e.g. ?t262=test/built-ins/Array/from/iter-cstm-ctor.js
 // or ?t262=built-ins/Array/from/iter-cstm-ctor.js) into the input editor and
 // shows the error message (if any) in a banner. Falls through silently if the
 // file can't be fetched — the test262 corpus is large and only files referenced
 // by the JSONL baseline are bundled into the GitHub Pages artifact.
+//
+// #code=<text>&file=<name> opens a program of one file (#10042). Only links on this site start it: anybody can write one.
 async function loadDeepLinkFromUrl(): Promise<boolean> {
+  const linked = linkedProgram(location.hash);
+  if (linked) {
+    const files = Object.entries(linked).map(([name, text]) => [`input/${name}`, text] as const);
+    openProgram(Object.fromEntries(files), files[0]![0]);
+    return !document.referrer || new URL(document.referrer).origin !== location.origin;
+  }
   const params = new URLSearchParams(location.search);
   if (params.get("npm")) {
     if (mobileLayoutMedia.matches) {
       mobileSidebarOpen = true;
       syncMobileSidebar();
     }
+    return false;
+  }
+  const examplePath = params.get("example");
+  if (examplePath) {
+    const example = EXAMPLE_GROUPS.flatMap(({ examples }) => examples).find(
+      ({ entry }) => exampleName(entry) === examplePath,
+    );
+    if (example) await openExample(example);
+    else showT262DeepLinkBanner(`There is no example ${examplePath}`, "warn");
     return false;
   }
   const t262Path = params.get("t262");
@@ -4751,11 +4750,7 @@ function showT262DeepLinkBanner(message: string, tone: "fail" | "warn" | "pass")
 
 // Auto-compile and run on page load (or load test262 deep-link first).
 (async () => {
-  const deepLinked = await loadDeepLinkFromUrl();
-  await compileOnly();
-  if (!deepLinked) {
-    requestAnimationFrame(() => {
-      void runOnly();
-    });
-  }
+  runOnEdit = !(await loadDeepLinkFromUrl());
+  const built = await compileOnly();
+  if (built && runOnEdit) requestAnimationFrame(() => void runOnly(built));
 })();

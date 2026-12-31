@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — Python in the same module</title>
+    <meta
+      name="description"
+      content="A TypeScript program that imports ordinary Python without type annotations, compiled by js2 into one WebAssembly module: edit it, run it, and see what it costs."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../../public/shared/demo.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../../"
+      links='[{"label":"Home","href":"../../"},{"label":"Get Started","href":"../../getting-started/"},{"label":"Conformance","href":"../../benchmarks/report.html"},{"label":"npm Packages","href":"../../npm-compat.html"},{"label":"Downloads","href":"../../packages/"},{"label":"Blog","href":"../../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>Python in the same module</h1>
+      <p>
+        Import a Python file into TypeScript like any other module. js2 compiles both into one small WebAssembly module,
+        without a Python interpreter.
+        <strong>The Python needs no type annotations.</strong>
+      </p>
+    </header>
+
+    <main>
+      <section>
+        <h2>The program</h2>
+        <p>js2 works out the types from the code. Change it and run it here, or open it in the playground.</p>
+        <div id="program"></div>
+      </section>
+
+      <section>
+        <h2>Python in WebAssembly, compared</h2>
+        <p>
+          One round summarizes and smooths 1,000 readings. Cold is the time from the program in memory to the first
+          result, warm is one round of optimized code. Measured in Node, not in your browser.
+        </p>
+        <div id="solutions"></div>
+        <p>
+          js2 and Waspy compile a part of Python, and Waspy needs type annotations for this file. The others bring an
+          interpreter along and run far more of the language.
+        </p>
+      </section>
+
+      <section>
+        <h2>Python and TypeScript together</h2>
+        <p>
+          The same work with the list in TypeScript. Where neither side can notice, js2 hands it to Python without a
+          copy.
+        </p>
+        <div class="actions">
+          <button id="measure" type="button" disabled>Measure in this browser</button>
+          <span id="measure-status" class="facts" role="status"></span>
+        </div>
+        <div id="figures"></div>
+      </section>
+
+      <section>
+        <h2>One method, compiled</h2>
+        <p>Every field has a type, so an instance is a structure, and reading a field is a single instruction.</p>
+        <div id="function"></div>
+      </section>
+
+      <section>
+        <h2>Limits</h2>
+        <ul>
+          <li>
+            An imported file can use functions, classes, lists, dictionaries, strings and numbers, but no packages such
+            as NumPy.
+          </li>
+          <li>
+            Where the code leaves a type open, js2 names the line and asks for an annotation:
+            <code>a + b</code>
+            alone can add numbers or texts.
+          </li>
+          <li>An int is exact up to 2⁵³ − 1. Beyond that the program raises an OverflowError.</li>
+        </ul>
+        <p>
+          <a href="https://github.com/loopdive/js2/blob/main/src/frontend/python/README.md">
+            All that works, and what differs from CPython
+          </a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        The builds and figures are made by
+        <code>scripts/python-import/build.mts</code>
+        in the js2 repository.
+      </p>
+    </footer>
+
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

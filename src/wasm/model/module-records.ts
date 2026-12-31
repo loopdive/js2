@@ -41,6 +41,10 @@ export interface SubTypeDef {
   type: StructTypeDef | ArrayTypeDef | FuncTypeDef;
 }
 export interface FieldDef {
+  /** An immutable pending function argument that can carry the stored source text until it reaches the function bag. */
+  keepsSourceText?: true;
+  /** A collection size slot identifies the carrier and the location of its private list for evaluated startup. */
+  weakCollectionList?: number;
   name: string;
   type: ValType;
   mutable: boolean;
@@ -95,6 +99,31 @@ export interface LiteralStringEqualitySlots {
   readonly hashedString: TypeHandle;
 }
 
+/** The concatenation of a Prepared program for a backend whose texts do not grow in shared data. */
+export interface CopyingConcatSlots {
+  readonly batches?: readonly {
+    readonly handle: FuncHandle;
+    readonly locals: LocalDef[];
+    readonly body: NeutralInstr[];
+  }[];
+  readonly strTypeIdx: TypeHandle;
+  readonly anyStrTypeIdx: TypeHandle;
+  readonly consStrTypeIdx: TypeHandle;
+  readonly concat: FuncHandle;
+  readonly locals: LocalDef[];
+  readonly body: NeutralInstr[];
+}
+
+/** (#8853) What a pass over the texts of a finished Prepared program has to know about its functions. */
+export interface ProgramTextSlots {
+  /** The functions that make the texts too long for a constant. */
+  readonly oversized: readonly { readonly make: FuncHandle; readonly text: string }[];
+  /** The function whose last argument is the source text that a new function object keeps. */
+  readonly keepSourceText?: FuncHandle;
+  /** (#10258) The functions that make an error of the message that is their first argument. */
+  readonly makeError: readonly FuncHandle[];
+}
+
 /** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
  * these slots around calls, including exceptional exits. Unscoped writers publish
  * values for subsequent calls and must retain that effect. */
@@ -108,6 +137,13 @@ export interface InvocationContextSlots {
   constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
+  /**
+   * Helpers that set the count and the further arguments for the direct call that follows. Its callee takes both and
+   * leaves -1 and null, and the reader of the count traps on -1: nobody reads the state after a call.
+   */
+  publishers?: readonly FuncHandle[];
+  /** Helpers with which the callee reads the further arguments, before the reader of the count takes the state. */
+  extrasReaders?: readonly FuncHandle[];
   /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
   sourceMethods?: {
     readonly undefinedGlobal: number;
@@ -182,6 +218,12 @@ export interface WasmFunction<I = Instr> {
   locals: LocalDef[];
   body: I[];
   exported: boolean;
+  /** The locals and the body in their final encoding, in place of the other two. */
+  code?: Uint8Array;
+  /** (#10017) Lowered from source: a function of the program, or one that the runtime has in JavaScript. */
+  ofProgram?: true;
+  /** (#9566) It runs the passes of a loop from its first parameter to its second. Several threads may each run some. */
+  runsLoopPasses?: true;
 }
 
 export interface TagDef {
@@ -199,12 +241,18 @@ export type ImportDesc =
   | { kind: "func"; typeIdx: TypeHandle }
   | { kind: "table"; elementType: string; min: number; max?: number }
   | { kind: "global"; type: ValType; mutable: boolean }
-  | { kind: "memory"; min: number; max?: number }
+  | ({ kind: "memory" } & MemoryDef)
   | { kind: "tag"; typeIdx: TypeHandle };
 
 export interface WasmExport {
   name: string;
   desc: { kind: "func" | "table" | "memory" | "global" | "tag"; index: number };
+}
+export interface MemoryDef {
+  min: number;
+  max?: number;
+  /** (#9566) Several threads may use it. It needs a `max`. */
+  shared?: true;
 }
 export interface Table {
   elementType: string;
