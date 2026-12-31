@@ -26,6 +26,10 @@ function opensslFailure(number, library, reason, prefix = "") {
   return failure(Object.assign(error, { library, reason }), code);
 }
 
+/** OpenSSL's refusal of a key that cannot do what is asked. */
+const notForKeys = () =>
+  opensslFailure("03000096", "digital envelope routines", "operation not supported for this keytype", "EVP_");
+
 /** Throws that js2 lacks `name`. */
 function lacking(name) {
   const holder = {};
@@ -33,4 +37,4 @@ function lacking(name) {
   holder[name]();
 }
 
-module.exports = { bytesOf, encoded, failure, lacking, opensslFailure };
+module.exports = { bytesOf, encoded, failure, lacking, notForKeys, opensslFailure };

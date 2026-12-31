@@ -258,6 +258,13 @@ export class ProgramFlow implements Machine {
     return this.#lookUp(of, key, at, NONE, self);
   }
 
+  owned(of: Known, key: Key, at: ts.Node): Known {
+    const { types, open } = keep(of, (type) => typeof type === "string");
+    const own = (object: AbstractObject): Known =>
+      this.#lookUp(only(object), key, at, UNDEFINED, undefined, object.inherited());
+    return join(this.read({ types, open }, key, at), UNDEFINED, ...objectsOf(of).map(own));
+  }
+
   elements(of: Known, at: ts.Node): Known {
     return join(this.#lookUp(of, INDEX, at, NONE), ...objectsOf(of).map((object) => object.iterated));
   }

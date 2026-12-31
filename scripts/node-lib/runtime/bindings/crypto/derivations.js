@@ -6,30 +6,10 @@ const { requireDigest, digestNamed } = library.internalBinding("crypto/digests")
 const { bytesOf, failure } = library.internalBinding("crypto/bytes");
 const { left } = library.internalBinding("cryptography/block-hasher");
 const { Hmac } = library.internalBinding("cryptography/hmac");
+const { pbkdf2 } = library.internalBinding("cryptography/pbkdf2");
 const { Job } = library.internalBinding("crypto/jobs");
 
 const noBits = () => new Error("Deriving bits failed");
-
-function pbkdf2(make, password, salt, iterations, length) {
-  const key = new Uint8Array(length);
-  const code = Hmac.of(make, password);
-  const salted = code.copy();
-  salted.update(salt);
-  for (let at = 0, block = 1; at < length; at += code.size, block++) {
-    const first = salted.copy();
-    first.update(new Uint8Array([block >>> 24, block >>> 16, block >>> 8, block]));
-    let last = first.finish();
-    const sum = last.slice();
-    for (let round = 1; round < iterations; round++) {
-      const next = code.copy();
-      next.update(last);
-      last = next.finish();
-      for (let index = 0; index < sum.length; index++) sum[index] ^= last[index];
-    }
-    key.set(sum.subarray(0, length - at), at);
-  }
-  return key;
-}
 
 function hkdf(make, secret, salt, info, length) {
   const key = new Uint8Array(length);

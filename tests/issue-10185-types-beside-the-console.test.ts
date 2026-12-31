@@ -58,16 +58,27 @@ describe("#10185 the part of the console library for objects that print themselv
     `const { for: make } = Symbol;`,
     `const make = Symbol.for;`,
     `const make = (name, symbol) => symbol(name); make("a", Symbol.for);`,
+    `let make; ({ for: make } = Symbol);`,
+    `const { for: make } = Symbol.iterator.constructor;`,
+    `const { ["for"]: make } = globalThis["Sym" + "bol"];`,
+    `const { for: make } = Symbol.valueOf();`,
+    `const make = Symbol("x").constructor, k = "for"; make[k]("a");`,
+    `const S = Symbol.iterator.constructor, k = "for"; S[k]("a");`,
+    `const S = globalThis.Symbol, k = "for"; S[k]("a");`,
+    `const key = Reflect.get(Symbol, "for")("a");`,
   ])("is in a program with %s", (code) => {
     expect(has(code)).toBe(true);
   });
 
-  it.each([`const key = Symbol.for("react.element");`, `const text = "waiting for x";`, `for (const key of [1]) key;`])(
-    "is not in one with %s",
-    (code) => {
-      expect(has(code)).toBe(false);
-    },
-  );
+  it.each([
+    `const key = Symbol.for("react.element");`,
+    `const text = "waiting for x";`,
+    `for (const key of [1]) key;`,
+    `const words = { for: 99, from: Symbol.iterator }, list = ["for", "keyFor"], is = list[0] === "for";`,
+    `const key = typeof Symbol === "function" ? Symbol("a") : Symbol.iterator;`,
+  ])("is not in one with %s", (code) => {
+    expect(has(code)).toBe(false);
+  });
 });
 
 describe("#10185 the audit of what a file changes", () => {
