@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
+import { forgetMuchCode, forgettingCode, seek } from "../../../wasm/physical/code-columns.js";
 import {
   type Packed,
   type PackedCode,
@@ -86,7 +86,10 @@ function runPasses<M extends ClosedProjection>(
   request: PropertyReadTrainingRequest<Packed<M>> | undefined,
   options: PassOptions,
 ): Packed<M> {
-  const pack = (module: M) => packModule(module, keepsPositions, "neutral");
+  const pack = (module: M) => {
+    forgetMuchCode();
+    return packModule(module, keepsPositions, "neutral");
+  };
   const mod = copyRealms(program);
   const closed = internalGcCarriers(mod);
   if (closed === mod) {
@@ -111,17 +114,21 @@ function runPasses<M extends ClosedProjection>(
     ...request,
     fingerprint: (baseline: Packed<M>) => request.fingerprint(finish(baseline)),
   };
+  const lifted = liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile);
+  forgetMuchCode();
   const projected = fusePropertyReads(
     mod,
-    liftInvocationContext(realm ? markBuiltinReads(closed, realm) : closed, targetProfile),
+    lifted,
     pack,
     populate,
     training,
-    (fused, onProject) =>
-      stepsInColumns(fused, (packed) => {
+    (fused, onProject) => {
+      forgetMuchCode();
+      return stepsInColumns(fused, (packed) => {
         const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
         return specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
-      }),
+      });
+    },
     options,
     targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,
     // Profiled method inlining may introduce type-indexed blocks with multiple results.
