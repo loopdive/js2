@@ -5,6 +5,7 @@ import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, 
 
 /** `takesObjects`: a parameter without a type takes any object. */
 export function requireTypedFunction(definition: FunctionDefinition, takesObjects: boolean): void {
+  if (definition.isAsync) refuse("async functions require evaluated Python", definition);
   refuseDecorators(definition);
   for (const { rest, standard, annotation, name, position } of definition.parameters) {
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
@@ -36,6 +37,8 @@ export function requireExceptionClass(definition: ClassDefinition): void {
 }
 
 function requireMember(statement: Statement): void {
+  if (statement.kind === "function" && !statement.parameters.length)
+    refuse(`the method '${statement.name}' needs a parameter for the instance`, statement);
   if (statement.kind === "assign") refuse("a value of the class itself is not supported", statement);
   const isMember = ["function", "declaration", "pass"].includes(statement.kind);
   const isText = statement.kind === "expression" && statement.value.kind === "str";
@@ -45,7 +48,14 @@ function requireMember(statement: Statement): void {
 export const typeOfParameter = (parameter: Parameter): NonNullable<Parameter["annotation"]> =>
   parameter.annotation ?? refuse(`the parameter '${parameter.name}' needs a type`, parameter);
 
-function refuseDecorators({ decorators }: { readonly decorators?: readonly Node[] }): void {
+function refuseDecorators({
+  decorators,
+  typeParameters,
+}: {
+  readonly decorators?: readonly Node[];
+  readonly typeParameters?: readonly Node[];
+}): void {
+  if (typeParameters) refuse("type parameters require evaluated Python", typeParameters[0]!);
   if (decorators?.length) refuse("decorators are not supported", decorators[0]!);
 }
 

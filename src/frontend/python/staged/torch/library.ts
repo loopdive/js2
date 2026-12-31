@@ -40,7 +40,7 @@ def device_count():
 
 export const TORCH: StagedLibrary = {
   modules: new Map([
-    ["torch", TENSORS + FUNCTIONS],
+    ["torch", TENSORS + FUNCTIONS + "\nfrom torch.backends import cudnn as _cudnn\n"],
     ["torch.accelerator", ACCELERATOR],
     ["torch.cuda", CUDA],
     ["torch._gradients", GRADIENTS],

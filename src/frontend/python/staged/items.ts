@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `object[index]`, and what an assignment can name. */
+import { subscriptType } from "./generics.js";
 import { indexIn, placesOf, position } from "./indices.js";
 import { bufferItem, writeBuffer } from "./buffers.js";
 import { refuse } from "../diagnostics.js";
@@ -40,6 +41,7 @@ import {
 } from "./values.js";
 
 export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): Value {
+  if (object.kind === "generic" || isType(object)) return subscriptType(run, object, given, at);
   const index = object.kind === "instance" || object.kind === "dict" ? given : indexIn(run, given, at);
   switch (object.kind) {
     case "range":
@@ -60,20 +62,25 @@ export function itemOf(run: Evaluator, object: Value, given: Value, at: Node): V
     }
     case "dict":
       if (index.kind === "dynamic") return fromDict(run, object, index, at);
-      return object.cells.get(keyName(index, at)) ?? missingKey(run, index, at);
-    case "annotation":
-      return object;
-    case "builtin":
-      if (isType(object)) return { kind: "annotation", name: object.name };
-      break;
-    case "class":
-      return { kind: "annotation", name: object.name };
+      return object.cells.get(keyName(index, at)) ?? missingItem(run, object, index, at);
     case "instance": {
       const own = run.special(object, "__getitem__", [index], at);
       if (own) return own;
+      if (object.sequenceValue) return itemOf(run, object.sequenceValue, index, at);
     }
   }
   return refuse(`'${typeName(object)}[${typeName(index)}]' is not supported`, at);
+}
+
+export function missingItem(run: Evaluator, dict: DictObject, key: Value, at: Node): Value {
+  const factory = dict.factory?.get("default_factory");
+  if (!factory || factory.kind === "none") return missingKey(run, key, at);
+  const item = run.call(factory, { values: [], keywords: new Map() }, at);
+  // Recursive factories can install a value while resolving the same key.
+  const current = dict.cells.get(keyName(key, at));
+  if (current) return current;
+  enter(dict, key, item, at, run.heap);
+  return item;
 }
 
 function itemOfSequence(run: Evaluator, object: Sequence, index: Value, at: Node): Value {
@@ -140,7 +147,10 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
   }
   const index = object.kind === "list" ? indexIn(run, given, at) : given;
   if (object.kind === "list") {
-    if (index.kind === "slice") refuse("an assignment to a part of a list is not supported", at);
+    if (index.kind === "slice") {
+      changeSlice(run, object, index, at, value);
+      return;
+    }
     if (index.kind === "dynamic" || !object.known) {
       const list = madeLater(run, object, at);
       const { residual } = run;
@@ -155,8 +165,43 @@ export function setItem(run: Evaluator, object: Value, given: Value, value: Valu
   } else if (object.kind === "dict") {
     if (index.kind === "dynamic") setInDict(run, object, index, value, at);
     else enter(object, index, value, at, run.heap);
-  } else if (!run.special(object, "__setitem__", [index, value], at))
+  } else if (!run.special(object, "__setitem__", [index, value], at)) {
+    if (object.kind === "instance" && !object.type.isFromLibrary)
+      raise("TypeError", `'${object.type.name}' object does not support item assignment`, at);
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
+  }
+}
+
+/** Materialize the replacement before changing the list, including assignments from itself. */
+export function changeSlice(run: Evaluator, list: ListObject, index: Slice, at: Node, value?: Value): void {
+  const prior = list.known ?? refuse("changing a list slice requires known items", at);
+  const [start, stop, step] = placesOf(index, prior.length, at);
+  const replacement = value ? run.iterate(value, at) : [];
+  const items = list.known!;
+  if (step === 1) {
+    const end = Math.max(start, stop);
+    run.heap.set(list.cells, "items", tuple([...items.slice(0, start), ...replacement, ...items.slice(end)]));
+    return;
+  }
+  const count = Math.max(0, Math.ceil((stop - start) / step));
+  if (value && replacement.length !== count)
+    raise(
+      "ValueError",
+      `attempt to assign sequence of size ${replacement.length} to extended slice of size ${count}`,
+      at,
+    );
+  if (!value) {
+    const keep = items.filter((_, i) => {
+      const k = (i - start) / step;
+      return !Number.isInteger(k) || k < 0 || k >= count;
+    });
+    run.heap.set(list.cells, "items", tuple(keep));
+  } else
+    run.heap.change(list, (data) =>
+      replacement.forEach((v, i) => {
+        data[start + i * step] = v;
+      }),
+    );
 }
 
 export { indexOf, position } from "./indices.js";

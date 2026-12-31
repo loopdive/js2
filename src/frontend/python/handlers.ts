@@ -19,6 +19,7 @@ type LowerNested = (statements: readonly Statement[]) => void;
 
 export function guarded(body: PythonBody, statement: StatementOf<"try">, lower: LowerNested): void {
   const { last, handlers, otherwise } = statement;
+  if (handlers[0]?.star) refuse("'except*' requires evaluated Python", statement);
   body.forget(assignedNames([statement]).locals);
   if (settled(body, statement, lower)) return;
   if (!body.module.canHandle && isOwnCode(body.module.name) && !statement.handlers.length) {
