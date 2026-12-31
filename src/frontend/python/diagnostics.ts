@@ -23,6 +23,9 @@ export class PythonCompileError extends Error {
   }
 }
 
+/** What a lambda of the program cannot do with the values that it gets: its own place says more than that of the call. */
+export class LambdaCompileError extends PythonCompileError {}
+
 /** A grammar error is catchable by Python's compile(), unlike a missing compiler feature. */
 export class PythonSyntaxError extends PythonCompileError {
   constructor(

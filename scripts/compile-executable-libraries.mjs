@@ -11,17 +11,27 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { wholeIntlLibraryText } from "../src/compiler/intl-library.ts";
+import { TEMPORAL_LIBRARY } from "../src/compiler/temporal-library.ts";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.ts";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.ts";
-import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARIES } from "./lib/executable-libraries.mjs";
+import { EXECUTABLE_IMAGES, EXECUTABLE_LIBRARY } from "./lib/executable-libraries.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 
 const [folder, only] = process.argv.slice(2);
-const libraries = { ...EXECUTABLE_IMAGES, ...EXECUTABLE_LIBRARIES };
+const names = [...Object.keys(EXECUTABLE_IMAGES), EXECUTABLE_LIBRARY.name];
+
+async function textOf(name) {
+  if (name !== EXECUTABLE_LIBRARY.name) return EXECUTABLE_IMAGES[name].text;
+  const [{ text }] = await wholeRealmLibraries({ TEMPORAL_LIBRARY, wholeIntlLibraryText });
+  return text;
+}
+
 if (only) {
   setPreparedValidation(false);
-  writeFileSync(join(folder, only), await compileRealmLibrary(libraries[only].text));
+  writeFileSync(join(folder, only), await compileRealmLibrary(await textOf(only)));
 } else {
   mkdirSync(folder, { recursive: true });
   const command = [...process.execArgv, fileURLToPath(import.meta.url), folder];
-  await Promise.all(Object.keys(libraries).map((name) => promisify(execFile)(process.execPath, [...command, name])));
+  await Promise.all(names.map((name) => promisify(execFile)(process.execPath, [...command, name])));
 }

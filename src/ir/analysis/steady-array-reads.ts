@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9074, ADR-0023 decision B) The loops that only read:
+ * (#9074, ADR-0023 decision B) The arrays that a loop holds:
  *
  *     for (let i = 0; i < a.length; i++) s += a[i] * b[i];
  *
- * As long as nothing in the loop writes to an object or calls anything, a dense array stays the same dense array, so one
- * test in front of the loop decides about all its reads. And the loop may be left and begun again at any point: no one
- * has seen what it did.
+ * As long as nothing in the loop writes to an object or calls code that might, a dense array stays the same dense array,
+ * and a typed array keeps its buffer, its window and its length (#9680). So one test in front of the loop decides about
+ * all its reads. And the loop may be left and begun again at any point: no one has seen what it did.
+ *
+ * (#9680) A loop that writes elements too cannot begin again. So each of its arrays has to be a typed array, which takes
+ * any Number at any index, and reads must do with a NaN for an element it lacks (`lacking-elements.ts`).
  */
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import type { IrInstr, IrInstrGlobalGet, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
@@ -27,6 +30,13 @@ export interface SteadyArrays {
   readonly sources: ReadonlyMap<IrValueId, SteadySource>;
   /** By the value a read answers. */
   readonly reads: ReadonlyMap<IrValueId, ArrayRead>;
+  /** The writes of elements. An array that is written has to be a typed array, whose writes no one can see. */
+  readonly writes: ReadonlyMap<IrInstr, ArrayWrite>;
+}
+
+export interface ArrayWrite extends ArrayRead {
+  readonly index: IrValueId;
+  readonly value: IrValueId;
 }
 
 /** What a function says about its values. */
@@ -35,33 +45,32 @@ export interface Definitions {
   readonly types: ReadonlyMap<IrValueId, IrType>;
 }
 
-/** The arrays that the loop with the instructions `instrs` reads, if every member read of it may be one of an array. */
+/** The arrays that the loop with the instructions `instrs` reads and writes, if every member access may be one of an array. */
 export function steadyArraysOf(instrs: readonly IrInstr[], { defs, types }: Definitions): SteadyArrays | undefined {
   const inside = new Set(instrs);
   const written = new Set(instrs.flatMap((instr) => (instr.kind === "slot.write" ? instr.slotIndex : [])));
+  const sourceOf = (array: IrValueId): { name: IrValueId | string; instr: SteadySource } | undefined => {
+    const def = defs.get(array);
+    return def && inside.has(def) ? variableRead(def, (slot) => written.has(slot)) : { name: array, instr: array };
+  };
   const nameOf = new Map<IrValueId | string, IrValueId>();
   const sources = new Map<IrValueId, SteadySource>();
   const reads = new Map<IrValueId, ArrayRead>();
+  const writes = new Map<IrInstr, ArrayWrite>();
   for (const instr of instrs) {
-    if (instr.kind !== "dyn.member_get") continue;
+    if (instr.kind !== "dyn.member_get" && instr.kind !== "dyn.member_set") continue;
     const { recv, key } = instr;
-    const def = defs.get(recv);
-    let variable: IrValueId | string = recv;
-    let source: SteadySource = recv;
-    if (def && inside.has(def)) {
-      const read = variableRead(def, (slot) => written.has(slot));
-      if (!read) return undefined;
-      variable = read.name;
-      source = read.instr;
-    }
+    const source = sourceOf(recv);
     const isLength = isLengthKey(key, defs);
-    if (!isLength && numberInBox(key, types, defs) === undefined) return undefined;
-    const array = nameOf.get(variable) ?? recv;
-    nameOf.set(variable, array);
-    if (!sources.has(array)) sources.set(array, source);
-    reads.set(instr.result!, { array, index: isLength ? undefined : key });
+    if (!source) return undefined;
+    if (isLength ? instr.kind === "dyn.member_set" : numberInBox(key, types, defs) === undefined) return undefined;
+    const array = nameOf.get(source.name) ?? recv;
+    nameOf.set(source.name, array);
+    if (!sources.has(array)) sources.set(array, source.instr);
+    if (instr.kind === "dyn.member_set") writes.set(instr, { array, index: key, value: instr.value });
+    else reads.set(instr.result!, { array, index: isLength ? undefined : key });
   }
-  return reads.size > 0 ? { sources, reads } : undefined;
+  return sources.size > 0 ? { sources, reads, writes } : undefined;
 }
 
 /** What `instr` reads, and by which name to know it again, if it reads a variable that is not `written`. */

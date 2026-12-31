@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Python's built-in functions and those of `math`. */
+/** Python's built-in functions. */
 import type { IrValueId } from "../../ir/core/nodes.js";
-import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { askAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { textConstant } from "./constants.js";
+import { numberConstant, textConstant } from "./constants.js";
 import { joined, lengthOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { askFormats } from "./formats.js";
-import { MATH_MODULE } from "./library.js";
 import { numberCallError } from "./number-calls.js";
 import { numericMethod } from "./special-methods.js";
 import { asFloat, floatConstant, intConstant, numberOf, rangeOf } from "./numbers.js";
@@ -22,14 +20,6 @@ import { adapted } from "./unions.js";
 
 type Args = readonly PythonValue[];
 type Builtin = (body: PythonBody, args: Args, at: Expression) => PythonValue;
-
-/** A function of exactly one number. */
-const ofNumber =
-  (name: string, call: (body: PythonBody, value: PythonValue) => PythonValue): Builtin =>
-  (body, [value, ...more], at) =>
-    value && !more.length && isNumeric(value.type)
-      ? call(body, numberOf(body, value))
-      : refuse(`${name} takes one number`, at);
 
 /** A function of exactly one value. */
 const ofValue =
@@ -70,7 +60,7 @@ const toInt: Builtin = (body, args, at) => {
 
 const toFloat: Builtin = (body, args, at) => {
   const [value] = args;
-  if (!value) return { type: "float", id: floatConstant(body, 0) };
+  if (!value) return numberConstant(body, 0);
   if (value.type === "str") return body.callPrelude("_float_of_text", value);
   const scalar = numericMethod(body, value, "float", at) ?? value;
   return isNumeric(scalar.type) ? asFloat(body, scalar) : askAny(body, "_to_float", args, at);
@@ -144,19 +134,18 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
     const value = shortInteger(body, given);
     return value.type === "int" ? body.callPrelude("_chr", value) : refuse("chr takes one int", at);
   }),
-  abs: ofInteger(
-    sizeOfInteger,
-    ofNumber("abs", (body, value) => {
-      const id = body.builder.emitUnary("f64.abs", value.id, F64);
-      if (value.type === "float") return { type: "float", id };
-      const { min, max } = rangeOf(value);
-      return {
-        type: "int",
-        id,
-        range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
-      };
-    }),
-  ),
+  abs: ofInteger(sizeOfInteger, (body, [given, ...more], at) => {
+    if (!given || more.length || !isNumeric(given.type)) return refuse("abs takes one number", at);
+    const value = numberOf(body, given);
+    const id = body.builder.emitUnary("f64.abs", value.id, F64);
+    if (value.type === "float") return { type: "float", id };
+    const { min, max } = rangeOf(value);
+    return {
+      type: "int",
+      id,
+      range: { min: Math.max(0, min, -max), max: Math.max(-min, max) },
+    };
+  }),
   round: ofShortNumber((body, [value, places, ...more], at) => {
     if (!value || more.length || !isNumeric(value.type) || (places && places.type !== "int"))
       return refuse("round takes a number and an int", at);
@@ -173,84 +162,10 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
   max: extreme("max", ">"),
 };
 
-/** A function of `math` that takes every number, as JavaScript's function of the name does. */
-const ofFloats =
-  (name: "atan" | "atan2" | "cos" | "sin" | "tan", count = 1): Builtin =>
-  (body, args, at) => {
-    if (args.length !== count || !args.every(({ type }) => isNumeric(type)))
-      return refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
-    const numbers = args.map((value) => numberOf(body, value).id);
-    return { type: "float", id: body.builder.emitIntrinsic(`math.${name}`, numbers) };
-  };
-
-/** The same for one that takes no infinite angle: there it has no number to give, which Python reports. */
-const ofAngle =
-  (name: "cos" | "sin" | "tan"): Builtin =>
-  (body, args, at) => {
-    const { builder } = body;
-    const result = ofFloats(name)(body, args, at);
-    const size = builder.emitUnary("f64.abs", numberOf(body, args[0]!).id, F64);
-    body.failIf(builder.emitBinary("f64.eq", size, floatConstant(body, Infinity), irBool()), "_math_domain_error");
-    return result;
-  };
-
-/** One that is written in Python (`math-code.ts`). */
-const written =
-  (name: string, count = 1): Builtin =>
-  (body, args, at) =>
-    args.length === count && args.every(({ type }) => isNumeric(type))
-      ? body.callLibrary(
-          MATH_MODULE,
-          name,
-          args.map((value) => numberOf(body, value)),
-          at,
-        )!
-      : refuse(`math.${name} takes ${count === 1 ? "one number" : "two numbers"}`, at);
-
-const [LOG, LOG_TO] = [written("log"), written("_log_to", 2)];
-
-const MATH: Readonly<Record<string, Builtin>> = {
-  acos: written("acos"),
-  ceil: written("ceil"),
-  exp: written("exp"),
-  fabs: written("fabs"),
-  isfinite: written("isfinite"),
-  isnan: written("isnan"),
-  isinf: written("isinf"),
-  copysign: written("copysign", 2),
-  log: (body, args, at) => (args.length === 2 ? LOG_TO : LOG)(body, args, at),
-  log2: written("log2"),
-  sin: ofAngle("sin"),
-  cos: ofAngle("cos"),
-  tan: ofAngle("tan"),
-  atan: ofFloats("atan"),
-  atan2: ofFloats("atan2", 2),
-  sqrt: ofNumber("math.sqrt", (body, value) => {
-    const { builder } = body;
-    body.failIf(builder.emitBinary("f64.lt", value.id, floatConstant(body, 0), irBool()), "_math_domain_error");
-    return { type: "float", id: builder.emitUnary("f64.sqrt", value.id, F64) };
-  }),
-  floor: ofNumber("math.floor", (body, value) =>
-    value.type === "int" ? value : body.callPrelude("_floor_of_float", value),
-  ),
-};
-
-export interface LibraryModule {
-  readonly functions: Readonly<Record<string, Builtin>>;
-  /** Its variables, each a `float`. */
-  readonly constants: Readonly<Record<string, number>>;
-}
-
-/** The modules a program can import. */
-export const LIBRARY: Readonly<Record<string, LibraryModule>> = {
-  math: { functions: MATH, constants: { pi: Math.PI, tau: 2 * Math.PI, e: Math.E, inf: Infinity, nan: NaN } },
-};
-
 export const builtin = (name: string): Builtin | undefined =>
   Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : undefined;
 
 export function print(body: PythonBody, args: Args, keywords: ReadonlyMap<string, PythonValue>, at: Expression): void {
-  const { builder } = body;
   for (const [name, { type }] of keywords)
     if ((name !== "sep" && name !== "end") || (type !== "str" && type !== OBJECT))
       refuse(`print with '${name}' is not supported`, at);

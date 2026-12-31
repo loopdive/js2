@@ -1833,6 +1833,7 @@ function bufferRows(
       ...familyPrototype(owner, {}, prototype),
       identityOnly: keys,
       initialStringKeys: keys,
+      ...(owner === "TypedArray" ? { guarded: ["length"] } : {}),
     },
     ...[...BUFFER_ACCESSORS[owner], ...NAMED_BUFFER_ACCESSORS[owner]].map((accessorName) =>
       accessorFunction(
@@ -1903,6 +1904,9 @@ function elementArrayRows(element: keyof typeof ELEMENT_SIZE): NativeRealmIntrin
         ...methodProperties(`${name}.prototype`, methods),
       ]),
       prototype: TYPED_ARRAY_PROTOTYPE_ID,
+      // (#9680) What a TypedArray's `length` relies on is that this object has none. A realm marks an object for a property
+      // it holds, and it always holds this one.
+      guarded: ["BYTES_PER_ELEMENT"],
     },
     ...members(`${name}.prototype`, methods),
     ...members(name, statics),

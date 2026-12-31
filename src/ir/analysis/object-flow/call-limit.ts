@@ -25,6 +25,11 @@ export class CallLimit {
     return this.followsKeys;
   }
 
+  /** What the caller wants is known. Only an audit says so, which never asks `followKey` and so is not run again. */
+  end(): void {
+    this.left = 0;
+  }
+
   /** Whether another analysis, which does not follow such keys, may reach its end. */
   get endedByKeys(): boolean {
     return this.#isShort && this.left <= 0;
