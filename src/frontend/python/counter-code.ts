@@ -29,7 +29,11 @@ def total(d):
     return sum(d.values())
 
 def elements(d):
-    for key, count in d.items():
+    # Python asks for the entries now, not with the first element.
+    return _repeated(_items(d, 1))
+
+def _repeated(items):
+    for key, count in items:
         for _ in range(count):
             yield key
 
@@ -53,30 +57,21 @@ def _same_counts(left, right) -> bool:
     return True
 
 def _sum(left, right):
-    result = _empty_like(left)
-    for key, count in left.items():
-        _note_count(result, key, count + _count_of(right, key))
-    for key, count in right.items():
-        if not _contains(left, key):
-            _note_count(result, key, count)
-    return result
+    return _combined(left, right, lambda one, other: one + other)
 
 def _difference(left, right):
-    result = _empty_like(left)
-    for key, count in left.items():
-        _note_count(result, key, count - _count_of(right, key))
-    for key, count in right.items():
-        if not _contains(left, key):
-            _note_count(result, key, 0 - count)
-    return result
+    return _combined(left, right, lambda one, other: one - other)
 
 def _union(left, right):
+    return _combined(left, right, lambda one, other: max(one, other))
+
+def _combined(left, right, combine):
     result = _empty_like(left)
     for key, count in left.items():
-        _note_count(result, key, max(count, _count_of(right, key)))
+        _note_count(result, key, combine(count, _count_of(right, key)))
     for key, count in right.items():
         if not _contains(left, key):
-            _note_count(result, key, count)
+            _note_count(result, key, combine(0, count))
     return result
 
 def _intersection(left, right):

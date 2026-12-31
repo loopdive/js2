@@ -38,7 +38,12 @@ export function classCall(
   const wanted = wantedAs("defaultdict", expected, at);
   if (!entries) return newDefaultDict(body, factory, wanted, at);
   const values = entriesFrom(body, entries, wanted);
-  return filled(body, newDefaultDict(body, factory, wanted ?? typeOfEntries(body, name, values, at), at), values, at);
+  return filled(
+    body,
+    newDefaultDict(body, factory, wanted ?? typeOfEntries(body, "defaultdict", values, at), at),
+    values,
+    at,
+  );
 }
 
 /** `dict(…)`; undefined for another call. */

@@ -7,7 +7,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
 import { isMissing, isOptionalValue, NONE, unboxed } from "./optionals.js";
 import type { Node } from "./syntax.js";
-import { nameOfType } from "./type-names.js";
+import { fullNameOf, nameOfType } from "./type-names.js";
 import { isAny } from "./unions.js";
 
 /** What raises Python's error in the prelude: for `<` and its siblings, and for arithmetic. */
@@ -45,5 +45,6 @@ export function raiseForOperator(
   [left, right]: readonly [PythonValue, PythonValue],
   at: Node,
 ): void {
-  body.runPrelude(failure, textConstant(body, operator), nameOfType(body, left, at), nameOfType(body, right, at));
+  const name = (value: PythonValue): PythonValue => nameOfType(body, value, at, fullNameOf);
+  body.runPrelude(failure, textConstant(body, operator), name(left), name(right));
 }

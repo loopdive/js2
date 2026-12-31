@@ -15,6 +15,22 @@ it.each([
     "class A: pass\nd: defaultdict[str, A] = defaultdict(A)",
     /a class of Python such as/,
   ],
+  [
+    "a constant that raises an exception",
+    "d: defaultdict[str, int] = defaultdict(lambda: 1 // 0)",
+    /a constant or empty/,
+  ],
+  [
+    "a class for optional values",
+    "d: defaultdict[str, int | None] = defaultdict(int)",
+    /needs a lambda with a constant/,
+  ],
+  ["counts of another type", 'Counter({"a": True})', /counts of type bool/],
+  [
+    "the entries of an Any",
+    'import json\nfrom typing import Any\na: Any = json.loads("{}")\nCounter(a)',
+    /line 5, .*the entries of a value of type Any/,
+  ],
   ["a count that is no integer", 'c = Counter("a")\nc["a"] = 1.5', /of type int, not float/],
   ["counts as keyword arguments", "Counter(a=1)", /has no parameter 'a'/],
   [

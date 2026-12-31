@@ -5,7 +5,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { callCounterMethod, isMethodOfCounter } from "./counters.js";
 import { defaultDictCalls } from "./default-dictionaries.js";
 import { dictCalls, type DictValue, type ViewKind } from "./dictionaries.js";
-import { entriesFrom, filled } from "./dictionary-entries.js";
+import { updateDict } from "./dictionary-entries.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric } from "./generic.js";
 import { DICTIONARIES_MODULE, internalCalls } from "./library.js";
@@ -31,8 +31,9 @@ export function callDictMethod(
   }
   if (!METHODS.has(name)) refuse(`the method '${name}' of ${type} is not supported`, at);
   const [key, more] = at.args;
-  if (name === "update" && key && !more) {
-    filled(body, dict, entriesFrom(body, key, type), key);
+  if (name === "update") {
+    if (more) refuse(`update() takes at most 1 argument, not ${at.args.length}`, at);
+    if (key) updateDict(body, dict, key);
     return undefined;
   }
   const generic = body.module.library(DICTIONARIES_MODULE)!.generic(name)!;

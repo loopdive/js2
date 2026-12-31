@@ -147,15 +147,16 @@ end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are 
 
 `dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
 What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples and unions of these.
-Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary of the same type, `copy`,
+Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary, pairs or a generator, `copy`,
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
 other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
 
 `dict()`, `dict(a=1)`, `dict(pairs)` and `dict(other)` make one too (`collection-classes.ts`). `defaultdict` and `Counter`
 ([#10731](../../../plan/issues/10731-python-defaultdict-and-counter.md)) are dictionaries of a class of their own, whose name is a part of the type: they do not fit where `dict[str, int]`
 is declared, and `dict(counts)` makes a copy that does. What a `defaultdict` makes for a missing key has to be known: a class such as `list`, `int` or `Counter`, or a lambda without
-parameters for an empty value or a constant. `lambda: [0] * 26` and own classes are refused. `Counter` has all of its methods and operators but `fromkeys`, keyword arguments and `+c`;
-its counts are integers. Known difference: the text of a `defaultdict` with a lambda has no address, `defaultdict(<function <lambda>>, {})`.
+parameters for an empty value or a constant. `lambda: [0] * 26`, own classes and a constant that could raise an exception (`1 // 0`) are refused. `Counter` has `elements`, `most_common`, `total`, `update`, `subtract`,
+what a dictionary has, `==`, `+`, `-`, `|`, `&` and their in-place forms between counters of one type; `fromkeys`, keyword arguments, `+c`, `-c` and `<` are refused.
+Its counts are integers. The entries of an `Any` cannot be taken, for only the run knows whether it is a dictionary. Known difference: the text of a `defaultdict` with a lambda has no address, `defaultdict(<function <lambda>>, {})`.
 
 ## Sets
 

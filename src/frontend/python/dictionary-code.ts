@@ -131,20 +131,20 @@ def setdefault(d, key, default):
     _set(d, key, default)
     return default
 
-def update(d, other):
-    for key, value in other.items():
-        _set(d, key, value)
+def _put_pair(d, pair):
+    key, value = pair
+    _set(d, _fit(d, key), _fit_value(d, value))
 
 def _put_pairs(d, pairs):
-    for key, value in pairs:
-        _set(d, _fit(d, key), _fit_value(d, value))
+    for pair in pairs:
+        _put_pair(d, pair)
 
 def _put_all(d, other):
     _put_pairs(d, other.items())
 
 def copy(d):
     result = _empty_like(d)
-    update(result, d)
+    _put_all(result, d)
     return result
 
 def clear(d):

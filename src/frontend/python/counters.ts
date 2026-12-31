@@ -10,6 +10,7 @@ import { emptyTypeOf } from "./empty-literals.js";
 import { callGeneric } from "./generic.js";
 import { DICTIONARIES_MODULE } from "./library.js";
 import { intConstant } from "./numbers.js";
+import { isInt } from "./types.js";
 import type { ArithmeticOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 
 const isCounter = (value: PythonValue): value is DictValue => isDictValue(value) && value.type.name === "Counter";
@@ -22,7 +23,7 @@ export function newCounter(
   at: Node,
 ): DictValue {
   if (!values) return newDict(body, wanted ?? emptyTypeOf(body, "Counter", "int", at));
-  const given = valuesFrom(body, values, wanted?.keyType);
+  const given = valuesFrom(body, values, wanted?.keyType, true);
   const type =
     wanted ?? typeForValues(body, given.type, (key) => body.module.dictOf(key, "int", at, "Counter"), "Counter", at);
   const counter = newDict(body, type);
@@ -32,6 +33,8 @@ export function newCounter(
 
 /** Add `sign` for each of `values`, or `sign` times the counts of a dictionary. */
 function count(body: PythonBody, counter: DictValue, values: PythonValue, sign: 1 | -1, at: Node): void {
+  if (isDictValue(values) && !isInt(values.type.value))
+    refuse(`counts of type ${values.type.value} are not supported`, at);
   runDict(body, isDictValue(values) ? "_count_all" : "_count_each", [counter, values, intConstant(body, sign)], at);
 }
 
@@ -89,12 +92,13 @@ export function callCounterMethod(
     return callGeneric(body, generic, { ...at, args }, (arg) => (arg === object ? counter : body.value(arg)));
   }
   const [values, more] = at.args;
-  if (!values || more) return refuse(`${name}() takes one argument here, not ${at.args.length}`, at);
+  if (more) refuse(`${name}() takes at most 1 argument, not ${at.args.length}`, at);
+  if (!values) return undefined;
   const { keyType } = counter.type;
   if (isGenerator(values))
     eachOf(body, values, keyType, (value) =>
       runDict(body, "_add", [counter, keyFor(body, counter, value, values), intConstant(body, sign)], values),
     );
-  else count(body, counter, valuesFrom(body, values, keyType), sign, at);
+  else count(body, counter, valuesFrom(body, values, keyType, true), sign, at);
   return undefined;
 }

@@ -108,6 +108,29 @@ def made_by_dict() -> None:
     print(dict((x, x * x) for x in range(3)))
 
 
+def seen_while_running() -> None:
+    d: dict[str, list[int]] = {}
+    d.update((k, d.get(k, []) + [v]) for k, v in [("a", 1), ("b", 2), ("a", 3)])
+    d.update({})
+    d.update()
+    print(d)
+    c = Counter("ab")
+    late = c.elements()
+    c["new"] = 1
+    try:
+        print(list(late))
+    except RuntimeError as error:
+        print(error)
+    try:
+        print((1, deque([1])) < (1, 3))
+    except TypeError as error:
+        print(error)
+
+
+def equal(x: Counter[str] | None) -> bool:
+    return x == {"a": 1}
+
+
 words("abracadabra")
 groups()
 without_factory()
@@ -120,3 +143,5 @@ print(graph.edges, graph.seen, isinstance(graph.edges, dict))
 graph.reset()
 print(graph.edges, graph.seen)
 made_by_dict()
+seen_while_running()
+print(equal(Counter("a")), equal(None), (Counter("a"), 1) == ({"a": 1}, 1), ({1}, 1) == (frozenset([1]), 1))

@@ -9,6 +9,7 @@ import { refuse } from "./diagnostics.js";
 import { lowerOnce } from "./iteration.js";
 import { elementOf } from "./iterators.js";
 import { emptyCallOf, isEmpty } from "./literals.js";
+import { newList } from "./lists.js";
 import { iterableOf } from "./loops.js";
 import { lengthened } from "./open-types.js";
 import { isSetName } from "./sets.js";
@@ -16,13 +17,24 @@ import type { Expression, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { listOf, type ValueType } from "./types.js";
 
-/** The value of `expression`, which gives elements of the type `element`, for the Python code of sets or deques. */
-export function valuesFrom(body: PythonBody, expression: Expression, element: ValueType | undefined): PythonValue {
+/**
+ * The value of `expression`, which gives elements of the type `element`, for the Python code of sets, deques and
+ * dictionaries. With `readsEntries` a dictionary gives more than its keys: only the run knows whether an `Any` is one.
+ */
+export function valuesFrom(
+  body: PythonBody,
+  expression: Expression,
+  element: ValueType | undefined,
+  readsEntries = false,
+): PythonValue {
   if (isGenerator(expression)) return comprehension(body, { ...expression, result: "list" });
+  if (element && expression.kind === "tuple" && !expression.elements.length) return newList(body, listOf(element), []);
   const value =
     element && (expression.kind === "list" || isEmpty(body, expression))
       ? body.value(expression, typeOfValues(body, expression, element))
       : lowerOnce(body, expression);
+  if (readsEntries && hasAny(value))
+    refuse(`the entries of a value of type ${value.type} are not supported`, expression);
   return hasAny(value) || isTupleValue(value) ? iterableOf(body, value, expression) : value;
 }
 
@@ -30,6 +42,9 @@ function typeOfValues(body: PythonBody, expression: Expression, element: ValueTy
   const { module } = body;
   const made = emptyCallOf(body, expression);
   if (made === "deque") return module.dequeOf(element);
+  // Its keys are the elements. The type of its values does not matter, for it is empty.
+  if (expression.kind === "dict" || made === "dict") return module.dictOf(element, "int", expression);
+  if (made === "Counter") return module.dictOf(element, "int", expression, made);
   return made && isSetName(made) ? module.setOf(made, element, expression) : listOf(element);
 }
 

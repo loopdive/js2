@@ -289,6 +289,8 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
 
 function kindOf(type: ValueType): string {
   if (isNumeric(type) || isInt(type)) return "number";
+  if (isDict(type)) return "dict";
+  if (isSet(type)) return "set";
   return isInstance(type) ? "instance" : nameOf(type);
 }
 

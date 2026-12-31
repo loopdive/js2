@@ -16,11 +16,11 @@ import type { Node } from "./syntax.js";
 import { isList, type ValueType } from "./types.js";
 import { eachArm, isUnionValue } from "./unions.js";
 
-/** `type(value).__name__` */
-export function nameOfType(body: PythonBody, value: PythonValue, at: Node): PythonValue {
+/** `type(value).__name__`, or what `name` says about a type instead */
+export function nameOfType(body: PythonBody, value: PythonValue, at: Node, name = nameOf): PythonValue {
   const { type } = value;
   const ofNone = (): IrValueId => textConstant(body, "NoneType").id;
-  const ofInside = (inside: PythonValue): IrValueId => nameOfType(body, inside, at).id;
+  const ofInside = (inside: PythonValue): IrValueId => nameOfType(body, inside, at, name).id;
   if (isOptionalValue(value)) return mapped(body, value, "str", ofInside, ofNone);
   if (isUnionValue(value)) return eachArm(body, value, "str", ofInside);
   if (isInstanceValue(value) && !isPresent(body, value))
@@ -29,7 +29,7 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
   if (isInstance(type) && type.module.isPrelude)
     return body.call(type.method("_get_short_name")!, [value], type.definition)!;
   if (isIterator(type)) refuse("the name of the type of an iterator is not supported", at);
-  return textConstant(body, nameOf(type));
+  return textConstant(body, name(type));
 }
 
 /** The name of `type` without those of its elements. */
@@ -45,3 +45,9 @@ export const nameOf = (type: ValueType): string =>
           : isLambda(type)
             ? "function"
             : `${type}`;
+
+/** The name in the messages of Python itself, which has the module for these two classes. */
+export const fullNameOf = (type: ValueType): string => {
+  const name = nameOf(type);
+  return name === "deque" || name === "defaultdict" ? `collections.${name}` : name;
+};
