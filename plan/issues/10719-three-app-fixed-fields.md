@@ -1,10 +1,11 @@
 ---
 id: 10719
 title: "No class of a three.js app has fixed fields"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-31
 updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: m
 feasibility: hard
@@ -57,3 +58,32 @@ Acceptance:
   ordinary object. The tests of #9324, #9664, #9943, #10199 and #10577 stay green.
 - Speed: the app without animation runs in at most a fifth of today's time on both backends. Octane and Acorn stay as they are.
 - Quality: no second chain of name tests, no second rule for conditions, no list of names of three.js.
+
+## Result
+
+The app without its animation, median of five processes in ms, warm, Node 25, 2026-12-31. The branch holds `claude/acorn-structs-main` at
+ce8fab3f95. All answers are those of V8.
+
+| Task     |   V8 | WasmGC | Linear memory |
+| -------- | ---: | -----: | ------------: |
+| matrix   | 0.85 |   0.77 |          0.82 |
+| vector   | 1.64 |   2.62 |          2.37 |
+| scene    | 2.68 |   3.71 |          3.39 |
+| geometry | 0.96 |   4.83 |          3.89 |
+| raycast  | 3.75 |  37.06 |         28.80 |
+| culling  | 0.74 |   1.99 |          1.53 |
+
+Geometric mean: 2.5 times the time of V8 on WasmGC and 2.2 times on linear memory. Main at 3432da33a8 takes 36 and 26 times for the same
+six tasks. The optimized modules shrink from 2.49 to 1.17 MB and from 3.44 to 1.72 MB.
+
+What the review changed: a comparator can answer with an instance, whose `valueOf` then runs. And an object can find its constructor by a
+text that the program puts together (`"xconstructor".slice(1)`) while `Object.keys` stays as it is: the types follow such texts now
+(`LeadingKeys.giveFromParts`). Where no `Object.keys` stands beside a computed read, such texts are still not followed, as before (#9943).
+
+## Not in here
+
+- **Animation.** `PropertyBinding` of three.js stores and reads fields under names that it cuts out of texts with patterns
+  (`this.targetObject[this.propertyName]`). Any object can be the target under any name, so an app that uses it has no structs, and
+  neither has the whole library. This needs a design of its own, so the limit of calls for the whole library stays as well.
+- **Raycast and geometry.** `BufferAttribute.getX` reads typed arrays of several kinds, and `attributes.position` is a general read, after
+  which each call is dynamic.
