@@ -2,13 +2,14 @@
 //
 // (#8869) What the functions of Object, Reflect, Function and JSON give, store and call.
 import type ts from "typescript";
-import { AFTER_THE_FILE } from "../clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "../clock.js";
 import {
   BOOLEAN,
   From,
   isNothing,
   isNullish,
   join,
+  keep,
   type Known,
   NONE,
   OBJECT,
@@ -35,7 +36,9 @@ import {
   UNKNOWN_KEYS,
 } from "../objects.js";
 import { sharedIn } from "../provenance.js";
-import { type Call, first, type Row } from "./calls.js";
+import { hasLayout } from "../conversions.js";
+import { ownDefinitions } from "../own-definitions.js";
+import { type Call, first, itself, type Row } from "./calls.js";
 
 const ACCESSORS: readonly Accessor[] = ["get", "set"];
 
@@ -78,6 +81,8 @@ const offersAbove = (object: AbstractObject, name: string): boolean =>
   [...object.chain()].some((each) => each.offers(name));
 
 function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: Defined, descriptor: Known): void {
+  // A function and the prototype that it starts with get the property as any other object does.
+  machine.list(join(keep(target, hasLayout), descriptor), "use by a define", at);
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
@@ -106,9 +111,33 @@ function defineAll(call: Call, target: Known, descriptors: Known): void {
   if (descriptors.open) defineProperty(call, { target, key: ANY, moment: AFTER_THE_FILE }, openPart(descriptors));
 }
 
+/** (#9664) What the statement of a constructor gives its object. */
+function defineOwn(call: Call): Known | undefined {
+  const { machine } = call.in;
+  const own = ownDefinitions(call.at, machine);
+  if (!own) return undefined;
+  // Where the object is no struct, the function of the language takes the descriptors apart.
+  machine.list(argument(call.args, call.args.listed.length - 1), "use by a define", call.at);
+  for (const { name, value } of own.each) {
+    machine.list(machine.valueAt(value.parent as ts.Expression), "use by a define", call.at);
+    machine.define(first(call), name, machine.valueAt(value.initializer));
+    for (const object of machine.outside.changed(first(call), name)) {
+      object.definesItself(name, BEFORE_THE_FILE);
+      object.defineOnce(name, value);
+      object.fix(name);
+    }
+  }
+  return first(call);
+}
+
+const definesOwn =
+  (general: (call: Call) => Known): Row =>
+  (call) =>
+    defineOwn(call) ?? general(call);
+
 const defineOne =
-  (path: string, result: (call: Call) => Known): Row =>
-  (call) => {
+  (path: string, result: (call: Call) => Known) =>
+  (call: Call): Known => {
     const { machine } = call.in;
     const target = first(call);
     const keys = keysOf(path, call, 1);
@@ -222,6 +251,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     machine.conversions.answersAs(made, target);
     return made;
   },
+  // An object comes back as it is.
+  Object: (call) => call.in.asObject(first(call), call.at),
+  "Object.prototype.valueOf": itself,
   "Object.assign": (call) => {
     const into = call.in.asObject(first(call), call.at);
     call.in.copy(argumentsFrom(call.args, 1), into, call.at);
@@ -233,11 +265,13 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
     defineAll(call, made, argument(call.args, 1));
     return made;
   },
-  "Object.defineProperty": defineOne("Object.defineProperty", first),
-  "Object.defineProperties": (call) => {
-    defineAll(call, first(call), argument(call.args, 1));
+  "Object.defineProperty": definesOwn(defineOne("Object.defineProperty", first)),
+  "Object.defineProperties": definesOwn((call) => {
+    const descriptors = argument(call.args, 1);
+    call.in.machine.list(descriptors, "use by a define", call.at);
+    defineAll(call, first(call), descriptors);
     return first(call);
-  },
+  }),
   "Object.prototype.__defineGetter__": defineAccessor("Object.prototype.__defineGetter__", "get"),
   "Object.prototype.__defineSetter__": defineAccessor("Object.prototype.__defineSetter__", "set"),
   "Object.prototype.__lookupGetter__": lookupAccessor("get"),
@@ -328,7 +362,9 @@ export const OBJECTS_AND_FUNCTIONS: Record<string, Row> = {
       { listed: [STRING], more: machine.outside.anything },
       at,
     );
-    return join(open(Reason.json, at, From.given), revived);
+    const read = open(Reason.json, at, From.given);
+    const isPlain = args.listed.length < 2 && !args.more;
+    return join((isPlain && machine.audit?.fresh(read, at)) || read, revived);
   },
   "JSON.stringify": (call) => {
     call.in.readAll(first(call), call.at);

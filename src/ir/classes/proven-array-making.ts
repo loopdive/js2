@@ -10,7 +10,7 @@ import { irDynamic, type IrType, irVec } from "../core/types.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
 import { growingArray, when } from "./proven-array-forms.js";
-import { asLength, lengthInVector, numberKey, word } from "./proven-array-keys.js";
+import { asLength, lengthInVector, numberKey, VECTOR_LIMIT, word } from "./proven-array-keys.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray } from "./sealed-facts.js";
 import { CARRIER, I32, type SealedShapes } from "./sealed-shapes.js";
@@ -92,7 +92,7 @@ export function makeProvenArray(
   if (ts.isArrayLiteralExpression(node)) {
     const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.value(element)));
     const contents = node.elements.map(each);
-    if (array.form === "growing") return make(contents);
+    if (array.form !== "fixed") return make(contents);
     const { shape } = shapes.arrayOf(array);
     return builder.emitBox(vectorOf(builder, elements, contents, { kind: "class", shape }), irDynamic());
   }
@@ -101,7 +101,8 @@ export function makeProvenArray(
   const args = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
   if (args.length !== 1) return make(args.map((element) => into(source.value(element))));
   const length = source.value(args[0]!);
-  const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true));
+  const longest = word(builder, array.form === "dense" ? 0 : VECTOR_LIMIT);
+  const { index, isBelow } = lengthInVector(builder, numberOf(builder, length, true), longest);
   const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
   // Not `arrayToFill`: undefined is an element here, and the ordinary code tells it from a length.
   return make([], (made) => {

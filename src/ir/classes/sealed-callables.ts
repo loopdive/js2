@@ -85,6 +85,8 @@ export interface Callables {
    * fields of general objects through `this`: the backends remember where they are, but not in a body for direct calls.
    */
   forCall(made: AbstractObject): SealedCallable | undefined;
+  /** What `super(…)` runs in the constructor of the class: "none" where no parent has code. */
+  ofParent(made: AbstractObject): SealedCallable | "none" | undefined;
   /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
   fieldsOf(node: ts.ClassLikeDeclaration): SealedCallable | undefined;
 }
@@ -150,17 +152,19 @@ export function sealedCallables(
   const constructorOf = (made: AbstractObject, node: ts.ClassLikeDeclaration): SealedCallable | undefined => {
     const own = fieldsOf(node);
     if (!classHeritage(node)) return own;
+    const before = ofParent(made);
+    if (!own || !before) return undefined;
+    return before === "none" ? own : { ...own, parameters: before.parameters, before };
+  };
+  const ofParent = (made: AbstractObject): SealedCallable | "none" | undefined => {
     const parent = parentOf(made);
-    const before = parent && of(parent);
-    return own && before && { ...own, parameters: before.parameters, before };
+    if (!parent || !hasNoCode(parent)) return parent && of(parent);
+    return classHeritage(parent.origin.at as ts.ClassLikeDeclaration) ? ofParent(parent) : "none";
   };
 
   /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
-  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
-    if (!leadingSuper(fn)) return true;
-    const parent = parentOf(made);
-    return parent !== undefined && of(parent) !== undefined;
-  };
+  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean =>
+    !leadingSuper(fn) || ofParent(made) !== undefined;
 
   const of = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
@@ -181,7 +185,13 @@ export function sealedCallables(
     const callable = of(made);
     return callable?.self && !onlyFillsThis(callable.fn) && isGeneral(callable) ? undefined : callable;
   };
-  return { of, forCall, fieldsOf };
+  return { of, forCall, ofParent, fieldsOf };
+}
+
+/** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */
+export function hasNoCode({ origin: { at } }: AbstractObject): boolean {
+  const code = codeOf(at as ts.Node);
+  return api.isClassLike(code) && classFields(code, "instance").length === 0;
 }
 
 /** The class of the file that another one has as its parent for good. */
@@ -212,7 +222,7 @@ export function hasPlainBody(made: AbstractObject, known: KnownTypes, code: Code
 export const isNothing = ({ types, open }: Known): boolean => !open && [...types].every((type) => type === "undefined");
 
 const canRunDirectly = (fn: SealedFunction, isApart: boolean, code: CodeFacts): boolean =>
-  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && makesFunctions(fn.body));
+  (!readsThis(fn) || code.receivesObject(fn)) && !(isApart && holds(fn.body, hasOneUnit));
 
 /** Whether the body for direct calls is never the function object's. */
 const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolean =>
@@ -237,8 +247,16 @@ const onlyFillsThis = (fn: SealedSource): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   isClassConstructor(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
-/** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
-const makesFunctions = (code: ts.Node): boolean => nodesOf(code, isFunctionOrClass).length > 0;
+/** Whether several bodies with the function in their text can each make its own: it is neither async nor a generator. */
+const canHaveCopies = (node: ts.Node): boolean =>
+  (api.isFunctionDeclaration(node) || api.isFunctionExpression(node) || api.isArrowFunction(node)) &&
+  !node.asteriskToken &&
+  !node.modifiers?.length;
+
+/** (#9664) Whether only one body can hold the function or class. */
+const hasOneUnit = (node: ts.Node): boolean => isFunctionOrClass(node) && !canHaveCopies(node);
+
+const holds = (code: ts.Node, isOne: (node: ts.Node) => boolean): boolean => nodesOf(code, isOne).length > 0;
 
 const isFunctionOrClass = (node: ts.Node): boolean => api.isFunctionLike(node) || api.isClassLike(node);
 
@@ -280,7 +298,7 @@ function isTypableClass(
     !modifiers?.length &&
     (!initializer ||
       (hasFixedNames(initializer, privateNames) &&
-        !makesFunctions(initializer) &&
+        !holds(initializer, isFunctionOrClass) &&
         nodesOf(initializer, isSuper).length === 0 &&
         ownNodesOf(initializer, looksAtItsCall).length === 0 &&
         closesOverNothing(initializer, node, known)));

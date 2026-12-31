@@ -17,8 +17,10 @@ import {
   type Key,
   SYMBOL,
 } from "./objects.js";
+import { printedWith } from "./printing.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
+import { textMethodsIn, writersAmong } from "./text-methods.js";
 
 /** Methods that only a conversion calls without the file spelling it. */
 const CONVERTING: readonly string[] = ["toString", "toLocaleString", "valueOf"];
@@ -85,7 +87,7 @@ const isOnlyArray = ({ types, open }: Known): boolean =>
 const isNoFunction = (type: Type): boolean => typeof type === "string" || type.code === undefined;
 
 /** Whether the value can be a struct or a vector: a function and the prototype that it starts with are not. */
-const hasLayout = (type: Type): boolean => isNoFunction(type) && (typeof type === "string" || !type.isPrototype);
+export const hasLayout = (type: Type): boolean => isNoFunction(type) && (typeof type === "string" || !type.isOfClass);
 
 const JOIN = "Array.prototype.join";
 
@@ -100,9 +102,9 @@ export const joinedBy = (path: string, self: Known): Known =>
 export function convertedBy(path: string, self: Known, args: Arguments): Known {
   // The prototype stays as it is.
   if (path === "Object.create") return argumentsFrom(args, 1);
-  // They read nothing of the object that gets the properties. One that could have another layout keeps the general one.
-  if (path === "Object.defineProperty" || path === "Object.defineProperties")
-    return join(keep(argument(args, 0), hasLayout), argumentsFrom(args, 1));
+  // They take the descriptors apart, and their rows say what happens to the object.
+  if (path === "Object.defineProperty") return argument(args, 1);
+  if (path === "Object.defineProperties") return NONE;
   // The function that it gets only names the calls to leave out.
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
@@ -179,14 +181,22 @@ export class Conversions {
   readonly #named: Cell;
   /** The function that a bound one calls. */
   readonly #targets = new Map<AbstractObject, Known>();
+  /** (#9664) What the console prints. */
+  readonly #printed: Cell;
+  /** What the console may call on what it prints, from the first thing that it prints on. */
+  #textMethods: Set<string> | undefined;
 
-  constructor(private readonly flow: ProgramFlow) {
+  constructor(
+    private readonly flow: ProgramFlow,
+    private readonly sources: Iterable<ts.SourceFile>,
+  ) {
     this.#roots = new Cell(flow.growth);
     this.#operands = new Cell(flow.growth);
     this.#given = new Cell(flow.growth);
     this.#unpacked = new Cell(flow.growth);
     this.#opened = new Cell(flow.growth);
     this.#named = new Cell(flow.growth);
+    this.#printed = new Cell(flow.growth);
   }
 
   /** `builtIn`: the path of the built-in function that gets them. */
@@ -237,6 +247,25 @@ export class Conversions {
     for (const object of objectsOf(functions)) this.#targets.set(object, target);
   }
 
+  /** (#9664) What the console prints, which only reads the fields where no code of the file says otherwise. */
+  addPrinted(values: Known): void {
+    this.#printed.add(values);
+    // It shows a function by more than its fields, and looks into what another function holds.
+    this.#unpacked.add(values);
+    this.#textMethods ??= textMethodsIn(this.sources);
+    // An unknown value can be a format with `%j`.
+    if (values.open) this.#textMethods.add("toJSON");
+  }
+
+  printed(): ReadonlySet<AbstractObject> {
+    return printedWith(this.#printed);
+  }
+
+  /** Those of them that code of the file has a say in printing. */
+  #ownWriters(): Known {
+    return this.#textMethods ? only(...writersAmong(this.printed(), this.#textMethods)) : NONE;
+  }
+
   /**
    * (#9117) What an operator, a key or a template converts: it runs the value's own `toString` or `valueOf` and takes
    * nothing else out of it.
@@ -253,7 +282,7 @@ export class Conversions {
   reached(isApart?: (object: AbstractObject) => boolean): ReadonlySet<AbstractObject> {
     // Code outside the file only gets at what a thrown object holds by handing it back.
     const thrown = this.flow.outside.canHandIn ? this.flow.thrown : NONE;
-    const given = this.#withHeld(new Set(objectsOf(join(this.#given, thrown))));
+    const given = this.#withHeld(new Set(objectsOf(join(this.#given, thrown, this.#ownWriters()))));
     return new Set([...this.becomeText(isApart), ...given]);
   }
 
@@ -270,14 +299,14 @@ export class Conversions {
   /** (#9902) The objects that become text, with those that others among them hold and take theirs from. */
   becomeText(isApart: (object: AbstractObject) => boolean = () => false): ReadonlySet<AbstractObject> {
     const others = (values: Known): Known => keep(values, (type) => typeof type === "string" || !isApart(type));
-    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown, others(this.#operands))));
+    const found = new Set(objectsOf(join(this.#roots, this.flow.thrown, others(this.#operands), this.#ownWriters())));
     // The text of an array is that of its elements, which it converts as an operator does.
     return closure(found, (object) => (object.isIterable ? others(heldInText(object)) : heldInText(object)));
   }
 
-  /** Those of them whose getters a conversion can run, which no read in the file tells. */
+  /** Those of them whose getters a conversion or the console can run, which no read in the file tells. */
   runGetters(): readonly AbstractObject[] {
-    return [...this.becomeText()].filter(convertsHeld);
+    return [...[...this.becomeText()].filter(convertsHeld), ...objectsOf(this.#ownWriters())];
   }
 
   /** Whether an object made by `code`, a function or class of the file, can become text. So can one handed out. */

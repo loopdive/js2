@@ -10,7 +10,8 @@ import { isNullish, isNumber, type Known, objectsOf, withoutLeadingTexts } from 
 import { isOnlyInt32 } from "./numbers.js";
 import { type AbstractObject, canNameSlot, isIndexName, type OnlyAccessors } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
-import type { ArrayKind, ProvenArrays } from "./proven-arrays.js";
+import type { ArrayKind } from "./array-forms.js";
+import type { ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
@@ -120,7 +121,7 @@ function refusalOf(object: AbstractObject): string | undefined {
   if (!isPlainBelow(object)) return "built-in parent";
   if (runsForElements(object)) return "accessor of an element";
   if (looksLikeHolder(object)) return `\`${HOLDS_ELEMENTS}\` in a prototype`;
-  const fixed = names.find((name) => object.isFixed(name));
+  const fixed = names.find((name) => object.isFixed(name) && !object.isDefinedOnce(name));
   if (fixed) return `\`${fixed}\` is not a plain field`;
   const changed = names.find((name) => inheritedFrom(object, name).some((above) => canChange(above, name, object)));
   return changed && `\`${changed}\` can change in the prototype`;

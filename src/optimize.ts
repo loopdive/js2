@@ -94,6 +94,9 @@ export interface OptimizeOptions {
   preserveNames?: boolean;
   /** Optional offline profile for the final optimized Wasm. Preserves function names. */
   wasmBranchProfile?: WasmBranchProfile;
+  /** (#10701) Runs the program on sample data, given the exports of a new instance. Code that runs often there is kept
+   * together, and code that never runs is moved away. The module must not have imports. */
+  train?: (exports: WebAssembly.Exports) => void;
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
   /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
@@ -351,6 +354,7 @@ async function withExactTypeTests(result: OptimizeResult, options: OptimizeOptio
 }
 
 async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  if (options.train) return withTraining(result, options, options.train);
   const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
   if (profile === undefined && contexts === undefined) return withUntrainedHints(result, options);
 
@@ -375,6 +379,33 @@ async function withBranchHints(result: OptimizeResult, options: OptimizeOptions)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
+  }
+}
+
+/** (#10701) Orders the code by what a training run does. Where that fails, the module ships as it would without one. */
+async function withTraining(
+  result: OptimizeResult,
+  options: OptimizeOptions,
+  run: NonNullable<OptimizeOptions["train"]>,
+): Promise<OptimizeResult> {
+  const { withoutNames } = await import("./emit/branch-hints.js");
+  const finished = (ordered: OptimizeResult): OptimizeResult =>
+    options.preserveNames ? ordered : { ...ordered, binary: withoutNames(ordered.binary) };
+  if (!result.optimized) return finished(result);
+  try {
+    const { orderedByTraining } = await import("./emit/branch-training.js");
+    // The places of a source map would move with the code, so a build with one only gets hints.
+    const ordered = orderedByTraining(result.binary, run, {
+      outlineCold: !options.sourceMap,
+      inlineHot: !options.sourceMap && !buildLimits(options.prefer).shrinks,
+    });
+    if (validateEmittedBinary(ordered.binary).valid) return finished(withHints(result, ordered));
+    throw new Error("the ordered module is not valid");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = `The training run was not used: ${reason.slice(0, 320)}`;
+    const warning = result.warning ? result.warning + "\n" + message : message;
+    return finished({ ...(await withUntrainedHints(result, options)), warning });
   }
 }
 
@@ -444,7 +475,9 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
   const gc = options.gc !== false;
   const referenceTypes = options.referenceTypes !== false;
   const exceptionHandling = options.exceptionHandling !== false;
-  const preserveNames = options.preserveNames === true || options.wasmBranchProfile !== undefined;
+  // The profile and a training run find a function by its name.
+  const preserveNames =
+    options.preserveNames === true || options.wasmBranchProfile !== undefined || options.train !== undefined;
   // Out here, a preference it does not know reaches the caller; the fallbacks below catch what a backend throws.
   const run = optimizerRun(options);
 

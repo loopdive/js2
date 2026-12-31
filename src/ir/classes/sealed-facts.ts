@@ -13,9 +13,11 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
 import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
-import { type ArrayTest, arrayTestAt } from "./proven-array-tests.js";
-import { type ListKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
+import type { ArrayTest } from "./proven-array-tests.js";
+import type { ListKind } from "../analysis/object-flow/array-forms.js";
+import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
 import {
   type FieldType,
   holdsNumber,
@@ -33,6 +35,7 @@ import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText } from "./sealed-addends.js";
+import { sealedArraysAt } from "./sealed-array-facts.js";
 import {
   codeOf,
   fieldKey,
@@ -46,7 +49,8 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { isAccess, type Access, type Places, placesIn } from "./sealed-places.js";
+import { isAccess, type Access, found, type Places, placesIn } from "./sealed-places.js";
+import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
 export type Running = ReadonlyMap<SealedConstructor, SealedCallable>;
@@ -101,6 +105,13 @@ export interface SealedMemory {
   readonly mayBeNullish: boolean;
 }
 
+/** (#9664) What a constructor defines on its object: the accesses have a store for each `value`. */
+export interface SealedDefinitions extends OwnDefinitions {
+  readonly receivers: readonly SealedConstructor[];
+  /** The object can be of a constructor that makes no structs. */
+  readonly hasOtherReceivers: boolean;
+}
+
 export interface SealedArrays {
   /** Whether the program has such arrays. */
   readonly exist: boolean;
@@ -138,6 +149,9 @@ export interface SealedView {
   /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
   readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
+  readonly definitions: ReadonlyMap<ts.CallExpression, SealedDefinitions>;
+  /** (#9664) The calls of the console that print structs. */
+  readonly prints: ReadonlyMap<ts.CallExpression, SealedPrint>;
   typeOf(expression: ts.Expression): FieldType;
   /** (#9690) The reads that a global answers. */
   readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
@@ -327,41 +341,30 @@ function factsWith(
     const whole = key === undefined ? undefined : takenApart(node.parent, known);
     return whole && accessOf(whole, key, { isRead: true, isStored: false });
   };
-  /** (#9530) The store of a field's first value, which finds the slot in every struct of the class. */
+  const makersOf = (self: Known): SealedConstructor[] =>
+    objectsOf(self).flatMap((instance) => constructors.of(instance) ?? []);
+  /** The store of a field's first value, which finds the slot in every struct of the class. */
+  const firstStore = (key: string, receivers: readonly SealedConstructor[]): SealedAccess => ({
+    key,
+    receivers,
+    getters: NONE_RUNS,
+    setters: NONE_RUNS,
+    hasOtherReceivers: false,
+    mayBeNullish: false,
+  });
+  /** (#9530) */
   const fieldAt = (node: ts.PropertyDeclaration): SealedAccess | undefined => {
     const key = fieldKey(node.name);
-    const { self } = functions.activation(node.parent);
-    const receivers = objectsOf(self).flatMap((instance) => constructors.of(instance) ?? []);
-    if (key === undefined || receivers.length === 0) return undefined;
-    return { key, receivers, getters: NONE_RUNS, setters: NONE_RUNS, hasOtherReceivers: false, mayBeNullish: false };
+    const receivers = makersOf(functions.activation(node.parent).self);
+    return key === undefined || receivers.length === 0 ? undefined : firstStore(key, receivers);
   };
-  const arrayOf = (value: Known): SealedArray | undefined => {
-    const kind = arrays.kindOf(value);
-    if (!kind || kind.form === "typed") return undefined;
-    return {
-      ...kind,
-      element: layouts.typeOfValue(arrays.elementOf(value)),
-      leastLength: arrays.leastLength(value),
-      mayBeNullish: [...value.types].some(isNullish),
-    };
-  };
-  const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
-    const value = known.expression(node);
-    const kind = arrays.kindOf(value);
-    if (kind?.form !== "typed") return undefined;
-    return { element: kind.elements, mayBeNullish: [...value.types].some(isNullish) };
-  };
-  const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
-  const arrayOfPart = ({ parent }: ts.BindingElement) => {
-    const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
-    return whole && arrayOf(whole);
-  };
-  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
-  const arrayCallAt = (call: ts.CallExpression) => {
-    const method = arrays.methodAt(call);
-    const array = method && arrayAt((call.expression as Access).expression);
-    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
-    return array && { ...array, method, made: arrayMadeAt(call), read };
+  const definitionsAt = (call: ts.CallExpression): SealedDefinitions | undefined => {
+    const own = ownDefinitions(call, flow);
+    if (!own) return undefined;
+    const { types, open } = known.expression(own.self);
+    const receivers = makersOf({ types });
+    if (receivers.length === 0) return undefined;
+    return { ...own, receivers, hasOtherReceivers: open !== undefined || receivers.length < types.size };
   };
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
@@ -423,14 +426,24 @@ function factsWith(
       (...of: A): V =>
         contexts.within(context, () => get(...of));
     const typeOf = here(layouts.typeOf);
+    const definitions = found(calls, here(definitionsAt));
+    const defined = [...definitions.values()].flatMap(({ each, receivers }) =>
+      each.map(({ name, value }) => [value, firstStore(name, receivers)] as const),
+    );
     return {
       accesses: new Map<ts.Node, SealedAccess>([
         ...found(accesses, here(accessAt)),
         ...found(parts, here(partAt)),
         ...found(fields, here(fieldAt)),
+        ...defined,
       ]),
+      definitions,
       indexed: new Set(accesses.filter(here(isIndexed))),
       mixedCalls: new Set(calls.filter(here(isMixed))),
+      prints: found(
+        calls,
+        here((call) => sealedPrintAt(call, known, constructors, arrays)),
+      ),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
       generalConstructions: found(constructions, here(generalConstructionAt)),
@@ -438,24 +451,7 @@ function factsWith(
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
       instanceTests: found(instanceTests, here(instanceTestAt)),
-      arrays: {
-        exist: arrays.exist,
-        memoryOf: here(memoryAt),
-        madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
-        iterated: here(arrayAt),
-        accesses: new Map<ts.Node, SealedArray>([
-          ...found(
-            accesses,
-            here(({ expression }) => arrayAt(expression)),
-          ),
-          ...found(parts, here(arrayOfPart)),
-        ]),
-        calls: found(calls, here(arrayCallAt)),
-        tests: found(
-          calls,
-          here((call) => arrayTestAt(call, known, arrays, arrayOf)),
-        ),
-      },
+      arrays: sealedArraysAt({ known, arrays, layouts }, places, here),
       keptReads: found(accesses, here(keptRead)),
       typeOf,
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
@@ -518,12 +514,3 @@ function factsWith(
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }
-
-/** What `at` gives for each of the nodes, where it gives something. */
-const found = <N extends ts.Node, V>(nodes: readonly N[], at: (node: N) => V | undefined): ReadonlyMap<N, V> =>
-  new Map(
-    nodes.flatMap((node) => {
-      const value = at(node);
-      return value === undefined ? [] : [[node, value] as const];
-    }),
-  );

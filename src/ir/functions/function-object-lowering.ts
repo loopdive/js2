@@ -84,6 +84,7 @@ import {
 import { functionSourceTextOf } from "./function-source-text.js";
 import { privateEntry } from "./private-entries.js";
 import { lowerRealmIntrinsicRead, throwRealmError } from "../realm/realm-intrinsics.js";
+import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import { spreadArgumentList } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
@@ -141,6 +142,8 @@ export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly sealedSites: SealedSites | undefined;
   /** (#9568) Whether nothing reaches the object that `expr` makes any more when the function around it ends. */
   readonly makesTemporary: (expr: ts.NewExpression) => boolean;
+  /** (#9664) Where the functions go that a call needs besides the program's own. */
+  readonly lifting: LiftedFunctionHost & { readonly builder: IrFunctionBuilder };
 }
 
 /**
@@ -815,8 +818,9 @@ export function lowerDynamicMemberCall(
   }
   const receiver = evaluateReceiver();
   const read = () => dynamicMemberRead(access, receiver, cx);
+  const self = cx.sealedSites?.structView(expr, cx.lifting) ?? receiver;
   const ordinary = (method: IrValueId) =>
-    nativeClosureCall(method, receiver, expr.arguments, cx, memberCallCandidate(access));
+    nativeClosureCall(method, self, expr.arguments, cx, memberCallCandidate(access));
   // (#10199) A built-in method is told by the read of its name, which is another one for a struct.
   const isStruct = cx.sealedSites?.isStructInCall(expr, cx.builder, receiver);
   if (isStruct !== undefined)

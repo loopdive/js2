@@ -95,9 +95,9 @@ export class Stores {
     }
   }
 
-  #assignArray({ elements }: ts.ArrayLiteralExpression, value: Known): void {
-    if (elements.every(api.isOmittedExpression)) this.evaluation.flow.iterate(value, this.source);
-    for (const element of elements) {
+  #assignArray(pattern: ts.ArrayLiteralExpression, value: Known): void {
+    if (pattern.elements.every(api.isOmittedExpression)) this.evaluation.flow.iterate(value, pattern);
+    for (const element of pattern.elements) {
       if (api.isOmittedExpression(element)) continue;
       const isRest = api.isSpreadElement(element);
       this.assign(isRest ? element.expression : element, this.#elementPart(value, element, isRest));

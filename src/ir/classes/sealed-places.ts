@@ -54,3 +54,12 @@ export function placesIn(...codes: readonly ts.Node[]): Places {
   codes.forEach(visit);
   return { accesses, parts, fields, constructions, literals, calls, addends, instanceTests, newTargets };
 }
+
+/** What `at` gives for each of the nodes, where it gives something. */
+export const found = <N extends ts.Node, V>(nodes: readonly N[], at: (node: N) => V | undefined): ReadonlyMap<N, V> =>
+  new Map(
+    nodes.flatMap((node) => {
+      const value = at(node);
+      return value === undefined ? [] : [[node, value] as const];
+    }),
+  );

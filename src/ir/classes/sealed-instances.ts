@@ -13,6 +13,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { sealedStoreOperand } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
 import type { GeneralConstructionSite } from "./general-constructions.js";
 import { joinArrays, joinsLists } from "./proven-array-copies.js";
@@ -31,7 +32,9 @@ import {
   type SealedCallLowering,
   sealedCallLowering,
 } from "./sealed-calls.js";
+import { lowerDefinitions } from "./sealed-definitions.js";
 import type { SealedView } from "./sealed-facts.js";
+import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import { KeptMember } from "./kept-members.js";
@@ -165,6 +168,11 @@ export interface SealedSites {
   forget(access: ts.Node, builder: IrFunctionBuilder): void;
   /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
   isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
+  /** (#9664) The `this` of a call of the console that prints structs. */
+  structView(
+    call: ts.CallExpression,
+    host: LiftedFunctionHost & { readonly builder: IrFunctionBuilder },
+  ): IrValueId | undefined;
   /** (#9115) A proven array or an immediate selection from its literal elements. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
   /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
@@ -223,6 +231,8 @@ export function sealedSites(
   shapes: SealedShapes,
   homes: SealedHomes,
   bodies: SealedBodies,
+  /** Whether the console asks for a view of the structs that it prints. */
+  showsStructs: boolean,
 ): SealedSites {
   const { accesses, constructions, arrays } = facts;
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
@@ -233,31 +243,37 @@ export function sealedSites(
     const { hasOtherReceivers = true, getters } = accesses.get(node) ?? {};
     return !hasOtherReceivers && getters?.size === 0;
   };
+  const member = (node: ts.Node): MemberSite | undefined => {
+    const access = accesses.get(node);
+    if (access) return new SealedMember(access, shapes, homes, bodies);
+    if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
+    const array = arrays.accesses.get(node);
+    if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
+    if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
+    const property = facts.keptReads.get(node);
+    const home = property && homes.property(property);
+    return home && new KeptMember(property.key, home);
+  };
   return {
     call: (call, builder, source) =>
+      lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
       lowerCall(call, builder, source) ??
       lowerArrayCall(call, builder, arrays, shapes, source) ??
       lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
     typedArrays: typedArrayStructs(shapes),
-    member(node) {
-      const access = accesses.get(node);
-      if (access) return new SealedMember(access, shapes, homes, bodies);
-      if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
-      const array = arrays.accesses.get(node);
-      if (array) return new ProvenArrayMember(node, array, shapes, isSlotRead);
-      if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
-      const property = facts.keptReads.get(node);
-      const home = property && homes.property(property);
-      return home && new KeptMember(property.key, home);
-    },
+    member,
     forget(access, builder) {
       const home = homes.stored(access);
       if (home) KeptMember.forget(builder, home);
     },
     isStructInCall: (call, builder, receiver) =>
       facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
+    structView(call, host) {
+      const print = showsStructs ? facts.prints.get(call) : undefined;
+      return print && lowerStructView(print, host, shapes);
+    },
     array(expr, builder, source) {
       if (ts.isElementAccessExpression(expr)) return readStringChoice(expr, builder, facts, source);
       const array = arrays.madeAt(expr);

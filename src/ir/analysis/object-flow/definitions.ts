@@ -142,6 +142,7 @@ export class Definitions {
     for (const object of objectsOf(target))
       for (const name of names) {
         object.definesItself(name, isCertain ? BEFORE_THE_FILE : AFTER_THE_FILE);
+        object.defineOnce(name, "several");
         if (isAlways && isCertain) object.always(name);
       }
   }
