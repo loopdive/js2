@@ -16,8 +16,8 @@ import { preparedValueTypes } from "./prepared-value-types.js";
 import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import {
   occurrenceAt,
-  isProjected,
   occurrencesOfKind,
+  projectedOfKind,
   indexNativeStringValueOwners,
   type NativeStringValueOwner,
 } from "./native-string-value-demands.js";
@@ -497,8 +497,7 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
   const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = preparedValueTypes(owner.projectedFunction);
-    for (const { occurrence, instruction } of occurrencesOfKind(source.demands, PROOF_KINDS, owner.unitId, index)) {
-      if (!isProjected(source.demands, occurrence)) continue;
+    for (const { instruction } of projectedOfKind(source.demands, PROOF_KINDS, owner.unitId, index)) {
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&

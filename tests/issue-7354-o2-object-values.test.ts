@@ -149,7 +149,7 @@ describe("#7354 O2 — an ordinary object is a kind of the dynamic value", () =>
 describe("#7354 O2 — what a program's source allows its objects", () => {
   const objects = (source: string) => {
     const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    const { globals } = programAbsences(ast.checker, ast.sourceFiles, () => "module", false, new Map(), false);
+    const { globals } = programAbsences(ast.checker, ast.sourceFiles, () => "module", false, new Map());
     return programObjects(ast.sourceFiles, false, globals);
   };
 

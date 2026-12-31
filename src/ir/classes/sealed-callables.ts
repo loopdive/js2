@@ -28,6 +28,7 @@ import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
 import { useOfClass } from "./local-classes.js";
+import { isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -316,7 +317,7 @@ function hasPlainDefault(
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
 const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
-  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
+  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
 
 function isClassCode(fn: ts.Node, known: KnownTypes): fn is ClassCode & { readonly body: ts.Block } {
   if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;

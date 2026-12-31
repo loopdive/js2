@@ -33,7 +33,8 @@ import { arrayShapes } from "../classes/sealed-shapes.js";
 import { objectCarriers, convertedStructs, type SealedIdentity, unitOfShared } from "../classes/sealed-units.js";
 import type { ProgramObjectFacts } from "../classes/sealed-program.js";
 import type { TypeOracle } from "../../checker/oracle.js";
-import { byUnit } from "./number-functions.js";
+import { legalizeDerivedFunction, legalizeOwnDynamicValues, ownedGap } from "./legalize-function.js";
+import { ElementFunctions } from "./element-functions.js";
 import { spelledKeysOf } from "./guarded-keys.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
 import { mayWalkPrimitive, stringLane } from "./string-lane.js";
@@ -61,18 +62,11 @@ import { ownRefusal, type AbortBodies } from "../control-flow/abort-bodies.js";
 import { isAsyncFunction, isGeneratorDeclaration } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
 import type { IrUnitId } from "../identity.js";
-import {
-  DynamicValueGap,
-  legalizeDynamicValues,
-  refuseUnadmittedThrows,
-} from "../program/dynamic-value-legalization.js";
+import { refuseUnadmittedThrows } from "../program/dynamic-value-legalization.js";
 import { sourceBuiltinCalls } from "../program/dynamic-builtin-call.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { hasOnlyScalarOperations, legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
-import { copyInBlocks } from "../program/block-copy-loops.js";
-import { guardNumberLoops } from "../program/guarded-number-loops.js";
-import { iterateSingleValues } from "../passes/single-value-iterations.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
@@ -890,7 +884,7 @@ export function programDynamicContracts<Restart = never>(
   const retry = restart?.({ declarationValues, homeSites: sites });
   if (retry !== undefined) return retry;
   const sourceObjects = analyzeObjects?.() ?? {};
-  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsConsoleMethods, needs } = sourceObjects;
+  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, needs } = sourceObjects;
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
@@ -900,11 +894,9 @@ export function programDynamicContracts<Restart = never>(
     sourceGoal,
     functionObjects,
     repeatedGlobals,
-    objectMethods?.keys,
+    sourceObjects,
     // A selected string or async projection resolves console.log itself, including its argument checks.
-    input.nativeStringOutputProjection || input.asyncFamilyProjection === "standalone-native"
-      ? undefined
-      : { keepsMethods: keepsConsoleMethods === true },
+    !input.nativeStringOutputProjection && input.asyncFamilyProjection !== "standalone-native",
   );
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
@@ -1004,6 +996,7 @@ export function programDynamicContracts<Restart = never>(
   const scripts = ownStartup.filter((source) => sourceGoal(source) !== "module");
   const unbacked = propertyVars ? [] : libraryGlobals(sourceFiles);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(scripts, own, repeatedGlobals, unbacked, globalNames);
+  const elementFunctions = new ElementFunctions(allocations);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -1122,14 +1115,11 @@ export function programDynamicContracts<Restart = never>(
         owners,
         converts,
         sealedFacts,
+        elementFunctions,
       );
     },
-    legalizeDerived: (fn, owners) => {
-      const retargeted = retargetNumberToString(fn);
-      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners, provenance);
-      legalizeDynamicAllocations([legalized], allocations);
-      return legalized;
-    },
+    legalizeDerived: (fn, owners) =>
+      legalizeDerivedFunction(fn, allocations, legalizationProgram(), owners, provenance),
   };
 }
 
@@ -1394,6 +1384,7 @@ function legalizeSourceDynamicValues(
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   sealedFacts: Pick<SealedFacts, "bodies"> | undefined,
+  elementFunctions: ElementFunctions,
 ): readonly IrFunction[] {
   const scalar = functions.every(hasOnlyScalarOperations);
   if (scalar && !preparedValidationEnabled()) return functions;
@@ -1401,7 +1392,10 @@ function legalizeSourceDynamicValues(
   const roots = "kind" in declaration ? [declaration] : declaration;
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners, provenance));
+  for (const fn of retargeted) elementFunctions.remember(fn, owners.sourceOf(fn.unitId));
+  const legalized = retargeted.map((fn) =>
+    legalizeOwnDynamicValues(elementFunctions.copiedInto(fn), allocations, program, owners, provenance),
+  );
   legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
@@ -1453,39 +1447,6 @@ function returnLands(
     !nativeContractLane(policy, owner) &&
     primitiveSignature(checker, owner)?.result === "number"
   );
-}
-
-/** A gap is the refusal of the function it was met in. */
-function ownedGap<T>(fn: IrFunction, owners: RefusalOwners, step: () => T): T {
-  try {
-    return step();
-  } catch (error) {
-    if (!(error instanceof DynamicValueGap)) throw error;
-    throw ownRefusal(
-      new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
-      owners.sourceOf(fn.unitId),
-    );
-  }
-}
-
-/** `fn`'s own operations on the dynamic value, legalized: a gap is its refusal, a run-time abort its site. */
-function legalizeOwnDynamicValues(
-  fn: IrFunction,
-  allocations: AllocSiteRegistry,
-  program: LegalizationProgram,
-  owners: RefusalOwners,
-  { isNumberFunction }: Pick<SourceDynamicProvenance, "isNumberFunction">,
-): IrFunction {
-  return ownedGap(fn, owners, () => {
-    const copied = copyInBlocks(iterateSingleValues(fn, program), allocations, program);
-    const guarded = guardNumberLoops(copied, allocations, {
-      holdsTypedArrays: holdsFamily(program, "typedArray"),
-      isNumberFunction: byUnit(isNumberFunction, owners),
-    });
-    return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
-      owners.abortSite(fn, reason, shared),
-    );
-  });
 }
 
 /** (#8125) A legalized generator body its native frame cannot hold is its owner's refusal (`unframedGeneratorBody`). */

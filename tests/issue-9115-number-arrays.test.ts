@@ -71,7 +71,7 @@ describe("#9115 arrays of numbers", () => {
       'Object.defineProperty(Array.prototype, "1", { get() { return 5; }, configurable: true }); var a = [1]; a[1];',
     ],
     ["an index on the prototype of objects", "Object.prototype[3] = 5; var a = [1]; a[3]; delete Object.prototype[3];"],
-    ["several arguments of Array", "var a = new Array(1, 2); a[0];"],
+    ["a list of arguments for Array", "var a = new Array(...[1, 2]); a[0];"],
     ["another object named Array", "var Array = function () { this[0] = 1; }; var a = new Array(1); a[0];"],
   ])("refuses %s", (_, source) => {
     expect(checked(source).makers).toEqual([]);
