@@ -3,6 +3,7 @@
 import { semanticGlobals, sourceDataField } from "./semantic-globals.js";
 import { keepSourceProgram, previousSourceProgram } from "./output-program.js";
 import { grouped } from "../analysis/grouped.js";
+import { appendSourceMapDerivedRows, sourceMapCaptureInvalid } from "./source-map-capture.js";
 import { firstAppendedBy } from "./appended.js";
 import { type DynamicImports, programDynamicImports, type ProgramSources } from "../modules/dynamic-imports.js";
 import type { SourceJoin } from "./source-join.js";
@@ -18,6 +19,7 @@ import {
   sharedFunctionOwners,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
+import { elementFunctionsFirst } from "../dynamic/element-functions.js";
 import {
   appendLiftedSourceProvenance,
   liftSourceSharedFunctions,
@@ -111,10 +113,6 @@ export type { IrSourceMapNodeProjection } from "../from-ast.js";
 export interface IrPreparedSourceMapProjector {
   readonly sourceMap: IrPreparedSourceMap;
   project(node: ts.Node): IrSourceMapNodeProjection;
-}
-
-function sourceMapCaptureInvalid(detail: string): never {
-  throw new PreparedIrProgramInvariantError("invalid-prepared-data", `source map capture: ${detail}`);
 }
 
 function sourceMapCaptureFields(value: unknown, fields: readonly string[]): Record<string, unknown> {
@@ -1189,29 +1187,6 @@ function selectSourceMapCapture(input: IrProgramSourceInput): IrSourceMapCapture
   return sourceMapRequest;
 }
 
-function appendSourceMapDerivedRows(
-  rows: Map<IrUnitId, IrSourceMapDerivedSource>,
-  lowered: ReturnType<typeof lowerFunctionAstToIr>,
-  identity: ReturnType<typeof buildIrPlanningIdentityContext>,
-  unit: IrUnitInventory["terminalUnits"][number],
-): void {
-  for (const row of lowered.sourceMapDerivedSources ?? []) {
-    const provenance = lowered.liftedUnitProvenance.find(
-      (record) => record.id === row.unitId && !("sourceUnit" in record),
-    );
-    const donor = identity.unitByUnitId.get(row.donorUnitId);
-    if (
-      rows.has(row.unitId) ||
-      !provenance ||
-      !lowered.lifted.some((fn) => fn.unitId === row.unitId) ||
-      !donor ||
-      donor.sourceId !== unit.sourceId
-    )
-      sourceMapCaptureInvalid("derived source row differs from actual lifted original-declaration join");
-    rows.set(row.unitId, row);
-  }
-}
-
 function finishSourceMapCatalog(
   projector: ReturnType<typeof createSourceMapProjector>,
   rows: Map<IrUnitId, IrSourceMapDerivedSource>,
@@ -1517,7 +1492,7 @@ function prepareInitializedSources(
     };
     refuseUnloweredImports(units, diagnostic);
     const emitted = firstAppendedBy(functions, (fn) => fn.unitId);
-    for (const unit of inventory.terminalUnits) {
+    for (const unit of elementFunctionsFirst(inventory.terminalUnits, identity.declarationByUnitId)) {
       diagnostic.active = unit.id;
       if (emitted(unit.id)) continue;
       const { lowered, functions: legalized } = lowerSourceUnit(units, unit);
