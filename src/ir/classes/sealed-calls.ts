@@ -180,11 +180,13 @@ export function sealedCallLowering(
     // Only a body has its inputs at hand, and not the code of the function object, which runs for other calls.
     const own = ownInputs.get(builder);
     if (!known || ((known.args === "own" || known.self === "own") && !own)) return undefined;
-    const { access, lacksMethod } = known;
+    const { access, place, lacksMethod } = known;
     const receiver = access && receiverOf(access, known, shapes.root, builder, source);
     // The arguments can store the method, which is too late for this call.
     const isAbsent =
-      lacksMethod === "until stored" ? emitNullishTest(builder, methodAt(access!, builder, receiver!)) : undefined;
+      lacksMethod === "until stored"
+        ? emitNullishTest(builder, place ? source.value(place) : methodAt(access!, builder, receiver!))
+        : undefined;
     const selfOf = (self: SealedCall["self"]): IrValueId | undefined => {
       if (self === "own") return own!.self;
       return self && self === access?.expression ? receiver : self && source.value(self);
