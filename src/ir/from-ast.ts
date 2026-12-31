@@ -472,7 +472,7 @@ import {
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
 import { lowerVectorMethod } from "./arrays/vector-method-lowering.js";
-import type { InPlaceHost } from "./lowering/in-place-callback-lowering.js";
+import { inPlaceFunction, type InPlaceHost } from "./lowering/in-place-callback-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
@@ -6391,6 +6391,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
     sealedSites: cx.resolver?.sealedSites,
+    inPlace: (fn) => inPlaceFunction(fn, cx, IN_PLACE_HOST),
     makesTemporary: (expr) => cx.resolver?.temporaryConstructions?.has(expr) === true,
     lifting: cx,
   };
@@ -11428,13 +11429,12 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
 const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
   lowerExpr,
   lowerCondition: (condition, cx) => coerceLoopCondToBool(lowerExpr(condition, cx, IR_I32), condition, cx, "callback"),
+  lowerValue: lowerDynamicStoreOperand,
   lowerDiscarded: lowerDiscardedExpression,
   lowerBody(body, cx) {
     const hoisted = hoistFunctionBody(body, cx);
-    lowerBodyStatements(
-      body.statements.filter((statement) => !hoisted.has(statement)),
-      cx,
-    );
+    const statements = body.statements.filter((statement) => !hoisted.has(statement));
+    lowerBodyStatements(statements, cx);
   },
   enter({ callback, parameterNames }, values, cx) {
     // The method runs it any number of times, as a loop does its body.
@@ -11445,9 +11445,9 @@ const IN_PLACE_HOST: InPlaceHost<LowerCtx> = {
       ...cx,
       scope: new Map([
         ...[...outer].filter(([name]) => referenced.has(name)),
-        ...parameterNames.map((name, i): [string, ScopeBinding] => [
-          name,
-          { kind: "local", value: values[i]!, type: IR_F64 },
+        ...values.map((value, i): [string, ScopeBinding] => [
+          parameterNames[i]!,
+          { kind: "local", value, type: cx.builder.typeOf(value) },
         ]),
       ]),
       mutatedLets: hoisting.functionMutations(callback, cx).mutatedLets,

@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9944, #9979) What the loops of the methods of a proven array keep from one element to the next. */
+import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { number } from "./proven-array-keys.js";
+import { declareEmptyLocal, declareSealedLocal, readSealedLocal, typed, writeSealedLocal } from "./sealed-locals.js";
+import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed } from "./sealed-values.js";
 
 export interface Slot {
@@ -18,6 +21,26 @@ export function slot(builder: IrFunctionBuilder, name: string, start: IrValueId)
   const write = (value: IrValueId) => builder.emitSlotWrite(index, value);
   write(start);
   return { read: () => builder.emitSlotRead(index), write };
+}
+
+/** One for the values of the type, each in the form that `sealed-locals.ts` has for a local with it. It starts empty without `start`. */
+export function slotOf(
+  builder: IrFunctionBuilder,
+  name: string,
+  type: FieldType,
+  { storageOf }: SealedShapes,
+  start?: IrValueId,
+): Slot {
+  const storage = typed(storageOf(type));
+  if (!storage) return dynamicSlot(builder, name, start ?? builder.emitDynUndefined());
+  const { slotIndex } =
+    start === undefined
+      ? declareEmptyLocal(builder, name, storage, (initialize) => initialize())
+      : declareSealedLocal(builder, name, storage, start);
+  return {
+    read: () => readSealedLocal(builder, slotIndex, storage),
+    write: (value) => writeSealedLocal(builder, slotIndex, storage, value),
+  };
 }
 
 /** One for any value. */

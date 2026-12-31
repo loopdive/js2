@@ -8,6 +8,8 @@
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import type { Slot } from "../classes/proven-array-slots.js";
+import type { IrValueId } from "../core/nodes.js";
 import { type VectorCallback, type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 
 type FunctionLiteral = ts.ArrowFunction | ts.FunctionExpression;
@@ -18,6 +20,12 @@ export interface InPlaceCall extends VectorMethodCall {
   /** What the method gives the callback and does with its answer. */
   readonly shape: VectorCallback;
 }
+
+/** What the caller reads of the answer: its truth as an i32, nothing, or its value, for which it declares a slot. */
+export type InPlaceResult = "truth" | "nothing" | (() => Slot);
+
+/** (#10780) Runs the body of the function on `given`. */
+export type InPlaceFunction = (given: readonly IrValueId[], returns: InPlaceResult) => IrValueId | null;
 
 /** Which functions are put in place of their call: such a one captures nothing, and its code runs where it stands. */
 export interface InPlaceResolver {
