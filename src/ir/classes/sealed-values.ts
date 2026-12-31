@@ -250,7 +250,10 @@ export function intoContent(builder: IrFunctionBuilder, value: IrValueId, storag
   }
   // Code that the facts say never gets here can have a number.
   const dynamic = boxed(builder, value);
-  const reference = () => builder.emitFrameHeld(dynamic, storage.type);
+  const reference = (from = dynamic) => builder.emitFrameHeld(from, storage.type);
+  // (#10750) The cast to the class itself traps for null, so that no later read of the reference has to ask.
+  if (absent === "never")
+    return reference(builder.emitFrameHeld(dynamic, { kind: "class", shape: storage.target().shape }));
   if (absent !== "undefined" && absent !== "both") return reference();
   return builder.emitIfElseValue(
     builder.emitTagTest(dynamic, JS_TAG_IDS.Undefined),

@@ -51,6 +51,15 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
     ["number | string"],
   ],
   [
+    "runs only the accessors that the language knows where it calls a method by itself",
+    `class A { constructor() { this.n = 1; } set size(v) { this.n = v; } toString() { return 's'; } }
+     class B { constructor() { this.n = 1; } set lastIndex(v) { this.n = v; } exec() { return null; } }
+     const key = ['size'].join(), text = String(new A());
+     class C { constructor() { this.n = 1; } set [key](v) { this.n = v; } toString() { return 's'; } }
+     const r = new A().n, s = new B().n, t = new C().n; [r, s, t]`,
+    ["number", "any, value from outside the file", "any, value from outside the file"],
+  ],
+  [
     "copies what for-in and Object.assign step through",
     `var from = { a: 1, b: 's' }, to = {}; for (var k in from) to[k] = from[k];
      var other = Object.assign({}, from), r = to.a, s = other.b; [r, s]`,
