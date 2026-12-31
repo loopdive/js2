@@ -49,3 +49,6 @@ functions, which #10694 had left open. All 30 tests pass now. The 805 programs k
 `schemas/WebpackOptions.check.js`, compiled alone with `prefer: "quick-build"`, now accepts `{ entry: "./index.js" }`;
 before, it stopped with the error above. A review with fresh context compared about 110 further programs with Node, the
 analysis forced to give up: all agree, 19 of them trapped before.
+
+The change adds 9 code lines to the middle layer. `isModuleScoped` in `src/ir/modules/heterogeneous-module-bindings.ts`,
+beside `storeRetypes`, listed ten kinds of nodes; it asks TypeScript's own predicates now, which takes out more.
