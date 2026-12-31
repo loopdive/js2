@@ -23,8 +23,9 @@ const LOW_BITS_HOLD_INTEGER = 0x18000000000000;
  * The integer's f64 is compared with the operand by its bits, so -0, whose sign an i31 cannot hold, NaN and every
  * fraction fail the one comparison. (#10054) The addition takes the place of `i32.trunc_sat_f64_s`, whose handling of
  * operands outside an i32 cost up to a fifth of a loop that stores Numbers.
+ * The marker of an `undefined` that crossed an f64 becomes `undefined` again, so no record holds it.
  */
-export function buildBoxNumberBody(boxNumStructIdx: number): NeutralInstr[] {
+export function buildBoxNumberBody(boxNumStructIdx: number, undefinedGlobal: number): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
     { op: "f64.const", value: LOW_BITS_HOLD_INTEGER },
@@ -47,7 +48,22 @@ export function buildBoxNumberBody(boxNumStructIdx: number): NeutralInstr[] {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [{ op: "local.get", index: 1 }, { op: "integer.box" }, { op: "value.from_object" }],
-      else: [{ op: "local.get", index: 0 }, { op: "record.new", type: boxNumStructIdx }, { op: "value.from_object" }],
+      else: [
+        { op: "local.get", index: 0 },
+        { op: "i64.reinterpret_f64" },
+        { op: "i64.const", value: UNDEF_F64_BITS },
+        { op: "i64.eq" },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "externref" } },
+          then: [{ op: "global.get", index: undefinedGlobal }, { op: "value.from_object" }],
+          else: [
+            { op: "local.get", index: 0 },
+            { op: "record.new", type: boxNumStructIdx },
+            { op: "value.from_object" },
+          ],
+        },
+      ],
     },
   ];
 }
@@ -59,12 +75,12 @@ export function buildUnboxNumberLocals(): LocalDef[] {
 /**
  * Returns the Number of the value that `loadAny` pushes as an `anyref` where it is one of a Number's two carriers, the
  * small integer (#3673) and the boxed double. Other values fall through. Projection returns a hit flag before the
- * payload. An optional read ("plain" or "quiet") must also let the boxed undefined marker fall through.
+ * payload. A "quiet" read answers no signaling NaN.
  */
 export function returnNumberCarriers(
   boxNumStructIdx: number,
   loadAny: () => NeutralInstr[],
-  result: "number" | "projection" | "plain" | "quiet" = "number",
+  result: "number" | "projection" | "quiet" = "number",
 ): NeutralInstr[] {
   const hit: NeutralInstr[] = result === "projection" ? [{ op: "i32.const", value: 1 }] : [];
   const ifHeld = (type: number, read: NeutralInstr[]): NeutralInstr[] => [
@@ -75,19 +91,8 @@ export function returnNumberCarriers(
   const payload = (type: number): NeutralInstr[] => [...loadAny(), { op: "object.as", type }];
   const integer: NeutralInstr[] = [...payload(SMALL_INTEGER), { op: "integer.unbox" }, { op: "f64.convert_i32_s" }];
   const double: NeutralInstr[] = [...payload(boxNumStructIdx), { op: "record.get", type: boxNumStructIdx, field: 0 }];
-  const number: NeutralInstr[] = [];
-  if (result === "plain" || result === "quiet") {
-    number.push(
-      ...double,
-      { op: "i64.reinterpret_f64" },
-      { op: "i64.const", value: UNDEF_F64_BITS },
-      { op: "i64.eq" },
-      { op: "br_if", depth: 0 },
-    );
-  }
-  number.push(...double);
-  if (result === "quiet") number.push({ op: "f64.const", value: -0 }, { op: "f64.add" });
-  return [...ifHeld(SMALL_INTEGER, integer), ...ifHeld(boxNumStructIdx, number)];
+  if (result === "quiet") double.push({ op: "f64.const", value: -0 }, { op: "f64.add" });
+  return [...ifHeld(SMALL_INTEGER, integer), ...ifHeld(boxNumStructIdx, double)];
 }
 
 /** Returns `null`'s 0, and leaves any other value in local 1 as an `anyref`. */

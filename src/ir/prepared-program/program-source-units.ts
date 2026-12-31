@@ -159,13 +159,18 @@ type LoweredSourceUnit = {
 
 /** (#8948) What the lowering asks in a program with sealed constructors. */
 function sealedResolver(
-  { sites: sealedSites, bodiesOf: sealedBodiesOf, changesType }: SealedProgram,
+  { sites: sealedSites, bodiesOf: sealedBodiesOf, changesType, oneRunHome }: SealedProgram,
+  unitBinding: (global: PreparedSourceGlobal) => ModuleBindingGlobal,
   closureCodeStrictness: CodeStrictness,
   { localNeedsDynamicCarrier }: Pick<IrFromAstResolver, "localNeedsDynamicCarrier">,
 ): Partial<IrFromAstResolver> {
   return {
     sealedSites,
     sealedBodiesOf,
+    oneRunHome(name, body) {
+      const home = oneRunHome(name, body);
+      return home && unitBinding(home);
+    },
     closureCodeStrictness,
     localNeedsDynamicCarrier: (local) =>
       localNeedsDynamicCarrier?.(local) === true || (ts.isVariableDeclaration(local) && changesType(local)),
@@ -408,7 +413,7 @@ function lowerUnitOnce(
     realmBuiltinCaller: () =>
       dynamicContracts.resolver.realmBuiltinCaller?.() === true && source === startupSourcesOf(lowering)[0],
     freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
-    ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
+    ...(sealed && sealedResolver(sealed, unitBinding, codeStrictness, dynamicContracts.resolver)),
     temporaryConstructions: lowering.temporaryConstructions,
     becomesText: lowering.becomesText,
     endsStartup: () => source === startupSourcesOf(lowering).at(-1) && endsProgramStartup(source),

@@ -553,7 +553,7 @@ function prepareInitializedSources(
     const own = ownSources(sourceFiles);
     const readBaseUnit = entryOwner && runtimeSupportUnit(entryOwner, "runtime-support:property-read-base");
     const contractOptions = {
-      analyzeObjects: () => programObjectFacts(sourceFiles, input, moduleExports),
+      analyzeObjects: () => programObjectFacts(sourceFiles, input, moduleExports, !sourceMapRequest),
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -689,7 +689,7 @@ function prepareInitializedSources(
     const homes = siteHomes(startup, (id) => sitesIn(identity.sourceFileBySourceId.get(id)!));
     for (const global of [...(blockFunctionVars?.globals ?? []), ...homes.values()])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
-    const storage = { startup, globalById, sourceMapRequest };
+    const storage = { startup, globalById, globalByDeclaration, sourceMapRequest };
     const sealed = facts.sealedFacts && prepareSealedProgram(facts.sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
