@@ -48,7 +48,7 @@ export class ObjectRuntime {
 
   /** Whether the translation has come to a value that is an object. */
   get isUsed(): boolean {
-    return this.functions.size > 0;
+    return this.constants.size > 0;
   }
 
   /** What the finished program takes from the library. */
@@ -158,6 +158,7 @@ export class ObjectRuntime {
   private variable(key: string, make: Constant["make"], type: ValueType = OBJECT): IrGlobalRef {
     let known = this.constants.get(key);
     if (!known) {
+      this.knowledge.use();
       known = { ref: this.storage.objectVariable(key, type), make };
       this.constants.set(key, known);
     }

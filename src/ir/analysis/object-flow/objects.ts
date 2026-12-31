@@ -2,6 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
@@ -11,6 +12,7 @@ import { Answer, Fact, Growth } from "./facts.js";
 import {
   isNothing,
   join,
+  keep,
   type Known,
   NONE,
   objectsOf,
@@ -130,6 +132,8 @@ export interface Code {
   create?(at: ts.Node): AbstractObject;
   /** What runs on that object. */
   readonly start?: Start;
+  /** (#9674) It does not name that object, which nothing gets where the code always returns another one. */
+  readonly ignoresThis?: boolean;
   /** A class: a call without `new` throws. */
   readonly isClass?: boolean;
   /** (#10700) Whether one call on `self` and other such objects says no less than a call on each. */
@@ -197,17 +201,20 @@ export class AbstractObject {
   /** Values stored under a key the file does not spell. */
   readonly #others: Cell;
   readonly prototypes: Cell;
+  readonly #firstParents = new Set<AbstractObject>();
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
-  /** Whether every definition of the property is certain, where there is one. */
-  readonly #defined = new Map<string, boolean>();
+  /** When the last definition of the property has run for certain, where there is one. */
+  readonly #defined = new Map<string, number>();
   /** (#9664) The one define that gives each such object the property, or "several" where other code stores it too. */
   readonly #definitions = new Map<string, ts.Node | "several">();
   #start?: Fields;
   /** (#9664) What each constructor stores first, to be asked once the analysis is at its end. */
   readonly starts = new Map<AbstractObject, () => StartOrder | undefined>();
   readonly #removed = new Set<Key>();
+  /** The accesses that store a property, or undefined where something else does too. */
+  readonly #accesses = new Map<string, Set<ts.PropertyAccessExpression> | undefined>();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
@@ -304,15 +311,25 @@ export class AbstractObject {
     return this.shape.element !== undefined && (key === INDEX || (typeof key === "string" && isIndexName(key)));
   }
 
-  /** `run`: absent where the property is created, which runs no setter. */
-  store(key: Key, value: Known, run?: Run): void {
+  /**
+   * `run`: absent where the property is created, which runs no setter. `access`: the target, where an assignment of the
+   * file stores the value.
+   */
+  store(key: Key, value: Known, run?: Run, access?: ts.Node): void {
     if (this.#isOfElement(key)) return;
+    if (typeof key === "string") this.#noteAccess(key, access);
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (key === NUMBERED) this.#nameElements();
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === ANY ? this.#others : this.elements).add(value);
     if (run) this.runSetters(key, run);
+  }
+
+  #noteAccess(name: string, access: ts.Node | undefined): void {
+    const accesses = this.#accesses.has(name) ? this.#accesses.get(name) : new Set<ts.PropertyAccessExpression>();
+    const isSpelled = access && api.isPropertyAccessExpression(access);
+    this.#accesses.set(name, isSpelled ? accesses?.add(access) : undefined);
   }
 
   #nameElements(): void {
@@ -354,18 +371,19 @@ export class AbstractObject {
 
   /**
    * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
-   * `isCertain`: the code can create no other one instead.
+   * By `moment` it has done so: before the file where the object never lacks it, and after the file where the code can
+   * create another one instead.
    */
-  definesItself(name: string, isCertain: boolean): void {
-    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
+  definesItself(name: string, moment: number): void {
+    this.#defined.set(name, Math.max(moment, this.#defined.get(name) ?? BEFORE_THE_FILE));
   }
 
   isDefined(name: string): boolean {
     return this.#defined.has(name);
   }
 
-  isDefinedForCertain(name: string): boolean {
-    return this.#defined.get(name) === true;
+  isDefinedBefore(name: string, moment: number): boolean {
+    return (this.#defined.get(name) ?? AFTER_THE_FILE) < moment;
   }
 
   /** `at` gives the property to each such object, and only once. */
@@ -495,6 +513,13 @@ export class AbstractObject {
     return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
   }
 
+  /** The accesses that store `name`, where this is one object and only they give or take the property. */
+  onlyStoringAccesses(name: string): Iterable<ts.PropertyAccessExpression> | undefined {
+    return this.#isOnlyFromStores(name) && !this.#always.has(name) && !this.isRemoved(name)
+      ? this.#accesses.get(name)
+      : undefined;
+  }
+
   /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */
   #isOnlyFromStores(name: string): boolean {
     const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
@@ -584,6 +609,8 @@ export class AbstractObject {
     }
     this.#state.read();
     for (const cell of this.#held(key)) found.add(cell);
+    // (#10715) The language gives it to a class for good.
+    if (key === "prototype" && this.code?.isClass) return;
     const [getters, setters] = [this.#found(this.#accessors.get, key), this.#found(this.#accessors.set, key)];
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
@@ -599,7 +626,7 @@ export class AbstractObject {
       // Where even the name is unknown, as on the global object, it can be a prototype's.
       if (!inherent.open && ![this, ...others].some((each) => each.isRemoved(key as string))) return;
     }
-    const above = objectsOf(this.prototypes);
+    const above = this.#parentsWith(key);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
     const unknown = openPart(this.prototypes);
     found.add(this.progress.audit?.propertyOf(unknown, key) ?? unknown);
@@ -649,6 +676,35 @@ export class AbstractObject {
     this.#state.read();
     if (this.#anyHandedOut) this.#anyHandedOut.#addChain(found);
     for (const type of this.prototypes.types) if (typeof type !== "string") type.#addChain(found);
+  }
+
+  /** The chain without the object, and without what code outside the file may have stored in it. */
+  inherited(): readonly AbstractObject[] {
+    return [...this.chain()].filter((each) => each !== this && each !== this.#anyHandedOut);
+  }
+
+  /**
+   * The prototypes on which a read looks for the property. (#10715) An open cell does not list what other code has. That
+   * code cannot call private methods, which are found on the prototype that the object was made with.
+   */
+  #parentsWith(key: Key): readonly AbstractObject[] {
+    const known = objectsOf(this.prototypes);
+    return isPrivate(key) && this.prototypes.open ? [...new Set([...known, ...this.#firstParents])] : known;
+  }
+
+  /** It is made with this prototype, or with one of these. */
+  inherit(prototype: Known): void {
+    for (const each of objectsOf(prototype)) {
+      if (this.#firstParents.has(each)) continue;
+      this.#firstParents.add(each);
+      this.#state.changed();
+    }
+    this.addPrototype(prototype);
+  }
+
+  /** What is no object and not null leaves an object the prototype that it has. */
+  addPrototype(value: Known): void {
+    this.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
   }
 
   /** Whether each object of the chain has one known prototype for good, or none. */

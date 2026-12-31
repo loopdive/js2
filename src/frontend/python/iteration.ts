@@ -4,6 +4,7 @@ import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { constantTuple, onlyElement } from "./constant-tuples.js";
 import { comprehension, isGenerator, quantified } from "./comprehensions.js";
 import { dictIterator, isDict, isView } from "./dictionaries.js";
+import { dequeIterator, isDeque } from "./deques.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
 import { callGeneric, callInstance, type GenericFunction } from "./generic.js";
@@ -58,7 +59,7 @@ export function lowerForLibrary(body: PythonBody, expression: Expression, { name
   const range = callOf(body, expression, "range");
   const isAboutIterables = usesIterators(name);
   if (!range || (isOwnCode(name) && !isAboutIterables))
-    return body.value(expression, isEmpty(expression) ? body.module.any : undefined);
+    return body.value(expression, isEmpty(body, expression) ? body.module.any : undefined);
   const once = iteratorOfRange(body, range, "_range");
   return isAboutIterables ? once : callInstance(body, iterables(body).generic("list")!, [once], range)!;
 }
@@ -131,9 +132,10 @@ const OWN: Readonly<Record<string, Call>> = {
     const range = callOf(body, of, "range");
     if (range) return iteratorOfRange(body, range, "_reversed_range");
     const value = readable(body.value(of));
-    if (!isList(value.type) && value.type !== "str" && !isDict(value.type) && !isView(value.type))
+    if (![isList, isDict, isView, isDeque].some((is) => is(value.type)) && value.type !== "str")
       refuse(`reversed() of ${value.type} is not supported`, at);
-    return dictIterator(body, value, of, -1) ?? callInstance(body, iterables(body).generic("_reverse")!, [value], at)!;
+    const own = dictIterator(body, value, of, -1) ?? dequeIterator(body, value, of, true);
+    return own ?? callInstance(body, iterables(body).generic("_reverse")!, [value], at)!;
   },
 };
 

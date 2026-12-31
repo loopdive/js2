@@ -10,7 +10,11 @@ const program = (code: string, value: string): string =>
 
 describe("#9495 object patterns and structs", { timeout: 120_000 }, () => {
   it("reads the slots without a lookup", async () => {
-    const source = program("function area({ w, h: { v } }) { return w * v; }", "area({ w: 4, h: { v: 5 } })");
+    // The variable keeps the object, so that `area` stays a call (#10696).
+    const source = program(
+      "var o = { w: 4, h: { v: 5 } }; function area({ w, h: { v } }) { return w * v; }",
+      "area(o)",
+    );
     const text = await textOf(source, "area");
     expect(text).toContain("struct.get");
     expect(text).not.toMatch(/call \$\w*(member_get|__dyn_get)/);
@@ -147,7 +151,7 @@ describe("#9495 object patterns and structs", { timeout: 120_000 }, () => {
       "the head of a loop",
       "function f(l) { var s = 0; for (const { a } of l) s += a; return s; }",
       "f([{ a: 1 }, { a: 2 }])",
-      [],
+      ["{ a: 1 }", "{ a: 2 }"],
     ],
     ["an assignment", "var a; function f() { ({ a } = { a: 5 }); return a; }", "f()", []],
     [

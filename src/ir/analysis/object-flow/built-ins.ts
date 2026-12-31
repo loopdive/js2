@@ -9,6 +9,7 @@ import {
   ARRAY,
   From,
   BOOLEAN,
+  canBeArray,
   isArray,
   isNothing,
   isNullish,
@@ -63,7 +64,7 @@ import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
-import { convertedBy, joinedBy } from "./conversions.js";
+import { accessedBy, convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
@@ -72,22 +73,6 @@ import { isPrintCall } from "./printing.js";
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
-
-/**
- * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
- * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
- */
-const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
-  "Function.prototype.call",
-  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
-    `Object.${name}`,
-    `Reflect.${name}`,
-  ]),
-  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
-    (name) => `Object.${name}`,
-  ),
-  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
-]);
 
 /** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
 const JOINS_ARRAYS = "Array.prototype.concat";
@@ -228,7 +213,10 @@ export class BuiltIns {
 
   /** An entry of what a Map, an array or an object holds. */
   pair(at: ts.Node, key: Known, value: Known): Known {
-    return this.arrayAs("pair", at, [key, value]);
+    const made = this.arrayAs("pair", at, []);
+    this.machine.define(made, "0", key);
+    this.machine.define(made, "1", value);
+    return made;
   }
 
   arrayAs(role: string, at: ts.Node, elements: readonly Known[]): Known {
@@ -325,7 +313,7 @@ export class BuiltIns {
     this.machine.list(from, "copy of its properties", at);
     for (const object of objectsOf(from))
       for (const key of object.names() ?? UNKNOWN_KEYS)
-        this.machine.store(into, key, this.machine.read(only(object), key, at));
+        this.machine.store(into, key, this.machine.owned(only(object), key, at));
     for (const object of objectsOf(from).filter(isGlobalObject)) {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
@@ -484,6 +472,9 @@ export class BuiltIns {
   #code(path: string): Code {
     const made = constructorAt(path);
     const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
+    // (§20.1.1.1) `super()` leaves the object of the class as it is.
+    if (path === "Object")
+      return { call, construct: (self, ...rest) => (isNothing(self) ? call(self, ...rest) : NONE) };
     if (!made) return { call, construct: call, canShareCall: path === JOINS_ARRAYS ? this.#isPlainArray : undefined };
     return {
       call,
@@ -576,7 +567,8 @@ export class BuiltIns {
       const elements = argumentsFrom(args, 0);
       return this.array(at, UNDEFINED, isLength ? keep(elements, (type) => !isNumber(type)) : elements);
     }
-    if (global === "Object" && args.listed.length === 0 && !args.more) return only(this.object(at, "new"));
+    if (global === "Object" && (this.machine.limit.isThorough || (args.listed.length === 0 && !args.more)))
+      return this.asObject(argument(args, 0), at, () => only(this.object(at, "new")));
     const made = global && constructorAt(path);
     if (made) {
       this.#convert(path, NONE, args, at);
@@ -588,7 +580,7 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     const { outside } = this.machine;
-    if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
+    outside.touch(accessedBy(path, self, args));
     if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
     else {
       // The console can be the library's, which runs methods and accessors of all that it prints.
@@ -668,7 +660,9 @@ export class BuiltIns {
 
   /** The constructors of the file that `path` makes its result with. */
   #maker(path: string, self: Known, at: ts.Node): Known {
-    const maker = path.includes(".prototype.") ? this.machine.read(only(...objectsOf(self)), "constructor", at) : self;
+    // Of what is no array, a method of arrays makes an ordinary one (§23.1.3.4 ArraySpeciesCreate).
+    const makes = path.startsWith("Array.prototype.") ? keep(self, canBeArray) : self;
+    const maker = path.includes(".prototype.") ? this.machine.read(only(...objectsOf(makes)), "constructor", at) : self;
     // (#9609) What the file stores in a constructor of the language is not listed next to the open part.
     const added = objectsOf(maker).map((each) => each.added(SYMBOL));
     const species = join(this.machine.stored(only(...ownObjects(maker)), SYMBOL, at), ...added);

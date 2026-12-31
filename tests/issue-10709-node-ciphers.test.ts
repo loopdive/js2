@@ -149,7 +149,6 @@ describe("#10709 a cipher that is called in an unusual order", () => {
       true,
       [["setAAD", tag], ["update", nothing], ["setAAD", start], ["final"], ["getAuthTag"]],
     ],
-    ["wrap: twice", "aes-128-wrap", true, [["update", block], ["update", block], ["final"]]],
     ["wrap: nothing", "aes-128-wrap", true, [["update", nothing], ["final"]]],
     ["cbc: no filling, said late", "aes-128-cbc", false, [["update", chain], ["setAutoPadding", false], ["final"]]],
   ] as const)("answers as OpenSSL's: %s", (_, name, encrypts, calls) => {
@@ -159,6 +158,16 @@ describe("#10709 a cipher that is called in an unusual order", () => {
     const native = make(name as CipherGCMTypes, key, first, isSealed ? sealing : undefined);
     const ours = new CipherBase(encrypts, name, key, first, isSealed ? 16 : -1);
     expect(answers(ours, calls)).toEqual(answers(native, calls));
+  });
+
+  // OpenSSL 3.5.5, in Node 25.9, still wraps a second text.
+  it("wraps one text only, as OpenSSL 3.5.9 does", () => {
+    const cipher = new CipherBase(true, "aes-128-wrap", key, start.subarray(0, 8), -1);
+    const [, second] = answers(cipher, [
+      ["update", block],
+      ["update", block],
+    ]);
+    expect(second).toBe("Trying to add data in unsupported state");
   });
 
   it.each(["aes-128-ccm", "aes-128-wrap", "aes-128-cbc"])("keeps its key when the caller clears it: %s", (name) => {
@@ -233,11 +242,18 @@ it("#10709 tells of each cipher what OpenSSL tells", async () => {
   expect(getCipherInfo({}, "aes-128-gcm", undefined, 200)).toEqual(known("aes-128-gcm", { ivLength: 200 }));
 });
 
+// Web Crypto comes first: Node 25.9 ends itself there where a call before it failed.
 const PROGRAM = `
 import { createCipheriv, createDecipheriv, getCipherInfo, webcrypto } from "node:crypto";
 const say = (...values) => process.stdout.write(values.join(" ") + "\\n");
 const failure = (action) => { try { return action(); } catch ({ name, code, message }) { return [name, code, message]; } };
 const [key, start, block] = [Buffer.alloc(32, 7), Buffer.alloc(12, 9), Buffer.alloc(16)];
+const { subtle } = webcrypto;
+const web = await subtle.importKey("jwk", { kty: "oct", k: key.toString("base64url") }, "AES-GCM", true, ["encrypt", "decrypt"]);
+const text = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: start }, web, Buffer.from("hello")));
+say("web", Buffer.from(text).toString("hex"));
+text[0] ^= 1;
+await subtle.decrypt({ name: "AES-GCM", iv: start }, web, text).catch(({ name, message }) => say(name, message));
 for (const name of ["aes-256-gcm", "aes-256-ccm", "aes-256-ocb", "chacha20-poly1305"]) {
   const options = { authTagLength: 16 };
   const seal = createCipheriv(name, key, start, options).setAAD(Buffer.from("head"), { plaintextLength: 12 });
@@ -253,13 +269,8 @@ say(failure(() => { const twice = createCipheriv("aes-256-cbc", key, block); twi
 say(failure(() => createCipheriv("aes-256-cbc", key, start)), failure(() => createCipheriv("aes-256-cbc", block, block)));
 say(failure(() => createCipheriv("nope", key, start)), failure(() => createCipheriv("aes-256-ccm", key, start)));
 say(failure(() => createCipheriv("aes-256-gcm", key, start, { authTagLength: 3 })));
-say(JSON.stringify(getCipherInfo("AES-256-GCM", { ivLength: 5 })), getCipherInfo("aes-256-cbc", { keyLength: 5 }));
-const { subtle } = webcrypto;
-const web = await subtle.importKey("jwk", { kty: "oct", k: key.toString("base64url") }, "AES-GCM", true, ["encrypt", "decrypt"]);
-const text = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: start }, web, Buffer.from("hello")));
-say("web", Buffer.from(text).toString("hex"));
-text[0] ^= 1;
-await subtle.decrypt({ name: "AES-GCM", iv: start }, web, text).catch(({ name, message }) => say(name, message));
+const known = getCipherInfo("AES-256-GCM", { ivLength: 5 });
+say(JSON.stringify(known, ["mode", "name", "nid", "ivLength", "keyLength"]), getCipherInfo("aes-256-cbc", { keyLength: 5 }));
 const stream = createCipheriv("des3", key.subarray(0, 24), Buffer.alloc(8));
 stream.on("readable", () => { const bytes = stream.read(); if (bytes) say("stream", bytes.toString("hex")); });
 stream.end("some text");

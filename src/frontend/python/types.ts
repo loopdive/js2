@@ -12,6 +12,7 @@ import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
 import type { LambdaType } from "./lambda-type.js";
+import type { DequeType } from "./deques.js";
 import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
@@ -36,6 +37,7 @@ export type ValueType =
   | UnionType
   | DictType
   | SetType
+  | DequeType
   | ViewType
   | ObjectType
   | IntegerType
@@ -88,6 +90,11 @@ export abstract class ReferenceType {
   /** Whether its values have a hash. */
   get canBeKey(): boolean {
     return false;
+  }
+
+  /** Whether a field with such a value has a part in the hash of its instance. */
+  get hasHash(): boolean {
+    return this.canBeKey;
   }
 
   /** The same for no other type, as its text can be for two classes with one name. */
@@ -172,6 +179,7 @@ const SCALAR_LISTS: Readonly<Record<ScalarType, ListType>> = {
 };
 
 export const canBeKey = (type: ValueType): boolean => typeof type === "string" || type.canBeKey;
+export const hasHash = (type: ValueType): boolean => typeof type === "string" || type.hasHash;
 export const isScalar = (type: string): type is ScalarType => Object.hasOwn(SCALARS, type);
 export const isList = (type: ValueType): type is ListType => type instanceof ListType;
 
