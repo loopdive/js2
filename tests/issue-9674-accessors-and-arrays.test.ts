@@ -61,6 +61,16 @@ describe("#9674 arrays from a constructor of the program", TIMEOUT, () => {
       `new V(2)[0] + (last() instanceof V)`,
     ],
     [
+      "keeps `this` in the key of a getter",
+      `var last; function V(n) { ({ get [(last = this)]() { return 1; } }); return [n]; } V.prototype.w = 7;`,
+      `new V(2)[0] + last.w`,
+    ],
+    [
+      "keeps `this` in the key of a class member",
+      `var last; function keep(t) { t.y = 5; last = t; } function V(n) { class C { [keep(this)]() {} } return [n]; }`,
+      `new V(2)[0] + last.y`,
+    ],
+    [
       "never comes to its end",
       `function V(n) { throw n; }`,
       `(function () { try { return new V(2); } catch (e) { return e; } })()`,

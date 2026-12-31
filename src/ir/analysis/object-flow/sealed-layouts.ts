@@ -22,6 +22,8 @@ export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
+export const holdsNumber = ({ kind }: FieldType): boolean => kind === "int32" || kind === "number";
+
 export interface Field {
   readonly name: string;
   /** Holds what a read gives before the first store too. */

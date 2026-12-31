@@ -59,7 +59,7 @@ export interface ShortCircuitHost<Cx> {
 /**
  * The value of `left op right`, `left` evaluated already; `right.lower` runs only where the result needs it. A common
  * operand representation stays, but for two raw objects ({@link joinsOnCarrier}), else both become the dynamic value,
- * which joins as the content that `held` names. In a "condition" the operands' truth stands for them.
+ * which joins as the content that `held` names. In a condition the operands' truth stands for them.
  */
 export function selectShortCircuit<
   Cx extends { readonly builder: IrFunctionBuilder; readonly resolver?: LaneResolver },
@@ -69,10 +69,10 @@ export function selectShortCircuit<
   right: { readonly source: ts.Expression; readonly lower: (arm: Cx) => IrValueId },
   cx: Cx,
   host: ShortCircuitHost<Cx>,
-  held?: "condition" | SlotStorage,
+  isCondition: boolean,
+  held?: SlotStorage,
 ): IrValueId {
   const { builder } = cx;
-  const isCondition = held === "condition";
   const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
   const opName = ts.tokenToString(op)!;
   const leftType = builder.typeOf(left.value);
@@ -98,5 +98,5 @@ export function selectShortCircuit<
   const type = isCondition ? irBool() : mixed ? irDynamic() : leftType;
   // `cond` is the truth of the left operand, its nullishness for `??`.
   const arms = op === ts.SyntaxKind.BarBarToken ? ([leftArm, rightArm] as const) : ([rightArm, leftArm] as const);
-  return joinArms(builder, cond, arms, type, isCondition ? undefined : held);
+  return joinArms(builder, cond, arms, type, held);
 }

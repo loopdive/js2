@@ -33,9 +33,9 @@ import {
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { KeptMember } from "./kept-members.js";
 import {
   kept,
-  KeptMember,
   type MemberSite,
   MissingMember,
   namedKey,

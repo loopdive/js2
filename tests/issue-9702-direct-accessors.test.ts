@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9702: getters and setters on prototypes run as direct calls, and their constructors make structs. */
-import { describe, it } from "vitest";
-import { check, checkAccessors } from "./helpers/sealed-programs.js";
+import { describe, expect, it } from "vitest";
+import { randomAccessorProgram } from "./helpers/random-accessor-program.js";
+import { check, checkAccessors, engineAnswerOf, run } from "./helpers/sealed-programs.js";
+import { checkClaims } from "./helpers/type-claims.js";
 
 const TIMEOUT = { timeout: 120_000 };
 const P = `function P(x) { this._x = x; }`;
@@ -131,4 +133,20 @@ describe("#9702 methods that Object.defineProperty makes", TIMEOUT, () => {
       `${P} ${on("P", "m", `value: function (a) { return this._x + a; }`)} function test() { var p = new P(3); p.m = 4; return p.m(2); }`,
       [],
     ));
+});
+
+describe("#9702 random programs", TIMEOUT, () => {
+  it.each([1, 2])("states no type that a value does not have: %i", async (part) => {
+    const wrong: string[] = [];
+    for (let seed = part * 1_000; seed < part * 1_000 + 40; seed++)
+      wrong.push(
+        ...(await checkClaims(`${randomAccessorProgram(seed)} test();`)).wrong.map((claim) => `${seed}: ${claim}`),
+      );
+    expect(wrong).toEqual([]);
+  });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("answers as the engine does: %i", async (seed) => {
+    const source = randomAccessorProgram(seed);
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
 });

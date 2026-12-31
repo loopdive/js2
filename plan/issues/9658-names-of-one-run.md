@@ -38,7 +38,8 @@ statements inside run, so no method counted as stored before the first instance.
 1. `analysis/object-flow/start-up.ts`: `runsInOrder` says that the body of `(function () { … })();` is start-up code, if nothing else can call
    the function and it has no `return`. All that asked for a statement at the top of the file asks this instead: the clock, what is made once,
    what is stored for certain, and `var`s that hold their value after their statement.
-2. `conditions.ts`: `!(Object.defineProperty instanceof Function) && …` is false where the name holds the function of the runtime.
+2. `!(Object.defineProperty instanceof Function) && …` is false where the name holds the function of the runtime. Main has this from #10051
+   (`conditions.ts`), so this change only tests it.
 3. `classes/names-of-one-run.ts` (new): the names of a function that runs once and that a function inside uses. `sealed-program.ts` gives each a
    global, as the prototypes have, so inner functions close over nothing. Numbers keep their typed cells. With a source map there are no such
    globals, since its census admits only those that the source spells.

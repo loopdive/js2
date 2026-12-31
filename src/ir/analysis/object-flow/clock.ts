@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8944) When code can run first: while which statement at the top of the file. A `var` there holds undefined only for
+// (#8944) When code can run first: while which start-up statement (`start-up.ts`). A `var` there holds undefined only for
 // code that can run before its own statement has.
 //
 // (#9083) A moment is the position of the statement, which is an integer, plus a fraction: a function that the statement
@@ -13,7 +13,7 @@ import { runsInOrder, startUpStatements, type Turn } from "./start-up.js";
 export const BEFORE_THE_FILE = -1;
 export const AFTER_THE_FILE = Number.POSITIVE_INFINITY;
 
-/** When a statement at the top of the file stores its results: after all that it calls. */
+/** When a start-up statement stores its results: after all that it calls. */
 const LAST = 0.75;
 
 export class Clock {
@@ -67,19 +67,19 @@ export class Clock {
     return then > now || (then === now && moment > this.#stores && moment !== now + LAST);
   }
 
-  /** `statement` at the top of the file runs, or a function that it calls. */
+  /** The start-up statement runs, or a function that it calls. */
   during<T>(statement: ts.Node, run: () => T): T {
     if (this.isUnordered) return this.at(AFTER_THE_FILE, run);
     const start = this.#startOf(statement);
     return this.at(start, run, start + LAST);
   }
 
-  /** The statement at the top of a file that stores at `moment`, itself and not a function that it calls. */
+  /** The start-up statement that stores at `moment`, itself and not a function that it calls. */
   storingAt(moment: number): ts.Statement | undefined {
     return this.#storing.get(moment);
   }
 
-  /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
+  /** The start-up statement that runs now calls a function with these steps, as the call of this turn. */
   inOrder<T>(steps: readonly T[], turn: Turn, run: (step: T) => void): void {
     const statement = this.#now;
     const moment = (index: number): number =>
@@ -87,7 +87,7 @@ export class Clock {
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 
-  /** Whether the code at `read` can run before `declaration`, part of a statement at the top of the file, has stored its value. */
+  /** Whether the code at `read` can run before `declaration`, part of a start-up statement, has stored its value. */
   isBefore(declaration: ts.Declaration, read: ts.Node): boolean {
     if (this.isUnordered) return true;
     const statement = topStatementOf(declaration);

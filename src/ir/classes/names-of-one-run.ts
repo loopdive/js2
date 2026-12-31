@@ -9,8 +9,8 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { usesArguments } from "../analysis/object-flow/start-up.js";
-import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { callInPlace, isOnlyCalledInPlace } from "../analysis/object-flow/start-up.js";
+import { holdsNumber, type SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 
 export interface NameOfOneRun {
   readonly name: string;
@@ -25,9 +25,9 @@ export function namesOfOneRun(
   known: KnownTypes,
   { typeOfValue }: Pick<SealedLayouts, "typeOfValue">,
 ): readonly NameOfOneRun[] {
-  const functions = [...known.sources].flatMap((source) => nodesOf(source, isRunOnce));
+  const functions = [...known.sources].flatMap((source) => nodesOf(source, runsOneTime));
   const isNumber = (declaration: ts.VariableDeclaration | ts.FunctionDeclaration): boolean =>
-    api.isVariableDeclaration(declaration) && /^(int32|number)$/.test(typeOfValue(known.declared(declaration)).kind);
+    api.isVariableDeclaration(declaration) && holdsNumber(typeOfValue(known.declared(declaration)));
   return functions.flatMap((fn) =>
     [...sharedNames(fn, known)].flatMap(([name, declarations]) =>
       declarations.some(isNumber) ? [] : [{ name, body: fn.body, declarations }],
@@ -37,18 +37,16 @@ export function namesOfOneRun(
 
 /** Whether there is one binding of each function that is a statement of `node`. */
 export const isScopeOfOneRun = (node: ts.Node): boolean =>
-  api.isSourceFile(node) || (api.isFunctionExpression(node.parent) && isRunOnce(node.parent));
+  api.isSourceFile(node) || (api.isFunctionExpression(node.parent) && runsOneTime(node.parent));
 
-/** Whether the function is called where it stands, and the code around it runs once. */
-function isRunOnce(node: ts.Node): node is ts.FunctionExpression {
-  if (!api.isFunctionExpression(node) || node.name || node.asteriskToken || node.modifiers?.length) return false;
-  let callee: ts.Node = node;
-  while (api.isParenthesizedExpression(callee.parent)) callee = callee.parent;
-  const call = callee.parent;
-  if (!api.isCallExpression(call) || call.expression !== callee) return false;
-  if (usesArguments(node)) return false;
-  const around = api.findAncestor(call.parent, (at) => api.isFunctionLike(at) || api.isClassLike(at) || isLoop(at));
-  return around === undefined || isRunOnce(around);
+/** Whether the function runs once: only where it stands, in code that does so too. */
+function runsOneTime(node: ts.Node): node is ts.FunctionExpression {
+  if (!isOnlyCalledInPlace(node)) return false;
+  const around = api.findAncestor(
+    callInPlace(node)!.parent,
+    (at) => api.isFunctionLike(at) || api.isClassLike(at) || isLoop(at),
+  );
+  return around === undefined || runsOneTime(around);
 }
 
 const isLoop = (node: ts.Node): boolean => api.isIterationStatement(node, false);

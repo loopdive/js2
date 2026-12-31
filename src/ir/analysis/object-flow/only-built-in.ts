@@ -42,4 +42,6 @@ export function namedBuiltIn(node: ts.Expression, known: KnownTypes): string | u
 const isVarOrParameter = (declaration: ts.Declaration | undefined): boolean =>
   declaration !== undefined &&
   (api.isParameter(declaration) ||
-    (api.isVariableDeclaration(declaration) && isVarDeclarationList(declaration.parent as ts.VariableDeclarationList)));
+    (api.isVariableDeclaration(declaration) &&
+      api.isVariableDeclarationList(declaration.parent) &&
+      isVarDeclarationList(declaration.parent)));

@@ -77,7 +77,8 @@ function momentOf(path: string, call: Call, keys: readonly Key[]): number {
   const { types, open } = first(call);
   const [object, ...others] = types;
   const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
-  const isRun = keys.length === 1 && call.in.isCalledDirectly(path, call) && machine.isRunByStartUp(call.at) === true;
+  const isRun =
+    keys.length === 1 && call.in.isCalledDirectly(path, call) && machine.runByStartUp(call.at) === "certain";
   return isOne && isRun ? machine.clock.stores : AFTER_THE_FILE;
 }
 

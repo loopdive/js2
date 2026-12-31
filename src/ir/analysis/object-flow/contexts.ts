@@ -4,12 +4,13 @@
 // for each class; joined over all its calls, it would make every class inherit from every other.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { outermostParenthesized } from "../../../shared/binding-writes.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
 import type { Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
-import { codeAround, runsApart, runsInOrder, statementAtTop, type Turn, turnOf } from "./start-up.js";
+import { callInPlace, codeAround, runsApart, runsInOrder, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** Code that is walked apart from its other runs, and what it means in this one. */
 interface Run {
@@ -231,13 +232,9 @@ export function runsOnce(node: ts.Node): boolean {
   return true;
 }
 
+/** Also by `(function () { … }).call(this)`. */
 function isCalledInPlace(fn: ts.Node): boolean {
-  let callee = fn;
-  while (api.isParenthesizedExpression(callee.parent)) callee = callee.parent;
-  const { parent } = callee;
-  if (api.isCallExpression(parent)) return parent.expression === callee;
-  // `(function () { … }).call(this)`
-  return (
-    api.isPropertyAccessExpression(parent) && api.isCallExpression(parent.parent) && parent.parent.expression === parent
-  );
+  if (!api.isExpression(fn)) return false;
+  const { parent } = outermostParenthesized(fn);
+  return callInPlace(fn) !== undefined || (api.isPropertyAccessExpression(parent) && callInPlace(parent) !== undefined);
 }

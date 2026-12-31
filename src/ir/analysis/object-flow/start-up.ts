@@ -4,9 +4,9 @@
 //
 // (#9658) They are those at the top of a file, and those in the body of `(function () { … })();` among them.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { forEachOwnScopeUse } from "../../../shared/body-references-own-this.js";
 import { ts as api } from "../../../ts-api.js";
-import { nodesOf } from "../../../shared/syntax-nodes.js";
 import type { FunctionNode } from "./source-index.js";
 
 /** Code that runs at another time than what is around it: a function, or the fields and static blocks of a class. */
@@ -24,29 +24,38 @@ export function codeAround(node: ts.Node): ts.Node | undefined {
   return undefined;
 }
 
-/** The body of the function that `statement` only calls, where nothing else can call it, and it runs to its end. */
+/** The call of `fn` where it is written, as in `(function () { … })()`. */
+export function callInPlace(fn: ts.Expression): ts.CallExpression | undefined {
+  const callee = outermostParenthesized(fn);
+  return api.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : undefined;
+}
+
+/** Whether that call runs the code of `node` at once, and nothing else can call the function. */
+export const isOnlyCalledInPlace = (node: ts.Node): node is ts.FunctionExpression =>
+  api.isFunctionExpression(node) &&
+  !node.name &&
+  !node.asteriskToken &&
+  !node.modifiers?.length &&
+  callInPlace(node) !== undefined &&
+  !usesArguments(node);
+
+/** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
+const usesArguments = ({ parameters, body }: ts.FunctionExpression): boolean =>
+  forEachOwnScopeUse(
+    [...parameters, body],
+    (node) => api.isIdentifier(node) && node.text === "arguments",
+    () => true,
+  ) === true;
+
+/** The body of the function that `statement` does nothing but call, where only that call runs it, and to its end. */
 export function bodyRunBy(statement: ts.Node): ts.Block | undefined {
   const call = api.isExpressionStatement(statement) && skipOuterExpressions(statement.expression);
   const fn = call && api.isCallExpression(call) ? skipOuterExpressions(call.expression) : undefined;
-  if (!fn || !api.isFunctionExpression(fn) || fn.name || fn.asteriskToken || fn.modifiers?.length) return undefined;
-  return canReturn(fn.body) || usesArguments(fn) ? undefined : fn.body;
+  return fn && isOnlyCalledInPlace(fn) && !canReturn(fn.body) ? fn.body : undefined;
 }
 
-/** Whether the function uses its `arguments`, whose `callee` it is, so that any code can call it with them. */
-export const usesArguments = (fn: ts.FunctionExpression): boolean =>
-  names(fn, (node) => api.isIdentifier(node) && node.text === "arguments");
-
-export const usesThis = (fn: ts.FunctionExpression | ts.FunctionDeclaration): boolean =>
-  names(fn, (node) => node.kind === api.SyntaxKind.ThisKeyword);
-
-/** Whether the function, and no other in it, has such a node. */
-const names = (
-  { parameters, body }: ts.FunctionExpression | ts.FunctionDeclaration,
-  isName: (node: ts.Node) => boolean,
-): boolean =>
-  [...parameters, ...(body ? [body] : [])].some((part) => nodesOf(part, isName, hasOwnArguments).length > 0);
-
-const hasOwnArguments = (node: ts.Node): boolean => api.isFunctionLike(node) && !api.isArrowFunction(node);
+/** What the start-up code does with some code: runs it once for certain, perhaps or more than once, or has none of it. */
+export type StartUpRun = "certain" | "uncertain" | "elsewhere";
 
 const inOrder = new WeakMap<ts.Block, boolean>();
 

@@ -38,7 +38,8 @@ import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { CallContext, Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
-import { isStoredAsPrototype, usesThis } from "./start-up.js";
+import { functionLikeReferencesOwnThis } from "../../../shared/body-references-own-this.js";
+import { isStoredAsPrototype } from "./start-up.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -209,7 +210,9 @@ export class Functions {
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
       ...this.flow.builtIns.functionShape,
       prototype: this.flow.builtIns.prototype(kind),
-      code: isConstructor ? { call, construct: call, create, start, ignoresThis: !usesThis(fn) } : { call },
+      code: isConstructor
+        ? { call, construct: call, create, start, ignoresThis: !functionLikeReferencesOwnThis(fn) }
+        : { call },
     });
     if (isConstructor) this.#givePrototype(fn, object);
     if (fn.asteriskToken)

@@ -13,14 +13,13 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import { throwUnlessInstance } from "./present-values.js";
-import type { KeptProperty } from "./kept-properties.js";
+import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { F64, I32, PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -55,13 +54,6 @@ export interface SealedHomes {
   property(property: KeptProperty): KeptHome | undefined;
   /** The home of the property that the assignment to `access` gives a value. */
   stored(access: ts.Node): KeptHome | undefined;
-}
-
-/** The global of a property that the program uses as a variable. */
-export interface KeptHome {
-  readonly global: IrGlobalRef;
-  /** Whether each read finds a number, so that the global is an f64. A store ran before it, and left the hole there. */
-  readonly isNumber: boolean;
 }
 
 /** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
@@ -288,33 +280,6 @@ export class SealedMember implements MemberSite {
     return this.access.hasOtherReceivers || this.access.mayBeNullish
       ? prototypeOr(builder, receiver, header)
       : prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
-  }
-}
-
-/** (#9690) The read of a property that a global holds from the first read until the next store. */
-export class KeptMember implements MemberSite {
-  constructor(
-    private readonly key: string,
-    private readonly home: KeptHome,
-  ) {}
-
-  /** What the next read looks up again. */
-  static forget(builder: IrFunctionBuilder, { global, isNumber }: KeptHome): void {
-    builder.emitGlobalSet(global, isNumber ? emitF64Hole(builder) : builder.emitDynUndefined());
-  }
-
-  read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    const { global, isNumber } = this.home;
-    const find = () => builder.emitDynMemberGet(receiver, namedKey(builder, this.key));
-    if (!isNumber) return kept(builder, global, find);
-    const isThere = (value: IrValueId) => builder.emitUnary("i32.eqz", emitF64IsHole(builder, value), I32);
-    return kept(builder, global, () => builder.emitQuietNumber(unboxed(builder, find(), F64)), isThere, F64);
-  }
-
-  readDynamic = this.read;
-
-  write(): never {
-    throw new Error("a store in a kept property is a plain assignment");
   }
 }
 

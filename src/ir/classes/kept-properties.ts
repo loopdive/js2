@@ -8,6 +8,7 @@ import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type AbstractObject, oneObject } from "../analysis/object-flow/objects.js";
 import { isAssignmentPatternPart, isPlainAssignment } from "../bindings/assignment-patterns.js";
+import type { IrGlobalRef } from "../core/value-references.js";
 import { spelledKey } from "./general-uses.js";
 import type { Access } from "./sealed-places.js";
 
@@ -15,6 +16,13 @@ export interface KeptProperty {
   readonly key: string;
   /** All assignments to it. At least one. */
   readonly stores: readonly ts.PropertyAccessExpression[];
+}
+
+/** The global of a property that the program uses as a variable. */
+export interface KeptHome {
+  readonly global: IrGlobalRef;
+  /** Whether each read finds a number, so that the global is an f64. A store ran before it, and left the hole there. */
+  readonly isNumber: boolean;
 }
 
 /** What every run of the access reads, where that is such a property. */

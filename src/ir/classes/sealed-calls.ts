@@ -128,7 +128,10 @@ export interface SealedCallSource {
   throwNotCallable(): IrValueId;
 }
 
-/** The value before the dot of a method call, an instance of `target`, once the [[Get]] of the method has thrown for undefined and null. */
+/**
+ * The value before the dot of a method call, an instance of `target`, once the [[Get]] of the method has thrown for
+ * undefined and null.
+ */
 export function receiverOf(
   access: Access,
   { mayBeNullish }: Pick<SealedCall, "mayBeNullish">,

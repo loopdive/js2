@@ -6,6 +6,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
+import { returnsCallOf } from "../../shared/function-returns.js";
 import { asVal } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -30,14 +31,14 @@ export function localStorage(
 
 /**
  * What holds the value that the arms of `expr` join in, or undefined where that is the dynamic value. `undefined` beside
- * null would be a new instance.
+ * null would be a new instance, and a call that is returned from there would need its frame to change its result.
  */
 export function joinStorage(
   expr: ts.Expression,
   { typeOf }: SealedView,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  if (!isInPlainFrame(expr)) return undefined;
+  if (!isInPlainFrame(expr) || returnsCallOf(expr)) return undefined;
   const storage = typed(storageOf(typeOf(expr)));
   return storage?.kind === "reference" && storage.absent === "both" ? undefined : storage;
 }

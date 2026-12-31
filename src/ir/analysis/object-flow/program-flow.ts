@@ -10,7 +10,7 @@ import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
-import { isAlwaysRunBy, runsInOrder, statementOf } from "./start-up.js";
+import { isAlwaysRunBy, runsInOrder, type StartUpRun, statementOf } from "./start-up.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -55,7 +55,6 @@ import {
   type Accessor,
   type Run,
   type Shape,
-  type StoreSource,
   SYMBOL,
   UNSPELLED,
 } from "./objects.js";
@@ -391,15 +390,18 @@ export class ProgramFlow implements Machine {
   }
 
   /**
-   * Whether the start-up code evaluates `node` for certain and once, as all that a statement does. Undefined where the
-   * code there never does.
+   * Whether the start-up code evaluates `node` for certain and once, as all that a statement does. "elsewhere": `node` is
+   * not in such code, or only part of what a statement there does.
    */
-  isRunByStartUp(node: ts.Node): boolean | undefined {
+  runByStartUp(node: ts.Node): StartUpRun {
     const statement = statementOf(node);
-    if (!statement || runsInOrder(statement.parent)) return statement && true;
+    if (!statement) return "elsewhere";
+    if (runsInOrder(statement.parent)) return "certain";
     const context = this.contexts.at(node);
-    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
-    return statementOf(context.call)?.parent === context.statement.parent && this.functions.isRunOnce(context);
+    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return "elsewhere";
+    const isCertain =
+      statementOf(context.call)?.parent === context.statement.parent && this.functions.isRunOnce(context);
+    return isCertain ? "certain" : "uncertain";
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */

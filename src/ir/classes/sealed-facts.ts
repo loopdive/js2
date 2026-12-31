@@ -16,7 +16,12 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
 import { type ArrayTest, arrayTestAt } from "./proven-array-tests.js";
 import { type ListKind, type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
-import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import {
+  type FieldType,
+  holdsNumber,
+  type SealedLayouts,
+  sealedLayouts,
+} from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type KeptProperty, keptReads } from "./kept-properties.js";
@@ -484,8 +489,8 @@ function factsWith(
     bodies,
     oneRun,
     holdsScalar(local) {
-      const { kind, nullable } = all.typeOfLocal(local);
-      return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
+      const type = all.typeOfLocal(local);
+      return type.nullable === "never" && (holdsNumber(type) || type.kind === "boolean");
     },
     receivesObject,
     areWorthStructs,

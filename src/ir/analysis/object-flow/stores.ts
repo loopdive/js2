@@ -59,8 +59,8 @@ export class Stores {
   /** What the start-up code makes certain of `target`, or undefined where the code there never does. */
   #certaintyOf(target: ts.Node): Certainty | false | undefined {
     if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
-    const isRun = this.evaluation.flow.isRunByStartUp(target);
-    return isRun && "stored";
+    const run = this.evaluation.flow.runByStartUp(target);
+    return run === "elsewhere" ? undefined : run === "certain" && "stored";
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {

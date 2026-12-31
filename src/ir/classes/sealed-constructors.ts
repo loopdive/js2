@@ -124,8 +124,8 @@ function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: C
 
 /**
  * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes comes after the
- * first instance, does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a proxy,
- * whose traps every access under it may run.
+ * first instance, does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it
+ * can be a proxy, whose traps every access under it may run.
  */
 function accessorsOf(
   instance: AbstractObject,

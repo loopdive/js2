@@ -102,6 +102,19 @@ describe("#9658 names of one run", TIMEOUT, () => {
     );
   });
 
+  it.each([
+    ["the key of a method", "({ [again()]() {} });"],
+    ["the key of a getter", "({ get [again()]() { return 1; } });"],
+    ["the key of a class member", "(class { static [again()]() {} });"],
+    ["a default value", "(function (x) { })(((x = again()) => x)());"],
+  ])("knows that a function can call itself by its `arguments` in %s", (_, code) =>
+    agrees(
+      `var out = [], n = 0; ${POINT} (function () { var a = new P(n), S = {}; S.k = n; out.push(function () { return a.x + "" + S.k; });
+      ${code.replace("again()", "n++ < 2 && arguments.callee()")} })();
+      function test() { return out[0]() + "," + out[1]() + "," + out[2](); }`,
+    ),
+  );
+
   it("runs through `Function.prototype.call` as often as that does", async () => {
     await agrees(
       `var out = []; ${POINT} var call = Function.prototype.call; Function.prototype.call = function () { this(); this(); };

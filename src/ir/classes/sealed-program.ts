@@ -39,12 +39,13 @@ import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
 import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
-import type { KeptProperty } from "./kept-properties.js";
+import type { KeptHome, KeptProperty } from "./kept-properties.js";
+import { holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
 import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
-import type { KeptHome, SealedHomes } from "./sealed-members.js";
+import type { SealedHomes } from "./sealed-members.js";
 import type { Access } from "./sealed-places.js";
 import { F64, sealedShapes } from "./sealed-shapes.js";
 
@@ -281,8 +282,8 @@ const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: 
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
- * (#9410) The unit of a declaration at the top, and (#9425) of a class member, is the code of its function object, so its body is a
- * derived one too.
+ * (#9410) The unit of a declaration at the top, and (#9425) of a class member, is the code of its function object, so
+ * its body is a derived one too.
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
@@ -318,16 +319,16 @@ function homesOfProperties(
   const isNumber = new Map<KeptProperty, boolean>();
   for (const { keptReads, typeOf } of [facts, ...facts.bodies.values()])
     for (const [access, property] of keptReads) {
-      const { kind, nullable } = typeOf(access as Access);
-      const readsNumber = (kind === "number" || kind === "int32") && nullable === "never";
+      const type = typeOf(access as Access);
+      const readsNumber = type.nullable === "never" && holdsNumber(type);
       isNumber.set(property, readsNumber && isNumber.get(property) !== false);
     }
   return new Map(
-    [...isNumber].flatMap(([property, holdsNumber], ordinal) => {
+    [...isNumber].flatMap(([property, isNumber], ordinal) => {
       const [span] = property.stores;
       const spec = { name: property.key, role: "kept-property", ordinal, span: span! };
-      const home = addGlobal(unitAround(span!, identity), spec, identity, storage, holdsNumber ? F64 : irDynamic());
-      return home ? [[property, { global: home.binding.globalRef, isNumber: holdsNumber }] as const] : [];
+      const home = addGlobal(unitAround(span!, identity), spec, identity, storage, isNumber ? F64 : irDynamic());
+      return home ? [[property, { global: home.binding.globalRef, isNumber }] as const] : [];
     }),
   );
 }
@@ -365,7 +366,7 @@ interface GlobalSpec {
 /** Adds the global among the `var`s of the unit's source, whose module-init owns it. */
 function addGlobal(
   unitId: IrUnitId,
-  { name: key, role, ordinal, span: { pos, end } }: GlobalSpec,
+  { name, role, ordinal, span: { pos, end } }: GlobalSpec,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
   type: IrType = irDynamic(),
@@ -374,12 +375,12 @@ function addGlobal(
   const row = startup.findIndex((plan) => plan.sourceId === unit?.sourceId);
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
-  const name = `${unit.displayName}.${key}`;
+  const fullName = `${unit.displayName}.${name}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
-  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type, mutable: true });
+  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, fullName, { type, mutable: true });
   const binding: IrModuleInitPlan["bindings"][number] = {
     declarationOrdinal: plan.bindings.length,
-    names: [name],
+    names: [fullName],
     declarationKind: "var",
     mutable: true,
     initialization: "undefined-at-instantiation",

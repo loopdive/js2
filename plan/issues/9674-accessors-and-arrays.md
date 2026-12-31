@@ -37,10 +37,10 @@ three causes:
 1. `analysis/object-flow/conversions.ts`: `accessedBy` says what a built-in reads or writes the properties of, beside `convertedBy`, which says what
    it converts. `call` accesses nothing, `apply` its list, `defineProperty` its descriptor, `push` its receiver.
 2. `program-flow.ts` `construct`: where a function never names `this` and returns only objects, `new` gives only those.
-3. `proven-arrays.ts` and `proven-array-making.ts`: several arguments of `Array` are the elements.
+3. `array-makers.ts` and `proven-array-making.ts`: several arguments of `Array` are the elements.
 4. With better facts, more code turns out to end before some of its stores. Its types leave those stores out, so the lowering must not rely on them:
-   `sealed-values.ts` boxes a number that such a store puts in place of an instance, and `sealed-facts.ts` gives no type to a parameter that no
-   call gives a value.
+   `sealed-facts.ts` gives no type to a parameter that no call gives a value. (That `sealed-values.ts` boxes a number which such a store puts in
+   place of an instance is on main already.)
 
 Quality: each built-in's effect stands in one place, and no arm is added to the lowering of arrays.
 

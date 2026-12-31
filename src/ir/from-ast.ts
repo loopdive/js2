@@ -9242,7 +9242,7 @@ function lowerCarrierCompound(
       { source: lhs, value: old },
       { source: rhs, lower: store },
     ] as const;
-    return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost) };
+    return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost, false) };
   }
   const old = reference.read();
   const step =
@@ -12171,7 +12171,7 @@ function lowerLogicalIdentifierAssignment(
   const old = { source: id, value: lowerExpr(id, cx, irDynamic()) };
   if (classifyIdentifierRead(id, cx).kind === "unresolvable-read") return old.value;
   const assignment = { source: rhs, lower: (arm: LowerCtx) => lowerIdentifierAssignment(id, rhs, arm) };
-  return selectShortCircuit(op, old, assignment, cx, shortCircuitHost);
+  return selectShortCircuit(op, old, assignment, cx, shortCircuitHost, false);
 }
 
 /** Store and return `<id> <op>= <expr>` through the existing binary producers.
@@ -14183,8 +14183,8 @@ function lowerShortCircuit(
   }
   const left = { source: expr.left, value: lowerExpr(expr.left, cx, irDynamic()) };
   const right = { source: expr.right, lower: (arm: LowerCtx) => lowerExpr(expr.right, arm, irDynamic()) };
-  const held = booleanPosition ? "condition" : cx.resolver?.sealedSites?.joinStorage(expr);
-  return selectShortCircuit(op, left, right, cx, shortCircuitHost, held);
+  const held = booleanPosition ? undefined : cx.resolver?.sealedSites?.joinStorage(expr);
+  return selectShortCircuit(op, left, right, cx, shortCircuitHost, booleanPosition, held);
 }
 
 const shortCircuitHost: ShortCircuitHost<LowerCtx> = {
