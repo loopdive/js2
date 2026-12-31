@@ -11,6 +11,7 @@ import type { OptionalType } from "./optionals.js";
 import type { UnionType } from "./unions.js";
 import type { DictType, ViewType } from "./dictionaries.js";
 import type { LambdaType } from "./lambda-type.js";
+import type { LongTupleType } from "./long-tuples.js";
 import type { SetType } from "./sets.js";
 import type { TupleType } from "./tuples.js";
 
@@ -39,7 +40,8 @@ export type ValueType =
   | ObjectType
   | IntegerType
   | OpenType
-  | LambdaType;
+  | LambdaType
+  | LongTupleType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -177,5 +179,6 @@ export function listOf(element: ValueType): ListType {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
-/** What a local variable or a field holds: an instance and a tuple keep their type there. */
-export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));
+/** What a local variable or a field holds: an instance and a tuple keep their type there, but nothing with a vector. */
+export const ownStorage = (type: ValueType): IrType =>
+  type === "str" || irTypeOf(type).kind === "vec" ? EXTERNREF : irTypeOf(type);

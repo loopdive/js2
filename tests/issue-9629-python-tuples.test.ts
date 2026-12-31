@@ -7,8 +7,8 @@ import { printedText } from "../src/shared/contracts/native-output.js";
 
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {
-    "t = ()": /an empty tuple is not supported/,
-    "t = (1, 2)\ni = 1\nprint(t[i])": /the index of a tuple\[int, int\] has to be a constant from -2 to 1/,
+    "t = ()": /an empty tuple needs a type here/,
+    "t = (1, 'a')\ni = 1\nprint(t[i])": /the index of a tuple\[int, str\] has to be a constant from -2 to 1/,
     "t = (1, 2)\nprint(t[2])": /has to be a constant from -2 to 1/,
     "t = (1, 2)\nt[0] = 3": /has no elements to assign/,
     "a, b = (1, 2, 3)": /2 targets cannot take the 3 values/,

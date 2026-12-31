@@ -25,6 +25,7 @@ import {
   unique,
   type ValueType,
 } from "./types.js";
+import { asLongTuple, isLongTuple } from "./long-tuples.js";
 
 const FIELDS = [
   { name: "arm", type: I32 },
@@ -109,6 +110,7 @@ export const isAny = (type: ValueType): boolean =>
 export function canHold(type: ValueType, given: ValueType): boolean {
   if (type === given || (type === INTEGER && given === "int")) return true;
   if (isTuple(type)) return isTuple(given) && areHeld(type, given);
+  if (isLongTuple(type)) return isTuple(given) && given.elements.every((each) => canHold(type.element, each));
   if (isOptional(type))
     return canHold(type.element, isOptional(given) && given.nothing === type.nothing ? given.element : given);
   return isUnion(type) && (isUnion(given) ? given.arms : [given]).every((arm) => type.arms.includes(arm));
@@ -152,6 +154,7 @@ export function adapted(body: PythonBody, value: PythonValue, type: ValueType): 
       type.elements.map((each, index) => adapted(body, element(index), each)),
     );
   }
+  if (isLongTuple(type)) return asLongTuple(body, value, type.element)!;
   if (isOptional(type)) {
     if (!isOptionalValue(value)) return boxed(body, type, adapted(body, value, type.element));
     const missing = (): IrValueId => nothing(body, type).id;

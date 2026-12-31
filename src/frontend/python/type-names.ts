@@ -15,6 +15,7 @@ import type { Node } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { isList, type ValueType } from "./types.js";
 import { eachArm, isUnionValue } from "./unions.js";
+import { isLongTuple } from "./long-tuples.js";
 
 /** `type(value).__name__` */
 export function nameOfType(body: PythonBody, value: PythonValue, at: Node): PythonValue {
@@ -34,7 +35,7 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
 
 /** The name of `type` without those of its elements. */
 export const nameOf = (type: ValueType): string =>
-  isTuple(type)
+  isTuple(type) || isLongTuple(type)
     ? "tuple"
     : isList(type)
       ? "list"

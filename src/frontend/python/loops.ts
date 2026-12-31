@@ -20,6 +20,7 @@ import { setIterator } from "./sets.js";
 import type { Expression, ExpressionOf, Node } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { F64, I32, irTypeOf, OBJECT } from "./types.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 
 /** Emits the code for one value, which gets the reference if that is an object, and that behind the last one. */
 interface Iteration {
@@ -60,6 +61,7 @@ export function iterableOf(body: PythonBody, given: PythonValue, at: Node): Pyth
   const value = required(body, given, "_none_not_iterable");
   if (hasAny(value)) return askAny(body, "_iterate", [value], at);
   if (isTupleValue(value)) return listOfTuple(body, value, at);
+  if (isLongTupleValue(value)) return elementsIn(value);
   return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
 }
 

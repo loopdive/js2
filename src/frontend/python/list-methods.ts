@@ -5,7 +5,7 @@ import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { eachOf, isGenerator } from "./comprehensions.js";
 import { append, elementAt, sliceBound } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { callInstance } from "./generic.js";
+import { callInstance, type GenericFunction } from "./generic.js";
 import { lowerIterable, sort } from "./iteration.js";
 import { LISTS_MODULE } from "./library.js";
 import { isLiteral } from "./literals.js";
@@ -43,11 +43,35 @@ export function callListMethod(
   const lists = body.module.library(LISTS_MODULE)!;
   const generic = name === "pop" ? lists.generic("_pop") : lists.offered(name);
   if (!generic) return refuse(`the method '${name}' of ${type} is not supported`, at);
+  return callForList(body, object, list, name, generic, at);
+}
+
+/** `tuple.index(value)` or `tuple.count(value)`, where `list` holds the elements of the tuple. */
+export function callTupleMethod(
+  body: PythonBody,
+  object: Expression,
+  list: ListValue,
+  name: "index" | "count",
+  at: ExpressionOf<"call">,
+): PythonValue {
+  refuseKeywords(at);
+  const generic = body.module.library(LISTS_MODULE)!.generic(name === "index" ? "_index_in_tuple" : name)!;
+  return callForList(body, object, list, name, generic, at)!;
+}
+
+function callForList(
+  body: PythonBody,
+  object: Expression,
+  list: ListValue,
+  name: string,
+  generic: GenericFunction,
+  at: ExpressionOf<"call">,
+): PythonValue | undefined {
   // None is a value here, and none that decides which code a call gets.
   const args = boundArguments(name, generic.definition.parameters, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return list;
     const isElement = arg.kind === "none" || (name === "insert" && arg === at.args[1]);
-    return body.value(arg, isElement ? type.element : undefined);
+    return body.value(arg, isElement ? list.type.element : undefined);
   });
   return callInstance(body, generic, args, at);
 }

@@ -15,6 +15,7 @@ import { reprOf, textOf } from "./texts.js";
 import { elementsOf, isTuple, isTupleValue } from "./tuples.js";
 import { OBJECT, type ValueType } from "./types.js";
 import { isUnion } from "./unions.js";
+import { isLongTuple } from "./long-tuples.js";
 
 /** Call the function `name` of `format-code.ts`. */
 export const askFormats = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node): PythonValue =>
@@ -76,7 +77,10 @@ export function callFormat(body: PythonBody, template: string, at: ExpressionOf<
 
 /** Whether only the run knows if a value of `type` is a tuple. */
 const canBeTuple = (type: ValueType): boolean =>
-  isOptional(type) ? isTuple(type.element) || canBeTuple(type.element) : isUnion(type) && type.arms.some(isTuple);
+  isLongTuple(type) ||
+  (isOptional(type)
+    ? isTuple(type.element) || canBeTuple(type.element)
+    : isUnion(type) && type.arms.some((arm) => isTuple(arm) || isLongTuple(arm)));
 
 /** `template % value` */
 export function percentFormatted(body: PythonBody, template: string, value: PythonValue, at: Node): PythonValue {

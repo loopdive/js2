@@ -3,7 +3,7 @@
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { askAny, hasAny, hasAnyOutside, isObject } from "./any.js";
 import { ORDERS } from "./any-code.js";
-import type { PythonBody, PythonValue } from "./body.js";
+import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { ITERABLES_MODULE } from "./library.js";
@@ -26,6 +26,7 @@ import { comparison as comparisonOfObjects } from "./objects/operations.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { nameOf } from "./type-names.js";
 import { irTypeOf, isInt, isList, isNumeric, OBJECT, type ValueType } from "./types.js";
+import { asLongTuple, elementsIn, isLongTupleValue, readable } from "./long-tuples.js";
 
 export function comparison(
   body: PythonBody,
@@ -92,6 +93,8 @@ function equal(
   if (isInstanceValue(left) && left.type === right.type)
     return unless(body, isNegated, isSame(body, left, { ...right, type: left.type }));
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
+  const lists = listsOfTuples(body, left, right);
+  if (lists) return equal(body, operator, ...lists, at);
   if (isListValue(left) && left.type === right.type)
     return unless(body, isNegated, body.callListPrelude("_equal_lists", left, right).id);
   if (isListValue(left) && isListValue(right))
@@ -120,6 +123,8 @@ function inOrder(
   if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
   if (left.type === "str" && right.type === "str") return textsOrdered(body, operator, left, right);
   if (isTupleValue(left) && isTupleValue(right)) return orderedTuples(body, operator, left, right, at);
+  const lists = listsOfTuples(body, left, right);
+  if (lists) return inOrder(body, operator, ...lists, at);
   if (isSetValue(left) && isSetValue(right)) {
     const [less, more] = operator[0] === "<" ? [left, right] : [right, left];
     return askSet(body, operator.length === 1 ? "_less" : "_at_most", [less, more], at).id;
@@ -134,8 +139,19 @@ function inOrder(
   return refused(operator, left, right, at);
 }
 
+/** The elements of two tuples, at least one of which is `tuple[X, ...]`; undefined for other values. */
+function listsOfTuples(
+  body: PythonBody,
+  left: PythonValue,
+  right: PythonValue,
+): readonly [ListValue, ListValue] | undefined {
+  if (!isLongTupleValue(left) && !isLongTupleValue(right)) return undefined;
+  const [one, other] = [asLongTuple(body, left), asLongTuple(body, right)];
+  return one && other && [elementsIn(one), elementsIn(other)];
+}
+
 function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Expression): IrValueId {
-  const container = required(body, of, "_none_contains_nothing");
+  const container = readable(required(body, of, "_none_contains_nothing"));
   const { type } = container;
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;

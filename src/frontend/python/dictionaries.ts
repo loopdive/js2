@@ -25,6 +25,7 @@ import {
   unique,
   type ValueType,
 } from "./types.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 
 const keyOfDict = (key: ValueType, value: ValueType): string => `dict[${keyOf(key)}, ${keyOf(value)}]`;
 
@@ -190,8 +191,9 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
   if (isTupleValue(key)) {
     const element = elementsOf(body, key);
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));
-    return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right), hashes[0]!);
+    return hashes.reduce((left, right) => body.callPrelude("_mixed", left, right));
   }
+  if (isLongTupleValue(key)) return body.callLibrary(SETS_MODULE, "_hash_of_each", [elementsIn(key)], at)!;
   if (isUnionValue(key)) return eachArm(body, key, "int", (inside) => hashOf(body, inside, at).id);
   if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);

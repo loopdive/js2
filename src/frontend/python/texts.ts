@@ -23,6 +23,8 @@ import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, type TupleValue } from "./tuples.js";
 import { isList, type ScalarType, STRING, type ValueType, partsOf } from "./types.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
+import { LISTS_MODULE } from "./library.js";
 
 const REPR = ["__repr__"];
 const STR = ["__str__", ...REPR];
@@ -42,6 +44,10 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isOptionalValue(value)) return mapped(body, value, "str", inner, () => body.builder.emitStringConst("None")).id;
   if (isUnionValue(value)) return eachArm(body, value, "str", inner).id;
   if (isTupleValue(value)) return tupleText(body, value, at);
+  if (isLongTupleValue(value)) {
+    requireText(body, value.type.element, at);
+    return body.callLibrary(LISTS_MODULE, "_text_as_tuple", [elementsIn(value)], at)!.id;
+  }
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);

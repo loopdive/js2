@@ -10,6 +10,8 @@ import { isOptional, withoutNothing } from "./optionals.js";
 import type { Node } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { F64, INTEGER, isInt, keyOf, OBJECT, partsOf, ReferenceType, type ValueType } from "./types.js";
+import { isLongTuple } from "./long-tuples.js";
+import { canHold } from "./unions.js";
 
 export class OpenType extends ReferenceType {
   readonly irType = F64;
@@ -77,6 +79,8 @@ export function lengthened<T extends ValueType>(module: PythonModule, type: T, a
 export function widest(module: PythonModule, one: ValueType, other: ValueType): ValueType | undefined {
   if (one === other) return one;
   if (isInt(one) && isInt(other)) return INTEGER;
+  if (isLongTuple(one) && canHold(one, other)) return one;
+  if (isLongTuple(other) && canHold(other, one)) return other;
   if (!isTuple(one) || !isTuple(other) || one.elements.length !== other.elements.length) return undefined;
   const elements = one.elements.map((element, index) => widest(module, element, other.elements[index]!));
   return elements.every((element) => element !== undefined) ? module.tupleOf(elements) : undefined;

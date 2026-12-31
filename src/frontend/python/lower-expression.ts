@@ -6,7 +6,7 @@ import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, builtinArguments } from "./arguments.js";
 import { canBeTooLong, combined } from "./bits.js";
-import type { Lowering, PythonBody, PythonValue } from "./body.js";
+import type { ListValue, Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
 import { commonType } from "./common-types.js";
@@ -21,7 +21,7 @@ import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided, type GenericFunction } from "./generic.js";
 import { withoutStars } from "./constant-tuples.js";
 import { callFormat, formattedText, percentFormatted } from "./formats.js";
-import { callListMethod } from "./list-methods.js";
+import { callListMethod, callTupleMethod } from "./list-methods.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf } from "./instances.js";
@@ -66,8 +66,8 @@ import {
 import { expectedFor, placed } from "./places.js";
 import { match } from "./open-types.js";
 import { required, requiredForOperator } from "./operands.js";
-import { nameOfType } from "./type-names.js";
-import { isTuple, newTuple } from "./tuples.js";
+import { nameOfType, nameOf } from "./type-names.js";
+import { isTuple, newTuple, elementsOf, isTupleValue } from "./tuples.js";
 import {
   INTEGER,
   irTypeOf,
@@ -79,6 +79,7 @@ import {
   holdsObjects,
   partsOf,
 } from "./types.js";
+import { asLongTuple, elementsIn, isLongTuple, isLongTupleValue, tupleFrom } from "./long-tuples.js";
 
 const BEYOND_INT = "an integer beyond 2**53 - 1 is not supported";
 
@@ -95,7 +96,10 @@ const unsupported =
 
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   tuple: (body, { elements, ...at }, expected) => {
-    if (!elements.length) refuse("an empty tuple is not supported", at);
+    const long = expected && withoutNothing(expected);
+    if (long && isLongTuple(long))
+      return tupleFrom(lowerList(body, { ...at, kind: "list", elements }, long.list) as ListValue);
+    if (!elements.length) refuse("an empty tuple needs a type here: name: tuple[int, ...] = ()", at);
     if (elements.length > MAX_ELEMENTS) refuse(`a tuple of more than ${MAX_ELEMENTS} elements is not supported`, at);
     const types = expected && isTuple(expected) ? expected.elements : [];
     return newTuple(
@@ -372,6 +376,8 @@ export function operated(
   match(body.runtime?.knowledge, left.type, right.type);
   if (operator === "+" && isListValue(left) && left.type === right.type)
     return body.callListPrelude("_joined", left, right);
+  const tuple = ofTuples(body, operator, left, right, at);
+  if (tuple) return tuple;
   const ofBoth = ofSets(body, operator, left, right, at);
   if (ofBoth) return ofBoth;
   if (operator === "*") {
@@ -381,6 +387,30 @@ export function operated(
     if (count.type === "int" && sequence.type === "str") return body.callPrelude("_repeated_text", sequence, count);
   }
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
+}
+
+/** `left + right` or `left * right` with a tuple; undefined for other values. */
+function ofTuples(
+  body: PythonBody,
+  operator: ArithmeticOperator,
+  left: PythonValue,
+  right: PythonValue,
+  at: Expression,
+): PythonValue | undefined {
+  if (operator === "+" && isTupleValue(left) && isTupleValue(right))
+    return newTuple(
+      body,
+      [left, right].flatMap((tuple) => tuple.type.elements.map((_, index) => elementsOf(body, tuple)(index))),
+    );
+  if (operator !== "+" && operator !== "*") return undefined;
+  if (operator === "+" && nameOf(left.type) !== nameOf(right.type)) return undefined;
+  // The elements of a tuple beside one of any length get the type of those there.
+  const element = [left, right].find(isLongTupleValue)?.type.element;
+  const [one, other] = [left, right].map((value) => asLongTuple(body, value, element));
+  if (!one && !other) return undefined;
+  if (operator === "+" && !(one && other)) return undefined;
+  const lists = [one ? elementsIn(one) : left, other ? elementsIn(other) : right] as const;
+  return tupleFrom(operated(body, operator, ...lists, at) as ListValue);
 }
 
 /** One of two values, in a type for both. `whenFalse` gets the type of the other one, which a literal can need. */
@@ -607,6 +637,8 @@ function lowerAttributeCall(
   if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);
   if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);
   if (isListValue(receiver)) return callListMethod(body, object, receiver, name, at);
+  const tuple = name === "index" || name === "count" ? asLongTuple(body, receiver) : undefined;
+  if (tuple) return callTupleMethod(body, object, elementsIn(tuple), name as "index" | "count", at);
   if (!isInstanceValue(receiver)) return refuse(`the method '${name}' of ${receiver.type} is not supported`, at);
   const { type } = receiver;
   return callOwn(body, type.module, methodName(`${type}`, name), at, receiverOf(body, receiver, name, at))!.result;

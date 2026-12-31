@@ -15,6 +15,7 @@ import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTuple } from "./tuples.js";
 import { isInt, isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
+import { isLongTuple } from "./long-tuples.js";
 
 /** The facts about variables that hold where `condition` is `outcome`. */
 export function factsWhere(body: PythonBody, condition: Expression, outcome: boolean): readonly Fact[] {
@@ -93,7 +94,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     if (name === "int") return (other) => isInt(other) || other === "bool";
     if (isScalar(name)) return (other) => other === name;
     if (name === "list") return isList;
-    if (name === "tuple") return isTuple;
+    if (name === "tuple") return (other) => isTuple(other) || isLongTuple(other);
     if (name === "dict") return isDict;
     if (isSetName(name)) return (other) => isSet(other) && other.name === name;
   }

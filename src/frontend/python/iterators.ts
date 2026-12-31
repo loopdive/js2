@@ -9,6 +9,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { isSet } from "./sets.js";
 import { type StructTypes, structOf, structTypes } from "./structs.js";
 import { I32, irTypeOf, isList, ownStorage, ReferenceType, type ValueType } from "./types.js";
+import { isLongTuple } from "./long-tuples.js";
 
 /** Where the code goes on: `PLACES`, or behind the `yield` with this number. */
 const PLACE = "[[place]]";
@@ -103,7 +104,7 @@ export const current = (body: PythonBody, iterator: IteratorValue): PythonValue 
 
 /** The type of the values that a loop over `type` gives; undefined if there is no such loop. */
 export function elementOf(type: ValueType): ValueType | undefined {
-  if (isIterator(type) || isList(type) || isView(type) || isSet(type)) return type.element;
+  if (isIterator(type) || isList(type) || isLongTuple(type) || isView(type) || isSet(type)) return type.element;
   if (isDict(type)) return type.keyType;
   return type === "str" ? "str" : undefined;
 }

@@ -330,6 +330,13 @@ def _each(s, count):
         yield keys[table[slot] - 1]
         slot += 1
 
+def _hash_of_each(items) -> int:
+    # The same as that of a tuple with the types of its elements.
+    total = _hash(items[0]) if len(items) > 0 else 0
+    for place in range(1, len(items)):
+        total = _mixed(total, _hash(items[place]))
+    return total
+
 def _hash_of_all(s) -> int:
     # The same in whatever order the elements are.
     keys, hashes, table, state = _parts(s)
