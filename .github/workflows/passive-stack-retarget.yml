@@ -20,7 +20,8 @@ name: Retarget stacked PR children after parent merge
 #     (#7917);
 #   - it never checks out or executes the merged PR's head;
 #   - event fields are passed as data and verified against a fresh API read;
-#   - GITHUB_TOKEN can only manage the automation-owned pending label;
+#   - GITHUB_TOKEN is used only for the automation-owned pending label. That
+#     needs pull-requests: write, which also covers other PR writes (#8568);
 #   - the installation token is repository-scoped and narrowed to contents +
 #     PR writes.
 # A GitHub App token is required instead of GITHUB_TOKEN: after the base PATCH,
@@ -36,6 +37,7 @@ on:
 permissions:
   contents: read
   issues: write # automation hold across PATCH -> update-branch -> synchronize
+  pull-requests: write # GitHub refuses a label on a PR without it (#8568)
 
 jobs:
   retarget:

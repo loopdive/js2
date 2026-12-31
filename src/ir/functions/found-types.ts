@@ -44,7 +44,7 @@ import { isDeclaredNumber } from "./number-parameters.js";
 export const declaredFlow = (
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  assumptions: Pick<Assumptions, "isScript" | "guardsKeys" | "hasLibrary" | "modules" | "proven">,
+  assumptions: Pick<Assumptions, "isScript" | "guardsKeys" | "hasLibrary" | "modules" | "proven" | "mostCalls">,
 ): KnownTypes | undefined => knownTypesInTime(source, checker, { proven: annotatedPrimitive, ...assumptions });
 
 const WITHOUT_FLOW: FoundTypes = {

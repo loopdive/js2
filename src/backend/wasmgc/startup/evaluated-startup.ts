@@ -4,6 +4,7 @@
 // emitted module only makes the objects that are left.
 
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
+import { isPacked } from "../../../wasm/physical/numeric-signatures.js";
 import { opNumber } from "../../../wasm/physical/operation-numbers.js";
 import { type PackedCode, packFunction, type PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
@@ -14,7 +15,7 @@ import { startedOwnDataRows } from "./own-data-rows.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
-import { isPacked, stateReader, withStateReaders } from "./object-readers.js";
+import { stateReader, withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
 import { readStartedHeap, type StartedHeap, VALUE_BYTES } from "./started-heap.js";
 
