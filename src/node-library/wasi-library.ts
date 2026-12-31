@@ -10,7 +10,10 @@ import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ENVIRONMENT, EXIT_COMMAND, MEMORY, PLACES, STREAMS, TEXT } from "../stdlib/generated/system-library.js";
 import type { LibraryFiles } from "./library-file.js";
 
-/** Each call of WASI as a function of its own: only a call by the name itself reaches the host. */
+/**
+ * Each call of WASI as a function of its own: only a call by the name itself reaches the host. `calls` has them once more
+ * for `fs`, which hands some on as values.
+ */
 const CALLS = Object.entries(HOST_CALL_PARAMETERS).filter(([name]) => hostModule(name) === WASI);
 const CALL_NAMES = CALLS.map(([name]) => name).join(", ");
 const FUNCTIONS = CALLS.map(([name, types]) => {

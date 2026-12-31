@@ -240,9 +240,9 @@ function send(response, chunk, encoding, isEnd) {
   if (!response.headersSent) fixHead(response, undefined, isEnd ? bytes.length : -1);
   if (!response.hasBody) return sendNow(response, "");
   if (!response.isChunked) {
-    // Node encodes the head together with a text that follows it.
-    if (!response.isHeadSent && response.hasWideHeader && typeof chunk === "string" && chunk !== "")
-      response.head = utf8(response.head);
+    // Node encodes the head together with a text that follows it, but not for "utf-8" or any other name.
+    const isJoined = typeof chunk === "string" && chunk !== "" && (typeof encoding !== "string" || encoding === "utf8");
+    if (!response.isHeadSent && response.hasWideHeader && isJoined) response.head = utf8(response.head);
     return sendNow(response, bytes);
   }
   response.pending += bytes;

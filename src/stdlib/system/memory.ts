@@ -17,15 +17,17 @@ export function __js2b_store_word(address: number, _word: number): number {
 export function __js2b_load_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
   return count;
 }
-export function __js2b_new_text(length: number): string {
-  return " ".repeat(length);
-}
-export function __js2b_put_unit(_text: string, _index: number, _unit: number): void {}
-export function __js2b_unit_at(_text: string, index: number): number {
-  return index;
-}
 export function __js2b_store_bytes(_array: Uint8Array, _from: number, _address: number, count: number): number {
   return count;
+}
+
+/** The compiler lowers calls of these (`TEXT_CALLS` of value-bridge-abi.ts): a text that is filled unit by unit. */
+function __js2b_new_text(_length: number): string {
+  return "";
+}
+function __js2b_put_unit(_text: string, _index: number, _unit: number): void {}
+function __js2b_unit_at(_text: string, index: number): number {
+  return index;
 }
 
 /** Where the shared memory is, and its bytes; the compiler writes the numbers. */
