@@ -60,7 +60,7 @@ export const resultOfCall = (
   builder: IrFunctionBuilder,
   call: ts.CallExpression,
   value: IrValueId,
-  planned: IrType | undefined,
+  planned: IrType | null | undefined,
 ): IrValueId => (planned && !returnsCallOf(call) ? unboxed(builder, value, planned) : value);
 
 /** ToNumber of `value` as an f64, which the facts say is a number or undefined. */
