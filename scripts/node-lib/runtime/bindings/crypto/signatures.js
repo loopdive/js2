@@ -147,6 +147,12 @@ function signerOf(pair, digest, options, signs) {
   throw pair.curve.sign === undefined ? notForKeys() : unsupported();
 }
 
+/** Whether `signature` is one of `message`, for those who know how it was made: `digest` is undefined for Ed25519. */
+function isSignature(pair, digest, options, message, signature) {
+  if (digest === undefined) return pair.curve.verify(pair.key, message, signature, new Uint8Array(0));
+  return signerOf(pair, digest, options, false).verify(hashOf(digest.make, message), signature);
+}
+
 /** The hash that a key signs where the caller names none. */
 const usualDigest = (pair) => digestNamed(pair.restrictions?.hashAlgorithm ?? "sha256");
 
@@ -230,4 +236,4 @@ class Verify extends Signing {
   }
 }
 
-module.exports = { Sign, SignJob, Verify };
+module.exports = { Sign, SignJob, Verify, isSignature };

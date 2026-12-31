@@ -5,6 +5,7 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { elementFor } from "./collection-type.js";
 import { addValues, typeForValues, valuesFrom } from "./collection-values.js";
 import { comprehension, isGenerator } from "./comprehensions.js";
+import { isConstant } from "./constant-expressions.js";
 import { refuse } from "./diagnostics.js";
 import { alike, MAX_ELEMENTS } from "./literals.js";
 import { emptySetType } from "./empty-literals.js";
@@ -13,26 +14,6 @@ import { newList } from "./lists.js";
 import { askSet, isSet, isSetName, newSet, runSet, type SetName, type SetType, type SetValue } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { listOf, type ValueType } from "./types.js";
-
-/** Whether CPython knows the value before the program runs. */
-function isConstant(expression: Expression): boolean {
-  switch (expression.kind) {
-    case "int":
-    case "float":
-    case "bool":
-    case "str":
-    case "none":
-      return true;
-    case "negate":
-      return isConstant(expression.operand);
-    case "arithmetic":
-      return isConstant(expression.left) && isConstant(expression.right);
-    case "tuple":
-      return expression.elements.every(isConstant);
-    default:
-      return false;
-  }
-}
 
 export function lowerSet(body: PythonBody, at: ExpressionOf<"set">, expected?: ValueType): PythonValue {
   const { elements, isIterated } = at;

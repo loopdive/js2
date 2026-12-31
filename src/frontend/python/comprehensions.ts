@@ -2,7 +2,7 @@
 /** `[element for target in iterable if condition]`, a loop that fills a new list. */
 import type { PythonBody, PythonValue } from "./body.js";
 import { append } from "./containers.js";
-import { type DictType, isDict, newDict, setItem } from "./dictionaries.js";
+import { type DictType, isDict, isPlainDict, newDict, setItem } from "./dictionaries.js";
 import { elementOf } from "./iterators.js";
 import { newList } from "./lists.js";
 import { refuse } from "./diagnostics.js";
@@ -69,7 +69,7 @@ export function comprehension(body: PythonBody, at: Comprehension, expected?: Va
   const { module } = body;
   const loops = builder.collectBodyInstrs(() =>
     forClauses(body, clauses, () => {
-      const [ofKey, ofValue] = expected && isDict(expected) ? [expected.keyType, expected.value] : [];
+      const [ofKey, ofValue] = expected && isPlainDict(expected) ? [expected.keyType, expected.value] : [];
       const place = key && body.value(key, ofKey);
       const value = body.value(element, ofValue ?? (expected && elementOf(expected)));
       if ([place, value].some((each) => each && holdsObjects(each.type)))

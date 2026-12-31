@@ -5,6 +5,7 @@ import { type ClassOptions, type Field, fieldOf, optionsOf } from "./dataclass-f
 import { ClassCode, ORDERS } from "./dataclass-methods.js";
 import { derived } from "./derived.js";
 import { refuse } from "./diagnostics.js";
+import { callWithout, emptyLiteral } from "./empty-values.js";
 import type { PythonModule } from "./module.js";
 import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
 import { requireTypedFunction } from "./typed-subset.js";
@@ -135,16 +136,6 @@ const factoriesOf = (module: PythonModule, code: ClassCode, fields: readonly Fie
     factory ? [code.method(factoryName(name), [], annotation, [code.answer(callOf(module, factory))])] : [],
   );
 
-/** What Python's own types make out of nothing. */
-const NOTHING: Readonly<Record<string, (at: Node) => Expression>> = {
-  list: ({ position }) => ({ kind: "list", elements: [], position }),
-  tuple: ({ position }) => ({ kind: "tuple", elements: [], position }),
-  dict: ({ position }) => ({ kind: "dict", entries: [], position }),
-  str: ({ position }) => ({ kind: "str", value: "", position }),
-  bool: ({ position }) => ({ kind: "bool", value: false, position }),
-  int: ({ position }) => ({ kind: "int", value: 0, position }),
-  float: ({ position }) => ({ kind: "float", value: 0, position }),
-};
 const CALLED: ReadonlySet<string> = new Set(["set", "frozenset"]);
 
 /**
@@ -152,13 +143,13 @@ const CALLED: ReadonlySet<string> = new Set(["set", "frozenset"]);
  * module only knows the functions and classes above this one.
  */
 function callOf(module: PythonModule, factory: Expression): Expression {
-  const { position } = factory;
   if (factory.kind === "lambda" && !factory.parameters.length) return factory.body;
   if (factory.kind === "name" && !module.assigned.has(factory.name)) {
     const { name } = factory;
     const isOwn = module.isOwnFunction(name);
-    if (!isOwn && Object.hasOwn(NOTHING, name)) return NOTHING[name]!(factory);
-    if (isOwn || CALLED.has(name)) return { kind: "call", callee: factory, args: [], keywords: [], position };
+    const literal = isOwn ? undefined : emptyLiteral(name, factory);
+    if (literal) return literal;
+    if (isOwn || CALLED.has(name)) return callWithout(factory);
   }
   return refuse("a default_factory has to be a function, a class or a lambda without parameters", factory);
 }

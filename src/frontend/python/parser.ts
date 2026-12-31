@@ -590,11 +590,11 @@ class StatementParser extends PatternParser {
       return { kind: "tuple", elements, isLong, ...at };
     }
     const element = this.typedAnnotation();
-    if (name === "dict") {
+    if (name === "dict" || name === "defaultdict") {
       this.expect(",");
       const value = this.typedAnnotation();
       this.expect("]");
-      return { kind: "dict", key: element, value, ...at };
+      return { kind: name, key: element, value, ...at };
     }
     if (ITERATORS.has(name)) {
       if (name === "Generator")
@@ -615,6 +615,8 @@ class StatementParser extends PatternParser {
         case "set":
         case "frozenset":
           return { kind: "set", name, element, ...at };
+        case "Counter":
+          return { kind: name, key: element, value: { kind: "name", name: "int", position: at.position }, ...at };
       }
     return refuse(`the type '${name}[...]' is not supported`, at);
   }

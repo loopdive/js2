@@ -10,14 +10,15 @@ import {
 } from "../../../runtime/wasmgc/values/json-record-bodies.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
 import { sourceObjectCreate } from "../../../runtime/wasmgc/values/source-object-bodies.js";
+import { i32Const, i32Local, localSlotTable, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
-  i32Const,
-  i32Local,
-  localSlotTable,
-  nullableRef,
-  objectNull,
-} from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { buildJsonParseKey, createJsonNamesType, programNames } from "../../../runtime/wasmgc/values/json-parse-key.js";
+  buildJsonNameTest,
+  createJsonNamesTypes,
+  JSON_NAME_HASHES,
+  noKeptNames,
+  programNames,
+} from "../../../runtime/wasmgc/values/json-names.js";
+import { buildJsonParseKey, NAME_CREDIT } from "../../../runtime/wasmgc/values/json-parse-key.js";
 import {
   asOrdinaryObject,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -48,9 +49,19 @@ export function reserveJsonParser(
   const fn = (name: string, params: ValType[], results: ValType[]) =>
     tx.reserveFunction(key + name, key + name, { params, results });
   const shape = createJsonParseCursorType(strings.nativeStrDataTypeIdx);
-  const names = tx.reserveType(key + "names", createJsonNamesType(strings.nativeStrTypeIdx));
+  const nameTypes = createJsonNamesTypes(strings.nativeStrTypeIdx);
+  const hashes = tx.reserveType(key + "name-hashes-type", JSON_NAME_HASHES);
+  const names = (role: "kept" | "spelled") => {
+    const type = tx.reserveType(`${key}${role}-names-type`, nameTypes[role]);
+    const name = `${key}${role}-names`;
+    const global = (suffix: string, of: typeof type) =>
+      tx.reserveGlobal(name + suffix, name + suffix, nullableRef(of.typeIndex), true);
+    return { type, global: global("", type), hashes: global("-hashes", hashes) };
+  };
+  const kept = names("kept");
+  const spelled = names("spelled");
+  const credit = tx.reserveGlobal(key + "name-credit", key + "name-credit", i32, true);
   const fields: StructTypeDef["fields"] = [...shape.fields, { name: "capture", type: i32, mutable: false }];
-  const namesField = fields.push({ name: "names", type: nullableRef(names.typeIndex), mutable: true }) - 1;
   const cursor = tx.reserveType(key + "cursor", { ...shape, fields });
   const record = tx.reserveType(key + "parse-record", createJsonRecordType());
   const f = {
@@ -58,6 +69,11 @@ export function reserveJsonParser(
     field: fn("record-field", [extern, i32], [extern]),
     value: fn("value", [any], [any]),
     string: fn("string", [any], [{ kind: "ref", typeIdx: strings.nativeStrTypeIdx }]),
+    isName: fn(
+      "is-name",
+      [nullableRef(strings.hashedStrTypeIdx), nullableRef(strings.nativeStrDataTypeIdx), i32, i32],
+      [i32],
+    ),
     name: fn("name", [any], [{ kind: "ref", typeIdx: strings.nativeStrTypeIdx }]),
     text: fn("text", [extern, i32], [any]),
     object: fn("object", [i32], [extern]),
@@ -65,8 +81,10 @@ export function reserveJsonParser(
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  const known = tx.reserveGlobal(key + "program-names", key + "program-names", nullableRef(names.typeIndex), true);
-  return { types: [names, cursor, record], known, cursor, names, namesField, f, record };
+  const types = [hashes, kept.type, spelled.type, cursor, record];
+  // With UTF-8 storage a literal can be a string of another type.
+  const findsLiterals = strings.utf8StrTypeIdx < 0;
+  return { types, hashes, kept, spelled, findsLiterals, credit, cursor, f, record };
 }
 
 export function fillJsonParser(
@@ -101,30 +119,38 @@ export function fillJsonParser(
     valueFuncIdx: f.value.handle,
     strParseFuncIdx: f.string.handle,
     nameFuncIdx: f.name.handle,
-    cursorFields: [objectNull(p.names.typeIndex)],
     boxNumber: values.functions.boxNumber.handle,
     throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
   });
   for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
-  tx.fillProgramGlobal(
-    p.known,
-    programNames(
-      strings,
-      p.names.typeIndex,
-      // With UTF-8 storage a literal can be a string of another type.
-      literals.flatMap((row) =>
-        row.kind === "global" && strings.utf8StrTypeIdx < 0 ? [[row.text, tx.physicalIndex(row.global)] as const] : [],
-      ),
+  const spelled = programNames(
+    strings,
+    { names: p.spelled.type.typeIndex, hashes: p.hashes.typeIndex },
+    literals.flatMap((row) =>
+      row.kind === "global" && p.findsLiterals ? [[row.text, tx.physicalIndex(row.global)] as const] : [],
     ),
   );
+  tx.fillProgramGlobal(p.spelled.global, spelled.names);
+  tx.fillProgramGlobal(p.spelled.hashes, spelled.hashes);
+  tx.fillGlobal(p.kept.global, noKeptNames(p.kept.type.typeIndex));
+  tx.fillGlobal(p.kept.hashes, noKeptNames(p.hashes.typeIndex));
+  tx.fillGlobal(p.credit, [{ op: "i32.const", value: NAME_CREDIT.full }]);
+  tx.fillFunction(f.isName, buildJsonNameTest(strings));
+  const names = ({ type, global, hashes }: typeof p.kept) => ({
+    type: type.typeIndex,
+    global: tx.physicalIndex(global),
+    hashes: tx.physicalIndex(hashes),
+  });
   tx.fillFunction(
     f.name,
     buildJsonParseKey({
       cursor: p.cursor.typeIndex,
-      namesField: p.namesField,
-      names: p.names.typeIndex,
-      programNames: tx.physicalIndex(p.known),
+      hashesType: p.hashes.typeIndex,
+      kept: names(p.kept),
+      spelled: names(p.spelled),
+      credit: tx.physicalIndex(p.credit),
       strings,
+      isName: f.isName.handle,
       string: f.string.handle,
     }),
   );

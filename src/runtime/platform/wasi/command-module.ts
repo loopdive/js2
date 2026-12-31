@@ -19,6 +19,7 @@ import {
   SHARED_MEMORY_COPIES,
   SYSTEM_CONTRACTS,
   type SharedMemoryCopy,
+  type SystemContract,
   hostModule,
   systemContract,
 } from "../../../shared/contracts/system-calls.js";
@@ -82,9 +83,10 @@ export const COMMAND_SLOTS = SLOTS.length;
 
 /** Where the memory ends that `program` shares with its host: on linear memory its objects start there. */
 export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): number {
-  const { end, system } = HOST_AREA;
-  const hasLibrary = SYSTEM_CONTRACTS.some((contract) => contractPosition(program, contract) !== undefined);
-  return hasLibrary ? system.start + system.size : end;
+  const { end, system, waits } = HOST_AREA;
+  const uses = (contract: SystemContract) => contractPosition(program, contract) !== undefined;
+  if (uses(systemContract("poll_oneoff"))) return waits.start + waits.size;
+  return SYSTEM_CONTRACTS.some(uses) ? system.start + system.size : end;
 }
 
 /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */

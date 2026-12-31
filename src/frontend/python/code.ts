@@ -344,7 +344,7 @@ export class PythonCode implements ModuleStorage {
       this.unions.recursive("Any", (union) => {
         const any = this.optionals.of(union);
         const nowhere = { position: { line: 0, column: 0 } };
-        return ["bool", "int", "float", "str", listOf(any), this.dicts.of("str", any, nowhere)];
+        return ["bool", "int", "float", "str", listOf(any), this.dicts.of("dict", "str", any, nowhere)];
       }),
     );
     return this.anyType;

@@ -17,6 +17,9 @@ const subscription = word + WORD_BYTES;
 const event = subscription + SUBSCRIPTION_BYTES;
 const bytes = event + EVENT_BYTES;
 const end = bytes + CHUNK_BYTES;
+const system = { start: end, size: 0x100 + 0x10000 };
+/** As many sockets as a server waits for in one call of the host. */
+const WAITS = 8192;
 
 export const HOST_AREA = {
   /** The `iovec` of the one buffer a call writes: its address, then its length. */
@@ -33,7 +36,9 @@ export const HOST_AREA = {
    * (#9287) What the library of `src/stdlib/system` shares with the host: its words, and as many bytes as a pipe holds.
    * Only programs with the library have it.
    */
-  system: { start: end, size: 0x100 + 0x10000 },
+  system,
+  /** (#10735) The subscriptions that stay between two waits, and behind them the events. Only programs that wait have it. */
+  waits: { start: system.start + system.size, size: WAITS * (SUBSCRIPTION_BYTES + EVENT_BYTES), most: WAITS },
 } as const;
 
 /** Writes what `value` leaves to `address`. */

@@ -118,6 +118,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
   ["path", [{ name: "internal/fs/glob", members: ["matchesGlob"] }]],
   ["crypto", [{ name: "internal/crypto/webcrypto", members: ["webcrypto", "subtle", "getRandomValues"] }]],
+  ["internal/crypto/x509", [{ name: "internal/tls/common", members: ["toLegacyObject"] }]],
   ["async_hooks", [{ name: "internal/async_local_storage/async_context_frame", members: ["AsyncLocalStorage"] }]],
   ["internal/util/inspect", [{ name: "buffer", members: ["ArrayBuffer", "SharedArrayBuffer"] }]],
   [
@@ -306,8 +307,10 @@ const ownPart = (
 const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
 const KEY_PAIR_JOBS = ["keygen", "rsa", "ec", "cfrg"].map((name) => `internal/crypto/${name}`);
 const RSA_CIPHERS = ["publicEncrypt", "privateDecrypt", "privateEncrypt", "publicDecrypt"];
+const CERTIFICATES = ["internal/crypto/x509", "internal/crypto/certificate"];
 /** What can hold a key of two parts. */
 const KEY_PAIRS = [
+  ...CERTIFICATES,
   ...["createPrivateKey", "createPublicKey", "internal/crypto/diffiehellman", "internal/crypto/sig"],
   ...KEY_PAIR_JOBS,
   ...RSA_CIPHERS,
@@ -317,10 +320,12 @@ const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
   ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
   ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS, ...KEY_PAIRS]],
   ["crypto/cipher-jobs", SECRET_KEY_JOBS],
+  ["crypto/certificates", ["internal/crypto/x509"]],
+  ["crypto/signed-requests", ["internal/crypto/certificate"]],
   ["crypto/key-documents", KEY_PAIRS],
   ["crypto/key-pair-jobs", KEY_PAIR_JOBS],
   ["crypto/key-agreement", ["internal/crypto/diffiehellman"]],
-  ["crypto/signatures", ["internal/crypto/sig", ...KEY_PAIR_JOBS]],
+  ["crypto/signatures", ["internal/crypto/sig", ...KEY_PAIR_JOBS, ...CERTIFICATES]],
   ["crypto/rsa-ciphers", ["internal/crypto/rsa", ...RSA_CIPHERS]],
   ["cryptography/named-curves", ["getCurves", ...KEY_PAIRS]],
   ["fs/copy", ["internal/fs/cp/cp-sync"]],

@@ -932,7 +932,7 @@ export function programDynamicContracts<Restart = never>(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      { ...input, sealedFacts, tableMemory, keepsStringMethods, awaitsTyped },
+      { ...input, sealedFacts, tableMemory, keepsStringMethods, awaitsTyped, isDeadCode: needs?.isDeadCode },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
