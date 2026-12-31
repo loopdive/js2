@@ -123,7 +123,7 @@ export const placedRead = (
   variant: {
     takes: (name) =>
       (d.arrays?.prototype !== undefined && arrayMethodNames.has(name)) ||
-      (!!d.holdsCollections && collectionMethods.has(name)),
+      (!!d.collectionSizes && (collectionMethods.has(name) || (name === "size" && d.collectionSizes.length > 0))),
     emit: () => wideKeyReader(d, type, slow, true),
   },
   keyOf: (code) => (row, start) => {
