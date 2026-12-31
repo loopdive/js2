@@ -74,9 +74,9 @@ export function usualTurnsIn(
     const parts = usualParts(turn);
     const written = new Set(parts.flatMap((part) => (part.kind === "slot.write" ? part.slotIndex : [])));
     const steps = usualSteps(turn);
-    const steady = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
+    const { steady, changing } = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
     if (dividesLoops && steps.filter(hasRareArm).every((test) => steady.has(test))) return undefined;
-    const factors = factorsOf(turn, parts, steady, isKey);
+    const factors = factorsOf(turn, parts, { steady, changing }, isKey);
     return { ...slots, body, size: parts.length, behindTests, steady, factors, testsAnswer };
   };
 }
@@ -84,13 +84,15 @@ export function usualTurnsIn(
 function factorsOf(
   turn: readonly IrInstr[],
   parts: readonly IrInstr[],
-  steady: ReadonlySet<IrInstr>,
+  { steady, changing }: ReturnType<typeof steadyStepsOf>,
   isKey: (value: IrValueId) => boolean,
 ): UsualTurns["factors"] {
   const inside = new Set<IrValueId>();
   for (const instr of turn) forEachInstrDeep(instr, ({ result }) => result !== null && inside.add(result));
   const repeated = new Set(
-    [...steady].flatMap(({ kind, result }) => (kind === "const" || result === null ? [] : [result])),
+    [...steady].flatMap(({ kind, result }) =>
+      kind === "const" || result === null || changing.has(result) ? [] : [result],
+    ),
   );
   const operands = parts.flatMap((part) =>
     part.kind === "binary" && part.op === "f64.mul" && isKey(part.result!) ? [part.lhs, part.rhs] : [],

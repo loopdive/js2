@@ -2,7 +2,7 @@
 //
 // Constant folding for the middle-end IR — part of Phase 3a (#1167a).
 //
-// Three classes of rewrites:
+// Four classes of rewrites:
 //
 //   1. `binary(const, const)` / `unary(const)` → `const <computed>`.
 //      The instruction keeps its result IrValueId; only the `kind` +
@@ -17,6 +17,9 @@
 //      caller asks for it (#8891). The value of the arm takes the place of
 //      the result. In the arms of an `if` its condition is as good as a
 //      constant (#9139).
+//
+//   4. `x * 1`, `1 * x` and `x / 1` → `x`, where `x` comes from arithmetic
+//      (#10748).
 //
 // The pass walks the instructions in order and notes which values are
 // constants as it goes.
@@ -41,7 +44,7 @@ import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { objectOf } from "../packed/unpack-function.js";
 
-const ARITHMETIC: ReadonlySet<number> = new Set([Op["f64.add"], Op["f64.sub"], Op["f64.mul"], Op["f64.div"]]);
+const F64_ARITHMETIC: ReadonlySet<number> = new Set([Op["f64.add"], Op["f64.sub"], Op["f64.mul"], Op["f64.div"]]);
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
@@ -180,7 +183,7 @@ class ConstantFolding {
   #unchangedOperand(instr: number): number | undefined {
     const { packed } = this;
     const operator = packed.operationOf(instr);
-    if (!ARITHMETIC.has(operator)) return undefined;
+    if (!F64_ARITHMETIC.has(operator)) return undefined;
     this.#calculated.add(packed.result[instr]!);
     const isProduct = operator === Op["f64.mul"];
     if (!isProduct && operator !== Op["f64.div"]) return undefined;

@@ -6,8 +6,7 @@
 import { directUses, type IrFunction, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { type DefinitionOf, type Definitions, definitionsIn } from "../packed/definitions.js";
-import { readingOf, usersIn } from "../packed/reading.js";
-import type { Users } from "../packed/users.js";
+import { readingOf } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
 import { testedConversion } from "./index-variables.js";
 import { decidedComparisons } from "./slot-tests.js";
@@ -46,12 +45,13 @@ export interface IndexTest {
  * `f64(i32(x)) == x & i32(x) < length`.
  */
 export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | undefined {
-  const kind = defs.kindOf(value);
   if (defs.operationOf(value) === Op["i32.and"]) {
-    const [conversion, test] = [testedConversion(defs.operandOf(value, 0), defs), defs.operandOf(value, 1)];
-    const below = conversion === undefined ? undefined : indexTestOf(test, defs);
-    return below?.number === (conversion && defs.operandOf(conversion, 0)) ? below : undefined;
+    const conversion = testedConversion(defs.operandOf(value, 0), defs);
+    if (conversion === undefined) return undefined;
+    const below = indexTestOf(defs.operandOf(value, 1), defs);
+    return below?.number === defs.operandOf(conversion, 0) ? below : undefined;
   }
+  const kind = defs.kindOf(value);
   if (kind === Kind.binary) {
     const length = lengthTestedBy(value, defs);
     if (!length) return undefined;
@@ -92,16 +92,6 @@ export const indexConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Arra
   );
 
 class UsesBelowLength extends IndexUses {
-  private readonly uses: Users;
-
-  constructor(
-    fn: IrFunction,
-    private readonly defs: Definitions,
-  ) {
-    super(readingOf(fn), defs.range);
-    this.uses = usersIn(fn);
-  }
-
   /** The i32 that are below a length where `condition` holds. */
   protected knownWhere(condition: IrValueId): readonly IrValueId[] {
     return decidedComparisons(condition, true, this.defs).flatMap(([comparison, holds]) =>

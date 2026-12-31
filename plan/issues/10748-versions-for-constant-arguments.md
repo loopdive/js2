@@ -50,4 +50,27 @@ module by hand showed what V8 does and we do not:
 
 ## Result
 
-RESULT
+CPU time per run at the least over 4 to 9 processes in turns, against main 599077588c (2026-12-31):
+
+| ms | main | here | V8 |
+| --- | --- | --- | --- |
+| NavierStokes | 3.80 | 3.08 | 2.63 |
+| Crypto | 3.27 | 3.19 | 2.28 |
+| Richards | 0.078 | 0.079 | |
+| DeltaBlue | 0.180 | 0.183 | |
+| RayTrace | 0.48 to 0.54 | 0.50 | |
+| Splay | 0.92 | 0.93 | |
+| Box2D | 5.95 | 5.94 | |
+
+Only NavierStokes gets a version. In the others the conversion to an int32 changed, and nothing outside the noise did.
+
+What a fresh review found, with its programs in the tests now:
+
+- `shareDirectEnvironments` gave a local function a new environment, but not its version, which trapped. `ClosureUses`
+  leaves an environment alone that a version reads as well.
+- The answer of a branch with a steady test is not steady itself. `steadyStepsOf` says which results change.
+
+`tests/issue-9656-indexes-in-bounds.test.ts` failed on main already: since #10720 its list `[1, 2, 3, 4]` is kept as
+int32s, which that proof does not cover. The list has a fraction now, so that the test shows what it is for.
+
+Left: 0.2 ms by hand in the loops that copy borders and in the general copy of each loop.

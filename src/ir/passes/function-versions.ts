@@ -125,41 +125,44 @@ export const refTo = ({ name }: IrFunction, { id }: IrDerivedUnitProvenance, ver
   irUnitFuncRef({ unitId: id, name: `${name}$${version}` });
 
 /** The version for the guessed kinds: it gets those parameters as what they are, and makes general values of them first. */
-export function guessedBody({ body, guesses, guessed }: Version, registry?: AllocSiteRegistry): IrFunction {
-  const [entry, ...others] = copiedBlocks(body, guessed.id, registry);
-  const fresh = new NewValues(body.valueCount);
-  const wrapped: IrInstr[] = [];
-  const first = entry!.instrs[0];
-  const site = first?.site;
-  const params = body.params.map((param, position): IrParam => {
-    const kind = guesses.get(position);
-    if (!kind) return param;
-    const value = fresh.next();
-    wrapped.push(
-      kind === "number"
-        ? intrinsicOf("js.number.box", value, param.value, { site })
-        : { kind: "coerce.to_externref", value, result: param.value, resultType: CARRIER, site },
-    );
-    return { ...param, value, type: KINDS[kind].type };
-  });
-  return {
-    ...body,
-    unitId: guessed.id,
-    name: `${body.name}$guessed`,
-    params,
-    exported: false,
-    blocks: [definingFirst(entry!, wrapped), ...others],
-    valueCount: fresh.valueCount,
-  };
-}
+export const guessedBody = ({ body, guesses, guessed }: Version, registry?: AllocSiteRegistry): IrFunction =>
+  redefiningParameters(
+    versionBody(body, guessed, "guessed", registry),
+    guesses,
+    (kind, { value: result }, value, site) => ({
+      type: KINDS[kind].type,
+      made:
+        kind === "number"
+          ? intrinsicOf("js.number.box", value, result, { site })
+          : { kind: "coerce.to_externref", value, result, resultType: CARRIER, site },
+    }),
+  );
 
-/** `entry`, the first block of a function, where `made` gives values that parameters gave before. */
-export function definingFirst(entry: IrBlock, made: readonly IrInstr[]): IrBlock {
-  // Field regions and guarded exits need the installed receiver at entry. Its read takes no arguments, so it needs none
-  // of the values.
-  const instrs = entry.instrs.slice();
-  instrs.splice(preparedEntryReceiver(instrs[0]) ? 1 : 0, 0, ...made);
-  return { ...entry, instrs };
+/**
+ * `fn` with other values for the parameters at the positions of `replaced`. What `define` makes, for instance of the new
+ * value, gives the value that the body knows the parameter by.
+ */
+export function redefiningParameters<T>(
+  fn: IrFunction,
+  replaced: ReadonlyMap<number, T>,
+  define: (by: T, param: IrParam, value: IrValueId, site: IrInstr["site"]) => { type: IrType; made: IrInstr },
+): IrFunction {
+  const [entry, ...others] = fn.blocks;
+  const first = entry!.instrs[0];
+  const fresh = new NewValues(fn.valueCount);
+  const defined: IrInstr[] = [];
+  const params = fn.params.map((param, position): IrParam => {
+    if (!replaced.has(position)) return param;
+    const value = fresh.next();
+    const { type, made } = define(replaced.get(position)!, param, value, first?.site);
+    defined.push(made);
+    return { ...param, value, type };
+  });
+  // Field regions and guarded exits need the installed receiver at entry.
+  // Its read takes no arguments, so no parameter needs defining before it.
+  const instrs = entry!.instrs.slice();
+  instrs.splice(preparedEntryReceiver(first) ? 1 : 0, 0, ...defined);
+  return { ...fn, params, blocks: [{ ...entry!, instrs }, ...others], valueCount: fresh.valueCount };
 }
 
 /** The version for all other values. */

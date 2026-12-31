@@ -22,13 +22,13 @@ import {
 import { retireAllocsOf } from "./alloc-discipline.js";
 import {
   canHaveVersions,
-  definingFirst,
+  redefiningParameters,
   refTo,
   versionBody,
   versionProvenance,
   type VersionedFunctions,
 } from "./function-versions.js";
-import { F64, NewValues } from "./new-values.js";
+import { F64 } from "./new-values.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** The constants among the arguments of a call, by their positions. */
@@ -65,7 +65,7 @@ export function constantArgumentVersions(
   if (versions.size === 0) return { functions, derivedUnits: [] };
   const made = [...versions.values()];
   return {
-    functions: [...functions.map((fn) => withVersionsCalled(fn, versions)), ...made.map(({ body }) => body)],
+    functions: [...functions, ...made.map(({ body }) => body)].map((fn) => withVersionsCalled(fn, versions)),
     derivedUnits: made.map(({ provenance }) => provenance),
   };
 }
@@ -116,19 +116,13 @@ function versionFor(
 ): ConstantVersion | undefined {
   const provenance = versionProvenance(fn.unitId, "constant");
   const copy = versionBody(fn, provenance, "constant", registry);
-  const [entry, ...others] = copy.blocks;
-  const { site } = entry!.instrs[0] ?? {};
-  const fresh = new NewValues(copy.valueCount);
-  const made: IrInstr[] = [];
   // The signature stays, as the environment of a closure names it. Nothing reads these parameters any more.
-  const params = fn.params.map((param, position) => {
-    const value = constants.get(position);
-    if (value === undefined) return param;
-    made.push({ kind: "const", value: { kind: "f64", value }, result: param.value, resultType: F64, site });
-    return { ...param, value: fresh.next() };
-  });
-  const blocks = [definingFirst(entry!, made), ...others];
-  const body = tidy({ ...copy, params, blocks, valueCount: fresh.valueCount });
+  const body = tidy(
+    redefiningParameters(copy, constants, (value, { value: result, type }, _, site) => ({
+      type,
+      made: { kind: "const", value: { kind: "f64", value }, result, resultType: F64, site },
+    })),
+  );
   if (hasShorterLoop(fn, body)) return { fn, constants, provenance, body };
   retireAllocsOf(body, registry);
   return undefined;

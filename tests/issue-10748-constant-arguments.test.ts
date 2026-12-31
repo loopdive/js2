@@ -74,6 +74,34 @@ const FOLDS: Readonly<Record<string, string>> = {
   "x * -0 / 1": inTurn("lists()", "scaled(l, -0, 1)"),
 };
 
+/** Local functions with a loop that call each other with constants, and share what they capture. */
+const LOOP = "for (var i = 0; i < l.length; i++) s = (s + l[i]) * k;";
+const RECURSIVE: Readonly<Record<string, string>> = {
+  "a local function that calls itself": `(function () {
+    function sum(l, k, n) { var s = 0; ${LOOP} return n === 0 ? s : s + sum(l, 1, n - 1); }
+    return sum([1, 2], 2, 3); })()`,
+  "one that captures a list and a counter": `(function () {
+    var l = [1, 2, 3], calls = 0;
+    function sum(k, n) { var s = 0; calls++; ${LOOP} return n === 0 ? s : s + sum(1, n - 1); }
+    return sum(2, 3) + "," + calls; })()`,
+  "two that call each other": `(function () {
+    function even(l, k, n) { var s = 0; ${LOOP} return n === 0 ? s : s + odd(l, 1, n - 1); }
+    function odd(l, k, n) { var s = 1; ${LOOP} return n === 0 ? s : s + even(l, 1, n - 1); }
+    return even([1, 2], 2, 5) + "," + odd([3], 3, 4); })()`,
+  "one that calls another": `(function () {
+    function twice(x) { calls++; for (var i = 0; i < 1; i++) x += x; return x; }
+    function sum(l, k) { var s = 0; ${LOOP} return twice(s) + (s > 1e9 ? twice(k) : 0); }
+    var calls = 0;
+    return sum([1, 2], 2) + sum([3, 4], 1) + "," + calls; })()`,
+};
+
+/** The factor `b[1]` is read again in each turn, as the loop writes to `b`. */
+const WRITTEN_FACTOR = `function P(w) { this.w = w; } var GP;
+function l(a, b, o, n) { var s = 0; for (var i = 0; i < n; i++) { s = s + a[i * b[1]]; b[0] = i; } return s + "|" + a.join() + o.w + b[0]; }
+function early() { try { return l([1], [1], GP, 1); } catch (e) { return "early"; } }
+var EA = early();
+function test() { return EA + l([1.5, 2, 3, 4], [1, 2], new P(1), 2); }`;
+
 const programOf = (answers: Readonly<Record<string, string>>): string => `${GRID}${FOLDED}
 function test() { return [${Object.values(answers).join(",\n")}].join("\\n"); }`;
 
@@ -81,10 +109,15 @@ describe("#10748 constant arguments", { timeout: 240_000 }, () => {
   it.each([
     ["the solver", SOLVED],
     ["products and quotients", FOLDS],
+    ["local functions", RECURSIVE],
   ])("%s answers what the JS engine does", async (_, answers) => {
     const source = programOf(answers);
     const [given, expected] = [(await run(source)).answer.split("\n"), engineAnswerOf(source).split("\n")];
     expect(Object.keys(answers).filter((_name, i) => given[i] !== expected[i])).toEqual([]);
+  });
+
+  it("a factor that the loop writes is read in each turn", async () => {
+    expect((await run(WRITTEN_FACTOR)).answer).toBe(engineAnswerOf(WRITTEN_FACTOR));
   });
 
   /** How many products the solver has and each of its versions, for these calls of it. */

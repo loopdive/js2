@@ -1,21 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9925) Which conversions of a number to an i32 are only used where the branches around them say what the i32 is. */
-import type { IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrValueId } from "../core/nodes.js";
 import { Kind } from "../packed/codes.js";
+import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
+import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 
 export abstract class IndexUses {
   /** For each value, how many tests that hold at the visited place say that it is an index. */
   readonly #known: Uint16Array;
   readonly #isIndex: Uint8Array;
 
+  protected readonly packed: PackedFunction;
+  protected readonly uses: Users;
+
   constructor(
-    protected readonly packed: PackedFunction,
-    range: number,
+    fn: IrFunction,
+    protected readonly defs: Definitions,
   ) {
-    this.#known = new Uint16Array(range);
-    this.#isIndex = new Uint8Array(range);
+    this.packed = readingOf(fn);
+    this.uses = usersIn(fn);
+    this.#known = new Uint16Array(defs.range);
+    this.#isIndex = new Uint8Array(defs.range);
   }
 
   /** The values that are known to be an index where `condition` holds. */
