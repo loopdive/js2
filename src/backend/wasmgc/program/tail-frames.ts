@@ -33,10 +33,10 @@ const RETURN = opNumber("return");
 type TailCall = TailCallOf<NeutralInstr>;
 type Module = Packed<PhysicalModuleStorage<NeutralInstr>> & { invocationContext?: InvocationContextSlots };
 
-export function replaceTailFrames<M extends Module>(mod: M): M {
+export function replaceTailFrames<M extends Module>(mod: M, onForms = false): M {
   const { code } = mod;
   const sources = new Set([...mod.functions.keys()].filter((f) => returnsProperly(code, mod.functions[f]!.list)));
-  if (sources.size === 0) return mod;
+  if (sources.size === 0) return onForms ? cleanEntries(mod, mod.invocationContext!) : mod;
   const functions: PackedFunction[] = [...mod.functions];
   const signatures = indexPhysicalTypes(mod.types).entries;
   const results = (typeIdx: number): readonly ValType[] => {
@@ -94,7 +94,7 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     });
     if (leaving.has(f)) functions[f] = packFunction(code, { ...fn, body });
   }
-  if (leaving.size === 0) return mod;
+  if (leaving.size === 0) return onForms ? cleanEntries(mod, slots!) : mod;
   // Code that only passes on such a function's result (a class member's value, a guarded method) is in its chain.
   const leaves = (callee: number): boolean => leaving.has(physicalFunctionIndex(mod, callee));
   for (const [f, packed] of mod.functions.entries()) {
@@ -111,7 +111,7 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     if (forwards) functions[f] = packFunction(code, { ...fn, body });
   }
   const complete = { ...mod, functions };
-  return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
+  return onForms || tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
 const returnsProperly = (code: PackedCode, body: number): boolean =>

@@ -27,12 +27,12 @@ interface StoredBodies {
   readonly globals: readonly Stored[][];
 }
 
-const withOddNumbers = (_key: string, value: unknown): unknown => {
+export const withOddNumbers = (_key: string, value: unknown): unknown => {
   if (typeof value === "bigint") return { bigint: String(value) };
   if (Object.is(value, -0)) return { number: "-0" };
   return typeof value === "number" && !Number.isFinite(value) ? { number: String(value) } : value;
 };
-const readOddNumbers = (_key: string, value: { bigint?: string; number?: string } | null): unknown => {
+export const readOddNumbers = (_key: string, value: { bigint?: string; number?: string } | null): unknown => {
   if (typeof value?.bigint === "string") return BigInt(value.bigint);
   return typeof value?.number === "string" ? Number(value.number) : value;
 };

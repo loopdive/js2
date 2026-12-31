@@ -6,11 +6,13 @@
  */
 export function rememberedByCode<Code extends object, Answer extends NonNullable<unknown>>(
   answer: (code: Code) => Answer,
-): (code: Code) => Answer {
+): ((code: Code) => Answer) & { tell(code: Code, answer: Answer): void } {
   const answers = new WeakMap<Code, Answer>();
-  return (code) => {
+  const ask = (code: Code): Answer => {
     let known = answers.get(code);
     if (known === undefined) answers.set(code, (known = answer(code)));
     return known;
   };
+  /** For code that stands for some that is not here. */
+  return Object.assign(ask, { tell: (code: Code, known: Answer) => void answers.set(code, known) });
 }

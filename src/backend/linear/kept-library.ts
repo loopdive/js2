@@ -5,10 +5,13 @@
 // (`library-part.ts`), but the backend finds out some things about all of a program, such as who writes a field. The
 // functions go to a program only if it would get the same ones, down to each number in them.
 
+import { replaceChildren } from "../../wasm/model/instruction-walk.js";
+import { type MoveNeutralIndex, movedInstruction } from "../../wasm/model/moved-indices.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { PackedCode } from "../../wasm/physical/packed-code.js";
 import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { LoopFields, WriterAnswers } from "./loop-fields.js";
+import { type StoredFacts, storedFacts } from "./stored-facts.js";
 import type { TagAnswers, TypeTests } from "./type-tests.js";
 
 /** A lowered function, and what it alone added to the module: globals of its loops, and function types. */
@@ -46,9 +49,50 @@ export interface LibraryTarget {
   take(fn: KeptFunction): void;
 }
 
+/** A library whose functions were lowered before this process, without their code. */
+export interface StoredLibrary {
+  readonly answers: string;
+  readonly tags: readonly (readonly [number, boolean])[];
+  readonly writers: WriterAnswers;
+  /** By place: what the function alone added to the module, or null for one that each program lowers itself. */
+  readonly added: readonly (KeptFunction | null)[];
+  readonly functions: readonly (Omit<WasmFunction<NeutralInstr>, "body"> & {
+    readonly body?: NeutralInstr[];
+    readonly facts?: StoredFacts;
+  })[];
+}
+
 /** What is left of the last program on a library. */
 export class KeptLibrary {
   #kept: Kept | undefined;
+  readonly isStored: boolean = false;
+
+  /** `hasCode`: whether programs need the code of a function, by its place. */
+  store(hasCode: (place: number) => boolean, resolve: (handle: number) => number): StoredLibrary {
+    const { answers, tags, writers, functions, lowered, placeOf } = this.#kept!;
+    const place = (handle: number): number => placeOf.get(resolve(handle)) ?? resolve(handle);
+    return {
+      answers,
+      tags: [...tags],
+      writers,
+      added: lowered.map((fn) =>
+        fn ? { ...fn, lowered: { ...fn.lowered, locals: [], body: [{ op: "unreachable" } as const] } } : null,
+      ),
+      functions: functions.map(({ body, ...fn }, at) => ({
+        ...fn,
+        ...(!lowered[at] || hasCode(at)
+          ? { body: movedCode(body, (kind, index) => (kind === "function" ? place(index) : index)) }
+          : { facts: storedFacts(body, place) }),
+      })),
+    };
+  }
+  static of({ answers, tags, writers, added }: StoredLibrary): KeptLibrary {
+    const kept = new KeptLibrary();
+    const lowered = added.map((fn): KeptFunction | undefined => fn ?? undefined);
+    kept.#kept = { answers, tags: new Map(tags), writers, lowered, functions: [], placeOf: new Map() };
+    (kept as { isStored: boolean }).isStored = true;
+    return kept;
+  }
   /** The functions that a second program got, packed once. */
   #code: PackedCode | undefined;
 
@@ -78,8 +122,18 @@ export class KeptLibrary {
   /** By the places of the functions; nothing where `source` would not become the same. */
   #for(source: LibrarySource, tests: TypeTests, fields: LoopFields): Kept["lowered"] | undefined {
     const kept = this.#kept;
+    if (process.env.LOGK && kept)
+      console.log(
+        "answers",
+        kept.answers === source.answers,
+        tests.agrees(kept.tags),
+        fields.agrees(kept.writers),
+        kept.lowered.length,
+        source.functions.length,
+        firstDiff(kept.answers, source.answers),
+      );
     if (kept?.answers !== source.answers || !tests.agrees(kept.tags) || !fields.agrees(kept.writers)) return undefined;
-    return isSameSource(kept, source) ? kept.lowered : undefined;
+    return this.isStored || isSameSource(kept, source) ? kept.lowered : undefined;
   }
 }
 
@@ -107,3 +161,18 @@ function isSameSource(left: LibrarySource, right: LibrarySource): boolean {
   };
   return isSame(left.functions, right.functions);
 }
+
+const firstDiff = (a: string, b: string) => {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return i === a.length ? "" : a.slice(Math.max(0, i - 60), i + 60) + " <> " + b.slice(Math.max(0, i - 60), i + 60);
+};
+
+export const movedCode = (body: readonly NeutralInstr[], move: MoveNeutralIndex): NeutralInstr[] =>
+  body.map(
+    (instr) =>
+      replaceChildren(
+        movedInstruction(instr, move),
+        (child) => movedCode(child as NeutralInstr[], move) as never,
+      ) as NeutralInstr,
+  );

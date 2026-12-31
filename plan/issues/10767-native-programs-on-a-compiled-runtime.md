@@ -66,22 +66,27 @@ So the library's object alone makes no build shorter. The 8 s between the first 
    (`CallGraph`, `LoopFields`, `tidyFunctions`, `memoryAtEnds`, `keepsObjects`, `AllocatingCode`), and the answers that
    `KeptLibrary` compares. A program with other answers is compiled without the library. The functions of the backend that all
    code shares (123 library functions ask for them first) become part of the library.
-   Design (2026-12-31), after #10774 gave the analyses one record per function:
-   - **Making it.** The library is lowered as a program of its own that adds nothing (`ModuleLowering`), its functions and
-     those that `replaceTailFrames` adds for it, but without the backend's helpers. These depend on the program: the
-     collector visits the program's types and roots. Their numbers follow behind the library's functions, in the order in
-     which its code asks for them first, and that is the same each time. Then `withCommandSlots` and `emitBinary`.
-   - **In the file, beside that module:** `CodeFacts` for each function, the answers that `KeptLibrary` compares, and the
-     neutral bodies of the 123 functions that ask for a helper first. A program lowers these again only to ask for the
-     same helpers in the same order, as `isShared` does today.
-   - **Using it.** Each library function of the program gets a body of its own that is never read, with its stored facts
-     (`rememberedByCode` learns to be told an answer). `lowerToLinearMemory` lowers the rest, `onCommandSlots` connects the
-     host, and `emitOnLibrary` appends, as for WasmGC.
-   - **What it replaces.** `KeptLibrary` keeps the same thing within one process and compares the sources of two programs
-     for it. A library that is lowered once needs no such comparison, so its `isSameSource` and `PackedCode` part go.
-   - **Falling back.** With other answers, the program gets the bodies as today.
-3. **The library's object.** `src/native/` translates only the functions behind the library and links them with an object of
-   the library, built once for each compiler, processor and optimization level. The linker leaves out what nothing uses.
+   Trial (2026-12-31, `stored-linear-prototype.patch` in the project files), with #10774 and #10781:
+   - **In the file:** the answers that `KeptLibrary` compares, what each function adds to the module (types, globals), and
+     for each function its `CodeFacts` (0.8 MB) or its code (4.7 MB): the code of the 123 functions that ask for a helper of
+     the backend first, and of the 19 dispatchers that a tail call copies (`replaceTailFrames`). Handles become places.
+   - **Using it:** each other function gets a body of its own that is never read, for which `factsOf` is told the stored
+     facts. The program lowers the 123 again, only to ask for the same helpers in the same order. The six tail forms that
+     the library brings lie behind the program's functions, as `replaceTailFrames` would place them.
+   - `cleanEntries` has to run where the library has tail forms, and reset the state that the library's code writes: the
+     stored facts tell which.
+   - **Figures:** six programs take 2.4 to 3.5 s, not 6.9 s (warm, `quick-build`), of which the linear backend takes 0.5 to
+     0.6 s. All answers agree. Of 7,300 functions 5,588 are left out, and all others but five equal those of a whole
+     build: the entries of the exports, whose reset is the open point above.
+   - **What it replaces:** `isSameSource` and the packed code of `KeptLibrary`: a library that is lowered once needs
+     neither.
+   - With other answers, the program gets the bodies as today.
+   The library's code itself goes to the linker, not to the program: see step 3. So no Wasm module is appended.
+3. **The library's object.** One program with all functions of the library is translated once. `shared-functions.ts` makes an
+   object of it with weak functions, one for each compiler, processor and optimization level. Later programs declare the
+   functions that they left out and define the rest, among them the functions that ask the host and the helpers of the
+   backend, which replace those of the object. `analyzeFunctions` (which functions throw, which change by tail calls)
+   needs stored facts for the functions left out, too.
 4. **The program's own passes on a library.** Object flow and the closed passes for the program's functions, with the
    library's facts from its file: only for a library that leaves the built-ins as they are (#10137). The library is built with
    the same passes.

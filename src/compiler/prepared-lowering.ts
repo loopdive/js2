@@ -3,6 +3,11 @@
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
 import type { CompileOptions } from "../index.js";
+import { readFileSync, writeFileSync } from "node:fs";
+import { KeptLibrary, movedCode, type StoredLibrary } from "../backend/linear/kept-library.js";
+import { codeWithFacts } from "../backend/linear/stored-facts.js";
+import { readOddNumbers, withOddNumbers } from "./library-bodies.js";
+import { physicalFunctionIndex } from "../wasm/physical/validate-module.js";
 import {
   type ModuleStart,
   type StartedModule,
@@ -97,6 +102,8 @@ const DROPPED: Pick<NeutralProgram["functions"][number], "name" | "locals" | "bo
   body: [{ op: "unreachable" }],
 };
 
+const invocationContextHandles = (p: NeutralProgram) =>
+  new Set(p.invocationContext?.adapters.map((h) => physicalFunctionIndex(p, h)));
 /** Linear memory takes the library's bodies, not its module, so the program is a whole one, with the parts before it. */
 function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const { bodies, prefix, part, links, onlyReached } = library;
@@ -106,8 +113,16 @@ function onBodies(program: NeutralProgram, library: CompiledLibrary) {
   const whole = part?.earlier?.length ? joinNeutralParts(own, part.earlier, end) : own;
   const reached = reachedFunctions(whole, links, !onlyReached);
   // What nothing calls costs no time and asks no host.
+  const all = process.env.MAKE || process.env.USE;
+  if (process.env.USE) {
+    const slots = invocationContextHandles(program);
+    const functions = whole.functions.map((fn, index) =>
+      index >= end.function || slots.has(index) ? fn : { ...fn, locals: [], body: [{ op: "unreachable" } as const] },
+    );
+    return { bodies, whole: { ...whole, functions } };
+  }
   const functions = whole.functions.map((fn, index) =>
-    index >= end.function || reached.has(index) ? fn : { ...fn, ...DROPPED },
+    index >= end.function || (all ? fn.body.length > 0 : reached.has(index)) ? fn : { ...fn, ...DROPPED },
   );
   return { bodies, whole: { ...whole, functions } };
 }
@@ -145,7 +160,7 @@ function lowerToLinear(neutral: NeutralProgram, { library, ...settings }: Linear
   const module =
     contractPosition(lowered, UNITS_ADDRESS) === undefined ? lowered : withTextMemory(gcProgram(unpacked(lowered)));
   const kept = library?.bodies?.kept;
-  return kept ? packInto(kept.code(settings.keepsPositions), unpacked(module)) : module;
+  return kept && !kept.isStored ? packInto(kept.code(settings.keepsPositions), unpacked(module)) : module;
 }
 
 /** The finished `module` as a WASI command. */
@@ -163,10 +178,37 @@ function lowerOnBodies(
   const nestedCalls = hasNestedCalls(program);
   const keepsPositions = sourceMap === true;
   const { bodies, whole } = onBodies(program, library);
-  const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions));
-  const neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
+  const passed = finalizeWithoutPasses(withCopyingConcat(whole), bodies.code(keepsPositions), !!process.env.USE);
+  let neutral = unpackModule<NeutralProgram>(buildLimits(prefer).optimizes ? shareLocals(passed) : passed);
+  const N = libraryEnd(library.prefix).function;
+  let use = library;
+  if (process.env.USE) {
+    const g = globalThis as { __st?: StoredLibrary };
+    const stored = (g.__st ??= JSON.parse(readFileSync(process.env.USE, "utf8"), readOddNumbers) as StoredLibrary);
+    const total = neutral.functions.length + stored.functions.length - N;
+    const added = stored.functions.length - N;
+    const at = (place: number) => (place < N ? place : total - added + place - N);
+    const made = stored.functions.map(({ facts, body, ...fn }) => ({
+      ...fn,
+      body: body ? movedCode(body, (kind, i) => (kind === "function" ? at(i) : i)) : codeWithFacts(facts!, at),
+    }));
+    neutral = { ...neutral, functions: [...made.slice(0, N), ...neutral.functions.slice(N), ...made.slice(N)] };
+    use = { ...library, bodies: { kept: KeptLibrary.of(stored) } as unknown as typeof library.bodies };
+  }
+  const t0 = performance.now();
   const reserved = isCommand ? hostAreaEnd(neutral) : undefined;
-  const module = lowerToLinear(neutral, { keepsPositions, reserved, nestedCalls, library });
+  const module = lowerToLinear(neutral, { keepsPositions, reserved, nestedCalls, library: use });
+  if (process.env.MAKE) {
+    const adapters = new Set(neutral.invocationContext?.adapters.map((h) => physicalFunctionIndex(neutral, h)));
+    const st = library.bodies!.kept.store(
+      (p) => adapters.has(p),
+      (h) => physicalFunctionIndex(neutral, h),
+    );
+    writeFileSync(process.env.MAKE, JSON.stringify(st, withOddNumbers));
+    console.log("made", st.functions.length, N, "askers", st.added.filter((x) => !x).length, "adapters", adapters.size);
+    process.env.MAKE = "";
+  }
+  if (process.env.LOGK) console.log("linear", Math.round(performance.now() - t0));
   if (isCommand) return { module: commandOf(module), started: false };
   if (!hostServices) return { module, started: false };
   const hosted = withLibraryHosts(gcProgram(unpacked(module)), askedSlots(library), hostServices === "random");
