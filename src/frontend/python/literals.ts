@@ -4,6 +4,7 @@ import { commonType } from "./common-types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
 import { isDict, newDict, setItem } from "./dictionaries.js";
+import { isDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { newList } from "./lists.js";
 import { emptyDictType, emptyListType } from "./empty-literals.js";
@@ -20,7 +21,8 @@ export const MAX_ELEMENTS = 10_000;
 
 /** The expressions that can need a type from the context. */
 const LITERALS: ReadonlySet<Expression["kind"]> = new Set(["list", "dict", "set", "tuple", "none"]);
-export const isLiteral = (expression: Expression): boolean => LITERALS.has(expression.kind) || isEmptySet(expression);
+export const isLiteral = (expression: Expression): boolean =>
+  LITERALS.has(expression.kind) || isEmptySet(expression) || isEmptyDeque(expression);
 
 /** `set()` or `frozenset()` */
 export const isEmptySet = (expression: Expression): expression is ExpressionOf<"call"> =>
@@ -30,18 +32,26 @@ export const isEmptySet = (expression: Expression): expression is ExpressionOf<"
   !expression.args.length &&
   !expression.keywords.length;
 
+/** `deque()` or `deque(maxlen=n)` */
+const isEmptyDeque = (expression: Expression): boolean =>
+  expression.kind === "call" &&
+  (expression.callee.kind === "name" || expression.callee.kind === "attribute") &&
+  expression.callee.name === "deque" &&
+  !expression.args.length &&
+  expression.keywords.every(({ name }) => name === "maxlen");
+
 export const isEmpty = (expression: Expression): boolean =>
   (expression.kind === "list" && !expression.elements.length) ||
   (expression.kind === "dict" && !expression.entries.length) ||
-  isEmptySet(expression);
+  isEmptySet(expression) ||
+  isEmptyDeque(expression);
 
 /** The type that `expression` can have by itself in a place of the type `type`; undefined if it can be one of several. */
 export function typeWithin(expression: Expression, type: ValueType): ValueType | undefined {
   if (isOptional(type)) return typeWithin(expression, type.element);
   if (!isUnion(type)) return type;
-  const isWanted = isEmptySet(expression)
-    ? isSet
-    : { list: isList, dict: isDict, set: isSet }[expression.kind as string];
+  const kind = isEmptySet(expression) ? "set" : isEmptyDeque(expression) ? "deque" : expression.kind;
+  const isWanted = { list: isList, dict: isDict, set: isSet, deque: isDeque }[kind as string];
   const [wanted, ...others] = isWanted ? type.arms.filter(isWanted) : [];
   return others.length && !isEmpty(expression) ? undefined : wanted;
 }

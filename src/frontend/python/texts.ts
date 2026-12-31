@@ -19,6 +19,7 @@ import { isOpen } from "./open-types.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { eachArm, isUnionValue } from "./unions.js";
 import { askDict, isDictValue, isView } from "./dictionaries.js";
+import { askDeque, isDequeValue } from "./deques.js";
 import { askSet, isSetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
 import type { Node } from "./syntax.js";
@@ -50,6 +51,10 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   }
   if (isDictValue(value)) return askDict(body, "_text", [value], at).id;
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
+  if (isDequeValue(value)) {
+    requireText(body, value.type.element, at);
+    return askDeque(body, "_text", [value], at).id;
+  }
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
   if (isOpen(type)) return refuse("nothing tells the type of this value yet", at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);

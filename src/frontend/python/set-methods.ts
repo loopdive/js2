@@ -3,6 +3,7 @@
 import { hasAny } from "./any.js";
 import { refuseKeywords } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { elementFor } from "./collection-type.js";
 import { comprehension, eachOf, isGenerator } from "./comprehensions.js";
 import { refuse } from "./diagnostics.js";
 import { lowerOnce } from "./iteration.js";
@@ -12,17 +13,7 @@ import { emptySetType } from "./empty-literals.js";
 import { lengthened } from "./open-types.js";
 import { newList } from "./lists.js";
 import { iterableOf } from "./loops.js";
-import {
-  askSet,
-  elementFor,
-  isSet,
-  isSetName,
-  newSet,
-  runSet,
-  type SetName,
-  type SetType,
-  type SetValue,
-} from "./sets.js";
+import { askSet, isSet, isSetName, newSet, runSet, type SetName, type SetType, type SetValue } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
 import { isTupleValue } from "./tuples.js";
 import { listOf, type ValueType } from "./types.js";
@@ -93,8 +84,8 @@ const named = (body: PythonBody, name: SetName, set: SetValue, at: ExpressionOf<
   id: set.id,
 });
 
-/** The value of `expression`, which gives elements of a set, for the code of `set-code.ts`. */
-function valuesFrom(body: PythonBody, expression: Expression, element: ValueType | undefined): PythonValue {
+/** The value of `expression`, which gives elements of a set or a deque, for the code of `set-code.ts` or `deque-code.ts`. */
+export function valuesFrom(body: PythonBody, expression: Expression, element: ValueType | undefined): PythonValue {
   if (isGenerator(expression)) return comprehension(body, { ...expression, result: "list" });
   const value =
     element && (expression.kind === "list" || isEmpty(expression))

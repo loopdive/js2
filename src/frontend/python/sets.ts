@@ -1,58 +1,34 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `set` and `frozenset`: what their types are and how they are made. What they do is Python code (`set-code.ts`). */
-import type { IrType } from "../../ir/core/types.js";
 import type { PythonBody, PythonValue } from "./body.js";
+import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
 import type { PythonModule } from "./module.js";
-import { truthConstant } from "./constants.js";
 import { hashOf, newParts } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorValue } from "./iterators.js";
 import { internalCalls, SETS_MODULE } from "./library.js";
 import type { ArithmeticOperator, Node } from "./syntax.js";
 import type { TupleType } from "./tuples.js";
-import { canBeKey, INTEGER, irTypeOf, keyOf, listOf, ReferenceType, unique, type ValueType } from "./types.js";
+import { canBeKey, INTEGER, irTypeOf, keyOf, listOf, unique, type ValueType } from "./types.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { eachArm, heldBy, isUnionValue } from "./unions.js";
+import { eachArm, isUnionValue } from "./unions.js";
 
 export type SetName = "set" | "frozenset";
 export const isSetName = (name: string): name is SetName => name === "set" || name === "frozenset";
 
-export class SetType extends ReferenceType {
-  constructor(
-    readonly name: SetName,
-    readonly element: ValueType,
-    /** The struct with the parts. */
-    readonly parts: TupleType,
-  ) {
-    super();
-  }
-
-  get irType(): IrType {
-    return this.parts.irType;
-  }
+export class SetType extends CollectionType {
+  declare readonly name: SetName;
 
   override get canBeKey(): boolean {
     return this.name === "frozenset";
   }
 
-  override get inside(): readonly ValueType[] {
-    return [this.element];
-  }
-
   override containing(module: PythonModule, [element]: readonly ValueType[], at: Node): SetType {
     return module.setOf(this.name, element!, at);
   }
-
-  override get key(): string {
-    return `${this.name}[${keyOf(this.element)}]`;
-  }
-
-  override toString(): string {
-    return `${this.name}[${this.element}]`;
-  }
 }
 
-export type SetValue = PythonValue & { readonly type: SetType };
+export type SetValue = CollectionValue<SetType>;
 export const isSet = (type: ValueType): type is SetType => type instanceof SetType;
 export const isSetValue = (value: PythonValue): value is SetValue => isSet(value.type);
 
@@ -128,22 +104,10 @@ export function changesSet(
   return true;
 }
 
-/** `given` as an element of `set`. */
-export function elementFor(body: PythonBody, { type }: SetValue, given: PythonValue, at: Node): PythonValue {
-  const element = heldBy(body, type, 0, given);
-  return element.type === type.element ? element : refuse(`a ${type} cannot hold a value of type ${element.type}`, at);
-}
-
 /** What only the code of `set-code.ts` can call. */
 export const internalSetCall = internalCalls(SETS_MODULE, {
-  _parts: (_, [set]) => ({ type: (set as SetValue).type.parts, id: set!.id }),
-  _empty_like: (body, [set]) => newSet(body, (set as SetValue).type),
-  _fit: (body, [set, element], at) => elementFor(body, set as SetValue, element!, at),
+  ...collectionCalls(newSet),
   _hash: (body, [element], at) => hashInSet(body, element!, at),
-  _is: (body, [left, right]) =>
-    isSet(right!.type) && (left as SetValue).type.parts === right!.type.parts
-      ? { type: "bool", id: body.builder.emitBinary("ref.eq", left!.id, right!.id, irTypeOf("bool")) }
-      : truthConstant(body, false),
 });
 
 /** The hash that CPython has too for a number without a fraction, since it decides about the order. */

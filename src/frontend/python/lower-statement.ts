@@ -10,7 +10,7 @@ import { derived } from "./derived.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import { constantOf, decided } from "./generic.js";
 import { guarded } from "./handlers.js";
-import { isOwnCode } from "./library.js";
+import { isOwnCode, TYPING } from "./library.js";
 import { iteratorOf, lowerIterable } from "./iteration.js";
 import { advance, current } from "./iterators.js";
 import { forEach, whileLoop } from "./loops.js";
@@ -22,6 +22,9 @@ import { callWithObjects } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
 import { arithmetic, deleteItem } from "./objects/operations.js";
 import { nothingOf, withoutNothing } from "./optionals.js";
+import { isCollection, placeIn } from "./collection-type.js";
+import { changeDeque } from "./deque-methods.js";
+import { isDequeValue, runDeque } from "./deques.js";
 import { isDict, isDictValue, removeItem } from "./dictionaries.js";
 import { raise } from "./raising.js";
 import type {
@@ -49,7 +52,7 @@ import { adapted, isAny } from "./unions.js";
 import { resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
-import { changesSet, isSet, isSetValue } from "./sets.js";
+import { changesSet, isSetValue } from "./sets.js";
 
 /** The functions of `any-code.ts` for the operators that change a list in place. */
 const IN_PLACE: Readonly<Partial<Record<ArithmeticOperator, string>>> = { "+": "_add_to", "*": "_multiply_by" };
@@ -105,7 +108,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!body.module.library(at.module)) refuse(`the module '${at.module}' is not supported`, at);
+    if (!TYPING.has(at.module) && !body.module.library(at.module))
+      refuse(`the module '${at.module}' is not supported`, at);
     body.bind(at.local ?? at.module);
   },
   global: (body, at) => {
@@ -292,6 +296,8 @@ function remove(body: PythonBody, target: ExpressionOf<"index">): void {
   const object = lowerExpression(body, target.object);
   if (hasAny(object)) runAny(body, "_delete_item", [object, lowerExpression(body, target.index)], target);
   else if (isListValue(object)) deleteFrom(body, object, target.index);
+  else if (isDequeValue(object))
+    runDeque(body, "_delete_item", [object, placeIn(body, lowerExpression(body, target.index), target)], target);
   else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
   else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key"), target);
 }
@@ -311,6 +317,11 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     written.write(old);
     return;
   }
+  if (isDequeValue(old)) {
+    changeDeque(body, operator, old, value);
+    written.write(old);
+    return;
+  }
   if (isSetValue(old)) {
     const more = lowerExpression(body, value);
     written.write(changesSet(body, operator, old, more, target) ? old : operated(body, operator, old, more, target));
@@ -322,7 +333,7 @@ function augment(body: PythonBody, statement: StatementOf<"augmented">): void {
     return;
   }
   const inside = withoutNothing(old.type);
-  if (isList(inside) || isSet(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
+  if (isList(inside) || isCollection(inside)) refuse(`'${operator}=' on a ${old.type} is not supported`, target);
   written.write(operated(body, operator, old, lowerExpression(body, value), target, `${operator}=`));
 }
 

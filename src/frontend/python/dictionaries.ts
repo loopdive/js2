@@ -15,7 +15,7 @@ import { type InstanceValue, readField } from "./instances.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
 import { eachArm, heldBy, isUnionValue } from "./unions.js";
-import type { SetType } from "./sets.js";
+import type { CollectionType } from "./collection-type.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType } from "./tuples.js";
 import {
@@ -119,8 +119,8 @@ export class DictTypes {
   }
 }
 
-/** The number of entries of a dictionary or a set, as an `i32`: the first number of the last part. */
-export function sizeOf(body: PythonBody, { parts }: DictType | SetType, id: IrValueId): IrValueId {
+/** The number of entries of a dictionary or a collection, as an `i32`: the first number of the last part. */
+export function sizeOf(body: PythonBody, { parts }: DictType | CollectionType, id: IrValueId): IrValueId {
   const { builder } = body;
   const state = elementsOf(body, { type: parts, id })(parts.elements.length - 1) as ListValue;
   const count = itemAt(body, state, builder.emitConst({ kind: "i32", value: 0 }, I32));

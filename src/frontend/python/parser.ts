@@ -22,11 +22,12 @@ import type {
 } from "./syntax.js";
 import { deferred } from "./annotation-expressions.js";
 import { behind, tokenize } from "./tokens.js";
+import { isImported, ITERATORS, offersType, ownName } from "./typing-names.js";
 
 const AUGMENTED = /^(?:[-+*/%@|&^]|\*\*|\/\/|<<|>>)=$/;
 
-/** The classes of `typing` and `collections.abc` for what a generator returns. */
-export const ITERATORS: ReadonlySet<string> = new Set(["Iterator", "Iterable", "Generator"]);
+/** Where an annotation stands, and what has to be imported for it. */
+type AnnotationPlace = Pick<Annotation, "position" | "imported">;
 
 class StatementParser extends PatternParser {
   private inLoop = false;
@@ -536,11 +537,15 @@ class StatementParser extends PatternParser {
     const { position } = this.token;
     const all = [this.annotatedType()];
     while (this.accept("|")) all.push(this.annotatedType());
-    if (all.length === 1) return all[0]!;
+    return all.length === 1 ? all[0]! : this.eitherOf(all, { position });
+  }
+
+  /** `X | Y`, or what `typing` writes for it. */
+  private eitherOf(all: readonly Annotation[], at: AnnotationPlace): Annotation {
     const types = all.filter(({ kind }) => kind !== "none");
-    if (!types.length) refuse("None is no type of a value", { position });
-    const type: Annotation = types.length === 1 ? types[0]! : { kind: "union", types, position };
-    return types.length === all.length ? type : { kind: "optional", type, position };
+    if (!types.length) refuse("None is no type of a value", at);
+    const type: Annotation = types.length === 1 ? types[0]! : { kind: "union", types, ...at };
+    return types.length === all.length ? type : { kind: "optional", type, ...at };
   }
 
   private annotatedType(): Annotation {
@@ -556,8 +561,22 @@ class StatementParser extends PatternParser {
       };
     }
     if (this.accept("None")) return { kind: "none", position };
-    const name = this.name();
-    if (!this.accept("[")) return { kind: "name", name, position };
+    const first = this.name();
+    const last = this.accept(".") ? this.name() : undefined;
+    if (last && !offersType(first, last)) refuse("this type is not supported", { position });
+    const name = last ?? first;
+    const written = last ? `${first}.${last}` : first;
+    if (!this.accept("[")) return { kind: "name", name, position, ...(last && { imported: written }) };
+    return this.genericType(ownName(name), { position, ...(isImported(name) && { imported: written }) });
+  }
+
+  /** `name[…]`, behind the bracket. */
+  private genericType(name: string, at: AnnotationPlace): Annotation {
+    if (name === "Union") {
+      const types: Annotation[] = [];
+      this.eachUntil("]", () => types.push(this.typedAnnotation()));
+      return this.eitherOf(types, at);
+    }
     if (name === "tuple") {
       const elements: Annotation[] = [];
       let isLong = false;
@@ -566,14 +585,14 @@ class StatementParser extends PatternParser {
         isLong = elements.length === 1 && this.accept("...");
         if (!isLong) elements.push(this.typedAnnotation());
       });
-      return { kind: "tuple", elements, isLong, position };
+      return { kind: "tuple", elements, isLong, ...at };
     }
     const element = this.typedAnnotation();
     if (name === "dict") {
       this.expect(",");
       const value = this.typedAnnotation();
       this.expect("]");
-      return { kind: "dict", key: element, value, position };
+      return { kind: "dict", key: element, value, ...at };
     }
     if (ITERATORS.has(name)) {
       if (name === "Generator")
@@ -582,11 +601,20 @@ class StatementParser extends PatternParser {
           this.expect("None");
         }
       this.expect("]");
-      return { kind: "iterator", name, element, position };
+      return { kind: "iterator", name, element, ...at };
     }
-    if ((name !== "list" && name !== "set" && name !== "frozenset") || !this.accept("]"))
-      return refuse(`the type '${name}[...]' is not supported`, { position });
-    return name === "list" ? { kind: "list", element, position } : { kind: "set", name, element, position };
+    if (this.accept("]"))
+      switch (name) {
+        case "Optional":
+          return this.eitherOf([element, { kind: "none", position: at.position }], at);
+        case "list":
+        case "deque":
+          return { kind: name, element, ...at };
+        case "set":
+        case "frozenset":
+          return { kind: "set", name, element, ...at };
+      }
+    return refuse(`the type '${name}[...]' is not supported`, at);
   }
 
   private wholeAnnotation(): Annotation {

@@ -6,8 +6,10 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import { askAny, hasAny, runAny } from "./any.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
+import { elementFor, isCollection, placeIn } from "./collection-type.js";
 import { textConstant, truthConstant } from "./constants.js";
 import { askDict, isDict, isDictValue, isView, keyFor, setItem, sizeOf } from "./dictionaries.js";
+import { askDeque, isDequeValue, runDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { isListValue, itemAt, setItemAt } from "./lists.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
@@ -16,7 +18,6 @@ import { isLambda } from "./lambda-type.js";
 import { elementsIn, isLongTupleValue, readable, tupleFrom } from "./long-tuples.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf, constantInteger } from "./numbers.js";
 import { required } from "./operands.js";
-import { shortInteger } from "./objects/integer-values.js";
 import { clampedInteger } from "./objects/integers.js";
 import { isOptionalValue, mapped, withoutNothing } from "./optionals.js";
 import { LISTS_MODULE } from "./library.js";
@@ -25,7 +26,6 @@ import { adapted, eachArm, heldBy, isAny, isUnionValue } from "./unions.js";
 import { truth as truthOfObject, unpacked as partsOfObject } from "./objects/operations.js";
 import { i32 } from "./objects/runtime.js";
 import { partOfText } from "./runtime-calls.js";
-import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTuple, isTupleValue, type TupleValue, newTuple } from "./tuples.js";
 import { elementStorage, F64, I32, OBJECT, type ValueType } from "./types.js";
@@ -35,7 +35,7 @@ function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
   if (isListValue(value) || isLongTupleValue(value)) return body.builder.emitVecLenI32(value.id);
   if (isTuple(value.type)) return i32(body, value.type.elements.length);
   const { type, id } = value;
-  if (isDict(type) || isView(type) || isSet(type)) return sizeOf(body, isView(type) ? type.of : type, id);
+  if (isDict(type) || isView(type) || isCollection(type)) return sizeOf(body, isView(type) ? type.of : type, id);
   if (type !== "str") return undefined;
   return body.builder.emitUnary("i32.trunc_sat_f64_s", body.builder.emitStringLen(value.id), I32);
 }
@@ -54,8 +54,7 @@ export function lengthOf(body: PythonBody, given: PythonValue, at: Node): Python
 
 /** The place `index` stands for, counted from the end if it is negative, after a check against the length. */
 function position(body: PythonBody, of: PythonValue, given: PythonValue, failure: string, at: Node): IrValueId {
-  const index = shortInteger(body, adapted(body, given, "int"), "_index_too_long");
-  if (index.type !== "int") refuse(`an index has to be an int, not ${index.type}`, at);
+  const index = placeIn(body, given, at);
   const { builder } = body;
   const size = length(body, of)!;
   const number = builder.emitUnary("i32.trunc_sat_f64_s", index.id, I32);
@@ -99,6 +98,7 @@ export function indexed(body: PythonBody, given: PythonValue, index: PythonValue
   if (hasAny(of)) return askAny(body, "_item", [of, index], at);
   if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
+  if (isDequeValue(of)) return askDeque(body, "_item", [of, placeIn(body, index, at)], at);
   if (!hasPlaces(of)) refuse(`a value of type ${of.type} has no elements`, at);
   const kind = isLongTupleValue(of) ? "tuple" : isListValue(of) ? "list" : "string";
   return elementAt(body, of, position(body, of, index, `_${kind}_index_error`, at));
@@ -117,7 +117,12 @@ function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, a
 export function unpacked(body: PythonBody, given: PythonValue, count: number, at: Node): readonly PythonValue[] {
   if (given.type === OBJECT) return partsOfObject(body, given, count, at);
   const present = required(body, given, "_none_not_unpacked");
-  const value = hasAny(present) ? askAny(body, "_listed", [present], at) : present;
+  const isListed = isDequeValue(present);
+  const value = hasAny(present)
+    ? askAny(body, "_listed", [present], at)
+    : isListed
+      ? askDeque(body, "_listed", [present], at)
+      : present;
   const places = Array.from({ length: count }, (_, index) => index);
   if (isTupleValue(value)) {
     const { length } = value.type.elements;
@@ -127,7 +132,11 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
   if (!hasPlaces(value)) refuse(`a value of type ${value.type} has no elements`, at);
   const size = lengthOf(body, value, at);
   // Only of a list does Python's message say how long it is.
-  body.runPrelude(isListValue(value) ? "_require_count" : "_require_length", size, intConstant(body, count));
+  body.runPrelude(
+    isListValue(value) && !isListed ? "_require_count" : "_require_length",
+    size,
+    intConstant(body, count),
+  );
   return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
@@ -199,6 +208,10 @@ export function storeElement(
   }
   if (isDictValue(of)) {
     setItem(body, of, index, given, at);
+    return;
+  }
+  if (isDequeValue(of)) {
+    runDeque(body, "_set_item", [of, placeIn(body, index, at), elementFor(body, of, given, at)], at);
     return;
   }
   const list = isListValue(of) ? of : refuse(`a value of type ${of.type} has no elements to assign`, at);
