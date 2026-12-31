@@ -227,6 +227,7 @@ export class Conversions {
    * that, it can have made another text of a leading one.
    */
   giveTexts(path: string, self: Known, args: Arguments, result: Known): void {
+    if (!this.flow.leadingKeys.hasApart) return;
     if (path === "Object.prototype.toString") this.#named.add(self);
     if (KEEPS.test(asOfArray(path)) || KEEPS_MESSAGE.test(path) || (isAnswer(result) && !TELLS_CODES.test(path)))
       return;

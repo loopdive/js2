@@ -120,12 +120,21 @@ export class LeadingKeys {
     return this.#given.all.has(key) || (this.#parsesJson && this.#given.JSON.has(key));
   }
 
+  #isApart(key: LeadingKey): boolean {
+    return !this.canBe(key) && this.#given.open.has(key);
+  }
+
+  /** Whether any counts apart. If not, no text has a type that something can lose. */
+  get hasApart(): boolean {
+    return LEADING_KEYS.some((key) => this.#isApart(key));
+  }
+
   /**
    * Those of `keys` that count apart from a key which the program does not spell: none that it never has as a text, nor
    * one that such a key stands for. It does for all in an analysis that may not follow them, as one that did found no end.
    */
   apart(keys: readonly LeadingKey[] = LEADING_KEYS): readonly LeadingKey[] {
-    const apart = keys.filter((key) => !this.canBe(key) && this.#given.open.has(key));
+    const apart = keys.filter((key) => this.#isApart(key));
     if (apart.length === 0 || this.limit.followKey()) return apart;
     for (const key of apart) this.give(key, "all");
     return [];
