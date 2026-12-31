@@ -31,7 +31,7 @@ const replace = ({ args, at, in: { machine } }: Call): Known => {
   const more = join(only("string", "number", "undefined"), open("groups of a match", at, From.given));
   const parts = machine.call(argument(args, 1), UNDEFINED, { listed: [STRING], more }, at);
   machine.convert(parts, "part of a text", at);
-  machine.leadingKeys.lose(parts);
+  machine.leadingKeys.lose(parts, true);
   return STRING;
 };
 

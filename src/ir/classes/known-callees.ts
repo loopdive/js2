@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9698) What the analysis of the program says of the functions that a callee can be. */
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { ts as api, type ts } from "../../ts-api.js";
+import type { ts } from "../../ts-api.js";
 import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, isNumber, onlyHolds, type Type } from "../analysis/object-flow/known.js";
@@ -35,21 +34,12 @@ export function knownCallees(
   const isOwnFunction = (type: Type): boolean => typeof type === "object" && !type.isBuiltIn && type.code !== undefined;
   const isAnswer = (type: Type): boolean => typeof type === "object" && type.isBuiltIn && !HAND_ON.has(type.origin.at);
   const isPattern = (type: Type): boolean => typeof type === "object" && type.name === "RegExp" && !type.isBuiltIn;
-  const runsGetter = (callee: ts.Expression): boolean => {
-    const node = skipOuterExpressions(callee);
-    return (
-      api.isPropertyAccessExpression(node) && flow.runsGetter(known.expression(node.expression), node.name.text, node)
-    );
-  };
   return {
-    isAlways: here((callee, target) => {
-      const value = known.expression(callee);
-      if (runsGetter(callee)) return false;
-      if (typeof target === "string") return onlyBuiltIn(value) === target;
-      return (
-        value.types.size === 1 && onlyHolds(value, (type) => typeof type === "object" && type.origin.at === target)
-      );
-    }),
+    isAlways: here(
+      (callee, target) =>
+        flow.functions.isJust(callee, target) &&
+        onlyHolds(known.expression(callee), (type) => typeof type === "object"),
+    ),
     isOwn: here((callee) => onlyHolds(known.expression(callee), (type) => isNullish(type) || isOwnFunction(type))),
     isAnswering: here((callee) => onlyHolds(known.expression(callee), isAnswer)),
     isPlainTest: here((callee) => {

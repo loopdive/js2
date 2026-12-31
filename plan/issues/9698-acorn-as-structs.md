@@ -45,7 +45,7 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 
 | Step | linear | WasmGC |
 | --- | --- | --- |
-| one call for the scans of words, blanks and texts | +2.4 | +2.4 |
+| the scans of words, blanks and texts in a tight loop | +2.4 | +2.4 |
 | the entries of `this.options` kept in the struct | +1.0 | +0.9 |
 | `new Node(…)` runs its code directly | +0.5 | +0.6 |
 | the position of a field where most records agree | +0.4 | +0.3 |
@@ -67,8 +67,10 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
   exact keys any more (`CallLimit`) gives the name to every key at once and is the old one.
 - What this does not see, where the program also has the whole text and main therefore gave the name to every key: the
   name in a text that comes from outside or is converted there, in one that is put together from single characters or
-  character codes, and in one that is cut out of a text with blanks (`"a constructor".slice(2)`). The first is what a
-  parser needs. Where the program does not have the whole text, main does not follow these either (#9943); the names of
+  character codes, in one that is cut out of a text with blanks (`"a constructor".slice(2)`), and in one whose characters
+  are replaced, decoded or turned round (`"c0nstruct0r".replaceAll("0", "o")`, `decodeURIComponent("%63onstructor")`). The
+  first is what a parser needs. A text that has the characters in order with others between them (`"con-structor"`) counts
+  as one with more around the name. Where the program does not have the whole text, main does not follow these either (#9943); the names of
   functions and the sources of patterns are new. `tests/issue-9698-leading-texts.test.ts` lists both kinds.
 - `tested-values.ts`: code behind a condition that nothing passes adds nothing.
 - `whole-program.ts`: where the audit of `Object`'s statics (#10577) finds no proof, the program counts as one that has the
@@ -81,8 +83,10 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 - A function runs directly although it has a name of its own that it does not use, and through its object where it reads
   general objects through `this`, as the backends remember their layouts only there (`forCall`).
 - `general-constructions.ts` (new): `new F(…)` runs F's code directly on a general object with F's prototype.
-- `typed-scan.ts` (new) with the body `js.object.scan-ascii`: the loops that `ascii-prefix-loop.ts` recognises, for a
-  receiver that is a struct. The facts replace the checks that the general scans make when they run.
+- `typed-scan.ts` (new): the loops that `ascii-prefix-loop.ts` recognises, for a receiver that is a struct, as a loop over
+  the characters in place. The facts replace the checks that the general scans make when they run. A call of the runtime
+  for this took 50 ns per word of one letter, main 35 and the loop 30 (ten letters: 63, 110, 42): the call answered the
+  position and whether the scan is done in one number, so the next scan waited for the last character of this one.
 - `a[a.length - n]` reads the last elements without looking for the array twice.
 - `switch` over instances compares references.
 
@@ -98,7 +102,8 @@ Acceptance:
 
 1. Acorn's syntax tree has the same hash as in V8, on both backends, and the times above.
 2. `tests/issue-9698-*.test.ts` compare programs with the JS engine: accessors on prototypes, the texts, `call`, scans,
-   constructions, kept entries, patterns. The programs also change what the facts rely on.
+   constructions, kept entries, patterns. The programs also change what the facts rely on. `issue-9698-shortcuts.test.ts`
+  and the scan test fail where a program no longer gets its short code.
 3. Octane and the packages of the npm corpus answer as before and are not slower.
 4. Quality: one question per fact (`KnownCallees`, `LeadingKeys`), the scans share `ascii-prefix-loop.ts` with the general
    ones, `from-ast.ts` gets shorter.

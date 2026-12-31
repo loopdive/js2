@@ -6,7 +6,6 @@ import {
   ASCII_TOKEN_REGION_PUNCTUATION,
   type AsciiTokenRegionField,
 } from "../../shared/contracts/ascii-token-region.js";
-import { ASCII_SCAN_NO_TERMINATOR } from "../../shared/contracts/ascii-scan.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -359,7 +358,8 @@ function unitOf(b: IrFunctionBuilder, binding: ScopeBinding | undefined): IrValu
   if (binding?.kind !== "local" && binding?.kind !== "slot") return undefined;
   const value = readLocal(binding, b);
   if (asVal(b.typeOf(value))?.kind !== "f64") return undefined;
-  return indexOf(b, value, ASCII_SCAN_NO_TERMINATOR).index;
+  const { index, isIndex } = indexOf(b, value);
+  return b.emitSelect(isIndex, index, b.emitConst({ kind: "i32", value: -1 }, IR_I32), IR_I32);
 }
 
 /** A successful native scan has the same continuation as the source break. */

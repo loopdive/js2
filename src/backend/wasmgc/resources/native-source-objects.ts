@@ -129,7 +129,6 @@ import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/val
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
-import { buildScanAsciiDefinition } from "../../../runtime/wasmgc/values/scan-ascii-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
 import {
@@ -839,13 +838,6 @@ const ROWS = {
     },
   },
   "js.object.string-substring": STRING_SUBSTRING,
-  "js.object.scan-ascii": {
-    signature: { params: [EXTERNREF, ...Array<ValType>(11).fill(I32)], results: [I32] },
-    body: ({ kernel, flatten }, tx) => {
-      const layout = stringLayout(tx, kernel);
-      return buildScanAsciiDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
-    },
-  },
   "js.object.string-starts-with": stringAffixRow("start"),
   "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {

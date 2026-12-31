@@ -100,8 +100,8 @@ export function declarePlace(b: IrFunctionBuilder, name: string, start: IrValueI
   return slot;
 }
 
-const isBefore = (b: IrFunctionBuilder, place: number, end: IrValueId): IrValueId =>
+export const isBefore = (b: IrFunctionBuilder, place: number, end: IrValueId): IrValueId =>
   b.emitBinary("i32.lt_s", b.emitSlotRead(place), end, I32);
 
-const advance = (b: IrFunctionBuilder, place: number): void =>
+export const advance = (b: IrFunctionBuilder, place: number): void =>
   b.emitSlotWrite(place, b.emitBinary("i32.add", b.emitSlotRead(place), i32(b, 1), I32));

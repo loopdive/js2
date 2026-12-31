@@ -134,7 +134,7 @@ const isAnswer = ({ types, open }: Known): boolean =>
 const TELLS_CODES = /^String\.prototype\.(charCodeAt|codePointAt)$/;
 
 /** (#9698) These make one text of several. */
-const PUTS_TOGETHER = /^(Array\.prototype\.join|String\.prototype\.concat|String\.raw)$/;
+const PUTS_TOGETHER = /^(Array\.prototype\.join|String\.prototype\.(concat|pad\w+|replace(All)?)|String\.raw)$/;
 
 /** (#9698) The message of these has the type of the text that they get (`fillError`). */
 const KEEPS_MESSAGE = /^(?!Suppressed)\w*Error$/;
@@ -175,6 +175,8 @@ export class Conversions {
   readonly #unpacked: Cell;
   /** (#9698) What such a function makes something of that can have the texts which that holds. */
   readonly #opened: Cell;
+  /** (#9698) What `Object.prototype.toString` gets, which tells `Symbol.toStringTag` of it. */
+  readonly #named: Cell;
   /** The function that a bound one calls. */
   readonly #targets = new Map<AbstractObject, Known>();
 
@@ -184,6 +186,7 @@ export class Conversions {
     this.#given = new Cell(flow.growth);
     this.#unpacked = new Cell(flow.growth);
     this.#opened = new Cell(flow.growth);
+    this.#named = new Cell(flow.growth);
   }
 
   /** `builtIn`: the path of the built-in function that gets them. */
@@ -199,6 +202,7 @@ export class Conversions {
    * that, it can have made another text of a leading one.
    */
   giveTexts(path: string, self: Known, args: Arguments, result: Known): void {
+    if (path === "Object.prototype.toString") this.#named.add(self);
     if (KEEPS.test(asOfArray(path)) || KEEPS_MESSAGE.test(path) || (isAnswer(result) && !TELLS_CODES.test(path)))
       return;
     const texts = join(self, argumentsFrom(args, 0), joinedBy(path, self));
@@ -218,9 +222,10 @@ export class Conversions {
     const converted = closure(new Set(objectsOf(join(this.#roots, this.#operands))), heldInText);
     for (const object of converted) {
       give(heldInText(object));
-      for (const name of [...CONVERTING, SYMBOL])
-        for (const method of objectsOf(object.added(name))) give(this.#resultsOf(method));
+      for (const name of CONVERTING) give(this.#givenBy(object, name));
     }
+    for (const object of new Set([...converted, ...objectsOf(this.#named)]))
+      give(join(this.#givenBy(object, SYMBOL), ...[...object.chain()].map((each) => each.own(SYMBOL))));
     for (const object of this.#withHeld(new Set(objectsOf(this.#opened)))) {
       give(object.isBuiltIn ? object.indexed() : join(object.held(), this.#resultsOf(object)));
       if (!object.code) give(textOfNames(only(object), this.flow));
@@ -284,6 +289,10 @@ export class Conversions {
       if (object.isHandedOut || (object.code && converted.has(object))) kept.add(object.origin.at);
     return (code) => kept.has(code);
   }
+
+  /** What the functions give that the file stored under `name`. */
+  readonly #givenBy = (object: AbstractObject, name: string): Known =>
+    join(...objectsOf(object.added(name)).map((fn) => this.#resultsOf(fn)));
 
   #resultsOf({ origin: { at } }: AbstractObject): Known {
     if (typeof at === "string" || !isFunction(at)) return NONE;

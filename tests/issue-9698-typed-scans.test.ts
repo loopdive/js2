@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** #9698: the loops of a scanner whose `this` is a struct move its cursor with one call. */
-import { describe, expect, it } from "vitest";
+/** #9698: the loops of a scanner whose `this` is a struct move its cursor in one tight loop. */
+import { describe, expect, it, vi } from "vitest";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import * as scans from "../src/ir/strings/typed-scan.js";
+import { ts } from "../src/ts-api.js";
 import { expected, type ProgramTarget, runProgram } from "./helpers/prepared-program-answers.js";
 
 /** `prepare` runs before the first scan. */
@@ -76,24 +78,35 @@ const getter = (holder: string, name: string): string =>
 
 const TARGETS: readonly ProgramTarget[] = ["standalone", "linear"];
 
+/** The methods of the last program whose loops scan. */
+const scanning = new Set<string>();
+const { emitTypedScan } = scans;
+vi.spyOn(scans, "emitTypedScan").mockImplementation((b, sites, receiver, cursor, sets) => {
+  const scan = emitTypedScan(b, sites, receiver, cursor, sets);
+  const method = ts.findAncestor(cursor.position, ts.isFunctionExpression)!.parent as ts.BinaryExpression;
+  if (scan) scanning.add((method.left as ts.PropertyAccessExpression).name.text);
+  return scan;
+});
+
 describe.each(TARGETS)("#9698 scans of a struct's text on %s", { timeout: 60_000 }, (target) => {
   it.each([
-    ["as in the engine", "", true],
-    ["with another charCodeAt", "String.prototype.charCodeAt = function (i) { return i > 4 ? 39 : 97; };", false],
-    ["with another method of the reader", "pp.code = function () { return 32; };", true],
-    ["with a method of its own", "Scanner.prototype.codeAt = function (at) { return at ? 92 : 65; };", true],
-    ["with a getter of the reader", getter("pp", "code"), true],
-    ["with a getter of charCodeAt", getter("String.prototype", "charCodeAt"), false],
-    ["with an input that is no text", "inputs = [{ length: 3, charCodeAt: function (i) { return 97 + i; } }];", false],
-  ])("move the cursor %s", async (_, prepare, scans) => {
+    ["as in the engine", "", "space text word"],
+    ["with another charCodeAt", "String.prototype.charCodeAt = function (i) { return i > 4 ? 39 : 97; };", ""],
+    ["with another method of the reader", "pp.code = function () { return 32; };", "space text"],
+    ["with a method of its own", "Scanner.prototype.codeAt = function (at) { return at ? 92 : 65; };", "space text"],
+    ["with a getter of the reader", getter("pp", "code"), ""],
+    ["with a getter of charCodeAt", getter("String.prototype", "charCodeAt"), ""],
+    ["with an input that is no text", "inputs = [{ length: 3, charCodeAt: function (i) { return 97 + i; } }];", ""],
+  ])("move the cursor %s", async (_, prepare, methods) => {
+    scanning.clear();
     const source = prepare.includes("inputs")
       ? scanner(prepare).replace(/inputs\[i\] \+ [^;]*\);/g, "inputs[i]);")
       : scanner(prepare);
     const program = typedEntryProgram(source, [{ name: "run", arity: 0 }]);
-    const { values, binary } = await runProgram(program, ["run"], { target });
+    const { values } = await runProgram(program, ["run"], { target });
     const hash = expected(source);
     expect(hash).toSatisfy(Number.isFinite);
     expect(values).toEqual([hash]);
-    expect(binary.includes("scan-ascii")).toBe(scans);
+    expect([...scanning].sort().join(" ")).toBe(methods);
   });
 });

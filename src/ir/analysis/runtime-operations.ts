@@ -90,7 +90,6 @@ export const RUNTIME_OPERATIONS: Readonly<Record<string, RuntimeOperation>> = {
   "js.object.string-substring": CONSTANT,
   // (#9401) An object becomes a value of the proxy kind where its prototype becomes a proxy.
   "js.object.is-proxy": READS_OBJECT,
-  "js.object.scan-ascii": CONSTANT,
   "js.object.collection-after": READS_OBJECT,
   "js.object.collection-entry": READS_OBJECT,
   "js.object.collection-find": READS_OBJECT,

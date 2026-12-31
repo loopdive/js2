@@ -136,6 +136,16 @@ function functionIn(wat: string, name: string): string {
 export const textOf = async (source: string, name: string): Promise<string> =>
   functionIn((await compiled(source, "real", { emitWat: true })).wat, name);
 
+/** (#9698) What the compiled `test()` gives, and the text of `name` with the names of the functions that it calls. */
+export async function answerAndCallsOf(source: string, name: string): Promise<{ answer: string; text: string }> {
+  const { binary, wat } = await compiled(source, "real", { emitWat: true });
+  const functions = [...wat.matchAll(/\n {2}\((?:import "[^"]*" "[^"]*" \()?func \$([^\s)]+)/g)].map(
+    ([, each]) => each,
+  );
+  const text = functionIn(wat, name).replace(/\bcall (\d+)/g, (_, index) => `call $${functions[index]}`);
+  return { answer: await answerIn(binary), text };
+}
+
 /** What the compiled `test()` gives, and the text of the program's function `name`. */
 export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
   const { binary, wat } = await compiled(source, "real", { emitWat: true });

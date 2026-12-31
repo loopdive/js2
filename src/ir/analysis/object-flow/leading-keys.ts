@@ -31,11 +31,18 @@ import {
  */
 type Reach = "all" | "JSON" | "open";
 
+/** Whether `text` holds the characters of `key` in their order, also with others between them, as `con-structor` does. */
+function isAround(text: string, key: LeadingKey): boolean {
+  const lower = text.toLowerCase();
+  let end = 0;
+  return [...key].every((char) => (end = lower.indexOf(char, end) + 1) > 0);
+}
+
 /** What a text of the program has to do with the key. One with blanks is there to be read, not to be a name. */
 function shareOf(text: string, key: LeadingKey): Share | undefined {
   if (text === key) return "all";
   if (text.length > 1 && key.includes(text)) return "piece";
-  return text.toLowerCase().includes(key) && !/\s/.test(text) ? "around" : undefined;
+  return !/\s/.test(text) && isAround(text, key) ? "around" : undefined;
 }
 
 const canHaveText = ({ types, open }: Known): boolean =>
@@ -131,8 +138,10 @@ export class LeadingKeys {
 
   /** The value of a text in the program. One that is only compared or spells a key right there leads nowhere. */
   ofLiteral(node: ts.StringLiteralLike): Known {
-    const { parent } = outermostParenthesized(node);
-    const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
+    const use = outermostParenthesized(node);
+    const { parent } = use;
+    const isKey = api.isElementAccessExpression(parent) && parent.argumentExpression === use;
+    const isUsedHere = isKey || isOperandUse(parent) || api.isCaseClause(parent);
     return isUsedHere ? STRING : this.ofText(node.text);
   }
 

@@ -185,9 +185,12 @@ export class BuiltIns {
   /** What every function has. `code`: the one of the program that it is. */
   functionShape(code?: ts.Declaration): Shape {
     const nameOf = (): Known => {
-      const name = code && api.getNameOfDeclaration(code);
-      const isSpelled = name && (api.isIdentifier(name) || api.isStringLiteralLike(name));
-      return isSpelled ? this.machine.leadingKeys.ofText(name.text) : STRING;
+      const field = code && api.isPropertyDeclaration(code.parent) ? code.parent.name : undefined;
+      const name = field ?? api.getNameOfDeclaration(code);
+      if (!name) return STRING;
+      if (api.isIdentifier(name) || api.isStringLiteralLike(name)) return this.machine.leadingKeys.ofText(name.text);
+      if (api.isComputedPropertyName(name)) this.machine.leadingKeys.lose(this.machine.valueAt(name.expression));
+      return STRING;
     };
     return {
       name: "Function",

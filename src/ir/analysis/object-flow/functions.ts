@@ -369,19 +369,19 @@ export class Functions {
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {
-    if (api.isNewExpression(at)) return this.#isJust(at.expression, fn);
+    if (api.isNewExpression(at)) return this.isJust(at.expression, fn);
     if (!api.isCallExpression(at) || at.questionDotToken) return false;
     const { expression } = at;
-    if (this.#isJust(expression, fn)) return true;
+    if (this.isJust(expression, fn)) return true;
     return (
       api.isPropertyAccessExpression(expression) &&
-      this.#isJust(expression, "Function.prototype.call") &&
-      this.#isJust(expression.expression, fn)
+      this.isJust(expression, "Function.prototype.call") &&
+      this.isJust(expression.expression, fn)
     );
   }
 
   /** Where the call goes through, the callee is this function, and getting it runs no other code. */
-  #isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
+  isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
     const node = skipOuterExpressions(callee);
     const { types, open: unknown } = this.flow.valueAt(node);
     const [found, ...others] = [...types].filter((type) => !isPrimitive(type));

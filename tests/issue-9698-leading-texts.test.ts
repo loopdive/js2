@@ -147,6 +147,10 @@ const FOUND: readonly string[] = [
   `var x=[{toString(){return "constructor"}}]+"";«x»`,
   `var {...r}={constructor:1};for(var k in r)«k»`,
   `var o={};o.constructor=5;var b={};for(var k in o)b[k]=o[k];«Object.keys(b)[0]»`,
+  `«"constructor"["slice"](0)»`,
+  `var t=Object.prototype.toString;«t.call({get [Symbol.toStringTag](){return "constructor"}}).slice(8,-1)»`,
+  `var t=Object.prototype.toString;«t.call({[Symbol.toStringTag]:"constructor"}).slice(8,-1)»`,
+  `class K{}K.prototype[Symbol.toStringTag]="constructor";«(new K()+"").slice(8,-1)»`,
 ];
 
 /** Known only where the program also has the whole text, wherever that goes. This holds for (#9943), too. */
@@ -161,10 +165,25 @@ const BESIDE: readonly string[] = [
   `"x,constructor".split(",").forEach(function(m){if(m.length>2)«m»})`,
   `var x="CONSTRUCTOR".toLowerCase();«x»`,
   `var p=new Proxy({},{get(t,k){«k»}});p.constructor`,
+  `«"con%s".replace("%s","structor")»`,
+  `«"con%s".replaceAll("%s",()=>"structor")»`,
+  `«"con".padEnd(11,"structor")»`,
+  `«"structor".padStart(11,"con")»`,
+  `«"con-structor".replace("-","")»`,
+  `«"con_structor".split("_").join("")»`,
+  `var k="";for(var p of "con-struct-or".split("-"))k+=p;«k»`,
+  `«Object.values({["con"+"structor"]:function(){}})[0].name»`,
+  `class A{["con"+"structor"]=function(){}}«Object.values(new A())[0].name»`,
 ];
 
-/** Where the program has the whole text elsewhere, the analysis takes no text that is cut out of these for it. */
-const CUT: readonly string[] = [`"a constructor".slice(2)`, `"c"+"onstructor".slice(0)`];
+/** Where the program has the whole text elsewhere, the analysis takes no text that is made of these for it. */
+const CUT: readonly string[] = [
+  `"a constructor".slice(2)`,
+  `"c"+"onstructor".slice(0)`,
+  `"c0nstruct0r".replaceAll("0","o")`,
+  `"rotcurtsnoc".split("").reverse().join("")`,
+  `decodeURIComponent("%63onstructor")`,
+];
 
 describe("#9698 what a computed name of the constructor runs", () => {
   it.each([...FOUND, ...BESIDE.map((each) => ELSEWHERE + each)])("is known: %s", async (statements) => {
