@@ -154,6 +154,11 @@ Options:
                     runs, and it cannot use a web page. This makes Spectre
                     attacks harder, it does not prevent them: keep secrets in
                     another process.
+  --evaluate-start  Run all top-level code while compiling, however long it
+                    takes (up to some minutes) and however much it leaves in
+                    memory. The module then begins with the result. By default
+                    only what takes seconds and leaves up to 1 MB does. A
+                    warning says if the code has to stay (always with WASI).
   --native          Write a program for this machine (the default for js2):
                     linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one). Linux, macOS and Windows.
@@ -337,6 +342,7 @@ let hasQuickJs = true;
 let directIntl = false;
 let jsStringBuiltins = false;
 let hideTime = false;
+let evaluateStart = false;
 let besideLinear = false;
 let besideNative = false;
 let threads = false;
@@ -486,6 +492,8 @@ for (let i = 0; i < args.length; i++) {
     jsStringBuiltins = true;
   } else if (arg === "--hide-time") {
     hideTime = true;
+  } else if (arg === "--evaluate-start") {
+    evaluateStart = true;
   } else if (arg === "--library-link" || arg.startsWith("--library-link=")) {
     const value = arg === "--library-link" ? args[++i] : arg.slice("--library-link=".length);
     if (!isLibraryLink(value)) {
@@ -767,6 +775,7 @@ const compileOptions: CompileOptions = {
   ...(directIntl ? { directIntl: true } : {}),
   ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   ...(hideTime ? { hideTime } : {}),
+  ...(evaluateStart ? { evaluateStart } : {}),
   ...(besideLinear ? { besideLinear } : {}),
   ...(besideNative ? { besideNative } : {}),
   ...(threads ? { threads } : {}),
