@@ -5,12 +5,14 @@
  * conversions only make an index.
  *
  * A variable that a loop moves by a constant gets an i64 beside its f64: the integer it is, or `NO_INDEX` where that is
- * unknown. Its accesses then compare that i64 with the length, unsigned. The f64 stays for every other use. Each step
+ * unknown. Its accesses then compare that i64 with the length, unsigned. The i64 is made in front of the outermost loop
+ * that reads the variable, and kept inside of that loop only. The f64 stays for every other use. Each step
  * asks an unknown one again, because it can come to be an index: `2147483648 - 1024`, or `1e-20 + 1`, which is 1.
  *
  * The variables are slots, so the pass runs before `slotsToValues` takes slots away.
  */
 import {
+  indexLoopsOf,
   testedConversionsOf,
   indexStepOf,
   indexVariablesOf,
@@ -27,14 +29,15 @@ import type {
   IrSlotDef,
   IrValueId,
 } from "../core/nodes.js";
+import { readSlot, writeSlot } from "../core/statements.js";
 import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
 import { Kind, Op } from "../packed/codes.js";
 import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { replaceInstruction, rewriteInstructions } from "../packed/edits.js";
-import type { PackedFunction } from "../packed/packed-function.js";
+import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { onPacked } from "../packed/reading.js";
-import { I64, type InstrSink, type NewValues, PackedNewValues } from "./new-values.js";
+import { F64, I64, type InstrSink, type NewValues, PackedNewValues } from "./new-values.js";
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
@@ -54,6 +57,7 @@ class IndexConverting {
   /** The i64 beside each number that is some steps away from a variable. */
   private readonly indexes = new Map<IrValueId, IrValueId>();
   private readonly added: NewValues;
+  private readonly loops: ReturnType<typeof indexLoopsOf>;
 
   constructor(
     private readonly packed: PackedFunction,
@@ -69,6 +73,7 @@ class IndexConverting {
       ]),
     );
     this.added = new PackedNewValues(packed);
+    this.loops = indexLoopsOf(packed, this.slots);
   }
 
   /** There is a conversion, and every one changes. */
@@ -88,11 +93,12 @@ class IndexConverting {
           ? this.testIndex(instr, out)
           : undefined;
     if (next) replaceInstruction(this.packed, row, next);
+    for (const slot of this.loops.read.get(row) ?? []) this.startIndex(slot, instr, out);
     out.add(row);
-    if (next) return;
+    if (next || this.loops.around[row] === NONE) return;
     const step = instr.result === null ? undefined : indexStepOf(instr.result, this.defs);
     if (instr.kind === "slot.read") this.readIndex(instr, out);
-    else if (instr.kind === "slot.write") this.writeIndex(instr, out);
+    else if (instr.kind === "slot.write") this.writeIndex(row, instr, out);
     else if (step) this.moveIndex(instr.result!, step, instr, out);
   };
 
@@ -100,6 +106,14 @@ class IndexConverting {
     if (!this.conversions[instr.result!]) return undefined;
     const rand = this.indexes.get(instr.rand) ?? this.biasedBits(instr.rand, instr, out);
     return { ...instr, op: "i32.wrap_i64", rand };
+  }
+
+  /** In front of `loop`, which reads the variable. */
+  private startIndex(variable: number, loop: IrInstr, out: BufferWriter): void {
+    const number = this.added.next();
+    out.push({ ...readSlot(variable, number, F64), site: loop.site });
+    const { index } = this.slots.get(variable)!;
+    out.push({ ...writeSlot(index, this.indexOf(number, loop, out)), site: loop.site });
   }
 
   private readIndex(read: IrInstrSlotRead, out: BufferWriter): void {
@@ -110,9 +124,10 @@ class IndexConverting {
     this.indexes.set(read.result!, result);
   }
 
-  private writeIndex(write: IrInstrSlotWrite, out: BufferWriter): void {
+  private writeIndex(row: number, write: IrInstrSlotWrite, out: BufferWriter): void {
+    const { around, read } = this.loops;
     const slot = this.slots.get(write.slotIndex);
-    if (!slot) return;
+    if (!slot || !read.get(around[row]!)?.has(write.slotIndex)) return;
     const value = this.indexes.get(write.value) ?? this.indexOf(write.value, write, out);
     out.push({ ...write, slotIndex: slot.index, value });
   }

@@ -13,6 +13,8 @@ import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from 
 import { asVal } from "../core/types.js";
 import { carriedSlotsIn, type CarriedSlots } from "./carried-slots.js";
 import type { IrEffects } from "./effects.js";
+import { instructionsOf } from "./loop-constants.js";
+import { valuesReadOutside } from "./loop-copies.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { steadyStepsOf } from "./steady-steps.js";
 import { hasRareArm, usualParts, usualSteps, type IrBranch } from "./usual-arms.js";
@@ -33,6 +35,11 @@ export interface UsualTurns extends CarriedSlots {
    * in front of the loop, and of `steady`. The copy begins only if they are int32s.
    */
   readonly factors: { readonly entering: ReadonlySet<IrValueId>; readonly steady: ReadonlySet<IrValueId> };
+  /**
+   * Whether the copy can make the last test of the condition too. The loop behind it does so where that stores something,
+   * or where code behind the loop reads what it computed.
+   */
+  readonly finishes: boolean;
   /** The copy asks, behind the usual arm of `branch`, whether its answer is an int32: only the low bits of it count. */
   readonly testsAnswer: (branch: IrBranch) => boolean;
 }
@@ -77,7 +84,9 @@ export function usualTurnsIn(
     const { steady, changing } = steadyStepsOf(steps, { parts, written, testsAnswer }, effects);
     if (dividesLoops && steps.filter(hasRareArm).every((test) => steady.has(test))) return undefined;
     const factors = factorsOf(turn, parts, { steady, changing }, isKey);
-    return { ...slots, body, size: parts.length, behindTests, steady, factors, testsAnswer };
+    const storesInCondition = usualParts(loop.cond).some((part) => behindTests.has(part));
+    const finishes = !storesInCondition && valuesReadOutside(fn, instructionsOf(loop)).length === 0;
+    return { ...slots, body, size: parts.length, behindTests, steady, factors, finishes, testsAnswer };
   };
 }
 
