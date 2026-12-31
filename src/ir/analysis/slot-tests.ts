@@ -3,15 +3,16 @@
 import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrInstr, IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
 import { mirroredRelation, negatedRelation } from "./counter-bounds.js";
+import { truthTestOf } from "./truth-tests.js";
 
 /** Answers the instruction that defines a value. */
 export type DefinitionOf = Pick<ReadonlyMap<IrValueId, IrInstr>, "get">;
 
-/** `slot ** power <relation> bound` holds, where neither is NaN. Where one is, only `ne` can hold. */
+/** `slot ** power <relation> bound` holds, where neither is NaN. */
 export interface SlotTest {
   /** The answer of the operator that compared them. */
   readonly comparison: IrValueId;
-  /** A comparison held that no NaN passes. Otherwise the opposite one did not hold, or the two are not equal. */
+  /** A test held that no NaN passes. Otherwise the slot may be NaN: the opposite test failed, or the two are not equal. */
   readonly excludesNaN: boolean;
   readonly slot: number;
   /** What the comparison read. A square is two reads. */
@@ -86,6 +87,13 @@ export function testedRelationOf(op: string): NumberRelation | undefined {
 
 function testsOfComparison(instr: IrInstrBinary, holds: boolean, defs: DefinitionOf): readonly SlotTest[] {
   const { op, lhs, rhs, result } = instr;
+  const truth = truthTestOf(instr, defs);
+  if (truth) {
+    const tested = slotPowerOf(truth.number, defs);
+    // NaN is as false as zero.
+    const relation = holds ? "ne" : "eq";
+    return tested ? [{ ...tested, comparison: result!, relation, bound: truth.zero, excludesNaN: holds }] : [];
+  }
   if (op === "i32.lt_u" && holds) return testsBelowLength(instr, defs);
   const asked = testedRelationOf(op);
   if (!asked) return [];

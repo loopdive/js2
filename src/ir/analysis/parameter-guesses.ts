@@ -8,6 +8,7 @@
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic } from "../core/nodes.js";
+import { dividedParameters } from "./divided-parameters.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
@@ -135,6 +136,15 @@ class ParameterUses {
     }
     this.#weight = isRepeated ? REPEATED : 1;
     for (let block = 0; block < packed.blockCount; block++) this.#visitBuffer(packed.blockFirst[block]!);
+    this.#noteDivisions(fn);
+  }
+
+  /** A number that a loop divides is worth a guess even if it is tested once only: its version gets one for int32s (#9639). */
+  #noteDivisions(fn: IrFunction): void {
+    const numbers = [...this.tests].filter(([, byKind]) => byKind.has("number"));
+    if (numbers.length === 0) return;
+    const divided = dividedParameters(fn);
+    for (const [position] of numbers) if (divided.has(position)) add(this.tests, position, "number", MIN_TESTS);
   }
 
   /** The read of a field asks for a string too, and an array has a length and elements as a string has characters. */

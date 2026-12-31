@@ -5,6 +5,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { GuessedKind, ParameterGuesses } from "../analysis/parameter-guesses.js";
 import { preparedEntryReceiver } from "../analysis/prepared-field-regions.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import {
@@ -21,11 +22,41 @@ import {
   type IrType,
   type IrValueId,
 } from "../nodes.js";
+import { Kind } from "../packed/codes.js";
+import { readingOf } from "../packed/reading.js";
+import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { copiedBlocks } from "./copy-function.js";
 import { F64, intrinsicOf, NewValues, type InstrSink } from "./new-values.js";
 import { CARRIER } from "./number-parts.js";
 import { guardedStringCall } from "./string-identity.js";
 import { rewriteBlocks } from "./rewriting.js";
+
+/** The instructions of the greatest function worth a second version. */
+const MAX_INSTRUCTIONS = 600;
+
+/** The functions of a program, with the units that are versions of others. */
+export interface VersionedFunctions {
+  readonly functions: readonly IrFunction[];
+  readonly derivedUnits: readonly IrDerivedUnitProvenance[];
+}
+
+export function canHaveVersions(fn: IrFunction): boolean {
+  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
+  if (hasCountedStringAppend(fn)) return false;
+  const packed = readingOf(fn);
+  const instructions = packed.inOrder();
+  if (instructions.length > MAX_INSTRUCTIONS) return false;
+  for (const instr of instructions) if (packed.operationOf(instr) === Kind["raw.wasm"]) return false;
+  return true;
+}
+
+/** The versions that a function can have. A guessed one can have one for whole numbers itself. */
+const VERSIONS = ["guessed", "general", "whole"] as const;
+
+export function versionProvenance(parentId: IrUnitId, version: (typeof VERSIONS)[number]): IrDerivedUnitProvenance {
+  const identity = { parentId, role: "parameter-guess", ordinal: VERSIONS.indexOf(version) } as const;
+  return Object.freeze({ id: createDerivedIrUnitId(identity), ...identity });
+}
 
 /** The type of a kind, what tells it, and what takes it out of a general value. */
 const KINDS: Readonly<Record<GuessedKind, { type: IrType; test: IntrinsicId; unwrap: IntrinsicId }>> = {
@@ -49,11 +80,7 @@ export interface Version {
 }
 
 export function versionOf(fn: IrFunction, guesses: ParameterGuesses, forwarded = false): Version | undefined {
-  const provenance = (ordinal: number): IrDerivedUnitProvenance => {
-    const identity = { parentId: fn.unitId, role: "parameter-guess", ordinal } as const;
-    return Object.freeze({ id: createDerivedIrUnitId(identity), ...identity });
-  };
-  const [guessed, general] = [provenance(0), provenance(1)];
+  const [guessed, general] = [versionProvenance(fn.unitId, "guessed"), versionProvenance(fn.unitId, "general")];
   if (!fn.closureSubtype) return { fn, captures: [], argumentStart: 0, body: fn, guesses, guessed, general };
   const { closureSubtype: _, ...rest } = fn;
   const [entry, ...others] = fn.blocks;

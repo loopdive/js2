@@ -18,11 +18,10 @@ import {
   type GuessedKind,
   type PassedKinds,
 } from "../analysis/parameter-guesses.js";
-import { forEachBodyInstruction, forEachInLoops, isPlainCarrier, suspendsFunction } from "../core/node-questions.js";
-import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
+import { forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
+import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
-import { Kind } from "../packed/codes.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { onPacked, readingOf } from "../packed/reading.js";
 import { KIND_ORDER } from "../program/dynamic-value-kinds.js";
@@ -33,9 +32,9 @@ import {
   type PreparedPath,
   type PreparedValues,
 } from "../program/prepared-value-flow.js";
-import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import {
+  canHaveVersions,
   emitGuessedCall,
   entryOf,
   generalBody,
@@ -43,18 +42,14 @@ import {
   returningNumber,
   versionOf,
   type Version,
+  type VersionedFunctions,
 } from "./function-versions.js";
 import { PackedNewValues } from "./new-values.js";
 
-/** The instructions of the greatest function worth a second version. */
-const MAX_INSTRUCTIONS = 600;
-
 type Versions = ReadonlyMap<IrUnitId, Version>;
 
-export interface GuessedModule {
+export interface GuessedModule extends VersionedFunctions {
   readonly directStringIdentities?: ReadonlySet<IrUnitId>;
-  readonly functions: readonly IrFunction[];
-  readonly derivedUnits: readonly IrDerivedUnitProvenance[];
 }
 
 /** Folds the tests of functions that the pass made or changed, and all that goes with them. */
@@ -69,7 +64,7 @@ export function guessParameters(
   validate?: (fn: IrFunction) => IrFunction,
 ): GuessedModule {
   // Only versions need facts about their callers. If there are candidates, all functions still contribute.
-  const eligible = functions.filter(canHaveVersions);
+  const eligible = functions.filter(isGuessed);
   if (!eligible.length) return { functions, derivedUnits: [] };
   const guesses = parameterGuesses(eligible, callsInside(functions));
   // Keep the original inference order. Only an explicit self edge allows a
@@ -185,15 +180,8 @@ function passedKinds(functions: readonly IrFunction[]): PassedKinds {
   return passed;
 }
 
-function canHaveVersions(fn: IrFunction): boolean {
-  if (fn.asyncRuntime || fn.realmOfParameter !== undefined || suspendsFunction(fn)) return false;
-  if (hasCountedStringAppend(fn) || !fn.params.some(({ type }) => isPlainCarrier(type))) return false;
-  const packed = readingOf(fn);
-  const instructions = packed.inOrder();
-  if (instructions.length > MAX_INSTRUCTIONS) return false;
-  for (const instr of instructions) if (packed.operationOf(instr) === Kind["raw.wasm"]) return false;
-  return true;
-}
+const isGuessed = (fn: IrFunction): boolean =>
+  fn.params.some(({ type }) => isPlainCarrier(type)) && canHaveVersions(fn);
 
 /**
  * The guessed versions, and which of them only return numbers. At first all are taken to do so. The callers of one that
