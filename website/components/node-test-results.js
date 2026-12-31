@@ -11,7 +11,7 @@ class NodeTestResults extends HTMLElement {
       const rows = await response.json();
       const last = rows.at(-1);
       if (!last || !last.total) throw new Error("No measurements");
-      await customElements.whenDefined("trend-chart");
+      await Promise.all(["trend-chart", "node-module-rates"].map((name) => customElements.whenDefined(name)));
       this.show(rows, last);
     } catch {
       this.textContent = "Node.js test history is unavailable. ";
@@ -51,7 +51,8 @@ class NodeTestResults extends HTMLElement {
           <p class="scope"></p>
           <details><summary>Measurement history</summary><ol></ol></details>
         </div>
-      </div>`;
+      </div>
+      <node-module-rates></node-module-rates>`;
     const find = (selector) => root.querySelector(selector);
     const count = last.passed + " of " + last.total + " test files passed";
     find("strong").textContent = percent(last).toFixed(1) + "% · " + count;
@@ -62,8 +63,11 @@ class NodeTestResults extends HTMLElement {
     gauge.setAttribute("total", last.total);
     gauge.setAttribute("aria-label", find("strong").textContent);
 
-    // Keep incompatible samples in the log, outside the plotted series.
-    const series = rows.filter((row) => row.node === last.node && row.every === last.every && row.total === last.total);
+    // Runs saved before the counts of each area were kept have none.
+    if (last.areas) find("node-module-rates").areas = last.areas;
+
+    // The rate of a sample stands for that of all tests. Only another version of Node.js has other tests.
+    const series = rows.filter((row) => row.node === last.node);
     const chart = find("trend-chart");
     chart.setAttribute(
       "aria-label",
@@ -75,11 +79,13 @@ class NodeTestResults extends HTMLElement {
     const source = document.createElement("a");
     source.href = "https://runtimes.js.org/#node";
     source.textContent = "runtimes.js.org";
-    const sample = last.every === 1 ? "all files" : "one in every " + last.every + " files";
+    const scopeOf = ({ every }) => (every === 1 ? "all test files" : "one in every " + every + " test files");
+    const sampled = last.every === 1 && series.findLast((row) => row.every > 1);
     find(".scope").append(
       "JS² on WasmGC · Node.js " + last.node + ". ",
       source,
-      " samples " + sample + " that pass on Node.js after bundling. Skips count as failures.",
+      " runs " + scopeOf(last) + " that pass on Node.js after bundling. Skips count as failures.",
+      sampled ? ` Up to ${date.format(sampled.measuredAt)} it ran ${scopeOf(sampled)}.` : "",
     );
     for (const row of rows.slice().reverse()) {
       const li = document.createElement("li");

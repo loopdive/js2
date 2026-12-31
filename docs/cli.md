@@ -920,6 +920,24 @@ For code you do not trust, with every target: the program cannot measure how lon
 From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
 them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
 
+### `--evaluate-start`
+
+Runs all top-level code while compiling and puts what it leaves behind into the module, as a snapshot does. js2 does that
+anyway for code that takes a few seconds at most and leaves up to 1 MB. The option lifts both limits: use it for a
+program that prepares large tables, or reads files it always needs, before its first answer. TypeScript's compiler with
+its library files read ahead gives its first answer after 0.5 s instead of 0.6 s on WasmGC. From JavaScript: `compile(source, { evaluateStart:
+true })`.
+
+```js
+const library = parse(LIBRARY_TEXT); // runs once, while compiling
+export function check(text) {
+  return compare(parse(text), library);
+}
+```
+
+Code that asks the host for something, throws or takes many minutes stays, and a warning says so. So does the code of a
+WASI command and of a program with `--native`, which can read its arguments at any time.
+
 ### `--native`
 
 Writes a program for the machine you are on, `<name>` without an extension (`<name>.exe` on Windows), in place of the WebAssembly files:

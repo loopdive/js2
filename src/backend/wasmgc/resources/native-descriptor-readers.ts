@@ -8,7 +8,10 @@ import {
 import { keepHashOfKey } from "../../../runtime/wasmgc/values/ordinary-set-absent-chain.js";
 import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildDataPropertyRead } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
-import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
+import {
+  buildCollectionMethodRead,
+  buildStringPrototypeDataRead,
+} from "../../../runtime/wasmgc/values/prototype-method-read.js";
 import { buildArrayOwnKeyTest } from "../../../runtime/wasmgc/values/array-own-key-test.js";
 import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
@@ -140,6 +143,7 @@ export function guardedDataRows(
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
+  | "js.object.try-read-collection-method"
   | "js.object.try-read-symbol-method"
   | "js.object.keep-key-hash"
   | "js.object.try-array-has-own"
@@ -183,6 +187,13 @@ export function guardedDataRows(
     "js.object.try-read-function-prototype-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ({ kernel }, tx) => buildClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-read-collection-method": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel, collections }, tx) =>
+        collections
+          ? buildCollectionMethodRead(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(collections.carrier))
+          : { locals: [], body: [{ op: "value.null" }] },
     },
     "js.object.try-read-symbol-method": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

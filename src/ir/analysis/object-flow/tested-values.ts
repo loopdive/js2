@@ -57,9 +57,11 @@ export class TestedValues {
     for (const type of value.types) read.held.add(type);
     for (const type of left.types) read.left.add(type);
     if (!this.hasAll || left.open || read.left.size === read.held.size) return left;
-    // The code does not run, or for that undefined only: it is compiled for what the variable holds.
+    // The code does not run where the conditions exclude that undefined, too.
+    if (leftOf(UNDEFINED).types.size === 0) return left;
+    // It runs for that undefined only: it is compiled for what the variable holds.
     if (read.left.size === 0) return value;
-    return leftOf(UNDEFINED).types.size > 0 && [...read.left].every(isPrimitive) ? join(left, UNDEFINED) : left;
+    return [...read.left].every(isPrimitive) ? join(left, UNDEFINED) : left;
   }
 
   #find(name: ts.Identifier): Finding[] {

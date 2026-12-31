@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the other end sends, cut into frames; each goes to the part that knows its type. As nghttp2 judges it. */
 import type { Allowance } from "./allowance.js";
-import { ByteQueue } from "./byte-queue.js";
+import { ByteQueue } from "../bytes/byte-queue.js";
 import { textOf, uint32At } from "./bytes.js";
 import type { Connection } from "./connection.js";
 import { ControlFrames } from "./control-frames.js";

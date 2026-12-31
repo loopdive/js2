@@ -6,13 +6,18 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
-import type { Type } from "./known.js";
+import type { Known, Type } from "./known.js";
 import { type AbstractObject, oneObject } from "./objects.js";
 
 /** The one object that `node` gives in every run of its code, where finding it does nothing else and never throws. */
 export function steadyObject(node: ts.Expression, known: KnownTypes): AbstractObject | undefined {
-  return isSilent(skipOuterExpressions(node), known) ? oneObject(known.expression(node)) : undefined;
+  const value = silentValue(node, known);
+  return value && oneObject(value);
 }
+
+/** What `node` gives, where finding it does nothing else and never throws. */
+export const silentValue = (node: ts.Expression, known: KnownTypes): Known | undefined =>
+  isSilent(skipOuterExpressions(node), known) ? known.expression(node) : undefined;
 
 /**
  * (#9151) What the one store of `Direction.FORWARD = 1;` gives, where that is a statement at the top of the file. The
@@ -36,10 +41,11 @@ function isSilent(node: ts.Expression, known: KnownTypes): boolean {
   if (node.kind === api.SyntaxKind.ThisKeyword) return !api.findAncestor(node, api.isConstructorDeclaration);
   if (api.isIdentifier(node)) {
     const declaration = known.declarationOf(node);
-    // A `let`, a `const` or a class throws where it is read too early.
+    // A `let`, a `const` or a class throws where its declaration has not run yet.
     return (
       declaration !== undefined &&
-      (api.isFunctionDeclaration(declaration) ||
+      (known.isInitialized(node) ||
+        api.isFunctionDeclaration(declaration) ||
         (api.isVariableDeclaration(declaration) &&
           api.isVariableDeclarationList(declaration.parent) &&
           isVarDeclarationList(declaration.parent)))

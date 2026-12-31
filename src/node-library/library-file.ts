@@ -166,6 +166,7 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
         { asker: "internal/socketaddress" },
         { asker: "internal/worker" },
         { asker: "_http_client" },
+        { asker: "tls" },
         { asker: "internal/test_runner/test" },
       ],
     ],

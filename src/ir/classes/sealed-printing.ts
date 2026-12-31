@@ -9,6 +9,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { STRUCT_VIEW } from "../../shared/contracts/console-output.js";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, join, only } from "../analysis/object-flow/known.js";
 import { isPrintCall, type PrintedFields, printedFields, printedWith } from "../analysis/object-flow/printing.js";
@@ -20,13 +21,13 @@ import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrValueId } from "../core/nodes.js";
 import { type IrClassShape, type IrClosureSignature, irDynamic, PROTOTYPE_SLOT } from "../core/types.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import { namedKey } from "../dynamic/named-keys.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { when } from "./proven-array-forms.js";
 import { provenArray } from "./proven-array-views.js";
 import { elementKey, number } from "./proven-array-keys.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
-import { namedKey } from "./sealed-members.js";
-import { CARRIER, F64, I32, type SealedShape, type SealedShapes, slotOf } from "./sealed-shapes.js";
+import { CARRIER, F64, I32, type SealedShape, type SealedShapes } from "./sealed-shapes.js";
 import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-values.js";
 
 /** The structs that a call can print. */
@@ -116,7 +117,10 @@ const objectView = ({ shape, slots }: SealedShape, { always, late }: PrintedFiel
     const object = builder.emitCall(irIntrinsicFuncRef("js.object.create-with-prototype"), [prototype], DYNAMIC)!;
     const read = (key: string): IrValueId => {
       const { storage } = slots.get(key)!;
-      return boxed(builder, fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage));
+      return boxed(
+        builder,
+        fromContent(builder, builder.emitClassGet(instance, propertySlot(key), storage.type), storage),
+      );
     };
     for (const key of always) define(builder, object, key, read(key));
     if (late !== undefined) {

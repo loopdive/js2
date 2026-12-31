@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { standaloneSourceAnalysis } from "../src/compiler/prepared-source-analysis.js";
 import { librarySupply } from "../src/compiler/realm-library-supply.js";
-import { BUILT_IN_EVAL_CAPTURE } from "../src/ir/eval/guarded-eval-call.js";
+import { BUILT_IN_EVAL_CAPTURE } from "../src/ir/eval/captured-eval.js";
 import { RUN_TEXTS } from "../src/shared/contracts/engine-abi.js";
 import { suppliedText } from "../src/shared/written-over-source.js";
 import { withWrittenForms } from "../src/test262/prepared-inlined-evals.js";

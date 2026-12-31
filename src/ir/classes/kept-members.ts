@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
+import { namedKey } from "../dynamic/named-keys.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import type { KeptHome } from "./kept-properties.js";
-import { kept, type MemberSite, namedKey } from "./sealed-members.js";
+import { kept, type MemberSite } from "./sealed-members.js";
 import { F64, I32 } from "./sealed-shapes.js";
 import { unboxed } from "./sealed-values.js";
 

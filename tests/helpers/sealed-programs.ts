@@ -32,6 +32,12 @@ const structs = {
   hasArrays: false,
 };
 const { sealedFacts } = facts;
+type SealedAccess = ReturnType<facts.SealedView["accesses"]["get"]> & {};
+/** (#10719) An access under a key that is not spelled has one of these for each name. */
+const accessesIn = ({ accesses, choices }: Pick<facts.SealedView, "accesses" | "choices">) => [
+  ...accesses,
+  ...[...choices].flatMap(([node, each]) => [...each.values()].map((access) => [node, access] as const)),
+];
 vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody) => {
   const real = sealedFacts(known, isVector, replacesBody);
   if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
@@ -52,17 +58,14 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
     // `+` on a struct, `new` of a class and accessors have no other way than their direct calls.
-    const running = [...real.accesses.values()].flatMap(({ getters, setters }) => [
-      ...getters.values(),
-      ...setters.values(),
-    ]);
+    const running = accessesIn(real).flatMap(([, { getters, setters }]) => [...getters.values(), ...setters.values()]);
     const needed = new Set([
       ...running,
       ...[...real.addends.values()].flat().map(({ callable }) => callable),
       ...ofClasses!.map(([, { callable }]) => callable!),
     ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
-    return { ...real, calls: new Map(), constructions, bodies };
+    return { ...real, calls: new Map(), constructions, generalConstructions: new Map(), bodies };
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
@@ -72,7 +75,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.calls = [...new Set(others)].sort();
   structs.named = [...new Set(named)].sort();
   const running = views.flatMap((view) =>
-    [...view.accesses].filter(([, { getters, setters }]) => getters.size + setters.size > 0),
+    accessesIn(view).filter(([, { getters, setters }]) => getters.size + setters.size > 0),
   );
   structs.accessors = [...new Set(running.map(([node]) => node.getText()))].sort();
   const tests = new Map<string, Set<string>>();
@@ -84,8 +87,12 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
-  const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
-  return { ...real, accesses };
+  const wrong = (access: SealedAccess): SealedAccess => ({ ...access, hasOtherReceivers: false });
+  const accesses = new Map([...real.accesses].map(([node, access]) => [node, wrong(access)]));
+  const choices = new Map(
+    [...real.choices].map(([node, each]) => [node, new Map([...each].map(([name, access]) => [name, wrong(access)]))]),
+  );
+  return { ...real, accesses, choices };
 });
 
 const OPTIONS = {
@@ -143,6 +150,16 @@ function functionIn(wat: string, name: string): string {
 export const textOf = async (source: string, name: string): Promise<string> =>
   functionIn((await compiled(source, "real", { emitWat: true })).wat, name);
 
+/** (#9698) What the compiled `test()` gives, and the text of `name` with the names of the functions that it calls. */
+export async function answerAndCallsOf(source: string, name: string): Promise<{ answer: string; text: string }> {
+  const { binary, wat } = await compiled(source, "real", { emitWat: true });
+  const functions = [...wat.matchAll(/\n {2}\((?:import "[^"]*" "[^"]*" \()?func \$([^\s)]+)/g)].map(
+    ([, each]) => each,
+  );
+  const text = functionIn(wat, name).replace(/\bcall (\d+)/g, (_, index) => `call $${functions[index]}`);
+  return { answer: await answerIn(binary), text };
+}
+
 /** What the compiled `test()` gives, and the text of the program's function `name`. */
 export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
   const { binary, wat } = await compiled(source, "real", { emitWat: true });
@@ -153,7 +170,7 @@ const answerOf = async (source: string, claims: Claims, options?: object): Promi
   answerIn(await binaryOf(source, claims, options));
 
 /** What the compiled `test()` gives. */
-async function answerIn(binary: Uint8Array): Promise<string> {
+export async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";

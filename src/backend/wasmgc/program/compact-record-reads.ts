@@ -173,7 +173,7 @@ export function compactReadPositions(
     initialPosition(key: number) {
       const rows = [confirmed.get(key), constructors.get(key), initializers.get(key)];
       const positions = recordSlots.filter((position) => rows.some((row) => row?.[position]));
-      return positions.length === 1 ? positions[0] : undefined;
+      return positions.length === 1 ? positions[0] : (majority(confirmed.get(key)) ?? majority(constructors.get(key)));
     },
     observeAppend: (key: number, position: number, grouped: boolean) =>
       observe(grouped ? appends : singleAppends, key, position),

@@ -68,6 +68,7 @@ import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
 import { accessedBy, convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
+import { textOfNames } from "./listed-names.js";
 import type { Machine } from "./machine.js";
 import { isPrintCall } from "./printing.js";
 
@@ -188,12 +189,20 @@ export class BuiltIns {
 
   readonly prototype = (owner: string): Known => only(this.#object(`${owner}.prototype`));
 
-  /** What every function has. */
-  get functionShape(): Shape {
+  /** What every function has. `code`: the one of the program that it is. */
+  functionShape(code?: ts.Declaration): Shape {
+    const nameOf = (): Known => {
+      const field = code && api.isPropertyDeclaration(code.parent) ? code.parent.name : undefined;
+      const name = field ?? api.getNameOfDeclaration(code);
+      if (!name) return STRING;
+      if (api.isIdentifier(name) || api.isStringLiteralLike(name)) return this.machine.leadingKeys.ofText(name.text);
+      if (api.isComputedPropertyName(name)) this.machine.leadingKeys.lose(this.machine.valueAt(name.expression));
+      return STRING;
+    };
     return {
       name: "Function",
       prototype: this.prototype("Function"),
-      inherent: (name) => (name === "name" ? STRING : name === "length" ? WHOLE : undefined),
+      inherent: (name) => (name === "name" ? nameOf() : name === "length" ? WHOLE : undefined),
       // Before Node 25, V8 gives a sloppy function the first two itself.
       inherentNames: ["arguments", "caller", "name", "length"],
     };
@@ -201,7 +210,7 @@ export class BuiltIns {
 
   /** A function that the language makes. */
   function(at: ts.Node, role: string, code: Code): Known {
-    return only(this.machine.objectAt(at, role, { ...this.functionShape, code }));
+    return only(this.machine.objectAt(at, role, { ...this.functionShape(), code }));
   }
 
   object(at: ts.Node, role: string): AbstractObject {
@@ -309,17 +318,24 @@ export class BuiltIns {
     return step;
   }
 
+  /** The keys of a copy of `object`. (#9698) Of one that the file does not spell, nothing says that it is a leading one. */
+  keysFrom(object: AbstractObject): readonly Key[] {
+    const names = object.names();
+    if (!names) this.machine.leadingKeys.lose(textOfNames(only(object), this.machine));
+    return names ?? UNKNOWN_KEYS;
+  }
+
   /** Stores the own properties of `from`, as a spread does. */
   copy(from: Known, into: Known, at: ts.Node): void {
     this.machine.list(from, "copy of its properties", at);
     for (const object of objectsOf(from))
-      for (const key of object.names() ?? UNKNOWN_KEYS)
-        this.machine.store(into, key, this.machine.owned(only(object), key, at));
+      for (const key of this.keysFrom(object)) this.machine.store(into, key, this.machine.owned(only(object), key, at));
     for (const object of objectsOf(from).filter(isGlobalObject)) {
       this.machine.audit?.readAll(object, at);
       this.machine.store(into, ANY, open("copy of the global names", at));
     }
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
+    this.machine.leadingKeys.lose(from);
     if (from.open) this.machine.store(into, ANY, from);
   }
 
@@ -377,8 +393,8 @@ export class BuiltIns {
     const { audit } = this.machine;
     if (audit && !audit.canLeadAway(ANY)) return undefined;
     // Nearly every value has these: an unknown key is taken to mean none of them, (#10051) but for the one that leads on.
-    const isCommon = !audit && path === "Object.prototype";
-    if (isCommon && !this.machine.isGiven("constructor")) return undefined;
+    const isCommon = this.machine.leadingKeys.areFollowed && path === "Object.prototype";
+    if (isCommon && !this.machine.leadingKeys.canBe("constructor")) return undefined;
     if (!audit && !this.machine.limit.followKey())
       return open("built-in property under a key that is not spelled", this.source);
     return isCommon ? this.#property(path, "constructor") : this.anyProperty(path);
@@ -484,6 +500,7 @@ export class BuiltIns {
       construct: (self, args, at) => {
         this.machine.audit?.running(`new ${path}`, NONE, args, at);
         this.#convert(path, NONE, args, at);
+        this.machine.conversions.giveTexts(path, NONE, args, self);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
       },
@@ -543,6 +560,7 @@ export class BuiltIns {
     const made = constructorAt(owner);
     if (!made) return open(`object for a ${type}`, at, From.given);
     const box = only(this.make(owner, at));
+    this.machine.leadingKeys.lose(only(type));
     this.#fill(made, { self: box, args: { listed: [] }, at, in: this });
     return box;
   }
@@ -554,6 +572,12 @@ export class BuiltIns {
 
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
+    const result = this.#answer(path, call);
+    this.machine.conversions.giveTexts(path, call.self, call.args, result);
+    return result;
+  }
+
+  #answer(path: string, call: Call): Known {
     const { self, args, at } = call;
     this.machine.audit?.running(path, self, args, at);
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);

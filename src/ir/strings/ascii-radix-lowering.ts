@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { receiverToProbe } from "../functions/prepared-lane.js";
 import type { ts } from "../../ts-api.js";
 import { planAsciiRadixLoop } from "../analysis/ascii-radix-loop.js";
 import { irBool } from "../numeric/boolean-brand.js";
@@ -55,7 +56,7 @@ export function emitAsciiRadixReduction(
 ): boolean {
   const plan = planAsciiRadixLoop(loop, checker);
   if (!plan) return false;
-  const receiver = scope.get("this");
+  const receiver = receiverToProbe({ builder: b, scope });
   const radix = scope.get(plan.radix);
   const length = scope.get(plan.length);
   const gate = plan.gate && scope.get(plan.gate);

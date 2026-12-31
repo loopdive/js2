@@ -14,11 +14,11 @@ import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { leavesBuiltIns, libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
-import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
+import { ObjectStaticsAudit } from "./object-statics-audit.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -99,7 +99,7 @@ function objectStaticUse(
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
-  const audit = new Audit(assumptions.guardsKeys, undefined, ["change", "code", "pass"]);
+  const audit = new ObjectStaticsAudit(assumptions.guardsKeys);
   return knownTypesInTime(entry, checker, { ...assumptions, audit }) ? "stable" : "unknown";
 }
 
@@ -127,7 +127,11 @@ function lastRun(
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
-      if (statics === "unknown") state[0].giveKey("constructor", "text");
+      // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
+      const { leadingKeys } = state[0];
+      if (statics === "unknown") leadingKeys.give("constructor", "open");
+      // (#10719) `Object` can also stay as it is although the program finds it by that text.
+      else if (statics === "stable") leadingKeys.giveFromParts("constructor");
       hasLayouts &&= arePossible(...state);
       return true;
     };

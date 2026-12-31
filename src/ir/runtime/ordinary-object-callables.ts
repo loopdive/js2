@@ -133,6 +133,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL],
     [EXTERNAL],
   ),
+  "js.object.try-read-collection-method": declaration(
+    "js.object.try-read-collection-method",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
   // 1 for an own property of a plain object or array, 0 for none, 2 where `js.object.has-own` has to answer.
@@ -611,6 +616,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, EXTERNAL],
     [BOOLEAN],
   ),
+  "js.object.plain-regexp-test": declaration("js.object.plain-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
   "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
@@ -802,7 +808,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
   "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
   // (#9287) What `process` and `node:fs` of a command ask the system.
-  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL }, (name, parameters) =>
+  ...perSystemContract({ number: FLAGS, bytes: EXTERNAL, text: EXTERNAL }, (name, parameters) =>
     declaration(systemContract(name), parameters, [FLAGS]),
   ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),

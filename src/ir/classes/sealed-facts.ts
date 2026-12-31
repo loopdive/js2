@@ -13,8 +13,8 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isGlobalObject } from "../analysis/object-flow/built-ins.js";
 import { isNullish, type Known, objectsOf, only, ownObjects, type Type } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
-import { type ArrayMethod, isVisiting, mostRead } from "../analysis/object-flow/array-methods.js";
-import { type ArrayTest, arrayTestAt } from "./proven-array-tests.js";
+import type { ArrayMethod } from "../analysis/object-flow/array-methods.js";
+import type { ArrayTest } from "./proven-array-tests.js";
 import type { ListKind } from "../analysis/object-flow/array-forms.js";
 import { type ProvenArrays, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type OwnDefinitions, ownDefinitions } from "../analysis/object-flow/own-definitions.js";
@@ -28,11 +28,14 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
-import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
+import { type KnownCallees, knownCallees } from "./known-callees.js";
+import { generalConstruction } from "./general-constructions.js";
+import { generalUses, mayCallBuiltIn, namesOf, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
 import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText } from "./sealed-addends.js";
+import { sealedArraysAt } from "./sealed-array-facts.js";
 import {
   codeOf,
   fieldKey,
@@ -46,7 +49,7 @@ import { hasGenericCall, isOnly, type SealedConstructor, SealedConstructors } fr
 import { convertsByPrototype } from "./sealed-conversions.js";
 import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
-import { isAccess, type Access, type Places, placesIn } from "./sealed-places.js";
+import { isAccess, type Access, found, type Places, placesIn } from "./sealed-places.js";
 import { type SealedPrint, sealedPrintAt } from "./sealed-printing.js";
 import { PrivateNames } from "./sealed-private-names.js";
 
@@ -128,6 +131,8 @@ export interface SealedArrays {
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
 export interface SealedView {
   readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
+  /** (#10719) The accesses of instances whose key can be several names, with what is known for each. */
+  readonly choices: ReadonlyMap<ts.Node, ReadonlyMap<string, SealedAccess>>;
   /** (#10187) The accesses of elements that instances reach (`indexed-instances.ts`). */
   readonly indexed: ReadonlySet<ts.Node>;
   /**
@@ -136,6 +141,8 @@ export interface SealedView {
    */
   readonly mixedCalls: ReadonlySet<ts.CallExpression>;
   readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
+  /** (#9698) The code that a `new` runs directly on a general object. */
+  readonly generalConstructions: ReadonlyMap<ts.Node, SealedCallable>;
   /** (#9433) The object literals that make a struct. */
   readonly literals: ReadonlyMap<ts.Node, SealedConstructor>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
@@ -156,6 +163,7 @@ export interface SealedView {
   constantOf(read: ConstantRead): number | undefined;
   /** (#9530) Whether every use of what the private name refers to reaches a struct. */
   isFixed(name: ts.PrivateIdentifier): boolean;
+  readonly callees: KnownCallees;
   /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
   isInitialized(name: ts.Identifier): boolean;
 }
@@ -228,39 +236,6 @@ interface Analysis {
   readonly oneRun: readonly NameOfOneRun[];
 }
 
-/** What the places of a program say of proven arrays, in the context that runs. */
-function arrayPlaces(known: Analysis["known"], arrays: ProvenArrays, layouts: SealedLayouts) {
-  const arrayOf = (value: Known): SealedArray | undefined => {
-    const kind = arrays.kindOf(value);
-    if (!kind || kind.form === "typed") return undefined;
-    return {
-      ...kind,
-      element: layouts.typeOfValue(arrays.elementOf(value)),
-      leastLength: arrays.leastLength(value),
-      mayBeNullish: [...value.types].some(isNullish),
-    };
-  };
-  const memoryAt = (node: ts.Expression): SealedMemory | undefined => {
-    const value = known.expression(node);
-    const kind = arrays.kindOf(value);
-    if (kind?.form !== "typed") return undefined;
-    return { element: kind.elements, mayBeNullish: [...value.types].some(isNullish) };
-  };
-  const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
-  const arrayOfPart = ({ parent }: ts.BindingElement) => {
-    const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
-    return whole && arrayOf(whole);
-  };
-  const arrayMadeAt = (node: ts.Expression) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined);
-  const arrayCallAt = (call: ts.CallExpression) => {
-    const method = arrays.methodAt(call);
-    const array = method && arrayAt((call.expression as Access).expression);
-    const read = isVisiting(method) ? mostRead(known.expression(call.arguments[0]!)) : 0;
-    return array && { ...array, method, made: arrayMadeAt(call), read };
-  };
-  return { arrayOf, memoryAt, arrayAt, arrayOfPart, arrayMadeAt, arrayCallAt };
-}
-
 function factsWith(
   { known, arrays, layouts, places, temporary, replacesBody, oneRun }: Analysis,
   privateNames: PrivateNames,
@@ -304,7 +279,12 @@ function factsWith(
       !open && !isBoxed && [...types].every(isBound);
     return calls.every((call) => !call || isObject(call));
   };
-  const code = { receivesObject, replacesBody, privateNames };
+  const code: CodeFacts = {
+    receivesObject,
+    replacesBody,
+    privateNames,
+    isStruct: (object) => constructors.of(object) !== undefined,
+  };
   const constructors = new SealedConstructors(
     known,
     layouts,
@@ -349,12 +329,19 @@ function factsWith(
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
   };
-  const accessAt = (node: Access) => {
+  const accessUnder = (node: Access, key: string | undefined) => {
     const use = { isRead: !isStoreOnlyTarget(node), isStored: isStoreTarget(node) };
-    return accessOf(known.expression(node.expression), spelledKey(node), use);
+    return accessOf(known.expression(node.expression), key, use);
+  };
+  const accessAt = (node: Access) => accessUnder(node, spelledKey(node));
+  const choicesAt = (node: Access): ReadonlyMap<string, SealedAccess> | undefined => {
+    const names = spelledKey(node) === undefined ? namesOf(node, known) : undefined;
+    // Whether instances reach the access does not depend on the name.
+    if (!names || !accessUnder(node, names[0])) return undefined;
+    return new Map(names.map((name) => [name, accessUnder(node, name)!]));
   };
   const isIndexed = (node: Access): boolean =>
-    spelledKey(node) === undefined &&
+    namesOf(node, known) === undefined &&
     objectsOf(known.expression(node.expression)).some((object) => constructors.of(object));
   const isMixed = ({ expression: callee }: ts.CallExpression): boolean =>
     isAccess(callee) && accessAt(callee) !== undefined && mayCallBuiltIn(known.expression(callee));
@@ -388,7 +375,6 @@ function factsWith(
     if (receivers.length === 0) return undefined;
     return { ...own, receivers, hasOtherReceivers: open !== undefined || receivers.length < types.size };
   };
-  const { arrayOf, memoryAt, arrayAt, arrayOfPart, arrayMadeAt, arrayCallAt } = arrayPlaces(known, arrays, layouts);
   const calls = new Map<object, SealedCall | undefined>();
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
     const here = contexts.copy(call, call);
@@ -420,6 +406,12 @@ function factsWith(
     };
   };
 
+  const generalConstructionAt = (node: ts.NewExpression): SealedCallable | undefined => {
+    const instance = runsDirectly(node) ? instanceAt(node) : undefined;
+    if (!instance || constructors.of(instance)) return undefined;
+    return generalConstruction(node, instance, makerOf(instance)!, known, callables);
+  };
+
   const makerAt = (node: ts.ObjectLiteralExpression): SealedConstructor | undefined => {
     const object = literalAt(node);
     return object && constructors.of(object);
@@ -439,9 +431,9 @@ function factsWith(
   const viewIn = (context: Context | undefined, places: Places): SealedView => {
     const { accesses, parts, fields, constructions, literals, calls, addends, instanceTests } = places;
     const here =
-      <K, V>(get: (of: K) => V) =>
-      (of: K): V =>
-        contexts.within(context, () => get(of));
+      <A extends unknown[], V>(get: (...of: A) => V) =>
+      (...of: A): V =>
+        contexts.within(context, () => get(...of));
     const typeOf = here(layouts.typeOf);
     const definitions = found(calls, here(definitionsAt));
     const defined = [...definitions.values()].flatMap(({ each, receivers }) =>
@@ -454,6 +446,7 @@ function factsWith(
         ...found(fields, here(fieldAt)),
         ...defined,
       ]),
+      choices: found(accesses, here(choicesAt)),
       definitions,
       indexed: new Set(accesses.filter(here(isIndexed))),
       mixedCalls: new Set(calls.filter(here(isMixed))),
@@ -463,33 +456,18 @@ function factsWith(
       ),
       isFixed: privateNames.isFixed,
       constructions: found(constructions, here(constructionAt)),
+      generalConstructions: found(constructions, here(generalConstructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
       instanceTests: found(instanceTests, here(instanceTestAt)),
-      arrays: {
-        exist: arrays.exist,
-        memoryOf: here(memoryAt),
-        madeAt: here((node) => (api.isCallExpression(node) && arrays.methodAt(node) ? undefined : arrayMadeAt(node))),
-        iterated: here(arrayAt),
-        accesses: new Map<ts.Node, SealedArray>([
-          ...found(
-            accesses,
-            here(({ expression }) => arrayAt(expression)),
-          ),
-          ...found(parts, here(arrayOfPart)),
-        ]),
-        calls: found(calls, here(arrayCallAt)),
-        tests: found(
-          calls,
-          here((call) => arrayTestAt(call, known, arrays, arrayOf)),
-        ),
-      },
+      arrays: sealedArraysAt({ known, arrays, layouts }, places, here),
       keptReads: found(accesses, here(keptRead)),
       typeOf,
       typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
+      callees: knownCallees(known, here),
     };
   };
   const all = viewIn(undefined, places);
@@ -502,15 +480,15 @@ function factsWith(
     if (context) addBodies(view);
     if (before) addBody(before);
   };
-  const addBodies = ({ accesses, calls, constructions, addends }: SealedView): void => {
+  const addBodies = ({ accesses, choices, calls, constructions, generalConstructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    const running = [...accesses.values()].flatMap(({ getters, setters }) => [
-      ...getters.values(),
-      ...setters.values(),
-    ]);
-    for (const callable of [...called, ...constructing, ...running]) addBody(callable);
+    const running = [...accesses.values(), ...[...choices.values()].flatMap((each) => [...each.values()])].flatMap(
+      ({ getters, setters }) => [...getters.values(), ...setters.values()],
+    );
+    for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...running])
+      addBody(callable);
   };
   addBodies(all);
   const receiverAt = (node: Access | ts.BindingElement): Known | undefined => {
@@ -519,6 +497,7 @@ function factsWith(
   };
   const isGeneral = (node: Access | ts.BindingElement): boolean =>
     !all.accesses.has(node) &&
+    !all.choices.has(node) &&
     !all.indexed.has(node) &&
     objectsOf(receiverAt(node) ?? only()).some((object) => layouts.ofInstance.has(object));
   const general = [...places.accesses, ...places.parts].filter(isGeneral);
@@ -545,12 +524,3 @@ function factsWith(
     temporaryConstructions: new Set(places.constructions.filter(makesTemporary)),
   };
 }
-
-/** What `at` gives for each of the nodes, where it gives something. */
-const found = <N extends ts.Node, V>(nodes: readonly N[], at: (node: N) => V | undefined): ReadonlyMap<N, V> =>
-  new Map(
-    nodes.flatMap((node) => {
-      const value = at(node);
-      return value === undefined ? [] : [[node, value] as const];
-    }),
-  );

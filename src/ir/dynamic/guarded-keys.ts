@@ -8,7 +8,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { EVALUATED_KEY_HELPER } from "../program/dynamic-realm-calls.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { namedKey, readNamed } from "./named-keys.js";
 
 export interface GuardedKeyContext {
   readonly builder: IrFunctionBuilder;
@@ -19,10 +19,6 @@ export interface GuardedKeyContext {
 export const spelledKeysOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
   spelledKeys(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
 
-/** `text` as a key that is a constant to its access. */
-const constantKey = ({ builder }: GuardedKeyContext, text: string): IrValueId =>
-  builder.emitBox(builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
-
 /**
  * The value `key` of a computed key for which the source spells `names`: a single name is a constant to its access, any
  * other key is none, whatever the lowering knows of it.
@@ -30,7 +26,7 @@ const constantKey = ({ builder }: GuardedKeyContext, text: string): IrValueId =>
 function keyNamed(names: readonly string[], key: IrValueId, cx: GuardedKeyContext): IrValueId {
   const { builder } = cx;
   const known = builder.isConstantText(key);
-  if (names.length === 1) return known ? key : constantKey(cx, names[0]!);
+  if (names.length === 1) return known ? key : namedKey(builder, names[0]!);
   return known ? builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [key], irDynamic())! : key;
 }
 
@@ -51,17 +47,5 @@ export function guardedMemberRead(
   const read = (name: IrValueId) => builder.emitDynMemberGet(receiver, name);
   const names = cx.resolver?.spelledKeys?.(source);
   if (!names || names.length < 2) return read(names ? keyNamed(names, key, cx) : key);
-  const readFrom = (index: number): IrValueId => {
-    const name = constantKey(cx, names[index]!);
-    // The key is one of the names, so the last needs no test.
-    if (index === names.length - 1) return read(name);
-    const isName = builder.emitDynEq(key, name, { loose: false, negate: false });
-    return builder.emitIfElseValue(
-      isName,
-      () => read(name),
-      () => readFrom(index + 1),
-      irDynamic(),
-    );
-  };
-  return readFrom(0);
+  return readNamed(builder, key, names, (name) => read(namedKey(builder, name)));
 }
