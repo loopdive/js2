@@ -2,6 +2,7 @@
 /** #9698: which code a parser gets for what it does most often. The answers alone do not tell: the general code gives the same. */
 import { describe, expect, it } from "vitest";
 import { answerAndCallsOf, engineAnswerOf } from "./helpers/sealed-programs.js";
+import { BACKENDS, compiled, runs } from "./helpers/whole-program.js";
 
 const KINDS = `function Kind(at) { this.at = at; }
 Kind.prototype.more = function (by) { this.at += by; };
@@ -76,5 +77,25 @@ describe("#9698 the short code of", { timeout: 60_000 }, () => {
     const [before, short, after] = `${KINDS}\n${program}`.split(/[«»]/) as [string, string, string];
     expect(await signOf(before + short + after)).toBe(true);
     expect(await signOf(before + general + after)).toBe(false);
+  });
+});
+
+/** The script's variable `shelf` is a property of the global object, so that an entry of the property table holds it. */
+const HELD_BY_AN_ENTRY = `var names = [];
+names.push(first);
+function first() { return "first"; }
+var shelf = {
+  global: globalThis,
+  copy: function () { var made = { a: shelf.a, b: shelf.b, c: shelf.c, d: shelf.d, e: shelf.e }; return made; },
+};
+if (shelf.a) names.push(shelf.b);
+function Failure(message) { this.message = message; }
+Failure.prototype.toString = function () { return "Failure: " + this.message; };
+function each(values) { return values.forEach(function (value, index) { var one = names[value][index]; }); }
+if (Object.keys(shelf.copy()).join() !== "a,b,c,d,e") throw new Failure("copy");`;
+
+describe("#9698 the entries that a struct keeps", { timeout: 60_000 }, () => {
+  it.each(BACKENDS)("are kept in classes of the program alone, on %s", async (backend) => {
+    runs((await compiled(HELD_BY_AN_ENTRY, backend)).binary);
   });
 });
