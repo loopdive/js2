@@ -6,7 +6,7 @@
  *
  * NaN is an i64 far below every safe integer. Adding to it leaves it there, and most comparisons answer for it what they
  * answer for NaN. A number that some user takes as an f64 stays one, unless a loop counts it and that user is outside of
- * every loop (#9163).
+ * every loop (#9163), or the loop makes an index of it.
  */
 import { observedBound } from "./observed-bound.js";
 import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
@@ -87,6 +87,8 @@ export class WideValues extends NumberedQuestions {
   private readonly isIndexConversion: Uint8Array;
   private readonly indexNumbers: IndexNumbers;
   private readonly loops: LoopAccesses;
+  /** 1 for a variable that a loop reads to make an index of it, or of a step from it. */
+  private readonly isIndexSlot: Uint8Array;
 
   constructor(
     fn: IrFunction,
@@ -100,6 +102,11 @@ export class WideValues extends NumberedQuestions {
     this.isIndexConversion = indexConversionsOf(fn, defs);
     this.indexNumbers = new IndexNumbers(this.packed, ranges, this.uses, this.isIndexConversion);
     this.loops = new LoopAccesses(this.packed, defs.range);
+    this.isIndexSlot = Uint8Array.from(this.uses.isPlainSlot, (_, slot) =>
+      this.uses.reads.of(slot).some((read) => this.loops.isRead[read] === 1 && this.makesIndex(read as IrValueId, true))
+        ? 1
+        : 0,
+    );
     for (let value = 0 as IrValueId; value < defs.range; value++) if (defs.isF64(value)) this.ask(defs.range + value);
     for (let slot = 0; slot < this.uses.isPlainSlot.length; slot++) this.ask(3 * defs.range + slot);
     this.settle();
@@ -137,17 +144,35 @@ export class WideValues extends NumberedQuestions {
     // A shared limit can already guard a narrow copy. Only pay for a second representation
     // in that case if widening also replaces a direct index conversion.
     const dedicated = !this.uses.isPassedOn[bound] && this.uses.users.of(bound).length === 1;
-    return dedicated || this.indexesWith(defs.slotOf(counter));
+    return dedicated || this.isIndexSlot[defs.slotOf(counter)] === 1;
   }
 
-  private indexesWith(slot: number): boolean {
-    for (const read of this.uses.reads.of(slot)) {
-      if (!this.loops.isRead[read]) continue;
-      for (const user of this.uses.users.of(read)) {
-        if (this.loops.isRun[user] && this.isIndex(this.packed.result[user]! as IrValueId)) return true;
-      }
-    }
-    return false;
+  /**
+   * A loop's counter that makes an index, or a step from it. To convert the i64 for those who take a number costs less
+   * than an f64 beside the index (`convert-indexes.ts`), which each pass has to move on and to test.
+   */
+  private countsIndex(number: IrValueId): boolean {
+    const { defs, loops } = this;
+    const counter = this.isStep(number) ? defs.operandOf(number, 0) : number;
+    const slot = defs.slotOf(counter);
+    return (
+      slot !== NONE && loops.isRead[counter] === 1 && loops.isWrittenSlot[slot] === 1 && this.isIndexSlot[slot] === 1
+    );
+  }
+
+  /** `i + 1`, `i - 1` and `i * 2`, with a constant on the right. */
+  private isStep(number: IrValueId): boolean {
+    const { defs } = this;
+    return ARITHMETIC.has(defs.operationOf(number)) && defs.kindOf(defs.operandOf(number, 1)) === Kind.const;
+  }
+
+  /** A loop makes an index of `number`, or of a step from it. */
+  private makesIndex(number: IrValueId, orStep: boolean): boolean {
+    return this.uses.users.of(number).some((user) => {
+      if (!this.loops.isRun[user]) return false;
+      const result = this.packed.result[user]! as IrValueId;
+      return this.isIndex(result) || (orStep && this.isStep(result) && this.makesIndex(result, false));
+    });
   }
 
   /** The relation of two i64, or a counter below a parameter rounded up on entry. */
@@ -217,7 +242,8 @@ export class WideValues extends NumberedQuestions {
   }
 
   private hasNumberUser(number: IrValueId): boolean {
-    return this.uses.isPassedOn[number] === 1 || this.uses.users.of(number).some(this.takesNumber, this);
+    if (this.uses.isPassedOn[number] === 1) return true;
+    return !this.countsIndex(number) && this.uses.users.of(number).some(this.takesNumber, this);
   }
 
   private hasToBeNumber(number: IrValueId): boolean {
