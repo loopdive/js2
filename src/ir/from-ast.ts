@@ -90,7 +90,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
-import { asProvenNumber } from "./functions/stores-into-proven.js";
+import { asStoredNumber } from "./functions/stores-into-proven.js";
 import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
@@ -581,7 +581,7 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { closedWithEnvironment } from "./lowering/with-statement.js";
 import * as objectEnvironments from "./lowering/object-environment.js";
-import { irOperandFamily } from "./analysis/ir-operand-family.js";
+import { irOperandFamily, loweredJsType } from "./analysis/ir-operand-family.js";
 import {
   literalLogicalTruth,
   logicalAssignmentOperator,
@@ -3481,9 +3481,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
 }
 
 /**
- * (#9382) The dynamic value of a scalar whose local later takes a value of another type. `widensLocalToDynamic` finds
- * such a local where the types in the source show it; here the lowered value has one, as in `let t = b + 5; t = "s"`
- * with a boolean `b`.
+ * (#9382) The dynamic value of a local that later takes a value of another type. `widensLocalToDynamic` finds such a
+ * local where the types in the source show it; here the lowered value has one, as in `let t = b + 5; t = "s"` with a
+ * boolean `b`, or (#10694) in `let t = { a: 1 }; t = 0` where the analysis gave up and the checker has no types.
  */
 function boxedForOtherStores(
   declaration: LocalDeclaration,
@@ -3491,10 +3491,8 @@ function boxedForOtherStores(
   value: IrValueId,
   cx: LowerCtx,
 ): IrValueId | undefined {
-  const type = asVal(cx.builder.typeOf(value));
-  if (type?.kind !== "f64" && type?.kind !== "i32") return undefined;
-  const first = type.kind === "i32" && type.boolean ? "boolean" : "number";
-  if (!cx.resolver?.localStoresOther?.(declaration, first)) return undefined;
+  const first = loweredJsType(cx.builder.typeOf(value));
+  if (!first || !cx.resolver?.localStoresOther?.(declaration, first)) return undefined;
   return carrierOperand(value, source, functionObjectLoweringHost(cx)) ?? undefined;
 }
 
@@ -3523,21 +3521,17 @@ function refuseUnprovenScalarLocal(
 }
 
 /**
- * (#3142 Slice 2) Module-scope binding: write the legacy-allocated
- * `__mod_<name>` global (symbolic ref — the lowerer's `resolveGlobal` maps it
- * to the concrete index) and bind as `moduleGlobal` so body reads/writes route
- * through global.get/set. Mutation needs no slot — the global IS the mutable
- * storage. Mirrors legacy `emitTdzInit`: when a TDZ flag global exists for the
- * name, set it to 1 AFTER the value write so cross-function TDZ checks observe
- * initialization.
+ * (#3142) Initializes the global of a module-scope binding, and binds the name so that reads and writes go through it.
+ * Its TDZ flag, where there is one, is set after the value, so that a TDZ check in another function sees the store.
  */
 function storeModuleBinding(
   name: string,
   binding: ModuleBindingGlobal,
-  value: IrValueId,
+  given: IrValueId,
   cx: LowerCtx,
   stringEncoding?: Encoding,
 ): void {
+  const value = asStoredNumber(given, binding.type, cx);
   const valueType = cx.builder.typeOf(value);
   if (!moduleStorageCompatible(valueType, binding.type)) {
     demoteToLegacy(
@@ -11876,7 +11870,7 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
-  const lower = (type: IrType): IrValueId => asProvenNumber(id, lowerExpr(rhs, cx, type), type, cx);
+  const lower = (type: IrType): IrValueId => asStoredNumber(lowerExpr(rhs, cx, type), type, cx, id);
   return storeIdentifierWrite(id, target, { source: rhs, lower }, cx);
 }
 
@@ -12273,7 +12267,7 @@ function lowerCompoundAssignment(
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
   const lhs = read();
-  const rhsValue = asProvenNumber(id, lowerForToNumber(rhs, logicalType, cx), logicalType, cx);
+  const rhsValue = asStoredNumber(lowerForToNumber(rhs, logicalType, cx), logicalType, cx, id);
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   // (#8941) As for `+`: a missing element is `undefined`, which adds NaN, but as a boolean it would add 0.

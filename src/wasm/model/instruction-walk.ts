@@ -235,3 +235,11 @@ export function replaceChildren<I extends AnyInstr>(op: I, replace: (instruction
 /** Code for several places to share, which comes from none of them: new instructions without a position. */
 export const withoutOrigin = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
   ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, withoutOrigin));
+
+/** A text that is equal for code with the same instructions, whatever their source positions. */
+export const codeText = (code: unknown): string =>
+  JSON.stringify(code, (_, value) => {
+    if (typeof value === "bigint") return { bigint: String(value) };
+    if (typeof value !== "number" || (Number.isFinite(value) && !Object.is(value, -0))) return value;
+    return { number: Object.is(value, -0) ? "-0" : String(value) };
+  });

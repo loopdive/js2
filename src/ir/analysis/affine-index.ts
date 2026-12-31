@@ -8,8 +8,13 @@ import type { LoopPassesFacts } from "./loop-passes.js";
 import type { IrDefinitions } from "./value-ranges.js";
 import type { SlotDef, SlotSsa } from "./slot-ssa.js";
 
+/** (#10685) A product of two terms: `y * w` is one term for all reads of `y` that see the same. */
+interface ProductTerm {
+  readonly kind: "product";
+}
+
 /** What the form does not look into: a value, or the one value every read of a slot sees that a merge reaches. */
-export type AffineTerm = IrValueId | SlotDef;
+export type AffineTerm = IrValueId | SlotDef | ProductTerm;
 
 export interface Affine {
   readonly constant: number;
@@ -26,15 +31,40 @@ export interface SlotFacts {
 /** How many definitions a form looks through. An index takes a handful; what lies deeper stays a term. */
 const MAX_DEPTH = 100;
 
+/** A product of two sums has as many terms as their product. */
+const MAX_PRODUCTS = 8;
+
 /**
  * Answers the form of a value, or `undefined` when `termOf` knows no term for a value the form would have to name. Each
- * value is looked into once: `p = p + p` over and over would double the work with every step.
+ * value is looked into once: `p = p + p` over and over would double the work with every step. Terms are only multiplied
+ * where both are `isSteady`: who asks for the factor of a counter has to find it.
  */
 export function affineForms(
   { defs, ssa }: SlotFacts,
   termOf: (value: IrValueId) => AffineTerm | undefined,
+  isSteady: (term: AffineTerm) => boolean,
 ): (value: IrValueId) => Affine | undefined {
   const forms = new Map<IrValueId, Affine | undefined>();
+  const products = new Map<AffineTerm, Map<AffineTerm, ProductTerm>>();
+  const productOf = (one: AffineTerm, other: AffineTerm): ProductTerm => {
+    const known = products.get(one)?.get(other) ?? products.get(other)?.get(one);
+    if (known) return known;
+    const product: ProductTerm = { kind: "product" };
+    products.set(one, (products.get(one) ?? new Map()).set(other, product));
+    return product;
+  };
+  const multiplied = (lhs: Affine, rhs: Affine): Affine | undefined => {
+    const [ours, theirs] = [[...lhs.terms], [...rhs.terms]];
+    if (ours.length * theirs.length > MAX_PRODUCTS) return undefined;
+    if (![...lhs.terms.keys(), ...rhs.terms.keys()].every(isSteady)) return undefined;
+    let sum = addScaled(addScaled(ZERO, rhs, lhs.constant), { ...lhs, constant: 0 }, rhs.constant);
+    for (const [one, count] of ours)
+      for (const [other, factor] of theirs) {
+        const terms = new Map([[productOf(one, other), Math.imul(count, factor)]]);
+        sum = addScaled(sum, { constant: 0, terms }, 1);
+      }
+    return sum;
+  };
   const asTerm = (value: IrValueId): Affine | undefined => {
     const term = termOf(value);
     return term === undefined ? undefined : { constant: 0, terms: new Map([[term, 1]]) };
@@ -53,6 +83,8 @@ export function affineForms(
       if (def.op !== "i32.mul") return addScaled(lhs, rhs, def.op === "i32.add" ? 1 : -1);
       if (lhs.terms.size === 0) return addScaled(ZERO, rhs, lhs.constant);
       if (rhs.terms.size === 0) return addScaled(ZERO, lhs, rhs.constant);
+      const product = multiplied(lhs, rhs);
+      if (product) return product;
     }
     return asTerm(value);
   };

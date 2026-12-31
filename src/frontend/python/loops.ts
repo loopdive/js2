@@ -9,6 +9,7 @@ import { dictIterator } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { type Bound, meet } from "./known.js";
 import { advance, current, elementOf, isIteratorValue } from "./iterators.js";
+import { elementsIn, isLongTupleValue } from "./long-tuples.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { listOfTuple } from "./literals.js";
 import { boxed } from "./objects/conversions.js";
@@ -60,6 +61,7 @@ export function iterableOf(body: PythonBody, given: PythonValue, at: Node): Pyth
   const value = required(body, given, "_none_not_iterable");
   if (hasAny(value)) return askAny(body, "_iterate", [value], at);
   if (isTupleValue(value)) return listOfTuple(body, value, at);
+  if (isLongTupleValue(value)) return elementsIn(value);
   return dictIterator(body, value, at) ?? setIterator(body, value, at) ?? value;
 }
 

@@ -99,6 +99,7 @@ export function termOf(annotation: Annotation): Term {
     case "list":
       return listOf(termOf(annotation.element));
     case "tuple":
+      if (annotation.isLong) return { kind: "declared", annotation };
       return { kind: "tuple", elements: annotation.elements.map(termOf) };
     case "optional": {
       const term = new Open();
