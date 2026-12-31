@@ -41,6 +41,21 @@ processes per build in turn, wasm-opt as published):
 | linear memory | 17.3 ms, 1.99 MB | 13.3 ms, 1.49 MB | 23 % faster |
 | WasmGC | 20.6 ms, 2.24 MB | 14.6 ms, 1.91 MB | 29 % faster |
 
+The lanes of the benchmark page on the same machine, measured as the page does (medians of three processes with 60 parses
+each, trained on esbuild and Axios), as a share of V8's speed. V8 takes 9.4 ms there:
+
+| | main, 197d93b84a | with this change |
+| --- | --- | --- |
+| native | 0.68 | 0.81 |
+| native, trained | 0.98 | 1.18 |
+| linear memory, Node.js | 0.48 | 0.66 |
+| linear memory, Node.js, trained | 0.75 | 0.87 |
+| WasmGC, Node.js | 0.45 | 0.60 |
+| WasmGC, Node.js, trained | 0.56 | 0.72 |
+
+The training for the page counted dynamic calls and stopped where it found none. Now Acorn has none, and the training
+goes on with an empty list.
+
 Each step left out alone, medians against the whole (14.1 and 14.9 ms, before the last merges):
 
 | Step | linear | WasmGC |

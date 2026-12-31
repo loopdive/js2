@@ -11,7 +11,7 @@ import {
   registerCallTargetProfile,
   preparedGuardedCallHeat,
 } from "../src/backend/wasmgc/program/call-target-profile.js";
-import { recordGuardedCalls } from "./dogfood/wasmgc-call-targets.js";
+import { countsCalls, recordGuardedCalls } from "./dogfood/wasmgc-call-targets.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const subject = `
@@ -69,6 +69,7 @@ function replaceMethod() {
 
 it("attributes warm guarded calls to their source operands and counts no replacements", async () => {
   const training = await build({ ...empty, instrumentGuardedCalls: true });
+  expect(countsCalls(training)).toBe(true);
   const runs = [workload(32, 11), workload(35, 7)];
   const profile = recordGuardedCalls(training, runs, initialize);
   expect(profile.sites.map((s) => s.targets[0]!.hits).sort((a, b) => a - b)).toEqual([18, 67]);
@@ -91,6 +92,7 @@ it("attributes warm guarded calls to their source operands and counts no replace
     throw new Error("unexpected workload");
   };
   for (const binary of [await build(), await build(profile)]) {
+    expect(countsCalls(binary)).toBe(false);
     expect(() => recordGuardedCalls(binary, [unexpected], initialize)).toThrow(/instrumented/);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binary)));
     initialize(exports);
