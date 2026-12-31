@@ -51,7 +51,7 @@ import {
 } from "./targets.js";
 import { INTEGER, isList, OBJECT, type ValueType } from "./types.js";
 import { adapted, isAny } from "./unions.js";
-import { resultTypes, UNFINISHED } from "./versions.js";
+import { givesNothing, resultTypes, UNFINISHED } from "./versions.js";
 import { deleteFrom, extend } from "./list-methods.js";
 import { isListValue } from "./lists.js";
 import { changesSet, isSetValue } from "./sets.js";
@@ -232,8 +232,10 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     const { returns, owner, builder, inferred } = body;
     if (!owner) return refuse("'return' outside of a function", at);
+    const isNothing = (inferred || returns === "None") && givesNothing(body, at.value);
+    if (isNothing) body.callFunction(at.value as ExpressionOf<"call">);
     if (inferred) {
-      const nothing = at.value ? nothingOf(body, at.value) : "None";
+      const nothing = at.value && !isNothing ? nothingOf(body, at.value) : "None";
       if (at.value && isEmptyList(at.value)) inferred.addEmpty(at);
       else if (nothing === undefined) {
         const types = resultTypes(body, at.value!);
@@ -244,7 +246,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     } else if (returns !== "None") {
       const value = at.value ?? derived(at, ({ position }): Expression => ({ kind: "none", position }));
       body.returnValue(returnedValue(body, value, returns), (id) => builder.emitEarlyReturn(id));
-    } else if (at.value && at.value.kind !== "none")
+    } else if (at.value && !isNothing && at.value.kind !== "none")
       refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
     else {
       body.initialization?.share(body.bound, at);

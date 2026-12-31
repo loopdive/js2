@@ -26,6 +26,7 @@ import {
 import { programFiles } from "./program-units.js";
 import { compileRuntime } from "./compile-runtime.js";
 import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { withMemoryImage } from "./memory-image.js";
 import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
 import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
 import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
@@ -352,7 +353,8 @@ function checkOutput(output: string) {
     );
 }
 
-function prepare(binary: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
+function prepare(program: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
+  const binary = withMemoryImage(program);
   const {
     cpu = "native",
     compiler: wanted = process.env.CC?.trim(),
@@ -447,12 +449,13 @@ function nativeInput(source: string, name: string, text: string, cache?: LlvmObj
   return object;
 }
 function executable(
-  binary: Uint8Array,
+  program: Uint8Array,
   output: string,
   { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library, objects }: NativeOptions = {},
   main: ProgramMain = COMMAND,
   answer?: DriverAnswer,
 ) {
+  const binary = withMemoryImage(program);
   checkOutput(output);
   const { compiler, system, invocation } = nativeToolchain(
     wanted,

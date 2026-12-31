@@ -107,6 +107,14 @@ const PROGRAMS: Record<string, string> = {
     let sum = 0; const s = "abcdefgh".repeat(1000);
     for (let i = 0; i < 6000; i++) { const t = s + i; sum += t.charCodeAt(8000); }
     function run() { return ++sum; }`,
+  "variables that keep their object, and others beside them": `
+    const list = [], table = { first: null, count: 0 }, text = "fixed" + list.length;
+    let last = null, late, changes = 0;
+    function run() {
+      for (let i = 0; i < 40000; i++) { last = { i, before: { i, text: text + i } }; if (i % 8000 === 0) { list.push(last); table.first ??= last; } }
+      late ??= { changes: ++changes }; table.count += list.length; table["key" + changes] = late;
+      return list.reduce((sum, { i, before }) => sum + i + before.text.length, table.count) + table.first.before.i + last.i + late.changes + table.key1.changes;
+    }`,
   "an error that is caught, and loops that leave through it": `
     let caught = 0;
     function deep(n) { for (const x of [1, 2, 3]) { const waste = new Array(3000).fill({ x }); if (n === 0) throw new Error("e" + waste.length); deep(n - 1); } }
