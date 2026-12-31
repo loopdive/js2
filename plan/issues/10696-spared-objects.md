@@ -1,9 +1,10 @@
 ---
 id: 10696
 title: "Vectors and colours that only carry numbers between functions are heap objects"
-status: in-progress
+status: done
 created: 2026-12-31
 updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -57,6 +58,8 @@ spares an object. The copying itself (`BodyCopier`, `applyCopies`), the versions
   a copy, a call of the function takes the place of such code, where nothing has changed before it.
 - `IrInstrIf.fillsCache`: the first use of a constructor looks up its `prototype` and keeps it. Once the object is gone,
   nobody needs the lookup, and dead code may go.
+- Two changes also reach `inlineSmall`: `canCopy` lets a function with variables into a loop if it writes them before it
+  reads them, and `inline-cfg.ts` takes a block that throws as an arm of an `if`.
 
 ### Acceptance criteria
 
@@ -64,3 +67,31 @@ spares an object. The copying itself (`BodyCopier`, `applyCopies`), the versions
 - Every other program of `check:speed` takes as long as before.
 - Random programs with objects answer like Node on both backends.
 - One concern per module, no second copy of a predicate, no function over 100 lines.
+
+## Results
+
+Raytrace, `-O4`, best of 3 processes, Node 25 on an x64 cloud box, 2026-12-31, against main 87027bf27b:
+
+| | main | after | by hand |
+| --- | --- | --- | --- |
+| WasmGC, ms per picture | 0.52 | 0.44 | 0.36 |
+| linear memory, ms per picture | 0.56 | 0.46 | 0.37 |
+| objects per picture | 70,308 | 42,337 | |
+| WasmGC module, bytes | 167,359 | 174,590 | |
+| linear module, bytes | 261,684 | 260,244 | |
+
+V8 takes 0.55 ms (2026-12-25). `check:speed` against main: raytrace 1.15 times as fast, crypto and deltablue within 2 %,
+Acorn, richards, navier-stokes and splay the same code. The pass takes 0.9 % of the time to compile deltablue.
+
+Left: `IntersectionInfo` with its first colour (about 27,000 objects) and boxed numbers (3,700).
+
+## Review
+
+An agent with fresh context compared about 1,500 programs with Node and found no wrong answer, but a crash (a body made of
+several blocks kept the number of values of the callee, so ids were given twice) and a compile that took 22 s in the
+place of 3 s for 300 variables (each took a round of its own). Both are fixed, the second one takes 4 s now. The conditions
+that it found without a test have one, or are gone where they changed nothing. The second table of places is replaced by
+`packed/places.ts`. Not changed: `emitIfElseValue` keeps its two flags as parameters, because six callers in other
+modules give the first one.
+
+Tests that read the code of a function now keep the objects they give it. Otherwise the function has no body left.
