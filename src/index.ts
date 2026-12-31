@@ -163,7 +163,7 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
-  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. Of a command: its first modules (#10749). */
   startedWhileCompiling?: boolean;
   /**
    * The exports that take or return a Boolean or a promise, which their Wasm types do not say. Pass it to `wrapExports`

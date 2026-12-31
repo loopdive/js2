@@ -182,13 +182,24 @@ def _sort(items, *, key=None, reverse=False):
     else:
         _sort_apart(items, key, reverse)
 
-def _sort_apart(items, key, reverse):
+def _sorted_compared(iterable, *, compare, reverse=False):
+    items = list(iterable)
+    _sort_by(items, None, reverse, compare)
+    return items
+
+def _sort_compared(items, *, compare, reverse=False):
+    _sort_apart(items, None, reverse, compare)
+
+def _sort_apart(items, key, reverse, compare=None):
     # As in CPython, the code of the program that runs meanwhile finds an empty list. After an exception it is as before.
     result = items[:]
     apart = items[:] if key is None else result
     _clear(items)
     try:
-        _arrange(apart, key, reverse)
+        if compare is None:
+            _arrange(apart, key, reverse)
+        else:
+            _sort_by(apart, None, reverse, compare)
         result = apart
     finally:
         was_changed = len(items) > 0
@@ -211,10 +222,10 @@ def _arrange(items, key, reverse):
     for place in range(len(items)):
         items[place] = pairs[place][1]
 
-def _sort_by(items, is_less, reverse):
+def _sort_by(items, is_less, reverse, compare=None):
     if reverse:
         items.reverse()
-    _merge_sort(items, is_less)
+    _merge_sort(items, is_less, compare)
     if reverse:
         items.reverse()
 
@@ -231,14 +242,18 @@ def _is_greater(left, right):
 def _has_less_key(left, right):
     return left[0] < right[0]
 
-def _merge_sort(items, is_less):
+def _goes_first(left, right, is_less, compare):
+    return is_less(left, right) if compare is None else compare(left, right) < 0
+
+# With compare, the function of cmp_to_key, there is no is_less.
+def _merge_sort(items, is_less, compare):
     size = len(items)
     width = 8
     for start in range(0, size, width):
         for last in range(start + 1, min(start + width, size)):
             item = items[last]
             place = last
-            while place > start and is_less(item, items[place - 1]):
+            while place > start and _goes_first(item, items[place - 1], is_less, compare):
                 place -= 1
             for other in range(last, place, -1):
                 items[other] = items[other - 1]
@@ -252,7 +267,7 @@ def _merge_sort(items, is_less):
             left = start
             right = middle
             for place in range(start, stop):
-                if right >= stop or left < middle and not is_less(source[right], source[left]):
+                if right >= stop or left < middle and not _goes_first(source[right], source[left], is_less, compare):
                     target[place] = source[left]
                     left += 1
                 else:

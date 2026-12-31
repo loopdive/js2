@@ -6,6 +6,7 @@ import {
   type NativeRyuBody,
   type RyuDigitsResources,
 } from "./number-ryu-signatures.js";
+import { returnShortDecimal, SHORT_DECIMAL_LOCALS } from "./number-short-decimals.js";
 import { DOUBLE_POW5_INV_BITCOUNT, DOUBLE_POW5_BITCOUNT } from "./number-ryu-tables.js";
 export type { RyuDigitsResources } from "./number-ryu-signatures.js";
 
@@ -37,6 +38,7 @@ const L_VRTZ = 23;
 const L_VMTZ = 24;
 const L_TIDX = 25;
 const L_PFCNT = 26;
+const L_SHORT_DECIMAL = 27;
 
 const MANT_MASK = (1n << 52n) - 1n;
 const EXP_MASK = 0x7ffn;
@@ -553,6 +555,7 @@ function emitSlowPath(): NeutralInstr[] {
 
 export function buildRyuDigitsBody(resources: RyuDigitsResources): NativeRyuBody {
   const body: NeutralInstr[] = [
+    ...returnShortDecimal(P_VALUE, L_SHORT_DECIMAL),
     // bits = reinterpret(value)
     { op: "local.get", index: P_VALUE },
     { op: "i64.reinterpret_f64" },
@@ -683,6 +686,7 @@ export function buildRyuDigitsBody(resources: RyuDigitsResources): NativeRyuBody
       { name: "vmtz", type: I32 },
       { name: "tidx", type: I32 },
       { name: "pfcnt", type: I32 },
+      ...SHORT_DECIMAL_LOCALS,
     ],
     body,
   };

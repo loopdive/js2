@@ -58,10 +58,10 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
 
 /**
  * (#7732) A Boolean of two f64s (`f64.eq`, `f64.ne`, `f64.ge`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`)
- * or (#8109) two i32s (`i32.eq`, `i32.ge_s`) into `result`.
+ * or (#8109) two i32s (`i32.eq`, `i32.ge_s`, `i32.lt_u`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq" | "i32.ge_s",
+  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq" | "i32.ge_s" | "i32.lt_u",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,

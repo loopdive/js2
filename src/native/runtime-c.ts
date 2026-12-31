@@ -103,6 +103,11 @@ ${threaded ? SHARED_GROW : ""}#define ACCESS(T)                                 
   INLINE void store_##T(u8 *at, T value) { memcpy(at, &value, sizeof value); }
 ACCESS(u8) ACCESS(u16) ACCESS(u32) ACCESS(u64)
 
+/* What a memory begins with, on whole pages of the program's file. Nothing else reads them there. */
+__attribute__((cold, noinline)) void js2_memory_image(u8 *at, const u8 *from, u64 length) {
+  if (memory_move(at, from, length)) memcpy(at, from, length);
+}
+
 /* Everything a program needs before its first instruction. */
 void js2_initialize(void);
 static void enter_module(memory *const *memories, u32 count, void (*initialize)(void)) {

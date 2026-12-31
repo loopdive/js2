@@ -34,23 +34,15 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack, type Proof } from "./operand-stack.js";
+import type { ProgramGlobal } from "./program-globals.js";
 import { type FieldLayout, load } from "./record-layout.js";
 import { canonicalNan, hostNumber, plainNan } from "./value-code.js";
 
-export interface LoweredGlobal {
-  readonly type: ValType;
-  readonly mutable: boolean;
-  readonly known?: Known;
-  readonly initial: number | bigint;
-  /** Reads the global; an immutable one is its value. */
-  readonly read: Instr;
-  readonly index: number;
-}
 /** What one module's functions share. */
 export interface FunctionModule extends ObjectModule {
   readonly allocating: AllocatingCode;
   readonly loopFields: LoopFields;
-  global(index: number): LoweredGlobal;
+  global(index: number): ProgramGlobal;
   /** The index a call names, and the declared signature of its function. */
   callee(handle: number): { readonly index: number; readonly signature: FuncTypeDef };
   /** The function type of the output that carries a declared signature. */

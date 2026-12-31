@@ -111,7 +111,7 @@ describe("WASI commands with an explicit selfSpawn grant", () => {
   it("returns a real child's status, isolated environment and separate streams", async () => {
     const [header, output, error, ended] = frames(await program(JSON.stringify(request)), command);
     expect(JSON.parse(header!)).toEqual({ pid: expect.any(Number), first: FIRST });
-    expect(JSON.parse(ended!)).toEqual({ status: 19, signal: null });
+    expect(JSON.parse(ended!)).toEqual({ status: 19, signal: null, leftInput: false });
     expect(output!.split("\0").sort()).toEqual(["", "JS2_WASI_EXEC_PATH=/bin/js2", "TEST=child"]);
     expect(error).toBe("!");
   });

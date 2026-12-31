@@ -152,10 +152,11 @@ process.exitCode = runCommand(binary, {
 
 With the WASI Node library this sets `process.execPath` and `process.argv[0]` to
 `/bin/js2`. When the build includes Node's `child_process`, the command can start
-itself by all functions of that module, as in
+itself by `spawn`, `execFile`, `fork` and their synchronous forms, as in
 `spawnSync(process.execPath, [process.argv[1], ...args])`: with pipes, `"ignore"`,
-`"inherit"` and for `fork` a channel for messages in JSON. Any other program is not found (`ENOENT`). This
-grant does not add modules to a build.
+`"inherit"` and for `fork` a channel for messages in JSON. Other descriptors than
+the first three are refused (`ENOTSUP`). Any other program is not found (`ENOENT`),
+the shell of `exec` included. This grant does not add modules to a build.
 
 The child receives its own arguments and guest environment, no preopened
 directories and no permission to start another copy. Its stdin is empty unless the
