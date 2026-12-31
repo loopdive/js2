@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The binary form that keys and certificates come in (DER, ITU-T X.690): a kind, a length, and the contents. */
-import { joined } from "./blocks.js";
+import { joined, together } from "./blocks.js";
 import { bytesOfNumber, numberOfBytes } from "./number-bytes.js";
 
 /** The first byte of each part. */
+export const BOOLEAN = 0x01;
 export const INTEGER = 0x02;
 const BITS = 0x03;
 const OCTETS = 0x04;
 const NOTHING = 0x05;
 const IDENTIFIER = 0x06;
 export const SEQUENCE = 0x30;
+const SET = 0x31;
 /** A part that only its number tells apart. */
 const numbered = (number: number): number => 0xa0 | number;
 
@@ -62,6 +64,11 @@ export class DerReader {
     return this.bytes.subarray(start, this.#at);
   }
 
+  /** What is inside the next part, whatever it is. */
+  contents(): Uint8Array {
+    return this.#contents(this.kind);
+  }
+
   /** Throws where a part is left that nobody asked for. */
   end(): void {
     if (this.kind !== undefined) throw new Error("more than expected");
@@ -70,12 +77,19 @@ export class DerReader {
   sequence(): DerReader {
     return new DerReader(this.#contents(SEQUENCE));
   }
+  set(): DerReader {
+    return new DerReader(this.#contents(SET));
+  }
   /** What is inside the part with that number. */
   numbered(number: number): DerReader {
     return new DerReader(this.#contents(numbered(number)));
   }
+  /** With the sign in the highest bit. */
+  integerBytes(): Uint8Array {
+    return this.#contents(INTEGER);
+  }
   integer(): bigint {
-    const bytes = this.#contents(INTEGER);
+    const bytes = this.integerBytes();
     if (bytes.length === 0 || bytes[0]! >= 0x80) throw new Error("negative number");
     return numberOfBytes(bytes);
   }
@@ -94,15 +108,12 @@ export class DerReader {
   }
 }
 
-function part(kind: number, contents: Uint8Array): Uint8Array<ArrayBuffer> {
+export function part(kind: number, contents: Uint8Array): Uint8Array<ArrayBuffer> {
   const { length } = contents;
   if (length < 0x80) return joined([kind, length], contents);
   const size = bytesOfNumber(BigInt(length));
   return joined(joined([kind, 0x80 | size.length], size), contents);
 }
-
-const together = (parts: readonly Uint8Array[]): Uint8Array =>
-  parts.reduce((all, next) => joined(all, next), new Uint8Array(0));
 
 export const sequence = (...parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> => part(SEQUENCE, together(parts));
 export const numberedPart = (number: number, ...parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> =>

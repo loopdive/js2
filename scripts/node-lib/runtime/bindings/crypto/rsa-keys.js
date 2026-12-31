@@ -6,7 +6,8 @@ const { failure } = library.internalBinding("crypto/bytes");
 const { digestIdentifier, nameOfIdentifier } = library.internalBinding("crypto/digest-identifiers");
 const { digestNamed } = library.internalBinding("crypto/digests");
 const { fromBase64, toBase64 } = library.internalBinding("crypto/key-texts");
-const { DerReader, identifier, integer, nothing, numberedPart, sequence } = library.internalBinding("cryptography/der");
+const { DerReader, bits, identifier, integer, nothing, numberedPart, sequence } =
+  library.internalBinding("cryptography/der");
 const { bitsOf, bytesOfNumber, numberOfBytes } = library.internalBinding("cryptography/number-bytes");
 
 const [RSA, RSA_PSS, MASK] = ["2a864886f70d010101", "2a864886f70d01010a", "2a864886f70d010108"];
@@ -40,8 +41,8 @@ function readRestrictions(reader) {
   return { hashAlgorithm, mgf1HashAlgorithm, saltLength };
 }
 
-function writeRestrictions({ hashAlgorithm, mgf1HashAlgorithm, saltLength }) {
-  const [hash, mask] = [hashAlgorithm, mgf1HashAlgorithm].map((name) => digestIdentifier(digestNamed(name)));
+function writeRestrictions({ hashAlgorithm, mgf1HashAlgorithm, saltLength }, ending) {
+  const [hash, mask] = [hashAlgorithm, mgf1HashAlgorithm].map((name) => digestIdentifier(digestNamed(name), ending));
   return sequence(
     ...(hashAlgorithm === "sha1" ? [] : [numberedPart(0, hash)]),
     ...(mgf1HashAlgorithm === "sha1" ? [] : [numberedPart(1, sequence(identifier(MASK), mask))]),
@@ -92,9 +93,16 @@ class RsaKey {
   get isPrivate() {
     return this.numbers.d !== undefined;
   }
+  #algorithm(digits, ending) {
+    if (this.type === "rsa") return sequence(identifier(digits), nothing());
+    return sequence(identifier(digits), ...(this.restrictions ? [writeRestrictions(this.restrictions, ending)] : []));
+  }
   algorithm() {
-    if (this.type === "rsa") return sequence(identifier(RSA), nothing());
-    return sequence(identifier(RSA_PSS), ...(this.restrictions ? [writeRestrictions(this.restrictions)] : []));
+    return this.#algorithm(this.type === "rsa" ? RSA : RSA_PSS);
+  }
+  /** The public document as TLS tells it: every key calls itself one of RSA, whatever it is restricted to. */
+  plainDocument() {
+    return sequence(this.#algorithm(RSA, []), bits(this.publicBytes()));
   }
   publicBytes() {
     const { n, e } = this.numbers;
@@ -128,4 +136,4 @@ class RsaKey {
   }
 }
 
-module.exports = { PADDING, RsaKey, RSA_IDENTIFIERS: [RSA, RSA_PSS] };
+module.exports = { PADDING, RsaKey, RSA_IDENTIFIERS: [RSA, RSA_PSS], readRestrictions };
