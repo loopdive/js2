@@ -2,7 +2,8 @@
 /**
  * Python's module `itertools`, written in Python without types (`generic.ts`): CPython's is in C. Each function asks for the
  * iterators of its arguments at once and is a generator from there on, so that nothing runs before the first value is
- * wanted. `Constant` is the type of an argument that the compiler has to know, as it decides how many values a tuple has;
+ * wanted. `Constant` is the type of an argument that is a constant where the compiler knows it, as a tuple then has one type
+ * for each value;
  * `_tuple(… for index in range(…))` is a tuple with an element for each `index`, which is a constant in its code.
  */
 export const ITERTOOLS = `
@@ -168,10 +169,12 @@ def _islice(source, start, stop, step):
         wanted = wanted + step if stop < 0 else min(wanted + step, stop)
         yield _current(source)
 
-def tee(iterable, /):
+def tee(iterable, n: Constant = 2, /):
+    if n < 0:
+        raise ValueError("n must be >= 0")
     source = iter(iterable)
     saved = _empty(source)
-    return _tee(source, saved), _tee(source, saved)
+    return _tuple(_tee(source, saved) for _ in range(n))
 
 def _tee(source, saved):
     place = 0
@@ -221,7 +224,10 @@ def _has_next(source, key, values, keys, state) -> bool:
     return True
 
 def combinations(iterable, r: Constant):
-    return _combinations(list(iterable), r)
+    pool = list(iterable)
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    return _combinations(pool, r)
 
 def _combinations(pool, r: Constant):
     size = len(pool)
@@ -239,11 +245,14 @@ def _combinations(pool, r: Constant):
                 places[place] = places[place - 1] + 1
 
 def combinations_with_replacement(iterable, r: Constant):
-    return _combinations_with_replacement(list(iterable), r)
+    pool = list(iterable)
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    return _combinations_with_replacement(pool, r)
 
 def _combinations_with_replacement(pool, r: Constant):
     size = len(pool)
-    if size > 0:
+    if size > 0 or r == 0:
         places = [0 for _ in range(r)]
         while True:
             yield _tuple(pool[places[index]] for index in range(r))
@@ -257,7 +266,12 @@ def _combinations_with_replacement(pool, r: Constant):
                 places[place] = next_place
 
 def permutations(iterable, r: Constant = None):
-    return _permutations(list(iterable), r)
+    pool = list(iterable)
+    if r is None:
+        return _permutations(pool, len(pool))
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    return _permutations(pool, r)
 
 def _permutations(pool, r: Constant):
     size = len(pool)
@@ -279,8 +293,24 @@ def _permutations(pool, r: Constant):
             other = size - cycles[last]
             places[last], places[other] = places[other], places[last]
 
+def batched(iterable, n, *, strict=False):
+    if n < 1:
+        raise ValueError("n must be at least one")
+    return _batched(iter(iterable), n, strict)
+
+def _batched(source, n, strict):
+    while _advance(source):
+        batch = [_current(source)]
+        while len(batch) < n and _advance(source):
+            batch.append(_current(source))
+        if strict and len(batch) != n:
+            raise ValueError("batched(): incomplete batch")
+        yield tuple(batch)
+
 def product(*iterables, repeat: Constant = 1):
-    lists = _tuple(list(iterables[index]) for index in range(len(iterables)))
+    if repeat < 0:
+        raise ValueError("repeat argument cannot be negative")
+    lists = _tuple((list(iterables[index]) if repeat != 0 else _empty(iterables[index])) for index in range(len(iterables)))
     return _product(_tuple(lists[index] for _ in range(repeat) for index in range(len(lists))))
 
 def _product(pools):

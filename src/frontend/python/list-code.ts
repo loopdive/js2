@@ -23,6 +23,18 @@ def insert(items, place, value) -> None:
     items[last] = value
 
 def index(items, value, start=0, stop=9007199254740991) -> int:
+    place = _place_of(items, value, start, stop)
+    if place < 0:
+        raise ValueError("list.index(x): x not in list")
+    return place
+
+def _index_in_tuple(items, value, start=0, stop=9007199254740991) -> int:
+    place = _place_of(items, value, start, stop)
+    if place < 0:
+        raise ValueError("tuple.index(x): x not in tuple")
+    return place
+
+def _place_of(items, value, start, stop) -> int:
     place = _bound(start, len(items))
     end = _bound(stop, len(items))
     # The comparison can run code that changes the list.
@@ -30,7 +42,7 @@ def index(items, value, start=0, stop=9007199254740991) -> int:
         if items[place] == value:
             return place
         place += 1
-    raise ValueError("list.index(x): x not in list")
+    return -1
 
 def count(items, value) -> int:
     number = 0
@@ -51,6 +63,10 @@ def clear(items) -> None:
 
 def copy(items):
     return items[:]
+
+def _text_as_tuple(items) -> str:
+    text = str(items)
+    return "(" + text[1:-1] + (",)" if len(items) == 1 else ")")
 
 def _stepped(items, start, stop, step):
     if step == 0:

@@ -258,6 +258,7 @@ export class NumberCopy extends LoopCopy {
         ];
       }
       default: {
+        if (this.plan.calls.has(instr)) return this.answeredCall(instr);
         const operation = dynamicOperationOf(instr);
         const [lhs, rhs] = operation?.operands.map((operand) => this.numbers.get(operand)) ?? [];
         if (!operation || lhs === undefined || rhs === undefined) return undefined;
@@ -267,6 +268,13 @@ export class NumberCopy extends LoopCopy {
           : [{ ...calculation, result: this.define(instr), resultType: instr.resultType }];
       }
     }
+  }
+
+  /** The call of a function that answers a Number in its box, and what is in it. */
+  private answeredCall(instr: IrInstr): IrInstr[] {
+    const [call, number] = [this.renamed(instr), this.fresh()];
+    this.numbers.set(instr.result!, number);
+    return [call, unboxedNumber(call.result!, number)];
   }
 
   private numberIf(instr: IrInstrIf, result: IrValueId): IrInstr {
