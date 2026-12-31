@@ -889,7 +889,7 @@ export function programDynamicContracts<Restart = never>(
   const retry = restart?.({ declarationValues, homeSites: sites });
   if (retry !== undefined) return retry;
   const sourceObjects = analyzeObjects?.() ?? {};
-  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, keepsConsoleMethods, needs } = sourceObjects;
+  const { sealedFacts, tableMemory, objectMethods, keepsStringMethods, needs } = sourceObjects;
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
   if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
@@ -899,11 +899,9 @@ export function programDynamicContracts<Restart = never>(
     sourceGoal,
     functionObjects,
     repeatedGlobals,
-    objectMethods?.keys,
+    sourceObjects,
     // A selected string or async projection resolves console.log itself, including its argument checks.
-    input.nativeStringOutputProjection || input.asyncFamilyProjection === "standalone-native"
-      ? undefined
-      : { keepsMethods: keepsConsoleMethods === true },
+    !input.nativeStringOutputProjection && input.asyncFamilyProjection !== "standalone-native",
   );
   const { globals, isolatedSymbolBinding } = absent;
   const { isPristineGlobal } = globals;
