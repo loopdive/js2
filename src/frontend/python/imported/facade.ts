@@ -117,6 +117,7 @@ class FacadeText {
     for (const name of module.defined) {
       const definition = module.definition(name)!;
       if (definition.kind === "class") {
+        if (definition.enumeration) refuse("an enum in a file that TypeScript imports is not supported", definition);
         const type = module.class(name)!;
         if (type.isForeign) this.foreignClassText(name, type);
         else this.classText(name, type);
