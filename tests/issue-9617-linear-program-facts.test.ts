@@ -4,11 +4,9 @@
 // place gets a record in one program, and in another also null and a record of a different type, which must still trap.
 import { describe, expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule } from "../src/ir/types.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr as Op } from "../src/wasm/model/neutral-instructions.js";
-import type { StartModule } from "../src/wasm/physical/started-module.js";
 import {
   constant,
   emitGc,
@@ -19,6 +17,7 @@ import {
   neutralModule,
   nullable,
   outcome,
+  runsNow,
 } from "./helpers/neutral-programs.js";
 
 const ANY: ValType = { kind: "eqref" };
@@ -286,16 +285,8 @@ describe("#9617 what reaches a place from elsewhere", () => {
 });
 
 describe("#9617 a program whose start ran while compiling", () => {
-  const start: StartModule = (module) => {
-    const binary = emitBinary({ ...createEmptyModule(), ...module });
-    try {
-      return { exports: instantiate(binary) as unknown as WebAssembly.Exports, size: binary.length };
-    } catch {
-      return undefined;
-    }
-  };
   /** The global begins with null. The start gives it a holder whose link `value` makes. */
-  const started = (value: Op[], run = start) => {
+  const started = (value: Op[], run = runsNow) => {
     const holder: Op[] = [
       { op: "global.get", index: KEPT },
       { op: "object.as", type: HOLDER },

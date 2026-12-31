@@ -52,6 +52,16 @@ export function declines(pass: ColumnStep, mod: NeutralModule): boolean {
 }
 export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(toGcModule(inColumns(program)));
 
+/** Runs the start of a program while it is compiled. */
+export const runsNow: StartModule = (module) => {
+  const binary = emitBinary({ ...createEmptyModule(), ...module });
+  try {
+    return { exports: instantiate(binary) as unknown as WebAssembly.Exports, size: binary.length };
+  } catch {
+    return undefined;
+  }
+};
+
 /** `program` as linear memory has it, with what the whole program shows (#9617). A start runs only if `start` runs it. */
 export const inLinearMemory = (program: NeutralModule, start: StartModule = () => undefined) =>
   gcProgram(unpacked(lowerToLinearMemory(program, { start, keepsPositions: true })));
