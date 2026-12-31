@@ -34,4 +34,6 @@ Acceptance: the same output as CPython 3.13 on both backends and with CPython's 
 
 ## Result
 
-- `tests/fixtures/python/enums.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10775-python-enum.test.ts` for the refusals, and 100 random programs: the same as CPython 3.13 on WasmGC, linear memory and with CPython's objects.
+- `tests/fixtures/python/enums.py`, which `tests/issue-9491-python-frontend.test.ts` runs, `tests/issue-10775-python-enum.test.ts` for the refusals, and 150 random programs: the same as CPython 3.13 on WasmGC, linear memory and with CPython's objects.
+- An independent review compared 175 more programs. Fixed: None in the place of a member (`plainOrNone` makes an optional number of it, so that everything behind it treats None as before), `json` with an `(int, Enum)`, `max` and `min`, an own `__lt__` beside `int`, a default of a dataclass from an enum further down, the name `mro`, `join` and the methods of texts. A place for an `int` or a `str` no longer takes the member of an enum whose text is not that of its value: it would print the value without saying so.
+- Fixed on the way: an instance that is None in a place of the type `C | int | None` raised a `TypeError`.

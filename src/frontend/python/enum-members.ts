@@ -2,10 +2,9 @@
 /** The members of an `Enum`: their names and values, by the text of the class. */
 import { refuse } from "./diagnostics.js";
 import { constantOf, intAt, intOf, keyOfConstant } from "./enum-values.js";
-import type { ClassDefinition, Expression, FunctionDefinition, Node } from "./syntax.js";
+import type { ClassDefinition, Expression, ExpressionOf, FunctionDefinition, Node } from "./syntax.js";
 import { writtenName } from "./written-code.js";
 
-export const MODULE = "enum";
 export const OFFERED = ["Enum", "IntEnum", "StrEnum", "auto", "unique"];
 
 type Kind = NonNullable<ClassDefinition["enumeration"]>;
@@ -19,12 +18,19 @@ const KINDS: ReadonlyMap<string, Kind> = new Map([
   ["StrEnum", { mixed: "str", showsValue: true }],
 ]);
 
+interface Member {
+  readonly owner: string;
+  readonly value: Expression;
+}
+
 export interface Enumeration {
   readonly definition: ClassDefinition;
   readonly kind: Kind;
   /** The value of each name; a second name for a value belongs to the member with the first one. */
-  readonly members: ReadonlyMap<string, { readonly owner: string; readonly value: Expression }>;
+  readonly members: ReadonlyMap<string, Member>;
 }
+
+type Members = Map<string, Member>;
 
 /** Undefined for a class that is no `Enum`. */
 export function enumerationOf(
@@ -37,29 +43,31 @@ export function enumerationOf(
   if (!kind) return refuse("these bases of an enum are not supported", definition);
   const others = (definition.decorators ?? []).filter((each) => imported.get(writtenName(each)) !== "unique");
   const isUnique = others.length < (definition.decorators?.length ?? 0);
-  const members = new Map<string, { owner: string; value: Expression }>();
-  const owners = new Map<string, string>();
+  const members: Members = new Map();
   for (const statement of definition.body ?? []) {
     if (statement.kind === "function") checkMethod(statement, kind);
     if (statement.kind === "declaration") refuse("a declaration in an enum is not supported", statement);
     if (statement.kind !== "assign") continue;
     const { target, also, value: written } = statement;
     if (target.kind !== "name" || also) return refuse("each member of an enum needs an assignment", statement);
-    const { name } = target;
-    if (name.startsWith("__") || /^_.*_$/.test(name)) refuse(`the name '${name}' in an enum is not supported`, target);
-    if (members.has(name)) refuse(`'${name}' is defined twice`, target);
     const isAuto = written.kind === "call" && imported.get(writtenName(written.callee)) === "auto";
     const value = isAuto
-      ? automatic(name, kind, [...members.values()], written)
+      ? automatic(target.name, kind, [...members.values()], written)
       : constantOf(written, (other) => members.get(other)?.value);
     requireFitting(value, kind, written);
-    const key = keyOfConstant(value);
-    const owner = owners.get(key) ?? name;
-    if (owner !== name && isUnique) refuse(`duplicate values found in the enum: ${name} -> ${owner}`, target);
-    owners.set(key, owner);
-    members.set(name, { owner, value });
+    addMember(members, target, value, isUnique);
   }
   return { definition: { ...definition, decorators: others }, kind, members };
+}
+
+function addMember(members: Members, target: ExpressionOf<"name">, value: Expression, isUnique: boolean): void {
+  const { name } = target;
+  if (/^(__.*|_.*_|mro)$/.test(name)) refuse(`the name '${name}' in an enum is not supported`, target);
+  if (members.has(name)) refuse(`'${name}' is defined twice`, target);
+  const key = keyOfConstant(value);
+  const owner = [...members].find(([, member]) => keyOfConstant(member.value) === key)?.[0] ?? name;
+  if (owner !== name && isUnique) refuse(`duplicate values found in the enum: ${name} -> ${owner}`, target);
+  members.set(name, { owner, value });
 }
 
 function requireFitting(value: Expression, { mixed }: Kind, at: Node): void {
@@ -67,9 +75,11 @@ function requireFitting(value: Expression, { mixed }: Kind, at: Node): void {
   if (!isFitting) refuse(`the value of this member has to be of type ${mixed}`, at);
 }
 
-function checkMethod(method: FunctionDefinition, { showsValue }: Kind): void {
+/** What a number or a text does by itself would come before most of the methods with such a name. */
+function checkMethod(method: FunctionDefinition, { mixed, showsValue }: Kind): void {
   const { name } = method;
-  const isRefused = ["__init__", "__eq__"].includes(name) || (showsValue && ["__str__", "__repr__"].includes(name));
+  const isShown = ["__str__", "__repr__"].includes(name);
+  const isRefused = isShown ? showsValue : mixed ? name.startsWith("__") : ["__init__", "__eq__"].includes(name);
   if (isRefused || /^_[^_].*_$/.test(name)) refuse(`the method '${name}' in an enum is not supported`, method);
 }
 

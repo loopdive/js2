@@ -4,9 +4,11 @@
  * itself as a list, a search or such a variable. All of this happens before any type is known.
  */
 import { refuse } from "./diagnostics.js";
-import { type Enumeration, enumerationOf, MODULE, OFFERED } from "./enum-members.js";
+import { type Enumeration, enumerationOf, OFFERED } from "./enum-members.js";
 import { findName, listName, lookUpName, memberName, Uses } from "./enum-uses.js";
 import { typeOfAll, writtenConstant } from "./enum-values.js";
+import { ENUM_MODULE } from "./library.js";
+import { expressionsIn } from "./names.js";
 import type { Statement } from "./syntax.js";
 import { codeAt, importedFrom } from "./written-code.js";
 
@@ -57,7 +59,7 @@ ${others.join("\n")}
 
 /** `statements` with other code for each `Enum` and for what uses it. */
 export function withEnums(statements: readonly Statement[]): readonly Statement[] {
-  const imported = importedFrom(statements, MODULE, OFFERED);
+  const imported = importedFrom(statements, ENUM_MODULE, OFFERED);
   if (!imported.size) return statements;
   const enums = new Map<string, Enumeration>();
   for (const statement of statements)
@@ -65,15 +67,31 @@ export function withEnums(statements: readonly Statement[]): readonly Statement[
       const found = enumerationOf(statement, imported);
       if (found && enums.has(statement.name)) refuse(`'${statement.name}' is defined twice`, statement);
       if (found) enums.set(statement.name, found);
-    } else if (statement.kind === "from" && statement.module === MODULE)
+    } else if (statement.kind === "from" && statement.module === ENUM_MODULE)
       for (const { name, position } of statement.names)
-        if (!OFFERED.includes(name)) refuse(`${MODULE}.${name} is not supported`, { position });
+        if (!OFFERED.includes(name)) refuse(`${ENUM_MODULE}.${name} is not supported`, { position });
+  requireOrder(statements, enums);
   const uses = new Uses(enums);
   return statements.flatMap((statement): readonly Statement[] => {
-    if ((statement.kind === "from" || statement.kind === "import") && statement.module === MODULE) return [];
+    if ((statement.kind === "from" || statement.kind === "import") && statement.module === ENUM_MODULE) return [];
     const found = statement.kind === "class" && enums.get(statement.name);
     return found ? madeOf(found, uses) : [uses.in(statement)];
   });
+}
+
+/** Python calculates a default where the definition stands. */
+function requireOrder(statements: readonly Statement[], enums: ReadonlyMap<string, Enumeration>): void {
+  const later = new Set(enums.keys());
+  for (const statement of statements) {
+    if (statement.kind !== "function" && statement.kind !== "class") continue;
+    const parameters =
+      statement.kind === "function" ? statement.parameters : statement.methods.flatMap((each) => each.parameters);
+    const fields = statement.kind === "class" ? (statement.body ?? []).filter((each) => each.kind !== "function") : [];
+    for (const { object } of expressionsIn([parameters, fields], "attribute"))
+      if (object.kind === "name" && later.has(object.name))
+        refuse(`the name '${object.name}' is not defined yet`, object);
+    later.delete(statement.name);
+  }
 }
 
 /** The class, its members and the functions that search them. */

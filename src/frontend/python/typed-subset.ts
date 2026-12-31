@@ -62,7 +62,7 @@ function refuseDecorators({
 function isConstant(value: Expression): boolean {
   if (value.kind === "tuple") return !value.elements.length;
   if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
-  // The variable of an enum's member (`enums.ts`).
+  // No program can write such a name: it is the variable of an enum's member (`enums.ts`).
   if (value.kind === "name") return value.name.includes(".");
   return ["int", "float", "bool", "str", "bytes", "none"].includes(value.kind);
 }

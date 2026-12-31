@@ -3,18 +3,34 @@
 import { refuse } from "./diagnostics.js";
 import type { Enumeration } from "./enum-members.js";
 import { namesIn } from "./names.js";
-import type { Expression, ExpressionOf, Node, Parameter } from "./syntax.js";
+import type { Expression, ExpressionOf, Handler, ImportedNames, Node } from "./syntax.js";
 
 /** No program can write these names. */
 export const memberName = (type: string, member: string): string => `${type}.${member}`;
-export const listName = (type: string): string => `_<members of ${type}>`;
-export const findName = (type: string): string => `_<${type} by value>`;
-export const lookUpName = (type: string): string => `_<${type} by name>`;
+export const listName = (type: string): string => `all of ${type}`;
+export const findName = (type: string): string => `${type} by value`;
+export const lookUpName = (type: string): string => `${type} by name`;
 
 /** The functions that take the members of a class one after the other. */
 const TAKING_ALL: ReadonlySet<string> = new Set(
-  "enumerate filter frozenset iter len list map max min reversed set sorted sum tuple zip".split(" "),
+  "all any Counter deque enumerate filter frozenset iter len list map max min reversed set sorted sum tuple zip".split(
+    " ",
+  ),
 );
+
+/** The same for methods of texts and lists. */
+const METHODS_TAKING_ALL: ReadonlySet<string> = new Set(["extend", "join"]);
+
+/** What in the syntax gives a name a meaning: targets, parameters, definitions, `except … as` and imports. */
+interface Bindings {
+  readonly kind?: string;
+  readonly name?: unknown;
+  readonly target?: Expression;
+  readonly targets?: readonly Expression[];
+  readonly also?: readonly Expression[];
+  readonly handlers?: readonly Handler[];
+  readonly names?: ImportedNames["names"];
+}
 
 /** The code of the program, in which the names of enums get another meaning. */
 export class Uses {
@@ -92,24 +108,25 @@ export class Uses {
         refuse(`${found.definition.name}() takes the value of a member alone`, node);
       return call(findName(found.definition.name), args);
     }
-    if (callee.kind !== "name" || !TAKING_ALL.has(callee.name)) return undefined;
-    return { ...node, args: args.map((each) => this.asList(each)), keywords: this.in(keywords) };
+    const takesAll =
+      (callee.kind === "name" && TAKING_ALL.has(callee.name)) ||
+      (callee.kind === "attribute" && METHODS_TAKING_ALL.has(callee.name));
+    return takesAll
+      ? { ...node, callee: this.in(callee), args: args.map((each) => this.asList(each)), keywords: this.in(keywords) }
+      : undefined;
   }
 
   /** The name of an enum has no other meaning anywhere, and nothing changes its members. */
-  private checkNames(part: object): void {
-    const { target, targets, also } = part as { [K in "target" | "targets" | "also"]?: Expression | Expression[] };
-    const taken = [target, targets, also].flat().filter((each) => each !== undefined);
+  private checkNames(part: Bindings): void {
+    const taken = [part.target, part.targets, part.also].flat().filter((each) => each !== undefined);
     for (const each of taken) {
       if (each.kind === "attribute" && this.named(each.object)) refuse("an enum cannot be changed", each);
       for (const name of namesIn(each)) this.requireFree(name, each);
     }
-    if (!("standard" in part)) return;
-    const { name, standard, position } = part as Parameter;
-    this.requireFree(name, { position });
-    const found = standard?.kind === "attribute" ? this.named(standard.object) : undefined;
-    if (found && found.definition.position.line > position.line)
-      refuse(`the name '${found.definition.name}' is not defined yet`, standard!);
+    const isBinding = "standard" in part || part.kind === "function" || part.kind === "class";
+    if (isBinding) this.requireFree(part.name as string, part as Node);
+    for (const { name, position } of part.handlers ?? []) if (name) this.requireFree(name, { position });
+    for (const { local, position } of (part.kind === "from" && part.names) || []) this.requireFree(local, { position });
   }
 
   private requireFree(name: string, at: Node): void {

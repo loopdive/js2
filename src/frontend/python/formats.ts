@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Texts with values in a format, by the code of `format-code.ts`: f-strings, `str.format`, `%`. */
-import { isInstance } from "./classes.js";
+import { checked, isInstanceValue } from "./instances.js";
 import { plain } from "./mixed-members.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { textConstant } from "./constants.js";
@@ -53,9 +53,10 @@ export function formattedText(
 
 /** What the format of `value` is about: for the member of an enum its text, or the value that `format` shows for it. */
 function formatted(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const { showsValue } = (isInstance(value.type) && value.type.definition.enumeration) || {};
-  if (showsValue === undefined) return value;
-  return showsValue ? plain(body, value) : text(textOf(body, value, at));
+  const kind = isInstanceValue(value) && value.type.definition.enumeration;
+  if (!kind) return value;
+  if (kind.showsValue) return plain(body, value);
+  return text(textOf(body, checked(body, value, "_none_not_expected", `${value.type}`), at));
 }
 
 /** The values that the format of `part` has inside. */

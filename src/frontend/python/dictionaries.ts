@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Dictionaries: what their types are and how they are made. What they do is Python code (`dictionary-code.ts`). */
-import { askedPlainly } from "./mixed-members.js";
+import { plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
@@ -16,7 +16,7 @@ import { isInstance } from "./classes.js";
 import { type InstanceValue, readField } from "./instances.js";
 import { isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { eachArm, heldBy, isUnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnionValue, sought } from "./unions.js";
 import type { CollectionType } from "./collection-type.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType, type TupleValue } from "./tuples.js";
@@ -214,8 +214,12 @@ const SHOWING: Readonly<Record<DictName, string>> = {
 };
 
 /** `dict[key]` */
-export const itemOf = (body: PythonBody, dict: DictValue, key: PythonValue, at: Node): PythonValue =>
-  askDict(body, READING[dict.type.name], [dict, keyFor(body, dict, key, at)], at);
+export function itemOf(body: PythonBody, dict: DictValue, given: PythonValue, at: Node): PythonValue {
+  const { name } = dict.type;
+  // A missing key becomes one of the `defaultdict`.
+  const key = name === "defaultdict" ? given : sought(body, dict.type.keyType, given);
+  return askDict(body, READING[name], [dict, keyFor(body, dict, key, at)], at);
+}
 
 export const textOfDict = (body: PythonBody, dict: DictValue, at: Node): PythonValue =>
   askDict(body, SHOWING[dict.type.name], [dict], at);
@@ -261,19 +265,9 @@ export const hashOfOptional = (
     () => intConstant(body, HASH_OF_NONE).id,
   );
 
-/** The member of an `IntEnum` or a `StrEnum` has the one of its value; undefined for other values. */
-export function hashOfMember(
-  body: PythonBody,
-  key: PythonValue,
-  hash: (inside: PythonValue) => PythonValue,
-): PythonValue | undefined {
-  const ofNone = (): IrValueId => intConstant(body, HASH_OF_NONE).id;
-  const id = askedPlainly(body, key, (inside) => hash(inside).id, "int", ofNone);
-  return id && { type: "int", id };
-}
-
 /** Equal values have the same one, also those of two types. */
-export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
+export function hashOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const key = plainOrNone(body, given);
   if (isTupleValue(key)) {
     const element = elementsOf(body, key);
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));
@@ -285,8 +279,6 @@ export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValu
   if (key.type === INTEGER) return hashOfInteger(body, key, (short) => hashOf(body, short, at));
   if (key.type === "str") return body.callPrelude("_text_hash", key);
   if (key.type === "float") return body.callPrelude("_number_hash", key);
-  const ofMember = hashOfMember(body, key, (inside) => hashOf(body, inside, at));
-  if (ofMember) return ofMember;
   if (isInstance(key.type)) return body.callLibrary(DICTIONARIES_MODULE, "_hash_of_instance", [key], at)!;
   // What is left has the type frozenset.
   if (key.type !== "int" && key.type !== "bool") return body.callLibrary(SETS_MODULE, "_hash_of_all", [key], at)!;

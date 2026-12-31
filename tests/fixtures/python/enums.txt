@@ -23,3 +23,14 @@ read <Mode.Read: 'read'> readx w! READ  read 4
 Kind.A <Kind.A: 'a'> ax True   Kind.A True True b
 a <Shown.A: 'a'>   a 1
 {"level": 10, "mode": "w"}
+True False True False False False False
+none True False
+True
+no index
+True False True True True True True
+one True True
+False
+6
+{"x": 2, "w": "a"} {"1": ["up"]}
+True ['a', 'a'] up-down a-bb
+Amount.TWO down True 5

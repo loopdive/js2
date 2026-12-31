@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's strings and lists: their length, their elements, and the text of every value. */
-import { askedPlainly, plain } from "./mixed-members.js";
+import { plain, plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
@@ -141,7 +141,7 @@ export function unpacked(body: PythonBody, given: PythonValue, count: number, at
 
 /** `value` as a bound of a slice, which can lie anywhere behind the end. */
 export function sliceBound(body: PythonBody, value: PythonValue, at: Node): PythonValue {
-  const bound = clampedInteger(body, adapted(body, value, "int"), at);
+  const bound = clampedInteger(body, adapted(body, plain(body, value), "int"), at);
   return bound.type === "int" ? bound : refuse(`an index has to be an int, not ${bound.type}`, at);
 }
 
@@ -246,13 +246,13 @@ export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonVal
   };
 }
 
-export function truth(body: PythonBody, value: PythonValue): IrValueId {
+export function truth(body: PythonBody, given: PythonValue): IrValueId {
+  const value = plainOrNone(body, given);
   if (value.type === "bool") return value.id;
   if (value.type === OBJECT) return truthOfObject(body, value);
   // The NaN of a long integer is not 0 either.
   const { builder } = body;
-  if (isInstanceValue(value))
-    return askedPlainly(body, value, (inside) => truth(body, inside)) ?? isNotNone(body, value);
+  if (isInstanceValue(value)) return isNotNone(body, value);
   if (isOptionalValue(value)) {
     const no = (): IrValueId => truthConstant(body, false).id;
     return mapped(body, value, "bool", (inside) => truth(body, inside), no).id;

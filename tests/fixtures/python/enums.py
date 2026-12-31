@@ -123,3 +123,38 @@ print(Mode.Read, repr(Mode.Read), Mode.Read + "x", shout(Mode.WRITE), Mode.Read.
 print(Kind.A, repr(Kind.A), Kind.A + "x", Kind.B == "bb", f"{Kind.A:>8}", Kind.A < Kind.B, "b" in Kind.B, Kind.B[0])
 print(Shown.A, repr(Shown.A), f"{Shown.A:>3}", {"a": 1}[Shown.A])
 print(json.dumps({"level": Level.HIGH, "mode": Mode.WRITE}))
+
+
+# None in the place of a member, and members where a number or a text is needed.
+class Amount(int, Enum):
+    ONE = 1
+    TWO = 2
+
+
+class Word(str, Enum):
+    A = "a"
+    B = "bb"
+
+
+class Way(StrEnum):
+    UP = "up"
+    DOWN = "down"
+
+
+def compare(a: Amount | None, b: int | None, way: Way | None, mood: str | None) -> None:
+    print(a == b, b != a, way == mood, bool(a), a in [1, 2], a in {1: 2}, a in (1, 5))
+    names: dict[int | None, str] = {None: "none", 1: "one"}
+    print(names[b], (a, 1) == (b, 1), way in ["up"])
+    wide: Way | int | None = way
+    print(wide is None)
+    try:
+        print([5, 6, 7][a])
+    except TypeError:
+        print("no index")
+
+
+compare(None, None, None, None)
+compare(Amount.ONE, 1, Way.UP, "up")
+print(json.dumps({"x": Amount.TWO, "w": Word.A}), json.dumps({Amount.ONE: [Way.UP]}))
+print("abba".startswith(Word.A), "abba".split(Word.B), "-".join(Way), "-".join(Word))
+print(max(Amount.ONE, Amount.TWO), min(Way), any(Amount), [4, 5, 6].pop(Amount.ONE))

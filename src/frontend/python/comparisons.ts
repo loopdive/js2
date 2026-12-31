@@ -13,7 +13,7 @@ import { type InstanceValue, isInstanceValue, isNotNone, isPresent, isSame, pres
 import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
-import { askedPlainly, mixedType, plain } from "./mixed-members.js";
+import { isMixed, mixedType, plain, plainOrNone } from "./mixed-members.js";
 import { raiseForOperator, required, requiredForOperator } from "./operands.js";
 import {
   isMissing,
@@ -25,7 +25,7 @@ import {
   withoutNothing,
 } from "./optionals.js";
 import { alikeTuples } from "./tuple-operations.js";
-import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { canHold, eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { areSame, askDict, isDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
@@ -108,10 +108,8 @@ function equal(
       isNegated,
       (body.module.origin === "program" ? equalInstances : equalInside)(body, left, { ...right, type: left.type }, at),
     );
-  const same =
-    askedPlainly(body, left, (inside) => equal(body, "==", inside, right, at)) ??
-    askedPlainly(body, right, (inside) => equal(body, "==", left, inside, at));
-  if (same) return unless(body, isNegated, same);
+  if (isMixed(left) || isMixed(right))
+    return equal(body, operator, plainOrNone(body, left), plainOrNone(body, right), at);
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   const tuples = alikeTuples(body, left, right);
   if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
@@ -143,10 +141,6 @@ function inOrder(
   second: PythonValue,
   at: Expression,
 ): IrValueId {
-  if (isInstanceValue(first) && first.type === second.type) {
-    const own = ordered(body, operator, first, { ...second, type: first.type }, at);
-    if (own) return own;
-  }
   if (hasAny(first, second)) return askAny(body, ORDERS[operator], [first, second], at).id;
   const [left, right] = requiredForOperator(body, "_no_order", operator, [first, second], at);
   if (isNumber(left) && isNumber(right)) return comparedExactly(body, operator, left, right, at);
@@ -167,6 +161,8 @@ function inOrder(
     const orSame = truthConstant(body, operator.length === 2);
     return body.callLibrary(ITERABLES_MODULE, "_is_before", [less, more, orSame], at)!.id;
   }
+  if (isInstanceValue(left) && left.type === right.type)
+    return ordered(body, operator, left, { ...right, type: left.type }, at) ?? refused(operator, left, right, at);
   return refused(operator, left, right, at);
 }
 
@@ -176,12 +172,15 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const value =
-    isDict(type) || isList(type) || isDequeValue(container)
-      ? heldBy(body, type, 0, given)
-      : type === "str"
-        ? plain(body, given)
-        : given;
+  if (type === "str" && isMixed(given)) return contains(body, container, plain(body, given), at);
+  const holds = isDict(type) || isList(type) || isDequeValue(container);
+  if (holds && isMixed(given) && !canHold(partsOf(type)[0]!, given.type)) {
+    const inside = (value: PythonValue): IrValueId => contains(body, container, value, at);
+    const member = plainOrNone(body, given);
+    if (!isOptionalValue(member) || isOptional(partsOf(type)[0]!)) return inside(member);
+    return mapped(body, member, "bool", inside, () => truthConstant(body, false).id).id;
+  }
+  const value = holds ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element) {
@@ -226,7 +225,10 @@ function setContains(body: PythonBody, set: SetValue, given: PythonValue, at: Ex
 }
 
 function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {
-  const missing = (): IrValueId => (isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id);
+  const missing = (): IrValueId => {
+    if (isInstanceValue(right)) return unless(body, true, isNotNone(body, right));
+    return isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id;
+  };
   return mapped(body, left, "bool", (inside) => equalElements(body, inside, right, at), missing).id;
 }
 
