@@ -10,6 +10,29 @@ test("the pinned compiler produces Build 418's diagnostic summary and emitted JS
   assert(text.includes("export var Level39;"));
 });
 
+test(
+  "Bun AOT checks and emits the same complete TypeScript program as Node",
+  {
+    skip: process.env.JS2_TEST_BUN_AOT !== "1",
+    timeout: 240000,
+  },
+  async (t) => {
+    const { buildBunAot } = await import("./run.mjs");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "js2-bun-aot-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const { text } = reference();
+    const build = buildBunAot(dir);
+    const row = checked(execFileSync(join(dir, "bun-aot"), [], { timeout: 60000 }), false, text);
+    assert.equal(row.version, build.bunVersion);
+    assert.equal(row.chars, 21738);
+    t.diagnostic(JSON.stringify(build));
+  },
+);
+
 test("native answers include every UTF-16 code unit and all eight warm calls", () => {
   const original = "A🌐Z";
   const times = [90, 30, 20, 10, 1, 2, 3, 4, 5, 6, 7, 8];
