@@ -45,4 +45,20 @@ EarleyBoyer took about 100 ms per run, V8 5 to 7 ms (2026-12-31, main with #1070
 
 ## Result
 
-RESULT
+EarleyBoyer, CPU time per run, both builds from main 0be6ce4ef9 and measured in turns on a busy box (2026-12-31):
+
+| | main | here | V8 |
+| --- | --- | --- | --- |
+| least | 108.6 ms | 13.1 ms | about 6 ms |
+| median | 127.4 ms | 17.0 ms | |
+| module | 588 KB | 337 KB | |
+| compile | 70 s | 51 s | |
+
+Richards, RayTrace, Splay, NavierStokes and Box2D keep their bytes. Crypto and DeltaBlue get a few more direct calls and
+no measurable change (4.58 to 3.76 ms and 214 to 200 µs at the least, within the noise of that run).
+
+Five programs of #9454, in which a method is deleted, replaced by undefined or never stored, were ordinary calls and are
+direct behind the test now, with the answers of the engine. Their rows moved in that test file.
+
+Left in EarleyBoyer: reads of `[symbol, null]` lists through the general read, `x !== false`, the realm check at each
+global, the closures local to Earley's functions, and `sc_list`, which looks at `arguments`.
