@@ -122,11 +122,13 @@ export class ProgramFlow implements Machine {
     keysAt: BuiltIns["keysAt"],
     refine: (node: ts.Node, value: Known) => Known,
     private readonly isScript: boolean,
+    /** (#9591) An access in the program's own code finds no built-in under a key that it does not spell (#9190). An audit asks itself. */
+    private readonly guardsKeys: boolean,
     readonly limit: CallLimit,
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
-    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit);
+    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit, guardsKeys);
     this.at = source;
     this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -194,6 +196,16 @@ export class ProgramFlow implements Machine {
     return this.leadingKeys.canBe("__proto__");
   }
 
+  /** Whether an object can have a property `__proto__` of its own, got under a key that the file does not spell. */
+  #canBeOwn(): boolean {
+    return this.guardsKeys || this.#canBePrototype(ANY);
+  }
+
+  /** A function of the language, or code outside, uses the key. */
+  #noteUnguarded(key: Key): void {
+    if (key === ANY) this.leadingKeys.useUnguarded();
+  }
+
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
@@ -204,10 +216,17 @@ export class ProgramFlow implements Machine {
   // ── Properties ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known {
+    this.#noteUnguarded(key);
+    return this.accessed(of, key, at, self);
+  }
+
+  /** What an access in the program's own code finds. */
+  accessed(of: Known, key: Key, at: ts.Node, self?: Known): Known {
     return this.#lookUp(of, key, at, UNDEFINED, self);
   }
 
   stored(of: Known, key: Key, at: ts.Node, self?: Known): Known {
+    this.#noteUnguarded(key);
     return this.#lookUp(of, key, at, NONE, self);
   }
 
@@ -253,7 +272,7 @@ export class ProgramFlow implements Machine {
       if (key === "__proto__") {
         found.add(this.#above(type, at));
         if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
-        if (typeof type !== "string" && this.#canBePrototype(ANY)) type.read(ANY, runOn(only(type)), found, absent);
+        if (typeof type !== "string" && this.#canBeOwn()) type.read(ANY, runOn(only(type)), found, absent);
         continue;
       }
       if (typeof type !== "string" && typeof key !== "string")
@@ -326,8 +345,11 @@ export class ProgramFlow implements Machine {
 
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    if (!access) this.#noteUnguarded(key);
     const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
     this.#put(into, key, value, runOn, access);
+    // Where it is a property like any other, a guarded read finds it under a key that the file does not spell.
+    if (key === "__proto__" && this.guardsKeys) this.define(into, ANY, value);
   }
 
   /** The same for a property that code or the language creates, which runs no setter. */
@@ -351,7 +373,7 @@ export class ProgramFlow implements Machine {
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
       if (key !== "__proto__") object.store(key, value, runOn?.(self), access);
-      else if (runOn && this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
+      else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
@@ -367,6 +389,7 @@ export class ProgramFlow implements Machine {
     if (object.isBuiltIn && !this.audit && this.#canBePrototype(ANY)) this.outside.handOutLoose(value);
   }
 
+  /** The objects get an accessor. */
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void {
     if (accessor === "get") this.builtIns.noteGetter(key, fn);
     const places = this.outside.changed(into, key);
@@ -509,16 +532,17 @@ export class ProgramFlow implements Machine {
       const self = only(type);
       // (#9859) `globalThis.f()` hands the global object to nobody who does not have it.
       const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
-      return this.call(this.read(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
+      return this.call(this.accessed(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
     });
-    if (of.open && isPrivate(key)) results.push(this.call(this.read(openPart(of), key, at), openPart(of), args, at));
+    if (of.open && isPrivate(key))
+      results.push(this.call(this.accessed(openPart(of), key, at), openPart(of), args, at));
     else if (of.open) {
       this.audit?.reportMethod(of, key, at);
       results.push(this.call(this.audit?.propertyOf(of, key) ?? openPart(of), NONE, args, at));
       // It may be an array, a Map or a Set that was handed out, and then it is no function.
       const handedOut: Known = { types: NONE.types, open: { ...of.open, from: of.open.from & ~From.method } };
       for (const owner of key === ANY && this.audit ? ["Array"] : CONTAINERS)
-        this.call(this.read(this.builtIns.prototype(owner), key, at), handedOut, args, at);
+        this.call(this.accessed(this.builtIns.prototype(owner), key, at), handedOut, args, at);
       if (this.audit) results.push(this.outside.sharedUnder(INDEX));
     }
     return join(...results);

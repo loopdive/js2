@@ -9,14 +9,28 @@ import { optimizeBinaryAsync } from "../../src/optimize.ts";
 import { compileMulti, requiredPreparedAbortBodies } from "../../src/test262/test262-prepared-entry.ts";
 
 export const DEMO = resolve(import.meta.dirname, "../../website/public/demos/module-sandbox");
-const ENTRY = "app.js";
-export const SOURCES: Readonly<Record<string, string>> = Object.fromEntries(
-  ["payments.js", "report.js", ENTRY].map((file) => [file, readFileSync(join(DEMO, "program", file), "utf8")]),
-);
-/** The app's functions, in the order of the source: a box numbers its exports in this order. */
-export const EXPORTS = [...SOURCES[ENTRY]!.matchAll(/^export function (\w+)\((\w*)\)/gm)].map(
-  ([, name, parameter]) => ({ name: name!, arity: parameter ? 1 : 0 }),
-);
+
+export interface Program {
+  readonly sources: Readonly<Record<string, string>>;
+  readonly entry: string;
+  /** The functions of the entry, in the order of the source: a box numbers its exports in this order. */
+  readonly exports: readonly { readonly name: string; readonly arity: number }[];
+}
+
+/** The program in `folder` whose last file is the entry. */
+function programIn(folder: string, files: readonly string[]): Program {
+  const sources = Object.fromEntries(files.map((file) => [file, readFileSync(join(DEMO, folder, file), "utf8")]));
+  const entry = files.at(-1)!;
+  const exports = [...sources[entry]!.matchAll(/^export function (\w+)\((\w*)\)/gm)].map(([, name, parameter]) => ({
+    name: name!,
+    arity: parameter ? 1 : 0,
+  }));
+  return { sources, entry, exports };
+}
+
+export const APP = programIn("program", ["payments.js", "report.js", "app.js"]);
+/** One loop for each kind of accessor. */
+export const ACCESSORS = programIn("accessors", ["store.js", "reader.js"]);
 
 async function compile(files: Record<string, string>, entry: string): Promise<Uint8Array> {
   const result = await compileMulti(files, entry, {
@@ -42,11 +56,12 @@ async function optimize(binary: Uint8Array): Promise<Uint8Array> {
 }
 
 /** Each file in a box of its own. */
-export const compileBoxes = (): Promise<IsolatedProgram> => compileIsolated(SOURCES, ENTRY, { compile, optimize });
+export const compileBoxes = ({ sources, entry }: Program): Promise<IsolatedProgram> =>
+  compileIsolated(sources, entry, { compile, optimize });
 
 /** All files in one memory. `named` is the module before wasm-opt, with the names of its functions. */
-export async function compileMerged(): Promise<{ binary: Uint8Array; named: Uint8Array }> {
-  const { files, entry } = typedEntryProgram(SOURCES[ENTRY]!, EXPORTS, ENTRY);
-  const named = await compile({ ...SOURCES, ...files }, entry);
+export async function compileMerged(program: Program): Promise<{ binary: Uint8Array; named: Uint8Array }> {
+  const { files, entry } = typedEntryProgram(program.sources[program.entry]!, program.exports, program.entry);
+  const named = await compile({ ...program.sources, ...files }, entry);
   return { binary: await optimize(named), named };
 }

@@ -118,7 +118,17 @@ export class Evaluation {
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>
       this.#keys(at && placedArgument(at, index), value);
-    this.flow = new ProgramFlow(entry, modules, this.valueOf, keysAt, refine, isScript, limit, audit);
+    this.flow = new ProgramFlow(
+      entry,
+      modules,
+      this.valueOf,
+      keysAt,
+      refine,
+      isScript,
+      guardsKeys && !audit,
+      limit,
+      audit,
+    );
     this.names = names(this.flow);
     this.tested = new TestedValues(this.names.prior, (name) => this.names.onlyDeclarationOf(this.symbolOf(name), name));
     this.definitions = new Definitions(this, checker);
@@ -536,7 +546,7 @@ export class Evaluation {
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     // All symbols are one key, so that another can be there than the one that is read.
     const absent = keys.includes(SYMBOL) ? UNDEFINED : NONE;
-    return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
+    return join(absent, ...keys.map((key) => this.flow.accessed(of, key, at, self)));
   }
 
   #call(node: ts.CallExpression): Known {

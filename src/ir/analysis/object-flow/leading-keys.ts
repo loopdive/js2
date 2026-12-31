@@ -85,12 +85,17 @@ export class LeadingKeys {
   readonly #given: Record<Reach, Set<LeadingKey>> = { all: new Set(), JSON: new Set(), open: new Set() };
   readonly #changed: Fact;
   #parsesJson = false;
+  #isUnguarded = false;
 
-  /** `followsTexts`: not in an audit, which asks for itself which keys lead on. */
+  /**
+   * `followsTexts`: not in an audit, which asks for itself which keys lead on. (#9591) `guardsKeys`: an access in the
+   * program's own code finds none of the language's objects under a key that it does not spell (#9190).
+   */
   constructor(
     growth: Growth,
     private readonly limit: CallLimit,
     private readonly followsTexts: boolean,
+    private readonly guardsKeys: boolean,
   ) {
     this.#changed = new Fact(growth);
   }
@@ -98,6 +103,7 @@ export class LeadingKeys {
   /** Whether a key that the program does not spell can be this one, although its type does not say so. */
   canBe(key: LeadingKey): boolean {
     this.#changed.read();
+    if (this.guardsKeys && !this.#isUnguarded) return false;
     return this.#given.all.has(key) || (this.#parsesJson && this.#given.JSON.has(key));
   }
 
@@ -113,7 +119,8 @@ export class LeadingKeys {
   }
 
   give(key: LeadingKey, reach: Reach): void {
-    const given = this.#given[reach];
+    // The types tell nothing where a guard is in the way of nearly every key.
+    const given = this.#given[this.guardsKeys && reach === "open" ? "all" : reach];
     if (given.has(key)) return;
     given.add(key);
     this.#changed.changed();
@@ -128,6 +135,13 @@ export class LeadingKeys {
       const { key, share } = leadingOf(type) ?? {};
       if (key && (fromPieces || share !== "piece")) this.give(key, "all");
     }
+  }
+
+  /** (#9591) A function of the language, or code outside, uses a key that the program does not spell: no guard is there. */
+  useUnguarded(): void {
+    if (this.#isUnguarded) return;
+    this.#isUnguarded = true;
+    if (this.guardsKeys) this.#changed.changed();
   }
 
   parseJson(): void {

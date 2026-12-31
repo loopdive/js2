@@ -134,7 +134,8 @@ function splitOf(packed: PackedFunction): Split | undefined {
     const uses = new Set(readsOf(slot).map(seenBy));
     const holdsNumbers = (use: SlotValue): boolean =>
       !definitions.isFromStart(use) && writesOf(use).every(({ value }) => boxes.has(value));
-    if (uses.size < 2 && ![...uses].some(holdsNumbers)) continue;
+    // Without a number to gain, one variable stays one: loops that build a string are known by it.
+    if (![...uses].some(holdsNumbers)) continue;
     const variables = new Map<SlotValue | undefined, Variable>();
     const whole = slots[slot]!;
     for (const use of uses) {

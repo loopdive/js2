@@ -89,7 +89,7 @@ export function callGeneric(
     if (USING_NOW[module.name]?.has(name)) noteUsedNow(value);
     const arg = argumentOf(body, value, lower);
     const isConstant = annotation?.kind === "name" && annotation.name === "Constant";
-    return isConstant ? numberOf(arg, `the argument '${parameter}' of ${name}()`, at) : arg;
+    return isConstant ? knownNumber(arg) : arg;
   });
   const args = written.map((arg, index) =>
     "id" in arg ? given(forParameter(body, module, parameters[index]!, arg), index) : arg,
@@ -200,13 +200,10 @@ function functionInside(body: PythonBody, value: Expression): Constant | undefin
   return module.offered(value.name) && { kind: "function", module, name: value.name };
 }
 
-/** The number that the argument `value` of a parameter with the type `Constant` always is. */
-function numberOf(value: Argument, name: string, at: Node): Constant {
-  if ("kind" in value && value.kind === "number") return value;
+/** The argument `value` of a parameter with the type `Constant`: a constant if it always is the same number. */
+function knownNumber(value: Argument): Argument {
   const number = "id" in value ? constantInteger(value) : undefined;
-  return number === undefined
-    ? refuse(`${name} has to be a constant number here`, at)
-    : { kind: "number", value: number };
+  return number === undefined ? value : { kind: "number", value: number };
 }
 
 /** What `name` always is in a function without types, whose statement `name = value` this is; undefined for a variable. */

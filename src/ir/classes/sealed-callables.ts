@@ -24,6 +24,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
 import { useOfClass } from "./local-classes.js";
@@ -254,7 +255,7 @@ function isTypable(fn: ts.Node, known: KnownTypes, { privateNames, replacesBody 
   return (
     (hasNoOwnScope(fn) || (isClassCode(fn, known) && hasFixedNames(fn, privateNames))) &&
     !fn.asteriskToken &&
-    !fn.modifiers?.length &&
+    !hasModifier(fn, api.ModifierFlags.Async | api.ModifierFlags.Static) &&
     !replacesBody(fn) &&
     fn.parameters.every(
       (parameter) =>
