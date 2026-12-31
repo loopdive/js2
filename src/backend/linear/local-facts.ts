@@ -6,12 +6,9 @@
 
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import type { DeclaredTypes } from "./declared-types.js";
+import { joinKnown, type Known, NOTHING_YET } from "./known.js";
 
-/** What is known of a reference: it is not null; if it is not null, it is of `type`. */
-export interface Known {
-  readonly nonNull?: boolean;
-  readonly type?: number;
-}
 /** A variable as it was when it was read; a later assignment makes another variable of it. */
 export interface Read {
   readonly local: number;
@@ -29,18 +26,20 @@ export interface Outcome {
 /** The facts at one point; `undefined` where control does not get. */
 export type State = ReadonlyMap<number, Known> | undefined;
 
-/** Where control does not get, everything holds. */
-const UNREACHABLE: Known = { nonNull: true };
-
 export class LocalFacts {
+  readonly #types: DeclaredTypes;
   #state: Map<number, Known> | undefined = new Map();
   readonly #versions = new Map<number, number>();
+
+  constructor(types: DeclaredTypes) {
+    this.#types = types;
+  }
 
   read(local: number): Read {
     return { local, version: this.#versions.get(local) ?? 0 };
   }
   known(local: number): Known {
-    return this.#state ? (this.#state.get(local) ?? {}) : UNREACHABLE;
+    return this.#state ? (this.#state.get(local) ?? {}) : NOTHING_YET;
   }
   assign(local: number, known: Known): void {
     this.#versions.set(local, (this.#versions.get(local) ?? 0) + 1);
@@ -67,11 +66,9 @@ export class LocalFacts {
     const [first, ...others] = states.filter((state) => state !== undefined);
     this.resume(first);
     for (const [local, known] of first ?? []) {
-      const all = others.map((state) => state.get(local) ?? {});
-      this.#state!.set(local, {
-        nonNull: known.nonNull && all.every((other) => other.nonNull),
-        type: all.every((other) => other.type === known.type) ? known.type : undefined,
-      });
+      const join = (known: Known, state: ReadonlyMap<number, Known>) =>
+        joinKnown(this.#types, known, state.get(local) ?? {});
+      this.#state!.set(local, others.reduce(join, known));
     }
   }
   /** Control may come back here after `body`, or leave it anywhere. */

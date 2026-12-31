@@ -21,6 +21,7 @@ import {
   buildPop,
   buildPush,
   buildShift,
+  buildUnshift,
 } from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
 import {
   buildForInKeysDefinition,
@@ -123,11 +124,14 @@ export interface ArrayReadSlots {
   readonly lengthEntry: number;
   readonly create?: number;
   readonly prototype?: number;
+  /** The general Set, where the program has one. */
+  readonly set?: number;
 }
 export function arrayReadSlots(
   tx: PhysicalModuleReservations,
   { dense, create }: NativeRealmArrays,
   objects: readonly { readonly id: string; readonly global: GlobalReservation }[],
+  set: number | undefined,
 ): ArrayReadSlots {
   const prototype = objects.find(({ id }) => id === "%Array.prototype%");
   return {
@@ -135,6 +139,7 @@ export function arrayReadSlots(
     lengthEntry: denseArrayFieldIndex(dense.types, "lengthEntry"),
     create: tx.physicalIndex(create),
     ...(prototype && { prototype: tx.physicalIndex(prototype.global) }),
+    ...(set !== undefined && { set }),
   };
 }
 
@@ -457,6 +462,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
   | "js.object.try-array-shift"
+  | "js.object.try-array-unshift-one"
   | "js.object.try-append-range"
   | "js.object.dense-elements"
   | "js.object.dense-length"
@@ -487,6 +493,9 @@ export const ARRAY_ACCESS_ROWS: Record<
     buildPush(denseArrayOperations(dense)),
   ),
   "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
+  "js.object.try-array-unshift-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
+    buildUnshift(denseArrayOperations(dense)),
+  ),
   "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
   "js.object.try-append-range": arrayOperation(APPEND_RANGE_PARAMETERS, ({ types }) => buildAppendRange(types), {
     type: I32,

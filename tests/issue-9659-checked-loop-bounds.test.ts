@@ -10,15 +10,19 @@ import { watFunction } from "./helpers/wat-functions.js";
 /** An array that the compiler knows nothing of. */
 const LIST = `function list(n: any): any { const all = JSON.parse("[1.5]"); for (let i = 1; i < n * 30; i++) all.push(i % 7); return all; }`;
 
+const OPTIONS = {
+  target: "standalone",
+  fileName: "loop-bounds.ts",
+  emitWat: true,
+  wholeProgram: { kind: "prepared-program-required", version: 1 },
+} as const;
+
 async function compiled(
   body: string,
   options?: { prefer: "compact" },
 ): Promise<{ run: (n: number) => unknown; wat: string }> {
   const result = await compile(`${LIST} export function run(n: number): number { ${body} }`, {
-    target: "standalone",
-    fileName: "loop-bounds.ts",
-    emitWat: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    ...OPTIONS,
     ...options,
   });
   if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
@@ -81,6 +85,22 @@ describe("#9659 a loop is checked in front", () => {
       "an index of one dimension and one of two",
       `${ITEMS} for (let i = 0; i < n; i++) s += a[i & 7] + (a[i * n] | 0); return s;`,
       "whole",
+    ],
+    [
+      "a grid without its border",
+      `${ITEMS} for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) s += a[(y - 1) * n + x] | 0; return s;`,
+      "whole",
+    ],
+    [
+      "a grid whose index is read twice",
+      `${ITEMS} for (let y = 1; y < n - 1; y++) for (let x = 0; x < 3; x++) { const at = y * n + x; s += a[at] | 0; s += at; } return s;`,
+      "whole",
+    ],
+    [
+      // (#10681) A check for small sizes would fail for many passes, and leave no integer at all.
+      "an element and one at a stride",
+      `const a = list(20); let s = 0; for (let i = 0; i < n * 5000; i++) s += (a[i] | 0) + (a[i * n] | 0); return s;`,
+      "finite",
     ],
     [
       "a second bound that changes",
@@ -162,6 +182,23 @@ describe("#9659 a loop is checked in front", () => {
     const { run, wat } = await compiled(body);
     expect(watFunction(wat, "run").match(/f64\.abs/g)).toHaveLength(1);
     for (const n of BOUNDS) expect(run(n)).toBe(inJs(body, n));
+  });
+
+  it("checks an offset beside an index of many parameters (#10681)", async () => {
+    const body = `${ITEMS} for (let i = 0; i < n; i++) s += a[(p + i) & 7] + a[(q + u + p + i) & 7]; return s;`;
+    const source = `export function mix(n: number, p: number, q: number, u: number): number { ${body} }`;
+    const result = await compile(source, OPTIONS);
+    if (!result.success) throw new Error(result.errors.map(({ message }) => message).join("\n"));
+    expect(watFunction(result.wat, "mix").match(/i64\.eq\b/g)).toHaveLength(2);
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const mix = instance.exports.mix as (...numbers: number[]) => number;
+    const inNode = new Function("n", "p", "q", "u", body);
+    for (const numbers of [
+      [9, 1, 2, 3],
+      [9, 2.5, 1, 1],
+      [9, -1, 0.5, NaN],
+    ])
+      expect(mix(...numbers)).toBe(inNode(...numbers));
   });
 
   it("keeps the loops as they are in a program that is to be small", async () => {

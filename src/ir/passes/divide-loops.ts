@@ -15,6 +15,7 @@ import type { SlotFacts } from "../analysis/affine-index.js";
 import { type DivisibleLoop, divisibleLoop, isBuffer, LEAST_WORK, type LoopArray } from "../analysis/divisible-loop.js";
 import { atomsOf, type Polynomial } from "../analysis/integer-polynomial.js";
 import type { LoopConstant } from "../analysis/loop-constants.js";
+import { valuesReadOutside } from "../analysis/loop-copies.js";
 import type { Expected } from "../analysis/loop-reads.js";
 import { type NumberFunctions, numberFunctionsOf } from "../analysis/number-functions.js";
 import { type IrLoop, isIrLoop, slotSsaOf } from "../analysis/slot-ssa.js";
@@ -23,6 +24,7 @@ import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import type { IrSyntheticUnitProvenance } from "../identity.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { typedArrayType } from "../core/number-buffers.js";
+import { statementIf } from "../core/statements.js";
 import { irTypeEquals } from "../core/types.js";
 import {
   flatMapArray,
@@ -36,6 +38,7 @@ import { irBool } from "../numeric/boolean-brand.js";
 import { ConstantsInFront } from "./constants-in-front.js";
 import { type LoopPasses, loopPassesFunction } from "./loop-passes-function.js";
 import { type Computation, F64, NewValues } from "./new-values.js";
+import { RenamedCopy } from "./renamed-copy.js";
 
 /** `functions` with calls beside their divisible loops, and the functions that those call. `added` gets to know the latter. */
 export function divideLoops(
@@ -69,10 +72,11 @@ function divided(
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const found = isIrLoop(instr) && divisibleLoop(instr, facts, types, costOfCall);
-      if (!found) return mapNestedBuffers(instr, rewrite);
+      const again = found && found.constants.computationsOf(valuesReadOutside(fn, found.constants.inside));
+      if (!found || !again) return mapNestedBuffers(instr, rewrite);
       const passes = loopPassesFunction(fn, found, facts, added.length);
       added.push(passes);
-      return new LoopFront(instr, found, values, facts.defs).offer(passes);
+      return new LoopFront(instr, found, values, facts.defs).offer(passes, again);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);
@@ -95,14 +99,17 @@ class LoopFront {
     this.#constants = new ConstantsInFront(loop, found.constants, definitions, values);
   }
 
-  /** What stands in the place of the loop. */
-  offer(passes: LoopPasses): readonly IrInstr[] {
+  /**
+   * What stands in the place of the loop. Code behind it reads what `again` computes, which the old loop does not do when
+   * others have run the passes. So `again` runs behind it, and the old loop has names of its own for all that it computes.
+   */
+  offer(passes: LoopPasses, again: readonly IrInstr[]): readonly IrInstr[] {
     const loop = this.#loop;
     const out: IrInstr[] = [];
     const isDone = this.#ifExpected(this.#found.reads.expected, (then) => this.#shared(passes, then), out);
     const cond = this.#values.word({ kind: "unary", op: "i32.eqz", rand: isDone }, loop, out);
-    out.push({ kind: "if.stmt", cond, then: [loop], else: [], result: null, resultType: null, site: loop.site });
-    return out;
+    const old = again.length === 0 ? [loop] : new RenamedCopy(() => this.#values.next()).of(loop);
+    return [...out, { ...statementIf(cond, old), site: loop.site }, ...again];
   }
 
   /** `next()`, if all is as expected. */

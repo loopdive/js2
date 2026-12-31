@@ -34,6 +34,15 @@ describe.each(["wasmgc", "linear"] as const)("evaluated Python on %s", (backend)
     },
   );
 
+  it("replaces a slice from a snapshot and deletes strided elements", async () => {
+    const { output, error } = await run(
+      "x = [1,2,3]\nx[0:1] = [2]\nx[1:2] = x\nx[::-2] = [8,7,6]\ndel x[3::-2]\nprint(x)",
+      backend,
+    );
+    expect(error).toBeUndefined();
+    expect(output).toBe("[6, 7, 8]\n");
+  });
+
   // Small programs that once had another result here: each with what the original prints and raises behind an arrow.
   it.each(
     read("evaluated/programs.txt")
@@ -77,10 +86,9 @@ describe("evaluated Python", () => {
   });
 
   it.each([
-    ["x = [1]\nx[0:1] = [2]", "line 2, column 1: an assignment to a part of a list is not supported"],
-    ["import os\nos.getcwd()", "line 2, column 1: os.getcwd is not supported"],
+    ["import os\nos.chdir('/')", "line 2, column 1: os.chdir is not supported"],
 
-    ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ in a class is not supported"],
+    ["class A: __slots__ = ('x',)\nclass B(A): __slots__ = ('x',)", "shadowed slots are not supported"],
     ["print(list({30, 1, 2}))", "the order of this set is not supported"],
     ["print(2.5 ** 0.3)", "line 1, column 7: a power with this exponent is not supported"],
     ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
@@ -90,7 +98,7 @@ describe("evaluated Python", () => {
       "import torch\ntry:\n    [1, 2][torch.multinomial(torch.ones(1, 3), 1).item()]\nexcept IndexError: pass",
       "line 2, column 1: a 'try' around code that can raise an exception only when it runs is not supported",
     ],
-    ["print(3 & 1.5 if False else 2 ** 3 << -(-1) & 1, 1j)", "invalid number literal"],
+    ["print(3 & 1.5 if False else 2 ** 3 << -(-1) & 1, 1jj)", "invalid number literal"],
     [
       "import torch\nfor step in range(3):\n    x = torch.nn.init.normal_(torch.empty(1)).item()\n    if x > 0.5:\n        y = 1\nprint(y)",
       "'y'",

@@ -7,6 +7,7 @@ time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-unty
 
 | File | |
 | --- | --- |
+| `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
 | `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
 | `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
 | `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |

@@ -22,11 +22,14 @@ import { declareOnly } from "../shared/script-global-names.js";
  */
 export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = new GivenUp()): AnalyzeOptions {
   const goal = { ...program, isScript: program.isScript || undefined };
+  const { mostCalls } = givenUp;
   // One analysis of a program asks for the proven types first.
   let forProgram = programFlow([], goal, givenUp);
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
-  const flowForProofs: typeof knownTypesInTime = (source, ...rest) => {
-    const types = givenUp.unless("file alone", [source], () => knownTypesInTime(source, ...rest));
+  const flowForProofs: typeof knownTypesInTime = (source, checker, assumptions) => {
+    const types = givenUp.unless("file alone", [source], () =>
+      knownTypesInTime(source, checker, { ...assumptions, mostCalls }),
+    );
     flows.set(source, types);
     return types;
   };
@@ -84,7 +87,9 @@ function programFlow(sourceFiles: readonly ts.SourceFile[], goal: ProgramGoal, g
     const isScript = source === entry ? goal.isScript : undefined;
     const hasLibrary = libraries.size > (libraries.has(source) ? 1 : 0);
     const analyze = () =>
-      givenUp.unless("file alone", [source], () => declaredFlow(source, checker, { isScript, guardsKeys, hasLibrary }));
+      givenUp.unless("file alone", [source], () =>
+        declaredFlow(source, checker, { isScript, guardsKeys, hasLibrary, mostCalls: givenUp.mostCalls }),
+      );
     return inProgram && !isScript && ts.isExternalModule(source) && source.flags & ts.NodeFlags.JavaScriptFile
       ? moduleTypes(source, checker, analyze)
       : foundTypes(analyze(), checker);

@@ -8,8 +8,9 @@
 
 import type { StartupExtension, StartupProjection } from "../../wasm/physical/startup-records.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
+import { BLOCK_HEADER, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import { blockBehind, HeapBlocks, objectIn } from "./heap-blocks.js";
 import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
 import type { StaticImage } from "./static-image.js";
@@ -28,6 +29,7 @@ const addressIn = (value: bigint): number => Number(BigInt.asUintN(32, value));
 export class LiveHeap {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
+  readonly #blocks: HeapBlocks;
   readonly #source: DataView;
   readonly #static: StaticBounds;
   /** The new address of every copied object. */
@@ -36,7 +38,6 @@ export class LiveHeap {
   readonly #unused: Set<number> = new Set();
   /** The objects in the copy whose references are still to follow. */
   readonly #found: number[] = [];
-  readonly #typeOfNumber: ReadonlyMap<number, number>;
   /** The type of the blocks in place of unused objects. A program without such a type keeps them. */
   readonly #filler: number | undefined;
   readonly #references = new Map<number, readonly Reference[]>();
@@ -52,21 +53,21 @@ export class LiveHeap {
   ) {
     this.#types = types;
     this.#layouts = layouts;
+    this.#blocks = new HeapBlocks(types, layouts);
     this.#source = new DataView(memory);
     this.#static = image;
-    this.#typeOfNumber = types.byNumber();
     this.#copy = new DataView(memory.slice(0, image.end));
     this.#end = image.end;
-    this.#filler = [...this.#typeOfNumber.values()].find((type) => this.#isNumbers(type));
+    this.#filler = [...types.byNumber().values()].find((type) => this.#isNumbers(type));
     if (this.#filler === undefined) this.#found.push(...this.#staticObjects());
     else this.#unused = new Set(this.#staticObjects());
   }
 
   *#staticObjects(): Generator<number> {
     for (let at = this.#static.start; at < this.#static.end; ) {
-      const address = at + BLOCK_HEADER.size;
-      yield address;
-      at = align(address + this.#size(this.#copy, address, this.#type(this.#copy, address)), 8);
+      const object = this.#blocks.object(this.#copy, objectIn(at));
+      yield object.address;
+      at = blockBehind(object);
     }
   }
 
@@ -95,13 +96,12 @@ export class LiveHeap {
   image(room: number): Uint8Array | undefined {
     for (let next = 0; next < this.#found.length; next++) {
       if (this.#end - this.#static.end > room) return undefined;
-      const address = this.#found[next]!;
-      const type = this.#type(this.#copy, address);
+      const { address, type, end } = this.#blocks.object(this.#copy, this.#found[next]!);
       if (this.#types.definition(type).kind === "struct") {
         const { link } = this.#layouts.record(type);
         if (link) this.#use(this.#copy.getInt32(address + link.offset, true));
         for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
-      } else this.#elements(address, this.#size(this.#copy, address, type), type);
+      } else this.#elements(address, end, type);
     }
     this.#clearUnused();
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
@@ -111,7 +111,7 @@ export class LiveHeap {
    * but never resize them: the code may contain their addresses. */
   project(projection: StartupProjection, key: (index: number) => number | undefined) {
     const source = this.#source;
-    const type = (address: number) => this.#type(source, address);
+    const type = (address: number) => this.#blocks.type(source, address);
     const fieldAt = (address: number, field: number) => this.#layouts.record(type(address)).fields[field]!;
     const layouts = this.#layouts;
     const statics = this.#found.filter((a) => a < this.#static.end);
@@ -182,12 +182,12 @@ export class LiveHeap {
     );
   }
 
-  #elements(address: number, size: number, type: number): void {
+  #elements(address: number, end: number, type: number): void {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
+    for (let at = address + elements.offset; at < end; at += elementSize) this.#reference(at, type, isValue);
   }
 
   /** An object of `type` holds a reference at `at`. A cache begins without it. */
@@ -224,7 +224,7 @@ export class LiveHeap {
     const known = this.#moved.get(address);
     if (known !== undefined) return known;
     const start = address - BLOCK_HEADER.size;
-    const bytes = BLOCK_HEADER.size + this.#size(this.#source, address, this.#type(this.#source, address));
+    const bytes = this.#blocks.object(this.#source, address).end - start;
     const target = this.#end;
     const extension = this.extensions?.get(address);
     const layout = extension && this.#layouts.record(extension.type);
@@ -247,16 +247,6 @@ export class LiveHeap {
     return moved;
   }
 
-  #type(memory: DataView, address: number): number {
-    const type = this.#typeOfNumber.get(memory.getInt32(address + HEADER_TYPE.offset, true));
-    if (type === undefined) throw new Error(`linear backend: no object at address ${address}`);
-    return type;
-  }
-  #size(memory: DataView, address: number, type: number): number {
-    if (this.#types.definition(type).kind === "struct") return this.#layouts.record(type).size;
-    const { elements, elementSize, length } = this.#layouts.sequence(type);
-    return elements.offset + (memory.getInt32(address + length.offset, true) & JS_STRING_LENGTH_MASK) * elementSize;
-  }
   #fields(type: number): readonly Reference[] {
     let references = this.#references.get(type);
     if (!references) {

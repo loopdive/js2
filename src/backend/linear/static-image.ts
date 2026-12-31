@@ -53,6 +53,10 @@ export class StaticImage {
   get end(): number {
     return this.#end;
   }
+  /** The memory from its first address to the end of the image. */
+  get bytes(): Uint8Array {
+    return new Uint8Array(this.#view.buffer, 0, this.#end);
+  }
   /** The first block after the initial strings and raw data. Small images keep the single scan. */
   get textEnd(): number {
     return this.#texts >= 1024 ? this.#textEnd : this.start;
@@ -69,7 +73,7 @@ export class StaticImage {
   }
   /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    const image = new Uint8Array(this.#view.buffer, 0, this.#end);
+    const image = this.bytes;
     const segments = nonZeroSegments(image, this.start);
     imageInputs?.finish(this, image, this.start, segments);
     return segments;
