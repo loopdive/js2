@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Text as bytes and back, in the encodings of node that programs use for input and output. */
 import { Utf8Decoder, utf8Bytes } from "../encoding/utf8.js";
-import { BYTES, BYTES_SIZE, __js2b_ascii_length, __js2b_load, loadText, storeBytes } from "./memory.js";
+import { BYTES, BYTES_SIZE, __js2b_load, __js2b_load_word, loadText, storeBytes } from "./memory.js";
 
 export type Encoding = string | null | undefined;
 
@@ -42,12 +42,11 @@ function written(decoder: Utf8Decoder, address: number, length: number): string 
   let text = "";
   let at = address;
   while (at < end) {
-    const plain = __js2b_ascii_length(at, end - at);
-    if (plain > 0) text += decoder.end() + loadText(at, plain);
-    at += plain;
-    const sequences: number[] = [];
-    for (; at < end && __js2b_load(at) >= 0x80; at++) sequences.push(__js2b_load(at));
-    text += decoder.write(sequences);
+    const from = at;
+    while (at + 4 <= end && (__js2b_load_word(at) & 0x80808080) === 0) at += 4;
+    while (at < end && __js2b_load(at) < 0x80) at++;
+    if (at > from) text += decoder.end() + loadText(from, at - from);
+    for (; at < end && __js2b_load(at) >= 0x80; at++) text += decoder.write([__js2b_load(at)]);
   }
   return text;
 }
@@ -63,10 +62,7 @@ export function decode(bytes: Uint8Array, encoding?: Encoding): string {
   const kind = encodingOf(encoding);
   const { length } = bytes;
   let text = "";
-  if (kind === "hex") {
-    for (let index = 0; index < length; index++) text += (+bytes[index]!).toString(16).padStart(2, "0");
-    return text;
-  }
+  if (kind === "hex") return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const decoder = new Utf8Decoder();
   for (let from = 0; from < length; from += BYTES_SIZE) {
     const count = storeBytes(BYTES, bytes, from, Math.min(BYTES_SIZE, length - from));

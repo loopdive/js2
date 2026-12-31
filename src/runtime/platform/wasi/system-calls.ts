@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The functions of `system-calls.ts` in a command: each hands its numbers to the call of the host. */
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
   HOST_CALL_PARAMETERS,
   hostParameterType,
@@ -9,16 +9,8 @@ import {
   type SystemContract,
   type SystemHostCall,
 } from "../../../shared/contracts/system-calls.js";
-import {
-  i32Const,
-  i32Local,
-  i64Const,
-  ifEmpty,
-  increment,
-  localGet,
-  localSet,
-} from "../../wasmgc/values/emit-idioms.js";
-import { COPY_LOCALS, type CopyBody, copyInWords } from "./copy-in-words.js";
+import { i32Const, i64Const, ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
+import { COPY_LOCALS, copyInWords } from "./copy-in-words.js";
 import { NANOSECONDS } from "./host-time.js";
 
 /** The module that a WASI host provides its functions in. */
@@ -44,7 +36,7 @@ const sum = (left: number, right: number): Instr[] => [localGet(left), localGet(
 export function sharedMemoryCopies(
   data: "linear" | { readonly typeIdx: number },
   simd = false,
-): Readonly<Record<ByteCopy, CopyBody>> {
+): Readonly<Record<ByteCopy, { locals: LocalDef[]; body: Instr[] }>> {
   if (data === "linear") {
     const copied = (to: Instr[], from: Instr[]) => ({
       locals: [],
@@ -131,59 +123,6 @@ const timePassed = (passBy: Instr[]): Instr[] => {
   ];
 };
 
-/** The upper bit of each byte in a word. */
-const NOT_ASCII = BigInt.asIntN(64, 0x8080808080808080n);
-
-/** (#10776) `(address, count) -> length`, the bytes in front of the first that is not ASCII. */
-function asciiLength(): CopyBody {
-  const [address, end, at] = [2, 3, 4];
-  const whole = (local: number): Instr[] => [localGet(local), { op: "i32.trunc_sat_f64_s" }];
-  /** Goes on over `width` bytes at a time as long as there are so many and `isForeign` answers 0 for them. */
-  const skip = (width: number, isForeign: Instr[]): Instr => ({
-    op: "block",
-    blockType: { kind: "empty" },
-    body: [
-      {
-        op: "loop",
-        blockType: { kind: "empty" },
-        body: [
-          localGet(end),
-          localGet(at),
-          { op: "i32.sub" },
-          i32Const(width),
-          { op: "i32.lt_s" },
-          { op: "br_if", depth: 1 },
-          localGet(at),
-          ...isForeign,
-          { op: "br_if", depth: 1 },
-          ...increment(at, width),
-          { op: "br", depth: 0 },
-        ],
-      },
-    ],
-  });
-  const place = { align: 0, offset: 0 };
-  return {
-    locals: [i32Local("address"), i32Local("end"), i32Local("at")],
-    body: [
-      ...whole(0),
-      localSet(address),
-      ...whole(1),
-      localGet(address),
-      { op: "i32.add" },
-      localSet(end),
-      localGet(address),
-      localSet(at),
-      skip(8, [{ op: "i64.load", ...place }, i64Const(NOT_ASCII), { op: "i64.and" }, i64Const(0n), { op: "i64.ne" }]),
-      skip(1, [{ op: "i32.load8_u", ...place }, i32Const(0x80), { op: "i32.ge_u" }]),
-      localGet(at),
-      localGet(address),
-      { op: "i32.sub" },
-      { op: "f64.convert_i32_u" },
-    ],
-  };
-}
-
 /**
  * The body of each function but the copies'. One that makes a call of the host is there only if `calls` has that call.
  * `flushed` hands the printed text over, `passBy` lets time pass where a clock needs it.
@@ -193,7 +132,7 @@ export function systemBodies(
   call: (name: SystemHostCall) => FuncHandle,
   flushed: Instr[],
   passBy?: Instr[],
-): ReadonlyMap<SystemContract, CopyBody> {
+): ReadonlyMap<SystemContract, Instr[]> {
   const asked = (name: SystemHostCall): Instr[] => [
     ...(AFTER_OUTPUT.has(name) ? flushed : []),
     ...HOST_CALL_PARAMETERS[name].flatMap((parameter, index): Instr[] =>
@@ -218,15 +157,12 @@ export function systemBodies(
     { op: "i32.store", align: 0, offset: 0 },
     { op: "f64.const", value: 0 },
   ];
-  const withoutLocals = (body: Instr[]): CopyBody => ({ locals: [], body });
-  return new Map([
-    ...SYSTEM_HOST_CALLS.filter((name) => calls.includes(name)).map((name): [SystemContract, CopyBody] => [
-      systemContract(name),
-      withoutLocals(asked(name)),
-    ]),
-    [systemContract("load"), withoutLocals(loaded("i32.load8_u"))],
-    [systemContract("load_word"), withoutLocals(loaded("i32.load"))],
-    [systemContract("store_word"), withoutLocals(storedWord)],
-    [systemContract("ascii_length"), asciiLength()],
+  return new Map<SystemContract, Instr[]>([
+    ...SYSTEM_HOST_CALLS.filter((name) => calls.includes(name)).map(
+      (name) => [systemContract(name), asked(name)] as const,
+    ),
+    [systemContract("load"), loaded("i32.load8_u")],
+    [systemContract("load_word"), loaded("i32.load")],
+    [systemContract("store_word"), storedWord],
   ]);
 }

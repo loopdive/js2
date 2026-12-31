@@ -24,10 +24,6 @@ function __js2b_store_text(_text: string, _from: number, _address: number, count
   return count;
 }
 
-export function __js2b_ascii_length(_address: number, count: number): number {
-  return count;
-}
-
 /** The compiler lowers a call of this (`TEXT_CALLS` of value-bridge-abi.ts): a text that is still to be filled. */
 function __js2b_new_text(_length: number): string {
   return "";
