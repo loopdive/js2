@@ -116,6 +116,12 @@ export interface PreparedProfileOptions {
    * Compilation does not train the profile or instantiate the module. */
   wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
   /**
+   * (#10701) Runs the finished program on sample data, as V8 watches JavaScript run: what runs often stays together,
+   * and what never runs moves away. Requires `optimize`. The program runs several times while it is compiled, with new
+   * `exports` each time. `wrapCompiledExports(result, exports)` makes them take and return plain JavaScript values.
+   */
+  train?: (exports: WebAssembly.Exports, result: import("../index.js").CompileResult) => void;
+  /**
    * Enable the two-prototype absence cache for eligible records of a Prepared program without WASI.
    * Enabled by default. Set to false to compile without the cache.
    */

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What a program does with iterators, beside loops: the functions of `iterables.ts`, `iter` and `next`. */
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { constantTuple } from "./constant-tuples.js";
+import { constantTuple, onlyElement } from "./constant-tuples.js";
 import { comprehension, isGenerator, quantified } from "./comprehensions.js";
 import { dictIterator, isDict, isView } from "./dictionaries.js";
 import { newList } from "./lists.js";
@@ -15,7 +15,7 @@ import { isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { isLambdaValue } from "./lambdas.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
-import { isEmpty } from "./literals.js";
+import { isEmpty, typeBy } from "./literals.js";
 import type { PythonModule } from "./module.js";
 import { intConstant } from "./numbers.js";
 import { lengthened } from "./open-types.js";
@@ -145,8 +145,9 @@ const INTERNAL: Readonly<Record<string, Call>> = {
   _advance: (body, at) => advance(body, body.value(at.args[0]!) as IteratorValue),
   _current: (body, at) => current(body, body.value(at.args[0]!) as IteratorValue),
   _tuple: constantTuple,
+  _only: onlyElement,
   _empty: (body, at) => {
-    const element = elementOf(body.value(at.args[0]!).type) ?? refuse("this is no iterable", at);
+    const element = elementOf(typeBy(body, () => body.value(at.args[0]!))) ?? refuse("this is no iterable", at);
     return newList(body, lengthened(body.module, listOf(element), at), []);
   },
 };

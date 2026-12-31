@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Parts of js2's own library that Node's bindings stand on, as bindings `cryptography/<name>` and `compression/<name>`. */
+/** Parts of js2's own library that Node's bindings stand on, as bindings such as `cryptography/<name>`. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const STDLIB = fileURLToPath(new URL("../../src/stdlib/", import.meta.url));
-const FOLDERS = ["cryptography/", "compression/"];
+const FOLDERS = ["cryptography/", "compression/", "http2-protocol/"];
 
 export const stdlibBindings = (): string[] =>
   FOLDERS.flatMap((folder) =>

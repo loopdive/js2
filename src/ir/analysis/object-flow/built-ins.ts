@@ -9,6 +9,7 @@ import {
   ARRAY,
   From,
   BOOLEAN,
+  isArray,
   isNothing,
   isNullish,
   isNumber,
@@ -21,6 +22,7 @@ import {
   OBJECT,
   objectsOf,
   only,
+  onlyHolds,
   open,
   openPart,
   ownObjects,
@@ -65,6 +67,7 @@ import { convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import type { Machine } from "./machine.js";
+import { isPrintCall } from "./printing.js";
 
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
@@ -85,6 +88,9 @@ const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
   ),
   ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
 ]);
+
+/** (#10700) It only reads the array it runs on: what it gives for several arrays is all that it gives for each. */
+const JOINS_ARRAYS = "Array.prototype.concat";
 
 /** Begins the path of the function behind an accessor. */
 const GETTER = "get ";
@@ -272,7 +278,8 @@ export class BuiltIns {
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
     this.#iterators.set(iterator, generator);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (self, args) => {
+      const call: Code["call"] = (self, args, from) => {
+        machine.audit?.iterating(self, from);
         const run = (getter: Known): Known => machine.call(getter, self, { listed: [] }, at);
         const added = join(...objectsOf(iterator.prototypes).map((above) => above.added(method, run)));
         const step = this.#step(method, self, args, at);
@@ -463,21 +470,26 @@ export class BuiltIns {
   #getter(path: string, name: string): Known {
     if (NUMERIC.has(name)) return NUMBER;
     // Without one to be on, a view makes its own.
-    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
+    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.machine.at)));
     // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.
     if (path === "Function.prototype" && !this.machine.audit) return only("null", "undefined");
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
     return open(`built-in property ${name}`, this.source, From.given);
   }
 
+  /** An array for which `concat` makes a plain one, and not what a constructor of the file gives. */
+  readonly #isPlainArray = (self: Known, at: ts.Node): boolean =>
+    onlyHolds(self, isArray) && isNothing(this.#maker(JOINS_ARRAYS, self, at));
+
   #code(path: string): Code {
     const made = constructorAt(path);
     const call: Code["call"] = (self, args, at) => this.#called(path, { self, args, at, in: this });
-    if (!made) return { call, construct: call };
+    if (!made) return { call, construct: call, canShareCall: path === JOINS_ARRAYS ? this.#isPlainArray : undefined };
     return {
       call,
       create: (at) => this.make(path, at),
       construct: (self, args, at) => {
+        this.machine.audit?.running(`new ${path}`, NONE, args, at);
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
@@ -515,7 +527,8 @@ export class BuiltIns {
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
     const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
-    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+    const isShared = isOneForAll && !this.machine.audit?.tracksObjects;
+    return this.machine.objectAt(isShared ? this.source : at, `new ${path}`, {
       name,
       prototype: this.prototype(path),
       isIterable,
@@ -549,6 +562,7 @@ export class BuiltIns {
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
+    this.machine.audit?.running(path, self, args, at);
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (path === GET_FLAGS) return this.runs.run(path, call, regExpFlags);
     if (this.machine.audit && RUNS_TEXT.has(path))
@@ -575,9 +589,12 @@ export class BuiltIns {
     }
     const { outside } = this.machine;
     if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
-    // The console can be the library's, which runs methods and accessors of all that it prints.
-    if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
-    this.#convert(path, self, args, at);
+    if (this.isCalledDirectly(path, call) && isPrintCall(at, this.machine)) this.machine.print(argumentsFrom(args, 0));
+    else {
+      // The console can be the library's, which runs methods and accessors of all that it prints.
+      if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
+      this.#convert(path, self, args, at);
+    }
     // The callbacks of a promise run later.
     const { clock } = this.machine;
     return clock.at(

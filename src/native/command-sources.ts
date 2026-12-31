@@ -17,15 +17,17 @@ const MIN_PARTITIONED_CODE = 1_000_000;
 // through clang again. Bound the number of inputs and their declarations.
 const PART_BYTES = 175_000;
 const MAX_PARTS = 16;
-const INLINE_BYTES = 1_500;
+// Include short record initializers with their address calculations and store metadata.
+const INLINE_BYTES = 3_500;
 
 interface Part {
   readonly file: string;
   readonly own: Set<LlvmFunction>;
-  readonly uses: Set<string>;
+  /** Each reference needs a declaration or the short body visited for its dependencies. */
+  readonly uses: Map<string, LlvmFunction | undefined>;
 }
 
-const part = (file: string): Part => ({ file, own: new Set(), uses: new Set() });
+const part = (file: string): Part => ({ file, own: new Set(), uses: new Map() });
 
 /**
  * A change deep in the module graph can affect only the inlined code at the entry. Keep it
@@ -58,19 +60,17 @@ function partition({ functions, commandStart }: TranslatedModule): Part[] {
 /** The emitter only makes simple LLVM identifiers, as in libraryFor. */
 const nameOf = (fn: LlvmFunction) => /@[\w.]+/.exec(fn.head)![0];
 
-/** Copying _start back into its wrapper would invalidate both objects on every edit to the entry. */
-const offersBody = (program: TranslatedModule, fn: LlvmFunction) =>
-  fn.body.length <= INLINE_BYTES &&
-  (program.commandStart === undefined || fn !== program.functions[program.commandStart]);
-
 /**
  * Give clang the bodies of short callees too. Follow their dependencies through cycles, keeping
  * one definition of each symbol for the linker, including functions whose address a table holds.
  */
 function references(program: TranslatedModule, parts: readonly Part[]) {
   const shared = new Set<string>();
-  if (parts.length === 1) return shared;
-  const named = new Map(program.functions.map((fn) => [nameOf(fn), fn]));
+  const names = parts.length > 1 ? program.functions.map(nameOf) : [];
+  if (!names.length) return { shared, names };
+  // Copying the entry into its wrapper would invalidate both objects on every edit.
+  const entry = program.commandStart === undefined ? undefined : program.functions[program.commandStart];
+  const named = new Map(names.map((name, i) => [name, program.functions[i]!]));
   for (const current of parts) {
     const { uses, own } = current;
     const visible = new Set(own);
@@ -78,10 +78,11 @@ function references(program: TranslatedModule, parts: readonly Part[]) {
       for (const [name] of text.matchAll(/@[\w.]+/g)) {
         const fn = named.get(name);
         if (uses.has(name) || (fn && own.has(fn))) continue;
-        uses.add(name);
+        const imported = fn && fn !== entry && fn.body.length <= INLINE_BYTES ? fn : undefined;
+        uses.set(name, imported);
         // Variables live beside the wrappers and initializers in the first part.
         if (fn || current !== parts[0]) shared.add(name);
-        if (fn && offersBody(program, fn)) visible.add(fn);
+        if (imported) visible.add(imported);
       }
     };
     if (current === parts[0]) {
@@ -90,13 +91,13 @@ function references(program: TranslatedModule, parts: readonly Part[]) {
     }
     for (const fn of visible) visit(fn.body);
   }
-  return shared;
+  return { shared, names };
 }
 
 export function commandSources(program: TranslatedModule): Record<string, string> & { "program.ll": string } {
   const { functions, variables, start, frame } = program;
   const parts = partition(program);
-  const shared = references(program, parts);
+  const { shared, names } = references(program, parts);
   const data: string[] = [];
   const definitions: string[] = [];
   for (const variable of variables) {
@@ -111,7 +112,6 @@ export function commandSources(program: TranslatedModule): Record<string, string
     if (parts.length > 1 && variable.kind === "constant" && !external && !parts[0]!.uses.has(variable.name)) continue;
     definitions.push(defineVariable(variable, external ? "hidden" : "internal"));
   }
-  const names = parts.length > 1 ? functions.map(nameOf) : [];
   const render = (current: Part) => {
     const main = current === parts[0];
     const lines = main ? definitions : variables.filter((v) => current.uses.has(v.name)).map(declareVariable);
@@ -119,7 +119,7 @@ export function commandSources(program: TranslatedModule): Record<string, string
       const name = names[index] ?? "";
       if (current.own.has(fn)) lines.push(defineFunction(fn, shared.has(name) ? "hidden" : "internal"));
       else if (current.uses.has(name))
-        lines.push(offersBody(program, fn) ? defineFunction(fn, "available_externally hidden") : declareFunction(fn));
+        lines.push(current.uses.get(name) ? defineFunction(fn, "available_externally hidden") : declareFunction(fn));
     }
     if (main) lines.push(...start);
     return frame(lines);

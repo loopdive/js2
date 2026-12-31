@@ -48,6 +48,7 @@ line and the reason. Known differences:
   without end runs out of memory.
 - Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
   nothing, also in a tuple.
+- A `key` of `heapq.merge` that raises `StopIteration` ends the result; in Python it ends the source of that value.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
   which for an empty heap says "index out of range" instead of "pop from empty list".
 - A division by zero always says "division by zero", as CPython 3.14 does; 3.13 has three texts.
@@ -645,7 +646,8 @@ Where it differs from CPython:
 program for each combination of argument types that is called, as a C++ template does. What it returns comes from a first translation of its
 code that is thrown away (`inference.ts`). An argument that is None or the name of a function belongs to the combination:
 `key is None` is decided by the compiler, and `key(x)` is a direct call. An `object()` that stands for a missing value is None under
-another name. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
+another name. `*values` in a call stands for the elements of a variable with a tuple, or, for a list `values` that is
+the only positional argument, for all arguments of a function that takes any number, such as `merge`. A variable can get a value of another type outside of loops and `try`, and a `try` around `len(x)` goes one way at compile time.
 
 An import can load several modules in order, as in `import colorsys, math`. Evaluation also accepts an alias
 on each clause. The typed frontend reads functions, aliases such as `bisect = bisect_right`, and floating-point
@@ -656,9 +658,9 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: its empty list needs a type             |
+| `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
-| `itertools` | all; `import itertools as it`, `chain.from_iterable` | `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+| `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.

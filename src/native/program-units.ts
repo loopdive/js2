@@ -28,9 +28,10 @@ function imports({ functions, variables }: TranslatedModule, maxBody: number) {
     return name;
   });
   for (const v of variables) declarations.set(v.name, declareVariable(v));
-  function external(uses: Map<string, number>, own: Set<string>, quick: boolean) {
+  function external(uses: Map<string, number>, own: Set<string>, quick: boolean, tiny?: number) {
     // Don't specialize a cold unit or create executable copies just for data and address tables.
-    const out = quick || own.size === 0 ? new Map<string, string>() : importedBodies(small, uses, own, declarations);
+    const out =
+      quick || own.size === 0 ? new Map<string, string>() : importedBodies(small, uses, own, declarations, tiny);
     for (const name of uses.keys()) {
       if (own.has(name) || out.has(name)) continue;
       const decl = declarations.get(name);
@@ -58,7 +59,8 @@ function programUnits(
   function render(quick: boolean) {
     const base = external(referenced, own, quick);
     if (trained && !quick) {
-      const proposed = trained(base, own, referenced, definitions);
+      // Measured weights choose the sites of tiny bodies themselves, so they start without the free copies.
+      const proposed = trained(external(referenced, own, quick, 0), own, referenced, definitions);
       if (proposed) {
         try {
           return frame(proposed);

@@ -26,6 +26,7 @@ import {
   keep,
   type Known,
   NONE,
+  NUMBER,
   INT32,
   objectPart,
   objectsOf,
@@ -103,7 +104,7 @@ export class ProgramFlow implements Machine {
   readonly takenApart = new Cell(this.growth);
   /** (#9974) Counts for a report. */
   work?: AnalysisWork;
-  readonly conversions = new Conversions(this);
+  readonly conversions: Conversions;
   /** (#9433) The iterators that the file creates and what their methods give: an iteration reads both by itself. */
   readonly iterators = new Cell(this.growth);
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
@@ -133,6 +134,7 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
+    this.conversions = new Conversions(this, modules.sources);
     this.at = source;
     this.outside = new Outside(this, source, refine);
     this.builtIns = new BuiltIns(this, source, keysAt);
@@ -288,8 +290,11 @@ export class ProgramFlow implements Machine {
       (getter) =>
         this.#runAccessor(getter, self ?? receiver, { listed: [] }, at);
     if (!isPrivate(key)) {
+      this.audit?.reading(self ?? of, key, at);
       found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
       if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
+      if (of.open && this.audit?.tracksObjects)
+        for (const object of objectsOf(this.outside.anyObject)) object.read(key, () => NONE, found, NONE);
     }
     for (const each of this.#behindOpen(of, key)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
@@ -306,6 +311,7 @@ export class ProgramFlow implements Machine {
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
+      if (key === ANY && this.audit?.tracksObjects) found.add(this.#underSymbols(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -330,6 +336,14 @@ export class ProgramFlow implements Machine {
   #behindOpen({ open: isOpen }: Known, key: Key): AbstractObject[] {
     if (isPrivate(key)) return isOpen ? [this.outside.privateNames] : objectsOf(this.outside.anyObject);
     return isOpen && !this.audit ? objectsOf(this.builtIns.prototype("Object")) : [];
+  }
+
+  /** What the program has stored in an object under symbols, which a key that is not spelled can be too. */
+  #underSymbols(type: Type, at: ts.Node): Known {
+    const own = ownObjects(only(type)).flatMap((object) => [...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn));
+    const stored = own.flatMap((object) => [...object.entries()].filter(([key]) => key === SYMBOL));
+    const read = own.map((object) => this.call(object.accessors("get"), only(type), { listed: [] }, at));
+    return join(...stored.map(([, value]) => value), ...read);
   }
 
   #above(type: Type, at: ts.Node): Known {
@@ -358,8 +372,14 @@ export class ProgramFlow implements Machine {
     );
   }
 
+  #keepUnknown(value: Known): void {
+    this.outside.handOut(value);
+    this.audit?.giving(value, this.at);
+  }
+
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
+    if (typeof key === "string") for (const object of objectsOf(into)) object.defineOnce(key, "several");
     if (!access) this.#noteUnguarded(key);
     const runOn = (self: Known) => (setter: Known) => this.#runAccessor(setter, self, { listed: [value] }, this.source);
     this.#put(into, key, value, runOn, access);
@@ -373,7 +393,7 @@ export class ProgramFlow implements Machine {
   }
 
   #put(into: Known, key: Key, value: Known, runOn?: (self: Known) => Run, access?: ts.Node): void {
-    if (into.open && !isPrivate(key)) this.outside.handOut(value);
+    if (into.open && !isPrivate(key)) this.#keepUnknown(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     if (into.open && runOn) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
@@ -412,6 +432,7 @@ export class ProgramFlow implements Machine {
     for (const object of places) object.define(accessor, key, fn, at);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
+    if (into.open) this.audit?.giving(fn, at);
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */
@@ -423,6 +444,10 @@ export class ProgramFlow implements Machine {
   convert(values: Known, reason: string, at: ts.Node, builtIn?: string): void {
     this.list(values, reason, at);
     this.conversions.add(values, builtIn);
+  }
+
+  print(values: Known): void {
+    this.conversions.addPrinted(values);
   }
 
   remove(from: Known, key: Key): void {
@@ -438,6 +463,7 @@ export class ProgramFlow implements Machine {
     const sent = { listed: delegate ? [delegate.sent] : [] };
     const { audit, outside } = this;
     const values = [openPart(value)];
+    audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
       if (type === "string") values.push(this.#characters(at));
@@ -520,18 +546,38 @@ export class ProgramFlow implements Machine {
     return this.call(accessor, self, args, at);
   }
 
+  /**
+   * What each type of `of` has under `key`. (#10700) A list of errors can be any of a thousand arrays, and each call
+   * would go through all that the arguments hold: those for which the function says so are called on together.
+   */
+  #callsOn(of: Known, key: Key, at: ts.Node) {
+    const shared = new Map<AbstractObject, Set<Type>>();
+    const separate = new Map<Type, Known>();
+    for (const type of of.types) {
+      const method = this.accessed(only(type), key, at);
+      const [fn, ...others] = objectsOf(method);
+      if (others.length === 0 && !isElsewhere(method) && fn?.code?.canShareCall?.(only(type), at))
+        shared.set(fn, (shared.get(fn) ?? new Set()).add(type));
+      else separate.set(type, method);
+    }
+    return { shared, separate };
+  }
+
   /** Each object that `of` can be runs the method it has itself. */
   callMethod(of: Known, key: Key, args: Arguments, at: ts.Node): Known {
     // It may be a method that fills an array or a Map.
     if (key === ANY)
       for (const object of objectsOf(of))
         if (object.isContainer) this.store(only(object), ANY, join(this.outside.anything, argumentsFrom(args, 0)));
-    const results = [...of.types].map((type) => {
+    const { shared, separate } = this.#callsOn(of, key, at);
+    // A separate call can store what would make a shared one look different.
+    const results = [...shared].map(([fn, types]) => this.call(only(fn), { types }, args, at));
+    for (const [type, method] of separate) {
       const self = only(type);
       // (#9859) `globalThis.f()` hands the global object to nobody who does not have it.
       const isGlobal = this.audit?.listsReach && typeof type !== "string" && isGlobalObject(type);
-      return this.call(this.accessed(self, key, at), self, args, at, isGlobal ? UNDEFINED : self);
-    });
+      results.push(this.call(method, self, args, at, isGlobal ? UNDEFINED : self));
+    }
     if (of.open && isPrivate(key))
       results.push(this.call(this.accessed(openPart(of), key, at), openPart(of), args, at));
     else if (of.open) {
