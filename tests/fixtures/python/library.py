@@ -133,3 +133,22 @@ runs = [[1, 5], [2, 3], [0], [2]]
 print(list(heapq.merge(*runs)), list(heapq.merge(*runs[:1])), list(heapq.merge(*runs[4:])))
 print(list(heapq.merge(*[sorted(run, reverse=True) for run in runs], reverse=True)))
 print(list(product(*runs[:2])), list(product(*runs[1:3], repeat=2)), list(zip_longest(*runs[:3], fillvalue=0)))
+
+
+def checked(number: int) -> int:
+    if number == 3:
+        raise ValueError("no key for 3")
+    return number
+
+
+# An exception ends the merge, and the sources are asked for their iterators with the first value.
+merged = heapq.merge([1, 3, 4], [2, 5], key=checked)
+try:
+    for number in merged:
+        print(number)
+except ValueError as error:
+    print(error, list(merged))
+sizes = {1: "a", 5: "b"}
+merged = heapq.merge(sizes, [2])
+sizes[7] = "c"
+print(list(merged))

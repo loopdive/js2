@@ -39,7 +39,7 @@ it("refuses the calls of merge that have no type", () => {
   const refused: Record<string, RegExp> = {
     "merge()": /'iterables' is None or a function here/,
     "merge([1], ['a'])": /append to a list\[int\] takes one int/,
-    "merge(*'ab')": /'\*' in a call is only supported in front of a list or a tuple/,
+    "merge(*'ab')": /'\*' is only supported in a call: in front of/,
   };
   for (const [call, reason] of Object.entries(refused))
     expect(() => pythonProgram(`from heapq import merge\n${call}`, "m.py"), call).toThrow(reason);

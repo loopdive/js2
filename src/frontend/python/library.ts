@@ -54,6 +54,8 @@ interface OwnModule {
   readonly numbers?: ReadonlyMap<string, number>;
   /** Whether its functions take the values of any iterable one after the other, with the calls in `iteration.ts`. */
   readonly usesIterators?: boolean;
+  /** Whether its generators are ones in CPython, too, which an exception ends; the iterators that CPython has in C go on. */
+  readonly hasGenerators?: boolean;
 }
 
 const MATH_NUMBERS = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity, nan: NaN };
@@ -66,7 +68,7 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   [RANDOM_MODULE, { code: RANDOM }],
   [MATH_MODULE, { code: MATH, numbers: new Map(Object.entries(MATH_NUMBERS)), usesIterators: true }],
   [LISTS_MODULE, { code: LISTS }],
-  [HEAPS_MODULE, { code: HEAPS, usesIterators: true }],
+  [HEAPS_MODULE, { code: HEAPS, usesIterators: true, hasGenerators: true }],
   [FORMATS_MODULE, { code: FORMATS }],
   [TEXTS_MODULE, { code: TEXTS }],
   ["itertools", { code: ITERTOOLS, usesIterators: true }],
@@ -74,9 +76,14 @@ const OWN: ReadonlyMap<string, OwnModule> = new Map<string, OwnModule>([
   ["textwrap", { code: TEXTWRAP_MODULE }],
 ]);
 
-/** The module with our own function in place of `name` from CPython's file `module`; undefined if that one is good. */
-export const replacedIn = (module: string, name: string): string | undefined =>
-  module === "heapq" && name === "merge" ? HEAPS_MODULE : undefined;
+/** The modules with our own functions in place of some in CPython's files. */
+const REPLACED: ReadonlyMap<string, string> = new Map([["heapq.merge", HEAPS_MODULE]]);
+
+/** The module with our own function for `name` of the module `module`; undefined if CPython's is good. */
+export const replacedIn = (module: string, name: string): string | undefined => REPLACED.get(`${module}.${name}`);
+
+/** Whether an iterator from the code of `module` goes on after an exception, as those do that CPython has in C. */
+export const goesOn = (module: string): boolean => OWN.has(module) && !OWN.get(module)!.hasGenerators;
 
 /** The number that `name` is in the module `module`. */
 export const libraryNumber = (module: string, name: string): number | undefined => OWN.get(module)?.numbers?.get(name);
