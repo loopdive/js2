@@ -26,6 +26,7 @@ import {
   keep,
   type Known,
   NONE,
+  NUMBER,
   INT32,
   objectPart,
   objectsOf,
@@ -288,8 +289,11 @@ export class ProgramFlow implements Machine {
       (getter) =>
         this.#runAccessor(getter, self ?? receiver, { listed: [] }, at);
     if (!isPrivate(key)) {
+      this.audit?.reading(self ?? of, key, at);
       found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
       if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
+      if (of.open && this.audit?.tracksObjects)
+        for (const object of objectsOf(this.outside.anyObject)) object.read(key, () => NONE, found, NONE);
     }
     for (const each of this.#behindOpen(of, key)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
@@ -306,6 +310,7 @@ export class ProgramFlow implements Machine {
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
+      if (key === ANY && this.audit?.tracksObjects) found.add(this.#underSymbols(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -330,6 +335,14 @@ export class ProgramFlow implements Machine {
   #behindOpen({ open: isOpen }: Known, key: Key): AbstractObject[] {
     if (isPrivate(key)) return isOpen ? [this.outside.privateNames] : objectsOf(this.outside.anyObject);
     return isOpen && !this.audit ? objectsOf(this.builtIns.prototype("Object")) : [];
+  }
+
+  /** What the program has stored in an object under symbols, which a key that is not spelled can be too. */
+  #underSymbols(type: Type, at: ts.Node): Known {
+    const own = ownObjects(only(type)).flatMap((object) => [...object.chain()].filter(({ isBuiltIn }) => !isBuiltIn));
+    const stored = own.flatMap((object) => [...object.entries()].filter(([key]) => key === SYMBOL));
+    const read = own.map((object) => this.call(object.accessors("get"), only(type), { listed: [] }, at));
+    return join(...stored.map(([, value]) => value), ...read);
   }
 
   #above(type: Type, at: ts.Node): Known {
@@ -358,6 +371,11 @@ export class ProgramFlow implements Machine {
     );
   }
 
+  #keepUnknown(value: Known): void {
+    this.outside.handOut(value);
+    this.audit?.giving(value, this.at);
+  }
+
   /** `access`: the target, where the file's own code assigns to one. */
   store(into: Known, key: Key, value: Known, access?: ts.Node): void {
     if (!access) this.#noteUnguarded(key);
@@ -373,7 +391,7 @@ export class ProgramFlow implements Machine {
   }
 
   #put(into: Known, key: Key, value: Known, runOn?: (self: Known) => Run, access?: ts.Node): void {
-    if (into.open && !isPrivate(key)) this.outside.handOut(value);
+    if (into.open && !isPrivate(key)) this.#keepUnknown(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     if (into.open && runOn) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
@@ -412,6 +430,7 @@ export class ProgramFlow implements Machine {
     for (const object of places) object.define(accessor, key, fn, at);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
+    if (into.open) this.audit?.giving(fn, at);
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */
@@ -438,6 +457,7 @@ export class ProgramFlow implements Machine {
     const sent = { listed: delegate ? [delegate.sent] : [] };
     const { audit, outside } = this;
     const values = [openPart(value)];
+    audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
       if (type === "string") values.push(this.#characters(at));

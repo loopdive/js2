@@ -158,7 +158,8 @@ function knownTypesOf(
   }: Assumptions & Required<Pick<Assumptions, "isScript" | "modules">> & Attempt,
 ): KnownTypes | undefined {
   const index = indexSources(source, checker, isScript, modules, { isAudit: audit !== undefined, runsDynamicCode });
-  const refine = (node: ts.Node, value: Known): Known => {
+  const refine = (node: ts.Node, found: Known): Known => {
+    const value = audit ? audit.seen(node, found) : found;
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
@@ -222,10 +223,10 @@ function knownTypesOf(
   for (let isFull = false; ; ) {
     const before = flow.growth.count;
     if (!settle(isFull)) return undefined;
-    if (isFull && before === flow.growth.count) break;
+    if (isFull && before === flow.growth.count && !audit?.settle()) break;
     isFull = runFromOutside();
     if (limit.left <= 0) return undefined;
-    if (isFull && audit && evaluation.tested.hasAll) break;
+    if (isFull && audit && evaluation.tested.hasAll && !audit.settle()) break;
     evaluation.tested.hasAll ||= isFull;
   }
   return {

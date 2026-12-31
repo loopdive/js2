@@ -272,7 +272,8 @@ export class BuiltIns {
     iterator.elements.add(generator?.isAsync ? machine.settled(values, at) : values);
     this.#iterators.set(iterator, generator);
     for (const method of ["next", "return", "throw"]) {
-      const call: Code["call"] = (self, args) => {
+      const call: Code["call"] = (self, args, from) => {
+        machine.audit?.iterating(self, from);
         const run = (getter: Known): Known => machine.call(getter, self, { listed: [] }, at);
         const added = join(...objectsOf(iterator.prototypes).map((above) => above.added(method, run)));
         const step = this.#step(method, self, args, at);
@@ -463,7 +464,7 @@ export class BuiltIns {
   #getter(path: string, name: string): Known {
     if (NUMERIC.has(name)) return NUMBER;
     // Without one to be on, a view makes its own.
-    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.source)));
+    if (name === "buffer") return join(this.buffers, only(this.make("ArrayBuffer", this.machine.at)));
     // `caller` and `arguments`, which engines answer with the function and its arguments, and js2 with null.
     if (path === "Function.prototype" && !this.machine.audit) return only("null", "undefined");
     if (path === "RegExp.prototype") return name === "source" || name === "flags" ? STRING : BOOLEAN;
@@ -478,6 +479,7 @@ export class BuiltIns {
       call,
       create: (at) => this.make(path, at),
       construct: (self, args, at) => {
+        this.machine.audit?.running(`new ${path}`, NONE, args, at);
         this.#convert(path, NONE, args, at);
         const call = { self, args, at, in: this };
         return this.runs.run(`new ${path}`, call, (each) => this.#fill(made, each));
@@ -515,7 +517,8 @@ export class BuiltIns {
   /** The object that the constructor at `path` makes, without what it stores there. */
   make(path: string, at: ts.Node): AbstractObject {
     const { makes: name, isIterable, element, isOneForAll } = constructorAt(path)!;
-    return this.machine.objectAt(isOneForAll ? this.source : at, `new ${path}`, {
+    const isShared = isOneForAll && !this.machine.audit?.tracksObjects;
+    return this.machine.objectAt(isShared ? this.source : at, `new ${path}`, {
       name,
       prototype: this.prototype(path),
       isIterable,
@@ -549,6 +552,7 @@ export class BuiltIns {
   /** A call without `new`. */
   #called(path: string, call: Call): Known {
     const { self, args, at } = call;
+    this.machine.audit?.running(path, self, args, at);
     if (path.endsWith(ANY_FUNCTION)) return this.#anyFunctions.call(path, call);
     if (path === GET_FLAGS) return this.runs.run(path, call, regExpFlags);
     if (this.machine.audit && RUNS_TEXT.has(path))

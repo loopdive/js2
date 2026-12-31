@@ -35,7 +35,7 @@ import {
 export { ANY, INDEX, isIndexName, isPrivate, type Key, NUMBERED };
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
-const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
+const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut || type.isTracked;
 
 /** A place that holds values. What it can hold only grows. */
 export class Cell extends Fact implements Known {
@@ -157,6 +157,7 @@ export interface Shape {
    */
   readonly element?: Known;
   readonly isBuiltIn?: boolean;
+  readonly isOfClass?: boolean;
   /** (#10161) It stands for one of several objects of the language, and what is stored in one is not in the other. */
   readonly isOneOfMany?: boolean;
   /** (#9859) The global object as `this` of a sloppy function that other code calls without an object. */
@@ -243,6 +244,11 @@ export class AbstractObject {
 
   get code(): Code | undefined {
     return this.shape.code;
+  }
+
+  /** (#9655) The `prototype` that a function or a class of the program starts with. */
+  get isOfClass(): boolean {
+    return this.shape.isOfClass === true;
   }
 
   get isIterable(): boolean {
@@ -486,6 +492,17 @@ export class AbstractObject {
     this.isHandedOut = true;
     if (anyHandedOut !== this) this.#anyHandedOut = anyHandedOut;
     this.#state.changed();
+  }
+
+  /** The code of the program that makes it. */
+  get madeBy(): ts.Node | undefined {
+    const { at } = this.origin;
+    return typeof at === "string" ? undefined : at;
+  }
+
+  /** An audit wants to know of it in an open value too. */
+  get isTracked(): boolean {
+    return this.progress.audit?.tracksObjects === true;
   }
 
   isAlways(name: string): boolean {
