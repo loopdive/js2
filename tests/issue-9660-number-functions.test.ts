@@ -63,23 +63,32 @@ const DOES_MORE: Readonly<Record<string, readonly [string, string]>> = {
   "reads what the loop holds": ["var held = [1, 2, 3]; function calc(x) { return held.length + x; }", "calc(a[i])"],
 };
 
-/** The program with `code`, and the number of calls its functions counted. */
-const program = ([code, call]: readonly [string, string]): string =>
-  `${code}\n${sum(call)}${code.includes("calls") ? "\nput(calls);" : ""}`;
+/** What the rest of its program would see: such a function has a program of its own. */
+const REPLACES = Object.entries(DOES_MORE).filter(([name]) => name.includes("replaced"));
+const MORE_CALLS: readonly (readonly [string, readonly [string, string]])[] = [
+  ...Object.entries(DOES_MORE).filter(([name]) => !name.includes("replaced")),
+  // Its loop may still have a copy that keeps `s` as a Number (#9050).
+  ["answers a Boolean", ["function calc(x) { return x > 1; }", "calc(a[i])"]],
+];
+
+/** The program with the code of `each`, whose names are its own, and the number of calls its functions counted. */
+const program = (each: readonly (readonly [string, readonly [string, string]])[]): string =>
+  each
+    .map(([, [code, call]], at) => {
+      const counts = code.includes("calls") ? "\nput(calls);" : "";
+      return `${code}\n${sum(call)}${counts}`.replace(/\b(calc|calls|held)\b/g, `$1${at}`);
+    })
+    .join("\n");
 
 describe("#9660 loops on Numbers that call functions which only calculate", () => {
-  it.each(Object.entries({ ...CALCULATES, ...DOES_MORE }))(
+  it.each([
+    ["functions that only calculate", Object.entries(CALCULATES)],
+    ["functions that do more", MORE_CALLS],
+    ...REPLACES.map((each) => [each[0], [each]] as const),
+  ])(
     "%s",
     async (_, each) => {
       await agreesOnEveryArray(program(each));
-    },
-    SLOW,
-  );
-
-  it(
-    "a function that answers a Boolean",
-    async () => {
-      await agreesOnEveryArray(program(["function f(x) { return x > 1; }", "f(a[i])"]));
     },
     SLOW,
   );
