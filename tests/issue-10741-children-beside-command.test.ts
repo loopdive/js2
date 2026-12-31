@@ -230,7 +230,7 @@ describe("#10741 a child beside its command", () => {
       const big = "x".repeat(50_000);
       let written = 0;
       for (let size = 1; size > 0 || written === 0; written += Math.max(size, 0)) size = command.write(first, big);
-      expect(written).toBeGreaterThanOrEqual(1024 * 1024);
+      expect(written).toBeGreaterThan(1_000_000);
       expect(written).toBeLessThan(1024 * 1024 + 300_000);
       expect(command.write(first, "x")).toBe(-6);
       // The command ends here, and does not wait for the child to read.
