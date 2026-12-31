@@ -870,7 +870,8 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
  * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
- * stays the completed one. Answers whether it is needed.
+ * stays the completed one. (#10794) So does a program of numbers that holds arrays of its own. Answers whether it is
+ * needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -916,13 +917,13 @@ function checkResourceDemand(
       "boundary-metadata",
       "numeric boundary absence must be preserved, not filled with all-other rows",
     );
-  if (referenceDemand(mod, native && withLibrarySlots(native, library)))
+  if (native && referenceDemand(mod, withLibrarySlots(native, library)))
     gap(
       "physical",
       "widening-demand",
       "nondefaultable reference widening needs a separately authenticated physical post-state",
     );
-  return native !== undefined;
+  return native !== undefined || referenceDemand(mod, undefined);
 }
 function joinStartup(
   program: PreparedIrProgram,
