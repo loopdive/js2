@@ -35,7 +35,8 @@ compiles the program. A `require` of either ends the program.
 - The binding `contextify` makes contexts and tells them apart. A script that runs throws.
 - `src/node-library/vm-module.ts` still writes the `vm` with a realm for each context where the scripts are known, now
   as a module of its own beside Node's. It decides by file, so that one file with an unknown script changes nothing for
-  another one. An ES module with an unknown script stays an error of the compiler, with its place.
+  another one, and each of the two knows the contexts of both. An ES module with an unknown script stays an error of the
+  compiler, with its place.
 - `linksVm` and its module go, and with them the source that the resolver handed down for it: `vm` is supplied as every
   other module. Bindings and stand-ins get the same parameters.
 
@@ -55,5 +56,10 @@ compiles the program. A `require` of either ends the program.
 
 - `vm.Script`, `runInContext`, `runInThisContext` and `compileFunction` throw for a text that is not known when the program
   is compiled, and so does `createContext(constants.DONT_CONTEXTIFY)` in such a file.
-- `Module._load`, `_resolveFilename`, `_compile`, `register`, `registerHooks`, `findPackageJSON` and
-  `stripTypeScriptTypes` throw when they are called. `Module._cache` and `_extensions` throw when they are read.
+- The first file of a program becomes an ES module, also as CommonJS: with an unknown script it is an error of the compiler.
+- A `require("vm")` or `require("module")` for which a file has a fallback succeeds now, as in Node, and brings Node's
+  library along (2 MB instead of 9 KB for a small program). The fallback is for a throwing call then.
+- `new Module()`, `Module._load`, `_resolveFilename`, `_compile`, `createRequire` for another place, `register`,
+  `registerHooks`, `runMain`, `syncBuiltinESMExports`, `setSourceMapsSupport`, `findPackageJSON` and
+  `stripTypeScriptTypes` throw when they are called, `Module._cache`, `_extensions`, `_pathCache` and `globalPaths` when they are
+  read.

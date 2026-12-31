@@ -63,7 +63,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util/types",
   "v8",
   "zlib",
-  // Already in the generated image through net. Append to limit reordering in the generated sources.
+  // Behind the others, which limits reordering in the generated sources.
   "cluster",
   "domain",
   "module",
