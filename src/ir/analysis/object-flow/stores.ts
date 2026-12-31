@@ -6,8 +6,8 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNullish, join, type Known, objectsOf, only, orDefault, UNDEFINED } from "./known.js";
-import type { Cell, Key } from "./objects.js";
+import { isNullish, join, type Known, objectsOf, only, orDefault, present, UNDEFINED } from "./known.js";
+import { type Cell, type Key, oneObject } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
@@ -51,8 +51,7 @@ export class Stores {
     const certainty = this.#certaintyOf(node);
     if (certainty === undefined || node.name.text === "__proto__") return;
     // A store in undefined or null throws, and nothing runs after it.
-    const [object, ...others] = [...into.types].filter((type) => !isNullish(type));
-    const isOne = !into.open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
+    const isOne = oneObject(present(into)) !== undefined;
     for (const each of objectsOf(into)) each.settle(node.name.text, isOne && certainty);
   }
 

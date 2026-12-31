@@ -23,6 +23,8 @@ export interface RegExpStartOperands extends OwnProtocolOperands {
   readonly lastIndex: readonly NeutralInstr[];
 }
 interface RegExpTestProbeOperands extends RegExpStartOperands {
+  /** The first operand is known to be a RegExp with the protocol of the realm and a number as `lastIndex`. */
+  readonly isPlain: boolean;
   readonly match: FuncHandle;
   readonly indexed?: {
     readonly matcherField: number;
@@ -185,12 +187,22 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): Body {
       n(0),
     ]);
   }
+  const indexed = d.indexed ? [indexedTest(d.indexed)] : [];
+  const known = (): NeutralInstr[] => [
+    ...external(0),
+    { op: "object.as", type: d.regexpType },
+    { op: "local.set", index: at.regexp },
+    ...indexed,
+  ];
+  // A plain RegExp needs the checks only for where another search than the indexed one begins.
+  const [before, after] = d.isPlain ? [known(), []] : [[], indexed];
   return {
     locals,
     body: [
+      ...before,
       unlessMissed([
         ...checks,
-        ...(d.indexed ? [indexedTest(d.indexed)] : []),
+        ...after,
         get(0),
         get(1),
         ...start,

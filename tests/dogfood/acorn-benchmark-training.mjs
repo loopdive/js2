@@ -16,7 +16,7 @@ import { readSections, readU32 } from "../../src/emit/wasm-sections.ts";
 import { TEXT_MEMORY_EXPORT } from "../../src/shared/contracts/text-copy-abi.ts";
 import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
 import { setupAcorn } from "./setup-acorn.mjs";
-import { mixedCallCoverage, recordGuardedCalls } from "./wasmgc-call-targets.ts";
+import { callCoverage, countsCalls, recordGuardedCalls } from "./wasmgc-call-targets.ts";
 import { recordBranchProfile } from "./wasmgc-cold-if.ts";
 import { recordTruthinessProfile } from "./wasmgc-truthiness.ts";
 
@@ -43,25 +43,26 @@ export function raw(build) {
   return build.binary;
 }
 
-// Both collectors use one raw module and separate instances.
+const NO_CALLS = { schema: "prepared-call-targets-v1", sites: [] };
+
+// Both collectors use one raw module and separate instances. Where the types are known, no call is left to count.
 export async function trainCalls(program, workloads) {
   const probes = raw(
     await compilePreparedBenchmark(program, {
       target: "standalone",
       callTargetProfiling: {
-        schema: "prepared-call-targets-v1",
-        sites: [],
+        ...NO_CALLS,
         instrumentGuardedCalls: true,
         instrumentCallbackCalls: true,
       },
       truthinessProfiling: { mode: "map" },
     }),
   );
-  const callTargetProfiling = recordGuardedCalls(probes, workloads, undefined, true);
+  const callTargetProfiling = countsCalls(probes) ? recordGuardedCalls(probes, workloads, undefined, true) : NO_CALLS;
   const profile = recordTruthinessProfile(probes, workloads, "start");
   return {
     settings: { callTargetProfiling, truthinessProfiling: { mode: "use", profile } },
-    coverage: { ...mixedCallCoverage(callTargetProfiling), conditions: profile.sites.length },
+    coverage: { ...callCoverage(callTargetProfiling), conditions: profile.sites.length },
   };
 }
 
@@ -69,9 +70,7 @@ export function trainReads(binary, workloads) {
   const reader = new WebAssembly.Instance(new WebAssembly.Module(binary));
   for (const run of workloads) run(reader.exports);
   const profile = collectPropertyReadProfile(reader);
-  const hotReads = hotOwnDataSites(profile, profile.moduleSha256).size;
-  assert(hotReads > 0, "no hot own-data reads during training");
-  return { profile, hotReads };
+  return { profile, hotReads: hotOwnDataSites(profile, profile.moduleSha256).size };
 }
 
 export async function optimize(binary, options = {}) {

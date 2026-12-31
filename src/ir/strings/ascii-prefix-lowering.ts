@@ -27,7 +27,11 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
-import { readLocal } from "../functions/entry-lexical-cells.js";
+import { type LocalBinding, readLocal } from "../functions/entry-lexical-cells.js";
+import { referenceStorage } from "../classes/sealed-values.js";
+import { receiverToProbe } from "../functions/prepared-lane.js";
+import type { SealedSites } from "../classes/sealed-instances.js";
+import { emitTypedScan, indexOf } from "./typed-scan.js";
 import { emitAsciiRadixReduction } from "./ascii-radix-lowering.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -116,9 +120,19 @@ function emitWordEntry(b: IrFunctionBuilder, scanner: AsciiWordEntry, receiver: 
   emitWordReturn(b, result, returns);
 }
 
+/** What the scans ask of the function that they are emitted into. */
+interface ScanHost {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly returnType: IrType | null;
+  readonly sourceMap?: unknown;
+  readonly noEarlyReturn?: boolean;
+  readonly resolver?: LaneResolver & { readonly sealedSites?: SealedSites };
+}
+
 /** Run the word transaction before the first source store. Its miss is
  * private, leaving the full original statement list at its entry point. */
-export function emitAsciiWordEntryAt(statement: ts.Statement, cx: Parameters<typeof emitAsciiTokenRegionAt>[1]): void {
+export function emitAsciiWordEntryAt(statement: ts.Statement, cx: ScanHost): void {
   const { builder: b, returnType, scope, sourceMap, noEarlyReturn, resolver } = cx;
   if (
     !returnType ||
@@ -132,7 +146,7 @@ export function emitAsciiWordEntryAt(statement: ts.Statement, cx: Parameters<typ
   if (!body || !ts.isBlock(body) || body.statements[0] !== statement) return;
   const scanner = planAsciiWordEntry(body);
   if (!scanner || scope.has(scanner.prefix.predicate)) return;
-  const receiver = readCarrier(b, scope.get("this"));
+  const receiver = readCarrier(b, receiverToProbe({ builder: b, scope }));
   if (receiver !== undefined) emitWordEntry(b, scanner, receiver, returnType);
 }
 
@@ -151,16 +165,14 @@ function hasLexicalCall(body: readonly IrInstr[], predicate: string): boolean {
   return callsLexicalPredicate;
 }
 
-/** Try a complete checked word, then the existing prefix and original loop on a miss. */
+/** Try a complete checked word, then the existing prefix and original loop on a miss. The result proves a terminal read or EOF. */
 export function emitAsciiPrefixPlan(
-  b: IrFunctionBuilder,
   stmt: ts.WhileStatement,
-  scope: ReadonlyMap<string, ScopeBinding>,
-  returns: IrType | null,
+  { builder: b, scope, returnType, noEarlyReturn, resolver }: ScanHost,
   body: readonly IrInstr[],
 ): IrValueId | undefined {
   const receiver = scope.get("this");
-  if (receiver?.kind !== "local") return;
+  if (receiver?.kind !== "local" || !createsFunctionObjects(resolver)) return;
   const plan = planAsciiPrefix(stmt);
   if (
     !plan ||
@@ -173,10 +185,20 @@ export function emitAsciiPrefixPlan(
     return;
   const flag = plan.lastFlag ? scope.get(plan.lastFlag) : undefined;
   if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  if (!hasLexicalCall(body, plan.predicate) || forcesMiss()) return;
+  if (forcesMiss()) return;
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
+  if (referenceStorage(b, receiver.value)) {
+    const scan = emitTypedScan(b, resolver?.sealedSites, receiver.value, plan.cursor, {
+      accepted: plan.bitmap,
+      stops: plan.exit,
+      endsAtEnd: true,
+    });
+    if (scan && flag) b.emitIfStmt({ cond: scan.hasMoved, then: b.collectBodyInstrs(clear), else: [] });
+    return scan?.isDone;
+  }
+  if (!hasLexicalCall(body, plan.predicate)) return;
   const keys = [plan.position, plan.input, plan.forward, plan.forwardSource, plan.reader, plan.readerSource];
   const operands = {
     source: [
@@ -185,7 +207,7 @@ export function emitAsciiPrefixPlan(
     ],
     consume: ints(b, plan.bitmap),
   };
-  emitWordExit(b, stmt, plan, operands, scope, returns, clear);
+  emitWordExit(b, stmt, plan, operands, scope, noEarlyReturn ? null : returnType, clear);
   const count = b.emitCall(
     irIntrinsicFuncRef("js.object.advance-ascii-prefix"),
     [...operands.source, ...operands.consume, ...ints(b, plan.exit)],
@@ -236,7 +258,7 @@ function emitAsciiTokenRegion(
   scope: ReadonlyMap<string, ScopeBinding>,
   host: () => FunctionObjectLoweringHost,
 ): void {
-  const binding = scope.get("this");
+  const binding = receiverToProbe({ builder: b, scope });
   const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
   if (receiver === undefined || context === undefined || forcesMiss()) return;
@@ -318,14 +340,7 @@ function emitAsciiTokenRegion(
  * statement with neither the context test nor the advance performed. */
 export function emitAsciiTokenRegionAt(
   statement: ts.Statement,
-  cx: {
-    builder: IrFunctionBuilder;
-    scope: ReadonlyMap<string, ScopeBinding>;
-    returnType: IrType | null;
-    sourceMap?: unknown;
-    noEarlyReturn?: boolean;
-    resolver?: LaneResolver;
-  },
+  cx: ScanHost,
   host: () => FunctionObjectLoweringHost,
 ): void {
   if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.noEarlyReturn || !createsFunctionObjects(cx.resolver))
@@ -338,6 +353,15 @@ export function emitAsciiTokenRegionAt(
     emitAsciiTokenRegion(cx.builder, region, cx.scope, host);
 }
 
+/** The code unit that the number names, or one that no character has. */
+function unitOf(b: IrFunctionBuilder, binding: ScopeBinding | undefined): IrValueId | undefined {
+  if (binding?.kind !== "local" && binding?.kind !== "slot") return undefined;
+  const value = readLocal(binding, b);
+  if (asVal(b.typeOf(value))?.kind !== "f64") return undefined;
+  const { index, isIndex } = indexOf(b, value);
+  return b.emitSelect(isIndex, index, b.emitConst({ kind: "i32", value: -1 }, IR_I32), IR_I32);
+}
+
 /** A successful native scan has the same continuation as the source break. */
 export function emitAsciiTerminatedFor(
   statement: ts.ForStatement,
@@ -348,11 +372,7 @@ export function emitAsciiTerminatedFor(
     sourceMap,
     checker,
     allowRadix,
-  }: {
-    builder: IrFunctionBuilder;
-    scope: ReadonlyMap<string, ScopeBinding>;
-    resolver?: LaneResolver;
-    sourceMap?: unknown;
+  }: Pick<ScanHost, "builder" | "scope" | "resolver" | "sourceMap"> & {
     checker?: ts.TypeChecker;
     allowRadix?: boolean;
   },
@@ -368,13 +388,24 @@ export function emitAsciiTerminatedFor(
   )
     return;
   const plan = !sourceMap && createsFunctionObjects(resolver) && planAsciiTerminatedLoop(statement);
-  if (!plan || scope.has(plan.predicate) || !hasLexicalCall(loop.body, plan.predicate)) {
+  if (!plan || scope.has(plan.predicate)) {
     ordinary();
     return;
   }
-  const receiver = readCarrier(b, scope.get("this"));
+  const self = scope.get("this");
+  if (self?.kind === "local" && referenceStorage(b, self.value)) {
+    const terminator = forcesMiss() ? undefined : unitOf(b, scope.get(plan.terminator));
+    const sets = { accepted: plan.bitmap, stops: [0, 0, 0, 0], terminator, endsAtEnd: false };
+    const scan =
+      terminator === undefined ? undefined : emitTypedScan(b, resolver?.sealedSites, self.value, plan.cursor, sets);
+    if (scan) b.emitIfStmt({ cond: scan.isDone, then: [], else: b.collectBodyInstrs(ordinary) });
+    else ordinary();
+    return;
+  }
+  const receiver = readCarrier(b, self);
   const terminator = readCarrier(b, scope.get(plan.terminator));
-  if (receiver === undefined || terminator === undefined || forcesMiss()) {
+  const isProbed = receiver !== undefined && terminator !== undefined && hasLexicalCall(loop.body, plan.predicate);
+  if (!isProbed || forcesMiss()) {
     ordinary();
     return;
   }
@@ -389,12 +420,18 @@ export function emitAsciiTerminatedFor(
 
 /** A proved exit bypasses the original condition after the runtime publishes the cursor. */
 export function lowerAsciiSwitchPlan(
-  b: IrFunctionBuilder,
-  receiver: IrValueId,
+  { builder: b, resolver }: Pick<ScanHost, "builder" | "resolver">,
+  { value: receiver }: LocalBinding,
   plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
   original: () => IrValueId,
 ): IrValueId {
   if (forcesMiss()) return original();
+  const never = () => b.emitConst({ kind: "bool", value: false }, IR_BOOL);
+  if (referenceStorage(b, receiver)) {
+    const sets = { accepted: plan.consume, stops: plan.exit, endsAtEnd: true };
+    const scan = emitTypedScan(b, resolver?.sealedSites, receiver, plan.cursor, sets);
+    return scan ? b.emitIfElseValue(scan.isDone, never, original, IR_BOOL) : original();
+  }
   const { trivia } = plan;
   const keys = [plan.position, plan.input];
   if (trivia)
@@ -417,5 +454,5 @@ export function lowerAsciiSwitchPlan(
     IR_I32,
   )!;
   const known = b.emitBinary("i32.ne", exit, zero(b), IR_BOOL);
-  return b.emitIfElseValue(known, () => b.emitConst({ kind: "bool", value: false }, IR_BOOL), original, IR_BOOL);
+  return b.emitIfElseValue(known, never, original, IR_BOOL);
 }

@@ -8,6 +8,7 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { onlyBuiltIn } from "../analysis/object-flow/only-built-in.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { objectsOf, present } from "../analysis/object-flow/known.js";
 import { type AbstractObject, oneObject } from "../analysis/object-flow/objects.js";
@@ -83,17 +84,11 @@ export function sealedInvocations(
     return !open && types.size === 1 && types.has(known.flow.functions.activation(fn).all);
   };
 
-  const builtInAt = (callee: ts.Expression): unknown => {
-    const { types, open } = known.expression(callee);
-    const [found, ...others] = types;
-    return !open && others.length === 0 && typeof found === "object" && found.isBuiltIn ? found.origin.at : undefined;
-  };
-
-  /** `f(…)`, `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
+  /** `f(…)`, `o.m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
     if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
-    const path = builtInAt(callee);
+    const path = onlyBuiltIn(known.expression(callee));
     const [self, ...others] = args;
     const method = skipOuterExpressions(callee.expression);
     if (path === "Function.prototype.call") return { callee: method, self, args: others, isPlain: false };
