@@ -45,6 +45,7 @@ import {
 } from "../wasm/physical/packed-code.js";
 import { toGcModule } from "../wasm/physical/packed-gc-form.js";
 import { withCopyingConcat } from "./linear-concat.js";
+import { shareArms } from "../wasm/physical/shared-arms.js";
 import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { simplifyCommandFunctions } from "./command-functions.js";
 import type { NeutralProgram } from "./library-bodies.js";
@@ -221,8 +222,10 @@ function optimizeProgram(
   // A cold arm is named by its place among the emitted `if`s, which only the WasmGC form shares with the program.
   if (backend === "wasmgc" && coldRegionProfile?.schema === "wasmgc-cold-if-v1" && !passed.imports.length) {
     // Before `finish`, which changes the code that it gets.
-    const neutral = unpackModule<NeutralProgram>(passed);
-    const raw = finish(passed, "before-start");
+    // The profile counts the `if`s of a module whose equal arms are shared already.
+    const shared = shareArms(passed);
+    const neutral = unpackModule<NeutralProgram>(shared);
+    const raw = finish(shared, "before-start");
     passed = pack(outlineColdRegions(neutral, coldRegionProfile, profiledBodies(coldRegionProfile, raw)));
   }
   if (order?.layouts.length && !passed.imports.length)
@@ -296,12 +299,15 @@ export function lowerPreparedProgram(
     !options.coldRegionProfile;
 
   type Pass = (input: NeutralProgram) => Packed<NeutralProgram>;
+  // A map for truthiness names the functions whose branches it counts, so their code stays in them.
+  const shareCode = (module: Packed<NeutralProgram>) =>
+    shareLocals(options.truthinessProfiling?.mode === "map" ? module : shareArms(module));
   const finish = (pass: Pass, stage?: "before-start"): FinishedModule => {
     const start = optimizes && !command && stage !== "before-start" ? startup : undefined;
     const share = (input: NeutralProgram) => {
       const passed = pass(input);
       const whole = start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed;
-      return optimizes ? shareLocals(whole) : whole;
+      return optimizes ? shareCode(whole) : whole;
     };
     if (backend === "linear") {
       const ready = (input: NeutralProgram) => counted(unpackModule(share(input)));

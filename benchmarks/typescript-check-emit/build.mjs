@@ -12,6 +12,8 @@ import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { buildExecutable, linkFlags, runClang } from "../../src/native/build-executable.ts";
 import { madeFor, nativeLevel, selectClang } from "../../src/native/clang.ts";
 
+import { checkpointInputs, readCheckpoint, saveCheckpoint } from "./checkpoint.mjs";
+
 const entry = "__npmCompatStandaloneBenchmark";
 const signature = [{ name: entry, arity: 2 }];
 const here = import.meta.dirname;
@@ -133,7 +135,27 @@ async function nativePair(bytes, dir, tool, length, parallel) {
   return metrics;
 }
 
-export async function compileModule(dir, expected, fixture, fieldOrderProfile) {
+async function compileLinear(program, settings, graphMs) {
+  const start = performance.now();
+  const built = await compileInOwnProcess(program, settings, {
+    lane: "typescript-check-emit",
+    timeoutMs: 7200000,
+    nodeArgs: ["--max-old-space-size=12288", "--stack-size=4000", "--heap-growing-percent=15", "--import", "tsx"],
+  });
+  assert(built.ok, built.error);
+  assert.equal(built.compilerPath, "prepared-ir");
+  assert.equal(built.target, "linear");
+  assert.equal(built.optimized, false);
+  return {
+    binary: built.binary,
+    graphMs,
+    compilerProcessMs: performance.now() - start,
+    compileMs: built.compileMs,
+    abortSites: built.abortSites.length,
+  };
+}
+
+export async function compileModule(dir, expected, fixture, fieldOrderProfile, checkpoint) {
   const ranking = fieldOrderProfile?.wideFields === "instrument";
   const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS);
   let parallel;
@@ -148,25 +170,16 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile) {
   const program = fixture ? tinyProgram() : await fullProgram();
   const graphMs = performance.now() - start;
   const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
-  const built = await compileInOwnProcess(program, settings, {
-    lane: "typescript-check-emit",
-    timeoutMs: 7200000,
-    nodeArgs: ["--max-old-space-size=12288", "--stack-size=4000", "--heap-growing-percent=15", "--import", "tsx"],
-  });
-  assert(built.ok, built.error);
-  assert.equal(built.compilerPath, "prepared-ir");
-  assert.equal(built.target, "linear");
-  assert.equal(built.optimized, false);
-  const compilerProcessMs = performance.now() - start - graphMs;
-  const profile = await checkWasm(built.binary, expected, ranking);
-  writeFileSync(join(dir, "raw.wasm"), built.binary, { flag: "wx" });
-  return {
-    options,
-    graphMs,
-    compilerProcessMs,
-    graphFiles: Object.keys(program.files).length,
-    compileMs: built.compileMs,
-    abortSites: built.abortSites.length,
-    ...(profile ? { profile } : { native: await nativePair(built.binary, dir, tool, expected.length, parallel) }),
-  };
+  const inputs = ranking ? undefined : checkpointInputs(checkpoint, program, settings, expected, tool);
+  const from = checkpoint?.resume;
+  const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
+  const profile = await checkWasm(binary, expected, ranking);
+  writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
+  const metrics = { options, ...timings, graphFiles: Object.keys(program.files).length };
+  if (ranking) return { ...metrics, profile };
+  checkpoint.assertCurrent();
+  const raw = saveCheckpoint(dir, inputs, binary, timings);
+  if (from) metrics.resume = { from, validationMs: performance.now() - start };
+  const native = await nativePair(binary, dir, tool, expected.length, parallel);
+  return { ...metrics, raw, native };
 }
