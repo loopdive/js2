@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Chooses the operations of the runtime for the dynamic values of one lowered function. */
+/** Chooses the operations of the runtime for the dynamic values of one function, or refuses it where there is none. */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { ownRefusal } from "../control-flow/abort-bodies.js";
 import type { IrFunction } from "../core/nodes.js";

@@ -23,6 +23,7 @@ const READS: Readonly<Record<string, readonly [string, string]>> = {
   "fewer values than it names": ["function read(b, i, d) { return b[i] + d; }", "read(a, i)"],
   "more values than it names": ["function read(b, i) { return b[i]; }", "read(a, i, put(i))"],
   "its arguments": ["function read(b, i) { return b[i] + arguments.length; }", "read(a, i)"],
+  "its arguments as a default": ["function read(b, i, d = arguments.length) { return b[i] + d; }", "read(a, i)"],
   "its receiver": ["function read(b, i) { return b[i] + String(this); }", "read(a, i)"],
   "an exception": [
     "function read(b, i) { if (i === 1) throw new RangeError(String(b[i])); return b[i]; }",
@@ -75,6 +76,20 @@ describe("#10707 loops that call functions on elements", () => {
     "%s: the loop has a copy on Numbers, wherever the function stands",
     async (_, each) => {
       expect(await loops(each)).toBeGreaterThanOrEqual(2);
+    },
+    SLOW,
+  );
+
+  it(
+    "calls that stay do not use up the room for copies",
+    async () => {
+      const stays = "function stays(b, i) { var s = 0; s += b[i]; if (s > 1) s++; return s; }";
+      const calls = "s += stays(a, i);".repeat(40);
+      const [read] = reads[0]![1];
+      const copied = "var t = 0; for (var i = 0; i < a.length; i++) t = t * 2 + read(a, i); s += t;";
+      expect(await loopsOf(`for (var i = 0; i < 2; i++) { ${calls} } ${copied}`, `${stays}\n${read}`)).toBeGreaterThan(
+        await loopsOf(`for (var i = 0; i < 2; i++) { ${calls} } ${copied}`, `${stays}\n${read} read = read;`),
+      );
     },
     SLOW,
   );

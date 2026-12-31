@@ -15,7 +15,7 @@ import { forEachInLoops } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall } from "../core/nodes.js";
 import type { IrUnitId } from "../identity.js";
 import { retireAllocsIn } from "../passes/alloc-discipline.js";
-import { inlineBody, inlineIntoFunction } from "../passes/inline-small.js";
+import { inlineBody, replaceCalls, type InlineBody } from "../passes/inline-small.js";
 
 /** The operations of the greatest body worth a copy: one that puts eight bytes together has 40. */
 const MAX_OPERATIONS = 48;
@@ -39,7 +39,7 @@ function accessesElements(node: ts.Node | undefined): boolean {
       ts.isElementAccessExpression(part) && ts.isIdentifier(part.expression) && parameters.has(part.expression.text);
     return !ts.forEachChild(part, (child) => !isPlain(child));
   };
-  return isPlain(node.body) && accesses;
+  return [...node.parameters, node.body].every(isPlain) && accesses;
 }
 
 /** `units` with these functions in front, so that each loop finds them lowered, wherever they stand in the source. */
@@ -51,44 +51,38 @@ export function elementFunctionsFirst<Unit extends { readonly id: IrUnitId }>(
   return first.size === 0 ? units : [...first, ...units.filter((unit) => !first.has(unit))];
 }
 
-/** The functions of a program that name an element of a parameter, as they were lowered so far. */
+/** The functions of a program that name an element of a parameter, with the bodies of those that a copy can replace. */
 export class ElementFunctions {
-  private readonly lowered = new Map<IrUnitId, IrFunction>();
+  private readonly functions = new Map<IrUnitId, IrFunction>();
+  private readonly bodies = new Map<IrUnitId, InlineBody>();
 
   constructor(private readonly allocations: AllocSiteRegistry) {}
 
   remember(fn: IrFunction, declaration: ts.Node | undefined): void {
-    if (accessesElements(declaration)) this.lowered.set(fn.unitId, fn);
+    // A slot is zero at the start of every call, but a copy's only once.
+    if (fn.slots?.length || !accessesElements(declaration)) return;
+    const body = inlineBody(fn, 1, MAX_OPERATIONS, true);
+    if (!body) return;
+    this.functions.set(fn.unitId, fn);
+    this.bodies.set(fn.unitId, body);
   }
 
   /** `caller` with copies of these functions in its loops. */
   copiedInto(caller: IrFunction): IrFunction {
-    const wanted = new Set<IrInstr>();
+    if (this.bodies.size === 0) return caller;
+    const copies = new Map<IrInstr, InlineBody>();
     let growth = 0;
     forEachInLoops(caller, (instr) => {
-      const callee = this.calleeOf(instr);
-      growth += (callee && this.bodyOf(callee)?.size) ?? 0;
-      if (callee && callee !== caller && growth <= MAX_GROWTH) wanted.add(instr);
+      const unit = calledUnit(instr);
+      const body = unit && this.bodies.get(unit);
+      if (!body || growth + body.size > MAX_GROWTH) return;
+      growth += body.size;
+      copies.set(instr, body);
     });
-    if (wanted.size === 0) return caller;
-    const isWanted = (call: IrInstr): boolean => wanted.has(call);
-    const bodiesOf = (_: IrFunction, call: IrInstrCall, callee: IrFunction) => {
-      const body = isWanted(call) ? this.bodyOf(callee) : undefined;
-      return body ? [body] : [];
-    };
-    const sites = { isHot: isWanted, isRare: () => true, bodiesOf, foldOf: () => undefined };
+    if (copies.size === 0) return caller;
     const replaced: IrInstrCall[] = [];
-    const copied = inlineIntoFunction(caller, false, this.lowered, sites, replaced, this.allocations);
+    const copied = replaceCalls(caller, this.functions, (call) => copies.get(call), replaced, this.allocations);
     for (const call of replaced) retireAllocsIn(call, this.allocations);
     return copied;
-  }
-
-  private calleeOf(instr: IrInstr): IrFunction | undefined {
-    const unit = calledUnit(instr);
-    return unit && this.lowered.get(unit);
-  }
-
-  private bodyOf(callee: IrFunction) {
-    return inlineBody(callee, 1, MAX_OPERATIONS, true);
   }
 }

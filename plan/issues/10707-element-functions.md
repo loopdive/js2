@@ -43,8 +43,11 @@ bytes, and 0.8 instead of 3.3 where the array is known to be a `Uint8Array` (V8:
    writes of the loop. It needs no change.
 3. `program-source.ts` lowers these functions first, wherever they stand in the source.
 4. A function that names `this`, `arguments` or `new.target` gets more by its call than its parameters and stays a call.
-5. What legalizes one function moves from `source-dynamic-contracts.ts`, which is at its limit, to
-   `legalize-function.ts`.
+5. `replaceCalls` in `inline-small.ts` puts chosen bodies in the place of calls. It takes over what
+   `unfold-recursion.ts` and `inline-callbacks.ts` each wrote out for themselves.
+6. Two files are at their size limits and give a concern away: what legalizes one function moves from
+   `source-dynamic-contracts.ts` to `legalize-function.ts`, and the capture of source maps from `program-source.ts`
+   (1,572 to 808 lines) to `source-map-capture.ts`, unchanged.
 
 ## Acceptance criteria
 
@@ -55,10 +58,27 @@ bytes, and 0.8 instead of 3.3 where the array is known to be a `Uint8Array` (V8:
 
 ## Result
 
-RESULT
+µs for 1,000 bytes, main d307630f06 before and this branch after (2026-12-31, `optimizeLevel: 3`, the better of two
+runs on a machine with other load; V8 is Node 25):
+
+| Loop | WasmGC | linear | V8 |
+| --- | --- | --- | --- |
+| four bytes as one number, type unknown | 14.2 to 6.0 | 11.2 to LIN4 | 1.3 |
+| the same, a known `Uint8Array` | 3.4 to 0.82 | 3.4 to LINP | 1.3 |
+| one byte by a function | 27.4 to 5.4 | 17.3 to 4.5 | 0.8 |
+| write four bytes | 16.1 to 6.5 | 12.0 to 6.3 | 1.4 |
+| is it a digit | 26.5 to 6.3 | 19.1 to 4.2 | 2.2 |
+
+Octane, Acorn: SPEED
+
+test262: a sample of 241 files on arrays, typed arrays, loops and strings passes on the Prepared path.
+
+Review with fresh context: no wrong answer found on either backend. Fixed after it: calls that stay used up the room for
+copies, the body of a function was computed anew for each call, the driver of the inliner was a second copy, and
+parameter defaults were not looked at.
 
 ## Not done
 
-- Functions with variables that they change, or that call themselves in a loop, stay calls.
+- Functions with variables that they change stay calls.
 - Exported functions whose index is of unknown type: `b[o + 1]` may then ask for the property `"01"`.
 - Methods that read from `this.buffer`.
