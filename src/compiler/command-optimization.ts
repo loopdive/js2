@@ -201,6 +201,7 @@ export async function optimizeCommand(binary: Uint8Array, options: OptimizeOptio
     options.sourceMap ||
     options.preserveNames ||
     options.wasmBranchProfile ||
+    options.train ||
     options.wasmBranchContexts ||
     options.isWholeProgram ||
     (options.passes ?? 1) !== 1 ||

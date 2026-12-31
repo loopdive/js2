@@ -988,6 +988,35 @@ warnings during profile use even if the build succeeds. Code size
 and build time can increase. Both modes skip the native object cache and
 require optimization. Leave off `-O0` and `--prefer quick-build`.
 
+### `--train <file>`
+
+Runs the program on sample data while it is compiled, and orders its code by what runs often. V8 does the same for
+JavaScript while it runs. A Wasm engine cannot, so this option helps programs that spend their time in many places:
+TypeScript's scanner, parser and binder become 13 % faster.
+
+`<file>` is a JavaScript module. Its default export gets the program's exports, which take and return plain JavaScript
+values, and calls them the way real use does:
+
+```js
+// train.mjs
+import { readFileSync } from "node:fs";
+const text = readFileSync(new URL("./sample.txt", import.meta.url), "utf8");
+export default ({ parse }) => parse(text);
+```
+
+```bash
+js2wasm parser.ts --target standalone --train train.mjs
+```
+
+- The program does the same as without it, also for data that the sample does not show. Only the place of the code changes.
+- The function runs 8 to 16 times, each time with a new instance or a second time with the same one. It has to end before it returns.
+- With a source map, which describes the places in the code, only the hints about branches are added.
+- For standalone and linear modules without imports. Native programs have `--native-profile-generate`.
+- If the run fails, js2 says why and writes the module without it.
+
+In the API, `train` of `compile()` gets the instance's exports and the compile result:
+`train: (exports, result) => wrapCompiledExports(result, exports).parse(text)`.
+
 ### `--native-webgpu <dir>`
 
 Gives a native program the standard `navigator.gpu`, so that it calculates on the graphics processor:

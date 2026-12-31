@@ -4,7 +4,7 @@
  * `this.v1`. The fields that all of them have come first in their structs, in a struct type that theirs extend. So such
  * an access reads one slot, and needs no test which constructor made the instance.
  */
-import { isSameArrayKind } from "../analysis/object-flow/proven-arrays.js";
+import { isSameArrayKind } from "../analysis/object-flow/array-forms.js";
 import type { Field, FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";

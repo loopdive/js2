@@ -77,6 +77,9 @@ def _range_step_error() -> None:
 def _list_index_error() -> None:
     raise IndexError("list index out of range")
 
+def _tuple_index_error() -> None:
+    raise IndexError("tuple index out of range")
+
 def _list_assignment_error() -> None:
     raise IndexError("list assignment index out of range")
 

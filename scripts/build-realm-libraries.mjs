@@ -47,6 +47,7 @@ const LIBRARIES = {
         "built-ins",
         "class-name",
         "class-prefix",
+        "structs",
         "printer",
         "primitive",
         "function-text",
@@ -60,7 +61,7 @@ const LIBRARIES = {
     CONSOLE_REGEXPS: ["regexp-kind"],
     CONSOLE_BINARIES: ["binary-kinds"],
     CONSOLE_WRAPPERS: ["wrapper-kinds"],
-    CONSOLE_OUTPUT: ["writes-itself", "format", "index"],
+    CONSOLE_OUTPUT: ["writes-itself", "json", "format", "index"],
   },
   iterator: {
     JOINT_ITERATION: [...SHARED_MODULES.map((module) => `../${module}`), ...["records", "joint-iteration"]],

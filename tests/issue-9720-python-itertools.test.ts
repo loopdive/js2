@@ -8,16 +8,11 @@ import { pythonProgram } from "../src/frontend/python/program.js";
 
 it("refuses what it would not run as Python does", () => {
   const refused: Record<string, RegExp> = {
-    "import itertools\nitertools.batched([1], 1)": /itertools\.batched is not supported/,
     "import itertools\nitertools._flat([[1]])": /itertools\._flat is not supported/,
-    "import itertools\nitertools.permutations([1])": /line 2.*'r' of permutations\(\) has to be a constant number/,
-    "from itertools import combinations\ndef f(n: int) -> None:\n    combinations([1], n)":
-      /line 3.*'r' of combinations\(\) has to be a constant number/,
-    "from itertools import combinations\ncombinations([1], 0)": /an empty tuple is not supported/,
     'from itertools import chain\nchain([1], ["a"])':
       /chain\(tuple\[list\[int\], list\[str\]\]\).* cannot hold a value of type str/,
     "from itertools import chain\nchain.from_list([1])": /'chain' is not defined/,
-    "x = 3\nprint(max(*x))": /'\*' in a call is only supported in front of a variable with a tuple/,
+    "x = 3\nprint(max(*x))": /'\*' in front of a value is not supported/,
   };
   for (const [source, reason] of Object.entries(refused))
     expect(() => pythonProgram(source, "m.py"), source).toThrow(reason);
@@ -36,9 +31,15 @@ it.each(["wasmgc", "linear"] as const)("raises what CPython raises on %s", async
     "islice([1], -1)": "Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.",
     "islice([1], -1, 2)": "Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.",
     "islice([1], 0, 2, 0)": "Step for islice() must be a positive integer or None.",
+    "combinations([1], -1)": "r must be non-negative",
+    "combinations_with_replacement([1], -1)": "r must be non-negative",
+    "permutations([1], -1)": "r must be non-negative",
+    "product([1], repeat=-1)": "repeat argument cannot be negative",
+    "tee([1], -1)": "n must be >= 0",
+    "batched([1], 0)": "n must be at least one",
   };
   for (const [call, message] of Object.entries(reports)) {
-    const program = compilePython(`from itertools import islice\n${call}`, { backend });
+    const program = compilePython(`from itertools import ${call.split("(")[0]}\n${call}`, { backend });
     expect(await runPython(program), call).toMatchObject({ error: `ValueError: ${message}` });
   }
 });

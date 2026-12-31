@@ -92,6 +92,13 @@ const OPTIONS = {
   wholeProgram: { kind: "prepared-program-required", version: 1 },
 } as const;
 
+/** (#9664) What `compiling` gives, and the constructors that the compiler made structs for in it. */
+export async function structsIn<T>(compiling: () => Promise<T>): Promise<{ result: T; names: readonly string[] }> {
+  structs.claims = "real";
+  structs.names = [];
+  return { result: await compiling(), names: structs.names };
+}
+
 /** The program's `test()` gives a string; the module answers it one unit at a time. */
 const READER = `
 var __text;
@@ -199,10 +206,11 @@ export async function structLiterals(source: string, prefer?: BuildPreference): 
 export async function checkModules(
   modules: Readonly<Record<string, string>>,
   sealed: readonly string[],
+  target: "standalone" | "linear" = "standalone",
 ): Promise<void> {
   const files = { ...modules, "entry.ts": `import { test } from "./main.mjs";${READER}` };
   const { fileName: _, inferModuleStrictArguments: _script, ...options } = OPTIONS;
-  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", options as never));
+  const { binary } = await compiledWith("real", () => compileMulti(files, "entry.ts", { ...options, target } as never));
   expect({ answer: await answerIn(binary), sealed: structs.names }).toEqual({
     answer: await engineAnswerOfModules(modules),
     sealed,

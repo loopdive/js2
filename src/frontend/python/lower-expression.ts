@@ -6,7 +6,7 @@ import { askAny, hasAny, withMethod } from "./any.js";
 import { SUMS } from "./any-code.js";
 import { boundArguments, builtinArguments } from "./arguments.js";
 import { canBeTooLong, combined } from "./bits.js";
-import type { Lowering, PythonBody, PythonValue } from "./body.js";
+import type { ListValue, Lowering, PythonBody, PythonValue } from "./body.js";
 import { builtin, print } from "./builtins.js";
 import { isInstance, methodName } from "./classes.js";
 import { commonType } from "./common-types.js";
@@ -21,7 +21,8 @@ import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, callInstance, decided, type GenericFunction } from "./generic.js";
 import { withoutStars } from "./constant-tuples.js";
 import { callFormat, formattedText, percentFormatted } from "./formats.js";
-import { callListMethod } from "./list-methods.js";
+import { callListMethod, callTupleMethod } from "./list-methods.js";
+import { elementsIn, isAnyTuple, isLongTuple, tupleFrom } from "./long-tuples.js";
 import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, none, readField, receiverOf } from "./instances.js";
@@ -29,7 +30,7 @@ import { iterableCall, lowerForLibrary } from "./iteration.js";
 import { isLambda, noteUsedNow } from "./lambda-type.js";
 import { callLambda, isLambdaValue, type LambdaValue, newLambda } from "./lambdas.js";
 import type { PythonFunction, PythonModule } from "./module.js";
-import { calculated, floatConstant, intConstant, isCalculable, MAX_INT, negated, numberOf } from "./numbers.js";
+import { calculated, intConstant, isCalculable, MAX_INT, negated, numberOf } from "./numbers.js";
 import { boxed, unboxed } from "./objects/conversions.js";
 import { lowerDisplay, lowerWithObjects, objectArguments } from "./objects/expressions.js";
 import { typedOr } from "./objects/fallback.js";
@@ -48,6 +49,7 @@ import {
   unboxed as present,
 } from "./optionals.js";
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
+import { asLongTuple, joinedTuples } from "./tuple-operations.js";
 import { adapted, heldBy, isAny } from "./unions.js";
 import { callDictMethod } from "./dictionary-methods.js";
 import { internalDictCall, isDictValue } from "./dictionaries.js";
@@ -95,7 +97,10 @@ const unsupported =
 
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   tuple: (body, { elements, ...at }, expected) => {
-    if (!elements.length) refuse("an empty tuple is not supported", at);
+    const long = expected && withoutNothing(expected);
+    if (long && isLongTuple(long))
+      return tupleFrom(lowerList(body, { ...at, kind: "list", elements }, long.list) as ListValue);
+    if (!elements.length) refuse("an empty tuple needs a type here: name: tuple[int, ...] = ()", at);
     if (elements.length > MAX_ELEMENTS) refuse(`a tuple of more than ${MAX_ELEMENTS} elements is not supported`, at);
     const types = expected && isTuple(expected) ? expected.elements : [];
     return newTuple(
@@ -372,12 +377,16 @@ export function operated(
   match(body.runtime?.knowledge, left.type, right.type);
   if (operator === "+" && isListValue(left) && left.type === right.type)
     return body.callListPrelude("_joined", left, right);
+  const tuple = operator === "+" && joinedTuples(body, left, right);
+  if (tuple) return tuple;
   const ofBoth = ofSets(body, operator, left, right, at);
   if (ofBoth) return ofBoth;
   if (operator === "*") {
     const [sequence, times] = left.type === "int" || isInteger(left) ? [right, left] : [left, right];
     const count = shortInteger(body, times, "_count_too_long");
     if (count.type === "int" && isListValue(sequence)) return body.callListPrelude("_repeated", sequence, count);
+    const tuple = count.type === "int" && asLongTuple(body, sequence, at);
+    if (tuple) return { ...tuple, id: body.callListPrelude("_repeated", elementsIn(tuple), count).id };
     if (count.type === "int" && sequence.type === "str") return body.callPrelude("_repeated_text", sequence, count);
   }
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
@@ -607,6 +616,7 @@ function lowerAttributeCall(
   if (isSetValue(receiver)) return callSetMethod(body, receiver, name, at);
   if (receiver.type === "str") return callTextMethod(body, object, receiver, name, at);
   if (isListValue(receiver)) return callListMethod(body, object, receiver, name, at);
+  if (isAnyTuple(receiver.type)) return callTupleMethod(body, object, receiver, name, at);
   if (!isInstanceValue(receiver)) return refuse(`the method '${name}' of ${receiver.type} is not supported`, at);
   const { type } = receiver;
   return callOwn(body, type.module, methodName(`${type}`, name), at, receiverOf(body, receiver, name, at))!.result;
