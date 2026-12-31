@@ -869,7 +869,6 @@ function operands(
       typeIdx: entry.type.typeIndex,
       metadataTypeIdx: metadataTypeOf(entry),
       metadataId: entry.metadata.metadataOrdinal,
-      liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
       lifted: entry.lifted.handle,
       algorithm: entry.algorithm.handle,
