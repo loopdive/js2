@@ -12,8 +12,8 @@ import { type NativeModule, readDataSegments } from "./decode-module.js";
 /** Less than that is copied sooner than mapped. */
 const LEAST = 1 << 20;
 const PAGE = 1 << 16;
-/** Of the pages of a system, at most 16 KB each on what we build for. */
-export const IMAGE_ALIGNMENT = 1 << 14;
+/** The pages of Linux on most machines. Where they are larger, the program copies. Windows allows no more than 8 KB. */
+export const IMAGE_ALIGNMENT = 1 << 12;
 
 /** Whether the data with so many bytes is such an image. */
 export const isMemoryImage = (length: number): boolean => length >= LEAST && length % PAGE === 0;
