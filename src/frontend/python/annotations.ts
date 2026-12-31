@@ -13,6 +13,8 @@ function partsOf(annotation: Annotation): readonly Annotation[] {
     case "iterator":
       return [annotation.element];
     case "dict":
+    case "defaultdict":
+    case "Counter":
       return [annotation.key, annotation.value];
     case "tuple":
       return annotation.elements;

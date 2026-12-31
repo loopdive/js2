@@ -8,7 +8,7 @@ import { askAny, hasAny, runAny } from "./any.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { elementFor, isCollection, placeIn } from "./collection-type.js";
 import { textConstant, truthConstant } from "./constants.js";
-import { askDict, isDict, isDictValue, isView, keyFor, setItem, sizeOf } from "./dictionaries.js";
+import { isDict, isDictValue, isView, itemOf, setItem, sizeOf } from "./dictionaries.js";
 import { askDeque, isDequeValue, runDeque } from "./deques.js";
 import { refuse } from "./diagnostics.js";
 import { isListValue, itemAt, setItemAt } from "./lists.js";
@@ -96,7 +96,7 @@ const hasPlaces = (value: PythonValue): boolean =>
 export function indexed(body: PythonBody, given: PythonValue, index: PythonValue, at: Node): PythonValue {
   const of = required(body, given, "_none_not_subscriptable");
   if (hasAny(of)) return askAny(body, "_item", [of, index], at);
-  if (isDictValue(of)) return askDict(body, "_get", [of, keyFor(body, of, index, at)], at);
+  if (isDictValue(of)) return itemOf(body, of, index, at);
   if (isTupleValue(of)) return tupleElement(body, of, index, at);
   if (isDequeValue(of)) return askDeque(body, "_item", [of, placeIn(body, index, at)], at);
   if (!hasPlaces(of)) refuse(`a value of type ${of.type} has no elements`, at);
