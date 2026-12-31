@@ -82,8 +82,7 @@ export function accessorsAbove(
   name: string,
 ): { readonly holder: AbstractObject; readonly accessors: OnlyAccessors } | undefined {
   const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
-  // What a class defines is there before the instances.
-  const accessors = holder?.isDefinedForCertain(name) ? holder.onlyAccessors(name) : undefined;
+  const accessors = holder?.isDefinedBefore(name, instance.born) ? holder.onlyAccessors(name) : undefined;
   return accessors && { holder: holder!, accessors };
 }
 

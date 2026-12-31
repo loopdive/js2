@@ -19,14 +19,17 @@ import { type ListKind, type ProvenArrays, provenArrays } from "../analysis/obje
 import { type FieldType, type SealedLayouts, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { temporaries } from "../analysis/object-flow/temporaries.js";
+import { type KeptProperty, keptReads } from "./kept-properties.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, mayCallBuiltIn, spelledKey } from "./general-uses.js";
 import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { isStoreOnlyTarget, isStoreTarget } from "../../shared/binding-writes.js";
+import { type NameOfOneRun, namesOfOneRun } from "./names-of-one-run.js";
 import { hasDirectText } from "./sealed-addends.js";
 import {
   codeOf,
   fieldKey,
+  isNothing,
   type CodeFacts,
   type SealedCallable,
   sealedCallables,
@@ -127,6 +130,8 @@ export interface SealedView {
   readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
+  /** (#9690) The reads that a global answers. */
+  readonly keptReads: ReadonlyMap<ts.Node, KeptProperty>;
   /** What the local holds, over all its stores. */
   typeOfLocal(local: ts.VariableDeclaration | ts.ParameterDeclaration): FieldType;
   /** The number that every read of the name or the property gives, where it is a constant of the program. */
@@ -142,6 +147,8 @@ export interface SealedFacts extends SealedView {
   readonly constructors: readonly SealedConstructor[];
   /** The code that a direct call, `new`, the read of a getter or the store of a setter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
+  /** (#9658) The names that need a global, because those functions close over them. */
+  readonly oneRun: readonly NameOfOneRun[];
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
   /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
@@ -166,19 +173,25 @@ export interface SealedFacts extends SealedView {
 }
 
 const MOST_GENERAL = { besideStructs: 2, besideArrays: 4 } as const;
+const ANYTHING: FieldType = { kind: "dynamic", nullable: "both" };
 
 const NONE_RUNS: Running = new Map();
 
-/** `isVector`: as for `provenArrays`. */
+/** `isVector`: as for `provenArrays`. `hasGlobals`: whether names can get globals (`names-of-one-run.ts`). */
 export function sealedFacts(
-  known: KnownTypes,
+  types: KnownTypes,
   isVector: (allocation: ts.NewExpression) => boolean,
   replacesBody: CodeFacts["replacesBody"] = () => false,
+  hasGlobals = true,
 ): SealedFacts {
-  const arrays = provenArrays(known, isVector);
-  const layouts = sealedLayouts(known, arrays);
+  const arrays = provenArrays(types, isVector);
+  const layouts = sealedLayouts(types, arrays);
+  const oneRun = hasGlobals ? namesOfOneRun(types, layouts) : [];
+  const inGlobals = new Set<ts.Declaration>(oneRun.flatMap(({ declarations }) => declarations));
+  const isAtTop = (declaration: ts.Declaration): boolean => inGlobals.has(declaration) || types.isAtTop(declaration);
+  const known: KnownTypes = { ...types, isAtTop };
   const places = placesIn(...known.sources);
-  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody };
+  const analysis = { known, arrays, layouts, places, temporary: temporaries(known), replacesBody, oneRun };
   const privateNames = new PrivateNames(known);
   let facts = factsWith(analysis, privateNames);
   while (privateNames.release(facts)) facts = factsWith(analysis, privateNames);
@@ -194,10 +207,11 @@ interface Analysis {
   /** The instances that nothing reaches any more when the function around their `new` ends. */
   readonly temporary: ReadonlySet<AbstractObject>;
   readonly replacesBody: CodeFacts["replacesBody"];
+  readonly oneRun: readonly NameOfOneRun[];
 }
 
 function factsWith(
-  { known, arrays, layouts, places, temporary, replacesBody }: Analysis,
+  { known, arrays, layouts, places, temporary, replacesBody, oneRun }: Analysis,
   privateNames: PrivateNames,
 ): SealedFacts {
   const { flow } = known;
@@ -370,8 +384,17 @@ function factsWith(
     return object && constructors.of(object);
   };
 
+  const keptRead = keptReads(known);
   const instanceTestAt = sealedInstanceTests(known, constructors);
 
+  /** (#9674) Whether no call gives the parameter a value. The stores alone do not say then what it starts with. */
+  const isNeverGiven = (local: ts.VariableDeclaration | ts.ParameterDeclaration): boolean => {
+    if (!api.isParameter(local)) return false;
+    const { parent: fn } = local;
+    const index = fn.parameters.indexOf(local);
+    const given = (): Known => (functions.isReached(fn) ? functions.activation(fn).parameters[index]! : only());
+    return contexts.each(fn, given).every(isNothing);
+  };
   const viewIn = (context: Context | undefined, places: Places): SealedView => {
     const { accesses, parts, fields, constructions, literals, calls, addends, instanceTests } = places;
     const here =
@@ -411,8 +434,9 @@ function factsWith(
           here((call) => arrayTestAt(call, known, arrays, arrayOf)),
         ),
       },
+      keptReads: found(accesses, here(keptRead)),
       typeOf,
-      typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
+      typeOfLocal: here((local) => (isNeverGiven(local) ? ANYTHING : layouts.typeOfValue(known.declared(local)))),
       constantOf: constantReads(known, typeOf),
       isInitialized: known.isInitialized,
     };
@@ -458,6 +482,7 @@ function factsWith(
     fixedElements: arrays.fixedElements,
     constructors: constructors.all,
     bodies,
+    oneRun,
     holdsScalar(local) {
       const { kind, nullable } = all.typeOfLocal(local);
       return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");

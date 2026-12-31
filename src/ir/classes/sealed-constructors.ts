@@ -123,8 +123,8 @@ function isPlainConstructor(instance: AbstractObject, known: KnownTypes, code: C
 }
 
 /**
- * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes is not of a class,
- * does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a proxy,
+ * (#9512) The accessors that the instances find, or undefined where one of those on their prototypes comes after the
+ * first instance, does not stay or has no body for direct calls. (#9401) Or where one of the prototypes is unknown: it can be a proxy,
  * whose traps every access under it may run.
  */
 function accessorsOf(
@@ -140,17 +140,11 @@ function accessorsOf(
     if (fieldNames(instance)!.includes(name)) return undefined;
     const above = accessorsAbove(instance, name);
     if (!above) return undefined;
-    const runsDirectly = (fn: AbstractObject | undefined): boolean =>
-      !fn || (isMemberOf(above.holder, fn, known) && hasPlainBody(fn, known, code));
+    const runsDirectly = (fn: AbstractObject | undefined): boolean => !fn || hasPlainBody(fn, known, code);
     if (!runsDirectly(above.accessors.get) || !runsDirectly(above.accessors.set)) return undefined;
     accessors.set(name, above.accessors);
   }
   return accessors;
-}
-
-/** Whether the prototype has had the accessor from the definition of its class on. */
-function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
-  return typeof at !== "string" && api.isAccessor(at) && flow.madeAt(at.parent, "prototype") === prototype;
 }
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);

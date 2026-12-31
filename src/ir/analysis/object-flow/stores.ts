@@ -4,12 +4,11 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
 import { isNullish, join, type Known, objectsOf, only, orDefault, UNDEFINED } from "./known.js";
 import type { Cell, Key } from "./objects.js";
 import type { Certainty } from "./property-values.js";
-import { isAlwaysRunBy, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
@@ -60,12 +59,7 @@ export class Stores {
   /** What the start-up code makes certain of `target`, or undefined where the code there never does. */
   #certaintyOf(target: ts.Node): Certainty | false | undefined {
     if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
-    const { contexts, functions } = this.evaluation.flow;
-    const statement = statementOf(target);
-    if (!statement || api.isSourceFile(statement.parent)) return statement && "stored";
-    const context = contexts.at(target);
-    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
-    const isRun = statementOf(context.call)?.parent === context.statement.parent && functions.isRunOnce(context);
+    const isRun = this.evaluation.flow.isRunByStartUp(target);
     return isRun && "stored";
   }
 
@@ -73,7 +67,7 @@ export class Stores {
     this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
-      for (const object of objectsOf(into)) object.definesItself(key, false);
+      for (const object of objectsOf(into)) object.definesItself(key, AFTER_THE_FILE);
   }
 
   /** A store through `super` goes into `this`. */

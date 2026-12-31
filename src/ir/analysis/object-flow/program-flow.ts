@@ -10,6 +10,7 @@ import { BuiltIns, isGlobalObject } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { CallLimit } from "./call-limit.js";
 import type { Machine } from "./machine.js";
+import { isAlwaysRunBy, runsInOrder, statementOf } from "./start-up.js";
 import type { ProgramModules } from "./program-modules.js";
 import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
@@ -54,6 +55,7 @@ import {
   type Accessor,
   type Run,
   type Shape,
+  type StoreSource,
   SYMBOL,
   UNSPELLED,
 } from "./objects.js";
@@ -361,7 +363,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
-      if (key !== "__proto__") object.store(key, value, runOn(self));
+      if (key !== "__proto__") object.store(key, value, runOn(self), access);
       else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
@@ -386,6 +388,18 @@ export class ProgramFlow implements Machine {
     for (const object of places) object.define(accessor, key, fn, at);
     // The language itself reads the properties of its own objects.
     if (into.open || objectsOf(into).some(({ isBuiltIn }) => isBuiltIn)) this.outside.handOutLoose(fn);
+  }
+
+  /**
+   * Whether the start-up code evaluates `node` for certain and once, as all that a statement does. Undefined where the
+   * code there never does.
+   */
+  isRunByStartUp(node: ts.Node): boolean | undefined {
+    const statement = statementOf(node);
+    if (!statement || runsInOrder(statement.parent)) return statement && true;
+    const context = this.contexts.at(node);
+    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
+    return statementOf(context.call)?.parent === context.statement.parent && this.functions.isRunOnce(context);
   }
 
   /** `at` uses the properties of the objects in another way than one by one. */
@@ -515,7 +529,9 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }): Known => {
       if (!code?.construct) return NONE;
       const made = code.create ? only(code.create(at)) : NONE;
-      return join(made, objectPart(code.construct(made, args, at)));
+      const result = code.construct(made, args, at);
+      const isReplaced = code.ignoresThis && !result.open && ![...result.types].some(isPrimitive);
+      return join(isReplaced ? NONE : made, objectPart(result));
     });
     if (isElsewhere(callee)) {
       const made = open(Reason.made, at);

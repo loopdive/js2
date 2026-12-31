@@ -9,7 +9,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { isSearching, isVisiting } from "../analysis/object-flow/array-methods.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
 import { concatArrays, sliceArray } from "./proven-array-copies.js";
 import { arrayElements } from "./proven-array-elements.js";
@@ -75,7 +75,9 @@ export class ProvenArrayMember implements MemberSite {
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
   #arrayAt = (builder: IrFunctionBuilder, receiver: IrValueId, generic: () => void): IrValueId =>
-    this.array.mayBeNullish ? throwIfNullish(builder, receiver, generic) : receiver;
+    this.array.mayBeNullish
+      ? throwUnlessInstance(builder, receiver, this.shapes.arrayOf(this.array), generic)
+      : receiver;
 
   /** Null stays what it is, and does not become 0. */
   #genericKey(builder: IrFunctionBuilder, key: IrValueId | undefined): IrValueId {
@@ -129,7 +131,8 @@ export function lowerArrayCall(
 ): IrValueId | undefined {
   const known = arrays.calls.get(call);
   if (!known) return undefined;
-  const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
+  const access = call.expression as ts.PropertyAccessExpression;
+  const receiver = receiverOf(access, known, shapes.arrayOf(known), builder, source);
   const { method } = known;
   if (isVisiting(method)) return visitArray(call, method, builder, receiver, known, shapes, source);
   if (isSearching(method)) return searchArray(call, method, builder, receiver, known, shapes, source);

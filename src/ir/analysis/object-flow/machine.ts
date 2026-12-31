@@ -33,6 +33,7 @@ export interface Machine {
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
   defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
+  isRunByStartUp(node: ts.Node): boolean | undefined;
   ownKey(key: Key): Key;
   /** Whether a key that the file does not spell can be this one. */
   isGiven(key: LeadingKey): boolean;

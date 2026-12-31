@@ -37,13 +37,16 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
-import { unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
+import { unitAround, unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
+import type { KeptProperty } from "./kept-properties.js";
+import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
-import type { SealedHomes } from "./sealed-members.js";
-import { sealedShapes } from "./sealed-shapes.js";
+import type { KeptHome, SealedHomes } from "./sealed-members.js";
+import type { Access } from "./sealed-places.js";
+import { F64, sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
@@ -51,6 +54,8 @@ export interface SealedProgram {
   readonly numberArrays: IrClassShape | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
+  /** (#9658) The global of a name that the function with this body binds, if the function runs once and shares it. */
+  oneRunHome(name: string, body: ts.Node): FunctionValueGlobal | undefined;
   /**
    * `lowered` with the bodies that `unitId` holds besides its own and that are not in it, each as one that aborts: the
    * code that would make their functions was refused, so no call ever gets to them, but the program can still name them.
@@ -89,6 +94,7 @@ interface LoweredBodies {
 export interface SealedProgramStorage {
   readonly startup: IrModuleInitPlan[];
   readonly globalById: { set(id: IrBindingId, global: FunctionValueGlobal): unknown };
+  readonly globalByDeclaration: { set(declaration: ts.Node, global: FunctionValueGlobal): unknown };
   /** With a source map, its census admits only the globals that the source spells. */
   readonly sourceMapRequest: object | undefined;
 }
@@ -135,6 +141,7 @@ export function programObjectFacts(
   sourceFiles: readonly ts.SourceFile[],
   input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy">,
   exports: ModuleExports,
+  hasGlobals: boolean,
 ): ProgramObjectFacts {
   const { checker, policy } = input;
   const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
@@ -170,7 +177,7 @@ export function programObjectFacts(
   };
   if (!known.hasLayouts) return uses;
   const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
-  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
+  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody, hasGlobals);
   return {
     ...uses,
     sealedFacts: facts.areWorthStructs ? facts : undefined,
@@ -203,16 +210,26 @@ export function prepareSealedProgram(
         maker,
         new Map(
           keys.flatMap((key) => {
-            const home = addHome(unitOf(maker), maker, key, identity, storage);
-            return home ? [[key, home] as const] : [];
+            const { isLiteral, ordinal, layout } = maker;
+            const role = `sealed${isLiteral ? "-literal" : ""}:${key}`;
+            const spec = { name: key, role, ordinal, span: layout.declaration };
+            const home = addGlobal(unitOf(maker), spec, identity, storage);
+            return home ? [[key, home.binding.globalRef] as const] : [];
           }),
         ),
       );
     }
+  const propertyHomes = homesOfProperties(facts, identity, storage);
+  const homesByStore = new Map(
+    [...propertyHomes].flatMap(([{ stores }, home]) => stores.map((store) => [store as ts.Node, home] as const)),
+  );
   const sealedHomes: SealedHomes = {
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
+    property: (property) => propertyHomes.get(property),
+    stored: (access) => homesByStore.get(access),
   };
+  const oneRunHomes = homesOfOneRun(facts.oneRun, identity, storage);
   const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
   const arrayType = arrayTypes(numberVectors);
   const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
@@ -239,6 +256,7 @@ export function prepareSealedProgram(
     sites,
     numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
+    oneRunHome: (name, body) => oneRunHomes.get(body)?.get(name),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
       const missing = derived.filter(
@@ -263,7 +281,7 @@ const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: 
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
- * (#9410) The unit of a declaration, and (#9425) of a class member, is the code of its function object, so its body is a
+ * (#9410) The unit of a declaration at the top, and (#9425) of a class member, is the code of its function object, so its body is a
  * derived one too.
  */
 function bodyIdentities(
@@ -271,7 +289,7 @@ function bodyIdentities(
   identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
-  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !api.isFunctionExpression(fn);
+  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !isClosure(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
@@ -287,23 +305,78 @@ function bodyIdentities(
   };
 }
 
-/** Adds the global among the `var`s of the constructor's source, whose module-init owns it. */
-function addHome(
+const isClosure = (fn: ts.Node): boolean =>
+  api.isFunctionExpression(fn) || (api.isFunctionDeclaration(fn) && !api.isSourceFile(fn.parent));
+
+/** (#9690) The globals of the properties that the program uses as variables. */
+function homesOfProperties(
+  facts: SealedFacts,
+  identity: IrPlanningIdentityContext,
+  storage: SealedProgramStorage,
+): ReadonlyMap<KeptProperty, KeptHome> {
+  if (storage.sourceMapRequest) return new Map();
+  const isNumber = new Map<KeptProperty, boolean>();
+  for (const { keptReads, typeOf } of [facts, ...facts.bodies.values()])
+    for (const [access, property] of keptReads) {
+      const { kind, nullable } = typeOf(access as Access);
+      const readsNumber = (kind === "number" || kind === "int32") && nullable === "never";
+      isNumber.set(property, readsNumber && isNumber.get(property) !== false);
+    }
+  return new Map(
+    [...isNumber].flatMap(([property, holdsNumber], ordinal) => {
+      const [span] = property.stores;
+      const spec = { name: property.key, role: "kept-property", ordinal, span: span! };
+      const home = addGlobal(unitAround(span!, identity), spec, identity, storage, holdsNumber ? F64 : irDynamic());
+      return home ? [[property, { global: home.binding.globalRef, isNumber: holdsNumber }] as const] : [];
+    }),
+  );
+}
+
+/** The globals of the names, by the body of their function. Each of their declarations stores there. */
+function homesOfOneRun(
+  names: readonly NameOfOneRun[],
+  identity: IrPlanningIdentityContext,
+  storage: SealedProgramStorage,
+): ReadonlyMap<ts.Node, ReadonlyMap<string, FunctionValueGlobal>> {
+  const homes = new Map<ts.Node, Map<string, FunctionValueGlobal>>();
+  for (const { name, body, declarations } of names) {
+    const unitId = identity.unitIdByDeclaration.get(body.parent)!;
+    const home = addGlobal(
+      unitId,
+      { name, role: `one-run:${name}`, ordinal: 0, span: declarations[0]! },
+      identity,
+      storage,
+    );
+    if (!home) continue;
+    homes.set(body, (homes.get(body) ?? new Map()).set(name, home));
+    for (const declaration of declarations) storage.globalByDeclaration.set(declaration, home);
+  }
+  return homes;
+}
+
+/** What a global of the sealed program is called, and where the source has a place for it. */
+interface GlobalSpec {
+  readonly name: string;
+  readonly role: string;
+  readonly ordinal: number;
+  readonly span: ts.Node;
+}
+
+/** Adds the global among the `var`s of the unit's source, whose module-init owns it. */
+function addGlobal(
   unitId: IrUnitId,
-  { isLiteral, ordinal, layout }: SealedConstructor,
-  key: string,
+  { name: key, role, ordinal, span: { pos, end } }: GlobalSpec,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
-): IrGlobalRef | undefined {
+  type: IrType = irDynamic(),
+): FunctionValueGlobal | undefined {
   const unit = identity.unitByUnitId.get(unitId);
   const row = startup.findIndex((plan) => plan.sourceId === unit?.sourceId);
   const plan = startup[row];
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
-  const role = `sealed${isLiteral ? "-literal" : ""}:${key}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
-  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
-  const { pos, end } = layout.declaration;
+  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type, mutable: true });
   const binding: IrModuleInitPlan["bindings"][number] = {
     declarationOrdinal: plan.bindings.length,
     names: [name],
@@ -317,5 +390,5 @@ function addHome(
   };
   startup[row] = { ...plan, bindings: [...plan.bindings, binding] };
   globalById.set(bindingId, home);
-  return home.binding.globalRef;
+  return home;
 }

@@ -2,6 +2,7 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
@@ -131,6 +132,8 @@ export interface Code {
   create?(at: ts.Node): AbstractObject;
   /** What runs on that object. */
   readonly start?: Start;
+  /** (#9674) It does not name that object, which nothing gets where the code always returns another one. */
+  readonly ignoresThis?: boolean;
   /** A class: a call without `new` throws. */
   readonly isClass?: boolean;
 }
@@ -198,10 +201,12 @@ export class AbstractObject {
   readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
-  /** Whether every definition of the property is certain, where there is one. */
-  readonly #defined = new Map<string, boolean>();
+  /** When the last definition of the property has run for certain, where there is one. */
+  readonly #defined = new Map<string, number>();
   #start?: Fields;
   readonly #removed = new Set<Key>();
+  /** The accesses that store a property, or undefined where something else does too. */
+  readonly #accesses = new Map<string, Set<ts.PropertyAccessExpression> | undefined>();
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
@@ -289,14 +294,22 @@ export class AbstractObject {
     return this.shape.element !== undefined && (key === INDEX || (typeof key === "string" && isIndexName(key)));
   }
 
-  store(key: Key, value: Known, run: Run): void {
+  /** `access`: the target, where an assignment of the file stores the value. */
+  store(key: Key, value: Known, run: Run, access?: ts.Node): void {
     if (this.#isOfElement(key)) return;
+    if (typeof key === "string") this.#noteAccess(key, access);
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (key === NUMBERED) this.#nameElements();
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === ANY ? this.#others : this.elements).add(value);
     this.runSetters(key, run);
+  }
+
+  #noteAccess(name: string, access: ts.Node | undefined): void {
+    const accesses = this.#accesses.has(name) ? this.#accesses.get(name) : new Set<ts.PropertyAccessExpression>();
+    const isSpelled = access && api.isPropertyAccessExpression(access);
+    this.#accesses.set(name, isSpelled ? accesses?.add(access) : undefined);
   }
 
   #nameElements(): void {
@@ -338,18 +351,19 @@ export class AbstractObject {
 
   /**
    * Code creates the property in the object itself, also where a prototype has an accessor that a store would run.
-   * `isCertain`: the code can create no other one instead.
+   * By `moment` it has done so: before the file where the object never lacks it, and after the file where the code can
+   * create another one instead.
    */
-  definesItself(name: string, isCertain: boolean): void {
-    this.#defined.set(name, isCertain && this.#defined.get(name) !== false);
+  definesItself(name: string, moment: number): void {
+    this.#defined.set(name, Math.max(moment, this.#defined.get(name) ?? BEFORE_THE_FILE));
   }
 
   isDefined(name: string): boolean {
     return this.#defined.has(name);
   }
 
-  isDefinedForCertain(name: string): boolean {
-    return this.#defined.get(name) === true;
+  isDefinedBefore(name: string, moment: number): boolean {
+    return (this.#defined.get(name) ?? AFTER_THE_FILE) < moment;
   }
 
   /** The property is defined from the start, whatever a prototype has: a read does not give undefined. */
@@ -453,6 +467,13 @@ export class AbstractObject {
   /** (#9454) The one object that every store under `name` gives. */
   onlyStoredObject(name: string): AbstractObject | undefined {
     return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
+  }
+
+  /** The accesses that store `name`, where this is one object and only they give or take the property. */
+  onlyStoringAccesses(name: string): Iterable<ts.PropertyAccessExpression> | undefined {
+    return this.#isOnlyFromStores(name) && !this.#always.has(name) && !this.isRemoved(name)
+      ? this.#accesses.get(name)
+      : undefined;
   }
 
   /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */

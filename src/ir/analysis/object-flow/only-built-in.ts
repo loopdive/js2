@@ -2,6 +2,7 @@
 //
 // (#9115) Expressions that can give nothing but one function or object of the language.
 import type ts from "typescript";
+import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import type { Known } from "./known.js";
@@ -28,3 +29,17 @@ export function spelledBuiltIn(node: ts.Expression, names: Names): string | unde
     : api.isIdentifier(node) && node.text === path && !names.isDeclaredSomewhere(path);
   return isPath ? path : undefined;
 }
+
+/** (#9674) The same where `node` can also be a variable that holds nothing else, and whose read cannot throw. */
+export function namedBuiltIn(node: ts.Expression, known: KnownTypes): string | undefined {
+  const spelled = spelledBuiltIn(node, known);
+  if (spelled || !api.isIdentifier(node)) return spelled;
+  return isVarOrParameter(known.declarationOf(node)) || known.isInitialized(node)
+    ? onlyBuiltIn(known.expression(node))
+    : undefined;
+}
+
+const isVarOrParameter = (declaration: ts.Declaration | undefined): boolean =>
+  declaration !== undefined &&
+  (api.isParameter(declaration) ||
+    (api.isVariableDeclaration(declaration) && isVarDeclarationList(declaration.parent as ts.VariableDeclarationList)));

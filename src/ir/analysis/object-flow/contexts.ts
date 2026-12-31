@@ -9,7 +9,7 @@ import { isInside } from "../loop-shape.js";
 import { Fact, type Growth } from "./facts.js";
 import type { Key } from "./objects.js";
 import type { FunctionNode } from "./source-index.js";
-import { codeAround, runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
+import { codeAround, runsApart, runsInOrder, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** Code that is walked apart from its other runs, and what it means in this one. */
 interface Run {
@@ -184,7 +184,7 @@ export class Contexts {
         }
         return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
       }
-      if (runsApart(at)) return false;
+      if (runsApart(at) && !(api.isFunctionExpression(at) && runsInOrder(at.body))) return false;
     }
     return true;
   }

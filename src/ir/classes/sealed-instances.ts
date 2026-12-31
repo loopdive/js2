@@ -32,9 +32,10 @@ import {
 } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
-import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import {
   kept,
+  KeptMember,
   type MemberSite,
   MissingMember,
   namedKey,
@@ -159,6 +160,8 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
+  /** (#9690) To run behind the store of a plain assignment to `access`: a global that holds the property forgets it. */
+  forget(access: ts.Node, builder: IrFunctionBuilder): void;
   /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
   isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
   /** (#9115) A proven array or an immediate selection from its literal elements. */
@@ -188,6 +191,8 @@ export interface SealedSites {
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
   /** What a parameter of a body for direct calls holds, once its default is taken. */
   storageAfterDefault(parameter: ts.ParameterDeclaration): SlotStorage;
+  /** The same for the value of `? :`, `&&`, `||` or `??`. */
+  joinStorage(expr: ts.Expression): SlotStorage | undefined;
   /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
   parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
   hoistedVarStorage(
@@ -234,7 +239,14 @@ export function sealedSites(
       if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
       if (array) return new ProvenArrayMember(node, array, shapes);
-      return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
+      if (facts.indexed.has(node)) return new IndexedInstance(shapes.header);
+      const property = facts.keptReads.get(node);
+      const home = property && homes.property(property);
+      return home && new KeptMember(property.key, home);
+    },
+    forget(access, builder) {
+      const home = homes.stored(access);
+      if (home) KeptMember.forget(builder, home);
     },
     isStructInCall: (call, builder, receiver) =>
       facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
@@ -286,6 +298,7 @@ export function sealedSites(
     },
     localStorage: (local) => localStorage(local, facts, shapes),
     storageAfterDefault: (parameter) => passedStorage(facts.typeOfLocal(parameter), shapes),
+    joinStorage: (expr) => joinStorage(expr, facts, shapes),
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
