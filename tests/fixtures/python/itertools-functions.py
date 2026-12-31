@@ -14,6 +14,7 @@ def mul(a: int, b: int) -> int:
 
 
 print(list(islice(count(3, 2), 5)), list(islice(cycle("abc"), 7)), list(repeat(4, 3)), list(accumulate([1, 2, 3, 4])), list(accumulate([1, 2, 3, 4], mul)), list(accumulate([1, 2], initial=10)))
+print(list(islice(cycle((1, 2)), 5)))
 print(list(chain([1, 2], (3, 4), range(5, 7))), list(chain("ab", ["c"])), list(chain.from_iterable([[1], [2, 3]])), list(compress("abcd", [1, 0, 1, 1])))
 print(list(dropwhile(odd, [1, 3, 4, 5])), list(takewhile(odd, [1, 3, 4, 5])), list(filterfalse(odd, range(6))), list(filterfalse(None, [0, 1, 2, 0])), list(starmap(mul, [(1, 2), (3, 4)])), list(pairwise("abcd")))
 print(list(islice(range(20), 2, 10, 3)), list(islice([1, 2, 3], None)), list(islice([1, 2, 3], 1, None)))

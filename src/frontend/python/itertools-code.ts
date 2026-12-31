@@ -12,7 +12,8 @@ def count(start=0, step=1):
         start += step
 
 def cycle(iterable):
-    return _cycle(iter(iterable), _empty(iterable))
+    source = iter(iterable)
+    return _cycle(source, _empty(source))
 
 def _cycle(source, saved):
     for each in source:
