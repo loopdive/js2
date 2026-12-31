@@ -25,12 +25,17 @@
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 const file = new URL("./tinycolor2.wasm", import.meta.url);
-const bytes =
-  file.protocol === "file:"
-    ? await (await import("node:fs/promises")).readFile(file)
-    : await (await fetch(file)).arrayBuffer();
-const module = await WebAssembly.compile(bytes);
+const module = await compileFile();
 let wasm = (await WebAssembly.instantiate(module)).exports;
+
+async function compileFile() {
+  if (file.protocol === "file:") return WebAssembly.compile(await (await import("node:fs/promises")).readFile(file));
+  const response = await fetch(file);
+  // A browser keeps the machine code for the next visit only when it compiles the response itself.
+  return response.headers.get("content-type") === "application/wasm"
+    ? WebAssembly.compileStreaming(response)
+    : WebAssembly.compile(await response.arrayBuffer());
+}
 
 /** Calls a function of the module. Arguments and result are plain data and cross as JSON. */
 function call(name, args) {

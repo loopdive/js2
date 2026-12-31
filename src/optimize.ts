@@ -744,7 +744,8 @@ function writeSourceMap(n: NodeImports, path: string, text: string): void {
  * source; here it belongs to the code before it in its function, as everywhere (`encodePositionedInstrs`).
  */
 function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<OptimizeResult, "binary" | "sourceMap"> {
-  const binary = new Uint8Array(n.readFileSync(path));
+  // Keep the file buffer for native indexOf during the instruction scan.
+  const binary = n.readFileSync(path);
   if (!sourceMap) return { binary };
   const starts = Array.from(emittedFunctionBodies(binary), (body) => ({
     wasmOffset: body.byteOffset - binary.byteOffset,
@@ -764,8 +765,8 @@ function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<Optimiz
  * text and re-assemble it with no passes. A module without one (pre-scan
  * miss, or printed text with nothing to rewrite) keeps its bytes exactly.
  *
- * Failure policy. The structural pre-scan has no known false positive, so a
- * hit means the optimized bytes almost certainly trap on Node 22. If the
+ * Failure policy. A hit means a ref-typed try_table or an instruction
+ * that the pre-scan cannot decode. In either case, if the
  * print OR the re-assembly then fails or times out, ship the unoptimized
  * input with `warning` set (and `timedOut` on a timeout). That costs size,
  * but the result is correct on every engine.
@@ -786,6 +787,8 @@ function reshapeOptimizedTryTables(
   const optimized = readOptimized(cli, outputPath);
   const ok = (result: typeof optimized): OptimizeResult => ({
     ...result,
+    // Preserve Uint8Array slice semantics at the public boundary.
+    binary: new Uint8Array(result.binary),
     optimized: true,
     ...(warning ? { warning } : {}),
   });

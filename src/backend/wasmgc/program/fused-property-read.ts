@@ -34,7 +34,6 @@ import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
 import { outlineCursorSliceMisses, outlineScannerDispatchMisses } from "./outline-cursor-slice-miss.js";
 import { specializeScopeScanGuards } from "./scope-scan-guards.js";
 import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
-import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSites } from "./inline-guarded-methods.js";
 import { keepUnchangedLengths } from "./array-length-writes.js";
@@ -508,7 +507,7 @@ export function fusePropertyReads<
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
     const predicates =
       folded && identity !== undefined ? specializeLiteralArguments(inlined, folded, identity) : inlined;
-    const arrays = specializeArrayReads(outlineBuiltinArms(predicates, builtinIdentity), layout, {
+    const arrays = specializeArrayReads(predicates, layout, {
       get: slots.get,
       fused: helper,
     });

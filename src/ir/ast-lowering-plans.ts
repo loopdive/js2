@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { JsTag } from "../checker/oracle.js";
 import type { NamespaceAccess } from "./modules/module-export-resolution.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
 import type { IrHostDateSnapshotGetter } from "./core/date-callables.js";
@@ -651,7 +652,7 @@ export interface IrFromAstResolver
   /** Shared binding inference, settled before the initializer is lowered. */
   localNeedsDynamicCarrier?(declaration: LocalDeclaration): boolean;
   /** (#9382) A later store may be of another type than `first`, the type of the lowered initializer. */
-  localStoresOther?(declaration: LocalDeclaration, first: "number" | "boolean"): boolean;
+  localStoresOther?(declaration: LocalDeclaration, first: JsTag): boolean;
   /** (#10144) The local has no initializer, and all that a read finds in it are numbers. */
   localHoldsLateNumbers?(declaration: LocalDeclaration): boolean;
   /**
