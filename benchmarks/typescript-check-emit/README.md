@@ -131,3 +131,23 @@ For a small integration check use `fixture-rank .tmp/fields-small` and
 `fixture .tmp/check-small .tmp/fields-small` with the same Node options.
 The fixture changes a property into a getter and still returns the original
 four-code-unit answer. It is rejected by `compare`.
+
+## Compile independent LLVM units together
+
+Set `JS2_LLVM_JOBS` to a positive integer on the `build` or `fixture`
+command. The default remains the synchronous driver. Older compiler
+revisions support only that default. The opt-in mode uses the bounded
+native scheduler and records the requested limit in `native.requestedJobs`.
+The scheduler limits concurrency to the available processors. For example,
+after collecting the ranking above, run
+
+```sh
+JS2_LLVM_JOBS=2 node --max-old-space-size=12288 --import tsx "$driver" build .tmp/ts-two .tmp/ts-fields
+```
+
+Compare with the serial build using the same profile. Check the Wasm hash,
+LLVM inputs, tool version and complete answer before interpreting the
+timings. The job limit applies within each LLVM stage. The two executables
+share the same program order and the same prebuilt objects for large bodies.
+Their compilation and timing are separate. More jobs can increase peak
+memory. Keep the measurement machine idle for the comparison.
