@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Reads and writes in one step, for the simplest objects alone: an own data property of an ordinary object, and the end
- * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null where it does not apply, before it
- * has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
+ * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null (an element read: undefined) where
+ * it does not apply, before it has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
  */
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
@@ -32,10 +32,11 @@ export type ObjectOperands = Pick<
   "state" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary"
 >;
 
-export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
+const orMiss = (body: NeutralInstr[], missed: NeutralInstr[]): NeutralInstr[] => [
   { op: "block", blockType: { kind: "empty" }, body: [...body, { op: "return" }] },
-  { op: "value.null" },
+  ...missed,
 ];
+export const orNull = (body: NeutralInstr[]): NeutralInstr[] => orMiss(body, [{ op: "value.null" }]);
 
 /** The value of the own data property `key` of the unmarked ordinary object in parameter 0, into the anyref `value`. */
 export const ownFieldLocals = (d: ObjectOperands): LocalDef[] => [
@@ -244,22 +245,28 @@ export function buildDenseElements(d: DenseArrayTypes): Definition {
   return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
 }
 
-/** (#9598) `(value, index: i32) -> element`: that of a dense array; null for a hole and an index outside of it. */
-export function buildDenseElement(d: DenseArrayTypes): Definition {
+/**
+ * (#9598) `(value, index: i32) -> element`: that of a dense array. (#10769) For anything else, a hole and an index outside
+ * of it `missed`, which is undefined: null is an element like others.
+ */
+export function buildDenseElement(d: DenseArrayTypes, missed: NeutralInstr[]): Definition {
   const { at, locals } = denseLocals(d, 2);
   return {
     locals,
-    body: orNull([
-      ...requireDense(d, receiver, at),
-      get(1),
-      get(at.array),
-      denseArrayField(d, "size"),
-      { op: "i32.ge_u" },
-      miss,
-      get(at.elements),
-      get(1),
-      { op: "sequence.get", type: d.elementsTypeIdx },
-    ]),
+    body: orMiss(
+      [
+        ...requireDense(d, receiver, at),
+        get(1),
+        get(at.array),
+        denseArrayField(d, "size"),
+        { op: "i32.ge_u" },
+        miss,
+        get(at.elements),
+        get(1),
+        { op: "sequence.get", type: d.elementsTypeIdx },
+      ],
+      missed,
+    ),
   };
 }
 

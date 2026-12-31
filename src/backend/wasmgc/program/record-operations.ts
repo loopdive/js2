@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import { nativeJsonParserObjects, type NativeSourceObjectFeature } from "../resources/native-source-objects.js";
+import {
+  nativeJsonParserObjects,
+  nativeJsonWriterObjects,
+  type NativeSourceObjectFeature,
+} from "../resources/native-source-objects.js";
 import type { NativeRealmReservations, RealmKernel } from "./native-realm.js";
 import type { RecordOperations } from "./receiver-layout-bodies.js";
 
@@ -28,6 +32,7 @@ export function recordOperations(
         }
       : undefined;
   const parser = nativeJsonParserObjects(tx, k.sourceObjects);
+  const writer = nativeJsonWriterObjects(tx, k.sourceObjects);
   return {
     create: index("js.object.create-with-prototype"),
     set: index("js.object.set"),
@@ -36,6 +41,15 @@ export function recordOperations(
       create: tx.physicalIndex(parser.create),
       define: tx.physicalIndex(parser.define),
       readObjectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
+    },
+    jsonWriter: writer && {
+      object: tx.physicalIndex(writer.object),
+      close: tx.physicalIndex(writer.close),
+      readObjectPrototype: tx.physicalIndex(k.kernel.functions.objectPrototype),
+      quotedKey: tx.physicalIndex(writer.quotedKey),
+      nameType: pack.strings.strings.layout.nativeStrTypeIdx,
+      memberName: tx.physicalIndex(writer.memberName),
+      memberValue: tx.physicalIndex(writer.memberValue),
     },
     copy: index("js.object.try-copy-own-data"),
     copyFour: index("js.object.try-copy-four-own-data"),

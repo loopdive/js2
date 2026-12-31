@@ -49,26 +49,12 @@ export const HETEROGENEOUS_PRIMITIVE_SLOT_TAGS: ReadonlySet<JsTag> = new Set<JsT
   "bigint",
 ]);
 
-/** True when `node` is hoisted to module scope, outside every function/class owner. */
-function isModuleScoped(node: ts.Node): boolean {
-  for (let parent = node.parent; parent !== undefined && !ts.isSourceFile(parent); parent = parent.parent) {
-    if (
-      ts.isFunctionDeclaration(parent) ||
-      ts.isFunctionExpression(parent) ||
-      ts.isArrowFunction(parent) ||
-      ts.isMethodDeclaration(parent) ||
-      ts.isGetAccessorDeclaration(parent) ||
-      ts.isSetAccessorDeclaration(parent) ||
-      ts.isConstructorDeclaration(parent) ||
-      ts.isClassDeclaration(parent) ||
-      ts.isClassExpression(parent) ||
-      ts.isModuleDeclaration(parent)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
+/** Whether `node` is in no function, class or namespace. */
+const isModuleScoped = (node: ts.Node): boolean =>
+  !ts.findAncestor(
+    node.parent,
+    (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent) || ts.isModuleDeclaration(parent),
+  );
 
 /** Whether `write` can outgrow the specialized slot selected for `declTag`. */
 function assignmentWidens(

@@ -172,7 +172,7 @@ describe("#10741 a child beside its command", () => {
       command.end(input);
       expect(command.readAll(output)).toBe("AGAIN");
       expect(command.readAll(error)).toBe("");
-      expect(JSON.parse(command.readAll(ended))).toEqual({ status: 7, signal: null });
+      expect(JSON.parse(command.readAll(ended))).toEqual({ status: 7, signal: null, leftInput: false });
       for (const one of [input, output, error, ended]) command.close(one);
     });
   });
@@ -185,7 +185,7 @@ describe("#10741 a child beside its command", () => {
       for (const first of firsts) {
         command.end(first + 3);
         expect(command.readAll(first + 3)).toBe("X".repeat(4000));
-        expect(JSON.parse(command.readAll(first + 4))).toEqual({ status: 7, signal: null });
+        expect(JSON.parse(command.readAll(first + 4))).toEqual({ status: 7, signal: null, leftInput: false });
       }
     });
   });
@@ -196,7 +196,7 @@ describe("#10741 a child beside its command", () => {
       expect(command.ask({ kill: process.pid, signal: 0 })).toMatchObject({ error: -3 });
       expect(command.ask({ kill: pid, signal: 0 })).toMatchObject({ error: 0 });
       expect(command.ask({ kill: pid, signal: 15 })).toMatchObject({ error: 0 });
-      expect(JSON.parse(command.readAll(first + 3))).toEqual({ status: null, signal: "SIGTERM" });
+      expect(JSON.parse(command.readAll(first + 3))).toEqual({ status: null, signal: "SIGTERM", leftInput: false });
       expect(command.ask({ kill: pid, signal: 15 })).toMatchObject({ error: -3 });
     });
   });
@@ -243,7 +243,7 @@ describe("#10741 a child beside its command", () => {
       command.write(first + 3, "hello");
       expect(command.wait(20_000, first + 3)).toEqual([0]);
       command.ask({ kill: pid, signal: 9 });
-      expect(JSON.parse(command.readAll(first + 4))).toEqual({ status: null, signal: "SIGKILL" });
+      expect(JSON.parse(command.readAll(first + 4))).toEqual({ status: null, signal: "SIGKILL", leftInput: false });
       while (command.write(first + 3, "late") > 0);
       expect(command.write(first + 3, "later")).toBe(-64);
       expect(command.readAll(first + 3)).toBe("HELLO");

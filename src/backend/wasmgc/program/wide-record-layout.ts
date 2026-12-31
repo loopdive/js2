@@ -98,6 +98,10 @@ export const SHAPE = {
   /** The optional terminal prototype above top and its insertion sequence. */
   tail: 16,
   tailSeq: 17,
+  /** The shapes of the keys in the order they came, made when the first object is written as JSON (`wide-record-json.ts`). */
+  members: 18,
+  /** The key as the name of a member in JSON, a string whose type only the writer knows (`RecordOperations.jsonWriter`). */
+  quoted: 19,
 } as const;
 
 const FIRST_ROOM = 4;
@@ -155,6 +159,8 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("hash", i32),
         field("tail", nullableRef(d.object), true),
         field("tailSeq", i32, true),
+        field("members", nullableRef(d.shapes), true),
+        field("quoted", { kind: "eqref" }, true),
       ],
     },
     { kind: "array", name: "$WideShapes", element: shape, mutable: true },
@@ -291,6 +297,8 @@ function newShape(
     own.hash,
     objectNull(d.object),
     n(NOT_ASKED),
+    objectNull(d.shapes),
+    objectNull(COMPARABLE_OBJECT),
     { op: "record.new", type: d.shape },
   ];
 }
