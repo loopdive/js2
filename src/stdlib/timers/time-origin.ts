@@ -3,9 +3,11 @@
  * (#9257) `performance.timeOrigin`, a library of its own: only a program that reads it asks its host for the date. It asks
  * at the first read (#10749), so that a program that only names it can still start while compiling.
  */
-let origin: number | undefined;
+let started: number | undefined;
 Object.defineProperty(performance, "timeOrigin", {
-  get: () => (origin ??= Date.now() - performance.now()),
+  get: () => (started ??= Date.now() - performance.now()),
   enumerable: true,
   configurable: true,
 });
+
+export {};
