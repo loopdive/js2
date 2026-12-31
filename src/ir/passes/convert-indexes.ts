@@ -138,17 +138,22 @@ class IndexConverting {
       const rhs = this.widened("i64.extend_i32_u", below.length, test, out);
       return { ...test, op: "i64.lt_u", lhs: below.index, rhs };
     }
-    const conversion = testedConversion(test.result!, this.defs);
+    const conversion = this.conversionTestedBy(test.result!);
     const rhs = conversion === undefined ? undefined : this.indexes.get(this.defs.operandOf(conversion, 0));
     if (rhs === undefined) return undefined;
     return { ...test, op: "i64.eq", lhs: this.widened("i64.extend_i32_s", conversion!, test, out), rhs };
+  }
+
+  /** A test by the bits stays, because the i64 of -0 is that of 0. */
+  private conversionTestedBy(test: IrValueId): IrValueId | undefined {
+    return this.defs.operationOf(test) === Op["f64.eq"] ? testedConversion(test, this.defs) : undefined;
   }
 
   /** The operands of `f64(i32(key)) == key && i32(key) < length`, where the length is one of a vector. */
   private testBelowLength({ op, lhs, rhs }: IrInstrBinary) {
     const { defs } = this;
     if (op !== "i32.and" || defs.operationOf(rhs) !== Op["i32.lt_u"]) return undefined;
-    const conversion = testedConversion(lhs, defs);
+    const conversion = this.conversionTestedBy(lhs);
     if (conversion === undefined || defs.operandOf(rhs, 0) !== conversion) return undefined;
     const index = this.indexes.get(defs.operandOf(conversion, 0));
     const length = defs.operandOf(rhs, 1);

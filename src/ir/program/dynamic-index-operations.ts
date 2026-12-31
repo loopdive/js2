@@ -216,21 +216,25 @@ export const numberOrNaN = (
   );
 
 /**
- * The element of a dense array at the Number `index`, null where the runtime finds none. The test of the index stands
- * here and not in the runtime: a loop can then count it as an integer (`wide-values.ts`, `convert-indexes.ts`, which
+ * The element of a dense array at the Number `index`, and whether the runtime `missed` it. (#10769) An element that is
+ * undefined counts as missed too: the caller reads it again in the general way. The test of the index stands here and not in the runtime: a loop can then count it as an integer (`wide-values.ts`, `convert-indexes.ts`, which
  * know the test by its upper bound). A Number that is no index is passed as -1, which is past the end of every array.
  */
 export function denseElement(
-  b: Pick<OperationBuilders, "fresh">,
+  b: Pick<MemberAccessBuilders, "anyKind" | "fresh">,
+  instr: IrInstr,
   object: IrValueId,
   index: IrValueId,
-  element: IrValueId,
+  { element, missed }: { readonly element: IrValueId; readonly missed: IrValueId },
 ): IrInstr[] {
   const body: IrInstr[] = [];
   const p = positions(b.fresh, body);
   const at = p.integer(index);
   const place = p.select(p.isIndex(index, at, p.constant(PAST_THE_END)), at, p.constant(-1));
-  body.push(realmCall("js.object.dense-element", [object, place], element));
+  body.push(
+    realmCall("js.object.dense-element", [object, place], element),
+    ...b.anyKind(instr, ["undefined"], element, missed),
+  );
   return body;
 }
 

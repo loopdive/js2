@@ -17,7 +17,10 @@ export function sharedReadProbeUses(ir: ReturnType<typeof finalIr>["ir"], name: 
         .filter((c) => irOrdinaryObjectCallableDeclaration(c.target)?.feature === feature);
       expect(checks.length).toBeLessThanOrEqual(1);
       return checks.map((c) => {
-        const miss = ops.ofKind("unary").find((op) => op.op === "ref.is_null" && op.rand === c.result);
+        const miss =
+          feature === "js.object.dense-element"
+            ? ops.ofKind("intrinsic").find((op) => op.id === "js.extern.is_undefined" && op.args[0] === c.result)
+            : ops.ofKind("unary").find((op) => op.op === "ref.is_null" && op.rand === c.result);
         // A presence test can become an early exit instead of an expression.
         const branches = [...ops.ofKind("if"), ...ops.ofKind("if.stmt")].filter(
           (branch) => branch.cond === miss?.result,

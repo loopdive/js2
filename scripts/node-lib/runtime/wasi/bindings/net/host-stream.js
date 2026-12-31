@@ -6,28 +6,13 @@
  */
 const { library } = requireBuiltin;
 const { watch } = library.internalBinding("net/readiness");
-const { ERROR, WORDS, BYTES, BYTES_SIZE, loadBytes, loadWord, storeBytes, storeNumber } =
-  library.internalBinding("wasi");
+const { FAILED, NOT_READY, readOnce, writeOnce } = library.internalBinding("net/transfer");
+const { BYTES, BYTES_SIZE, loadBytes, storeBytes } = library.internalBinding("wasi");
 // By name: a call of a member of an object is not one of the host's functions to js2, but one of any.
-const { fd_close, fd_read, fd_write, sock_shutdown } = library.internalBinding("wasi");
+const { fd_close, sock_shutdown } = library.internalBinding("wasi");
 const { UV_ECONNRESET, UV_EOF, UV_EPIPE } = library.internalBinding("uv");
 
 const WRITE_END = 2;
-/** Where a call leaves its answer, and the one buffer of a call. */
-const [RESULT, VECTOR] = [WORDS + 8, WORDS + 16];
-
-const [NOT_READY, FAILED] = [-1, -2];
-/** The one vector of a call, for `length` bytes. */
-function vector(length) {
-  storeNumber(VECTOR, BYTES);
-  storeNumber(VECTOR + 4, length);
-  return VECTOR;
-}
-/** How many bytes a call moved that ended with `error`, or one of these. */
-function moved(error) {
-  if (error !== 0) return error === ERROR.again ? NOT_READY : FAILED;
-  return loadWord(RESULT);
-}
 
 /** What goes over a connection as Node's `net` has it. A program that has it as text names its own functions. */
 const OF_BYTES = { load: loadBytes, store: storeBytes };
@@ -69,7 +54,7 @@ class HostStream {
     while (taken < bytes.length && !this.#isFull) {
       const length = Math.min(bytes.length - taken, BYTES_SIZE);
       this.#store(BYTES, bytes, taken, length);
-      const size = moved(fd_write(this.#descriptor, vector(length), 1, RESULT));
+      const size = writeOnce(this.#descriptor, length);
       if (size === FAILED) return UV_EPIPE;
       if (size === NOT_READY) this.#isFull = true;
       else taken += size;
@@ -92,7 +77,7 @@ class HostStream {
   }
 
   #read() {
-    const size = moved(fd_read(this.#descriptor, vector(BYTES_SIZE), 1, RESULT));
+    const size = readOnce(this.#descriptor);
     if (size > 0) this.#end.receive(this.#load(BYTES, size));
     else if (size !== NOT_READY) {
       this.#hasReadAll = true;
