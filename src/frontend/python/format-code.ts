@@ -190,10 +190,54 @@ def _format_float(value, spec, type) -> str:
     fill, align, sign, drops_sign, is_alternate, width, group, precision, code = _parts(spec, ">", "", type)
     if code not in "eEfFgG%n":
         _unknown_code(code, type)
+    return _float_field(value, fill, align, sign, drops_sign, is_alternate, width, group, precision, code, False)
+
+def _complex_digits(value) -> str:
+    text = str(value)
+    return text[:-2] if text.endswith(".0") else text
+
+def split_integer_text(hi, lo) -> str:
+    sign = ""
+    if hi < 0:
+        sign = "-"
+        hi = -hi
+        if lo != 0:
+            hi -= 1
+            lo = 1000000000 - lo
+    if hi == 0:
+        return sign + str(lo)
+    return sign + str(hi) + str(lo + 1000000000)[1:]
+
+def complex_repr(x, y) -> str:
+    imag = _complex_digits(y) + "j"
+    if x == 0.0 and _with_sign(1.0, x) > 0.0:
+        return imag
+    return "(" + _complex_digits(x) + ("" if imag[0] == "-" else "+") + imag + ")"
+
+def complex_format(x, y, spec) -> str:
+    fill, align, sign, drops, alt, width, group, precision, code = _parts(spec, ">", "", "complex")
+    if fill == "0":
+        raise ValueError("Zero padding is not allowed in complex format specifier")
+    if align == "=":
+        raise ValueError("'=' alignment flag is not allowed in complex format specifier")
+    if code not in "eEfFgGn":
+        _unknown_code(code, "complex")
+    only_imag = code == "" and x == 0.0 and _with_sign(1.0, x) > 0.0
+    style = "g" if code == "" and precision >= 0 else code
+    text = _float_field(y, " ", ">", sign if only_imag else "+", drops, alt, 0, group, precision, style, True) + "j"
+    if not only_imag:
+        text = _float_field(x, " ", ">", sign, drops, alt, 0, group, precision, style, True) + text
+        if code == "":
+            text = "(" + text + ")"
+    return _placed(text, fill, align, width)
+
+def _float_field(value, fill, align, sign, drops_sign, is_alternate, width, group, precision, code, component) -> str:
     if precision > 2147483647:
         raise ValueError("precision too big")
     size = _size(value) * (100.0 if code == "%" else 1.0)
     text = _text_of_size(size, code.lower(), precision, is_alternate)
+    if component and code == "" and precision < 0 and text.endswith(".0"):
+        text = text[:-1] if is_alternate else text[:-2]
     is_negative = value == value and _with_sign(1.0, value) < 0.0
     if drops_sign and is_negative and size < 1.0:
         mantissa, _, _ = text.partition("e")

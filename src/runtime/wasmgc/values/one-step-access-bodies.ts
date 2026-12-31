@@ -185,7 +185,31 @@ export function buildShift(d: DenseArrayTypes): Definition {
 }
 
 /** `(array, value) -> length`: Array.prototype.push of one value, whose Set meets no inherited property. */
-export function buildPush(d: DenseArrayOperations): Definition {
+export const buildPush = (d: DenseArrayOperations): Definition => buildInsert(d, () => []);
+
+/** (#9718) `(array, value) -> length`: Array.prototype.unshift of one value. The others move up by one. */
+export const buildUnshift = (d: DenseArrayOperations): Definition =>
+  buildInsert(d, ({ array, elements }, length) => [
+    // The append may have moved the elements to a larger sequence.
+    get(array),
+    denseArrayField(d, "elements"),
+    tee(elements),
+    i32Const(1),
+    get(elements),
+    i32Const(0),
+    get(length),
+    { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+    get(elements),
+    i32Const(0),
+    get(1),
+    { op: "sequence.set", type: d.elementsTypeIdx },
+  ]);
+
+/** The append of one value to a dense array without a hole, `move` it to its place, and the new length. */
+function buildInsert(
+  d: DenseArrayOperations,
+  move: (at: { readonly array: number; readonly elements: number }, length: number) => NeutralInstr[],
+): Definition {
   const { at, locals } = denseLocals(d, 2);
   const length = at.elements + 1;
   const array: NeutralInstr[] = [get(at.array), { op: "object.non_null" }];
@@ -204,6 +228,7 @@ export function buildPush(d: DenseArrayOperations): Definition {
       ...array,
       get(1),
       { op: "call", funcIdx: d.append },
+      ...move(at, length),
       get(length),
       i32Const(1),
       { op: "i32.add" },

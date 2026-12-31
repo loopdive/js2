@@ -91,6 +91,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-unshift-one": declaration("js.object.try-array-unshift-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#10025) Whether the elements of one dense array went behind the last element of another at once.
   "js.object.try-append-range": declaration(
     "js.object.try-append-range",
@@ -272,6 +273,19 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, FLAGS, FLAGS],
     [BOOLEAN],
   ),
+  // (#9680) The `length` of a value that may be a TypedArray, NaN where the general read has to answer.
+  "js.object.typed-array-read-length": declaration("js.object.typed-array-read-length", [EXTERNAL], [FLAGS]),
+  // What a loop holds in front of it: the length of a TypedArray of Numbers, -1 for any other value, and what the
+  // accesses take for its elements. Then the Number at an i32 place, NaN where it has none, and the write of one, which
+  // does nothing there.
+  "js.object.typed-array-held-length": declaration("js.object.typed-array-held-length", [EXTERNAL], [I32]),
+  "js.object.typed-array-held-elements": declaration("js.object.typed-array-held-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-held-read": declaration("js.object.typed-array-held-read", [EXTERNAL, I32], [FLAGS]),
+  "js.object.typed-array-held-write": declaration("js.object.typed-array-held-write", [EXTERNAL, I32, FLAGS], []),
+  // (#9680) The same for an array that is dense or typed and only read.
+  "js.object.steady-length": declaration("js.object.steady-length", [EXTERNAL], [I32]),
+  "js.object.steady-elements": declaration("js.object.steady-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.steady-number": declaration("js.object.steady-number", [EXTERNAL, I32], [FLAGS]),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",

@@ -2,6 +2,7 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
+  codeText,
   isTailCall,
   isLocalAccess,
   rewriteChildren,
@@ -232,13 +233,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage<NeutralInstr>
     const params = inputs.map((i) => localType(i)!);
     const locals = scratch.map((i) => ({ name: fn.locals[i - arity]?.name ?? "scratch_" + i, type: localType(i)! }));
     const body = remapReceiverLocals(cold, (i) => indices.get(i)!);
-    const key = JSON.stringify([params, results, locals.map((local) => local.type), body], (_, value) =>
-      typeof value === "bigint"
-        ? { bigint: String(value) }
-        : typeof value === "number" && (!Number.isFinite(value) || Object.is(value, -0))
-          ? { number: Object.is(value, -0) ? "-0" : String(value) }
-          : value,
-    );
+    const key = codeText([params, results, locals.map((local) => local.type), body]);
     let target = helpers.get(key);
     if (target === undefined) {
       if (helpers.size >= limit) continue;

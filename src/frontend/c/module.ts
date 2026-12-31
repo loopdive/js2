@@ -16,7 +16,7 @@ import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./synt
 import { type FunctionType, isScalar, kindOf } from "./types.js";
 
 /** What the names of the functions begin with that come from outside of the C program, and where from. */
-const HOSTS = [
+export const HOSTS = [
   { prefix: "__wasi_", from: "wasi_snapshot_preview1" },
   { prefix: "__webgpu_", from: WEBGPU_KERNEL_HOST },
   { prefix: "__pytorch_", from: PYTORCH },
@@ -48,6 +48,7 @@ export class CModule extends AddressedModule {
   constructor(
     private readonly units: readonly TranslationUnit[],
     home: ModuleHome,
+    private readonly services: readonly (typeof HOSTS)[number][] = HOSTS,
   ) {
     super(home);
   }
@@ -83,7 +84,7 @@ export class CModule extends AddressedModule {
     const { definition } = found;
     let callable = this.callables.get(definition);
     if (!callable) {
-      const host = HOSTS.find(({ prefix }) => name.startsWith(prefix));
+      const host = this.services.find(({ prefix }) => name.startsWith(prefix));
       const ref = host ? this.host(definition, host) : this.placed(found, at);
       callable = { type: definition.type, ref };
       this.callables.set(definition, callable);

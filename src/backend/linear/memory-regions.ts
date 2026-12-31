@@ -88,6 +88,8 @@ export class MemoryRegions {
   readonly #free: FreeRecords;
   readonly #caches: WeakRecords;
   readonly #own: OwnGlobals<Variable>;
+  /** What a loop remembers from one run to the next. Its function may be lowered more than once. */
+  readonly #remembered = new Map<object, Pick<PassVariables, "patience" | "due">>();
 
   constructor(
     sink: ModuleSink,
@@ -219,17 +221,15 @@ export class MemoryRegions {
     return [...start, call(this.#sink.rootVisitor("__is_in_global", [I32], [I32], [], body))];
   }
 
-  /** The variables of one more loop. */
-  passVariables(fresh: () => number): PassVariables {
+  passVariables(loop: object, fresh: () => number): PassVariables {
     const global = (name: string, init: number): number =>
       this.#sink.addGlobal({ name, type: I32, mutable: true, init: [i32(init)] });
-    return {
-      region: fresh(),
-      limit: fresh(),
-      start: fresh(),
-      patience: global("__region_patience", BATCH),
-      due: global("__region_due", 0),
-    };
+    let remembered = this.#remembered.get(loop);
+    if (!remembered) {
+      remembered = { patience: global("__region_patience", BATCH), due: global("__region_due", 0) };
+      this.#remembered.set(loop, remembered);
+    }
+    return { region: fresh(), limit: fresh(), start: fresh(), ...remembered };
   }
   /** `[] -> []`: a loop begins. */
   beforePasses({ region, start, limit, patience, due }: PassVariables): Instr[] {

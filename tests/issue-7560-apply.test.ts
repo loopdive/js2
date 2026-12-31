@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7560 — `Function.prototype.apply` on the Prepared path, a rung of the realm's built-in caller (#7557): its list is
-// CreateListFromArrayLike, read through [[Get]] in index order. A list above the limit is the run-time abort. `bind` is tests/issue-7560-bind.test.ts.
+// CreateListFromArrayLike, read through [[Get]] in index order. `bind` is tests/issue-7560-bind.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program but the third group's calls a function expression, as the
 // test262 harness does.
-import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -17,11 +16,14 @@ const CALLS = "\nvar k = function () { return 1; }; k();";
 const TE =
   "function te(f) { try { f(); return 'none'; } catch (e) { return e instanceof TypeError ? 'TE' : 'other'; } }\n";
 const agrees = (body: string) => agreesWithNode(TE + body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) =>
-  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => runInNewContext(source, {}));
 
 describe("#7560 — Function.prototype.apply agrees with node", () => {
   it.each([
+    [
+      "a list of 20,000 arguments including the last value",
+      `var f = function () { return arguments.length + ":" + arguments[19999]; };
+var out = f.apply({}, { length: 20000, 19999: "last" });`,
+    ],
     [
       "no arguments for an absent, undefined, null or empty list; a primitive list is a TypeError",
       `var f = function (a) { return this.v + ":" + a; }; var o = { v: 1 };
@@ -127,12 +129,4 @@ try { Function.prototype.apply.call(o); } catch (e) { r += e instanceof TypeErro
 var out = String(Object.prototype.hasOwnProperty.apply(o, { length: 1, 0: "x" })) + r;`,
     ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
-});
-
-describe("#7560 — what ends at the run-time abort", () => {
-  it.each([["a list longer than the limit", "var f = function () { return 1; }; f.apply({}, { length: 20000 });"]])(
-    "%s",
-    async (_label, body) => aborts(body),
-    SLOW,
-  );
 });

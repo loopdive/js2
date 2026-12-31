@@ -5,7 +5,6 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { askAny, hasAny, runAny } from "./any.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { meet } from "./known.js";
-import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
 import { derived } from "./derived.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
@@ -67,8 +66,10 @@ const unsupported =
     refuse(`${what} is not supported`, at);
 
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
+  typeAlias: unsupported("a type alias in the typed subset"),
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  match: unsupported("'match' in the typed subset"),
   nonlocal: unsupported("'nonlocal'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
@@ -103,10 +104,8 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   import: (body, at, nested) => {
     if (body.owner || nested) refuse(NESTED_IMPORT, at);
-    if (!Object.hasOwn(LIBRARY, at.module) && !body.module.library(at.module))
-      refuse(`the module '${at.module}' is not supported`, at);
-    if (at.local) refuse("'as' behind the name of a module is not supported", at);
-    body.bind(at.module);
+    if (!body.module.library(at.module)) refuse(`the module '${at.module}' is not supported`, at);
+    body.bind(at.local ?? at.module);
   },
   global: (body, at) => {
     if (!body.owner) refuse("'global' outside of a function has no effect and is not supported", at);
@@ -459,6 +458,8 @@ function unlessOpen(body: PythonBody, statement: Statement, lower: () => void): 
 
 function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
   switch (statement.kind) {
+    case "match":
+      return statement.cases.map((arm) => arm.body);
     case "if":
       return [statement.then, statement.otherwise];
     case "while":

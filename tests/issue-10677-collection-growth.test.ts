@@ -105,3 +105,13 @@ it("defers a smaller function collection only while it fits in the recovered spa
   expect(shorter!(9 * MIB)).toBe(MIB / 4);
   expect(live()).toBeLessThan(4);
 });
+
+it("#10680 releases a medium temporary before the next call inherits it", () => {
+  const { shorter, top } = phases(72);
+  const start = top.value;
+  for (let i = 0; i < 3; i++) {
+    // Replace a 20 MiB allocation with one MiB before returning.
+    expect(shorter!(5 * MIB)).toBe(MIB / 4);
+    expect(top.value - start).toBeLessThan((i + 2) * MIB);
+  }
+});

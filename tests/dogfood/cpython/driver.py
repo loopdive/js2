@@ -60,7 +60,12 @@ def run(name):
 
 
 with open("/program/request", "rb") as request:
-    name = request.read().rstrip(b"\0").decode("ascii")
+    name, _, memlimit = request.read().rstrip(b"\0").decode("ascii").partition(":")
+
+if memlimit:
+    from test import support
+    support.set_memlimit(memlimit)
+    memory_bytes = support.real_max_memuse
 
 out = sys.stdout
 try:
@@ -70,4 +75,6 @@ except unittest.SkipTest as exc:
 except BaseException:
     row = {"error": traceback.format_exc()[-4000:]}
 row.update(module=name, version=sys.version.split()[0])
+if memlimit:
+    row.update(memlimit=memlimit, memoryBytes=memory_bytes)
 print("\nJS2-CPYTHON " + json.dumps(row, ensure_ascii=True), file=out, flush=True)

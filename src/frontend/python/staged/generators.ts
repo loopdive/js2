@@ -1,130 +1,226 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Functions with `yield`: their code runs up to the next value when somebody asks for one. */
-import { PythonCompileError, refuse } from "../diagnostics.js";
-import { expressionsIn } from "../names.js";
-import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
+/** The same suspension mechanism drives def with yield, async def and asynchronous generators. */
+import { refuse } from "../diagnostics.js";
+import type { Node, Statement, StatementOf } from "../syntax.js";
+import { contextMethods, isInstanceOf } from "./attributes.js";
+import type { Completion } from "./completions.js";
 import { raise, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { handling } from "./exceptions.js";
-import { evaluate, truthOf } from "./expressions.js";
-import { counting, iteratorOf, valuesOf } from "./iteration.js";
-import { isKnownTrue } from "./operators.js";
+import { tracebackOf } from "./tracebacks.js";
+import { contained, exceptionOf } from "./exceptions.js";
+import { iteratorOf, MAX_PASSES } from "./iteration.js";
+import { isKnownTrue, operated } from "./operators.js";
+import { resolving, suspends, asyncIterator, asyncNext } from "./resumable.js";
 import type { Scope } from "./scope.js";
-import type { Completion } from "./completions.js";
-import { runStatements } from "./statements.js";
-import { assign } from "./targets.js";
-import { type IteratorObject, NONE, type Value } from "./values.js";
+import { runStatements, changedInPlace } from "./statements.js";
+import { awaitValue } from "./delegation.js";
+import { Captured } from "./expressions.js";
+import { chained, Machine, type Steps, type Within } from "./suspension.js";
+import { assign, reference } from "./targets.js";
+import { type FunctionObject, NONE, type Value } from "./values.js";
 
-type Steps = Generator<Value, Completion>;
-
-const hasYield = (code: unknown): boolean => expressionsIn(code, "yield").length > 0;
-
-/** `within` runs a step like any other code of the function. */
-export function generatorOf(
-  run: Evaluator,
-  scope: Scope,
-  body: readonly Statement[],
-  within: <T>(at: Node, step: () => T) => T,
-): IteratorObject {
-  const steps = stepsOf(run, scope, body);
-  let made = 0;
-  let isRunning = false;
-  let refused: PythonCompileError | undefined;
-  return counting(run, "generator", (index, at) => {
-    // The evaluation has taken a step back, whose effects would be missing now.
-    if (index !== made) refuse("this use of a generator in a loop known only at run time is not supported", at);
-    if (refused) throw refused;
-    if (isRunning) raise("ValueError", "generator already executing", at);
-    isRunning = true;
-    try {
-      const { done, value } = within(at, () => steps.next());
-      made++;
-      return done ? undefined : (value as Value);
-    } catch (error) {
-      if (error instanceof PythonCompileError) refused = error;
-      if (error instanceof Raised && error.exception === "StopIteration")
-        raise("RuntimeError", "generator raised StopIteration", at);
-      throw error;
-    } finally {
-      isRunning = false;
-    }
-  });
+export function generatorOf(run: Evaluator, scope: Scope, fn: FunctionObject, within: Within): Value {
+  const flavor = fn.isAsync ? (fn.facts.isGenerator ? "async_generator" : "coroutine") : "generator";
+  function* execute(): Steps {
+    const end = yield* block(machine, scope, fn.body);
+    return typeof end === "object" && end.kind === "return" ? end.value : NONE;
+  }
+  const machine = new Machine(run, flavor, execute(), within, fn, scope);
+  return machine.object();
 }
 
-function* stepsOf(run: Evaluator, scope: Scope, statements: readonly Statement[]): Steps {
-  for (const statement of statements) {
+type Code = Steps<Completion>;
+function* block(machine: Machine, scope: Scope, body: readonly Statement[]): Code {
+  const { run } = machine;
+  for (const at of body) {
     let end: Completion;
-    if (hasYield(statement)) {
-      run.residual.position = run.lineOf(scope, statement);
-      const steps = STEPS[statement.kind as keyof typeof STEPS] as Step<Statement["kind"]> | undefined;
-      end = yield* steps?.(run, scope, statement) ?? refuse(`'yield' in this statement is not supported`, statement);
-    } else end = runStatements(run, scope, [statement]);
+    if (!suspends(at)) end = runStatements(run, scope, [at]);
+    else {
+      run.residual.position = run.lineOf(scope, at);
+      end = yield* statement(machine, scope, at);
+    }
     if (typeof end === "object" && end.kind === "mixed")
-      refuse("the end of a generator on a condition known only at run time is not supported", statement);
+      return refuse("the end of a suspended function depends on a runtime condition", at);
     if (end) return end;
   }
   return undefined;
 }
 
-type Step<K extends Statement["kind"]> = (run: Evaluator, scope: Scope, at: StatementOf<K>) => Steps;
+function* statement(machine: Machine, scope: Scope, at: Statement): Code {
+  const { run } = machine;
+  switch (at.kind) {
+    case "expression":
+      yield* resolving(machine, scope, at.value);
+      return;
+    case "assert": {
+      const value = yield* resolving(machine, scope, at.condition);
+      const condition = new Captured(at.condition.position, value);
+      const message =
+        at.message && suspends(at.message) && !isKnownTrue(run, value, at)
+          ? new Captured(at.message.position, yield* resolving(machine, scope, at.message))
+          : at.message;
+      return runStatements(run, scope, [{ ...at, condition, message }]);
+    }
+    case "return":
+      return { kind: "return", value: at.value ? yield* resolving(machine, scope, at.value) : NONE };
+    case "assign": {
+      const value = yield* resolving(machine, scope, at.value);
+      for (const target of [at.target, ...(at.also ?? [])]) assign(run, scope, target, value);
+      return;
+    }
+    case "augmented": {
+      const place = reference(run, scope, at.target);
+      const old = place.read();
+      const value = yield* resolving(machine, scope, at.value);
+      place.write(
+        changedInPlace(run, at.operator, old, value, at) ??
+          operated(run, at.operator, old, value, at, at.operator + "="),
+      );
+      return;
+    }
+    case "if":
+      return yield* block(
+        machine,
+        scope,
+        isKnownTrue(run, yield* resolving(machine, scope, at.condition), at.condition) ? at.then : at.otherwise,
+      );
+    case "for":
+    case "while": {
+      if (at.kind === "for" && at.delegates) {
+        yield* resolving(machine, scope, { kind: "yield", isFrom: true, value: at.iterable, position: at.position });
+        return;
+      }
+      const iterable = at.kind === "for" ? yield* resolving(machine, scope, at.iterable) : undefined;
+      const async = at.kind === "for" && at.isAsync;
+      const iterator = iterable && !async ? iteratorOf(run, iterable, at) : undefined;
+      const source = iterable && async ? asyncIterator(run, iterable, at) : undefined;
+      for (let i = 0; ; i++) {
+        if (!run.live && i > MAX_PASSES) return refuse("too many passes of a suspended loop", at);
+        run.live?.proceed(at);
+        if (at.kind === "for") {
+          const value = source ? yield* asyncNext(machine, source, at) : iterator!.next(at);
+          if (!value) break;
+          assign(run, scope, at.target, value);
+        } else if (!isKnownTrue(run, yield* resolving(machine, scope, at.condition), at.condition)) break;
+        const end = yield* block(machine, scope, at.body);
+        if (end === "break") return;
+        if (typeof end === "object") return end;
+      }
+      return yield* block(machine, scope, at.otherwise);
+    }
+    case "try":
+      if (at.handlers[0]?.star) refuse("suspension in a try with except* is not supported", at);
+      return yield* guarded(machine, scope, at);
+    case "with":
+      return yield* managed(machine, scope, at, 0);
+    default:
+      return refuse("suspension in a " + at.kind + " statement is not supported", at);
+  }
+}
 
-const STEPS: { readonly [K in "expression" | "assign" | "if" | "while" | "for" | "try"]: Step<K> } = {
-  *expression(run, scope, { value }) {
-    if (value.kind === "yield" && value.isFrom && value.value)
-      yield* valuesOf(iteratorOf(run, evaluate(run, scope, value.value), value), value);
-    else yield given(run, scope, value);
-    return undefined;
-  },
-  *assign(run, scope, { target, also = [], value }) {
-    yield given(run, scope, value);
-    // Nobody can send another value.
-    for (const each of [target, ...also]) assign(run, scope, each, NONE);
-    return undefined;
-  },
-  *try(run, scope, at) {
-    if (at.last.length || at.otherwise.length || hasYield(at.handlers))
-      return refuse("a generator only supports yield in a try body without else or finally", at);
-    const steps = stepsOf(run, scope, at.body);
-    for (;;) {
-      let yielded: Value | undefined;
-      // Suspend outside the handler so exceptions in the caller cannot enter this try.
-      const end = handling(run, scope, at, () => {
-        const step = steps.next();
+/** Protect only steps of the body. The caller runs outside the try, even during suspension. */
+function* protectedBody(run: Evaluator, steps: Code, at: Node): Code {
+  let sent: Value = NONE;
+  let error: Raised | undefined;
+  for (;;) {
+    let point: IteratorYieldResult<{ kind: "await" | "yield"; value: Value }> | undefined;
+    const result = contained(
+      run,
+      () => {
+        const step = error ? steps.throw(error) : steps.next(sent);
         if (step.done) return step.value;
-        yielded = step.value;
-        return undefined;
-      });
-      if (!yielded) return end;
-      yield yielded;
+        point = step;
+        return;
+      },
+      "a suspended try cannot catch a residual exception",
+      at,
+    );
+    if (result.raised) throw result.raised;
+    if (!point) return result.end;
+    error = undefined;
+    try {
+      sent = yield point.value;
+    } catch (e) {
+      if (!(e instanceof Raised)) throw e;
+      error = e;
+      sent = NONE;
     }
-  },
-  *if(run, scope, { condition, then, otherwise }) {
-    return yield* stepsOf(run, scope, isTrue(run, scope, condition) ? then : otherwise);
-  },
-  *while(run, scope, { condition, body, otherwise }) {
-    while (isTrue(run, scope, condition)) {
-      run.live?.proceed(condition);
-      const end = yield* stepsOf(run, scope, body);
-      if (end === "break") return undefined;
-      if (typeof end === "object") return end;
-    }
-    return yield* stepsOf(run, scope, otherwise);
-  },
-  *for(run, scope, { target, iterable, body, otherwise }) {
-    for (const value of valuesOf(iteratorOf(run, evaluate(run, scope, iterable), iterable), iterable)) {
-      assign(run, scope, target, value);
-      const end = yield* stepsOf(run, scope, body);
-      if (end === "break") return undefined;
-      if (typeof end === "object") return end;
-    }
-    return yield* stepsOf(run, scope, otherwise);
-  },
-};
+  }
+}
 
-const isTrue = (run: Evaluator, scope: Scope, condition: StatementOf<"if">["condition"]): boolean =>
-  isKnownTrue(run, truthOf(run, scope, condition), condition);
+function* guarded(machine: Machine, scope: Scope, at: StatementOf<"try">): Code {
+  const { run } = machine;
+  function* attempt(): Code {
+    let end: Completion;
+    try {
+      end = yield* protectedBody(run, block(machine, scope, at.body), at);
+    } catch (error) {
+      if (!(error instanceof Raised)) throw error;
+      const instance = exceptionOf(run, error);
+      for (const handler of at.handlers) {
+        if (handler.type && !isInstanceOf(run, instance, yield* resolving(machine, scope, handler.type), handler.type))
+          continue;
+        if (handler.name) scope.assign(run.heap, handler.name, instance);
+        run.handled.push(error);
+        try {
+          return yield* block(machine, scope, handler.body);
+        } finally {
+          run.handled.pop();
+          if (handler.name) scope.remove(run.heap, handler.name);
+        }
+      }
+      throw error;
+    }
+    return end || (yield* block(machine, scope, at.otherwise));
+  }
+  let result: Completion;
+  try {
+    result = yield* attempt();
+  } catch (error) {
+    if (!(error instanceof Raised)) throw error;
+    run.handled.push(error);
+    try {
+      const end = yield* block(machine, scope, at.last);
+      if (end) return end;
+      throw error;
+    } finally {
+      run.handled.pop();
+    }
+  }
+  return (yield* block(machine, scope, at.last)) || result;
+}
 
-function given(run: Evaluator, scope: Scope, at: Expression): Value {
-  if (at.kind !== "yield" || at.isFrom) return refuse("'yield' is not supported here", at);
-  return at.value ? evaluate(run, scope, at.value) : NONE;
+function* managed(machine: Machine, scope: Scope, at: StatementOf<"with">, index: number): Code {
+  const { run } = machine;
+  const item = at.items[index];
+  if (!item) return yield* block(machine, scope, at.body);
+  const obj = yield* resolving(machine, scope, item.context);
+  const { enter, exit } = contextMethods(run, obj, item.context, at.isAsync);
+  function* call(method: Value, values: Value[]): Steps {
+    const result = run.call(method, { values, keywords: new Map() }, at);
+    return at.isAsync
+      ? yield* awaitValue(run, result, at, machine, method === enter ? "__aenter__" : "__aexit__")
+      : result;
+  }
+  const value = yield* call(enter, []);
+  let end: Completion;
+  try {
+    if (item.target) assign(run, scope, item.target, value);
+    end = yield* protectedBody(run, managed(machine, scope, at, index + 1), at);
+  } catch (e) {
+    if (!(e instanceof Raised)) throw e;
+    const ex = exceptionOf(run, e);
+    run.handled.push(e);
+    try {
+      if (isKnownTrue(run, yield* call(exit, [ex.type, ex, tracebackOf(run, e, ex, scope)]), at)) return;
+      throw e;
+    } catch (other) {
+      if (other instanceof Raised && other !== e) throw chained(run, other, e);
+      throw other;
+    } finally {
+      run.handled.pop();
+    }
+  }
+  yield* call(exit, [NONE, NONE, NONE]);
+  return end;
 }

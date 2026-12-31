@@ -56,7 +56,15 @@ it("reuses each quick object in all three stages and links in the original order
   onTestFinished(() => {
     runner.mockRestore();
   });
-  const result = await buildTrainedExecutable(program, output, { ...options, control, jobs: 2 }, main);
+  const captured: string[][] = [];
+  async function onProfileObjects(paths: readonly string[]) {
+    expect(runner.mock.calls.at(-1)?.[1]).toContain("-Werror=profile-instr-out-of-date");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    for (const path of paths) expect(readFileSync(path).length).toBeGreaterThan(0);
+    captured.push([...paths]);
+  }
+  const opts = { ...options, control, jobs: 2, onProfileObjects };
+  const result = await buildTrainedExecutable(program, output, opts, main);
   const calls = runner.mock.calls.map(([, args]) => args);
   const quick = calls.filter((args) => args.includes("-O0") && args.includes("-c"));
   expect(quick.length).toBe(1);
@@ -69,30 +77,46 @@ it("reuses each quick object in all three stages and links in the original order
   expect(links[0]).toContain("-fprofile-generate");
   expect(links[1]!.some((x) => x.startsWith("-fprofile"))).toBe(false);
   expect(links[2]).toContain("-Werror=profile-instr-out-of-date");
+  const optimized = inputs[2]!.filter((path) => path.endsWith(".ll.o") && path !== object);
+  expect(optimized.length).toBeGreaterThan(0);
+  expect(captured).toEqual([optimized]);
+  for (const path of optimized) expect(existsSync(path)).toBe(false);
   expect(result.controlMs).toBeGreaterThan(0);
   for (const exe of [output, control]) expect(execFileSync(exe, ["second"], { encoding: "utf8" })).toEqual(reference);
   expect(readdirSync(folder)).toHaveLength(2);
 }, 90000);
 
-it("preserves old outputs when the training callback rejects the sample", async () => {
-  const { output, control, folder } = fixture();
-  for (const path of [output, control]) writeFileSync(path, "old");
-  let temporary = "";
-  const options = {
-    train: (_exe: string, dir: string) => {
-      temporary = dir;
-      return [];
-    },
-    jobs: 2,
-    maxTrainingBodyBytes: 1200,
-    control,
-  };
-  await expect(buildTrainedExecutable(await binary(), output, options, main)).rejects.toThrow("no training profiles");
-  expect(temporary).toBeTruthy();
-  expect(existsSync(temporary)).toBe(false);
-  for (const path of [output, control]) expect(readFileSync(path, "utf8")).toBe("old");
-  expect(readdirSync(folder)).toHaveLength(2);
-}, 60000);
+it.each([
+  { step: "training", message: "no training profiles" },
+  { step: "collection", message: "cannot record weights" },
+])(
+  "preserves old outputs on failed $step",
+  async ({ step, message }) => {
+    const { output, control, folder } = fixture();
+    for (const path of [output, control]) writeFileSync(path, "old");
+    let temporary = "";
+    const onProfileObjects = vi.fn(async () => {
+      throw new Error("cannot record weights");
+    });
+    const options = {
+      train: (exe: string, dir: string) => {
+        temporary = dir;
+        return step === "training" ? [] : train(exe, dir);
+      },
+      jobs: 2,
+      maxTrainingBodyBytes: 1200,
+      control,
+      onProfileObjects,
+    };
+    await expect(buildTrainedExecutable(await binary(), output, options, main)).rejects.toThrow(message);
+    expect(onProfileObjects).toHaveBeenCalledTimes(step === "training" ? 0 : 1);
+    expect(temporary).toBeTruthy();
+    expect(existsSync(temporary)).toBe(false);
+    for (const path of [output, control]) expect(readFileSync(path, "utf8")).toBe("old");
+    expect(readdirSync(folder)).toHaveLength(2);
+  },
+  60000,
+);
 
 it("rejects invalid limits and colliding control files before translation", async () => {
   const { output } = fixture();

@@ -7,9 +7,10 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { PythonCompileError, refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
+import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
-import { isOwnCode, TYPING } from "./library.js";
+import { isOwnCode, libraryNumber, TYPING } from "./library.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
 import { isObjectType } from "./objects/names.js";
@@ -35,8 +36,11 @@ import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, keyOf, listOf, OBJECT, type ResultType, type ValueType, holdsObjects } from "./types.js";
+import { isScalar, keyOf, listOf, OBJECT, type ResultType, unique, type ValueType, holdsObjects } from "./types.js";
 import { codeOfVersion, isUntyped, MAX_VERSIONS, UNFINISHED } from "./versions.js";
+
+/** How many calls of functions without types wait for the result of another one, at most. */
+const MAX_DEPTH = 60;
 
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
@@ -131,8 +135,8 @@ function receiverOf(
 }
 
 export class PythonModule {
-  /** The library modules it imports, by name. */
-  readonly imports: ReadonlySet<string>;
+  /** The library modules it imports, by the names they have here. */
+  readonly imports: ReadonlyMap<string, string>;
   /** Python does not evaluate the annotations: `from __future__ import annotations`. */
   readonly defersAnnotations: boolean;
   /** The variables that its own code assigns, now or later. */
@@ -149,6 +153,9 @@ export class PythonModule {
   private readonly generics = new Map<string, GenericFunction>();
   /** The full names of the exceptions that it defines or imports, by the names they have here. */
   private readonly exceptions = new Map<string, string>();
+  /** The numbers of the library that it imports, by the names they have here. */
+  private readonly numbers = new Map<string, number>();
+  private readonly lambdas = new Map<string, LambdaType>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
   private readonly versionCounts = new Map<string, number>();
@@ -166,8 +173,12 @@ export class PythonModule {
     this.knowsAny = origin === "prelude" || isOwnCode(name);
     this.isPlain = !hasAnnotation(statements);
     this.isRewritten = isOwnCode(name) && !name.startsWith("<");
-    this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
-    this.defersAnnotations = statements.some(({ kind }) => kind === "future");
+    this.imports = new Map(
+      statements.flatMap((each) => (each.kind === "import" ? [[each.local ?? each.module, each.module]] : [])),
+    );
+    this.defersAnnotations = statements.some(
+      (s) => s.kind === "future" && s.names.some((n) => n.name === "annotations"),
+    );
     this.assigned = new Set(assignedNames(statements).locals);
     // `except` has to know what is derived from an exception.
     this.imports.forEach((each) => storage.library(each));
@@ -178,8 +189,12 @@ export class PythonModule {
         else if (statement.kind === "function" || statement.kind === "class") this.define(statement);
         else if (statement.kind === "from") this.importNames(statement);
     for (const statement of statements)
-      if (origin === "program" && statement.kind === "import" && this.isOwnFunction(statement.module))
-        refuse(`'${statement.module}' is defined twice`, statement);
+      if (
+        origin === "program" &&
+        statement.kind === "import" &&
+        this.isOwnFunction(statement.local ?? statement.module)
+      )
+        refuse(`'${statement.local ?? statement.module}' is defined twice`, statement);
   }
 
   private changed: ReadonlySet<string> | undefined;
@@ -224,7 +239,9 @@ export class PythonModule {
         if (this.givesMeaning(local)) refuse(`'${local}' is defined twice`, { position });
         const exception = library.exception(name);
         const found = library.offered(name);
-        if (exception) this.exceptions.set(local, exception);
+        const number = libraryNumber(library.name, name);
+        if (number !== undefined) this.numbers.set(local, number);
+        else if (exception) this.exceptions.set(local, exception);
         else if (found) this.generics.set(local, found);
         else refuse(`${library.name}.${name} is not supported`, { position });
       }
@@ -290,6 +307,11 @@ export class PythonModule {
     return this.exceptions.get(name);
   }
 
+  /** The number of the library that `name` is by an import. */
+  number(name: string): number | undefined {
+    return this.numbers.get(name);
+  }
+
   library(name: string): PythonModule | undefined {
     return this.storage.library(name);
   }
@@ -307,13 +329,13 @@ export class PythonModule {
     const constants = new Map<string, Constant>();
     const types: ValueType[] = [];
     const parameters: Parameter[] = [];
-    definition.parameters.forEach(({ name, position }, index) => {
+    definition.parameters.forEach(({ name, position, changes }, index) => {
       const type = args[index]!;
       if (isConstant(type)) constants.set(name, type);
       else {
         types.push(type);
         // Every call gives it a value, so its default has no use.
-        parameters.push({ name, annotation: undefined, standard: undefined, position });
+        parameters.push({ name, annotation: undefined, standard: undefined, position, changes });
       }
     });
     const signature = {
@@ -333,6 +355,7 @@ export class PythonModule {
       return declared;
     }
     if (this.unfinished.has(name)) refuse("a function that calls itself needs types", definition);
+    if (this.unfinished.size === MAX_DEPTH) refuse("a function that calls itself with ever other types", definition);
     this.unfinished.add(name);
     try {
       return this.add({
@@ -390,6 +413,11 @@ export class PythonModule {
     } finally {
       this.unfinished.delete(name);
     }
+  }
+
+  /** The one type for lambdas like `type`. */
+  lambda(type: LambdaType): LambdaType {
+    return unique(this.lambdas, type.key, () => type);
   }
 
   private add(signature: FunctionSignature, key = signature.name): PythonFunction {
@@ -599,7 +627,8 @@ export class PythonModule {
   /** Whether the program itself says what `name` is. */
   private givesMeaning(name: string): boolean {
     return (
-      this.definitions.has(name) || this.assigned.has(name) || this.generics.has(name) || this.exceptions.has(name)
+      this.assigned.has(name) ||
+      [this.definitions, this.generics, this.exceptions, this.numbers].some((names) => names.has(name))
     );
   }
 
@@ -638,13 +667,16 @@ export class PythonModule {
     return variable;
   }
 
-  /** The first name that calling `name` needs, by itself or through what it calls, and that `bound` lacks. */
+  /**
+   * The first name that calling `name` needs, by itself or through what it calls, and that `bound` lacks. A function made for
+   * a call has no name in the program.
+   */
   unboundFor(name: string, bound: Known): string | undefined {
     const seen = new Set([name]);
     for (const needed of seen) {
       const called = this.functions.get(needed);
       const own = called?.versionOf ?? needed;
-      if (!bound.has(own)) return own;
+      if (!bound.has(own) && !called?.constants) return own;
       for (const next of called?.needs ?? []) seen.add(next);
     }
     return undefined;

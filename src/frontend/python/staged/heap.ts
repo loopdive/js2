@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Every write to a changeable object of the evaluated program, so that the evaluation can take it back or compare. */
 import type { Node } from "../syntax.js";
-import { Cells, type ListObject, type Stored, tuple, type Value } from "./values.js";
+import { Cells, DictCells, ListCells, type ListObject, type Stored, tuple, type Value } from "./values.js";
 
 interface Write {
   readonly cells: Cells;
@@ -46,9 +46,17 @@ export class Heap {
     this.set(list.cells, "items", tuple(items));
   }
 
-  delete(cells: Cells, name: string): void {
-    this.writes.push({ cells, name, before: cells.peek(name), all: [...cells] });
+  delete(cells: Cells, name: string, ordered = true): void {
+    this.writes.push({ cells, name, before: cells.peek(name), all: ordered ? [...cells] : undefined });
     cells.delete(name);
+  }
+
+  /** Only mutable containers can close a reference cycle after construction. */
+  *containers(since: number): Iterable<Cells> {
+    for (let i = since; i < this.writes.length; i++) {
+      const { cells } = this.writes[i]!;
+      if (cells instanceof DictCells || cells instanceof ListCells) yield cells;
+    }
   }
 
   /** Give a dict's keys the order of `names`. */
@@ -69,6 +77,22 @@ export class Heap {
 
   mark(): Mark {
     return { writes: this.writes.length, nextObject: Cells.next };
+  }
+
+  /** A finished pass can no longer be retried on its own. Only the first
+   * list snapshot in this loop can be observed by an enclosing rollback.
+   * Keep the log offsets stable for buffer exports and nested marks. */
+  listHistory(): (mark: Mark) => void {
+    let first: Map<Cells, Write> | undefined;
+    return ({ writes }) => {
+      for (let i = writes; i < this.writes.length; i++) {
+        const w = this.writes[i]!;
+        if (!(w.cells instanceof ListCells) || w.name !== "items") continue;
+        const prior = first?.get(w.cells);
+        if (prior) this.writes[i] = prior;
+        else (first ??= new Map()).set(w.cells, w);
+      }
+    };
   }
 
   /** What is different now, each place once. */

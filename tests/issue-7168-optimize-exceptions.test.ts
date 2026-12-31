@@ -188,7 +188,7 @@ const FAKE_OPTIMIZE = `fs.copyFileSync(args[0], args[args.indexOf("-o") + 1]);`;
 
 /**
  * A valid module whose code holds the byte run `1f 64 6a 00` that the
- * pre-scan cannot tell from a try_table — `local.get 31` (`20 1f`),
+ * old pre-scan mistook for a try_table — `local.get 31` (`20 1f`),
  * `f64.gt` (`64`), `i32.add` (`6a`), `unreachable` (`00`) — and no try_table.
  */
 function falsePositiveModule(): Uint8Array {
@@ -209,6 +209,15 @@ const REF_TRY_TABLE_WAT = `(module
   (block $b (result externref)
    (try_table (result (ref extern)) (catch $t $b)
     (ref.as_non_null (call $mk))))))`;
+
+function assemble(wat = REF_TRY_TABLE_WAT) {
+  return new Uint8Array(
+    execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
+      input: wat,
+      stdio: ["pipe", "pipe", "ignore"],
+    }),
+  );
+}
 
 async function runProgram(source: string, options: CompileOptions, optimize: boolean): Promise<string> {
   const binary = await compileProgram(source, options, optimize);
@@ -286,22 +295,12 @@ describe("#7168 exception code survives wasm-opt", () => {
   });
 
   it("pre-scan: hits a real ref-typed try_table in code, ignores pairs outside code or that do not decode", () => {
-    const real = execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
-      input: REF_TRY_TABLE_WAT,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    expect(mayContainUnsafeTryTable(new Uint8Array(real))).toBe(true);
-    const safe = execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
-      input: REF_TRY_TABLE_WAT.replace("(result (ref extern))", "(result externref)"),
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    expect(mayContainUnsafeTryTable(new Uint8Array(safe))).toBe(false);
+    expect(mayContainUnsafeTryTable(assemble())).toBe(true);
+    const safe = assemble(REF_TRY_TABLE_WAT.replace("(result (ref extern))", "(result externref)"));
+    expect(mayContainUnsafeTryTable(safe)).toBe(false);
     // The pair inside a data segment is not code.
-    const data = execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
-      input: '(module (memory 1) (data (i32.const 0) "\\1f\\64\\6f\\01\\00\\00\\00"))',
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    expect(mayContainUnsafeTryTable(new Uint8Array(data))).toBe(false);
+    const data = assemble('(module (memory 1) (data (i32.const 0) "\\1f\\64\\6f\\01\\00\\00\\00"))');
+    expect(mayContainUnsafeTryTable(data)).toBe(false);
     // `local.get 31; f64.gt; i32.const 1` — the byte after the pair (0x41) is no heap type.
     const fp = falsePositiveModule();
     const noHeap = fp.slice();
@@ -309,9 +308,37 @@ describe("#7168 exception code survives wasm-opt", () => {
     expect(mayContainUnsafeTryTable(noHeap)).toBe(false);
   });
 
-  it("a pre-scan hit whose print fails ships unoptimized with a warning (a false positive only costs size)", async () => {
+  it("keeps the optimized binary when only an operand looks like a ref-typed try_table", async () => {
     const raw = falsePositiveModule();
     expect(WebAssembly.validate(raw)).toBe(true);
+    expect(mayContainUnsafeTryTable(raw)).toBe(false);
+    const result = await withFakeWasmOpt(
+      `if (args.includes("--print")) process.exit(1);
+${FAKE_OPTIMIZE}`,
+      () => optimizeBinaryAsync(raw, { level: 3, timeoutMs: 20_000 }),
+    );
+    expect(result.optimized).toBe(true);
+    expect(result.warning).toBeUndefined();
+  }, 60_000);
+
+  it("leaves an undecodable instruction before a possible try_table to the printer", () => {
+    const raw = falsePositiveModule();
+    raw[raw.length - 6] = 0xff;
+    expect(mayContainUnsafeTryTable(raw)).toBe(true);
+  });
+
+  it("still finds a real try_table after a misleading immediate", () => {
+    const mixed = REF_TRY_TABLE_WAT.replace("(block $b", "(drop (f32.const 0)) (block $b");
+    const raw = assemble(mixed);
+    const at = raw.lastIndexOf(0x43);
+    expect(at).toBeGreaterThan(0);
+    raw.set([0x1f, 0x64, 0x6a, 0], at + 1);
+    expect(WebAssembly.validate(raw)).toBe(true);
+    expect(mayContainUnsafeTryTable(raw)).toBe(true);
+  });
+
+  it("a real ref-typed try_table whose print fails ships unoptimized with a warning", async () => {
+    const raw = assemble();
     expect(mayContainUnsafeTryTable(raw)).toBe(true);
     const result = await withFakeWasmOpt(
       `if (args.includes("--print")) { process.stderr.write("print exploded\\n"); process.exit(1); }
@@ -326,12 +353,7 @@ ${FAKE_OPTIMIZE}`,
   }, 60_000);
 
   it("a pre-scan hit whose print times out ships unoptimized with timedOut", async () => {
-    const raw = new Uint8Array(
-      execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
-        input: REF_TRY_TABLE_WAT,
-        stdio: ["pipe", "pipe", "ignore"],
-      }),
-    );
+    const raw = assemble();
     const timeoutMs = 5_000;
     const result = await withFakeWasmOpt(
       `if (args.includes("--print")) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000); }
@@ -345,12 +367,7 @@ ${FAKE_OPTIMIZE}`,
   }, 60_000);
 
   it("a confirmed ref-typed try_table whose re-assembly times out ships unoptimized with timedOut", async () => {
-    const raw = new Uint8Array(
-      execFileSync(WASM_OPT, ["-", "-o", "-", ...FEATURES], {
-        input: REF_TRY_TABLE_WAT,
-        stdio: ["pipe", "pipe", "ignore"],
-      }),
-    );
+    const raw = assemble();
     expect(mayContainUnsafeTryTable(raw)).toBe(true);
     const timeoutMs = 6_000;
     const result = await withFakeWasmOpt(
