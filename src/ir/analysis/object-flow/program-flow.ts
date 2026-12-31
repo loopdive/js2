@@ -342,15 +342,15 @@ export class ProgramFlow implements Machine {
 
   /** The same for a property that code or the language creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void {
-    this.#put(into, key, value, () => () => NONE);
+    this.#put(into, key, value);
   }
 
-  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run, access?: ts.Node): void {
+  #put(into: Known, key: Key, value: Known, runOn?: (self: Known) => Run, access?: ts.Node): void {
     if (into.open && !isPrivate(key)) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    if (into.open) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
-    if (isPrivate(key)) this.outside.privateNames.store(key, value, () => NONE);
+    if (into.open && runOn) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
+    if (isPrivate(key)) this.outside.privateNames.store(key, value);
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__")
         object.list(UNSPELLED.store, access ?? this.source, access && key);
@@ -360,8 +360,8 @@ export class ProgramFlow implements Machine {
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
-      if (key !== "__proto__") object.store(key, value, runOn(self));
-      else if (this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
+      if (key !== "__proto__") object.store(key, value, runOn?.(self));
+      else if (runOn && this.#canBePrototype(ANY)) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
