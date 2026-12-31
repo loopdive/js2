@@ -126,7 +126,7 @@ describe("#9425 classes with structs", { timeout: 240_000 }, () => {
       `${POINT} class D extends P { constructor(x) { super(x, 1); this.z = 3; } text() { return super.text() + this.z; } }
       function test() { var d = new D(5), p = new P(1, 2);
         return [d.text(), p.text(), d.add(p).text(), p.add(d).text(), d instanceof P, p instanceof D].join(); }`,
-      ["P"],
+      ["D", "P"],
     ));
 
   it("give a returned call its frame", async () => {
@@ -189,15 +189,10 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
       `class A { n = () => 2; constructor(v) { this.v = v; } get2() { return this.v + this.n(); } }`,
     ],
     [
-      "a setter that makes a function",
-      `class A { constructor(v) { this.v = v; } set w(v) { this.v = (function () { return v; })(); } get2() { this.w = 5; return this.v; } }`,
-    ],
-    [
       "a test for a private name",
       `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return #n in this; } }`,
     ],
     ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + String(2)]() { return this.v; } }`],
-    ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
     ["new.target", `class A { constructor(v) { this.v = v; this.t = new.target === A; } get2() { return this.t; } }`],
     ["arguments", `class A { constructor(v) { this.v = arguments.length; } get2() { return this.v; } }`],
     [
@@ -208,7 +203,6 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
       "a pattern with a default",
       `class A { constructor({ length = 1 }) { this.v = length; } get2() { return this.v; } }`,
     ],
-    ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
     ["no constructor", `class A { get2() { return 2; } }`],
     [
       "another object from the constructor",
@@ -216,6 +210,18 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
     ],
   ])("give a class with %s no struct", (_, source) =>
     agrees(`${source} function test() { return [new A("abc").get2(), new A(1).get2()].join(); }`, []),
+  );
+
+  it.each([
+    // (#9664) The read does not look at `this`.
+    ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
+    ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
+    [
+      "a setter that makes a function",
+      `class A { constructor(v) { this.v = v; } set w(v) { this.v = (function () { return v; })(); } get2() { this.w = 5; return this.v; } }`,
+    ],
+  ])("give a class with %s a struct all the same", (_, source) =>
+    agrees(`${source} function test() { return [new A("abc").get2(), new A(1).get2()].join(); }`, ["A"]),
   );
 
   // (#9150) A static block runs with the class and not with its instances.

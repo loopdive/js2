@@ -10,7 +10,7 @@ import type { IteratorType } from "./iterators.js";
 import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
-import { isOwnCode, libraryNumber, TYPING } from "./library.js";
+import { isOwnCode, libraryNumber, replacedIn, TYPING } from "./library.js";
 import { longTupleOf } from "./long-tuples.js";
 import { assignedNames, hasAnnotation, returnsValue } from "./names.js";
 import { MODULE } from "./objects/knowledge.js";
@@ -300,6 +300,8 @@ export class PythonModule {
 
   /** The same for the code that imports this module: it does not see what our own modules keep to themselves. */
   offered(name: string): GenericFunction | undefined {
+    const own = replacedIn(this.name, name);
+    if (own) return this.library(own)!.generic(name);
     return isOwnCode(this.name) && name.startsWith("_") ? undefined : this.generic(name);
   }
 

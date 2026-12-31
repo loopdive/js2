@@ -5,11 +5,11 @@
  */
 import { directUses, type IrFunction, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
-import { type Definitions, definitionsIn } from "../packed/definitions.js";
+import { type DefinitionOf, type Definitions, definitionsIn } from "../packed/definitions.js";
 import type { PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
 import { IndexUses } from "./index-uses.js";
-import { decidedComparisons, type DefinitionOf } from "./slot-tests.js";
+import { decidedComparisons } from "./slot-tests.js";
 
 /** An i32 that is never negative, or a constant of either size. */
 export interface TestedLength {

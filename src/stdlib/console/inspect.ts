@@ -23,6 +23,7 @@ import {
   newShape,
   standsAlone,
 } from "./printer.js";
+import { viewed } from "./structs.js";
 import { escapeText, isPlainName, more, quoteText } from "./text.js";
 
 const isIndex = (key: string): boolean => String(Number(key) >>> 0) === key && key !== "4294967295";
@@ -38,11 +39,12 @@ export function shownKeys(value: object, withoutIndices: boolean): PropertyKey[]
 export function inspectValue(printer: Printer, value: unknown, level: number): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function"))
     return primitiveText(value, printer.indentation);
+  const shown = viewed(value);
   for (const ownText of OWN_TEXTS) {
-    const text = ownText(printer, value, level);
+    const text = ownText(printer, shown, level);
     if (text !== undefined) return text;
   }
-  if (!printer.open.includes(value)) return inspectObject(printer, value, level);
+  if (!printer.open.includes(value)) return inspectObject(printer, value, shown, level);
   if (!printer.circular.includes(value)) printer.circular.push(value);
   return `[Circular *${printer.circular.indexOf(value) + 1}]`;
 }
@@ -121,30 +123,31 @@ function holdsNumbers(list: ArrayLike<unknown>, count: number): boolean {
   return true;
 }
 
-function inspectObject(printer: Printer, value: object, level: number): string {
-  const name = className(value);
-  const ownTag: unknown = (value as Record<symbol, unknown>)[Symbol.toStringTag];
-  const tag = typeof ownTag !== "string" || isEnumerable(value, Symbol.toStringTag) ? "" : ownTag;
+/** `value` as it is `shown`. */
+function inspectObject(printer: Printer, value: object, shown: object, level: number): string {
+  const name = className(shown);
+  const ownTag: unknown = (shown as Record<symbol, unknown>)[Symbol.toStringTag];
+  const tag = typeof ownTag !== "string" || isEnumerable(shown, Symbol.toStringTag) ? "" : ownTag;
   const shape = newShape();
-  describe({ printer, value, name, tag, shape });
-  const keys = shape.keys ?? shownKeys(value, shape.isList);
+  describe({ printer, value: shown, name, tag, shape });
+  const keys = shape.keys ?? shownKeys(shown, shape.isList);
   if (keys.length === 0 && shape.entries === undefined)
     return shape.standsAlone ? shape.base : `${shape.open}${shape.close}`;
   if (level > printer.depth) {
-    const prefix = classPrefix(name, tag, Array.isArray(value) ? "Array" : "Object").slice(0, -1);
+    const prefix = classPrefix(name, tag, Array.isArray(shown) ? "Array" : "Object").slice(0, -1);
     return name === null ? prefix : `[${prefix}]`;
   }
   const inner = level + 1;
   printer.open.push(value);
   printer.innermost = inner;
   const entries = shape.entries === undefined ? [] : shape.entries(inner);
-  for (const key of keys) entries.push(propertyText(printer, value, key, inner));
+  for (const key of keys) entries.push(propertyText(printer, shown, key, inner));
   printer.open.pop();
   const reference = printer.circular.indexOf(value);
   if (reference >= 0) shape.base = `<ref *${reference + 1}>${shape.base === "" ? "" : ` ${shape.base}`}`;
   const lines =
     shape.isList && entries.length > 6
-      ? inColumns(entries, printer.indentation, holdsNumbers(value as ArrayLike<unknown>, entries.length))
+      ? inColumns(entries, printer.indentation, holdsNumbers(shown as ArrayLike<unknown>, entries.length))
       : entries;
   return bracketed(lines, entries.length, shape, printer.indentation, printer.innermost - inner);
 }

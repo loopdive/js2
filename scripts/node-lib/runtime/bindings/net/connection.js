@@ -6,21 +6,14 @@
  * the host (`net/outside.js`). What an end calls of the other: `isClosing`, `receive`, `finish`, `flush`, `fail`.
  */
 const { library } = requireBuiltin;
-const { HandleWrap } = library.internalBinding("handle_wrap");
+const { LONGEST_READ, StreamBase } = library.internalBinding("net/stream-base");
 const { completeForSystem, completer } = library.internalBinding("timers");
 const uv = library.internalBinding("uv");
-const stream = library.internalBinding("stream_wrap");
-const { streamBaseState } = stream;
+const { WriteWrap } = library.internalBinding("stream_wrap");
 const CAPACITY = 1024 * 1024;
-const LONGEST_READ = 65536;
 
-module.exports.StreamHandle = class StreamHandle extends HandleWrap {
-  // Node would let its HTTP parser read the connection itself, past the socket.
-  isStreamBase = false;
-  bytesRead = 0;
-  bytesWritten = 0;
+module.exports.StreamHandle = class StreamHandle extends StreamBase {
   writeQueueSize = 0;
-  fd = -1;
   /** The other end, once there is a connection. */
   #peer;
   #isReading = false;
@@ -81,7 +74,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
       const outcome = this.#outcome;
       this.#outcome = undefined;
       this.readStop();
-      this.#report(outcome);
+      this.give(outcome);
       return;
     }
     const bytes = this.#take(Math.min(this.#receivedSize, this.#userBuffer?.byteLength ?? LONGEST_READ));
@@ -89,17 +82,12 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     this.#peer?.flush();
     // The program can stop reading while it looks at these.
     this.#pump();
-    if (this.#userBuffer === undefined) this.#report(bytes.length, bytes.buffer);
+    if (this.#userBuffer === undefined) this.give(bytes.length, bytes);
     else {
       const { buffer, byteOffset } = this.#userBuffer;
       new Uint8Array(buffer, byteOffset, bytes.length).set(bytes);
-      this.#userBuffer = this.#report(bytes.length) ?? this.#userBuffer;
+      this.#userBuffer = this.give(bytes.length) ?? this.#userBuffer;
     }
-  }
-  #report(count, buffer) {
-    streamBaseState[stream.kReadBytesOrError] = count;
-    streamBaseState[stream.kArrayBufferOffset] = 0;
-    return this.onread(buffer);
   }
   #take(size) {
     const bytes = new Uint8Array(size);
@@ -151,26 +139,20 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
         if (first.bytes.length > 0) break;
       }
       this.#waiting.shift();
-      complete(() => this.#settle(request, 0));
+      complete(() => this.settle(request, 0));
     }
     this.update();
   }
   /** The connection is gone: what waits to be written fails. */
   fail(error) {
-    for (const { request, complete } of this.#waiting.splice(0)) complete(() => this.#settle(request, error));
+    for (const { request, complete } of this.#waiting.splice(0)) complete(() => this.settle(request, error));
     this.writeQueueSize = 0;
     this.update();
   }
-  #settle(request, status) {
-    if (request.oncomplete === undefined) request.writeStatus = status;
-    else request.oncomplete(status);
-  }
-
-  #write(chunks) {
+  send(chunks) {
     const size = chunks.reduce((sum, { byteLength }) => sum + byteLength, 0);
-    streamBaseState[stream.kBytesWritten] = size;
-    streamBaseState[stream.kLastWriteWasAsync] = 0;
-    streamBaseState[stream.kLastWriteErr] = 0;
+    this.noteWrite(size, false);
+    if (this.isClosing) return uv.UV_EBADF;
     if (this.#peer === undefined) return uv.UV_ENOTCONN;
     if (this.#isEnded) return uv.UV_EPIPE;
     if (this.#peer.isClosing) {
@@ -190,42 +172,13 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     const taken = this.#waiting.length === 0 ? this.#peer.receive(bytes) : 0;
     if (taken < 0) return taken;
     if (taken === size) return 0;
-    const request = new stream.WriteWrap();
+    const request = new WriteWrap();
     this.#waiting.push({ bytes: bytes.subarray(taken), request, complete: completer() });
     this.writeQueueSize += size - taken;
-    streamBaseState[stream.kLastWriteWasAsync] = 1;
+    this.noteWrite(size, true);
     this.update();
     return request;
   }
-  writeBuffer(request, buffer) {
-    return this.#write([buffer]);
-  }
-  writev(request, chunks, areBuffers) {
-    if (areBuffers) return this.#write(chunks);
-    const { Buffer } = requireBuiltin("buffer");
-    const buffers = [];
-    for (let index = 0; index < chunks.length; index += 2) {
-      const chunk = chunks[index];
-      buffers.push(typeof chunk === "string" ? Buffer.from(chunk, chunks[index + 1]) : chunk);
-    }
-    return this.#write(buffers);
-  }
-  #writeString(text, encoding) {
-    return this.#write([requireBuiltin("buffer").Buffer.from(text, encoding)]);
-  }
-  writeUtf8String(request, text) {
-    return this.#writeString(text, "utf8");
-  }
-  writeAsciiString(request, text) {
-    return this.#writeString(text, "latin1");
-  }
-  writeLatin1String(request, text) {
-    return this.#writeString(text, "latin1");
-  }
-  writeUcs2String(request, text) {
-    return this.#writeString(text, "utf16le");
-  }
-
   shutdown(request) {
     if (this.#peer === undefined || this.#isEnded) return uv.UV_ENOTCONN;
     this.#isEnded = true;

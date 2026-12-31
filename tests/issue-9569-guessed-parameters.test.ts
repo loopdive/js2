@@ -6,43 +6,9 @@
 import { describe, expect, it } from "vitest";
 import { typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compile } from "../src/index.js";
-import { runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
-import { expected, runProgram } from "./helpers/prepared-program-answers.js";
+import { describeEveryValue } from "./helpers/every-value-programs.js";
+import { runProgram } from "./helpers/prepared-program-answers.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
-
-/** What the functions get. `log` shows when and how often a value is converted. */
-const VALUES = `
-let log = "";
-const valued = { valueOf() { log += "v"; return 3; }, toString() { log += "s"; return "4"; } };
-const throwing = { valueOf() { throw new RangeError("no number"); } };
-const values = [5, 0, -0, 2.5, -7, NaN, Infinity, 4294967301, "", "abc", "12", "a b  c", true, false, null, undefined,
-  valued, throwing, [3], ["x", "y", "z"], { length: 2 }, function named(a, b) {}];
-`;
-
-/** The answer of \`f\` for every pair of values, as a number. */
-const DIGEST = `
-function shown(value) {
-  if (typeof value === "number") return Object.is(value, -0) ? "-0" : "n" + value;
-  if (typeof value === "string") return "s" + value;
-  return typeof value + (typeof value === "object" && value !== null ? values.indexOf(value) : "");
-}
-function answers(f) {
-  let text = "";
-  for (let i = 0; i < values.length; i++)
-    for (let j = 0; j < values.length; j++) {
-      log = "";
-      let answer;
-      try { answer = shown(f(values[i], values[j])); } catch (error) { answer = "threw " + error.name; }
-      text += answer + log + ";";
-    }
-  return text;
-}
-function digest(text) {
-  let sum = 7;
-  for (let i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) % 1000000007;
-  return sum;
-}
-`;
 
 /** Functions that seem to want numbers or texts, by what is special about them. */
 const FUNCTIONS: Readonly<Record<string, string>> = {
@@ -64,38 +30,7 @@ const FUNCTIONS: Readonly<Record<string, string>> = {
   "a kind that it asks for": `function f(n) { let s = 0; for (let i = 0; i < 9; i++) s += typeof n === "number" ? n * i : 1; return typeof n === "string" ? n + s : s; }`,
 };
 
-const apart = (functions: string): string => `(() => { ${functions}\nreturn f; })()`;
-const source = `${VALUES}${DIGEST}${Object.values(FUNCTIONS)
-  .map(
-    (functions, at) =>
-      `const f${at} = ${apart(functions)};\nexport function r${at}() { return digest(answers(f${at})); }\n`,
-  )
-  .join("")}`;
-/** The same functions as declarations of the module. */
-const declared = `${VALUES}${DIGEST}${Object.values(FUNCTIONS)
-  .map(
-    (functions, at) =>
-      `${functions.replaceAll(/\b([fg]|seen)\b(?=[ (*;=])/g, `$1${at}`)}\nexport function r${at}() { return digest(answers(f${at})); }\n`,
-  )
-  .join("")}`;
-
-describe.each<VectorProgramTarget>(["standalone", "linear"])("#9569 on %s", (target) => {
-  it.each([
-    ["in a function of their own", source],
-    ["in the module", declared],
-  ])(
-    "answers as the engine does for every kind of value, %s",
-    async (_, program) => {
-      const titles = Object.keys(FUNCTIONS);
-      const names = titles.map((_, at) => `r${at}`);
-      const { values } = await runAll(program, names, target);
-      const byTitle = (answers: readonly number[]) =>
-        Object.fromEntries(titles.map((title, at) => [title, answers[at]]));
-      expect(byTitle(values)).toEqual(byTitle(names.map((name) => expected(program, name))));
-    },
-    180_000,
-  );
-});
+describeEveryValue("#9569", FUNCTIONS);
 
 describe("#9569 in a build", () => {
   const LOOP = `export function f(n, step) { let s = 0; for (let i = 0; i < n; i++) s += i * step; return s; }
