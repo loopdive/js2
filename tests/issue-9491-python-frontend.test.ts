@@ -19,6 +19,7 @@ const FIXTURES = [
   "data-classes",
   "deques",
   "counters",
+  "functools-functions",
   "dictionaries",
   "exceptions",
   "iteration-rules",

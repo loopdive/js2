@@ -334,8 +334,9 @@ fi
 echo "Pre-push: LOC + function budgets ..."
 if ! pnpm run -s check:loc-budget || ! pnpm run -s check:func-budget; then
   echo ""
-  echo "PRE-PUSH BLOCKED: size budget exceeded. Split the growth, or grant it in"
-  echo "this change's own plan/issues/*.md frontmatter (loc-budget-allow: / func-budget-allow:)."
+  echo "PRE-PUSH BLOCKED: size budget exceeded. Split or offset the growth, or grant it in"
+  echo "this change's own plan/issues/*.md frontmatter (loc-budget-allow: / func-budget-allow: /"
+  echo "layer-budget-allow-<layer>:). The gate's message above prints the block."
   exit 1
 fi
 

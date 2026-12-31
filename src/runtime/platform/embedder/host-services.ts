@@ -36,7 +36,6 @@ import {
   askedPosition,
   signatureAt,
   START_UP,
-  contractPosition,
   defineFunction,
   ensureGlobal,
   fillSlots,
@@ -47,21 +46,19 @@ import {
   replaceBody,
 } from "../host-functions.js";
 import { StillTime } from "../still-time.js";
+import { type AnsweredContract, trappingOn } from "../trapping-services.js";
 
 type Provenance = { readonly capabilityId: string; readonly providerId: string };
 type Module = PhysicalModuleStorage & { platformCapabilityImportProvenance?: Map<Import, Provenance> };
 
 type Host = HostFunction & { readonly provenance?: Provenance };
 
-interface Service {
-  /** The runtime function that asks. */
-  readonly contract: string;
+/** The runtime function that asks is that of the contract. */
+interface Service extends AnsweredContract {
   /** What it asks, for a runtime function with these parameters. */
   hosts(params: readonly ValType[]): readonly Host[];
   /** Its code, with `hosts` at these indices. */
   code(funcIndices: readonly number[], module: Module): Pick<WasmFunction, "locals" | "body">;
-  /** What it answers while the compiler runs the start, where that does not depend on the host. */
-  readonly whileCompiling?: Instr[];
 }
 
 const F64 = { kind: "f64" } as const;
@@ -387,12 +384,6 @@ function startBehind(module: Module, first: Instr[]): void {
   );
 }
 
-/** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
-export function trappingOnServices(program: PackedStorage): PackedStorage {
-  const functions = [...program.functions];
-  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of [...RUNNING_TIME, ...OTHER_SERVICES]) {
-    const at = contractPosition(program, contract);
-    if (at !== undefined) functions[at] = { ...functions[at]!, locals: [], list: program.code.pack(whileCompiling) };
-  }
-  return { ...program, functions };
-}
+/** `program` that traps where it asks its embedder. */
+export const trappingOnServices = (program: PackedStorage): PackedStorage =>
+  trappingOn(program, [...RUNNING_TIME, ...OTHER_SERVICES]);

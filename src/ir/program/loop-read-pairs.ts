@@ -44,7 +44,7 @@ function repeatedElement(body: readonly IrInstr[], at: number, isLoopIndex: (key
     return;
   const next = indexedRead(branch.then, 2);
   if (!next || first.read.recv !== next.read.recv || first.index.slotIndex !== next.index.slotIndex) return;
-  return { first: first.read, next: next.read, key: first.index.result! };
+  return { next: next.read, key: first.index.result! };
 }
 
 function firstRead(body: readonly IrInstr[], key: IrValueId) {
@@ -53,16 +53,13 @@ function firstRead(body: readonly IrInstr[], key: IrValueId) {
   const stored = binding?.kind === "slot.write";
   const read = stored ? after : binding;
   if (read?.kind !== "dyn.member_get" || read.result === null) return;
-  if (stored) {
-    if (
-      binding.value !== key ||
-      reload?.kind !== "slot.read" ||
-      reload.slotIndex !== binding.slotIndex ||
-      read.key !== reload.result
-    )
-      return;
-  } else if (read.key !== key) return;
-  return read;
+  const readsKey = stored
+    ? binding.value === key &&
+      reload?.kind === "slot.read" &&
+      reload.slotIndex === binding.slotIndex &&
+      read.key === reload.result
+    : read.key === key;
+  if (readsKey) return read;
 }
 
 type LoopRead = Extract<IrInstr, { kind: "call" | "dyn.member_get" }>;
@@ -89,21 +86,18 @@ function listedRead(b: MemberAccessBuilders, has: Extract<LoopRead, { kind: "cal
   )
     return;
   const read = firstRead(branch.then, key.result);
-  if (!read) return;
-  const object = has.args[0]!;
-  if (!readsListedReceiver(b.definitions, object, read.recv)) return;
-  return { first: has, next: read, key: key.result };
+  if (read && readsListedReceiver(b.definitions, has.args[0]!, read.recv)) return { next: read, key: key.result };
 }
 
 export function loopReadPairs(b: MemberAccessBuilders, isLoopIndex: (key: IrValueId) => boolean, lower: Lower): Lower {
   const expansions = new Map<IrInstr, () => IrInstr[]>();
-  function match(step: LoopRead, body: readonly IrInstr[], at: number) {
+  function match(first: LoopRead, body: readonly IrInstr[], at: number) {
     const pair =
-      step.kind === "dyn.member_get"
+      first.kind === "dyn.member_get"
         ? repeatedElement(body, at, isLoopIndex)
-        : listedRead(b, step, body[at - 1]!, body[at + 1]!);
+        : listedRead(b, first, body[at - 1]!, body[at + 1]!);
     if (!pair) return;
-    const { first, next, key } = pair;
+    const { next, key } = pair;
     const kinds = b.kindsOf(next.recv);
     if (!kinds.includes("object")) return;
     // A snapshot read on a polymorphic receiver can leave a full type
