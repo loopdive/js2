@@ -50,6 +50,13 @@ describe("#9639 in a build", () => {
     expect(text).not.toMatch(/\(func \$\S*\$whole /);
   }, 60_000);
 
+  it("is not there where a function calls itself, which would need more of the stack", async () => {
+    const text =
+      await wat(`export function f(n, m) { if (!n) return 0; let s = 0; for (let i = 0; i < 1; i++) s += n % m;
+      return s + f(n - 1, m); }`);
+    expect(text).not.toMatch(/\(func \$\S*\$whole /);
+  }, 60_000);
+
   it("is not there without a division in a loop", async () => {
     const text = await wat(`export const even = (n) => n % 2 === 0;
       export function sum(n) { let s = 0; for (let i = 0; i < n; i++) s += i * n; return s; }`);

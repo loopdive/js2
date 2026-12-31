@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the condition of a branch says about the slots that it compares (#8892). */
 import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
-import type { IrInstr, IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
+import type { IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
+import type { DefinitionOf } from "../packed/definitions.js";
 import { mirroredRelation, negatedRelation } from "./counter-bounds.js";
 import { truthTestOf } from "./truth-tests.js";
-
-/** Answers the instruction that defines a value. */
-export type DefinitionOf = Pick<ReadonlyMap<IrValueId, IrInstr>, "get">;
 
 /** `slot ** power <relation> bound` holds, where neither is NaN. */
 export interface SlotTest {

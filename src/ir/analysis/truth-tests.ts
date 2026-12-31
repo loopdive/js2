@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How the front end asks for the truth of a number: `abs(x) > 0`, which is false for NaN and for either zero. */
 import type { IrInstr, IrInstrUnary, IrValueId } from "../core/nodes.js";
-import type { DefinitionOf } from "./slot-tests.js";
+import type { DefinitionOf } from "../packed/definitions.js";
 
 const isMagnitude = (instr: IrInstr | undefined): instr is IrInstrUnary =>
   instr?.kind === "unary" && instr.op === "f64.abs";
@@ -15,7 +15,6 @@ export function truthTestOf(
   const [size, zero] = test.op === "f64.gt" ? [test.lhs, test.rhs] : [test.rhs, test.lhs];
   const magnitude = defs.get(size);
   const bound = defs.get(zero);
-  // Either zero.
   const isZero = bound?.kind === "const" && bound.value.kind === "f64" && bound.value.value === 0;
   return isZero && isMagnitude(magnitude) ? { number: magnitude.rand, zero } : undefined;
 }

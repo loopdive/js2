@@ -50,10 +50,22 @@ export function canHaveVersions(fn: IrFunction): boolean {
   return true;
 }
 
-/** The versions that a function can have. A guessed one can have one for whole numbers itself. */
+/** The versions that a function can have, whose place here is a part of the unit id. A guessed one can have versions itself. */
 const VERSIONS = ["guessed", "general", "whole"] as const;
+type VersionName = (typeof VERSIONS)[number];
 
-export function versionProvenance(parentId: IrUnitId, version: (typeof VERSIONS)[number]): IrDerivedUnitProvenance {
+/** The body of a version: `body`, with places and allocations of its own. */
+export function versionBody(
+  body: IrFunction,
+  { id }: IrDerivedUnitProvenance,
+  version: VersionName,
+  registry?: AllocSiteRegistry,
+): IrFunction {
+  const blocks = copiedBlocks(body, id, registry);
+  return { ...body, unitId: id, name: `${body.name}$${version}`, exported: false, blocks };
+}
+
+export function versionProvenance(parentId: IrUnitId, version: VersionName): IrDerivedUnitProvenance {
   const identity = { parentId, role: "parameter-guess", ordinal: VERSIONS.indexOf(version) } as const;
   return Object.freeze({ id: createDerivedIrUnitId(identity), ...identity });
 }
@@ -109,8 +121,8 @@ const usesValue = (block: IrBlock, value: IrValueId): boolean =>
   collectTerminatorUses(block).includes(value) ||
   block.instrs.some((instr) => collectUses(instr, { deep: true }).includes(value));
 
-const refTo = ({ fn }: Version, unitId: IrUnitId, suffix: string) =>
-  irUnitFuncRef({ unitId, name: `${fn.name}$${suffix}` });
+export const refTo = ({ name }: IrFunction, { id }: IrDerivedUnitProvenance, version: VersionName) =>
+  irUnitFuncRef({ unitId: id, name: `${name}$${version}` });
 
 /** The version for the guessed kinds: it gets those parameters as what they are, and makes general values of them first. */
 export function guessedBody({ body, guesses, guessed }: Version, registry?: AllocSiteRegistry): IrFunction {
@@ -146,15 +158,12 @@ export function guessedBody({ body, guesses, guessed }: Version, registry?: Allo
 }
 
 /** The version for all other values. */
-export function generalBody({ body, general }: Version, registry?: AllocSiteRegistry): IrFunction {
-  const blocks = copiedBlocks(body, general.id, registry);
-  return { ...body, unitId: general.id, name: `${body.name}$general`, exported: false, blocks };
-}
+export const generalBody = ({ body, general }: Version, registry?: AllocSiteRegistry): IrFunction =>
+  versionBody(body, general, "general", registry);
 
 /** What stands for the function: it tests its arguments and calls one of the versions. */
 export function entryOf(version: Version, isNumeric: boolean, stringIdentity: boolean): IrFunction {
-  const { slots: _, ...fn } = version.fn;
-  const { captures, guesses, general } = version;
+  const { fn, captures, guesses, general } = version;
   const place = { site: fn.blocks[0]!.instrs[0]?.site };
   const fresh = new NewValues(fn.valueCount);
   const instrs: IrInstr[] = [];
@@ -172,7 +181,7 @@ export function entryOf(version: Version, isNumeric: boolean, stringIdentity: bo
   const resultType = fn.resultTypes[0] ?? null;
   const call = (): IrInstrCall => ({
     kind: "call",
-    target: refTo(version, general.id, "general"),
+    target: refTo(fn, general, "general"),
     args,
     result: resultType && fresh.next(),
     resultType,
@@ -184,11 +193,33 @@ export function entryOf(version: Version, isNumeric: boolean, stringIdentity: bo
   const fallback: IrInstr[] = [];
   if (stringIdentity) guardedStringCall(otherwise, fresh, fallback);
   else fallback.push(otherwise);
-  const branch = { cond, then, else: fallback, ...place };
+  const arms = [
+    { instrs: then, result: whenGuessed.result },
+    { instrs: fallback, result: otherwise.result },
+  ] as const;
+  return choosing(fn, cond, arms, fresh, instrs);
+}
+
+interface Arm {
+  readonly instrs: readonly IrInstr[];
+  readonly result: IrValueId | null;
+}
+
+/** `fn` with a body that runs `instrs` and returns the answer of the first arm where `cond` holds, or that of the second. */
+export function choosing(
+  { slots: _, ...fn }: IrFunction,
+  cond: IrValueId,
+  [then, otherwise]: readonly [Arm, Arm],
+  fresh: NewValues,
+  instrs: IrInstr[],
+): IrFunction {
+  const place = { site: fn.blocks[0]!.instrs[0]?.site };
+  const branch = { cond, then: then.instrs, else: otherwise.instrs, ...place };
+  const resultType = fn.resultTypes[0];
   const values: IrValueId[] = [];
   if (resultType) {
-    const arms = { thenValue: whenGuessed.result!, elseValue: otherwise.result! };
-    values.push(fresh.define({ kind: "if", ...branch, ...arms }, resultType, place, instrs));
+    const answers = { thenValue: then.result!, elseValue: otherwise.result! };
+    values.push(fresh.define({ kind: "if", ...branch, ...answers }, resultType, place, instrs));
   } else instrs.push({ kind: "if.stmt", ...branch, result: null, resultType: null });
   const block: IrBlock = {
     id: asBlockId(0),
@@ -212,7 +243,7 @@ export function emitGuessedCall(
     const kind = version.guesses.get(position);
     return kind ? fresh.intrinsic(KINDS[kind].unwrap, value, call, out) : value;
   });
-  const direct = { ...call, target: refTo(version, version.guessed.id, "guessed"), args };
+  const direct = { ...call, target: refTo(version.fn, version.guessed, "guessed"), args };
   if (call.result === null || !isNumeric) return void out.push(direct);
   const number = fresh.next();
   out.push({ ...direct, result: number, resultType: F64 });

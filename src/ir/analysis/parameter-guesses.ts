@@ -8,10 +8,10 @@
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { calledIntrinsic, isPlainCarrier } from "../core/node-questions.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrInstrIntrinsic } from "../core/nodes.js";
-import { dividedParameters } from "./divided-parameters.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf } from "../packed/reading.js";
+import { dividedParameters } from "./divided-parameters.js";
 
 export type GuessedKind = "number" | "string";
 /** By the position of a parameter: what it seems to be. */

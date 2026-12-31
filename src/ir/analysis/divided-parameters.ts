@@ -6,7 +6,7 @@
 import { forEachInLoops } from "../core/node-questions.js";
 import { directUses, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { type Definitions, definitionsIn } from "../packed/definitions.js";
-import { readingOf } from "../packed/reading.js";
+import { usersIn } from "../packed/reading.js";
 import { isRemainderCall, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
 
 /** What computes its answer from the numbers it gets. */
@@ -23,15 +23,14 @@ export function dividedParameters(fn: IrFunction): ReadonlySet<number> {
 /** The operands of the division of integers that `instr` completes. */
 function dividedBy(instr: IrInstr, defs: Definitions): readonly IrValueId[] {
   if (isRemainderCall(instr)) return instr.args;
-  if (instr.kind !== "unary" && instr.kind !== "binary") return [];
-  const answer = instr.result!;
-  const division = roundedQuotientOf(answer, defs) ?? signedRemainderOf(answer, defs);
+  const { result } = instr;
+  const division = result === null ? undefined : (roundedQuotientOf(result, defs) ?? signedRemainderOf(result, defs));
   return division === undefined ? [] : [defs.operandOf(division, 0), defs.operandOf(division, 1)];
 }
 
 /** The parameters that `values` are computed from, also by way of variables. */
 function sourcesOf(values: Iterable<IrValueId>, fn: IrFunction, defs: Definitions): ReadonlySet<number> {
-  const written = writtenValues(fn);
+  const { writes } = usersIn(fn);
   const positions = new Map(fn.params.map(({ value }, position) => [value, position]));
   const found = new Set<number>();
   // The set grows while it is walked.
@@ -40,24 +39,10 @@ function sourcesOf(values: Iterable<IrValueId>, fn: IrFunction, defs: Definition
     const position = positions.get(value);
     if (position !== undefined) found.add(position);
     const def = defs.get(value);
-    if (def?.kind === "slot.read") written.get(def.slotIndex)?.forEach((each) => sources.add(each));
+    if (def?.kind === "slot.read") writes.of(def.slotIndex).forEach((each) => sources.add(each as IrValueId));
     else if (def?.kind === "if") sources.add(def.thenValue).add(def.elseValue);
     else if (def?.kind === "select") sources.add(def.whenTrue).add(def.whenFalse);
     else if (def && COMPUTES.has(def.kind)) for (const operand of directUses(def)) sources.add(operand);
   }
   return found;
-}
-
-/** What the function writes to each slot. */
-function writtenValues(fn: IrFunction): ReadonlyMap<number, readonly IrValueId[]> {
-  const written = new Map<number, IrValueId[]>();
-  const packed = readingOf(fn);
-  for (const instr of packed.inOrder()) {
-    const source = packed.sources[instr]!;
-    if (source.kind !== "slot.write") continue;
-    const values = written.get(source.slotIndex);
-    if (values) values.push(source.value);
-    else written.set(source.slotIndex, [source.value]);
-  }
-  return written;
 }

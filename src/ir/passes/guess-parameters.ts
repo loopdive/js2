@@ -32,7 +32,7 @@ import {
   type PreparedPath,
   type PreparedValues,
 } from "../program/prepared-value-flow.js";
-import { retireAllocsIn } from "./alloc-discipline.js";
+import { retireAllocsOf } from "./alloc-discipline.js";
 import {
   canHaveVersions,
   emitGuessedCall,
@@ -90,7 +90,7 @@ export function guessParameters(
     const version = versions.get(fn.unitId);
     if (!version) return [fn];
     const general = generalBody(version, registry);
-    retire(fn, registry);
+    retireAllocsOf(fn, registry);
     const entry = entryOf(version, numeric.has(fn.unitId), identities.has(fn.unitId));
     // A recursive string leaf can return its argument without reentering the dispatcher.
     const body =
@@ -137,7 +137,7 @@ function stringIdentities(versions: Versions, tidy: Tidy, registry?: AllocSiteRe
     const trial = guessedBody({ ...version, guesses: new Map([[0, "string"]]) }, registry);
     const simplified = withDirectCalls([trial], new Map(), new Set(), tidy, true)[0]!;
     if (returnsInputString(simplified)) identities.add(id);
-    retire(simplified, registry);
+    retireAllocsOf(simplified, registry);
   }
   return identities;
 }
@@ -191,7 +191,7 @@ function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegi
   const numeric = new Set([...versions].filter(([, { fn }]) => isPlainCarrier(fn.resultTypes[0])).map(([id]) => id));
   const made = new Map<IrUnitId, IrFunction>();
   for (let pending = [...versions.keys()]; pending.length > 0; ) {
-    for (const id of pending) if (made.has(id)) retire(made.get(id)!, registry);
+    for (const id of pending) if (made.has(id)) retireAllocsOf(made.get(id)!, registry);
     const bodies = pending.map((id) => guessedBody(versions.get(id)!, registry));
     const direct = withDirectCalls(bodies, versions, numeric, tidy, true);
     pending.forEach((id, at) => made.set(id, direct[at]!));
@@ -202,10 +202,6 @@ function guessedVersions(versions: Versions, tidy: Tidy, registry: AllocSiteRegi
     pending = [...made].filter(([, fn]) => calls(fn, (unitId) => wrongVersions.has(unitId))).map(([id]) => id);
   }
   return { made, numeric };
-}
-
-function retire(fn: IrFunction, registry: AllocSiteRegistry | undefined): void {
-  for (const { instrs } of fn.blocks) for (const instr of instrs) retireAllocsIn(instr, registry);
 }
 
 /**
