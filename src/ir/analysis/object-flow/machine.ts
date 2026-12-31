@@ -30,6 +30,8 @@ export interface Machine {
   read(of: Known, key: Key, at: ts.Node, self?: Known): Known;
   /** The same without the undefined of a property that is not there. */
   stored(of: Known, key: Key, at: ts.Node): Known;
+  /** What a property of the object itself is, whatever its prototypes have, or undefined. */
+  owned(of: Known, key: Key, at: ts.Node): Known;
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;

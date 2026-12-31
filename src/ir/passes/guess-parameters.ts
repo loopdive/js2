@@ -11,13 +11,7 @@
 import { shareDirectEnvironments } from "./direct-environments.js";
 import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import {
-  calledUnit,
-  parameterGuesses,
-  type CallsInside,
-  type GuessedKind,
-  type PassedKinds,
-} from "../analysis/parameter-guesses.js";
+import { calledUnit, parameterGuesses, type CallsInside, type GuessedKind } from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
 import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
@@ -142,42 +136,41 @@ function stringIdentities(versions: Versions, tidy: Tidy, registry?: AllocSiteRe
   return identities;
 }
 
-const callsInside = (functions: readonly IrFunction[]): CallsInside => ({
-  passed: passedKinds(functions),
-  repeated: repeatedlyCalled(functions),
-});
-
-function repeatedlyCalled(functions: readonly IrFunction[]): ReadonlySet<IrUnitId> {
-  const repeated = new Set<IrUnitId>();
-  for (const fn of functions) {
-    forEachInLoops(fn, (instr) => {
-      const callee = calledUnit(instr);
-      if (callee) repeated.add(callee);
-    });
-    if (calls(fn, (callee) => callee === fn.unitId)) repeated.add(fn.unitId);
-  }
-  return repeated;
-}
-
 /** What the calls inside pass, as far as they show it: a value of any kind may come from outside, as the guess is about. */
-function passedKinds(functions: readonly IrFunction[]): PassedKinds {
+function callsInside(functions: readonly IrFunction[]): CallsInside {
   const passed = new Map<IrUnitId, Map<number, Set<string>>>();
-  mapPreparedValues(functions, ({ fn, types, kindsOf }) =>
-    forEachBodyInstruction(fn, (instr) => {
-      const callee = calledUnit(instr);
-      // A function that calls itself may only hand on what it got.
-      if (callee === undefined || callee === fn.unitId) return;
-      const byPosition = passed.get(callee) ?? new Map<number, Set<string>>();
-      passed.set(callee, byPosition);
-      (instr as IrInstrCall).args.forEach((value, position) => {
-        if (!preparedCarrier(types.get(value))) return;
-        const kinds = kindsOf(value);
-        if (kinds.length < KIND_ORDER.length)
-          byPosition.set(position, new Set([...(byPosition.get(position) ?? []), ...kinds]));
-      });
-    }),
-  );
-  return passed;
+  const knownInLoops = new Map<IrUnitId, Set<number>>();
+  const recursive = new Set<IrUnitId>();
+  mapPreparedValues(functions, ({ fn, types, kindsOf }) => {
+    /** The boxed values that calls of other functions pass, with the kinds they can have. */
+    const ofArguments =
+      (visit: (callee: IrUnitId, position: number, kinds: readonly string[]) => void) =>
+      (instr: IrInstr): void => {
+        const callee = calledUnit(instr);
+        // A function that calls itself may only hand on what it got.
+        if (callee === fn.unitId) recursive.add(callee);
+        else if (callee !== undefined)
+          (instr as IrInstrCall).args.forEach((value, position) => {
+            if (preparedCarrier(types.get(value))) visit(callee, position, kindsOf(value));
+          });
+      };
+    forEachBodyInstruction(
+      fn,
+      ofArguments((callee, position, kinds) => {
+        if (kinds.length === KIND_ORDER.length) return;
+        const byPosition = passed.get(callee) ?? new Map<number, Set<string>>();
+        passed.set(callee, byPosition);
+        byPosition.set(position, new Set([...(byPosition.get(position) ?? []), ...kinds]));
+      }),
+    );
+    forEachInLoops(
+      fn,
+      ofArguments((callee, position, kinds) => {
+        if (kinds.length === 1) knownInLoops.set(callee, (knownInLoops.get(callee) ?? new Set<number>()).add(position));
+      }),
+    );
+  });
+  return { passed, knownInLoops, recursive };
 }
 
 const isGuessed = (fn: IrFunction): boolean =>
