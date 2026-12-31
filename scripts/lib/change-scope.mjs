@@ -137,16 +137,16 @@ export function resolveChangeBase(repoRoot) {
 
 /**
  * Paths (repo-relative, forward-slash) changed between `base` and the WORKING
- * TREE under `prefix` — committed + uncommitted edits + deletions
+ * TREE under the `prefixes` — committed + uncommitted edits + deletions
  * (`--no-renames` keeps both sides of a move visible), plus untracked files
  * (so a brand-new not-yet-`git add`ed file gates locally the same way it will
  * in CI). Returns undefined when the diff itself fails (unknown base).
  */
-export function changedPaths(repoRoot, base, prefix) {
+export function changedPaths(repoRoot, base, ...prefixes) {
   // NUL delimiters keep Git from quoting non-ASCII names or escaping whitespace.
   try {
-    const diff = git(repoRoot, ["diff", "-z", "--name-only", "--no-renames", base, "--", prefix]);
-    const untracked = git(repoRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", prefix]);
+    const diff = git(repoRoot, ["diff", "-z", "--name-only", "--no-renames", base, "--", ...prefixes]);
+    const untracked = git(repoRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...prefixes]);
     return new Set((diff + untracked).split("\0").filter(Boolean));
   } catch {
     return undefined;
@@ -180,12 +180,34 @@ export function baseBlob(repoRoot, base, path) {
  * Returns Map<allowedPath, grantingIssueFiles[]>.
  */
 export function changeSetAllowances(repoRoot, base, key) {
+  return allowancesIn(changedIssueFiles(repoRoot, base), key);
+}
+
+/** `changeSetAllowances` for a gate that has read the change-set's issue files already (`issueFilesAmong`). */
+export function allowancesIn(issueFiles, key) {
   const allow = new Map();
-  const changed = changedPaths(repoRoot, base, "plan/issues");
-  if (!changed) return allow;
-  for (const p of [...changed].sort()) {
-    if (!p.endsWith(".md")) continue;
-    const abs = join(repoRoot, p);
+  for (const { path, text } of issueFiles) {
+    for (const item of parseFrontmatterList(text, key)) {
+      if (!allow.has(item)) allow.set(item, []);
+      allow.get(item).push(path);
+    }
+  }
+  return allow;
+}
+
+function changedIssueFiles(repoRoot, base) {
+  return issueFilesAmong(repoRoot, changedPaths(repoRoot, base, "plan/issues") ?? []);
+}
+
+/**
+ * The issue files among a change-set's `paths` that still exist, sorted, with their text. Only their frontmatter
+ * grants anything.
+ */
+export function issueFilesAmong(repoRoot, paths) {
+  const files = [];
+  for (const path of [...paths].sort()) {
+    if (!path.startsWith("plan/issues/") || !path.endsWith(".md")) continue;
+    const abs = join(repoRoot, path);
     if (!existsSync(abs)) continue; // deleted by this change-set
     let text;
     try {
@@ -193,12 +215,9 @@ export function changeSetAllowances(repoRoot, base, key) {
     } catch {
       continue;
     }
-    for (const item of parseFrontmatterList(text, key)) {
-      if (!allow.has(item)) allow.set(item, []);
-      allow.get(item).push(p);
-    }
+    files.push({ path, text });
   }
-  return allow;
+  return files;
 }
 
 /**
@@ -222,26 +241,20 @@ export function changeSetAllowances(repoRoot, base, key) {
  * Returns { declarations: {count, reason, source}[], invalid: string[] }.
  */
 export function changeSetNumericAllowances(repoRoot, base, key) {
+  return numericAllowancesIn(changedIssueFiles(repoRoot, base), key);
+}
+
+/** `changeSetNumericAllowances` for a gate that has read the change-set's issue files already. */
+export function numericAllowancesIn(issueFiles, key) {
   const out = { declarations: [], invalid: [] };
-  const changed = changedPaths(repoRoot, base, "plan/issues");
-  if (!changed) return out;
-  for (const p of [...changed].sort()) {
-    if (!p.endsWith(".md")) continue;
-    const abs = join(repoRoot, p);
-    if (!existsSync(abs)) continue; // deleted by this change-set
-    let text;
-    try {
-      text = readFileSync(abs, "utf-8");
-    } catch {
-      continue;
-    }
+  for (const { path, text } of issueFiles) {
     const parsed = parseFrontmatterCountReason(text, key);
     if (parsed === undefined) continue; // key absent in this file
     if (parsed === null) {
-      out.invalid.push(p); // key present but malformed — surface, don't grant
+      out.invalid.push(path); // key present but malformed — surface, don't grant
       continue;
     }
-    out.declarations.push({ ...parsed, source: p });
+    out.declarations.push({ ...parsed, source: path });
   }
   return out;
 }
