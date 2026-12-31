@@ -1475,7 +1475,11 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () => {
-    const guarded = guardNumberLoops(copyInBlocks(iterateSingleValues(fn, program), allocations, program), allocations);
+    const guarded = guardNumberLoops(
+      copyInBlocks(iterateSingleValues(fn, program), allocations, program),
+      allocations,
+      holdsFamily(program, "typedArray"),
+    );
     return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
     );

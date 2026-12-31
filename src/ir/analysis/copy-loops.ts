@@ -10,7 +10,7 @@
  */
 import { directUses, type IrBinop, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { dynamicOperationOf } from "./number-loops.js";
+import { dynamicOperationOf } from "./dynamic-operations.js";
 import type { IrLoop } from "./slot-ssa.js";
 import { isLengthKey, variableRead, type Definitions } from "./steady-array-reads.js";
 import { numberInBox } from "./value-types.js";

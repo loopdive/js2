@@ -215,8 +215,7 @@ export class Functions {
         : { call },
     });
     if (isConstructor) this.#givePrototype(fn, object);
-    if (fn.asteriskToken)
-      object.store("prototype", only(this.#generatorPrototype(fn, kind.startsWith("Async"))), () => NONE);
+    if (fn.asteriskToken) object.store("prototype", only(this.#generatorPrototype(fn, kind.startsWith("Async"))));
     return object;
   }
 

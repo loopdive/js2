@@ -49,7 +49,7 @@ try {
     // Not the names, which show in messages. The text is part of what every start loads.
     minifyWhitespace: true,
     minifySyntax: true,
-    external: ["binaryen", "typescript", "typescript7", "typescript7/*"],
+    external: ["binaryen", "esbuild", "typescript", "typescript7", "typescript7/*"],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
       "import.meta.url": "__fileUrl",

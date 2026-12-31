@@ -35,6 +35,20 @@ import { mixedTailCalls } from "./tail-call-cycles.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayFlow, type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
+/**
+ * Every read of the variable finds the value of its initializer or throws. Asked before the program has its types, so
+ * that a function's own `var` counts as one that may be read too early.
+ */
+export function keepsInitializer(variable: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  return (
+    ts.isIdentifier(variable.name) &&
+    (enclosingFunction(variable)
+      ? isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList)
+      : isInitializedInModule(variable, checker)) &&
+    preparedOtherWrites(checker, variable.name)?.length === 0
+  );
+}
+
 /** The typed arrays that only variables and functions whose calls are all in sight hold: `typed-array-vectors.ts` picks from them. */
 export const typedArraysOfCalls = (
   checker: ts.TypeChecker,
@@ -46,12 +60,7 @@ export const typedArraysOfCalls = (
     calls: () => calls,
     declarationOf: (name) => declarationRead(checker, name),
     isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
-    keepsInitializer: (variable) =>
-      ts.isIdentifier(variable.name) &&
-      (enclosingFunction(variable)
-        ? isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList)
-        : isInitializedInModule(variable, checker)) &&
-      preparedOtherWrites(checker, variable.name)?.length === 0,
+    keepsInitializer: (variable) => keepsInitializer(variable, checker),
   });
 
 /** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */

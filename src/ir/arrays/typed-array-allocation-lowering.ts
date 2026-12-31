@@ -52,8 +52,10 @@ function allocate(memory: NumberMemory, length: IrValueId, builder: IrFunctionBu
 function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBufferLoweringHost): IrValueId {
   const { builder } = host;
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
+  // Lowered where the length is known too: a name in it throws before its declaration has run.
+  const value = host.lowerValue(source);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
-  const number = toFloat(host.lowerValue(source), builder);
+  const number = toFloat(value, builder);
   const length = builder.emitUnary("f64.trunc", number, F64);
   const message = () =>
     builder.emitStringConcat(
