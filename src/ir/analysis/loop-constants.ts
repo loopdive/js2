@@ -129,6 +129,23 @@ export class LoopConstants {
     return stays;
   }
 
+  /**
+   * The loop's instructions that compute `values`, in their order, if running them once more behind the loop answers what
+   * the loop computed last. Not through a choice: that may stand for the read of an object that was another one.
+   */
+  computationsOf(values: readonly IrValueId[]): readonly IrInstr[] | undefined {
+    const found = new Set<IrInstr>();
+    const add = (value: IrValueId): boolean => {
+      const def = this.#facts.defs.get(value);
+      if (!def || !this.inside.has(def) || found.has(def)) return true;
+      const isRepeatable = def.kind !== "if" && !(def.kind === "slot.read" && this.written.has(def.slotIndex));
+      if (!isRepeatable || !this.staysTheSame(value) || !collectUses(def).every(add)) return false;
+      found.add(def);
+      return true;
+    };
+    return values.every(add) ? [...found] : undefined;
+  }
+
   #repeats(value: IrValueId, def: IrInstr): boolean {
     if (def.kind === "if") return this.#choiceStays(def);
     if (def.kind !== "slot.read") return this.#mayRunEarly(def) && collectUses(def).every(this.staysTheSame, this);
