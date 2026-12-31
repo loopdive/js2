@@ -24,6 +24,8 @@ import { callTextMethod } from "./text-methods.js";
 import { callOf } from "./loops.js";
 import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import { iterableCall, lowerForLibrary, sort } from "./iteration.js";
+import { noteUsedNow } from "./lambda-type.js";
+import { callLambda, isLambdaValue, newLambda } from "./lambdas.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
 import {
@@ -82,7 +84,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     isGenerator(at)
       ? refuse("a generator expression is only supported in a call such as sum(…)", at)
       : comprehension(body, at, expected),
-  lambda: unsupported("lambda is"),
+  lambda: (body, at) => newLambda(body, at),
   yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format outside of an f-string is"),
   int: (body, at) =>
@@ -322,11 +324,20 @@ export function lowerCall(body: PythonBody, given: ExpressionOf<"call">): Python
   const at = { ...given, args: withoutStars(body, given.args) };
   const { callee } = at;
   if (callee.kind === "attribute") return lowerAttributeCall(body, at, callee);
-  if (callee.kind !== "name") return refuse("only a function can be called by its name", at);
+  if (callee.kind !== "name") {
+    noteUsedNow(callee);
+    const value = lowerExpression(body, callee);
+    return isLambdaValue(value) ? callLambda(body, value, at) : refuse("only a function can be called", at);
+  }
   const constant = body.constants.get(callee.name);
   if (constant && body.isLocal(callee.name)) body.checkBound(callee.name, callee);
   if (constant?.kind === "function") return callNamed(body, constant.module, constant.name, at);
-  if (body.isVariable(callee.name)) return refuse(`'${callee.name}' is a variable, no function`, at);
+  if (body.isVariable(callee.name)) {
+    const value = body.read(callee.name, callee);
+    return isLambdaValue(value)
+      ? callLambda(body, value, at)
+      : refuse(`'${callee.name}' is a variable, no function`, at);
+  }
   return callNamed(body, body.module, callee.name, at);
 }
 

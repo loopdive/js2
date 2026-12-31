@@ -7,6 +7,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorType } from "./iterators.js";
+import type { LambdaType } from "./lambda-type.js";
 import type { Known } from "./known.js";
 import { type Exceptions, exceptionsOf } from "./exceptions.js";
 import { isOwnCode, libraryNumber, TYPING } from "./library.js";
@@ -29,7 +30,7 @@ import type { SetName, SetType, SetTypes } from "./sets.js";
 import { ITERATORS } from "./parser.js";
 import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireExceptionClass, requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
-import { isScalar, keyOf, listOf, type ResultType, type ValueType } from "./types.js";
+import { isScalar, keyOf, listOf, type ResultType, unique, type ValueType } from "./types.js";
 
 /** What a function is before it has a place in the program. */
 export interface FunctionSignature {
@@ -115,6 +116,7 @@ export class PythonModule {
   private readonly exceptions = new Map<string, string>();
   /** The numbers of the library that it imports, by the names they have here. */
   private readonly numbers = new Map<string, number>();
+  private readonly lambdas = new Map<string, LambdaType>();
   /** The functions without types whose results are being found out. */
   private readonly unfinished = new Set<string>();
 
@@ -285,6 +287,11 @@ export class PythonModule {
     const returns = this.storage.resultOf({ ...signature, returns: "None", needs: new Set() });
     this.unfinished.delete(name);
     return this.add({ ...signature, returns });
+  }
+
+  /** The one type for lambdas like `type`. */
+  lambda(type: LambdaType): LambdaType {
+    return unique(this.lambdas, type.key, () => type);
   }
 
   private add(signature: FunctionSignature, key = signature.name): PythonFunction {
@@ -490,12 +497,16 @@ export class PythonModule {
     return variable;
   }
 
-  /** The first name that calling `name` needs, by itself or through what it calls, and that `bound` lacks. */
+  /**
+   * The first name that calling `name` needs, by itself or through what it calls, and that `bound` lacks. A function made for
+   * a call has no name in the program.
+   */
   unboundFor(name: string, bound: Known): string | undefined {
     const seen = new Set([name]);
     for (const needed of seen) {
-      if (!bound.has(needed)) return needed;
-      for (const next of this.functions.get(needed)?.needs ?? []) seen.add(next);
+      const called = this.functions.get(needed);
+      if (!bound.has(needed) && !called?.constants) return needed;
+      for (const next of called?.needs ?? []) seen.add(next);
     }
     return undefined;
   }

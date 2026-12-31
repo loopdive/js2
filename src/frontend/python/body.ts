@@ -302,6 +302,11 @@ export class PythonBody {
     return this.isLocal(name) || (!this.owner && !this.module.changedByFunctions.has(name));
   }
 
+  /** Whether the local variable `name` gets a value more than once. */
+  canChange(name: string): boolean {
+    return this.locals.canChange(name);
+  }
+
   isLocal(name: string): boolean {
     return this.locals.has(name);
   }

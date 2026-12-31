@@ -55,9 +55,9 @@ Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples w
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
-generators, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+generators, `lambda`, list comprehensions, slices without a step, all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, empty tuples, closures, and everything else.
+decorators, empty tuples, functions inside functions, two lambdas in one variable, and everything else.
 
 Types come from the annotations of parameters and results and from the first
 assignment of a variable or field, and do not change after that.

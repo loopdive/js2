@@ -2,7 +2,7 @@
 /** The local variables of a function, and where their values are. */
 import type { PythonValue } from "./body.js";
 import type { BodyOwner, ModuleVariable } from "./module.js";
-import { assignedNames } from "./names.js";
+import { assignedNames, changingNames } from "./names.js";
 import type { ValueType } from "./types.js";
 
 export type Place = { readonly type: ValueType } & (
@@ -22,11 +22,17 @@ interface Variable {
 export class LocalVariables {
   private readonly variables = new Map<string, Variable>();
   private readonly globals: ReadonlySet<string>;
+  /** Those that get a value more than once. */
+  private readonly changing: Set<string>;
 
   constructor(owner: BodyOwner | undefined) {
     const { parameters = [], body = [] } = owner?.definition ?? {};
     const names = assignedNames(body);
     this.globals = new Set(names.globals);
+    this.changing = new Set([
+      ...changingNames(body),
+      ...parameters.flatMap(({ name }) => (names.locals.includes(name) ? name : [])),
+    ]);
     for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
       if (!this.globals.has(name)) {
         const { assignments, places } = this.variables.get(name) ?? { assignments: 0, places: [] };
@@ -51,6 +57,10 @@ export class LocalVariables {
     return this.variables.get(name)?.assignments === 1;
   }
 
+  canChange(name: string): boolean {
+    return this.changing.has(name);
+  }
+
   placesOf(name: string): readonly Place[] {
     return this.variables.get(name)?.places ?? [];
   }
@@ -63,7 +73,10 @@ export class LocalVariables {
   /** Have new variables `names`, assigned once, until the function that this answers is called. */
   hide(names: ReadonlySet<string>): () => void {
     const outside = [...names].map((name) => [name, this.variables.get(name)] as const);
-    for (const name of names) this.variables.set(name, { assignments: 1, places: [] });
+    for (const name of names) {
+      this.variables.set(name, { assignments: 1, places: [] });
+      this.changing.add(name);
+    }
     return () => {
       for (const [name, variable] of outside)
         if (variable) this.variables.set(name, variable);

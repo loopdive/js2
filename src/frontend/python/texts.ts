@@ -8,6 +8,7 @@ import { joined } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { type InstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
+import { isLambda } from "./lambda-type.js";
 import type { PythonFunction } from "./module.js";
 import { rangeOf } from "./numbers.js";
 import { numberText } from "./runtime-calls.js";
@@ -40,6 +41,7 @@ function textBy(methods: readonly string[], body: PythonBody, value: PythonValue
   if (isSetValue(value)) return askSet(body, "_text", [value], at).id;
   if (isView(type)) return refuse(`the text of a ${type} is not supported`, at);
   if (isIterator(type)) return refuse("the text of an iterator is its address, no text to rely on", at);
+  if (isLambda(type)) return refuse("the text of a function is its address, no text to rely on", at);
   if (!isList(type)) return SCALAR_TEXTS[type as ScalarType](body, value);
   requireText(body, type.element, at);
   return body.callListPrelude("_list_text", { ...value, type }).id;

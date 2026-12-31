@@ -11,6 +11,8 @@ import { advance, current, elementOf, isIteratorValue, type IteratorValue } from
 import { isInstance } from "./classes.js";
 import { boxed, isOptional } from "./optionals.js";
 import { isOwnCode, ITERABLES_MODULE, TAKING_ITERABLES } from "./library.js";
+import { noteUsedNow } from "./lambda-type.js";
+import { isLambdaValue } from "./lambdas.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
 import { isEmpty } from "./literals.js";
 import type { PythonModule } from "./module.js";
@@ -140,6 +142,8 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
+  if (TAKING_ALL.has(name))
+    for (const arg of at.args) noteUsedNow((callOf(body, arg, "map") ?? callOf(body, arg, "filter"))?.args[0]);
   const asksFirst = ASKING_FIRST.has(name);
   return callGeneric(
     body,
@@ -147,6 +151,7 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
     at,
     (arg) => (TAKING_ALL.has(name) && isGenerator(arg) ? comprehension(body, arg) : lowerOnce(body, arg)),
     (value, index) => {
+      if (isLambdaValue(value)) return value;
       if (asksFirst) return iteratorOf(body, value, at);
       return index === 0 ? iterableOf(body, value, at) : value;
     },

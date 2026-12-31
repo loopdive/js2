@@ -9,11 +9,12 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { decidedTest, typeTest } from "./narrowing.js";
 import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
-import { PythonCompileError, refuse } from "./diagnostics.js";
+import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
-import { isOwnCode, TEXTS_MODULE } from "./library.js";
+import { isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { eachArm, isAny, isUnionValue, type UnionValue } from "./unions.js";
+import { noteUsedNow } from "./lambda-type.js";
 import { valuesOf } from "./names.js";
 import { isTuple, newTuple } from "./tuples.js";
 import type {
@@ -59,6 +60,13 @@ const constantName = (constant: Constant): string =>
 /** The same text for the same function. */
 export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? constantName(type) : keyOf(type));
 
+/** The functions that call the function they get only before they return. */
+const USING_NOW: Readonly<Record<string, ReadonlySet<string>>> = {
+  [ITERABLES_MODULE]: new Set(["_least", "_greatest", "_sort", "sorted"]),
+  bisect: new Set(["bisect_left", "bisect_right", "insort_left", "insort_right"]),
+  heapq: new Set(["nlargest", "nsmallest"]),
+};
+
 /** Undefined: the call returns None. */
 export function callGeneric(
   body: PythonBody,
@@ -75,6 +83,7 @@ export function callGeneric(
   const args = boundArguments(name, parameters, withRest(parameters, at), (value, index) => {
     const { rest, annotation, name: parameter } = parameters[index]!;
     if (rest && value.kind === "tuple") return newTuple(body, value.elements.map(lower));
+    if (USING_NOW[module.name]?.has(name)) noteUsedNow(value);
     const arg = argumentOf(body, value, lower);
     const isConstant = annotation?.kind === "name" && annotation.name === "Constant";
     return isConstant ? numberOf(arg, `the argument '${parameter}' of ${name}()`, at) : arg;
@@ -118,7 +127,8 @@ export function callInstance(
   try {
     return body.call(module.instance(definition, types), values, at);
   } catch (error) {
-    if (!(error instanceof PythonCompileError)) throw error;
+    if (!(error instanceof PythonCompileError) || error instanceof LambdaCompileError) throw error;
+    if (module.origin === "program") throw new LambdaCompileError(error.detail, error.position);
     const names = types.map((type) => (isConstant(type) ? constantName(type) : `${type}`)).join(", ");
     const origin = isOwnCode(module.name) ? "" : ` of the module ${module.name}`;
     return refuse(`${definition.name}(${names})${origin}: ${error.detail}`, at);

@@ -28,6 +28,7 @@ const FIXTURES = [
   "sets",
   "math-functions",
   "itertools-functions",
+  "lambdas",
   "known-values",
   "library",
   "numbers",
