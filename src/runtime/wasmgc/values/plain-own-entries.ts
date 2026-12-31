@@ -41,8 +41,12 @@ export type PlainObjectOperands = BuiltinFunctionPrototypeOperands &
 /** The locals of a scan over the entries of an object. */
 export type EntryScanLocals = Readonly<Record<"map" | "entry" | "cursor" | "capacity", number>>;
 
+type ScanTypes = Pick<PlainObjectOperands, "objectTypeIdx" | "entryTypeIdx" | "mapTypeIdx">;
+type SymbolTypes = EntryType & Pick<PlainObjectOperands, "propertySymbolType">;
+export type SymbolScanOperands = Admission & ScanTypes & SymbolTypes;
+
 /** The object of a scan and the locals of {@link EntryScanLocals}. */
-export const scanSlots = (d: PlainObjectOperands) => ({
+export const scanSlots = (d: ScanTypes) => ({
   owner: { name: "owner", type: nullableRef(d.objectTypeIdx) },
   map: { name: "map", type: nullableRef(d.mapTypeIdx) },
   entry: { name: "entry", type: nullableRef(d.entryTypeIdx) },
@@ -85,12 +89,7 @@ export const refuseGlobalObject = (d: Admission, object: number, depth: number):
   d.globalObject ? [...isObject(d, object, d.globalObject.object), { op: "br_if", depth }] : [];
 
 /** `body`, {@link SCAN_DEPTH} blocks deep, for every entry of `object`. */
-export function eachEntry(
-  d: PlainObjectOperands,
-  at: EntryScanLocals,
-  object: number,
-  body: NeutralInstr[],
-): NeutralInstr[] {
+export function eachEntry(d: ScanTypes, at: EntryScanLocals, object: number, body: NeutralInstr[]): NeutralInstr[] {
   return [
     ...objectField(d, object, OBJECT_FIELD.props),
     tee(at.map),
@@ -155,7 +154,7 @@ export const refuseUnlessEnumerable = (d: EntryType, at: EntryLocal, depth: numb
 export const refuseUnlessData = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] =>
   refuseUnlessEnumerable(d, at, depth, flags.accessor);
 
-export const refuseSymbol = (d: PlainObjectOperands, at: EntryScanLocals, depth: number): NeutralInstr[] => [
+export const refuseSymbol = (d: SymbolTypes, at: EntryLocal, depth: number): NeutralInstr[] => [
   ...entryField(d, at, PROP_ENTRY_FIELD.key),
   objectIs(d.propertySymbolType),
   { op: "br_if", depth },

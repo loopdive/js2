@@ -31,7 +31,7 @@ const script = `
   out += "|" + Object.keys(o).join(",") + "|" + calls;
 `;
 
-it("orders large and sparse maps like Node with a subquadratic comparison budget", async () => {
+async function comparisons(script: string): Promise<number> {
   const oracle = runInNewContext(script + "\nout;");
   const emission = vi.spyOn(emitter, "emitBinary");
   try {
@@ -65,11 +65,25 @@ it("orders large and sparse maps like Node with a subquadratic comparison budget
     const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(measured)));
     const e = new WebAssembly.Instance(wasm).exports;
     (e.__module_init as () => void)();
-    const count = (e.comparisons as WebAssembly.Global).value;
-    // Three full lists require thousands of comparisons, selection alone needs over 65,000 for one.
-    expect(count).toBeGreaterThan(1000);
-    expect(count).toBeLessThan(16000);
+    return (e.comparisons as WebAssembly.Global).value;
   } finally {
     emission.mockRestore();
   }
+}
+
+it("orders large and sparse maps like Node with a subquadratic comparison budget", async () => {
+  const count = await comparisons(script);
+  // Three full lists require thousands of comparisons, selection alone needs over 65,000 for one.
+  expect(count).toBeGreaterThan(1000);
+  expect(count).toBeLessThan(16000);
+}, 120_000);
+
+it("does not sort index keys when listing absent symbols (#10687)", async () => {
+  const object = `
+    var o = {}, s = Symbol();
+    for (var i = 127; i >= 0; i--) o[3 * i] = i;
+    o[s] = 1; delete o[s];
+  `;
+  expect(await comparisons(object + "var out = Object.getOwnPropertySymbols(o).length;")).toBe(0);
+  expect(await comparisons(object + "var out = Reflect.ownKeys(o).length;")).toBeGreaterThan(0);
 }, 120_000);
