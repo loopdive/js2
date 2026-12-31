@@ -394,7 +394,9 @@ Object.assign(module.exports, {
 const { mkdirAll } = module.exports;
 mkdirAll(requireBuiltin.library.process.cwd(), 0o755);
 mkdirAll("/tmp", 0o777);
-for (const [path, encoded] of Object.entries(requireBuiltin.library.givenFiles ?? {})) {
+for (const [path, file] of Object.entries(requireBuiltin.library.givenFiles ?? {})) {
+  const encoded = typeof file === "string" ? file : file.text;
+  const mode = typeof file === "string" ? 0o644 : file.mode;
   mkdirAll(path.slice(0, path.lastIndexOf("/")) || "/", 0o755);
-  create(path, () => makeFile(0o644, new Uint8Array(requireBuiltin("buffer").Buffer.from(encoded, "latin1"))));
+  create(path, () => makeFile(mode, new Uint8Array(requireBuiltin("buffer").Buffer.from(encoded, "latin1"))));
 }

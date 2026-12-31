@@ -146,6 +146,9 @@ it.each(["/build/machine.js", "../outside.js", "./../outside.js"])("does not gra
 it.each([
   { ["/" + "ü".repeat(128)]: "long" },
   { "/tmp": "file" },
+  { "/fixture": { text: "", mode: -1 } },
+  { "/fixture": { text: "", mode: 0o1000 } },
+  { "/fixture": { text: "", mode: 0.5 } },
   { "/a": "file", "/a/b": "nested" },
   { "/../secret": "x" },
 ])("rejects ambiguous guest files", async (privateFs) => {
@@ -199,7 +202,8 @@ it("creates ordinary mutable metadata for the virtual module only", async () => 
   expect(plain).toMatchObject({ ok: false, error: expect.stringContaining("import.meta.url") });
 });
 
-it("shares a private filesystem across imports in one instance only", { timeout: 180_000 }, async () => {
+// This integration test compiles the Node library, including the shared fs and os bindings.
+it("shares a private filesystem across imports in one instance only", { timeout: 300_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "js2-files-"));
   const file = basename(root) + ".txt";
   try {
@@ -208,11 +212,16 @@ it("shares a private filesystem across imports in one instance only", { timeout:
       entry,
       `
       import { homedir } from "node:os";
-      import { writeFileSync, readFileSync } from "node:fs";
+      import { writeFileSync, readFileSync, statSync } from "node:fs";
       import { present } from "./check.cjs";
       export function run(write: number): number {
         if (import.meta.filename !== "/main.ts") return -1;
         if (readFileSync("/input.txt").length !== 7 || readFileSync("/input.txt", "utf8") !== "Grüße") return -2;
+        if ((statSync("/input.txt").mode & 0o777) !== 0o644) return -3;
+        const tool = statSync("/bin/tool");
+        if ((tool.mode & 0o777) !== 0o755 || !tool.isFile()) return -4;
+        if (statSync("/bin").isFile() || readFileSync("/bin/tool", "utf8") !== "Grüße") return -5;
+        if ((statSync("/no-access").mode & 0o777) !== 0) return -6;
         const path = homedir() + "${file}";
         if (write) writeFileSync(path, "ok", {flag: "wx"});
         return present() ? readFileSync(path, "utf8").length : 0;
@@ -227,7 +236,11 @@ it("shares a private filesystem across imports in one instance only", { timeout:
     await yieldToRpc();
     // This test checks module resolution and instance isolation. Skip optional optimization passes.
     const build = await compileProject(entry, {
-      ...packageEntryCompileOptions("stylelint", { "/input.txt": "Grüße" }),
+      ...packageEntryCompileOptions("stylelint", {
+        "/input.txt": "Grüße",
+        "/bin/tool": { text: "Grüße", mode: 0o755 },
+        "/no-access": { text: "", mode: 0 },
+      }),
       prefer: "quick-build",
     });
     if (!build.success) throw new Error(JSON.stringify(build.errors));
