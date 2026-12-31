@@ -133,6 +133,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL],
     [EXTERNAL],
   ),
+  "js.object.try-read-collection-method": declaration(
+    "js.object.try-read-collection-method",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.try-read-symbol-method": declaration("js.object.try-read-symbol-method", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.keep-key-hash": declaration("js.object.keep-key-hash", [EXTERNAL], [EXTERNAL]),
   // 1 for an own property of a plain object or array, 0 for none, 2 where `js.object.has-own` has to answer.
