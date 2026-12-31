@@ -13,10 +13,40 @@ graph and estimate relative traffic. They do not prove a type or count
 executions. If the body budget does not split the program, the option
 has no effect.
 
-## Recover weights for the same module
+## Capture the final objects without recompiling
 
-If you already have the optimized object files, use the final command below.
-Otherwise, reconstruct them from the LLVM sources and raw profile.
+From the repository root, pass an `onProfileObjects` callback to
+`buildTrainedExecutable`. For example, with your existing `wasm`,
+`options` (including `train`, `jobs` and the body budget) and `main`:
+
+```js
+import { execFileSync } from "node:child_process";
+
+const reader = "/opt/homebrew/opt/llvm/bin/llvm-readobj";
+let callWeights;
+function onProfileObjects(paths) {
+  const args = ["scripts/native-call-weights.mjs", reader, ...paths];
+  const json = execFileSync(process.execPath, args, {
+    encoding: "utf8",
+    maxBuffer: 128 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  callWeights = JSON.parse(json);
+}
+await buildTrainedExecutable(wasm, "baseline", { ...options, onProfileObjects }, main);
+await buildTrainedExecutable(wasm, "candidate", { ...options, callWeights }, main);
+```
+
+The callback receives the profile-optimized LLVM objects in link order
+after the last successful link. The list excludes C runtime objects and
+unoptimized oversized units. Read the files before the callback returns
+or its promise settles. A failure rejects the build before it replaces
+either executable. Time collection separately when reporting build cost.
+
+## Recover weights from an earlier build
+
+If you have the optimized objects, use the last command below. Otherwise
+reconstruct them from the LLVM sources and raw profile of the same build.
 Save the generated program LLVM files and returned raw profiles inside
 the training callback before its temporary directory is removed. Use
 the same LLVM toolchain and target flags as the baseline. For example,

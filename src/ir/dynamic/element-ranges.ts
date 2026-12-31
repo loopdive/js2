@@ -6,7 +6,7 @@ import { ts } from "../../ts-api.js";
 import { rangeByLiterals } from "../analysis/index-bounds/values.js";
 import { type IntegerRange, unionRange } from "../analysis/integer-range.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { remembered } from "./remembered-answers.js";
 import type { VectorIndexProof } from "./vector-index-proof.js";
 import { iteratedAs } from "./vector-iteration.js";
@@ -14,6 +14,7 @@ import type { StoredValue, VectorGroup } from "./vector-uses.js";
 
 export interface ElementRangeProgram extends Pick<VectorIndexProof, "isNatural"> {
   readonly oracle: TypeOracle;
+  readonly ranges: StaticIntegerRangeContext;
   readonly solved: FixpointQuestions;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** The groups of all functions that hold the vectors of `group`. */
@@ -37,12 +38,12 @@ interface StoredRange {
  * reads may rest on each other, or many on one, so the fixpoint answers each question once.
  */
 export function elementRanges(program: ElementRangeProgram): (read: ts.Expression) => IntegerRange | undefined {
-  const { oracle, solved, groupOf, groupsAround, storedValues, takesFromOthers } = program;
+  const { oracle, ranges, solved, groupOf, groupsAround, storedValues, takesFromOthers } = program;
   const { isNatural, isVector, isGapless, hasElement } = program;
 
   // Groups that hold the same vectors share what is stored, and so the questions about it.
   const storedRange = remembered(({ value, vector }: StoredValue): StoredRange | undefined => {
-    const range = value && staticIntegerRange({ oracle }, value);
+    const range = value && staticIntegerRange(ranges, value);
     if (range) return { range, dividends: [] };
     const node = value && skipOuterExpressions(value);
     if (!node || !ts.isBinaryExpression(node)) return undefined;
@@ -50,7 +51,7 @@ export function elementRanges(program: ElementRangeProgram): (read: ts.Expressio
       const bits = rangeByLiterals(node);
       return bits && { range: bits, dividends: [] };
     }
-    const divisor = staticIntegerRange({ oracle }, node.right);
+    const divisor = staticIntegerRange(ranges, node.right);
     if (!vector || !divisor || divisor.min <= 0) return undefined;
     return { range: { min: 0, max: divisor.max - 1 }, dividends: [{ value: node.left, vector }] };
   });

@@ -102,12 +102,7 @@ export const LIMITS: ReadonlyMap<string, string> = new Map([
 /** The full name of the exception that `expression` stands for. */
 function nameOf(body: PythonBody, expression: Expression): string | undefined {
   const { module } = body;
-  if (expression.kind === "attribute" && expression.object.kind === "name") {
-    const { name } = expression.object;
-    return module.imports.has(name) && !body.isOwnName(name)
-      ? module.library(name)?.exception(expression.name)
-      : undefined;
-  }
+  if (expression.kind === "attribute") return body.libraryNamed(expression.object)?.exception(expression.name);
   if (expression.kind !== "name" || body.isOwnName(expression.name)) return undefined;
   const { name } = expression;
   const own = module.exception(name);

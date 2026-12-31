@@ -179,6 +179,8 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
+  readonly changes?: boolean;
 }
 
 /** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */

@@ -11,6 +11,7 @@ import {
   UPSTREAM_TEST_SHIM,
   cliUpstreamHarness,
   compileAndRunUpstreamModule,
+  filteredUpstreamPaths,
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
@@ -55,13 +56,7 @@ export async function runHarness({ quiet = false } = {}) {
   const log = quiet ? () => {} : (...values) => console.log(...values);
   const packageSetup = setupNpmCompatCatalogPackage("axios");
   const suite = setupAxiosUpstreamSuite();
-  const fileFilter = String(process.env.DOGFOOD_AXIOS_FILTER ?? "").trim();
-  const selectedPaths = fileFilter
-    ? suite.selectedPaths.filter((filePath) => suite.relativePath(filePath).includes(fileFilter))
-    : suite.selectedPaths;
-  if (selectedPaths.length === 0) {
-    throw new Error(`[dogfood] no Axios upstream file matches DOGFOOD_AXIOS_FILTER=${JSON.stringify(fileFilter)}`);
-  }
+  const selectedPaths = filteredUpstreamPaths(suite, "DOGFOOD_AXIOS_FILTER");
   const runs = [];
 
   log(`[dogfood] axios@${packageSetup.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);

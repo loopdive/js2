@@ -131,7 +131,7 @@ export function objectPropertyList(
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
     (held) => {
       const listed = list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store));
-      return unlessAnsweredByRealm(b, `js.object.try-own-${name}`, value, listed);
+      return unlessAnsweredByRealm(b, `js.object.try-own-${name}`, [value], listed);
     },
     result,
     CARRIER,

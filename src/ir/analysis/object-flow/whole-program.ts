@@ -18,7 +18,7 @@ import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
-import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile, MOST_CALLS } from "./known-types.js";
+import { type Assumptions, type KnownTypes, knownTypesInTime, knownTypesWhile } from "./known-types.js";
 import { programModules } from "./program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "./sealed-layouts.js";
 
@@ -48,6 +48,7 @@ export interface ProgramTypes {
 interface Run {
   readonly isScript: boolean;
   readonly guardsKeys: boolean;
+  readonly mostCalls: number;
   /** The program's files, then the names of the globals that its libraries define. */
   readonly parts: readonly unknown[];
   /** Undefined where the modules cannot be taken together, or the analysis takes too long. */
@@ -65,7 +66,7 @@ export function programTypes(
   { sourceFiles, entry, isScript, guardsKeys = false, prefer }: WholeProgram,
   checker: ts.TypeChecker,
   exports: ModuleExports,
-  givenUp = new GivenUp(),
+  givenUp = new GivenUp(prefer),
 ): ProgramTypes | undefined {
   const sources = ownSources(sourceFiles);
   const wantsLayouts = sources.some((source) => mayHaveLayouts(source, checker, prefer));
@@ -95,11 +96,8 @@ function objectStaticUse(
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
-  const audit = new Audit(assumptions.guardsKeys);
-  if (!knownTypesInTime(entry, checker, { ...assumptions, audit })) return "unknown";
-  return audit.findings.some((f) => f.kind === "change" || f.kind === "code" || f.kind === "pass")
-    ? "unknown"
-    : "stable";
+  const audit = new Audit(assumptions.guardsKeys, undefined, ["change", "code", "pass"]);
+  return knownTypesInTime(entry, checker, { ...assumptions, audit }) ? "stable" : "unknown";
 }
 
 /** The analysis itself, which goes on where layouts turn out to be impossible, as the texts need its end. */
@@ -110,13 +108,15 @@ function lastRun(
   givenUp: GivenUp,
 ): ProgramTypes | undefined {
   const suppliedGlobals = libraryGlobals(sourceFiles);
+  const { mostCalls } = givenUp;
   const parts = [...sources, ...suppliedGlobals];
   const last = runs.get(entry);
-  if (last?.isScript === isScript && last.guardsKeys === guardsKeys && isSameList(last.parts, parts)) return last.found;
+  const isSameRun = last?.isScript === isScript && last.guardsKeys === guardsKeys && last.mostCalls === mostCalls;
+  if (isSameRun && isSameList(last.parts, parts)) return last.found;
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   const hasLibrary = sourceFiles.length > sources.length;
   const known = { isCompiled: true, isScript, modules, guardsKeys, suppliedGlobals, hasLibrary };
-  const assumptions = { ...known, mostCalls: MOST_CALLS };
+  const assumptions = { ...known, mostCalls };
   let statics: ReturnType<typeof objectStaticUse> | undefined;
   let hasLayouts = true;
   const start = () => {
@@ -140,7 +140,7 @@ function lastRun(
     hasLayouts,
     knowsLessOf: (source: ts.SourceFile) => modules.handsOutVariable(source) || types.isDynamicOnlyElsewhere(source),
   };
-  runs.set(entry, { isScript, guardsKeys, parts, found });
+  runs.set(entry, { isScript, guardsKeys, mostCalls, parts, found });
   return found;
 }
 
