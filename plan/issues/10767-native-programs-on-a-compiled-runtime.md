@@ -15,6 +15,9 @@ language_feature: native-programs
 goal: performance
 parent: 9038
 related: [8635, 9862, 10012, 10137, 10145, 10160, 10183]
+layer-budget-allow-output:
+  count: 93
+  reason: "2026-12-31: the stored lowered library, a form of the library that did not exist; to be reduced before the PR"
 ---
 
 # #10767: Native programs on a runtime that is compiled once

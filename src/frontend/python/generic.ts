@@ -11,7 +11,7 @@ import { builtin } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { LambdaCompileError, PythonCompileError, refuse } from "./diagnostics.js";
 import { elementOf, isIterator } from "./iterators.js";
-import { isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
+import { FUNCTOOLS_MODULE, isOwnCode, ITERABLES_MODULE, TEXTS_MODULE } from "./library.js";
 import type { PythonModule } from "./module.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { constantInteger } from "./numbers.js";
@@ -66,7 +66,8 @@ export const argumentKey = (type: ArgumentType): string => (isConstant(type) ? c
 
 /** The functions that call the function they get only before they return. */
 const USING_NOW: Readonly<Record<string, ReadonlySet<string>>> = {
-  [ITERABLES_MODULE]: new Set(["_least", "_greatest", "_sort", "sorted"]),
+  [ITERABLES_MODULE]: new Set(["_least", "_greatest", "_sort", "_sort_compared", "sorted", "_sorted_compared"]),
+  [FUNCTOOLS_MODULE]: new Set(["reduce"]),
   bisect: new Set(["bisect_left", "bisect_right", "insort_left", "insort_right"]),
   heapq: new Set(["nlargest", "nsmallest"]),
 };
