@@ -60,10 +60,14 @@ function bulkProblems(instr: InstrOf<"buffer.fill" | "buffer.copy">, typeOf: Typ
   return fits ? [] : [`${instr.kind} stores what is no ${instr.buffer.element} element`];
 }
 
-/** The value of a buffer is a vector of its elements. */
+/** The value of a buffer is a vector of its elements, or an array of a class with them, which nothing changes. */
 function valueProblems({ buffer, resultType }: InstrOf<"buffer.value">): string[] {
-  const isVector = resultType && irTypeEquals(resultType, typedArrayType(buffer));
-  return isVector ? [] : [`buffer.value of ${buffer.name} is no vector of ${buffer.element} elements`];
+  const vector = typedArrayType(buffer);
+  const elements = sequenceShape(resultType)?.elements;
+  const isValue = elements
+    ? buffer.contents && irTypeEquals(elements, elementsOf(vector)!)
+    : resultType && irTypeEquals(resultType, vector);
+  return isValue ? [] : [`buffer.value of ${buffer.name} is no vector of ${buffer.element} elements`];
 }
 
 function changeProblems(instr: InstrOf<"vec.set" | "vec.set_length">, typeOf: TypeOf): string[] {
