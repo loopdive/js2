@@ -11,7 +11,13 @@
 import { shareDirectEnvironments } from "./direct-environments.js";
 import { returnsInputString, withStringGuards } from "./string-identity.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { calledUnit, parameterGuesses, type CallsInside, type GuessedKind } from "../analysis/parameter-guesses.js";
+import {
+  calledUnit,
+  calls,
+  parameterGuesses,
+  type CallsInside,
+  type GuessedKind,
+} from "../analysis/parameter-guesses.js";
 import { forEachBodyInstruction, forEachInLoops, isPlainCarrier } from "../core/node-questions.js";
 import type { IrUnitId } from "../identity.js";
 import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../nodes.js";
@@ -257,15 +263,6 @@ function directCallsIn(values: PreparedValues, versions: Versions, numeric: Read
 function directlyCallable(unitId: IrUnitId, versions: Versions): Version | undefined {
   const version = versions.get(unitId);
   return version?.fn.closureSubtype ? undefined : version;
-}
-
-function calls(fn: IrFunction, isCallee: (unitId: IrUnitId) => boolean): boolean {
-  const packed = readingOf(fn);
-  for (const instr of packed.inOrder()) {
-    const callee = calledUnit(packed.sources[instr]!);
-    if (callee !== undefined && isCallee(callee)) return true;
-  }
-  return false;
 }
 
 function returnsNumbers({ fn, kindsOf }: PreparedValues): boolean {

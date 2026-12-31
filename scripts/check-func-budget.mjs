@@ -16,10 +16,10 @@
 // regrows them — the exact dynamic #3102 documents for files. R-FUNC is the
 // function-granularity twin that banks that work permanently.
 //
-// This is a STRUCTURAL COPY of check-loc-budget.mjs; the ONLY new piece is the
+// This is the structural twin of check-loc-budget.mjs; the ONLY new piece is the
 // measurement (functions instead of files, via the TypeScript AST). The
-// change-scoping, grandfathering, banking, and allow-key logic transfer 1:1
-// (both reuse scripts/lib/change-scope.mjs).
+// change-scoping, grandfathering, banking, and allow-key logic transfer 1:1,
+// and both read the tree and the change-set through scripts/lib/sources.mjs.
 //
 // CHANGE-SCOPED AND SELF-CONTAINED (merge-queue AND merge-conflict safe):
 //   - FAILS when the change-set grows a function that was already over 300 at
@@ -64,16 +64,17 @@
 //   pnpm run check:func-budget -- --update-on-decrease   # gate, bank decreases
 //   pnpm run check:func-budget -- --json                 # machine-readable snapshot
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, resolve, relative, sep } from "node:path";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { resolveChangeBase, changedPaths, baseBlob, changeSetAllowances } from "./lib/change-scope.mjs";
+import { allowancesIn, resolveChangeBase } from "./lib/change-scope.mjs";
+import { listSources, readChangeSet } from "./lib/sources.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
-const BASELINE_PATH = join(REPO_ROOT, "scripts/func-budget-baseline.json");
-const SRC_ROOT = join(REPO_ROOT, "src");
+const BASELINE = "scripts/func-budget-baseline.json";
+const BASELINE_PATH = join(REPO_ROOT, BASELINE);
 
 // A function crossing this many lines becomes a tracked over-budget unit. 300
 // LOC is the #3399 elegance criterion — the point past which a single function
@@ -81,29 +82,6 @@ const SRC_ROOT = join(REPO_ROOT, "src");
 // ratchet floor ("shrink-only, no new over-limit function"), not a claim that
 // 300 is magic.
 const THRESHOLD = 300;
-
-/** Recursively list `.ts` files under `src` (excluding `.d.ts`), sorted. */
-function listSrcFiles() {
-  const out = [];
-  const stack = [SRC_ROOT];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    for (const name of readdirSync(dir).sort()) {
-      const p = join(dir, name);
-      const s = statSync(p);
-      if (s.isDirectory()) stack.push(p);
-      else if (s.isFile() && name.endsWith(".ts") && !name.endsWith(".d.ts")) out.push(p);
-    }
-  }
-  return out.sort();
-}
-
-/** Repo-relative path with forward slashes, so the baseline is OS-independent. */
-function relPath(filePath) {
-  return relative(REPO_ROOT, filePath).split(sep).join("/");
-}
-
-const isSrcTs = (p) => p.startsWith("src/") && p.endsWith(".ts") && !p.endsWith(".d.ts");
 
 // ── Measurement (the one new piece vs check-loc-budget.mjs) ─────────────────
 
@@ -204,10 +182,9 @@ export function collectFunctionSizes(text, relPathStr) {
 /** Whole-tree measurement: Map<functionKey, size> across every src .ts file. */
 function measure() {
   const functions = {};
-  for (const p of listSrcFiles()) {
-    const rel = relPath(p);
-    const text = readFileSync(p, "utf-8");
-    for (const [key, size] of collectFunctionSizes(text, rel)) functions[key] = size;
+  for (const path of listSources(REPO_ROOT)) {
+    const text = readFileSync(join(REPO_ROOT, path), "utf-8");
+    for (const [key, size] of collectFunctionSizes(text, path)) functions[key] = size;
   }
   return { functions };
 }
@@ -313,22 +290,18 @@ export function classifyFunctionChanges(curFns, baseFns, allow, threshold = THRE
  * `base` cannot be computed (caller falls back to legacy mode).
  */
 function gateScoped(base, how, mode) {
-  const changedAll = changedPaths(REPO_ROOT, base, "src");
-  if (changedAll === undefined) return false;
-  const changed = [...changedAll].filter(isSrcTs).sort();
-  const allow = changeSetAllowances(REPO_ROOT, base, "func-budget-allow");
+  const changeSet = readChangeSet(REPO_ROOT, base);
+  if (changeSet === undefined) return false;
+  const allow = allowancesIn(changeSet.issueFiles, "func-budget-allow");
 
   const regrown = [];
   const newGiants = [];
   const granted = [];
   const shrunk = []; // for --update-on-decrease banking
 
-  for (const path of changed) {
-    const abs = join(REPO_ROOT, path);
-    const curText = existsSync(abs) ? readFileSync(abs, "utf-8") : undefined; // deleted by this change-set
-    const curFns = curText === undefined ? new Map() : collectFunctionSizes(curText, path);
-    const baseText = baseBlob(REPO_ROOT, base, path);
-    const baseFns = baseText === undefined ? new Map() : collectFunctionSizes(baseText, path);
+  for (const { path, before, after } of changeSet.sources) {
+    const curFns = after === undefined ? new Map() : collectFunctionSizes(after, path); // deleted by this change-set
+    const baseFns = before === undefined ? new Map() : collectFunctionSizes(before, path);
 
     const v = classifyFunctionChanges(curFns, baseFns, allow, THRESHOLD);
     regrown.push(...v.regrown);
@@ -354,7 +327,7 @@ function gateScoped(base, how, mode) {
   if (mode === "update-on-decrease" && shrunk.length > 0) bankDecreases(new Map(shrunk));
 
   process.stdout.write(
-    `\nFunction budget gate: OK — no unallowed growth in ${changed.length} changed src file(s) (base: ${how}).\n`,
+    `\nFunction budget gate: OK — no unallowed growth in ${changeSet.sources.length} changed src file(s) (base: ${how}).\n`,
   );
   return true;
 }
@@ -367,7 +340,7 @@ function gateScoped(base, how, mode) {
 function gateLegacy(measured, mode, auditAll) {
   const baseline = loadBaseline();
   if (!baseline) {
-    process.stderr.write(`No baseline at ${relPath(BASELINE_PATH)}. Run with --update to create it.\n`);
+    process.stderr.write(`No baseline at ${BASELINE}. Run with --update to create it.\n`);
     process.exit(1);
   }
   const threshold = baseline.threshold ?? THRESHOLD;
@@ -419,7 +392,7 @@ function bankDecreases(currentSizes) {
   writeBaseline({ generated: new Date().toISOString().slice(0, 10), threshold, functions: nextFns });
   process.stdout.write(
     `\nFunction budget gate: ratcheted baseline (banked function shrink). ` +
-      `Updated ${relPath(BASELINE_PATH)} — post-merge/main writer only, do NOT commit this from a PR (#3131/#3400).\n`,
+      `Updated ${BASELINE} — post-merge/main writer only, do NOT commit this from a PR (#3131/#3400).\n`,
   );
 }
 
@@ -447,15 +420,11 @@ function main() {
       prev.threshold === next.threshold &&
       JSON.stringify(prev.functions) === JSON.stringify(next.functions)
     ) {
-      process.stdout.write(
-        `Baseline ${relPath(BASELINE_PATH)} already current (only the date would change) — not rewritten.\n`,
-      );
+      process.stdout.write(`Baseline ${BASELINE} already current (only the date would change) — not rewritten.\n`);
       return;
     }
     writeBaseline(next);
-    process.stdout.write(
-      `Reseeded ${relPath(BASELINE_PATH)}: ${Object.keys(next.functions).length} functions > ${THRESHOLD} LOC.\n`,
-    );
+    process.stdout.write(`Reseeded ${BASELINE}: ${Object.keys(next.functions).length} functions > ${THRESHOLD} LOC.\n`);
     return;
   }
 
