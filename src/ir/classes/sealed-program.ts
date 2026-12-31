@@ -47,7 +47,7 @@ import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
-import type { SealedHomes } from "./sealed-members.js";
+import type { HomeOwner, SealedHomes } from "./sealed-members.js";
 import type { Access } from "./sealed-places.js";
 import { F64, sealedShapes } from "./sealed-shapes.js";
 
@@ -210,24 +210,25 @@ export function prepareSealedProgram(
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
   const unitOf = unitOfMaker(identity);
-  const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
-  if (!storage.sourceMapRequest)
+  const homes = new Map<HomeOwner, ReadonlyMap<string, IrGlobalRef>>();
+  const addHomes = (owner: HomeOwner, { unitId, role, ...place }: HomePlace, keys: readonly string[]): void => {
+    const added = keys.flatMap((key) => {
+      const home = addGlobal(unitId, { ...place, name: key, role: `${role}:${key}` }, identity, storage);
+      return home ? [[key, home.binding.globalRef] as const] : [];
+    });
+    homes.set(owner, new Map(added));
+  };
+  if (!storage.sourceMapRequest) {
     for (const maker of facts.constructors) {
-      const { hasOnePrototype, kept } = maker;
+      const { hasOnePrototype, kept, isLiteral, ordinal, layout } = maker;
       const keys = [...(hasOnePrototype ? ["prototype"] : []), ...[...kept.keys()].map((key) => `prototype.${key}`)];
-      homes.set(
-        maker,
-        new Map(
-          keys.flatMap((key) => {
-            const { isLiteral, ordinal, layout } = maker;
-            const role = `sealed${isLiteral ? "-literal" : ""}:${key}`;
-            const spec = { name: key, role, ordinal, span: layout.declaration };
-            const home = addGlobal(unitOf(maker), spec, identity, storage);
-            return home ? [[key, home.binding.globalRef] as const] : [];
-          }),
-        ),
-      );
+      const role = isLiteral ? "sealed-literal" : "sealed";
+      addHomes(maker, { unitId: unitOf(maker), role, ordinal, span: layout.declaration }, keys);
     }
+    const general = [facts, ...facts.bodies.values()].flatMap((view) => [...view.generalConstructions.values()]);
+    for (const { fn } of new Set(general))
+      addHomes(fn, { unitId: unitOfCode(fn, identity), role: "sealed", ordinal: 0, span: fn }, ["prototype"]);
+  }
   const propertyHomes = homesOfProperties(facts, identity, storage);
   const homesByStore = new Map(
     [...propertyHomes].flatMap(([{ stores }, home]) => stores.map((store) => [store as ts.Node, home] as const)),
@@ -371,6 +372,11 @@ interface GlobalSpec {
   readonly role: string;
   readonly ordinal: number;
   readonly span: ts.Node;
+}
+
+/** The constructor or the literal that some globals belong to; `ordinal` tells apart those with one text. */
+interface HomePlace extends Omit<GlobalSpec, "name"> {
+  readonly unitId: IrUnitId;
 }
 
 /** Adds the global among the `var`s of the unit's source, whose module-init owns it. */

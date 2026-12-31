@@ -23,6 +23,7 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { contains, holding, seek } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { callOperands } from "./call-operands.js";
 import { excludeLiterals, literalExclusions, type LiteralExclusions } from "./literal-string-equality.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -256,6 +257,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
     equal = slots?.cursor?.scopeNameEqual;
   if (!slots || probe === undefined || scan === undefined || equal === undefined || mod.imports.length) return mod;
   const calls = directCallMatcher(mod);
+  const { operand } = callOperands(mod);
   const known = new Map<string, MethodTag | null>();
   const sites = new Map<
     NeutralInstr,
@@ -281,32 +283,23 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage<Neutra
         if (op.op !== "call" || !calls(op, probe)) continue;
         const targets = scopeScanGuardTargets(op.prototypeMethod);
         if (!targets || (targets.length === 5 && elementField === undefined)) continue;
-        const operands = ops.slice(i - ARITY, i);
-        const simple =
-          i >= ARITY &&
-          operands.every(
-            (arg) =>
-              arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "object.null",
-          );
+        const operandAt = (index: number): NeutralInstr | undefined => ops[operand(ops, i, ARITY - index) ?? -1];
         const scanArg = [0, 7, 8, 9, 10];
         const scansSameKeys = [...(layout?.scanKeys ?? [])].every(([param, index]) => {
-          const key = operands[scanArg[param]!];
-          return simple && key?.op === "global.get" && key.index === index;
+          const key = operandAt(scanArg[param]!);
+          return key?.op === "global.get" && key.index === index;
         });
         const entries = KEYS.slice(0, targets.length).map((index) => {
-          const key = operands[index];
-          return simple && key?.op === "global.get" && literalPropertyKey(mod.globals[key.index], slots.hashedString)
+          const key = operandAt(index);
+          return key?.op === "global.get" && literalPropertyKey(mod.globals[key.index], slots.hashedString)
             ? layout?.indices.get(key.index)
             : undefined;
         });
         // Calls shared between instruction buffers may have different arguments.
         const old = sites.get(op);
-        const names = NAMES.slice(0, targets.length === 5 ? 3 : 2).map((index) => operands[index]);
+        const names = NAMES.slice(0, targets.length === 5 ? 3 : 2).map(operandAt);
         sites.set(op, {
-          names:
-            !old && simple && names.every((arg) => arg?.op === "global.get")
-              ? names.map((arg) => arg.index)
-              : undefined,
+          names: !old && names.every((arg) => arg?.op === "global.get") ? names.map((arg) => arg.index) : undefined,
           targets,
           scansSameKeys: scansSameKeys && (old?.scansSameKeys ?? true),
           entries: !old && entries.every((index) => index !== undefined) ? entries : undefined,

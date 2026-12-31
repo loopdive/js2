@@ -4,7 +4,7 @@
  * what reaches them over all of their calls. (#9117) A function object that a helper makes for each of its calls has a
  * body for each: one text is then several functions, told apart by the call.
  */
-import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
 import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import {
@@ -21,8 +21,8 @@ import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { join, type Known, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject } from "../analysis/object-flow/objects.js";
+import { join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { hasModifier } from "../analysis/object-flow/source-index.js";
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
@@ -49,6 +49,7 @@ export interface CodeFacts {
   receivesObject(fn: ts.Node): boolean;
   /** `SourceJoin.replacesBody`. */
   replacesBody(fn: ts.Node): boolean;
+  isStruct(object: AbstractObject): boolean;
   readonly privateNames: Pick<PrivateNames, "isFixed" | "isFixedIn">;
 }
 
@@ -236,7 +237,10 @@ const holds = (code: ts.Node, isOne: (node: ts.Node) => boolean): boolean => nod
 
 const isFunctionOrClass = (node: ts.Node): boolean => api.isFunctionLike(node) || api.isClassLike(node);
 
-const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
+const refersTo = (node: ts.Node, name: string): boolean =>
+  api.isIdentifier(node) && node.text === name && !isNonReferenceName(node);
+
+const isArguments = (node: ts.Node): boolean => refersTo(node, "arguments");
 
 /**
  * Whether the function's body can be one of its own: it takes its parameters as they come, closes over nothing but the
@@ -315,9 +319,14 @@ function hasPlainDefault(
   return nodesOf(initializer, needsMore).length === 0;
 }
 
-/** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
-const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
-  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
+/** Whether the code uses no name that belongs to the function alone, as that of a function expression, and no call around makes it. */
+const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction => {
+  if (!api.isFunctionExpression(fn)) return api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
+  const { name, parameters, body } = fn;
+  return (
+    !name || [...parameters, body].every((code) => nodesOf(code, (node) => refersTo(node, name.text)).length === 0)
+  );
+};
 
 function isClassCode(fn: ts.Node, known: KnownTypes): fn is ClassCode & { readonly body: ts.Block } {
   if (!(api.isMethodDeclaration(fn) || isClassConstructor(fn) || api.isAccessor(fn)) || !fn.body) return false;

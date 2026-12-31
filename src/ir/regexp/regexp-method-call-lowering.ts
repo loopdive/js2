@@ -23,6 +23,8 @@ export function probeRegExpMethod(b: IrFunctionBuilder, method: RegExpMethod, re
 
 /** What a call `receiver.method(argument)` does in the ordinary way. */
 export interface OrdinaryCall {
+  /** The receiver is always a pattern of the language, whose protocol nobody changed. */
+  readonly isPlain: boolean;
   /** Evaluates the receiver: once, or where {@link shared} stands for it, on each way that needs it. */
   readonly receiver: () => IrValueId;
   /** (#9231) For a literal: an object with the same answers, which nobody else sees, so the receiver may do without. */
@@ -47,7 +49,7 @@ export function lowerRegExpMethodCall(b: IrFunctionBuilder, method: RegExpMethod
   const regexp = b.emitCoerceToExternref(asked);
   if (ordinary.argumentRunsNoCode) {
     const subject = b.emitCoerceToExternref(ordinary.argument());
-    return answered(b, method, regexp, subject, probe(b, method, regexp, subject), () => {
+    return answered(b, method, regexp, subject, probe(b, method, regexp, subject, ordinary.isPlain), () => {
       const made = shared === undefined ? asked : ordinary.receiver();
       return call(callee(made), made, ordinary.argument());
     });
@@ -73,9 +75,15 @@ export function lowerRegExpMethodCall(b: IrFunctionBuilder, method: RegExpMethod
 }
 
 /** What `test` answers, 0 or 1, or where `exec` begins; -1 where the call has to take the ordinary way. */
-const probe = (b: IrFunctionBuilder, method: RegExpMethod, regexp: IrValueId, subject: IrValueId) =>
+const probe = (b: IrFunctionBuilder, method: RegExpMethod, regexp: IrValueId, subject: IrValueId, isPlain = false) =>
   b.emitCall(
-    irIntrinsicFuncRef(method === "test" ? "js.object.try-regexp-test" : "js.object.regexp-start"),
+    irIntrinsicFuncRef(
+      isPlain
+        ? "js.object.plain-regexp-test"
+        : method === "test"
+          ? "js.object.try-regexp-test"
+          : "js.object.regexp-start",
+    ),
     [regexp, subject],
     I32,
   )!;

@@ -97,6 +97,24 @@ export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
 
+/** The keys that lead from an ordinary object to one of the language. */
+export const LEADING_KEYS = ["__proto__", "constructor"] as const;
+export type LeadingKey = (typeof LEADING_KEYS)[number];
+/** (#9698) What such a key and a text can have to do with each other: the text is all of it, has more around it, or less. */
+export type Share = "all" | "around" | "piece";
+/** The types that a text has beside "string" where it can be one of these. */
+const LEADING_TEXTS: ReadonlyMap<Type, { readonly key: LeadingKey; readonly share: Share }> = new Map(
+  LEADING_KEYS.flatMap((key) =>
+    (["all", "around", "piece"] as const).map((share) => [`${share} "${key}"`, { key, share }]),
+  ),
+);
+export const leadingText = (key: LeadingKey, share: Share = "all"): Known => only("string", `${share} "${key}"`);
+export const leadingOf = (type: Type) => LEADING_TEXTS.get(type);
+export const isText = (type: Type): boolean => type === "string" || LEADING_TEXTS.has(type);
+/** What is known of the value, where nobody asks which text it is. */
+export const withoutLeadingTexts = (known: Known): Known =>
+  [...known.types].some((type) => LEADING_TEXTS.has(type)) ? keep(known, (type) => !LEADING_TEXTS.has(type)) : known;
+
 const PRIMITIVES: ReadonlySet<Type> = new Set([
   "number",
   "int32",
@@ -107,6 +125,7 @@ const PRIMITIVES: ReadonlySet<Type> = new Set([
   "null",
   "bigint",
   "symbol",
+  ...LEADING_TEXTS.keys(),
 ]);
 export const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
 export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
@@ -176,7 +195,7 @@ export function numeric({ types, open }: Known): Known {
 
 function numericOf(type: Type): Known {
   if (type === "bigint") return only(type);
-  if (type === "number" || type === "string") return NUMBER;
+  if (type === "number" || isText(type)) return NUMBER;
   return isPrimitive(type) ? WHOLE : NUMERIC;
 }
 
@@ -192,14 +211,14 @@ export const arithmetic = (left: Known, right: Known): Known => combined(numeric
 /** The result of an operation that seldom gives an int32 for whole numbers. */
 export const fraction = (value: Known): Known => map(value, (type) => (type === "whole" ? "number" : type));
 
-export const isString = ({ types, open }: Known): boolean => !open && types.size === 1 && types.has("string");
+export const isString = (known: Known): boolean => onlyHolds(known, isText);
 
 /** What `+` converts one operand to before it adds. */
 function addend({ types, open }: Known): Known {
   if (open) return join(STRING, NUMERIC);
   return join(
     ...[...types].map((type) =>
-      type === "string" ? STRING : PRIMITIVES.has(type) ? numericOf(type) : join(STRING, NUMERIC),
+      isText(type) ? STRING : PRIMITIVES.has(type) ? numericOf(type) : join(STRING, NUMERIC),
     ),
   );
 }
@@ -217,11 +236,13 @@ export function logical(operator: ShortCircuitOperator, left: Known, right: Know
   return join(isAnd ? keep(left, canBeFalsy) : present(left), right);
 }
 
+const ownedBy = (owner: string, isSuch: (type: Type) => boolean) =>
+  Object.fromEntries([...PRIMITIVES].filter(isSuch).map((type) => [type, owner]));
+
 /** The prototype whose properties a primitive value has, for all but undefined and null. */
 export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
-  string: "String",
-  number: "Number",
-  int32: "Number",
+  ...ownedBy("String", isText),
+  ...ownedBy("Number", isNumber),
   boolean: "Boolean",
   bigint: "BigInt",
   symbol: "Symbol",

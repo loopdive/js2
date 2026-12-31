@@ -26,7 +26,7 @@ export interface EntryCell {
   readonly initialized?: IrValueId;
 }
 
-type LocalBinding = Extract<ScopeBinding, { kind: "local" }>;
+export type LocalBinding = Extract<ScopeBinding, { kind: "local" }>;
 export type CellBinding = LocalBinding & { readonly type: Extract<IrType, { kind: "boxed" }> };
 export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 

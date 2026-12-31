@@ -51,12 +51,14 @@ export const hostParameterType = (parameter: (typeof HOST_CALL_PARAMETERS)[Syste
 /** (#9529) The module a host's call is imported from: WASI has none to a graphics processor, only native programs do. */
 export const hostModule = (call: string): string => (call === "webgpu" ? "js2" : "wasi_snapshot_preview1");
 
-export type SystemParameter = "number" | "bytes";
+export type SystemParameter = "number" | "bytes" | "text";
 
 /**
- * What each function takes; each answers one number. `load` reads a byte of the shared memory, `load_word`
- * four, and `store` and `store_word` answer nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
+ * What each function takes; each answers one number. `load` reads a byte of the shared memory and `load_word`
+ * four. `store_word` answers nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
  * `store_bytes` with the same parameters copies it there. Both stop at the end of the array and answer how many they copied.
+ * (#10728) `load_text` and `store_text` do the same with a text, one character for each byte: the low byte of its unit.
+ * The text that `load_text` fills is new (`TEXT_CALLS.create`).
  */
 const PARAMETERS = {
   ...(Object.fromEntries(
@@ -66,22 +68,27 @@ const PARAMETERS = {
   reactor: ["number", "number", "number"],
   load: ["number"],
   load_word: ["number"],
-  store: ["number", "number"],
   store_word: ["number", "number"],
   load_bytes: ["bytes", "number", "number", "number"],
   store_bytes: ["bytes", "number", "number", "number"],
+  load_text: ["text", "number", "number", "number"],
+  store_text: ["text", "number", "number", "number"],
 } as const satisfies Record<string, readonly SystemParameter[]>;
 type SystemFunction = keyof typeof PARAMETERS;
 export type SystemContract = `js.object.system-${SystemFunction}`;
 
 export const systemContract = <Name extends SystemFunction>(name: Name) => `js.object.system-${name}` as const;
 
-/** The parts of the two that touch the shared memory: `(data, from, address, count) -> ()`, with an array's own data. */
+/** The parts of these that touch the shared memory: `(data, from, address, count) -> ()`, with the data of an array or a text. */
 export const SHARED_MEMORY_COPIES = {
   load_bytes: "shared-memory-to-data",
   store_bytes: "data-to-shared-memory",
+  load_text: "shared-memory-to-units",
+  store_text: "units-to-shared-memory",
 } as const;
 export type SharedMemoryCopy = keyof typeof SHARED_MEMORY_COPIES;
+export type ByteCopy = Extract<SharedMemoryCopy, `${string}_bytes`>;
+export type TextCopy = Extract<SharedMemoryCopy, `${string}_text`>;
 
 const NAMES = Object.keys(PARAMETERS) as SystemFunction[];
 

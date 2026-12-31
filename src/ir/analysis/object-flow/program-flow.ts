@@ -16,9 +16,9 @@ import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
-import { Fact, Growth } from "./facts.js";
+import { Growth } from "./facts.js";
 import { Functions, HEIR } from "./functions.js";
-import type { KeySource, LeadingKey } from "./keys.js";
+import { LeadingKeys } from "./leading-keys.js";
 import {
   From,
   isNullish,
@@ -111,13 +111,7 @@ export class ProgramFlow implements Machine {
   /** (#9611) The objects with a `then` of the file that a promise gets: settling it looks the method up by itself. */
   readonly thenables = new Cell(this.growth);
   readonly #runningThen: { elements: Cell; object: AbstractObject }[] = [];
-  /** (#9943) Those that the file has as a text or an own name, which a key it does not spell can then be. */
-  readonly #givenKeys: Record<KeySource, Set<LeadingKey>> = { text: new Set(), "JSON text": new Set() };
-  readonly #keyGiven = new Fact(this.growth);
-  /** (#9591) A function of the language gets a key that the file does not spell: no guard is in there. */
-  #hasUnguardedKeys = false;
-  /** (#10163) Only then does a key count that a JSON text has. */
-  #parsesJson = false;
+  readonly leadingKeys: LeadingKeys;
   readonly #cells = new Map<object, Map<string, Cell>>();
   readonly #objects = new Map<object | string, Map<string, AbstractObject>>();
 
@@ -135,6 +129,7 @@ export class ProgramFlow implements Machine {
     readonly audit?: Audit,
   ) {
     this.clock = new Clock(modules.sources, modules.isUnordered);
+    this.leadingKeys = new LeadingKeys(this.growth, limit, !audit, guardsKeys);
     this.conversions = new Conversions(this, modules.sources);
     this.at = source;
     this.outside = new Outside(this, source, refine);
@@ -199,7 +194,7 @@ export class ProgramFlow implements Machine {
   #canBePrototype(key: Key): boolean {
     if (key !== ANY) return false;
     if (this.audit) return this.audit.canLeadAway(key);
-    return this.isGiven("__proto__");
+    return this.leadingKeys.canBe("__proto__");
   }
 
   /** Whether an object can have a property `__proto__` of its own, got under a key that the file does not spell. */
@@ -207,37 +202,15 @@ export class ProgramFlow implements Machine {
     return this.guardsKeys || this.#canBePrototype(ANY);
   }
 
-  /** Whether a key that the file does not spell in the access can be this one. */
-  isGiven(key: LeadingKey): boolean {
-    this.#keyGiven.read();
-    if (this.guardsKeys && !this.#hasUnguardedKeys) return false;
-    return this.#givenKeys.text.has(key) || (this.#parsesJson && this.#givenKeys["JSON text"].has(key));
-  }
-
   /** A function of the language, or code outside, uses the key. */
   #noteUnguarded(key: Key): void {
-    if (key !== ANY || this.#hasUnguardedKeys) return;
-    this.#hasUnguardedKeys = true;
-    this.#keyGiven.changed();
-  }
-
-  giveKey(key: LeadingKey, source: KeySource): void {
-    const given = this.#givenKeys[source];
-    if (given.has(key)) return;
-    given.add(key);
-    this.#keyGiven.changed();
-  }
-
-  parseJson(): void {
-    if (this.#parsesJson) return;
-    this.#parsesJson = true;
-    if (this.#givenKeys["JSON text"].size > 0) this.#keyGiven.changed();
+    if (key === ANY) this.leadingKeys.useUnguarded();
   }
 
   /** The key of a property that an object gets itself: there `__proto__` is a name like any other. */
   ownKey(key: Key): Key {
     if (key !== "__proto__") return key;
-    this.giveKey(key, "text");
+    this.leadingKeys.give(key, "all");
     return ANY;
   }
 
@@ -318,6 +291,7 @@ export class ProgramFlow implements Machine {
       if (this.#canBePrototype(key)) found.add(this.#aboveUnspelled(type, at));
       if (typeof type !== "string" && this.audit?.listsReach)
         for (const holder of type.chain()) if (holder.isBuiltIn) this.audit.readBuiltIn(holder, key, at);
+      if (typeof key !== "string" || isIndexName(key)) this.leadingKeys.lose(only(type));
       if (key === ANY && this.audit?.tracksObjects) found.add(this.#underSymbols(type, at));
       const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent, accounted && new Set(accounted));
@@ -357,6 +331,16 @@ export class ProgramFlow implements Machine {
     if (typeof type !== "string") return join(type.prototypes, only("null"));
     const owner = PROTOTYPE_OWNERS[type];
     return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
+  }
+
+  /** (#9698) Whether reading `name` of the value, where that does not throw, can run a getter of the file. */
+  runsGetter(value: Known, name: string, at: ts.Node): boolean {
+    const present = [...value.types].filter((type) => !isNullish(type));
+    const holders = present.map((type) => (typeof type === "string" ? this.#above(type, at) : only(type)));
+    return (
+      value.open !== undefined ||
+      holders.some((each) => each.open !== undefined || objectsOf(each).some((holder) => holder.runsCode(name)))
+    );
   }
 
   /**
@@ -488,8 +472,10 @@ export class ProgramFlow implements Machine {
     audit?.iterating(value, at);
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
-      if (type === "string") values.push(this.#characters(at));
-      else if (typeof type === "string")
+      if (type === "string") {
+        values.push(this.#characters(at));
+        this.leadingKeys.lose(value);
+      } else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
         const iterable = only(type);
@@ -555,7 +541,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open(Reason.answer, at);
       // As in `globalThis.JSON.parse(text)`.
-      this.parseJson();
+      this.leadingKeys.parseJson();
       this.outside.call(selfOutside, args);
       this.outside.passTo(callee, join(selfOutside, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, selfOutside, args, at) : unknown));

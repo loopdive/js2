@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REGEXP_TEST_PROBES } from "../../shared/contracts/regexp-test-probes.js";
 import { moduleHelperOf } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { defaultPrototypeOfHelper } from "./default-prototype-family.js";
@@ -369,7 +370,7 @@ function valueUses(
         directUses(instr).forEach(countUse);
         if (
           instr.kind === "call" &&
-          irOrdinaryObjectCallableDeclaration(instr.target)?.feature === "js.object.try-regexp-test"
+          REGEXP_TEST_PROBES.has(irOrdinaryObjectCallableDeclaration(instr.target)?.feature ?? "")
         ) {
           const value = unwrapped(instr.args[1]!);
           subjects.add(value);

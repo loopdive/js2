@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { constructGeneral } from "../classes/general-constructions.js";
 import { spelledKey } from "../classes/general-uses.js";
 import {
   allocateSealedInstance,
@@ -627,17 +628,27 @@ export function dynamicStoreOperand(
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
   const sealed = cx.sealedSites?.construction(expr);
   if (sealed) return constructSealed(expr, sealed, cx);
-  const callee = constructCallee(expr, cx);
   const lower = (argument: ts.Expression) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "construct argument");
   const args = expr.arguments ?? [];
-  if (!hasSpreadArgument(expr)) {
-    const values = args.map(lower);
-    const made =
-      lowerRegExpFactory(expr, cx, callee, values) ??
-      cx.builder.emitDynConstruct(callee, values, holdsPrivateState(expr));
+  const kept = (made: IrValueId): IrValueId => {
     if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
     return made;
+  };
+  const general = cx.sealedSites?.generalConstruction(expr);
+  if (general)
+    return kept(
+      constructGeneral(cx.builder, general, args.map(lower), () =>
+        namedMemberRead(cx.builder, constructCallee(expr, cx), "prototype"),
+      ),
+    );
+  const callee = constructCallee(expr, cx);
+  if (!hasSpreadArgument(expr)) {
+    const values = args.map(lower);
+    return kept(
+      lowerRegExpFactory(expr, cx, callee, values) ??
+        cx.builder.emitDynConstruct(callee, values, holdsPrivateState(expr)),
+    );
   }
   if (!onPreparedDynamicLane(cx)) {
     throw new IrUnsupportedError(
@@ -789,6 +800,7 @@ export function lowerDynamicMemberCall(
   ) {
     const [argument] = expr.arguments;
     return lowerRegExpMethodCall(cx.builder, access.name.text, {
+      isPlain: access.name.text === "test" && cx.sealedSites?.callees.isPlainTest(access) === true,
       shared: () => cx.sharedRegExp(access.expression),
       receiver: evaluateReceiver,
       callee: (receiver) => dynamicMemberRead(access, receiver, cx),
@@ -1135,7 +1147,7 @@ export function nativeClosureCall(
   return callFunctionObject(builder, callee, receive(), args, prototypeMethod);
 }
 
-function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
+export function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
   const key = builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
   return builder.emitDynMemberGet(receiver, key);
 }

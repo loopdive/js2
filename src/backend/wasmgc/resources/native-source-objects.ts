@@ -670,7 +670,12 @@ const ROWS = {
   "js.object.try-regexp-test": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
-    body: (deps, tx) => regExpTestBody(deps, tx, literalKey(tx, deps)),
+    body: (deps, tx) => regExpTestBody(false, deps, tx, literalKey(tx, deps)),
+  },
+  "js.object.plain-regexp-test": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: REGEXP_MATCH_LITERALS,
+    body: (deps, tx) => regExpTestBody(true, deps, tx, literalKey(tx, deps)),
   },
   "js.object.regexp-start": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },

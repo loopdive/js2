@@ -403,6 +403,18 @@ function driverEnvironment(spec) {
     .join("");
 }
 
+/** Guest files have text only, so the driver itself makes those that need the right to be executed. */
+function driverExecutables(paths = []) {
+  if (!paths.length) return [];
+  return [
+    'import { mkdirSync, writeFileSync } from "node:fs";',
+    ...paths.flatMap((path) => [
+      `mkdirSync(${JSON.stringify(path.slice(0, path.lastIndexOf("/")))}, { recursive: true });`,
+      `writeFileSync(${JSON.stringify(path)}, "", { mode: 0o755 });`,
+    ]),
+  ];
+}
+
 /**
  * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
  * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
@@ -417,11 +429,14 @@ export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
   const params = arity === 2 ? "iterations, seed" : "iterations";
   const input = arity === 2 ? spec.dynamicSource : "__npmCompatStaticInput";
   const directory = packageSpecifier.slice(0, packageSpecifier.lastIndexOf("/") + 1);
-  const imports = spec.defaultImports
-    ? spec.defaultImports.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`).join("\n")
-    : `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`;
-  const processImport = spec.environment ? '\nimport process from "node:process";' : "";
-  return `${imports}${processImport}
+  const head = [
+    ...(spec.defaultImports?.map((name) => `import ${name} from ${JSON.stringify(directory + name + ".js")};`) ?? [
+      `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};`,
+    ]),
+    ...(spec.environment ? ['import process from "node:process";'] : []),
+    ...driverExecutables(spec.guestExecutables),
+  ];
+  return `${head.join("\n")}
 
 export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {${driverEnvironment(spec)}
   const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};

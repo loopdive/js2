@@ -11,7 +11,7 @@ class NodeTestResults extends HTMLElement {
       const rows = await response.json();
       const last = rows.at(-1);
       if (!last || !last.total) throw new Error("No measurements");
-      await customElements.whenDefined("trend-chart");
+      await Promise.all(["trend-chart", "node-module-rates"].map((name) => customElements.whenDefined(name)));
       this.show(rows, last);
     } catch {
       this.textContent = "Node.js test history is unavailable. ";
@@ -51,7 +51,8 @@ class NodeTestResults extends HTMLElement {
           <p class="scope"></p>
           <details><summary>Measurement history</summary><ol></ol></details>
         </div>
-      </div>`;
+      </div>
+      <node-module-rates></node-module-rates>`;
     const find = (selector) => root.querySelector(selector);
     const count = last.passed + " of " + last.total + " test files passed";
     find("strong").textContent = percent(last).toFixed(1) + "% · " + count;
@@ -61,6 +62,9 @@ class NodeTestResults extends HTMLElement {
     gauge.setAttribute("fail", last.total - last.passed);
     gauge.setAttribute("total", last.total);
     gauge.setAttribute("aria-label", find("strong").textContent);
+
+    // Runs saved before the counts of each area were kept have none.
+    if (last.areas) find("node-module-rates").areas = last.areas;
 
     // Keep incompatible samples in the log, outside the plotted series.
     const series = rows.filter((row) => row.node === last.node && row.every === last.every && row.total === last.total);
