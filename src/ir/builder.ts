@@ -835,9 +835,9 @@ export class IrFunctionBuilder {
     return this.produce(this.#onDynamic({ kind: "dyn.string_carrier", value }), irString);
   }
 
-  /** #7106 S3a — `new callee(...args)` over dynamic carriers; result dynamic. */
-  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[]): IrValueId {
-    return this.produce(this.#onDynamic({ kind: "dyn.construct", callee, args: [...args] }), irDynamic());
+  emitDynConstruct(callee: IrValueId, args: readonly IrValueId[], privateKeys = false): IrValueId {
+    const hint = privateKeys ? { privateKeys: true as const } : {};
+    return this.produce(this.#onDynamic({ kind: "dyn.construct", callee, args: [...args], ...hint }), irDynamic());
   }
 
   /**

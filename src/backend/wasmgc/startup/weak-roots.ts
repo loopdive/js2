@@ -27,6 +27,18 @@ function referent(type: ObjectType | undefined, field: number): number | undefin
   return t?.kind === "ref_null" ? t.typeIdx : undefined;
 }
 
+/** An instance map may already have entries on live keys. Keep its token, even behind other private fields. */
+function hasToken(heap: StartedHeap, object: number, list: number): boolean {
+  let link = heap.objects[object]!.values[list];
+  while (link?.kind === "object") {
+    const fields = heap.objects[link.object]!.values;
+    const owner = fields[PRIVATE_NODE_FIELD.key];
+    if (owner?.kind === "object" && owner.object === object) return true;
+    link = fields[PRIVATE_NODE_FIELD.next];
+  }
+  return false;
+}
+
 /** The first field of a node in [[PrivateElements]] is the class key. Its fields are a property-entry array. */
 export function markWeakRoots({ heap, types, globals }: Pick<Loaded, "heap" | "types" | "globals">): Instr[] {
   const candidates = new Map<number, { type: number; list: number; node: number; table: number; entry: number }>();
@@ -62,7 +74,7 @@ export function markWeakRoots({ heap, types, globals }: Pick<Loaded, "heap" | "t
     const entry = referent(types.get(table), 0);
     if (entry === undefined) continue;
     const record = types.get(entry);
-    if (record?.kind !== "struct" || record.slots.length !== 6) continue;
+    if (record?.kind !== "struct" || record.slots.length !== 6 || hasToken(heap, object, list)) continue;
     candidates.set(object, { type, list, node, table, entry });
   }
   if (!candidates.size) return [];
