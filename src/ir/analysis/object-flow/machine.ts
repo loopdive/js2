@@ -68,6 +68,15 @@ export interface Machine {
   readonly conversions: Pick<Conversions, "addOperands" | "answersAs" | "giveTexts">;
   readonly outside: Pick<
     Outside,
-    "anything" | "call" | "changed" | "has" | "keepsBuiltIns" | "leaves" | "touch" | "handOutLoose" | "mayStore"
+    | "anything"
+    | "call"
+    | "changed"
+    | "has"
+    | "keepsBuiltIns"
+    | "leaves"
+    | "read"
+    | "touch"
+    | "handOutLoose"
+    | "mayStore"
   >;
 }
