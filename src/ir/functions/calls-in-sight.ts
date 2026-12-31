@@ -5,13 +5,12 @@ import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../.
 import { aliasedSymbol, exportedValues } from "../../shared/aliased-symbol.js";
 import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
-import { sourceMayTakeScriptFunction, sourceNamesMember } from "../../shared/intrinsic-prototype-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { ambiguousDeclarations } from "../analysis/object-flow/source-index.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
-import { leavesBuiltIns } from "../realm-library/program-parts.js";
+import { mayReachScriptBinding } from "../realm-library/program-parts.js";
 
 export type NamedFunction = ts.FunctionDeclaration & { readonly name: ts.Identifier; readonly body: ts.Block };
 
@@ -153,12 +152,8 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
  * value there, also in strict code, and a value takes no typed parameter.
  */
 function isClosedInScript(fn: NamedFunction, sources: readonly ts.SourceFile[]): boolean {
-  return !readsAmbientThisGlobal(fn) && !sources.some((source) => mayTake(source, fn.name.text));
+  return !readsAmbientThisGlobal(fn) && !mayReachScriptBinding(sources, fn.name.text);
 }
-
-/** (#10137) A library with a stored proof takes only what it names. */
-const mayTake = (source: ts.SourceFile, name: string): boolean =>
-  leavesBuiltIns(source) ? sourceNamesMember(source, name) : sourceMayTakeScriptFunction(source, name);
 
 const misreadsBlockFunction = (checker: ts.TypeChecker, script: ts.SourceFile): boolean =>
   hidesNameByBlockFunction(

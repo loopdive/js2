@@ -77,6 +77,8 @@ interface PrototypeUse {
   readonly globalObjectEscapes: ts.Node[];
   /** The same names have a use other than as the operand of `typeof`. */
   namesGlobalObject: boolean;
+  /** A member of the global object is read that gives the object back: `this.valueOf()`, `globalThis.globalThis`. */
+  readsGlobalObjectBack: boolean;
   /**
    * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
    * run.
@@ -249,13 +251,13 @@ export const sourceNamesMember = (sourceFile: ts.SourceFile, name: string): bool
   prototypeUse(sourceFile).memberNames.has(name);
 
 /**
- * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
- * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
- * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
+ * (#9417) Whether the source may reach a script's binding `name` other than by that identifier: by code it does not
+ * spell, or as a property of the global object, by a member of that name or a computed one.
  */
-export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
-  const { globalObjectEscapes } = prototypeUse(sourceFile);
-  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes.length > 0 || sourceNamesMember(sourceFile, name);
+export function sourceMayReachScriptBinding(sourceFile: ts.SourceFile, name: string): boolean {
+  const { globalObjectEscapes, readsGlobalObjectBack } = prototypeUse(sourceFile);
+  const isHandedOn = globalObjectEscapes.length > 0 || readsGlobalObjectBack;
+  return isHandedOn || sourceRunsDynamicCode(sourceFile) || sourceNamesMember(sourceFile, name);
 }
 
 /**
@@ -407,6 +409,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       reflective: [],
       globalObjectEscapes: [],
       namesGlobalObject: false,
+      readsGlobalObjectBack: false,
       dynamicCodeReferences: [],
       computedGlobalReads: [],
       unspelledWrite: false,
@@ -458,6 +461,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         const reference = node as ts.Expression;
         if (!isInertIntrinsicUse(reference)) found.globalObjectEscapes.push(node);
         found.namesGlobalObject ||= !ts.isTypeOfExpression(outermost(reference).parent);
+        found.readsGlobalObjectBack ||= isReadBack(reference);
       }
       const written = writtenName(node);
       if (written !== undefined) {
@@ -630,6 +634,17 @@ export function isInertIntrinsicUse(reference: ts.Expression): boolean {
     return (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) && key.text !== "prototype";
   }
   return isOperandUse(user);
+}
+
+/** Whether the member read off the global object `reference` can be, or answer, that object. */
+function isReadBack(reference: ts.Expression): boolean {
+  const user = outermost(reference).parent;
+  const name = ts.isPropertyAccessExpression(user)
+    ? user.name.text
+    : ts.isElementAccessExpression(user) && ts.isStringLiteralLike(user.argumentExpression)
+      ? user.argumentExpression.text
+      : undefined;
+  return name === "valueOf" || (name !== undefined && GLOBAL_OBJECT_NAMES.has(name));
 }
 
 /** A `typeof`, `instanceof` or equality operand. */

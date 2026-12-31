@@ -17,7 +17,7 @@ import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.
 import { isArray, isNumber, type Known, onlyHolds } from "../analysis/object-flow/known.js";
 import { INDEX } from "../analysis/object-flow/objects.js";
 import { type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
-import { isInitializedInModule, preparedOtherWrites } from "../modules/module-binding-script-var.js";
+import { initializedVariables, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { isLibrarySource, leavesBuiltIns } from "../realm-library/program-parts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
@@ -39,14 +39,17 @@ import { type TypedArrayFlow, type TypedArrayGroup, typedArrayFlow } from "./typ
  * Every read of the variable finds the value of its initializer or throws. Asked before the program has its types, so
  * that a function's own `var` counts as one that may be read too early.
  */
-export function keepsInitializer(variable: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
-  return (
+export function initializerKeepers(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+): (variable: ts.VariableDeclaration) => boolean {
+  const isInitializedAtTop = initializedVariables(checker, sources);
+  return (variable) =>
     ts.isIdentifier(variable.name) &&
     (enclosingFunction(variable)
       ? isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList)
-      : isInitializedInModule(variable, checker)) &&
-    preparedOtherWrites(checker, variable.name)?.length === 0
-  );
+      : isInitializedAtTop(variable)) &&
+    preparedOtherWrites(checker, variable.name)?.length === 0;
 }
 
 /** The typed arrays that only variables and functions whose calls are all in sight hold: `typed-array-vectors.ts` picks from them. */
@@ -60,7 +63,7 @@ export const typedArraysOfCalls = (
     calls: () => calls,
     declarationOf: (name) => declarationRead(checker, name),
     isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
-    keepsInitializer: (variable) => keepsInitializer(variable, checker),
+    keepsInitializer: initializerKeepers(checker, sources),
   });
 
 /** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
