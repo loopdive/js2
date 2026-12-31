@@ -63,13 +63,14 @@ runs on a machine with other load; V8 is Node 25):
 
 | Loop | WasmGC | linear | V8 |
 | --- | --- | --- | --- |
-| four bytes as one number, type unknown | 14.2 to 6.0 | 11.2 to LIN4 | 1.3 |
-| the same, a known `Uint8Array` | 3.4 to 0.82 | 3.4 to LINP | 1.3 |
+| four bytes as one number, type unknown | 14.2 to 6.0 | 11.2 to 7.5-9.8 | 1.3 |
+| the same, a known `Uint8Array` | 3.4 to 0.82 | 3.4 to 1.0-2.7 | 1.3 |
 | one byte by a function | 27.4 to 5.4 | 17.3 to 4.5 | 0.8 |
 | write four bytes | 16.1 to 6.5 | 12.0 to 6.3 | 1.4 |
 | is it a digit | 26.5 to 6.3 | 19.1 to 4.2 | 2.2 |
 
-Octane, Acorn: SPEED
+`check:speed` against main d307630f06: Acorn 32.1 to 31.8 ms (WasmGC) and 31.3 to 30.8 ms (linear), the same code for
+six Octane programs.
 
 test262: a sample of 241 files on arrays, typed arrays, loops and strings passes on the Prepared path.
 
