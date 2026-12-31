@@ -216,7 +216,9 @@ Options:
   --wit             Write the WIT interface alongside the binary.
   --wit-package <p> Set the WIT package (ns:name[@version]). Implies --wit.
   -v, --verbose     Accepted without effect
-  -O, --optimize    Run Binaryen wasm-opt optimizer (on by default at -O3)
+  -O, --optimize    Run Binaryen wasm-opt optimizer (on by default at -O3;
+                    in a native build only with --prefer fast or compact,
+                    or --train, because clang optimizes the program)
   -O1..-O4          Set optimization level (1-4)
   --no-optimize, -O0
                     Disable optimization, including native clang optimization.
@@ -317,15 +319,10 @@ let watOnly = false;
 let regExpLink: "static" | "separate" = "static";
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
 let hostBridge: "auto" | "off" = "auto";
-// #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
-// materially valuable, safe work the in-compiler passes don't (small-function
-// inlining, array.len-into-local, post-inline null-check cleanup, dead
-// convert/drop removal). Builds opt in by default at -O3; `--no-optimize`
-// restores raw output. Absence of binaryen/wasm-opt degrades gracefully to a
-// one-line note (optimize.ts), never a failure. The programmatic `compile()`
-// API keeps its opt-out default (no surprise behaviour change for library
-// users) — only the CLI flips.
-let optimize: boolean | 1 | 2 | 3 | 4 = 3;
+// (#1950) A build is optimized unless a flag says otherwise: wasm-opt inlines small functions and removes dead code that
+// the compiler leaves. Without wasm-opt there is a note (optimize.ts), never a failure. `compile()` of the API optimizes
+// only on request. Undefined: no flag, `compileOptions` below chooses.
+let optimize: boolean | 1 | 2 | 3 | 4 | undefined;
 let prefer: BuildPreference | undefined;
 let libraryLink: LibraryLink | undefined;
 let packageLink: PackageLink | undefined;
@@ -752,7 +749,8 @@ const compileOptions: CompileOptions = {
   ...(wasiVersion && { wasiVersion }),
   ...(wit && { wit }),
   emitWat: emitWat || watOnly,
-  optimize,
+  // (#10756) clang optimizes a native program. wasm-opt before it makes the build longer and few programs faster.
+  optimize: optimize ?? (native && !prefer && !trainingFile ? false : 3),
   ...(prefer ? { prefer } : {}),
   ...(optimizer ? { optimizer } : {}),
   ...(libraryLink ? { libraryLink } : {}),

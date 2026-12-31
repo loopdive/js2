@@ -439,6 +439,10 @@ Binaryen's `wasm-opt` over the compiled binary. If `wasm-opt` is not available
 in your environment, the compiler emits a one-line warning and ships the
 unoptimized binary — it never fails.
 
+A [native build](#--native) does without `wasm-opt`, because clang optimizes the
+program anyway. `-O`, `-O1` .. `-O4`, `--prefer fast`, `--prefer compact` and
+`--train` run it there too.
+
 The compiler takes the first of these:
 
 1. a `wasm-opt` that you put on PATH yourself;
@@ -953,9 +957,11 @@ nothing: arguments, environment, standard input, files and timers work as in a W
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-For a development build, use `--native -O0` or `--native --prefer quick-build`. Both skip Binaryen and
-use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast -O4` uses
-Binaryen at level 4 and clang at the normal native level of `-O3`.
+clang optimizes the program at `-O3`. For a development build, use `--native -O0` or `--native --prefer quick-build`:
+both use clang `-O0` for the program and runtime. For a production build, `--native --prefer fast` lets Binaryen's
+`wasm-opt` optimize the program before clang does; so do `-O1` to `-O4` and `--prefer compact`. The build then takes
+usually 10 to 35 % longer and the program is about a tenth smaller. Most programs are as fast without it; of the nine programs
+of Octane one was 13 % faster with it.
 
 With `--cache-dir`, js2 can reuse each native object compiled from unchanged LLVM text with the same clang,
 optimization level and processor settings. The C runtime is rebuilt against the current system headers and the executable

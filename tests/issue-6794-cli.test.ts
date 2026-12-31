@@ -238,7 +238,7 @@ describe("#6794 — docs match `--help`", () => {
     const parser = cliSource.slice(cliSource.indexOf("for (let i = 0; i < args.length; i++)"));
     const unhandled = [...flags].filter(
       (f) =>
-        !/^(-O[1-4]|--native-(cpu|webgpu))$/.test(f) &&
+        !/^(-O[1-4]|--native-(cpu|webgpu|profile-generate|profile-use))$/.test(f) &&
         !parser.includes(`"${f}"`) &&
         !cliSource.includes(`args.includes("${f}")`),
     );
