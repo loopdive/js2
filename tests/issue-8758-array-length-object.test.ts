@@ -36,6 +36,10 @@ describe("#8758 an array's length set to an object", () => {
     () =>
       agreesWithNode(
         `${TRY}
+  setLength({
+    valueOf: function () { out += "v"; return {}; },
+    toString: function () { out += "s"; return "2"; }
+  });
   setLength({ toString: function () { return "2"; } });
   setLength({ toString: function () { return {}; } });
   setLength({ toString: 1 });

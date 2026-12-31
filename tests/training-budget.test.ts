@@ -60,7 +60,9 @@ it("links the same initializer for both builds and trains the remaining function
     expect(obj.length).toBe(1);
     expect(readFileSync(join(work, obj[0]!)).byteLength).toBeGreaterThan(0);
     const profileFile = join(work, "training.profraw");
-    execFileSync(file, [], { env: { ...process.env, LLVM_PROFILE_FILE: profileFile } });
+    execFileSync(file, [], {
+      env: { ...process.env, LLVM_PROFILE_FILE: profileFile },
+    });
     return [profileFile];
   };
   for (const limit of [0, -1, 1.5, NaN]) expect(() => build(limit, train)).toThrow(/positive compiler budget/);
@@ -104,17 +106,29 @@ it("keeps an oversized callee out of a trained caller and an alias with its defi
 });
 
 it("imports direct callees within budget, leaving addresses and transitive calls as declarations", () => {
-  const wrapper = { head: "i32 @wrapper()", body: "  %n = call i32 @nested()\n  ret i32 %n" };
+  const nested = "  %n = call i32 @nested()\n  ret i32 %n";
   const small = new Map([
-    ["@wrapper", wrapper],
+    ["@wrapper", { head: "i32 @wrapper()", body: nested }],
+    [
+      "@long",
+      {
+        head: "i32 @long()",
+        body: "  %a = add i32 1, 1\n".repeat(80) + nested,
+      },
+    ],
     ["@nested", { head: "i32 @nested()", body: "  ret i32 1" }],
   ]);
   const declarations = new Map([["@nested", "declare hidden i32 @nested()"]]);
-  const imports = (calls: number) => importedBodies(small, new Map([["@wrapper", calls]]), new Set(), declarations);
-  expect(imports(1).get("@wrapper")).toContain("define available_externally hidden");
-  expect(imports(1).get("@nested")).toEqual(declarations.get("@nested"));
-  expect(imports(0).size).toBe(0);
-  expect(imports(65536).size).toBe(0);
+  const imports = (name: string, calls: number, tiny?: number) =>
+    importedBodies(small, new Map([[name, calls]]), new Set(), declarations, tiny);
+  expect(imports("@wrapper", 1).get("@wrapper")).toContain("define available_externally hidden");
+  expect(imports("@wrapper", 1).get("@nested")).toEqual(declarations.get("@nested"));
+  expect(imports("@wrapper", 0).size).toBe(0);
+  // (#10713) The copies of a longer body with a call are charged, those of a tiny one only where weights choose its sites.
+  expect(imports("@long", 1).has("@long")).toBe(true);
+  expect(imports("@long", 65536).size).toBe(0);
+  expect(imports("@wrapper", 65536).has("@wrapper")).toBe(true);
+  expect(imports("@wrapper", 65536, 0).size).toBe(0);
 });
 
 it("preserves ordinary output below the limit and reports oversized frames while training", async () => {

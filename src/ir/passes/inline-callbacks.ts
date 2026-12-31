@@ -19,11 +19,10 @@ import {
 import { closureSignatureEquals } from "../core/types.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-import { inlineBody, inlineIntoFunction } from "./inline-small.js";
+import { inlineBody, replaceCalls, type InlineBody } from "./inline-small.js";
 
-type Body = NonNullable<ReturnType<typeof inlineBody>>;
 type Units = ReadonlyMap<IrFunction["unitId"], IrFunction>;
-type Leaf = { creation: IrInstrClosureNew; body: Body };
+type Leaf = { creation: IrInstrClosureNew; body: InlineBody };
 
 function throughCarriers<T>(fn: IrFunction, values: Map<IrValueId, T>) {
   for (const copy of functionContents(fn).ofKind("coerce.to_externref")) {
@@ -35,7 +34,7 @@ function throughCarriers<T>(fn: IrFunction, values: Map<IrValueId, T>) {
 
 /** No entry protocol, arity adaptation or captured state. Every consumed argument
  * and the answer already have the dispatcher's carrier. */
-function leafBody(fn: IrFunction): Body | undefined {
+function leafBody(fn: IrFunction): InlineBody | undefined {
   const sub = fn.closureSubtype;
   if (
     sub?.parameters?.kind !== "fixed" ||
@@ -97,7 +96,7 @@ function forwardingBody(fn: IrFunction) {
   if (edges.length) return { body, edges };
 }
 
-type CopyPlan = { body: Body; creation?: IrInstrClosureNew };
+type CopyPlan = { body: InlineBody; creation?: IrInstrClosureNew };
 
 function copySites(
   fn: IrFunction,
@@ -107,34 +106,19 @@ function copySites(
   selected: Map<IrInstrCall, CopyPlan>,
 ) {
   if (!selected.size) return fn;
-  return inlineIntoFunction(
-    fn,
-    false,
-    units,
-    {
-      direct: (call) => {
-        const creation = selected.get(call)?.creation;
-        if (!creation) return;
-        return {
-          ...call,
-          target: creation.liftedFunc,
-          args: [creation.result!, ...call.args.slice(2, 2 + creation.signature.params.length)],
-        };
-      },
-      isHot: (call) => call.kind === "call" && selected.has(call),
-      isRare: () => false,
-      bodiesOf: (_, call) => {
-        const plan = call.kind === "call" ? selected.get(call) : undefined;
-        return plan ? [plan.body] : [];
-      },
-      foldOf: () => undefined,
-    },
-    replaced,
-    registry,
-  );
+  const direct = (call: IrInstrCall): IrInstrCall | undefined => {
+    const creation = selected.get(call)?.creation;
+    if (!creation) return;
+    return {
+      ...call,
+      target: creation.liftedFunc,
+      args: [creation.result!, ...call.args.slice(2, 2 + creation.signature.params.length)],
+    };
+  };
+  return replaceCalls(fn, units, (call) => selected.get(call)?.body, replaced, registry, direct);
 }
 
-function localLeaves(fn: IrFunction, units: Units, bodies: Map<IrFunction, Body | undefined>) {
+function localLeaves(fn: IrFunction, units: Units, bodies: Map<IrFunction, InlineBody | undefined>) {
   const leaves = new Map<IrValueId, Leaf>();
   for (const creation of functionContents(fn).ofKind("closure.new")) {
     const binding = creation.liftedFunc.binding;
@@ -162,7 +146,7 @@ function localLeaves(fn: IrFunction, units: Units, bodies: Map<IrFunction, Body 
 export function localCallbacks(functions: readonly IrFunction[], registry: AllocSiteRegistry) {
   const units = new Map(functions.map((fn) => [fn.unitId, fn]));
   const candidates = new Map<IrFunction, ReturnType<typeof forwardingBody>>();
-  const bodies = new Map<IrFunction, Body | undefined>();
+  const bodies = new Map<IrFunction, InlineBody | undefined>();
   const replaced: IrInstrCall[] = [];
   const callbacks = new Set<AllocSiteId>();
   const copied = mapArray(functions, (fn) => {

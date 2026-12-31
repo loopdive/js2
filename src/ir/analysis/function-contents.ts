@@ -6,6 +6,7 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import { ByFunction } from "./function-answers.js";
 
 type IrInstrOf<K extends IrInstr["kind"]> = Extract<IrInstr, { readonly kind: K }>;
 
@@ -85,7 +86,7 @@ class Contents implements FunctionContents {
 }
 
 // A pass answers a new function where it changes one, as for `dominanceOf`: a changed function is another key.
-const known = new WeakMap<IrFunction, Contents>();
+const known = new ByFunction<Contents>();
 
 export function functionContents(fn: IrFunction): FunctionContents {
   const before = known.get(fn);
