@@ -5,34 +5,40 @@
  * only the reads of the struct are left, which `inline-small.ts` then finds small enough to copy.
  */
 import { instructionsUsing } from "../analysis/function-uses.js";
-import { definitionsOf } from "../analysis/value-ranges.js";
-import { irValueTypes } from "../analysis/value-types.js";
 import type { IrFunction, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { cleanUp } from "./clean-up.js";
-import { foldInstanceTests, type KnownClass, knownClassOf } from "./fold-instance-tests.js";
+import { foldInstanceTests, type KnownClass, type KnownParameters } from "./fold-instance-tests.js";
 
 export class InstanceVersions {
   readonly #versions = new Map<IrFunction, Map<string, IrFunction>>();
 
-  /** `callee` without the tests that the objects of `call` answer, or undefined where there are none. */
-  of(caller: IrFunction, call: IrInstrCall, callee: IrFunction): IrFunction | undefined {
+  /** `finish` is what else to do with a version whose parameters are known. */
+  constructor(private readonly finish = (version: IrFunction, _known: KnownParameters): IrFunction => version) {}
+
+  /** `callee` for arguments of the classes that `classOf` knows, or undefined where they tell it nothing. */
+  of(
+    call: IrInstrCall,
+    callee: IrFunction,
+    classOf: (value: IrValueId) => KnownClass | undefined,
+  ): IrFunction | undefined {
     const known = new Map<IrValueId, KnownClass>();
     const usersOf = instructionsUsing(callee);
     let key = "";
     for (const [index, { value }] of callee.params.entries()) {
-      const isTested = usersOf(value).some(({ kind }) => kind === "class.instanceof");
-      const given = isTested && knownClassOf(call.args[index]!, definitionsOf(caller), irValueTypes(caller));
+      const given = usersOf(value).length > 0 && classOf(call.args[index]!);
       if (!given) continue;
       known.set(value, given);
-      key += `${index} ${given.shape.classId} ${given.exact};`;
+      key += `${index} ${given.shape.classId} ${given.exact} ${given.isPresent};`;
     }
     if (known.size === 0) return undefined;
     let versions = this.#versions.get(callee);
     if (!versions) this.#versions.set(callee, (versions = new Map()));
     let version = versions.get(key);
     // No registry: the allocations that go here stay in the function itself.
-    if (!version)
-      versions.set(key, (version = cleanUp(foldInstanceTests(callee, known), { decidedBranches: "take-arm" })));
+    if (!version) {
+      version = this.finish(cleanUp(foldInstanceTests(callee, known), { decidedBranches: "take-arm" }), known);
+      versions.set(key, version);
+    }
     return version;
   }
 }

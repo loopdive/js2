@@ -2,17 +2,26 @@
 "use strict";
 /** Secret keys (`src/crypto/crypto_keys.cc`), and the classes below Node's `KeyObject` and `CryptoKey`. */
 const { library } = requireBuiltin;
-const { bytesOf, encoded, lacking } = library.internalBinding("crypto/bytes");
+const { bytesOf, encoded, failure, lacking } = library.internalBinding("crypto/bytes");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { fillRandomly } = library.internalBinding("cryptography/random");
 const { Job, kCryptoJobWebCrypto } = library.internalBinding("crypto/jobs");
 const [kKeyTypeSecret, kKeyTypePublic, kKeyTypePrivate] = [0, 1, 2];
 
+const kKeyFormatJWK = 2;
+
+/** The bytes of a secret key as a JSON Web Key. */
+function secretOfJwk({ kty, k }) {
+  if (kty !== "oct" || typeof k !== "string")
+    throw failure(new TypeError("Invalid JWK secret key format"), "ERR_CRYPTO_INVALID_JWK");
+  return new Uint8Array(bytesOf(k, "base64url"));
+}
+
 class KeyObjectHandle {
   secret;
-  init(type, data) {
+  init(type, data, format) {
     if (type !== kKeyTypeSecret) lacking("publicOrPrivateKeys");
-    this.secret = bytesOf(data).slice();
+    this.secret = format === kKeyFormatJWK ? secretOfJwk(data) : bytesOf(data).slice();
   }
   getKeyType() {
     return kKeyTypeSecret;

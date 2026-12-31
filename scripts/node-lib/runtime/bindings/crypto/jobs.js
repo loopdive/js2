@@ -3,6 +3,12 @@
 /** The work that Node gives to another thread (`CryptoJob` in `src/crypto/crypto_util.h`): here it has its turn at once. */
 const [kCryptoJobAsync, kCryptoJobSync, kCryptoJobWebCrypto] = [0, 1, 2];
 
+/** What WebCrypto says of any work that failed. */
+function refusal(cause) {
+  const text = "The operation failed for an operation-specific reason";
+  return requireBuiltin("internal/util").lazyDOMException(text, { name: "OperationError", cause });
+}
+
 class Job {
   #mode;
   #work;
@@ -24,7 +30,7 @@ class Job {
     const { complete } = requireBuiltin.library.internalBinding("timers");
     if (this.#mode === kCryptoJobAsync) return complete(() => this.ondone(...outcome));
     const [error, value] = outcome;
-    return new Promise((resolve, reject) => complete(() => (error ? reject(error) : resolve(value))));
+    return new Promise((resolve, reject) => complete(() => (error ? reject(refusal(error)) : resolve(value))));
   }
 }
 
