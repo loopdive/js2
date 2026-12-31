@@ -857,6 +857,7 @@ export interface IrFromAstResolver
   readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   readonly temporaryConstructions?: ReadonlySet<ts.Node>; // (#9568) `SealedFacts` in `classes/sealed-facts.ts`
   readonly becomesText?: (fn: ts.Node) => boolean; // (#9902) `ProgramObjectFacts` in `classes/sealed-program.ts`
+  oneRunHome?(name: string, body: ts.Node): ModuleBindingGlobal | undefined; // (#9658) `SealedProgram.oneRunHome`
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

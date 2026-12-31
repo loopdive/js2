@@ -22,6 +22,8 @@ export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
+export const holdsNumber = ({ kind }: FieldType): boolean => kind === "int32" || kind === "number";
+
 export interface Field {
   readonly name: string;
   /** Holds what a read gives before the first store too. */
@@ -79,7 +81,7 @@ export const fieldNames = (object: AbstractObject): readonly string[] | undefine
 /** The accessors that every instance finds under `name` on its prototypes from the start. */
 export function accessorsAbove(instance: AbstractObject, name: string): OnlyAccessors | undefined {
   const holder = settledPrototypes(instance, name)?.find((above) => above.offers(name));
-  return holder && holder.accessorsSince(name) < instance.born ? holder.onlyAccessors(name) : undefined;
+  return holder?.isDefinedBefore(name, instance.born) ? holder.onlyAccessors(name) : undefined;
 }
 
 /**

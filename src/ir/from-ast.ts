@@ -48,7 +48,7 @@ import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backwa
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
 import { emitCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
 import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
-import { armHint, armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { armHint, armOnCarrier, joinArms, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import {
   bufferInteger,
   isPresentBufferInteger,
@@ -229,6 +229,7 @@ import {
 import { bindParameter, declareEmptyLocal, declareSealedLocal, orDefault, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import {
+  absenceTest,
   boxed,
   boxedLater,
   emptyContent,
@@ -1533,7 +1534,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
   const { declarations, parameters, names, apart } = hoisting.functionEntry(body, cx.resolver, cx.checker!);
   for (const [name, storage] of names) {
     if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
-    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    const home = cx.resolver?.oneRunHome?.(name, body);
+    if (home) cx.builder.emitGlobalSet(home.globalRef, cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+    else if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindHoistedSlot(name, body, cx);
   }
   bindSharedParameters(parametersOf(body.parent as VarScope), cx);
@@ -1620,8 +1623,11 @@ function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], c
       declaration.name!,
       functionObjectLoweringHost(cx),
     );
-    const binding = cx.scope.get(declaration.name!.text);
-    if (binding?.kind === "mappedParameter") argumentObject.writeParameter(binding.cell, value, cx.builder);
+    const { text } = declaration.name!;
+    const home = cx.resolver?.oneRunHome?.(text, declaration.parent);
+    const binding = cx.scope.get(text);
+    if (home) cx.builder.emitGlobalSet(home.globalRef, value);
+    else if (binding?.kind === "mappedParameter") argumentObject.writeParameter(binding.cell, value, cx.builder);
     else cx.builder.emitRefCellSet((binding as { readonly value: IrValueId }).value, value);
   }
 }
@@ -9236,7 +9242,7 @@ function lowerCarrierCompound(
       { source: lhs, value: old },
       { source: rhs, lower: store },
     ] as const;
-    return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost) };
+    return { old, updated: selectShortCircuit(logical, ...operands, cx, shortCircuitHost, false) };
   }
   const old = reference.read();
   const step =
@@ -12154,7 +12160,7 @@ function lowerLogicalIdentifierAssignment(
   const old = { source: id, value: lowerExpr(id, cx, irDynamic()) };
   if (classifyIdentifierRead(id, cx).kind === "unresolvable-read") return old.value;
   const assignment = { source: rhs, lower: (arm: LowerCtx) => lowerIdentifierAssignment(id, rhs, arm) };
-  return selectShortCircuit(op, old, assignment, cx, shortCircuitHost);
+  return selectShortCircuit(op, old, assignment, cx, shortCircuitHost, false);
 }
 
 /** Store and return `<id> <op>= <expr>` through the existing binary producers.
@@ -12785,14 +12791,11 @@ function lowerConditionalBranches(
         demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
     ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
-  return cx.builder.emitIfElse({
-    cond,
-    then: thenBody,
-    thenValue: whenTrue,
-    else: elseBody,
-    elseValue: whenFalse,
-    resultType: joined,
-  });
+  const arms = [
+    { body: thenBody, value: whenTrue },
+    { body: elseBody, value: whenFalse },
+  ] as const;
+  return joinArms(cx.builder, cond, arms, joined, cx.resolver?.sealedSites?.joinStorage(expr));
 }
 
 function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: IrType): IrValueId {
@@ -13549,7 +13552,11 @@ function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueI
   const { right } = expr;
   const left = peelParensExpr(expr.left);
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
-  if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
+  if (ts.isPropertyAccessExpression(left)) {
+    const value = lowerPropertyAssignment(expr, cx);
+    cx.resolver?.sealedSites?.forget(left, cx.builder);
+    return value;
+  }
   if (ts.isElementAccessExpression(left))
     return storeWithScan(left, right, cx, lowerElementStore, boxDynamicStoreOperand);
   if (isAssignmentPattern(left)) {
@@ -14165,7 +14172,8 @@ function lowerShortCircuit(
   }
   const left = { source: expr.left, value: lowerExpr(expr.left, cx, irDynamic()) };
   const right = { source: expr.right, lower: (arm: LowerCtx) => lowerExpr(expr.right, arm, irDynamic()) };
-  return selectShortCircuit(op, left, right, cx, shortCircuitHost, booleanPosition);
+  const held = booleanPosition ? undefined : cx.resolver?.sealedSites?.joinStorage(expr);
+  return selectShortCircuit(op, left, right, cx, shortCircuitHost, booleanPosition, held);
 }
 
 const shortCircuitHost: ShortCircuitHost<LowerCtx> = {
@@ -14253,7 +14261,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // more precise than boxing `undefined` into the carrier + the general
   // helper). Only strict ops reach here (`isStrictEq`/`isStrictNeq` gate).
   if (t.kind === "dynamic") {
-    const flag = cx.builder.emitTagTest(v, JS_TAG_IDS.Undefined);
+    const flag = absenceTest(cx.builder, v, "undefined") ?? cx.builder.emitTagTest(v, JS_TAG_IDS.Undefined);
     return isStrictNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag;
   }
   const tv = asVal(t);
@@ -14361,7 +14369,7 @@ function tryFoldNullCompare(
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
   const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  const nullish = isStrictEqualityOperator(op) ? undefined : nullishTest(cx.builder, v);
+  const nullish = isStrictEqualityOperator(op) ? absenceTest(cx.builder, v, "null") : nullishTest(cx.builder, v);
   if (nullish !== undefined) return { result: isNeq ? cx.builder.emitUnary("i32.eqz", nullish, IR_BOOL) : nullish };
   if (!nullComparisonFolds(op, family)) return { operand: other, lowered: v };
   if (family === "dynamic" || family === "externref") {

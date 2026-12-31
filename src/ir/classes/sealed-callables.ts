@@ -27,6 +27,7 @@ import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-la
 import { onlyNamesParts, passedAs, spelledName } from "../analysis/object-flow/pattern-parts.js";
 import { isSuperCall } from "../objects/super-syntax.js";
 import { useOfClass } from "./local-classes.js";
+import { isScopeOfOneRun } from "./names-of-one-run.js";
 import type { SealedCall } from "./sealed-invocations.js";
 import type { PrivateNames } from "./sealed-private-names.js";
 
@@ -322,9 +323,9 @@ function hasPlainDefault(
   return nodesOf(initializer, needsMore).length === 0;
 }
 
-/** Whether the code uses no name that belongs to the function alone, as that of a function expression, and no call makes it. */
+/** Whether the code uses no name that belongs to the function alone, as that of a function expression, and no call around makes it. */
 const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction => {
-  if (!api.isFunctionExpression(fn)) return api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
+  if (!api.isFunctionExpression(fn)) return api.isFunctionDeclaration(fn) && !!fn.body && isScopeOfOneRun(fn.parent);
   const { name, parameters, body } = fn;
   return (
     !name || [...parameters, body].every((code) => nodesOf(code, (node) => refersTo(node, name.text)).length === 0)

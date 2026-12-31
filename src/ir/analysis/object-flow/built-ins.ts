@@ -37,6 +37,7 @@ import {
   type Arguments,
   argumentsFrom,
   canMeet,
+  canNameSlot,
   type Cell,
   type Code,
   INDEX,
@@ -55,13 +56,13 @@ import { holdsNumbers, isBuffer } from "./built-ins/buffers-and-views.js";
 import { COLLECTIONS } from "./built-ins/collections.js";
 import { type Constructor, constructorAt } from "./built-ins/constructors.js";
 import { ERROR_KINDS, ERRORS, fillThrown } from "./built-ins/errors.js";
-import { OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
+import { keysOf, OBJECTS_AND_FUNCTIONS } from "./built-ins/objects-and-functions.js";
 import { RESULTS } from "./built-ins/primitive-results.js";
 import { PROMISES } from "./built-ins/promises.js";
 import { Runs } from "./built-ins/runs.js";
 import { regExpFlags, STRINGS } from "./built-ins/strings.js";
 import { TYPED_ARRAYS } from "./built-ins/typed-arrays.js";
-import { convertedBy, joinedBy } from "./conversions.js";
+import { accessedBy, convertedBy, joinedBy } from "./conversions.js";
 import { asOfArray, engineIterator, engineProperties, engineProperty, isEngineFunction } from "./engine-properties.js";
 import { Fact } from "./facts.js";
 import { textOfNames } from "./listed-names.js";
@@ -70,22 +71,6 @@ import type { Machine } from "./machine.js";
 /** Functions whose result is made by the constructor they are called on, or by that of the object. */
 const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice|subarray)$|^(Shared)?ArrayBuffer\.prototype\.slice$|^Promise\.(?!prototype\.catch)/;
-
-/**
- * (#9878) They ask for keys, descriptors and prototypes, which runs no getter or setter of what they get. The rows of
- * those that take a descriptor read it themselves, and what `call` calls is a call of its own.
- */
-const RUNS_NO_ACCESSOR: ReadonlySet<string> = new Set([
-  "Function.prototype.call",
-  ...["defineProperty", "getOwnPropertyDescriptor", "getPrototypeOf", "isExtensible"].flatMap((name) => [
-    `Object.${name}`,
-    `Reflect.${name}`,
-  ]),
-  ...["defineProperties", "getOwnPropertyNames", "getOwnPropertySymbols", "hasOwn", "keys"].map(
-    (name) => `Object.${name}`,
-  ),
-  ...["hasOwnProperty", "propertyIsEnumerable"].map((name) => `Object.prototype.${name}`),
-]);
 
 /** Begins the path of the function behind an accessor. */
 const GETTER = "get ";
@@ -595,7 +580,7 @@ export class BuiltIns {
       return path === "RegExp" ? join(object, only(...given)) : object;
     }
     const { outside } = this.machine;
-    if (!RUNS_NO_ACCESSOR.has(path)) outside.touch(join(self, argumentsFrom(args, 0)));
+    outside.touch(accessedBy(path, self, args));
     // The console can be the library's, which runs methods and accessors of all that it prints.
     if (outside.mayStore && path.startsWith("console.")) outside.call(NONE, args);
     this.#convert(path, self, args, at);
@@ -635,8 +620,23 @@ export class BuiltIns {
   }
 
   #convert(path: string, self: Known, args: Arguments, at: ts.Node): void {
-    this.machine.convert(convertedBy(path, self, args), `use by the built-in ${path}`, at, path);
+    const reason = `use by the built-in ${path}`;
+    if (this.#isPlainDefinition(path, self, args, at)) this.machine.list(argumentsFrom(args, 1), reason, at);
+    else this.machine.convert(convertedBy(path, self, args), reason, at, path);
     this.machine.conversions.addOperands(joinedBy(path, self));
+  }
+
+  /**
+   * (#9702) Whether it only defines properties that the file names, of objects that have no others by themselves. What
+   * it takes out of the descriptor becomes a property, and no text or number.
+   */
+  #isPlainDefinition(path: string, self: Known, args: Arguments, at: ts.Node): boolean {
+    if (path !== "Object.defineProperty") return false;
+    const isPlain = ({ code, isIterable, isBuiltIn }: AbstractObject): boolean => !code && !isIterable && !isBuiltIn;
+    return (
+      keysOf(path, { self, args, at, in: this }, 1).every((key) => typeof key === "string" && canNameSlot(key)) &&
+      objectsOf(argument(args, 0)).every(isPlain)
+    );
   }
 
   /** A typed array does what an array does, where no table has another row for it. */

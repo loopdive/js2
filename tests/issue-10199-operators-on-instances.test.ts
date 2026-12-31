@@ -94,14 +94,9 @@ describe("#10199 an operator on an instance", () => {
       `out.push(p + 1, p < 4);`,
       `Object.defineProperty(P.prototype, "toString", { get: function () { log.push("g" + this.x); return function () { return "" + this.y; }; } });`,
     ),
-    "a getter of a class": program(`out.push(p + 1, p < 4);`, "").replace(
-      /function P[\s\S]*?this\.y; \};/,
-      `class P {
-  constructor(x, y) { this.x = x; this.y = y; }
-  get valueOf() { log.push("g" + this.x); return function () { return this.y; }; }
-  sum() { return this.x + this.y; }
-}`,
-    ),
+    "a getter of its class": `class A { get valueOf() { var x = this.x; return function () { return x; }; } }
+      class P extends A { constructor(x) { super(); this.x = x; } }
+      function test() { var p = new P(3); return "" + (p + 1) + (p < 4); }`,
     "a method of its own": program(
       `if (p && p.x) p.toString = function () { return "own"; }; out.push(p + 1, p < 4);`,
       TEXT,

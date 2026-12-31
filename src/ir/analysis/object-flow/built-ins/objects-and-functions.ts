@@ -7,6 +7,7 @@ import {
   BOOLEAN,
   From,
   isNothing,
+  isNullish,
   join,
   type Known,
   NONE,
@@ -36,11 +37,13 @@ import {
 import { sharedIn } from "../provenance.js";
 import { type Call, first, type Row } from "./calls.js";
 
+const ACCESSORS: readonly Accessor[] = ["get", "set"];
+
 /** Runs `row` for each key that the second argument can spell. */
 const forKeys = (path: string, call: Call, run: (key: Key) => void): void => keysOf(path, call, 1).forEach(run);
 
 /** The keys that an argument can spell. */
-const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
+export const keysOf = (path: string, call: Call, index: number): readonly Key[] =>
   call.in.keysAt(call.in.isCalledDirectly(path, call) ? call.at : undefined, index, argument(call.args, index));
 
 /** A property of the first argument; the guard of an audit does not stand between a built-in function and another. */
@@ -54,52 +57,53 @@ function property(call: Call, key: Key, self?: Known): Known {
   );
 }
 
-/** The property that a define gives `target`, and certainly has given it from the moment `since` on. */
+/** The property that a define gives `target`. By `moment`, that is there for certain, should it be an accessor. */
 interface Defined {
   readonly target: Known;
   readonly key: Key;
-  readonly since: number;
+  readonly moment: number;
 }
 
-/** They throw where they cannot define the property. */
+/** They throw where they cannot define the property. `Reflect.defineProperty` does not. */
 const DEFINES = ["Object.defineProperty", "Object.defineProperties", "Object.create"] as const;
 
-/** (#9698) The moment from which on what the call defines is certainly there: for one object, by the start-up code. */
-function definedSince({ at, in: { machine } }: Call, target: Known): number {
-  const { clock, functions } = machine;
-  const isDefine = DEFINES.some((path) => functions.isOnlyCallee(at, path));
-  return isDefine && oneObject(present(target)) && functions.runsAtStart(at) ? clock.stores : AFTER_THE_FILE;
+/** When the call has defined what it defines for certain, in one object. */
+function momentOf({ at, in: { machine } }: Call, target: Known): number {
+  const isDefine = DEFINES.some((path) => machine.functions.isOnlyCallee(at, path));
+  const isCertain = isDefine && oneObject(present(target)) && machine.runByStartUp(at) === "certain";
+  return isCertain ? machine.clock.stores : AFTER_THE_FILE;
 }
 
 const offersAbove = (object: AbstractObject, name: string): boolean =>
   [...object.chain()].some((each) => each.offers(name));
 
-function defineProperty({ at, in: { machine } }: Call, { target, key, since }: Defined, descriptor: Known): void {
+function defineProperty({ at, in: { machine } }: Call, { target, key, moment }: Defined, descriptor: Known): void {
   // A getter of the descriptor runs.
   for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.define(target, key, machine.stored(descriptor, "value", at));
+  const given = ACCESSORS.map((accessor) => machine.read(descriptor, accessor, at));
+  // `undefined` takes away the accessor that was there.
+  const named = given.filter((_, index) => objectsOf(descriptor).some((each) => offersAbove(each, ACCESSORS[index]!)));
+  const isCertain = named.length > 0 && !named.some(({ types, open }) => open || [...types].some(isNullish));
   for (const object of machine.outside.changed(target, key))
-    typeof key === "string" ? object.fix(key) : object.freeze();
-  for (const accessor of ["get", "set"] as const) {
-    const fn = machine.read(descriptor, accessor, at);
-    const own = present(fn);
-    // One that the descriptor does not name stays as it is. `undefined` takes it away.
-    if (isNothing(own) && !objectsOf(descriptor).some((each) => offersAbove(each, accessor))) continue;
-    const isCertain = !fn.open && own.types.size === fn.types.size;
-    machine.defineAccessor(target, key, accessor, own, at, isCertain ? since : AFTER_THE_FILE);
-  }
+    if (typeof key !== "string") object.freeze();
+    else {
+      object.fix(key);
+      object.definesItself(key, isCertain ? moment : AFTER_THE_FILE);
+    }
+  ACCESSORS.forEach((accessor, index) => machine.defineAccessor(target, key, accessor, present(given[index]!), at));
 }
 
 function defineAll(call: Call, target: Known, descriptors: Known): void {
-  const since = definedSince(call, target);
+  const moment = momentOf(call, target);
   const one = oneObject(descriptors);
   for (const object of objectsOf(descriptors))
     for (const key of call.in.keysFrom(object)) {
       const isCertain = object === one && typeof key === "string" && object.isAlways(key) && !object.isFixed(key);
-      const defined: Defined = { target, key, since: isCertain ? since : AFTER_THE_FILE };
+      const defined: Defined = { target, key, moment: isCertain ? moment : AFTER_THE_FILE };
       defineProperty(call, defined, call.in.machine.read(only(object), key, call.at));
     }
-  if (descriptors.open) defineProperty(call, { target, key: ANY, since: AFTER_THE_FILE }, openPart(descriptors));
+  if (descriptors.open) defineProperty(call, { target, key: ANY, moment: AFTER_THE_FILE }, openPart(descriptors));
 }
 
 const defineOne =
@@ -108,8 +112,8 @@ const defineOne =
     const { machine } = call.in;
     const target = first(call);
     const keys = keysOf(path, call, 1);
-    const since = keys.length === 1 ? definedSince(call, target) : AFTER_THE_FILE;
-    for (const key of keys) defineProperty(call, { target, key: machine.ownKey(key), since }, argument(call.args, 2));
+    const moment = keys.length === 1 ? momentOf(call, target) : AFTER_THE_FILE;
+    for (const key of keys) defineProperty(call, { target, key: machine.ownKey(key), moment }, argument(call.args, 2));
     return result(call);
   };
 
@@ -117,8 +121,10 @@ const defineAccessor =
   (path: string, accessor: Accessor): Row =>
   (call) => {
     const { machine } = call.in;
-    for (const key of keysOf(path, call, 0))
+    for (const key of keysOf(path, call, 0)) {
       machine.defineAccessor(call.self, machine.ownKey(key), accessor, present(argument(call.args, 1)), call.at);
+      if (typeof key === "string") for (const object of objectsOf(call.self)) object.definesItself(key, AFTER_THE_FILE);
+    }
     return only("undefined");
   };
 
@@ -159,7 +165,7 @@ function descriptor(call: Call, keys: readonly Key[]): Known {
   machine.define(made, "value", join(...keys.map((key) => property(call, key))));
   const from = sharedIn(first(call)) ? From.reached : From.given;
   const getters = builtInGetters(call, keys);
-  for (const name of ["get", "set"] as const) {
+  for (const name of ACCESSORS) {
     const own = objectsOf(first(call)).map((object) => object.accessors(name));
     const others = (name === "get" && getters) || [open(`${name} of a descriptor`, call.at, from)];
     machine.define(made, name, join(...others, ...own));

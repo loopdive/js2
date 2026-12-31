@@ -38,7 +38,8 @@ import { Walk } from "./facts.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { CallContext, Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
-import { isAlwaysRunBy, isStoredAsPrototype, statementOf } from "./start-up.js";
+import { functionLikeReferencesOwnThis } from "../../../shared/body-references-own-this.js";
+import { isStoredAsPrototype } from "./start-up.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -209,7 +210,9 @@ export class Functions {
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
       ...this.flow.builtIns.functionShape(fn),
       prototype: this.flow.builtIns.prototype(kind),
-      code: isConstructor ? { call, construct: call, create, start } : { call },
+      code: isConstructor
+        ? { call, construct: call, create, start, ignoresThis: !functionLikeReferencesOwnThis(fn) }
+        : { call },
     });
     if (isConstructor) this.#givePrototype(fn, object);
     if (fn.asteriskToken) object.store("prototype", only(this.#generatorPrototype(fn, kind.startsWith("Async"))));
@@ -363,18 +366,6 @@ export class Functions {
 
   /** The call of the context runs its function, and once. */
   readonly isRunOnce = ({ fn, call }: CallContext): boolean => this.isOnlyCallee(call, fn);
-
-  /**
-   * Whether the start-up code evaluates `expression` once and for certain, or undefined where it never can: as all that
-   * a statement at the top of the file does, or one of a function that such a statement calls.
-   */
-  runsAtStart(expression: ts.Node): boolean | undefined {
-    const statement = statementOf(expression);
-    if (!statement || api.isSourceFile(statement.parent)) return statement && true;
-    const context = this.flow.contexts.at(expression);
-    if (!context?.statement || !isAlwaysRunBy(context.fn, statement)) return undefined;
-    return statementOf(context.call)?.parent === context.statement.parent && this.isRunOnce(context);
-  }
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {

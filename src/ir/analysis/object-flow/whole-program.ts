@@ -14,7 +14,7 @@ import type { ModuleExports } from "../../modules/module-export-resolution.js";
 import { TYPED_ARRAYS } from "../../dynamic/number-memory-allocations.js";
 import { libraryGlobals, ownSources } from "../../realm-library/program-parts.js";
 import { computedReadKey } from "../../realm/realm-member-writes.js";
-import { Audit, type Finding } from "./audit.js";
+import { Audit } from "./audit.js";
 import { AnalysisWork } from "./analysis-work.js";
 import { runsOnce } from "./contexts.js";
 import { GivenUp } from "./given-up.js";
@@ -77,9 +77,6 @@ export function programTypes(
 
 type Runnable = Required<Omit<WholeProgram, "prefer">> & { readonly sources: readonly ts.SourceFile[] };
 
-/** What code can do to the statics of `Object`, or let other code do. */
-const UNSTABLE: readonly Finding["kind"][] = ["change", "code", "pass"];
-
 /**
  * A computed key can expose a writer via an inherited constructor, even when no literal
  * spells either name. Only for candidate programs, run the stricter bounded audit before
@@ -90,7 +87,7 @@ function objectStaticUse(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   assumptions: Assumptions,
-): "absent" | "stable" | "unknown" | "undecided" {
+): "absent" | "stable" | "unknown" {
   // The value bridge uses Object.keys for the host. Only a use in the program can benefit from this audit.
   if (
     !sources.some(
@@ -99,10 +96,8 @@ function objectStaticUse(
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
-  const audit = new Audit(assumptions.guardsKeys, undefined, UNSTABLE);
-  if (knownTypesInTime(entry, checker, { ...assumptions, audit })) return "stable";
-  // (#9698) An audit that gives up has found no key that leads on, as in a program that does not ask for one.
-  return audit.findings.some(({ kind }) => UNSTABLE.includes(kind)) ? "unknown" : "undecided";
+  const audit = new Audit(assumptions.guardsKeys, undefined, ["change", "code", "pass"]);
+  return knownTypesInTime(entry, checker, { ...assumptions, audit }) ? "stable" : "unknown";
 }
 
 /** The analysis itself, which goes on where layouts turn out to be impossible, as the texts need its end. */
@@ -128,7 +123,8 @@ function lastRun(
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
-      if (statics === "unknown") state[0].leadingKeys.give("constructor", "all");
+      // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
+      if (statics === "unknown") state[0].leadingKeys.give("constructor", "open");
       hasLayouts &&= arePossible(...state);
       return true;
     };

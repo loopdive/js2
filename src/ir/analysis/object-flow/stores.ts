@@ -4,7 +4,7 @@
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
-import { topStatementOf } from "./clock.js";
+import { AFTER_THE_FILE, topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
 import { isNullish, join, type Known, objectsOf, only, orDefault, present, UNDEFINED } from "./known.js";
 import { type Cell, type Key, oneObject } from "./objects.js";
@@ -58,14 +58,15 @@ export class Stores {
   /** What the start-up code makes certain of `target`, or undefined where the code there never does. */
   #certaintyOf(target: ts.Node): Certainty | false | undefined {
     if (storeWhereMissing(topStatementOf(target))?.target === target) return "present";
-    return this.evaluation.flow.functions.runsAtStart(target) && "stored";
+    const run = this.evaluation.flow.runByStartUp(target);
+    return run === "elsewhere" ? undefined : run === "certain" && "stored";
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
     this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
-      for (const object of objectsOf(into)) object.definesItself(key);
+      for (const object of objectsOf(into)) object.definesItself(key, AFTER_THE_FILE);
   }
 
   /** A store through `super` goes into `this`. */

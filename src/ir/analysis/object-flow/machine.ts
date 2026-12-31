@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) What the functions of the language, as `built-ins.ts` and its tables describe them, can do to a program.
+import type { StartUpRun } from "./start-up.js";
 import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
@@ -17,7 +18,7 @@ import type { Outside } from "./outside.js";
 export interface Machine {
   readonly growth: Growth;
   readonly clock: Clock;
-  readonly functions: Pick<Functions, "isOnlyCallee" | "runsAtStart">;
+  readonly functions: Pick<Functions, "isOnlyCallee">;
   cell(): Cell;
   /** A cell that `at` keeps from round to round; `role` tells those of one place apart. */
   cellAt(at: ts.Node, role: string): Cell;
@@ -34,8 +35,8 @@ export interface Machine {
   store(into: Known, key: Key, value: Known): void;
   /** The same for a property that the language itself creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void;
-  /** `since`: the moment from which on the objects certainly have it; without one, they never do for certain. */
-  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node, since?: number): void;
+  defineAccessor(into: Known, key: Key, accessor: Accessor, fn: Known, at: ts.Node): void;
+  runByStartUp(node: ts.Node): StartUpRun;
   ownKey(key: Key): Key;
   readonly leadingKeys: Pick<LeadingKeys, "apart" | "canBe" | "lose" | "ofText" | "parseJson">;
   remove(from: Known, key: Key): void;

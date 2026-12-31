@@ -4,10 +4,11 @@
 import type ts from "typescript";
 import { decoratorsOf, isClassConstructor } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
-import { AFTER_THE_FILE, WITH_THE_OBJECT } from "./clock.js";
+import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
 import type { Key } from "./objects.js";
+import { runsInOrder } from "./start-up.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
 
 /** `new Token(…)` gives a Token, where `Token` is a function or a variable that holds one. */
@@ -53,6 +54,7 @@ export class Definitions {
       if (!api.isBlock(fn.body)) return activation.result.add(this.evaluation.expression(fn.body));
       const { current } = contexts;
       if (current?.fn === fn && current.statement) clock.inOrder(fn.body.statements, current.turn, statement);
+      else if (runsInOrder(fn.body)) fn.body.statements.forEach(this.evaluation.statements.atTop);
       else statement(fn.body);
       if ((fn.flags & api.NodeFlags.HasImplicitReturn) !== 0) activation.result.add(UNDEFINED);
     });
@@ -128,10 +130,7 @@ export class Definitions {
   member(target: Known, keys: readonly Key[], member: FunctionNode): void {
     const fn = this.function(member);
     const accessor = api.isGetAccessor(member) ? "get" : api.isSetAccessor(member) ? "set" : undefined;
-    if (accessor) {
-      const since = keys.length === 1 ? WITH_THE_OBJECT : AFTER_THE_FILE;
-      for (const key of keys) this.evaluation.flow.defineAccessor(target, key, accessor, fn, member, since);
-    }
+    if (accessor) for (const key of keys) this.evaluation.flow.defineAccessor(target, key, accessor, fn, member);
     this.define(target, keys, accessor ? NONE : fn, accessor !== "set");
   }
 
@@ -142,7 +141,7 @@ export class Definitions {
     const isCertain = keys.length === 1;
     for (const object of objectsOf(target))
       for (const name of names) {
-        object.definesItself(name);
+        object.definesItself(name, isCertain ? BEFORE_THE_FILE : AFTER_THE_FILE);
         if (isAlways && isCertain) object.always(name);
       }
   }
