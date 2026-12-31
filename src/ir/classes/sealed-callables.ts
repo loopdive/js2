@@ -80,11 +80,6 @@ export interface SealedCallable {
 export interface Callables {
   /** The function, or the constructor of the class. */
   of(made: AbstractObject): SealedCallable | undefined;
-  /**
-   * (#9698) The same for a call that can go through the function object instead. That is faster where the code reads the
-   * fields of general objects through `this`: the backends remember where they are, but not in a body for direct calls.
-   */
-  forCall(made: AbstractObject): SealedCallable | undefined;
   /** What `super(…)` runs in the constructor of the class: "none" where no parent has code. */
   ofParent(made: AbstractObject): SealedCallable | "none" | undefined;
   /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
@@ -179,13 +174,7 @@ export function sealedCallables(
     }
     return found.get(made);
   };
-  const isGeneral = ({ fn }: SealedCallable): boolean =>
-    contexts.each(fn, () => objectsOf(functions.activation(fn).self)).some((selves) => !selves.every(code.isStruct));
-  const forCall = (made: AbstractObject): SealedCallable | undefined => {
-    const callable = of(made);
-    return callable?.self && !onlyFillsThis(callable.fn) && isGeneral(callable) ? undefined : callable;
-  };
-  return { of, forCall, ofParent, fieldsOf };
+  return { of, ofParent, fieldsOf };
 }
 
 /** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */
@@ -230,18 +219,6 @@ const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolea
 
 const readsThis = (fn: SealedFunction): boolean =>
   bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined || startsWithFields(fn);
-
-/** (#9698) Whether the code uses `this` for nothing but stores in its named properties. */
-const onlyFillsThis = (fn: SealedSource): boolean =>
-  ownNodesOf(fn, ({ kind }) => kind === api.SyntaxKind.ThisKeyword).every(({ parent }) => {
-    const { parent: store } = parent;
-    return (
-      api.isPropertyAccessExpression(parent) &&
-      api.isBinaryExpression(store) &&
-      store.left === parent &&
-      store.operatorToken.kind === api.SyntaxKind.EqualsToken
-    );
-  });
 
 /** (#9530) Whether the code of the class's fields runs before that of its constructor. */
 const startsWithFields = (fn: SealedFunction): boolean =>

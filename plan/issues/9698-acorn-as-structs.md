@@ -80,8 +80,7 @@ Each step left out alone, medians against the whole (14.1 and 14.9 ms):
 
 - `known-callees.ts` (new): the questions about a callee that several lowerings ask.
 - `calls-with-self.ts` (new): `f.call(self, …)` of a function of the program calls it.
-- A function runs directly although it has a name of its own that it does not use, and through its object where it reads
-  general objects through `this`, as the backends remember their layouts only there (`forCall`).
+- A function runs directly although it has a name of its own that it does not use.
 - `general-constructions.ts` (new): `new F(…)` runs F's code directly on a general object with F's prototype.
 - `typed-scan.ts` (new): the loops that `ascii-prefix-loop.ts` recognises, for a receiver that is a struct, as a loop over
   the characters in place. The facts replace the checks that the general scans make when they run. A call of the runtime
