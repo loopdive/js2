@@ -55,3 +55,32 @@ it("isolates edits in large LLVM inputs without changing unrelated objects", () 
   expect(next["program.ll"]).not.toContain("@f2()");
   expect(next["code-1.ll"]).toContain("@f2()");
 });
+
+it("offers short helper cycles across the entry boundary without copying the entry or larger callees", () => {
+  const helper = (name: string, text: string, length: number) => ({
+    head: `void @${name}()`,
+    body: (text + "\nret void").padEnd(length),
+  });
+  const result = commandSources({
+    functions: [
+      helper("prepare", "call void @other()", 3500),
+      helper("other", "call void @prepare()\ncall void @large()\ncall void @use(ptr @data0)", 1800),
+      helper("large", "call void @unrelated()", 3501),
+      helper("unrelated", "", 65000),
+      helper("entry", "call void @prepare()", 90),
+    ],
+    commandStart: 4,
+    variables: [{ name: "@data0", kind: "constant", type: "i32", value: "7" }],
+    start: ["call void @entry()"],
+    frame: (lines) => lines.join("\n"),
+  });
+  const entry = result["entry.ll"]!;
+  for (const name of ["prepare", "other"]) {
+    expect(entry.split(`define available_externally hidden void @${name}()`)).toHaveLength(2);
+    expect(result["program.ll"]).toContain(`define hidden void @${name}()`);
+  }
+  expect(entry).toContain("@data0 = external hidden constant i32");
+  expect(entry).toContain("declare hidden void @large()");
+  expect(entry).not.toContain("@unrelated");
+  expect(result["program.ll"]).toContain("declare hidden void @entry()");
+});

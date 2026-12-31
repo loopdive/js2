@@ -9,7 +9,7 @@ import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { asked, caught } from "./exception-values.js";
 import { fieldsOf, type IteratorValue } from "./iterators.js";
-import { isOwnCode } from "./library.js";
+import { goesOn } from "./library.js";
 import { lowerAs, lowerExpression } from "./lower-expression.js";
 import { eachStatement } from "./names.js";
 import type { ExpressionOf, Statement } from "./syntax.js";
@@ -79,7 +79,7 @@ export class Suspension {
     const payloadSlot = builder.declareSlot("$raised", { kind: "externref" });
     const code = builder.collectBodyInstrs(lower);
     const handling = builder.collectBodyInstrs(() => {
-      if (isOwnCode(module.name)) this.goBack();
+      if (goesOn(module.name)) this.goBack();
       else fields.setPlace(this.number(ENDED));
       const name = asked(body, caught(body, payloadSlot), "_get_name", NOWHERE).id;
       body.rarely(builder.emitStringEq(name, builder.emitStringConst("StopIteration"), false), () => {

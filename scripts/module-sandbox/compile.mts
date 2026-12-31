@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { compileIsolated, type IsolatedProgram } from "../../src/isolate/index.ts";
+import { keepObjectsApart } from "../../src/isolate/merged/index.ts";
 import { optimizeBinaryAsync } from "../../src/optimize.ts";
 import { compileMulti, requiredPreparedAbortBodies } from "../../src/test262/test262-prepared-entry.ts";
 
@@ -59,9 +60,10 @@ async function optimize(binary: Uint8Array): Promise<Uint8Array> {
 export const compileBoxes = ({ sources, entry }: Program): Promise<IsolatedProgram> =>
   compileIsolated(sources, entry, { compile, optimize });
 
-/** All files in one memory. `named` is the module before wasm-opt, with the names of its functions. */
+/** All files in one memory, where no file changes an object of another. `named` is the module before wasm-opt, with the names of its functions. */
 export async function compileMerged(program: Program): Promise<{ binary: Uint8Array; named: Uint8Array }> {
-  const { files, entry } = typedEntryProgram(program.sources[program.entry]!, program.exports, program.entry);
-  const named = await compile({ ...program.sources, ...files }, entry);
+  const { files: sources } = keepObjectsApart(program.sources, program.entry);
+  const { files, entry } = typedEntryProgram(sources[program.entry]!, program.exports, program.entry);
+  const named = await compile({ ...sources, ...files }, entry);
   return { binary: await optimize(named), named };
 }

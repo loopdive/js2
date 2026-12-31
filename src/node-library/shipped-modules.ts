@@ -8,7 +8,16 @@ import type { ProvidedModule } from "./provided-modules.js";
 const FILE_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
 /** Modules that need the command process even without an explicit process import. */
 export const COMMAND_PROCESS_USERS = ["child_process", "cluster", "domain", "test"] as const;
-const SYSTEM_MODULES: ReadonlySet<string> = new Set([...FILE_MODULES, ...COMMAND_PROCESS_USERS, "http", "net"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set([
+  ...FILE_MODULES,
+  ...COMMAND_PROCESS_USERS,
+  "dgram",
+  "http",
+  "http2",
+  "https",
+  "net",
+  "tls",
+]);
 
 /** Node's modules that a program can import, by the names their import has without `node:`. */
 export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
@@ -19,10 +28,15 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "child_process",
   "constants",
   "crypto",
+  "dgram",
   "diagnostics_channel",
+  "dns",
+  "dns/promises",
   "events",
   ...FILE_MODULES,
   "http",
+  "http2",
+  "https",
   "net",
   "os",
   "path",
@@ -42,10 +56,12 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "test",
   "timers",
   "timers/promises",
+  "tls",
   "tty",
   "url",
   "util",
   "util/types",
+  "v8",
   "zlib",
   // Already in the generated image through net. Append to limit reordering in the generated sources.
   "cluster",

@@ -78,21 +78,22 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
     end(code, ...(code ? [error] : []));
   }
 
+  /** Whether `part` ends without an error. */
   function run(part) {
     try {
       part();
+      return true;
     } catch (error) {
       fail(error, "uncaughtException");
+      return false;
     }
   }
 
   /** Runs `part` again after each error that a listener took, as an error leaves the rest of the work undone. */
   library.runThrough = (part) => {
-    for (let isDone = false; !isDone && !hasEnded; )
-      run(() => {
-        part();
-        isDone = true;
-      });
+    let errorCount = 0;
+    while (!hasEnded && !run(part)) errorCount++;
+    return errorCount === 0;
   };
 
   function runQueues() {
@@ -109,9 +110,10 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
   const taskQueues = "internal/process/task_queues";
   if (taskQueues in library.builtins) requireBuiltin(taskQueues).setupTaskQueue();
 
-  library.enter = (part) => {
-    if (hasEnded) return;
-    run(() => {
+  /** Runs `part`, which calls the program once, and what that leaves in its queues; answers whether no error came. */
+  library.call = (part) => {
+    if (hasEnded) return false;
+    const isWhole = run(() => {
       try {
         part();
       } finally {
@@ -120,7 +122,11 @@ module.exports = function createEntry(requireBuiltin, onEnd) {
       // The callbacks of `nextTick` come before the reactions of promises.
       library.loadedBindings.task_queue?.exports.endEntry();
     });
-    library.runThrough(runQueues);
+    return library.runThrough(runQueues) && isWhole;
+  };
+  /** The same for all that the system does at once; the program ends after it if it waits for nothing. */
+  library.enter = (part) => {
+    library.call(part);
     if (!isIdle()) return;
     run(() => {
       emit("beforeExit", exitCode ?? 0);
