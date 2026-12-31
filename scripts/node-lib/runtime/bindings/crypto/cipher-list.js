@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /** The ciphers that js2 has, by the names that OpenSSL gives them, and what Node tells about each. */
+const { failure } = requireBuiltin.library.internalBinding("crypto/bytes");
+
 const isTagOfCcm = (length) => length >= 4 && length <= 16 && length % 2 === 0;
 const isTagOfGcm = (length) => length === 4 || length === 8 || (length >= 12 && length <= 16);
 /** The `ivLength` alone, for a cipher that knows no other. */
@@ -90,6 +92,11 @@ function listed() {
 let list;
 const ciphers = () => (list ??= listed());
 const cipherNamed = (name) => ciphers().get(name.toLowerCase());
+function knownCipher(name) {
+  const cipher = cipherNamed(name);
+  if (cipher === undefined) throw failure(new Error("Unknown cipher"), "ERR_CRYPTO_UNKNOWN_CIPHER");
+  return cipher;
+}
 const cipherNumbered = (number) => [...ciphers().values()].find(({ nid }) => nid === number);
 
 function getCipherInfo(info, nameOrNumber, keyLength, ivLength) {
@@ -105,4 +112,4 @@ function getCipherInfo(info, nameOrNumber, keyLength, ivLength) {
   return Object.assign(info, { keyLength: cipher.keyLength });
 }
 
-module.exports = { cipherNamed, getCipherInfo, getCiphers: () => [...ciphers().keys()].sort() };
+module.exports = { cipherNamed, getCipherInfo, getCiphers: () => [...ciphers().keys()].sort(), knownCipher };

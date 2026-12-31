@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * `-x`, `Math.abs`, `Math.min` and `Math.max` of integers become a difference and a choice (#9320). The passes behind
- * this one compute those as i32 or i64, and have no such form of the f64 operators.
+ * this one compute those as i32 or i64, and have no such form of the f64 operators. A sum with -0 is no work for them.
  */
 import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { int32Range } from "../analysis/integer-range.js";
@@ -9,9 +9,9 @@ import { extremeRelationOf } from "../analysis/number-choices.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { ROUNDINGS } from "../analysis/wide-values.js";
 import { WordOperations } from "../analysis/word-operations.js";
-import type { IrInstr, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrBinary, IrInstrIntrinsic, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
-import { Op } from "../packed/codes.js";
+import { Held, Op } from "../packed/codes.js";
 import type { BufferWriter } from "../packed/buffer-writer.js";
 import { renameEverywhere, replaceInstruction, rewriteInstructions } from "../packed/edits.js";
 import type { NumberLists } from "../packed/number-lists.js";
@@ -62,10 +62,18 @@ class IntegerMath {
   /** The integer form of `instr`, whose operands are added to `out`. */
   formOf(instr: IrInstr, out: BufferWriter): Form {
     if (instr.kind === "intrinsic") return this.extreme(instr, out);
+    if (instr.kind === "binary") return this.quieted(instr);
     if (instr.kind !== "unary") return undefined;
     if (ROUNDINGS.has(Op[instr.op])) return this.ranges.rangeOf(instr.rand) ? instr.rand : undefined;
     if (instr.op === "f64.neg") return this.negation(instr, out);
     return instr.op === "f64.abs" ? this.magnitude(instr, out) : undefined;
+  }
+
+  /** (#10720) `x + -0`, which makes a NaN quiet, is an integer as it is. */
+  private quieted({ op, lhs, rhs }: IrInstrBinary): IrValueId | undefined {
+    const { defs } = this.ranges;
+    const addsNothing = op === "f64.add" && defs.constantIn(rhs) === Held.f64 && Object.is(defs.constantOf(rhs), -0);
+    return addsNothing && this.ranges.rangeOf(lhs) ? lhs : undefined;
   }
 
   /** An answer that has a range is an integer, or a zero whose sign nobody asks for. */

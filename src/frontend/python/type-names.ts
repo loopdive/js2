@@ -11,7 +11,7 @@ import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
 import { isAnyTuple } from "./long-tuples.js";
 import { isOptionalValue, mapped } from "./optionals.js";
-import { isSet } from "./sets.js";
+import { isCollection } from "./collection-type.js";
 import type { Node } from "./syntax.js";
 import { isList, type ValueType } from "./types.js";
 import { eachArm, isUnionValue } from "./unions.js";
@@ -40,7 +40,7 @@ export const nameOf = (type: ValueType): string =>
       ? "list"
       : isDict(type)
         ? "dict"
-        : isSet(type)
+        : isCollection(type)
           ? type.name
           : isLambda(type)
             ? "function"

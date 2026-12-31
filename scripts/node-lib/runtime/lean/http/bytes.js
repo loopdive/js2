@@ -56,4 +56,4 @@ function bytesOf(array) {
   return bytes;
 }
 
-module.exports = { bytesOf, utf8 };
+module.exports = { bytesOf, isAscii, utf8 };

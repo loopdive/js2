@@ -64,6 +64,12 @@ export const userPlace = <Row extends Place>(forms: readonly FileOrigins[], row:
     return origin ? { ...(origin.edited ? originalPlace(origin.edited, place) : place), file: origin.file } : place;
   }, row);
 
+/** (#10727) Holds only `forms`: a function written where the program is analyzed keeps its syntax trees. */
+export const locateIn =
+  (forms: readonly FileOrigins[]): Locate =>
+  (row) =>
+    userPlace(forms, row);
+
 /** The place that an error thrown by unsupported code names. The code of the bridge to JavaScript has none. */
 export const placeToThrow =
   (forms: readonly FileOrigins[]): LocatePlace =>

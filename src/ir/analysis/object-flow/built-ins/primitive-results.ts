@@ -1,25 +1,54 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8869) The functions of the language that give one primitive type and store nothing.
-import { BOOLEAN, INT32, type Known, NUMBER, only, STRING, UNDEFINED } from "../known.js";
+import {
+  BOOLEAN,
+  INT32,
+  isNumber,
+  join,
+  keep,
+  type Known,
+  NONE,
+  NUMBER,
+  numeric,
+  only,
+  STRING,
+  UNDEFINED,
+  WHOLE,
+} from "../known.js";
+import { argumentsFrom } from "../objects.js";
+import type { Call, Row } from "./calls.js";
+
+/** (#10720) A whole number where the arguments are whole. */
+const likeArguments = ({ args }: Call): Known =>
+  join(keep(numeric(argumentsFrom(args, 0)), isNumber), args.listed.length === 0 ? NUMBER : NONE);
 
 /** By owner, the names of its functions. */
-export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
+export const RESULTS: readonly (readonly [Row, Record<string, string>])[] = [
   [
     NUMBER,
     {
-      "Array.prototype": "indexOf lastIndexOf",
-      "String.prototype": "charCodeAt indexOf lastIndexOf localeCompare",
       "Date.prototype":
         "getDate getDay getFullYear getHours getMilliseconds getMinutes getMonth getSeconds getTime getTimezoneOffset getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime valueOf",
       "DataView.prototype": "getFloat16 getFloat32 getFloat64 getUint32",
       Date: "now parse UTC",
-      Math: "abs acos acosh asin asinh atan atan2 atanh cbrt ceil cos cosh exp expm1 floor fround hypot log log10 log1p log2 max min pow random round sign sin sinh sqrt tan tanh trunc",
-      Number: "parseFloat parseInt",
+      Math: "acos acosh asin asinh atan atan2 atanh cbrt cos cosh exp expm1 fround hypot log log10 log1p log2 random sin sinh sqrt tan tanh",
+      Number: "parseFloat",
       "Number.prototype": "valueOf",
-      "": "Number parseFloat parseInt",
+      "": "Number parseFloat",
     },
   ],
+  [
+    WHOLE,
+    {
+      "Array.prototype": "indexOf lastIndexOf",
+      "String.prototype": "charCodeAt indexOf lastIndexOf localeCompare",
+      Math: "ceil floor round sign trunc",
+      Number: "parseInt",
+      "": "parseInt",
+    },
+  ],
+  [likeArguments, { Math: "abs max min pow" }],
   [INT32, { Math: "clz32 imul", "DataView.prototype": "getInt8 getInt16 getInt32 getUint8 getUint16" }],
   [
     STRING,

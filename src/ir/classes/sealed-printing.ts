@@ -23,7 +23,8 @@ import { type IrClassShape, type IrClosureSignature, irDynamic, PROTOTYPE_SLOT }
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { namedKey } from "../dynamic/named-keys.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
-import { provenArray, when } from "./proven-array-forms.js";
+import { when } from "./proven-array-forms.js";
+import { provenArray } from "./proven-array-views.js";
 import { elementKey, number } from "./proven-array-keys.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { CARRIER, F64, I32, type SealedShape, type SealedShapes } from "./sealed-shapes.js";
