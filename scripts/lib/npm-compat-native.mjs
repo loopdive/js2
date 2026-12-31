@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { buildNativeBenchmark, runNativeBenchmark } from "../../src/benchmarks/native-program.ts";
 import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../../tests/dogfood/npm-compat-perf-specs.mjs";
 import { compareSamples } from "../../tests/dogfood/popular/evidence.mjs";
+import { checkTrainingInputs, packageBatch, trainPackage } from "./npm-compat-training.mjs";
 import { measureLaneCold } from "./npm-compat-cold.mjs";
 import { checksumMismatch, failedPerfLane, measureStandalonePerf } from "./npm-compat-perf.mjs";
 
-export async function measureNativePackage(lane, binary) {
+export async function measureNativePackage(lane, binary, trainingSeed) {
   const { runtimeArgument: seed, inputText, nodeOperation, sampleCount, sampleOp } = lane;
   const fail = (status, message, extra) => failedPerfLane("native", status, message, extra);
   if (lane.oracleFailure) return fail("oracle-unavailable", lane.oracleFailure);
@@ -19,20 +20,28 @@ export async function measureNativePackage(lane, binary) {
   try {
     const textFile = inputText === undefined ? undefined : join(dir, "input.utf16");
     if (textFile) writeFileSync(textFile, inputText, "utf16le");
+    const train = trainingSeed === undefined ? undefined : trainPackage(lane, trainingSeed);
+    let trainingMs = 0;
+    const start = performance.now();
     buildNativeBenchmark(binary, native, {
+      train:
+        train &&
+        ((exe, folder) => {
+          const before = performance.now();
+          const profiles = train(exe, folder);
+          trainingMs = performance.now() - before;
+          return profiles;
+        }),
       entry: NPM_COMPAT_PERF_BENCHMARK_EXPORT,
       takesNumber: true,
       takesSeed: seed !== undefined,
       takesText: !!textFile,
     });
+    const nativeBuildMs = performance.now() - start - trainingMs;
     phase = "checksum";
     const run = (argument, value = seed) =>
       Number(runNativeBenchmark(native, { argument, seed: value, textFile }).result);
-    const nodeBatch = (iterations) => {
-      let sum = 0;
-      for (let i = 0; i < iterations; i++) sum += nodeOperation(seed, i);
-      return sum;
-    };
+    const nodeBatch = packageBatch(nodeOperation, seed);
     const expectedChecksum = nodeBatch(1);
     const actualChecksum = run(1);
     const mismatch = checksumMismatch(actualChecksum, expectedChecksum, "Native");
@@ -58,8 +67,28 @@ export async function measureNativePackage(lane, binary) {
     };
     const result = measureStandalonePerf(sampleOp, run, nodeBatch, { placement: "native", nativeBatch });
     if (result.status !== "measured") return result;
+    if (train) {
+      phase = "training-inputs";
+      checkTrainingInputs(lane.inputForSeed, trainingSeed, seed, result.iters);
+    }
     const cold = await measureLaneCold(lane, { native, textFile });
-    return { ...result, ...checked, ...cold, runtimeArgumentSuppliedAfterCompile: true };
+    return {
+      ...result,
+      ...checked,
+      ...cold,
+      nativeBuildMs,
+      ...(train
+        ? {
+            nativeTraining: {
+              seed: trainingSeed,
+              measurementSeed: seed,
+              trainingMs,
+              inputsChecked: result.iters,
+            },
+          }
+        : {}),
+      runtimeArgumentSuppliedAfterCompile: true,
+    };
   } catch (error) {
     return fail(phase === "build" ? "compile-error" : "runtime-error", error.message, { phase });
   } finally {

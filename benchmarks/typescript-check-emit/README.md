@@ -35,6 +35,22 @@ code here. It passes a short string with a surrogate pair through the same
 entry, linear Wasm checks, native training and output reader. The comparison
 rejects fixture results.
 
+To check the Bun reference independently of LLVM, put Bun 1.5.0 on
+`PATH` and run
+
+```sh
+JS2_TEST_BUN_AOT=1 node --test --test-name-pattern=Bun benchmarks/typescript-check-emit/run.test.mjs
+```
+
+This compiles the full workload with `bun build --compile --aot` and
+checks its answer against Node. The standalone `--compile` flag by itself
+only requests a bundle. The driver requires one AOT build ID in the
+compiler output and the same 16 bytes in the executable. It rejects a
+missing or changed ID, runtime version mismatch or changed executable.
+`report.json` records the compiler path, SHA-256, version, revision,
+arguments and build ID under `bunAot`. The `bun` record identifies the
+measured executable. Use the same harness files across all builds.
+
 **Expensive, manual run.** Allow several GB of disk, more than 12 GiB of
 available memory and potentially hours per build. The compiler worker has
 a 12 GiB V8 heap limit and a two-hour timeout. Run builds sequentially.
@@ -74,7 +90,7 @@ node "$driver" compare .tmp/ts-matrix /tmp/main-pair /tmp/local-pair /tmp/integr
 - `report.json` summarizes complete groups. For the first supplied build,
   `summary["0-trained"].vs.Node` is the median of matched V8 time divided by
   trained time. Above 1 means faster. `vs.Bun` compares with a fresh
-  `bun build --compile` executable. `0-plain` is the corresponding control.
+  `bun build --compile --aot` executable. `0-plain` is the corresponding control.
   Times are milliseconds. Native `init` measures `js2_prepare`. The process
   residual includes startup, harness and output, plus imports for JS.
   `peakKiB` reports peak RSS on native and Node. `endKiB` is an RSS snapshot

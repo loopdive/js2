@@ -35,17 +35,31 @@ const BUILD = `
   }`;
 
 describe("#10157 a function whose loop builds something", () => {
-  it("leaves nothing behind when nobody keeps it", { timeout: 60_000 }, async () => {
-    const source = `${BUILD}
+  const phases = `${BUILD}
       function phase(n, k) {
         const all = build(n, k);
         let sum = 0;
         for (const each of all) sum = (sum + each.a + each.b.length) % 1000003;
         return sum;
-      }
+      }`;
+
+  it("leaves nothing behind when nobody keeps it", { timeout: 60_000 }, async () => {
+    const source = `${phases}
       function run(n) { let total = 0; ${inARow(12, (index) => `phase(n, ${index})`)} return total; }`;
     // All of them would take about 800 MB.
     expect(await bytesOf(source)).toBeLessThan(200 * MEGABYTE);
+  });
+
+  it("releases smaller batches after one large batch (#10677)", { timeout: 60_000 }, async () => {
+    const source = `${phases}
+      function run(n) {
+        let total = phase(n, 1);
+        ${inARow(12, (index) => `phase(${LARGE}, ${index})`)}
+        return total;
+      }`;
+    const { actual, expected } = await both(source, ["run"]);
+    expect(actual.run!(1_100_000)).toBe(expected.run!(1_100_000));
+    expect(actual.memory.buffer.byteLength).toBeLessThan(450 * MEGABYTE);
   });
 
   it("leaves nothing behind when a helper's helper filled its array", { timeout: 60_000 }, async () => {

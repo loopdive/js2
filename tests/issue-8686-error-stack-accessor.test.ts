@@ -5,6 +5,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, gapText, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { OTHER, PRELUDE } from "./helpers/two-realms.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -174,3 +175,17 @@ it.each([
     "a",
   ],
 ])("answers %s", async (_label, body, expected) => answers(body, expected), SLOW);
+
+it(
+  "invokes the prototype's own stack setter in the callee's realm",
+  () =>
+    answers(
+      `${PRELUDE}
+${OTHER}
+var setStack = Object.getOwnPropertyDescriptor(Error.prototype, "stack").set;
+try { setStack.call(other.Error.prototype, "value"); }
+catch (e) { out = e.constructor === other.TypeError ? "foreign" : "local"; }`,
+      "foreign",
+    ),
+  SLOW,
+);

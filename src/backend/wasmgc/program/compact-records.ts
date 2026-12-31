@@ -44,10 +44,6 @@ import { allocateRecord, materializer, recordType, shapeType, tailType } from ".
 import type { NativeNumberSlots } from "./number-projection.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-// The code of records costs a module 9 KB. One that has only constructors of a single field, such as an error class,
-// has no use for it.
-const MIN_KNOWN_FIELDS = 2;
-
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
 export function compactRecords<
   M extends PhysicalModuleStorage<NeutralInstr> & { readonly privateRecordReaders?: ReadonlySet<string> },
@@ -222,8 +218,7 @@ export function compactRecords<
     { ...creator, body: allocate(0) },
     children,
   );
-  if (!sites || (source.fresh === undefined && !sites.layouts.some((keys) => keys.length >= MIN_KNOWN_FIELDS)))
-    return old;
+  if (!sites) return old;
   specializeConstructors(mod, d, getter, types, functions, sites, cache, numbers?.boxNumber);
   // Match intrinsics against the table including newly appended constructor helpers.
   const module = { ...mod, types, functions, globals };

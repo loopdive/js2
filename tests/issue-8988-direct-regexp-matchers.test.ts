@@ -36,6 +36,16 @@ function randomPattern(next: (bound: number) => number, depth: number): string {
 }
 
 describe("#8988 direct matchers", () => {
+  it("writes absent and empty capture bounds into zeroed storage (#10664)", () => {
+    const [matcher] = nativeRegExpSearches([{ pattern: "(a)?(b*)", flags: "" }]);
+    expect(matcher!.direct).toBe(true);
+    for (const engine of ["direct", "interpreter"] as const) {
+      for (const text of ["", "b"]) {
+        expect(matcher!.search(engine, { text })).toEqual([0, text.length, -1, -1, 0, text.length]);
+      }
+    }
+  });
+
   it.each([1, 2, 3])("find what the interpreter finds, random patterns %i", (seed) => {
     const next = numbers(seed);
     const literals: { pattern: string; flags: string }[] = [];

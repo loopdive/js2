@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-30T20:04:33.513Z",
+  "timestamp": "2026-12-31T04:02:48.618Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -47,7 +47,7 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.0006,
+      "jsParseMs": 0.0007,
       "jsParseBatchSize": 4096,
       "wasmCompileMs": 0.001,
       "wasmCompileBatchSize": 4096,
@@ -70,7 +70,7 @@
       "jsParseMs": 0.0006,
       "jsParseBatchSize": 4096,
       "wasmCompileMs": 0.0032,
-      "wasmCompileBatchSize": 1585,
+      "wasmCompileBatchSize": 1553,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0032
