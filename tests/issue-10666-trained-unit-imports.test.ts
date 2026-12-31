@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { nativeSources } from "../src/native/build-executable.js";
+import { buildTrainedExecutable, nativeSources } from "../src/native/build-executable.js";
 import { translateModule } from "../src/native/module-to-llvm.js";
 import { programFiles } from "../src/native/program-units.js";
 import { trainedImports } from "../src/native/trained-imports.js";
@@ -39,10 +39,9 @@ async function fixture() {
 
 it("trains and runs a split executable and preserves writes to globals and memory", async () => {
   const { wasm, limit } = await fixture();
-  const program = nativeProgram(wasm, {
+  const options = {
     maxTrainingBodyBytes: limit,
-    callWeights: [edge],
-    train(exe, folder) {
+    train(exe: string, folder: string) {
       const file = join(folder, "training.profraw");
       const source = readFileSync(join(folder, "program-2.ll"), "utf8");
       expect(source).toContain(offer);
@@ -51,8 +50,12 @@ it("trains and runs a split executable and preserves writes to globals and memor
       execFileSync(exe, [], { env: { ...process.env, LLVM_PROFILE_FILE: file } });
       return [file];
     },
-  });
+  };
+  const callWeights = [edge];
+  const program = nativeProgram(wasm, { ...options, callWeights });
   onTestFinished(() => program.remove());
+  expect(program.run()).toMatchObject({ status: 0 });
+  await buildTrainedExecutable(wasm, program.file, { ...options, jobs: 2, callWeights });
   expect(program.run()).toMatchObject({ status: 0 });
 }, 60000);
 
