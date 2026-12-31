@@ -79,24 +79,42 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
         { op: "local.get", index: DATA },
         { op: "sequence.length" },
         { op: "local.set", index: OCAP },
-        // newCap = max(oldCap ? oldCap * 2 + 8 : 4, idx + 1): an array that begins empty takes 4 at first
+        // newCap = idx + 1. By branches: with `select` V8 finds the function small enough to inline, and Richards takes 8 %
+        // longer (#10764).
+        { op: "local.get", index: IDX },
+        { op: "i32.const", value: 1 },
+        { op: "i32.add" },
+        { op: "local.set", index: NCAP },
+        // if (oldCap * 2 > newCap) newCap = oldCap * 2 + 8, so that small arrays are copied less often
         { op: "local.get", index: OCAP },
         { op: "i32.const", value: 1 },
         { op: "i32.shl" },
-        { op: "i32.const", value: 8 },
-        { op: "i32.add" },
-        { op: "i32.const", value: 4 },
-        { op: "local.get", index: OCAP },
-        { op: "select" },
-        { op: "local.tee", index: NCAP },
-        { op: "local.get", index: IDX },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
         { op: "local.get", index: NCAP },
-        { op: "local.get", index: IDX },
-        { op: "i32.gt_u" },
-        { op: "select" },
-        { op: "local.set", index: NCAP },
+        { op: "i32.gt_s" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "local.get", index: OCAP },
+            { op: "i32.const", value: 1 },
+            { op: "i32.shl" },
+            { op: "i32.const", value: 8 },
+            { op: "i32.add" },
+            { op: "local.set", index: NCAP },
+          ],
+        },
+        // if (4 > newCap) newCap = 4
+        { op: "i32.const", value: 4 },
+        { op: "local.get", index: NCAP },
+        { op: "i32.gt_s" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "i32.const", value: 4 },
+            { op: "local.set", index: NCAP },
+          ],
+        },
         // What is behind the length is no element yet: a store there makes the holes in front of it, below.
         { op: "local.get", index: NCAP },
         { op: "sequence.new_default", type: arrTypeIdx },

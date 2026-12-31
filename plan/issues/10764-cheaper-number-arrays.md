@@ -52,3 +52,28 @@ Acceptance: `tests/issue-10764-cheaper-number-arrays.test.ts` answers as the eng
 measurement below is slower than on main, and the speed guard's programs are not.
 
 Code quality: each change extends the function that had the narrower rule, and no pass is new.
+
+## Result
+
+Measured 2026-12-31 on 100 numbers (10,000 for the rows that say so) in a program with a class, main 50839c28ae against this change,
+best of several runs in turns, ns:
+
+| Loop | main | this change | V8 |
+| --- | ---: | ---: | ---: |
+| find by `===` and return, int32s | 164 | 58 | 26 |
+| the same, fractions | 271 | 98 | 57 |
+| `b.push(a[k])`, int32s | 739 | 361 | 111 |
+| the same, fractions | 697 | 296 | 125 |
+| `push` of 10,000 | 465 | 280 | 235 |
+| `a[k] = v + k` | 600 | 129 | 43 |
+| `indexOf`, `includes` | 117 | 43 | 52 |
+| `concat` | 635 | 161 | 126 |
+
+On linear memory: find 217 to 83, `push` 762 to 398, `concat` 1,129 to 121, `a[k] = v + k` 602 to 136. Loops with callbacks, `sort`, `reverse`
+and `join` are as they were. The one row that got slower is an array of 8 that `push` makes: 27 to 35 ns in some runs, the same in others.
+
+The speed guard finds no loss: Acorn 1.00 (WasmGC) and 1.02 (linear) times as long, Richards as fast as before. A shorter spelling of the
+growth in `vector-grow-store.ts` took 8 % from Richards, because V8 then copies the function into its callers.
+
+The review asked for one matcher in place of two for "is this number an int32" (`comparedNumbers`, `testedConversion`, now used by
+`value-ranges.ts` too), and that is done.
