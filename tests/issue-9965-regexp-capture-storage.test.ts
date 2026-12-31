@@ -33,6 +33,13 @@ put(named.indices[1].join(",")); put(named.indices.groups.x === named.indices[1]
 put(named.indices.groups.y); put(2 in named.indices);
 var [, present, absent = "default"] = named;
 put(present); put(absent);
+// A nested call in lastIndex conversion finishes before this search starts.
+var reentered = /(?<x>a)?(b*)/dg;
+reentered.lastIndex = { valueOf: function () { /(z)(z)/.exec("zz"); return 0; } };
+var later = reentered.exec("bb");
+put(later[1]); put(later[2]); put(later.indices[1]); put(later.indices[2].join(","));
+put("aba".replace(/(a)|(b)/g, "[$1:$2]"));
+put(named.groups.x); put(named.indices[1].join(",")); put(named.indices[2]);
 var lines = /\r\n|\n/g, match;
 while ((match = lines.exec("a\r\nb\nc"))) put(match.index + match[0].length);
 put(lines.lastIndex);
