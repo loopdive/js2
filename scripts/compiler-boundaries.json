@@ -2205,6 +2205,10 @@
   ],
   "removals": [
     {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
+      "issue": 10781
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-bigint-number.ts",
       "issue": 9284
     },
