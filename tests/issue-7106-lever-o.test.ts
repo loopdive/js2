@@ -105,17 +105,7 @@ const REPLACED: Record<string, string> = {
 };
 
 /** Scripts that change a built-in object which only `eval` or a value names. */
-const UNSEEN: ReadonlySet<string> = new Set([
-  "computedMutator",
-  "protoConstructorStatic",
-  "literalConstructorStatic",
-  "getPrototypeOfConstructorStatic",
-  "deleteThroughConstructor",
-  "getterRoute",
-  "functionThroughConstructor",
-  "protoRoute",
-  "templateKeyConstructor",
-]);
+const UNSEEN: ReadonlySet<string> = new Set(["computedMutator", "functionThroughConstructor"]);
 
 describe("#7106 frozen, sealed and extensible", () => {
   for (const [name, body] of Object.entries({ computedMutator: CHANGED.computedMutator!, ...REPLACED })) {
