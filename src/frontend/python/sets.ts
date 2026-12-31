@@ -3,7 +3,8 @@
 import type { PythonBody, PythonValue } from "./body.js";
 import { CollectionType, collectionCalls, type CollectionValue } from "./collection-type.js";
 import type { PythonModule } from "./module.js";
-import { hashOf, newParts } from "./dictionaries.js";
+import { hashOf, hashOfOptional, newParts } from "./dictionaries.js";
+import { isOptionalValue } from "./optionals.js";
 import { refuse } from "./diagnostics.js";
 import type { IteratorValue } from "./iterators.js";
 import { internalCalls, SETS_MODULE } from "./library.js";
@@ -105,6 +106,7 @@ export const internalSetCall = internalCalls(SETS_MODULE, {
 function hashInSet(body: PythonBody, element: PythonValue, at: Node): PythonValue {
   const { type } = element;
   if (isUnionValue(element)) return eachArm(body, element, "int", (inside) => hashInSet(body, inside, at).id);
+  if (isOptionalValue(element)) return hashOfOptional(body, element, (inside) => hashInSet(body, inside, at));
   if (type === INTEGER) return hashOfInteger(body, element, (short) => hashInSet(body, short, at));
   if (type === "int") return body.callPrelude("_int_hash_in_set", element);
   if (type === "float") return body.callPrelude("_number_hash_in_set", element);

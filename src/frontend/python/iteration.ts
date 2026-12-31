@@ -12,7 +12,9 @@ import { advance, current, elementOf, isIteratorValue, type IteratorValue } from
 import { isInstance } from "./classes.js";
 import { isLongTupleValue, tupleFrom, readable } from "./long-tuples.js";
 import { boxed, isOptional } from "./optionals.js";
-import { isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
+import { calleeInLibrary } from "./library-calls.js";
+import { boundArguments } from "./arguments.js";
+import { FUNCTOOLS_MODULE, isOwnCode, ITERABLES_MODULE, usesIterators } from "./library.js";
 import { noteUsedNow } from "./lambda-type.js";
 import { isLambdaValue } from "./lambdas.js";
 import { callOf, iterableOf, iterated, rangeArguments } from "./loops.js";
@@ -164,6 +166,8 @@ export function iterableCall(body: PythonBody, name: string, at: ExpressionOf<"c
   const [first] = at.args;
   if ((name === "any" || name === "all") && at.args.length === 1 && !at.keywords.length && isGenerator(first!))
     return quantified(body, first, name === "all");
+  const compared = name === "sorted" && withComparison(body, at);
+  if (compared) return callWithIterables(body, name, iterables(body).generic("_sorted_compared")!, compared);
   if (TAKING_ALL.has(name) || name === "any" || name === "all") for (const arg of at.args) noteTakenNow(body, arg);
   if (name === "sum" && body.objects && body.hasLongIntegers) return exactSum(body, at);
   return callWithIterables(body, name, generic, at);
@@ -202,10 +206,21 @@ function callWithIterables(
   );
 }
 
+/** `at` with `function` in place of `key=cmp_to_key(function)`; undefined if it has no such key. */
+function withComparison(body: PythonBody, at: ExpressionOf<"call">): ExpressionOf<"call"> | undefined {
+  const { value: key } = at.keywords.find(({ name }) => name === "key") ?? {};
+  if (key?.kind !== "call") return undefined;
+  const { definition, module } = calleeInLibrary(body, key.callee) ?? {};
+  if (module?.name !== FUNCTOOLS_MODULE || definition?.name !== "cmp_to_key") return undefined;
+  const [compare] = boundArguments("cmp_to_key", definition.parameters, key, (value) => value);
+  const keywords = at.keywords.map((each) => (each.value === key ? { ...each, value: compare! } : each));
+  return { ...at, keywords };
+}
+
 /** `items.sort()`, where `items` has the value `list`. */
 export function sort(body: PythonBody, items: Expression, list: PythonValue, at: ExpressionOf<"call">): void {
   if (at.args.length) refuse("sort() takes no positional arguments", at);
-  callGeneric(body, iterables(body).generic("_sort")!, { ...at, args: [items] }, (arg) =>
-    arg === items ? list : body.value(arg),
-  );
+  const compared = withComparison(body, at);
+  const generic = iterables(body).generic(compared ? "_sort_compared" : "_sort")!;
+  callGeneric(body, generic, { ...(compared ?? at), args: [items] }, (arg) => (arg === items ? list : body.value(arg)));
 }

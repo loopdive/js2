@@ -3,7 +3,7 @@
 import type { PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import type { GenericFunction } from "./generic.js";
-import type { ExpressionOf, Node } from "./syntax.js";
+import type { Expression, ExpressionOf, Node } from "./syntax.js";
 
 type LibraryCall<Result> = (body: PythonBody, name: string, args: readonly PythonValue[], at: Node) => Result;
 
@@ -25,4 +25,10 @@ export function functionOfLibrary(body: PythonBody, at: ExpressionOf<"attribute"
   const outer =
     object.kind === "attribute" ? functionOfLibrary(body, object) : isFunction && body.module.generic(object.name);
   return outer ? outer.module.generic(`_${outer.definition.name}_${name}`) : undefined;
+}
+
+/** The function of the library that the callee of a call names. */
+export function calleeInLibrary(body: PythonBody, callee: Expression): GenericFunction | undefined {
+  if (callee.kind === "attribute") return functionOfLibrary(body, callee);
+  return callee.kind === "name" && !body.isVariable(callee.name) ? body.module.generic(callee.name) : undefined;
 }

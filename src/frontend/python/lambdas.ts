@@ -10,6 +10,7 @@ import { refuse } from "./diagnostics.js";
 import { callInstance } from "./generic.js";
 import { isLambda, isUsedNow, LambdaType } from "./lambda-type.js";
 import { namesIn } from "./names.js";
+import { codeForCall } from "./partials.js";
 import type { Expression, ExpressionOf, FunctionDefinition, Parameter, Statement } from "./syntax.js";
 import { elementsOf, newTuple, type TupleValue } from "./tuples.js";
 
@@ -57,7 +58,8 @@ export function callLambda(
   { type, id }: LambdaValue,
   at: ExpressionOf<"call">,
 ): PythonValue | undefined {
-  const { held, code } = type;
+  const { held, partial } = type;
+  const code = partial ? { ...type.code, definition: codeForCall(type.code, partial, at) } : type.code;
   const { length } = held.elements;
   const own = code.definition.parameters.slice(length);
   const wrong = own.find(({ rest, standard }) => rest || standard);

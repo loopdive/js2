@@ -14,10 +14,18 @@ import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
 import { raiseForOperator, required, requiredForOperator } from "./operands.js";
-import { isMissing, isOptional, isOptionalValue, mapped, type OptionalValue, withoutNothing } from "./optionals.js";
+import {
+  isMissing,
+  isOptional,
+  nothing,
+  isOptionalValue,
+  mapped,
+  type OptionalValue,
+  withoutNothing,
+} from "./optionals.js";
 import { alikeTuples } from "./tuple-operations.js";
 import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
-import { areSame, askDict, isDict, isDictValue } from "./dictionaries.js";
+import { areSame, askDict, isDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
 import type { ComparisonOperator, Expression, Node, OrderComparison } from "./syntax.js";
@@ -200,8 +208,9 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
 /** A value of another type is no element. */
 function setContains(body: PythonBody, set: SetValue, given: PythonValue, at: Expression): IrValueId {
   const inside = (value: PythonValue): IrValueId => askSet(body, "_contains", [set, value], at).id;
-  if (isOptionalValue(given)) return mapped(body, given, "bool", inside, () => truthConstant(body, false).id).id;
-  return inside(given);
+  const { element } = set.type;
+  const missing = isOptional(element) ? () => inside(nothing(body, element)) : () => truthConstant(body, false).id;
+  return isOptionalValue(given) ? mapped(body, given, "bool", inside, missing).id : inside(given);
 }
 
 function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {
@@ -290,7 +299,8 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
 function kindOf(type: ValueType): string {
   if (isNumeric(type) || isInt(type)) return "number";
   if (isDict(type)) return "dict";
-  if (isSet(type)) return "set";
+  // The keys and the entries of a dictionary can be equal to a set.
+  if (isSet(type) || (isView(type) && type.kind !== "values")) return "set";
   return isInstance(type) ? "instance" : nameOf(type);
 }
 

@@ -146,7 +146,7 @@ end the program. `load`, `dump`, `cls`, `default`, `skipkeys` and the hooks are 
 ## Dictionaries
 
 `dict[str, int]` ([#9657](../../../plan/issues/9657-python-dictionaries.md)) is a struct of lists: keys and values in their order, and a table of hashes.
-What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples and unions of these.
+What it does is written in Python (`dictionary-code.ts`), as functions without types. Keys are numbers, strings, `bool`, `frozenset`, tuples, unions of these and each of them or None.
 Literals, comprehensions, `in`, `del`, `==`, `print`, `get`, `pop`, `popitem`, `setdefault` with a value, `update` with a dictionary, pairs or a generator, `copy`,
 `clear`, `keys`, `values` and `items` are supported. Known differences: a loop over a dictionary that the program changes without changing its size can give
 other keys than in Python; a `__repr__` that adds to the dictionary while it is printed raises `RuntimeError`; an empty literal needs a type.
@@ -685,6 +685,7 @@ refusal inside of a function stands at the call. These names win over a file of 
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
 | `collections` | `deque`, `defaultdict`, `Counter` | `OrderedDict`, `namedtuple`, `ChainMap` |
 | `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
+| `functools` | `cache`, `lru_cache`, `reduce`, `partial`, `cmp_to_key` as the key of `sorted` and `sort` | `wraps`, `cached_property`, `total_ordering`, `singledispatch`, a cached method, `typed=True`, `maxsize=` with a name |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
@@ -695,6 +696,11 @@ type without these. A `default_factory` is a lambda without parameters, or the n
 `frozen=True` or `unsafe_hash=True` the instances can be keys of a dictionary and elements of a set, if the fields have a hash; such a set has an order
 of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
 `__init__` and cannot use the name of another field for a variable.
+
+`@cache` and `@lru_cache` ([#10746](../../../plan/issues/10746-python-functools.md)) become a function that looks into a dictionary first, before any type is known
+(`cached-functions.ts`), so the parameters and the result need types, and the arguments have to be possible keys. `f.cache_info()` and `f.cache_clear()` work too; the
+information is an object with four fields, no tuple. Known difference: `f(1)`, `f(x=1)` and a call that leaves out a default share one result here, which CPython keeps
+apart. The function that `partial` makes holds its arguments like a `lambda` holds variables (`partials.ts`).
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.

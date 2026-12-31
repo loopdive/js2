@@ -1,0 +1,40 @@
+190392490709135 CacheInfo(hits=68, misses=71, maxsize=None, currsize=71)
+CacheInfo(hits=0, misses=0, maxsize=None, currsize=0) 2 1
+run 1 a
+a1 CacheInfo(hits=0, misses=1, maxsize=2, currsize=1)
+run 2 b
+b2 CacheInfo(hits=0, misses=2, maxsize=2, currsize=2)
+a1 CacheInfo(hits=1, misses=2, maxsize=2, currsize=2)
+run 3 c
+c3 CacheInfo(hits=1, misses=3, maxsize=2, currsize=2)
+a1 CacheInfo(hits=2, misses=3, maxsize=2, currsize=2)
+run 2 b
+b2 CacheInfo(hits=2, misses=4, maxsize=2, currsize=2)
+run 3 c
+c3 CacheInfo(hits=2, misses=5, maxsize=2, currsize=2)
+run 4 None
+None4
+once
+[1, 2] CacheInfo(hits=1, misses=1, maxsize=128, currsize=1)
+2.5 2.5 True CacheInfo(hits=0, misses=2, maxsize=0, currsize=0)
+1 is too small
+1 is too small
+None
+None
+6
+6
+CacheInfo(hits=2, misses=4, maxsize=None, currsize=2)
+125 123 145 129 127 128
+175 123
+[3, 2, 1] [123, 124]
+315 4 2 8 5
+a-b
+a-b!
+['9', '5', '34', '3', '30']
+[3, 7, 11, 2, 6, 10, 5, 1, 9, 8, 0, 4]
+stop [3, 7, 11, 2, 6, 10, 5, 1, 9, 8, 0, 4]
+66 1200 9
+[0, 1, 2] cba
+reduce() of empty iterable with no initial value
+{None: 2, 2: 3} 2 True False {None, 1, 40, 3} True 2
+nothing 3
