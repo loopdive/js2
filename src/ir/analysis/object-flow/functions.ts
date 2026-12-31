@@ -22,7 +22,6 @@ import {
   join,
   type Known,
   NONE,
-  NUMBER,
   OBJECT,
   objectPart,
   objectsOf,
@@ -31,6 +30,7 @@ import {
   openPart,
   STRING,
   type Type,
+  WHOLE,
 } from "./known.js";
 import {
   type AbstractObject,
@@ -128,7 +128,7 @@ export class Functions {
 
   #inherentInArguments(fn: ts.Node, name: string): Known | undefined {
     if (name === SYMBOL) return this.flow.builtIns.arrayValues;
-    if (name === "length") return NUMBER;
+    if (name === "length") return WHOLE;
     return name === "callee" ? only("Function", this.flow.madeAt(fn, "function") ?? "Function") : undefined;
   }
 

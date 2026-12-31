@@ -12,10 +12,9 @@ import { CallLimit } from "./call-limit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
 import { functionsWithDynamicCode } from "./dynamic-code.js";
 import { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, NONE, only } from "./known.js";
+import { isNumber, isPrimitive, join, type Known, NONE, only, onlyHolds } from "./known.js";
 import { symbolNamed } from "./name-symbols.js";
 import { Names } from "./names.js";
-import { isOnlyInt32 } from "./numbers.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Key } from "./objects.js";
 import { onlyModule, type ProgramModules } from "./program-modules.js";
@@ -63,7 +62,7 @@ export interface Assumptions {
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
-  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && [...types].some(isNumber));
 
 /**
  * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. For a
@@ -166,7 +165,7 @@ function knownTypesOf(
     const type = proven?.(node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
-    if (contradicts(held, value) || (held === "number" && isOnlyInt32(value))) return value;
+    if (contradicts(held, value) || (held === "number" && onlyHolds(value, isNumber))) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
