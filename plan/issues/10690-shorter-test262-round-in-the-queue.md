@@ -1,6 +1,6 @@
 ---
 id: 10690
-title: "test262 in the queue: 80 shards that start at once, and no type analysis the compiler throws away"
+title: "test262 in the queue: no type analysis the compiler throws away, and why 80 shards are not faster"
 status: done
 created: 2026-12-31
 updated: 2026-12-31
@@ -55,4 +55,14 @@ Local measurement on 2026-12-31, main `1448593fee` against this change, 4 worker
   (-7.5 %).
 - 39 ordinary files after a warm-up, two runs each: 99.2 s and 99.2 s -> 95.1 s and 96.8 s of CPU (-3 %), same results.
 
-The effect of 80 shards is a calculation until the first rounds in the queue have run.
+## 80 shards measured, back to 100
+
+All complete measuring runs of 2026-12-31, minutes from the creation of the shards to the end of the last one:
+
+| shards | runs | median | mean | where the last shard started within 5 min |
+| --- | --- | --- | --- | --- |
+| 100 | 14 | 18.3 | 20.0 | 12.7, 14.0, 15.1, 16.1 |
+| 80 | 7 | 20.0 | 21.9 | 16.4, 17.0, 17.0, 20.0 |
+
+With free runners the longest shard decides, and it takes 15 to 17 minutes instead of 12 to 13. With busy runners both
+are about the same. The replay was wrong: it took the runners a run got as fixed. So `chunks` is 100 again.

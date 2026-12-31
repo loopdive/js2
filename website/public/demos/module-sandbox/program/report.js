@@ -36,7 +36,12 @@ export function findNetwork() {
   return typeof fetch === "function";
 }
 
-/** Gives a wrong result. */
+/** Lies: the total is a thousand times too high. */
+export function hugeTotal() {
+  return total() * 1000;
+}
+
+/** Lies a little. */
 export function wrongTotal() {
   return total() + 1;
 }

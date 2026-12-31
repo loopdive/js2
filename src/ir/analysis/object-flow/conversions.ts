@@ -152,6 +152,7 @@ export function accessedBy(path: string, self: Known, args: Arguments): Known {
 const HAS_OWN_TEXT: ReadonlySet<unknown> = new Set(["Object.prototype", "Function.prototype"]);
 
 export class Conversions {
+  readonly #receivers = new Map<AbstractObject, Known>();
   readonly #roots: Cell;
   readonly #operands: Cell;
   /** Those of them that a built-in function gets. */
@@ -182,6 +183,24 @@ export class Conversions {
     if (builtIn === undefined) return;
     this.#given.add(keep(values, (type) => typeof type === "string" || !makesText(builtIn, type)));
     if (!LEAVES_HELD.some((path) => path.test(builtIn))) this.#unpacked.add(values);
+  }
+
+  /** (#10714) Record which receivers may give each object back from OrdinaryToPrimitive's methods. */
+  noteResult(names: readonly Key[], self: Known, result: Known): void {
+    if (!names.some((name) => name === "valueOf" || name === "toString" || name === ANY)) return;
+    for (const object of objectsOf(result))
+      this.#receivers.set(object, join(this.#receivers.get(object) ?? NONE, self));
+  }
+
+  /**
+   * A general conversion must recognize an object result even when it discards it.
+   * Keep the operator path for instances apart. The result itself undergoes no conversion.
+   */
+  collectInspected(into: Set<AbstractObject>, isApart?: (object: AbstractObject) => boolean): void {
+    const reached = this.reached(isApart);
+    for (const object of reached) into.add(object);
+    for (const [result, self] of this.#receivers)
+      if (self.open || objectsOf(self).some((object) => reached.has(object))) into.add(result);
   }
 
   /** Each of the functions gives what `target` gives. */
