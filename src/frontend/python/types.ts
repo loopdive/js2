@@ -4,6 +4,7 @@ import { asVal, irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
 import type { IteratorType } from "./iterators.js";
+import type { LongTupleType } from "./long-tuples.js";
 import type { PythonModule } from "./module.js";
 import type { OpenType } from "./open-types.js";
 import type { Node } from "./syntax.js";
@@ -39,7 +40,8 @@ export type ValueType =
   | ObjectType
   | IntegerType
   | OpenType
-  | LambdaType;
+  | LambdaType
+  | LongTupleType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -177,5 +179,6 @@ export function listOf(element: ValueType): ListType {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
-/** What a local variable or a field holds: an instance and a tuple keep their type there. */
-export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));
+/** What a local variable or a field holds: an instance and a tuple keep their type there, but nothing with a vector. */
+export const ownStorage = (type: ValueType): IrType =>
+  type === "str" || irTypeOf(type).kind === "vec" ? EXTERNREF : irTypeOf(type);

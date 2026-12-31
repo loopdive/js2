@@ -11,7 +11,7 @@ export function requireTypedFunction(definition: FunctionDefinition, takesObject
     if (rest) refuse(`the parameter '${rest}${name}' is not supported`, { position });
     if (!annotation && !takesObjects) refuse(`the parameter '${name}' needs a type`, { position });
     if (standard && !isConstant(standard))
-      refuse("a default has to be a number, a string, bytes, a truth value or None", standard);
+      refuse("a default has to be a number, a string, bytes, a truth value, () or None", standard);
   }
 }
 
@@ -60,6 +60,7 @@ function refuseDecorators({
 }
 
 function isConstant(value: Expression): boolean {
+  if (value.kind === "tuple") return !value.elements.length;
   if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
   return ["int", "float", "bool", "str", "bytes", "none"].includes(value.kind);
 }

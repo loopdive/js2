@@ -1649,6 +1649,11 @@ export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
   readonly update: readonly IrInstr[];
   /** #2952 slice 2 — loop identity for `br.label` (see IrInstrWhileLoop). */
   readonly loopLabel?: IrLabelId;
+  /**
+   * (#10685) A check has found in front that the bound of a counter stays at least 2^16 below 2^31, and that two arrays
+   * from outside of the loop are different ones if they are different values and the loop stores into one of them.
+   */
+  readonly isChecked?: true;
 }
 
 /**

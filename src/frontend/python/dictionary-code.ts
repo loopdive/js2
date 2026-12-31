@@ -188,4 +188,11 @@ def _text(d) -> str:
             text += ", "
         text += repr(key) + ": " + repr(value)
     return text + "}"
+
+def _hash_of_each(items) -> int:
+    # The same as that of a tuple with the types of its elements.
+    total = _hash(items[0]) if len(items) > 0 else 0
+    for place in range(1, len(items)):
+        total = _mixed(total, _hash(items[place]))
+    return total
 `;

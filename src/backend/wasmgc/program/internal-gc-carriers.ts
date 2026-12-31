@@ -23,7 +23,7 @@ import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads, registeredPropertyReadSlots, type RecordOptions } from "./fused-property-read.js";
-import { outlineFailureArms, outlineRelationalMissArms } from "./cold-branches.js";
+import { outlineFailureArms } from "./cold-branches.js";
 import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition, TYPED_BLOCKS } from "./retype-module.js";
 import { functionValues, keepsTypeIdentities } from "./type-identities.js";
@@ -31,7 +31,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { outlineTypeErrorThrows } from "./type-error-throws.js";
-import { registeredI31Difference, registeredNumberSlots } from "./number-projection.js";
+import { registeredNumberSlots } from "./number-projection.js";
 import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile, hasTruthinessProfile } from "./truthiness-profile.js";
@@ -120,8 +120,7 @@ function runPasses<M extends ClosedProjection>(
     (fused, onProject) =>
       stepsInColumns(fused, (packed) => {
         const cold = outlineTypeErrorThrows(outlineFailureArms(packed), mod.invocationContext?.typeError);
-        const numbers = specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
-        return outlineRelationalMissArms(numbers, registeredI31Difference(mod.types));
+        return specializeNumberRegions(mod, keepSmallIntegers(mod, cold), onProject);
       }),
     options,
     targetProfile?.size || targetProfile?.callbackTraining ? targetProfile : undefined,

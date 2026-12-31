@@ -8,11 +8,11 @@ import { truthConstant } from "./constants.js";
 import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
+import { isAnyTuple } from "./long-tuples.js";
 import { callOf } from "./loops.js";
 import { isOptional, isOptionalValue, mapped, NONE, nothingOf, withoutNothing } from "./optionals.js";
 import { isSet, isSetName } from "./sets.js";
 import type { Expression, ExpressionOf } from "./syntax.js";
-import { isTuple } from "./tuples.js";
 import { isInt, isList, isScalar, keyOf, OBJECT, type ValueType } from "./types.js";
 import { eachArm, isUnion, isUnionValue } from "./unions.js";
 
@@ -93,7 +93,7 @@ function testOf(body: PythonBody, asked: Expression): TypeTest["matches"] {
     if (name === "int") return (other) => isInt(other) || other === "bool";
     if (isScalar(name)) return (other) => other === name;
     if (name === "list") return isList;
-    if (name === "tuple") return isTuple;
+    if (name === "tuple") return isAnyTuple;
     if (name === "dict") return isDict;
     if (isSetName(name)) return (other) => isSet(other) && other.name === name;
   }

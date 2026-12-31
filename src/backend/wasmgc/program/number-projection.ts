@@ -20,7 +20,6 @@ export interface NativeNumberSlots {
     readonly getters: ReadonlySet<number>;
   };
   readonly isNumber: number;
-  readonly i31Difference?: number;
   readonly boxNumber?: number;
   readonly unboxNumber: number;
   readonly boxedNumber: number;
@@ -37,10 +36,6 @@ export const registeredNumberSlots = (types: readonly TypeDef[]) => slotsByTypes
 
 export function registerNumberSlots(types: readonly TypeDef[], slots: NativeNumberSlots): void {
   slotsByTypes.set(types, slots);
-}
-
-export function registeredI31Difference(types: readonly TypeDef[]): number | undefined {
-  return slotsByTypes.get(types)?.i31Difference;
 }
 
 export function copyNumberSlots(original: readonly TypeDef[], copy: readonly TypeDef[]): void {
