@@ -60,7 +60,10 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["domain", ["internal/promise_hooks"]],
   ["internal/fs/glob", ["internal/deps/minimatch/index"]],
   // The files of the algorithms whose keys js2 can make.
-  ["internal/crypto/webcrypto", ["webidl", "mac", "aes", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`)],
+  [
+    "internal/crypto/webcrypto",
+    ["webidl", "mac", "aes", "chacha20_poly1305", "hkdf", "pbkdf2"].map((name) => `internal/crypto/${name}`),
+  ],
   // UTF-16, in a Node without ICU.
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],
@@ -268,16 +271,19 @@ const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonl
   bindingNames: library.bindingNames(),
   binding(name) {
     // Keep optional binding code only with its Node caller or direct binding access.
-    const caller = OPTIONAL_BINDINGS.get(name);
-    if (caller && !files.some(({ id }) => id === caller || id === BINDINGS_MODULE)) return undefined;
+    const callers = OPTIONAL_BINDINGS.get(name);
+    if (callers && !files.some(({ id }) => callers.includes(id) || id === BINDINGS_MODULE)) return undefined;
     return bindingSource(library, name);
   },
 });
 
-const OPTIONAL_BINDINGS = new Map([
-  ["fs/copy", "internal/fs/cp/cp-sync"],
-  ["fs/requests", "internal/async_hooks"],
-  ["async_wrap/hooks", "internal/promise_hooks"],
+const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
+const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS]],
+  ["crypto/cipher-jobs", SECRET_KEY_JOBS],
+  ["fs/copy", ["internal/fs/cp/cp-sync"]],
+  ["fs/requests", ["internal/async_hooks"]],
+  ["async_wrap/hooks", ["internal/promise_hooks"]],
 ]);
 
 /** Every member of the modules `ids`. */
