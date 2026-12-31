@@ -7,7 +7,7 @@ import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
-import { Fact, Growth } from "./facts.js";
+import { Answer, Fact, Growth } from "./facts.js";
 import {
   isNothing,
   join,
@@ -216,6 +216,8 @@ export class AbstractObject {
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
   isHandedOut = false;
+  /** Where a file can make any object the prototype of any other, it is long, and every access asks for it. */
+  readonly #chain: Answer<ReadonlySet<AbstractObject>>;
   /** Stands for every other object that code outside the file has, once this is one of them. */
   #anyHandedOut?: AbstractObject;
 
@@ -226,6 +228,7 @@ export class AbstractObject {
   ) {
     const { growth } = progress;
     this.#state = new Fact(growth);
+    this.#chain = new Answer(growth);
     this.#properties = new PropertyValues(progress.clock, growth, () => new Cell(growth));
     this.elements = new Cell(growth);
     this.#others = new Cell(growth);
@@ -271,7 +274,8 @@ export class AbstractObject {
   }
 
   inheritsFrom(path: string): boolean {
-    return [...this.chain()].some(({ origin }) => origin.at === path);
+    for (const { origin } of this.chain()) if (origin.at === path) return true;
+    return false;
   }
 
   /** (#9765) A typed array, or an object that inherits from what they do, as an instance of a class of the file. */
@@ -289,14 +293,15 @@ export class AbstractObject {
     return this.shape.element !== undefined && (key === INDEX || (typeof key === "string" && isIndexName(key)));
   }
 
-  store(key: Key, value: Known, run: Run): void {
+  /** `run`: absent where the property is created, which runs no setter. */
+  store(key: Key, value: Known, run?: Run): void {
     if (this.#isOfElement(key)) return;
     // An index past the end leaves a hole.
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (key === NUMBERED) this.#nameElements();
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === ANY ? this.#others : this.elements).add(value);
-    this.runSetters(key, run);
+    if (run) this.runSetters(key, run);
   }
 
   #nameElements(): void {
@@ -591,14 +596,21 @@ export class AbstractObject {
     );
   }
 
-  /** The object and those it inherits from. */
-  chain(found = new Set<AbstractObject>()): ReadonlySet<AbstractObject> {
-    if (found.has(this)) return found;
+  /** The object and those it inherits from, each right before its own prototypes: the first with a property gives it. */
+  chain(): ReadonlySet<AbstractObject> {
+    return this.#chain.get(() => {
+      const found = new Set<AbstractObject>();
+      this.#addChain(found);
+      return found;
+    });
+  }
+
+  #addChain(found: Set<AbstractObject>): void {
+    if (found.has(this)) return;
     found.add(this);
     this.#state.read();
-    this.#anyHandedOut?.chain(found);
-    for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
-    return found;
+    if (this.#anyHandedOut) this.#anyHandedOut.#addChain(found);
+    for (const type of this.prototypes.types) if (typeof type !== "string") type.#addChain(found);
   }
 
   /** Whether each object of the chain has one known prototype for good, or none. */

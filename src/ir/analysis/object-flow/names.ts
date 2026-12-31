@@ -82,7 +82,7 @@ export class Names {
         this.#properties.set(symbol.name, symbol);
         // It can take the place of a property that the language gives, as `function parseInt() {}` does.
         for (const object of objectsOf(flow.builtIns.globalObject))
-          object.store(symbol.name, open(Reason.writtenGlobal, declaration), () => NONE);
+          object.store(symbol.name, open(Reason.writtenGlobal, declaration));
       }
       const hidden = index.hiddenName(declaration);
       if (hidden) {

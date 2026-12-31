@@ -41,8 +41,8 @@ interface CompiledSupply {
   readonly kind: "compiled";
   /** Asked for each program that names the library, and never for another. */
   readonly load: () => CompiledLibrary;
-  /** (#9338) The text it was compiled from, for a program that needs another library beside it. */
-  readonly text?: string;
+  /** (#9338, #9704) What it was compiled from, for a program that needs another library beside those it names. */
+  readonly sources?: readonly SourceSupply[];
 }
 
 export type RealmLibrarySupply = SourceSupply | CompiledSupply;
@@ -100,13 +100,6 @@ export const parsedDynamicCode = (
     isComposed,
   }));
 
-/** A supply as text, where it has one. */
-const sourceOf = (supply: RealmLibrarySupply): SourceSupply[] => {
-  if (supply.kind === "source") return [supply];
-  const { library, text } = supply;
-  return text === undefined ? [] : [{ library, kind: "source", text }];
-};
-
 /** The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names, with those they use. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
@@ -124,7 +117,9 @@ export function demandedLibraries(
   };
   // Node's library reads the globals it needs by their names: `'AbortSignal'` in it is part of an error's text.
   const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
-  const named = supplies.filter(({ library }) => {
+  const isNamed = (supply: RealmLibrarySupply): boolean => {
+    if (supply.kind === "compiled" && supply.sources) return supply.sources.some(isNamed);
+    const { library } = supply;
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
     return (
       sourceFiles.some((source) => {
@@ -133,7 +128,8 @@ export function demandedLibraries(
       }) &&
       (library.holder === undefined || namesGlobal(checker, ownFiles, texts, library.holder))
     );
-  });
+  };
+  const named = supplies.filter(isNamed);
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
   );
@@ -141,8 +137,10 @@ export function demandedLibraries(
   const sources = demanded.filter((supply) => supply.kind === "source");
   const [compiled, ...others] = demanded.filter((supply) => supply.kind === "compiled");
   if (compiled === undefined) return { sources };
-  const allSources = demanded.flatMap(sourceOf);
-  const asSources = allSources.length === demanded.length ? allSources : undefined;
+  const texts = demanded.map((supply) => (supply.kind === "source" ? [supply] : supply.sources?.filter(isNamed)));
+  const asSources = texts.every((supply) => supply !== undefined)
+    ? [...new Set(texts.flat().flatMap(withUses))]
+    : undefined;
   if (others.length || sources.length) {
     if (asSources) return { sources: asSources };
     throw new Error(`a program on the compiled realm library ${compiled.library.name} can have no other library`);

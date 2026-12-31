@@ -274,8 +274,11 @@ export class BuiltIns {
     for (const method of ["next", "return", "throw"]) {
       const call: Code["call"] = (self, args, from) => {
         machine.audit?.iterating(self, from);
+        const run = (getter: Known): Known => machine.call(getter, self, { listed: [] }, at);
+        const added = join(...objectsOf(iterator.prototypes).map((above) => above.added(method, run)));
         const step = this.#step(method, self, args, at);
-        return generator?.isAsync ? this.promise(at, step) : step;
+        // The one that the file has put into the prototype by now can run in its place.
+        return join(generator?.isAsync ? this.promise(at, step) : step, machine.call(added, self, args, at));
       };
       machine.define(only(iterator), method, this.function(at, method, { call }));
       iterator.always(method);

@@ -155,3 +155,11 @@ test("field training replays one validated run and rejects mixed evidence", { ti
   writeFileSync(join(dir, "raw.wasm"), bytes.subarray(1));
   await assert.rejects(replay(dir, identity, "OK🌐"), /module changed/);
 });
+
+test("parallel LLVM training is opt-in and rejects invalid limits before code generation", async () => {
+  const { requestedJobs } = await import("./build.mjs");
+  assert.equal(requestedJobs(undefined), undefined);
+  assert.equal(requestedJobs("3"), 3);
+  for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
+    assert.throws(() => requestedJobs(value), /JS2_LLVM_JOBS/);
+});
