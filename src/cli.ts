@@ -15,6 +15,7 @@ import { batchFunctionStore, openFunctionStore } from "./cli-function-store.js";
 import { openLibraryStore } from "./cli-library-store.js";
 import { defaultCacheDirectory, openCacheDirectory } from "./cli-cache-directory.js";
 import { type DriverAnswer, inspectDriver, PROGRAM_SUFFIX } from "./native/clang.js";
+import type { NativeResult } from "./native/build-executable.js";
 import type { CompileOptions, CompileResult } from "./index.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { isPackageLink, PACKAGE_LINKS, type PackageLink } from "./shared/contracts/package-link.js";
@@ -190,6 +191,9 @@ Options:
                     export gets the program's exports and calls them:
                       export default ({ parse }) => parse("some text");
                     For standalone and linear modules without imports.
+                    With --native it gets the path of the program, starts it,
+                    uses it as in real life and waits for its end. SIGTERM ends
+                    a server. See examples/http-server/train.mjs.
   --no-performance-report
                     Leave out the performance report and its file.
   --emit-wat        Also write <name>.wat, the module as text. Off by default,
@@ -704,10 +708,13 @@ if (explainMode !== undefined || cpuProfile) {
 if ((native || watOnly) && !cpuProfile && !explainMode) emitPerformanceReport = false;
 
 let train: CompileOptions["train"];
+let nativeTrain: Awaited<ReturnType<typeof import("./cli/training.js").loadNativeTraining>> | undefined;
 if (trainingFile) {
-  const { loadTraining, trainingConflict } = await import("./cli/training.js");
+  const { loadNativeTraining, loadTraining, trainingConflict } = await import("./cli/training.js");
   const conflict = trainingConflict({
-    "a native program (choose --target standalone or linear)": native || besideNative,
+    "--beside-native": besideNative,
+    "--native-webgpu": nativeOptions.webgpu,
+    "--native-profile-generate and --native-profile-use": nativeOptions.profile,
     "--target wasi": target === "wasi",
     "--component": component,
     "--cache-dir": cacheDirectory,
@@ -716,7 +723,8 @@ if (trainingFile) {
   });
   try {
     if (conflict) throw new Error(conflict);
-    train = await loadTraining(trainingFile);
+    if (native) nativeTrain = await loadNativeTraining(trainingFile);
+    else train = await loadTraining(trainingFile);
   } catch (error) {
     console.error(`error: ${(error as Error).message}`);
     process.exit(1);
@@ -938,19 +946,25 @@ async function print(text: string): Promise<void> {
 
 /** Builds the program for this machine from its module. */
 async function writeProgram(binary: Uint8Array, answer?: DriverAnswer): Promise<boolean> {
-  const { buildCommand } = await import("./native/build-executable.js");
+  const { buildCommand, buildTrainedExecutable } = await import("./native/build-executable.js");
   const { NativeBuildError } = await import("./native/clang.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
     const { preparedValidationEnabled } = await import("./shared/contracts/prepared-validation.js");
     const objects =
       buildStore?.sibling("native") ?? (cacheDirectory ? openCacheDirectory(cacheDirectory, "native") : undefined);
-    const pending = buildCommand(
-      binary,
-      programPath,
-      { ...nativeOptions, optimize: !isDevelopmentBuild, objects: preparedValidationEnabled() ? undefined : objects },
-      answer,
-    );
+    const pending: Promise<NativeResult> = nativeTrain
+      ? buildTrainedExecutable(binary, programPath, { cpu: nativeOptions.cpu, train: nativeTrain })
+      : buildCommand(
+          binary,
+          programPath,
+          {
+            ...nativeOptions,
+            optimize: !isDevelopmentBuild,
+            objects: preparedValidationEnabled() ? undefined : objects,
+          },
+          answer,
+        );
     // Launch independent object jobs before serializing compiler data. Always
     // settle the native driver, even when preparation unexpectedly throws.
     try {

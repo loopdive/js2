@@ -37,6 +37,7 @@ import type { BodyTranslation } from "./command-bodies.js";
 import type { NativeCallWeight } from "./trained-imports.js";
 import { nativeObjects } from "./object-store.js";
 import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
+import { TRAINING_END_C } from "./training-end-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
 import { WASI_THREADS_C } from "./wasi-threads-c.js";
 import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
@@ -55,7 +56,7 @@ export function linkFlags(system: string): string[] {
   return ["-Wl,--as-needed", "-lm", "-s"];
 }
 
-interface NativeResult {
+export interface NativeResult {
   readonly compiler: string;
   readonly warnings?: string;
 }
@@ -94,6 +95,12 @@ export interface ProgramMain {
   readonly text: string;
   readonly entries: NativeEntries;
 }
+
+/**
+ * (#10733) As much LLVM text of a program with counters is one input of clang. An HTTP server of 26 MB took clang 14
+ * minutes as a whole and one minute in parts, on 2026-12-31.
+ */
+const MOST_COUNTED_AS_WHOLE = 8 * 1024 * 1024;
 
 const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
 
@@ -135,10 +142,12 @@ function programParts(
   translate?: BodyTranslation,
 ) {
   const module = translateModule(binary, main.entries, system, library?.module, translate);
+  const counts = train !== undefined || profile !== undefined;
   // Training bypasses the object cache. Let the optimizer see callers and callees
-  // together in both passes, subject to the same module size limit.
+  // together in both passes, unless that takes clang too long.
+  const isSmall = module.functions.reduce((length, { body }) => length + body.length, 0) <= MOST_COUNTED_AS_WHOLE;
   const layout =
-    train || profile || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
+    (counts && isSmall) || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
       ? "whole"
       : "incremental";
   const modules = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
@@ -170,6 +179,7 @@ function programParts(
       ...(waits ? [ATOMIC_WAIT_C] : []),
       ...(threads ? [threads.host] : []),
       ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
+      ...(counts ? [TRAINING_END_C] : []),
       main.text,
     ].join("\n"),
   };
@@ -249,9 +259,11 @@ export async function buildCommand(
 }
 
 interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "callWeights"> {
-  readonly train: Train;
-  readonly maxTrainingBodyBytes: number;
-  readonly jobs: number;
+  readonly train: (...run: Parameters<Train>) => ReturnType<Train> | Promise<ReturnType<Train>>;
+  /** 32 MB if it is left out. */
+  readonly maxTrainingBodyBytes?: number;
+  /** All processors but one if it is left out. */
+  readonly jobs?: number;
   /** Optional plain executable beside the trained result, built from exactly the same inputs. */
   readonly control?: string;
   /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
@@ -265,9 +277,9 @@ export async function buildTrainedExecutable(
   options: TrainingOptions,
   main: ProgramMain = COMMAND,
 ) {
-  const { jobs, train, control } = options;
-  if (typeof train !== "function" || options.maxTrainingBodyBytes === undefined)
-    throw new NativeBuildError("parallel training requires a training callback and compiler budget");
+  const { jobs = Math.max(1, availableParallelism() - 1), maxTrainingBodyBytes = 32 * 1024 * 1024 } = options;
+  const { train, control } = options;
+  if (typeof train !== "function") throw new NativeBuildError("parallel training requires a training callback");
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
   if (control !== undefined) {
     checkOutput(control);
@@ -277,7 +289,8 @@ export async function buildTrainedExecutable(
     )
       throw new NativeBuildError("choose a separate control file beside the trained executable");
   }
-  const build = prepare(binary, output, options, main);
+  // Only this function runs the callback, and waits for it.
+  const build = prepare(binary, output, { ...options, maxTrainingBodyBytes, train: train as Train }, main);
   const { compiler, chosen, folder, unfinished } = build;
   const plain = unfinished + ".plain";
   try {
@@ -289,9 +302,9 @@ export async function buildTrainedExecutable(
       build.linkFiles,
       Math.min(jobs, availableParallelism()),
     );
-    const stage = trainingStages(chosen, folder, train);
+    const stage = trainingStages(chosen, folder);
     await link(stage.program, stage.generate);
-    const use = stage.collect();
+    const use = stage.collect(await train(stage.program, folder));
     let controlMs: number | undefined;
     if (control !== undefined) {
       const start = performance.now();
