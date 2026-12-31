@@ -28,7 +28,7 @@ const SPEEDS = [...DYNAMIC, STATIC];
 const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
 const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
 
-// Neither history nor source references are required to show a measurement.
+// History is optional.
 async function optionalJson(src) {
   if (!src) return;
   try {
@@ -39,27 +39,9 @@ async function optionalJson(src) {
   }
 }
 
-function packageLinks({ name, version }, links) {
-  const sources = links?.[`${name}@${version}`];
-  if (!sources) return "";
-  function link(url, host, text) {
-    if (typeof url !== "string" || !url.startsWith(`https://${host}/`)) return "";
-    const a = document.createElement("a");
-    a.className = "source-link";
-    a.href = url;
-    a.textContent = text;
-    a.target = "_blank";
-    a.rel = "noopener";
-    return a.outerHTML;
-  }
-  const types = sources.types?.match?.(/^https:\/\/unpkg\.com\/(@types\/[^/]+)\//)?.[1];
-  const test = sources.approximate ? "Upstream test (approximate revision)" : "Upstream test";
-  return link(sources.types, "unpkg.com", types ?? "TypeScript types") + link(sources.test, "github.com", test);
-}
-
 class NpmCompatChart extends HTMLElement {
   static get observedAttributes() {
-    return ["src", "history-src", "links-src"];
+    return ["src", "history-src"];
   }
 
   connectedCallback() {
@@ -76,13 +58,12 @@ class NpmCompatChart extends HTMLElement {
     if (!src) return;
     this._renderLoading();
     try {
-      const [res, history, links] = await Promise.all([
+      const [res, history] = await Promise.all([
         fetch(src, { cache: "no-store" }),
         optionalJson(this.getAttribute("history-src")),
-        optionalJson(this.getAttribute("links-src")),
       ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      this._render(await res.json(), history, links);
+      this._render(await res.json(), history);
     } catch (err) {
       this._renderError(err);
     }
@@ -671,8 +652,9 @@ class NpmCompatChart extends HTMLElement {
     });
   }
 
-  _card(pkg, history, links) {
-    const sources = packageLinks(pkg, links);
+  _card(pkg, history) {
+    const key = this._esc(`${pkg.name}@${pkg.version}`).replaceAll('"', "&quot;");
+    const sources = `<npm-package-links package-version="${key}"></npm-package-links>`;
     if (noReport(pkg)) {
       return `<div class="card" data-es-edition-index="${this._editionIndex(pkg)}">
         <div class="card-top">
@@ -680,7 +662,7 @@ class NpmCompatChart extends HTMLElement {
           ${this._editionBadge(pkg)}
         </div>
         <div class="rows">${this._row("status", "No measurement report available")}</div>
-        ${sources ? `<div class="card-links">${sources}</div>` : ""}
+        <div class="card-links">${sources}</div>
       </div>`;
     }
     const compiles = pkg.compile?.success;
@@ -867,7 +849,7 @@ class NpmCompatChart extends HTMLElement {
       </div>`;
   }
 
-  _render(data, history, links) {
+  _render(data, history) {
     this._data = data;
     const measuredDate = document.getElementById("npm-compat-measured");
     if (measuredDate) measuredDate.textContent = this._measuredSummary(data);
@@ -906,7 +888,7 @@ class NpmCompatChart extends HTMLElement {
           </summary>
           ${
             count
-              ? `<div class="cards">${group.packages.map((pkg) => this._card(pkg, history, links)).join("")}</div>`
+              ? `<div class="cards">${group.packages.map((pkg) => this._card(pkg, history)).join("")}</div>`
               : `<div class="group-empty">No packages</div>`
           }
         </details>`;
@@ -1387,6 +1369,7 @@ class NpmCompatChart extends HTMLElement {
           border-color: color-mix(in srgb, var(--accent, #7aa2f7) 45%, transparent);
           color: var(--accent, #7aa2f7);
         }
+        npm-package-links { display: contents; }
         .card-links {
           display: flex;
           flex-wrap: wrap;
