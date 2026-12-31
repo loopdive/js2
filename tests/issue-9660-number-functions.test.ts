@@ -3,7 +3,7 @@
 // #9660: a loop that reads arrays keeps their elements as Numbers where it calls functions that only calculate. Each
 // program below gives its loops arrays of every kind and is checked against node.
 import { describe, expect, it } from "vitest";
-import { agreesOnEveryArray, loopsOf } from "./helpers/array-loop-programs.js";
+import { agreesOnEveryArray, agreesOnEveryTypedArray, loopsOf } from "./helpers/array-loop-programs.js";
 
 const SLOW = 300_000;
 
@@ -35,8 +35,18 @@ const CALCULATES: Readonly<Record<string, readonly [string, string]>> = {
   ],
 };
 
+/** `calc` calls a function that `replace` replaces through the global object. */
+const replaced = (replace: string): readonly [string, string] => [
+  `var calls = 0; function calc(x) { return other(x); } function other(x) { return x + 1; }
+    ${replace.replace("NEW", 'function (x) { calls++; return "g" + x; }')}`,
+  "calc(a[i])",
+];
+
 /** Functions that do more, or may answer something else, with a call and what else to show. */
 const DOES_MORE: Readonly<Record<string, readonly [string, string]>> = {
+  "calls a function replaced as a property of globalThis": replaced("globalThis.other = NEW;"),
+  "calls a function replaced as a property of this": replaced("this.other = NEW;"),
+  "calls a function that a descriptor replaced": replaced('Object.defineProperty(this, "other", { value: NEW });'),
   "counts its calls": ["var calls = 0; function calc(x) { calls++; return x; }", "calc(a[i])"],
   "answers undefined at times": ["function calc(x) { if (x > 1) return x; }", "calc(a[i])"],
   "calls a method of Math that the program replaced": [
@@ -81,6 +91,20 @@ describe("#9660 loops on Numbers that call functions which only calculate", () =
 ${sum("f(a[i])")}
 g = function (x) { asked++; return "g" + x; };
 ${sum("f(a[i])")}`);
+    },
+    SLOW,
+  );
+
+  it(
+    "in loops that write typed arrays",
+    async () => {
+      await agreesOnEveryTypedArray(`function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+function late(x) { return x > 1 ? x + LATE : x; }
+each(function (a, k) { a = a && a.slice ? a.slice() : a; for (var i = 0; i < 4; i++) a[i] = clamp(i * k, 1, 200); return String(a); });
+each(function (a) { a = a && a.slice ? a.slice() : a; for (var i = 0; i < 4; i++) a[i] = clamp(a[i + 1], 1, 200) + 1; return String(a); });
+each(function (a) { a = a && a.slice ? a.slice() : a; try { put(shift(a)); } catch (e) { put(e.name); } return String(a); });
+function shift(a) { for (var i = 0; i < 4; i++) a[i] = late(i); return i; }
+const LATE = 5;`);
     },
     SLOW,
   );

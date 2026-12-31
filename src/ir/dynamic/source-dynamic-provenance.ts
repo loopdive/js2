@@ -483,7 +483,7 @@ function provenanceWith(
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
-    isNumberFunction: numberFunctions({ oracle: typeOracle, foldsBuiltinMember }),
+    isNumberFunction: programNumberFunctions(checker, typeOracle, foldsBuiltinMember, readsScriptVarProperty),
     ...objectAccess,
   };
 }
@@ -506,6 +506,22 @@ export function sourceFunctionCallee(
     ? callee
     : undefined;
 }
+
+/** (#9660) A name that is read off the global object may be another function by now (`readsProperty`). */
+const programNumberFunctions = (
+  checker: ts.TypeChecker,
+  oracle: TypeOracle,
+  foldsBuiltinMember: RealmGlobals["foldsBuiltinMember"],
+  readsProperty: ((name: ts.Identifier) => boolean) | undefined,
+): IsNumberFunction =>
+  numberFunctions({
+    oracle,
+    foldsBuiltinMember,
+    calleeOf: (call) =>
+      ts.isIdentifier(call.expression) && !readsProperty?.(call.expression)
+        ? sourceFunctionCallee(checker, call)
+        : undefined,
+  });
 
 /**
  * (#8378) A member read or a call whose result a library file declares `number` (`s.length`, `Number(v)`). Not a member

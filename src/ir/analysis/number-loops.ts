@@ -133,6 +133,10 @@ class LoopBody {
     return instr.args.every(isNumber) && this.facts.isNumberFunction(instr.target.binding.unitId, instr.args.length);
   }
 
+  calculates(instr: IrInstr, numbers: ReadonlySet<IrValueId>): boolean {
+    return isOnNumbers(dynamicOperationOf(instr), numbers) || this.isCallOnNumbers(instr, numbers);
+  }
+
   /** A box of a string, a Boolean or `null`. */
   private isOtherBox(value: IrValueId): boolean {
     return this.facts.defs.get(value)?.kind === "box" && !this.isBoxedNumber(value);
@@ -232,8 +236,7 @@ function numbersOf(body: LoopBody, { slots, values, arrays }: Taken): ReadonlySe
         (instr.kind === "slot.read" && slots.has(instr.slotIndex)) ||
         arrays?.reads.has(instr.result) ||
         (instr.kind === "if" && numbers.has(instr.thenValue) && numbers.has(instr.elseValue)) ||
-        isOnNumbers(dynamicOperationOf(instr), numbers) ||
-        body.isCallOnNumbers(instr, numbers);
+        body.calculates(instr, numbers);
       if (isNumber) numbers.add(instr.result);
     }
   }
@@ -253,8 +256,7 @@ function runsOnArrays(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValue
       (reads.has(instr.result!) && wanted.has(instr.result!)) ||
       (writes.has(instr) && numbers.has(writes.get(instr)!.value)) ||
       convertsOneOf(numbers, instr) ||
-      isOnNumbers(dynamicOperationOf(instr), numbers) ||
-      body.isCallOnNumbers(instr, numbers) ||
+      body.calculates(instr, numbers) ||
       runsUnseen(instr),
   );
 }
@@ -310,14 +312,13 @@ function boxesOf(body: LoopBody, { slots, arrays }: Taken, numbers: ReadonlySet<
       arrays?.reads.has(instr.result!) ||
       arrays?.writes.has(instr) ||
       isOnNumbers(dynamicOperationOf(instr), numbers);
+    // A function on Numbers takes them in their boxes, but need not test them.
     const isCall = body.isCallOnNumbers(instr, numbers);
+    const storesUnboxed = instr.kind === "slot.write" || arrays?.writes.has(instr);
     for (const use of directUses(instr)) {
       if (!numbers.has(use)) continue;
       if (!takesNumbers) boxed.add(use);
-      // A function on Numbers takes them in their boxes, but need not test them.
-      if (isCall) saved++;
-      else if (takesNumbers && (!body.isBoxedNumber(use) || instr.kind === "slot.write" || arrays?.writes.has(instr)))
-        saved++;
+      if (isCall || (takesNumbers && (!body.isBoxedNumber(use) || storesUnboxed))) saved++;
     }
   }
   return { boxed, saved };

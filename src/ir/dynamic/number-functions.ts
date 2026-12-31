@@ -8,11 +8,13 @@
  * rule names what such a function is written in; anything else makes it another function. What it calls has to be such a
  * function too, itself included: a call that never comes back answers nothing wrong, and neither does one that throws,
  * for a constant that is not there yet, since no loop with a handler around it is copied.
+ *
+ * `analysis/number-operations.ts` asks what an expression answers, whatever it does, and `normal-completion.ts` what
+ * cannot throw, which refuses calls.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
   assignedIdentifier,
-  bindingIsUniqueAndNeverWritten,
   hasDynamicScope,
   isCommaExpression,
   skipOuterExpressions,
@@ -39,6 +41,8 @@ export interface NumberFunctionSources {
   readonly oracle: Pick<TypeOracle, "aliasedValueDeclarationOf">;
   /** A member of the global of this name is still the built-in one (`builtin-global-binding.ts`). */
   readonly foldsBuiltinMember: (name: ts.Identifier) => boolean;
+  /** The function whose body `call` runs, if nothing can replace it. */
+  readonly calleeOf: (call: ts.CallExpression) => ts.FunctionDeclaration | undefined;
 }
 
 /** Of a declaration called with `count` arguments. */
@@ -193,13 +197,8 @@ class FunctionBody {
   private isNumberCall(call: ts.CallExpression): boolean {
     if (call.questionDotToken || !call.arguments.every((argument) => this.isNumber(argument))) return false;
     if (realmMathPlan(call, this.sources.foldsBuiltinMember)) return true;
-    const callee = skipOuterExpressions(call.expression);
-    const declaration = ts.isIdentifier(callee) ? this.declarationOf(callee) : undefined;
-    return (
-      declaration !== undefined &&
-      isNeverReplaced(declaration) &&
-      this.isNumberFunction(declaration, call.arguments.length)
-    );
+    const callee = this.sources.calleeOf(call);
+    return callee !== undefined && this.isNumberFunction(callee, call.arguments.length);
   }
 
   private isOwn(name: ts.Identifier | undefined): boolean {
@@ -211,6 +210,3 @@ class FunctionBody {
     return this.sources.oracle.aliasedValueDeclarationOf(name);
   }
 }
-
-const isNeverReplaced = (fn: ts.Declaration): boolean =>
-  ts.isFunctionDeclaration(fn) && fn.name !== undefined && bindingIsUniqueAndNeverWritten(fn.name, fn);

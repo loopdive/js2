@@ -75,6 +75,11 @@ method of `Math` that the program replaced through another name (`var M = Math; 
 one inside a called function. The rule now asks what every direct call of `Math` asks (`realmMathPlan`), and the tests
 have the program. Also fixed: a solver, a walk over statements and a test for `async` that existed already.
 
+A second review on 2026-12-31 found a function that the program replaces through the global object (`globalThis.g = …`)
+taken for the declared one. The rule now asks what direct calls ask (`sourceFunctionCallee`, and whether the name is read
+off the global object). The tests have three ways to write it. Also folded: one predicate for what a loop calculates, and
+one more spelling of `isF64`.
+
 ## Not done
 
 - A call with more or fewer values than the function has parameters.
