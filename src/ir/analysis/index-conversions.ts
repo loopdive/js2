@@ -45,14 +45,13 @@ export interface IndexTest {
  * `f64(i32(x)) == x & i32(x) < length`.
  */
 export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | undefined {
-  if (defs.operationOf(value) === Op["i32.and"]) {
-    const conversion = testedConversion(defs.operandOf(value, 0), defs);
-    if (conversion === undefined) return undefined;
-    const below = indexTestOf(defs.operandOf(value, 1), defs);
-    return below?.number === defs.operandOf(conversion, 0) ? below : undefined;
-  }
   const kind = defs.kindOf(value);
   if (kind === Kind.binary) {
+    if (defs.operationOf(value) === Op["i32.and"]) {
+      const conversion = testedConversion(defs.operandOf(value, 0), defs);
+      const below = conversion === undefined ? undefined : indexTestOf(defs.operandOf(value, 1), defs);
+      return below && defs.operandOf(conversion!, 0) === below.number ? below : undefined;
+    }
     const length = lengthTestedBy(value, defs);
     if (!length) return undefined;
     const number = defs.operandUnder(Op["i32.trunc_sat_f64_s"], defs.operandOf(value, 0));
@@ -99,14 +98,16 @@ class UsesBelowLength extends IndexUses {
     );
   }
 
-  /** (#10748) `f64(i32(x)) == x` does not hold for a number outside of int32 either, whatever the conversion answers. */
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
-    const { defs, packed, uses } = this;
-    const result = packed.result[user]! as IrValueId;
-    if (lengthTestedBy(result, defs) !== undefined) return true;
-    if (defs.operationOf(result) !== Op["f64.convert_i32_s"] || uses.isPassedOn[result]) return false;
-    return uses.users
-      .of(result)
-      .every((test) => testedConversion(packed.result[test]! as IrValueId, defs) === conversion);
+    const result = this.packed.result[user]! as IrValueId;
+    if (lengthTestedBy(result, this.defs) !== undefined) return true;
+    // `f64(i32(x)) == x` fails for a number outside, whichever i32 stands for it.
+    return (
+      this.defs.operationOf(result) === Op["f64.convert_i32_s"] &&
+      this.isOnlyUsedWhere(
+        result,
+        (test) => testedConversion(this.packed.result[test]! as IrValueId, this.defs) === conversion,
+      )
+    );
   }
 }

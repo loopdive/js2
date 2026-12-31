@@ -42,9 +42,8 @@ class UsesWhereExact extends IndexUses {
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
     const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
-    const result = packed.result[user]!;
-    if (!isAnswer || this.uses.isPassedOn[result]) return false;
-    return this.uses.users.of(result).every((own) => this.isJoinedWithTest(own, conversion));
+    const result = packed.result[user]! as IrValueId;
+    return isAnswer && this.isOnlyUsedWhere(result, (own) => this.isJoinedWithTest(own, conversion));
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {

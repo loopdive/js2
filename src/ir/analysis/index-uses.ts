@@ -14,14 +14,14 @@ export abstract class IndexUses {
   readonly #isIndex: Uint8Array;
 
   protected readonly packed: PackedFunction;
-  protected readonly uses: Users;
+  readonly #uses: Users;
 
   constructor(
     fn: IrFunction,
     protected readonly defs: Definitions,
   ) {
     this.packed = readingOf(fn);
-    this.uses = usersIn(fn);
+    this.#uses = usersIn(fn);
     this.#known = new Uint16Array(defs.range);
     this.#isIndex = new Uint8Array(defs.range);
   }
@@ -31,6 +31,11 @@ export abstract class IndexUses {
 
   /** The use of `value` by `user` is a part of such a test. */
   protected abstract isPartOfTest(user: number, value: IrValueId): boolean;
+
+  /** Whether `value` has no other users than those that `counts` lets through. */
+  protected isOnlyUsedWhere(value: IrValueId, counts: (user: number) => boolean): boolean {
+    return !this.#uses.isPassedOn[value] && this.#uses.users.of(value).every(counts);
+  }
 
   /** (#9479) Whether what holds in the first arm of `branch` holds behind it as well, as the other way jumps away. */
   #holdsBehind(branch: number): boolean {
@@ -80,8 +85,11 @@ export abstract class IndexUses {
     const { packed } = this;
     const start = packed.uses[instr]!;
     const end = start + packed.useCount[instr]!;
+    const isSelect = packed.kindOf(instr) === Kind.select;
     for (let use = start; use < end; use++) {
       const value = packed.operands[use]! as IrValueId;
+      const isChosen = isSelect && use === start + 1 && this.#isIndex[value];
+      if (isChosen && this.knownWhere(packed.operandOf(instr, 0)).includes(value)) continue;
       if (this.#isIndex[value] && !this.#known[value] && !this.isPartOfTest(instr, value)) this.#isIndex[value] = 0;
     }
   }

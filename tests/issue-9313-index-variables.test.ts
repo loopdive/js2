@@ -47,6 +47,22 @@ function found(fn: IrFunction) {
 
 it.each<[string, number, Build]>([
   [
+    "takes a conversion that a select chooses where the test holds",
+    1,
+    (b, key) => {
+      const { index, isIndex } = indexTest(b, key);
+      return b.emitSelect(isIndex, index, i32(b, -1), I32);
+    },
+  ],
+  [
+    "leaves a conversion that a select chooses where the test fails",
+    0,
+    (b, key) => {
+      const { index, isIndex } = indexTest(b, key);
+      return b.emitSelect(isIndex, i32(b, -1), index, I32);
+    },
+  ],
+  [
     "takes a conversion that is read where the test holds",
     1,
     (b, key) => {
