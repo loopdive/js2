@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whether a certificate is for a host, a mailbox or an address (RFC 6125), by the rules that OpenSSL has. */
-import { ALTERNATIVE_NAMES } from "./certificate.js";
+import { equalBytes } from "../cryptography/equal-bytes.js";
+import { textOfLatin1 } from "../cryptography/number-bytes.js";
 import type { Certificate } from "./certificate.js";
-import { ADDRESS, EMAIL, HOST, MAILBOX, OTHER, readGeneralNames, readOther } from "./general-names.js";
+import { ALTERNATIVE_NAMES } from "./extensions.js";
+import { ADDRESS, EMAIL, HOST, MAILBOX, OTHER, UTF8_TEXT, readGeneralNames, readOther } from "./general-names.js";
 import type { GeneralName } from "./general-names.js";
-import { textOf, textOfLatin1 } from "./names.js";
+import { textOf } from "./names.js";
 
 /** What a caller may ask for, as bits of one number. */
 const ALWAYS_SUBJECT = 0x01;
@@ -39,7 +41,9 @@ function starOf(pattern: string, flags: number): number {
   const [first] = labels as [string];
   const star = first.indexOf("*");
   const isAtAnEnd = star === 0 || star === first.length - 1;
-  if (star < 0 || !isAtAnEnd || pattern.indexOf("*", star + 1) >= 0 || /^xn--/i.test(first)) return -1;
+  // What is left of the label must not end with a hyphen either.
+  if (star < 0 || !isAtAnEnd || first.endsWith("-*") || pattern.indexOf("*", star + 1) >= 0 || /^xn--/i.test(first))
+    return -1;
   return flags & NO_PARTIAL_WILDCARDS && first !== "*" ? -1 : star;
 }
 
@@ -66,8 +70,8 @@ function fitsMailbox(pattern: string, mailbox: string): boolean {
 }
 
 const alternatives = (certificate: Certificate): GeneralName[] => {
-  const extension = certificate.extensions.get(ALTERNATIVE_NAMES);
-  return extension === undefined ? [] : readGeneralNames(extension.bytes);
+  const bytes = certificate.extensions.get(ALTERNATIVE_NAMES);
+  return bytes === undefined ? [] : readGeneralNames(bytes);
 };
 
 /** The first name that fits. The subject counts only where no other name of the kind is there. */
@@ -111,14 +115,11 @@ export function matchingMailbox(certificate: Certificate, mailbox: string, flags
     if (kind === EMAIL) return [textOfLatin1(bytes)];
     if (kind !== OTHER) return [];
     const other = readOther(bytes);
-    return other.kind === MAILBOX ? [textOfLatin1(other.bytes)] : [];
+    return other.kind === MAILBOX && other.tag === UTF8_TEXT ? [textOfLatin1(other.bytes)] : [];
   });
   const given = byteText(mailbox);
   return matching(certificate, names, EMAIL_ADDRESS, flags, (pattern) => fitsMailbox(pattern, given));
 }
 
 export const hasAddress = (certificate: Certificate, address: Uint8Array): boolean =>
-  alternatives(certificate).some(
-    ({ kind, bytes }) =>
-      kind === ADDRESS && bytes.length === address.length && bytes.every((byte, index) => byte === address[index]),
-  );
+  alternatives(certificate).some(({ kind, bytes }) => kind === ADDRESS && equalBytes(bytes, address));

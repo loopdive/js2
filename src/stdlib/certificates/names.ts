@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Whom a certificate is for and who issued it: names of several parts (RFC 5280, RFC 2253). */
 import type { DerReader } from "../cryptography/der.js";
-import { SEQUENCE, hexOf, part } from "../cryptography/der.js";
+import { SEQUENCE, countedBits, hexOf, part } from "../cryptography/der.js";
+import { textOfLatin1 } from "../cryptography/number-bytes.js";
 import { attributeName, dotted } from "./object-names.js";
 
 /** The kinds of text whose letters have more than one byte, and the others. */
-const [UTF8, UNIVERSAL, BMP] = [0x0c, 0x1c, 0x1e];
-const TEXTS = new Set([UTF8, UNIVERSAL, BMP, 0x12, 0x13, 0x14, 0x16]);
+const [UTF8, UNIVERSAL, BMP, NUMERIC] = [0x0c, 0x1c, 0x1e, 0x12];
+const TEXTS = new Set([UTF8, UNIVERSAL, BMP, NUMERIC, 0x13, 0x14, 0x16]);
 const BITS = 0x03;
 
 interface Attribute {
@@ -18,21 +19,17 @@ interface Attribute {
 /** Groups of attributes, most of one alone. */
 export type Name = readonly (readonly Attribute[])[];
 
+/** Throws where a text has bytes that are none of its kind. */
 export function readName(reader: DerReader): Name {
-  const groups: Attribute[][] = [];
-  while (reader.kind !== undefined) {
-    const group = reader.set();
-    const attributes: Attribute[] = [];
-    while (group.kind !== undefined) {
-      const attribute = group.sequence();
-      const kind = dotted(attribute.identifier());
-      const tag = attribute.kind!;
-      if (!TEXTS.has(tag) && tag !== BITS && tag !== SEQUENCE) throw new Error("no name");
-      attributes.push({ kind, tag, bytes: attribute.contents() });
-    }
-    groups.push(attributes);
-  }
-  return groups;
+  return reader.all((groups) => groups.set().all((group) => group.sequence().exactly(readAttribute)));
+}
+function readAttribute(reader: DerReader): Attribute {
+  const kind = dotted(reader.identifier());
+  const attribute = { kind, tag: reader.kind!, bytes: reader.contents() };
+  const { tag, bytes } = attribute;
+  if (tag === BITS) countedBits(bytes);
+  else if (tag !== SEQUENCE && textOf(attribute) === undefined) throw new Error("no name");
+  return attribute;
 }
 
 /** The text of UTF-8, or undefined where it is none. */
@@ -44,13 +41,7 @@ export function textOfUtf8(bytes: Uint8Array): string | undefined {
   }
 }
 
-export const textOfLatin1 = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) text += String.fromCharCode(byte);
-  return text;
-};
-
-/** The text of an attribute, or undefined where it is no text or its bytes are none of its kind. */
+/** The text of an attribute, or undefined where it is none. */
 export function textOf({ tag, bytes }: Attribute): string | undefined {
   if (!TEXTS.has(tag)) return undefined;
   if (tag === UTF8) return textOfUtf8(bytes);
@@ -87,27 +78,17 @@ function escaped(text: string, hidesControls: boolean): string {
 const labelOf = (kind: string): string => attributeName(kind) ?? kind;
 
 /** What OpenSSL prints of an attribute that is no text: its bytes. */
-function printed(attribute: Attribute): string | undefined {
+function printed(attribute: Attribute): string {
   const { tag, bytes } = attribute;
-  if (TEXTS.has(tag)) return textOf(attribute);
+  const text = textOf(attribute);
+  if (text !== undefined) return text;
   // The first byte of bits says how many of them do not count.
   return textOfLatin1(tag === BITS ? bytes.subarray(1) : documentOf(attribute));
 }
 
-/** One group in each line, as people read it; undefined where a text cannot be read. */
-export function linesOf(name: Name): string | undefined {
-  const lines: string[] = [];
-  for (const group of name) {
-    const parts: string[] = [];
-    for (const attribute of group) {
-      const text = printed(attribute);
-      if (text === undefined) return undefined;
-      parts.push(`${labelOf(attribute.kind)}=${escaped(text, true)}`);
-    }
-    lines.push(parts.join(" + "));
-  }
-  return lines.join("\n");
-}
+/** One group in each line, as people read it. */
+export const linesOf = (name: Name): string =>
+  name.map((group) => group.map((one) => `${labelOf(one.kind)}=${escaped(printed(one), true)}`).join(" + ")).join("\n");
 
 /** In one line, the last group first (RFC 2253). An attribute that nobody named stands there as its bytes. */
 export function lineOf(name: Name): string | undefined {
@@ -139,18 +120,15 @@ export function objectOf(name: Name): Record<string, string | string[]> {
 }
 
 /** What is the same for two names that mean the same: letters of any size, and any number of spaces. */
-export const keyOf = (name: Name): string =>
-  JSON.stringify(
-    name.map((group) =>
-      group.map((attribute) => {
-        const text = textOf(attribute) ?? hexOfDocument(attribute);
-        return [
-          attribute.kind,
-          text
-            .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-            .replace(/[ \t\n\v\f\r]+/g, " ")
-            .trim(),
-        ];
-      }),
-    ),
-  );
+export const keyOf = (name: Name): string => JSON.stringify(name.map((group) => group.map(attributeKey).sort()));
+
+function attributeKey(attribute: Attribute): string {
+  const { kind, tag } = attribute;
+  const text = tag === NUMERIC ? undefined : textOf(attribute);
+  if (text === undefined) return JSON.stringify([kind, tag, hexOfDocument(attribute)]);
+  const plain = text
+    .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+    .replace(/[ \t\n\v\f\r]+/g, " ")
+    .replace(/^ | $/g, "");
+  return JSON.stringify([kind, plain]);
+}

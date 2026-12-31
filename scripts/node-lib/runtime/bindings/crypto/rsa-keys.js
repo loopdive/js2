@@ -72,8 +72,7 @@ class RsaKey {
     return new RsaKey(numbers);
   }
   static readPublic(bytes) {
-    const reader = DerReader.outer(bytes);
-    return { n: reader.integer(), e: reader.integer() };
+    return DerReader.outer(bytes).exactly((reader) => ({ n: reader.integer(), e: reader.integer() }));
   }
   static readPrivate(bytes) {
     const reader = DerReader.outer(bytes);

@@ -293,6 +293,105 @@ it("#10724 a public key that its owner signed", () => {
   }
 });
 
+/** What the first review found: each was taken for more than OpenSSL takes it for. The answers are those of Node 24.22. */
+describe("#10724 who wants to deceive", () => {
+  const { extension, constraints } = make;
+  const bytes = (digits: string): Uint8Array => new Uint8Array(Buffer.from(digits, "hex"));
+  const read = (wanted: make.Wanted) => new Certificate(certificate(wanted));
+  const isRead = (wanted: make.Wanted): boolean => answer(() => read(wanted) && true) === true;
+  const [LEAF, CA] = [name(["CN", "leaf"]), constraints(true)];
+  const issued = (wanted: make.Wanted, issuer: make.Wanted): boolean => read(wanted).checkIssued(read(issuer));
+
+  it("lets no star stand before a point and behind a hyphen", () => {
+    const covers = (pattern: string, given: string) =>
+      read({ extensions: [alternativeNames(host(pattern))] }).checkHost(given, 0) !== undefined;
+    expect(covers("a-*.example.com", "a-b.example.com")).toBe(false);
+    expect(covers("xn-*.example.com", "xn-x.example.com")).toBe(false);
+    expect(covers("a*.example.com", "ab.example.com")).toBe(true);
+  });
+
+  it.each([
+    ["2.5.29.15", ["03020106"], ["03020704", "03020304", "03020904", "04020004", "0301", "030100"]],
+    [
+      "2.5.29.19",
+      ["30030101ff", "3003010101", "30060101ff020100"],
+      ["30020100", "30040102ffff", "30060101ff0201ff", "30050101ff0500", "3000", "3003020100"],
+    ],
+    ["2.5.29.30", ["3007a0053003820161"], ["0500", "3007a0053003850161"]],
+    ["2.5.29.31", ["300b3009a007a0058603612f62"], ["0500", "300b3009a00786058603612f62"]],
+    ["2.5.29.17", ["3003820161"], ["0500"]],
+    ["2.5.29.37", ["300406022a03"], ["0500", "300406022a80"]],
+    ["2.5.29.35", ["3000"], ["0500"]],
+    ["2.5.29.14", ["04020102"], ["0500"]],
+  ])("is no issuer with a wrong extension %s", (kind, right, wrong) => {
+    const others = kind === "2.5.29.19" ? [] : [CA];
+    const mayIssue = (digits: string) =>
+      read({ extensions: [...others, extension(kind, bytes(digits), true)] }).checkCA();
+    expect([right.map(mayIssue), wrong.map(mayIssue)]).toEqual([right.map(() => true), wrong.map(() => false)]);
+  });
+
+  it("names the key of another issuer in every order", () => {
+    const issuer = { serial: 255, extensions: [CA, extension("2.5.29.14", bytes("04020102"))] };
+    const fits = (digits: string) => issued({ extensions: [extension("2.5.29.35", bytes(digits))] }, issuer);
+    expect(["300480020102", "3004820200ff"].map(fits)).toEqual([true, true]);
+    const wrong = ["300784010180020909", "30038201ff", "300480020103", "300782010180020102"];
+    expect(wrong.map(fits)).toEqual(wrong.map(() => false));
+  });
+
+  it("has a name that only looks like that of the issuer", () => {
+    const isSame = (a: string | Uint8Array, b: string | Uint8Array) =>
+      issued({ subject: LEAF, issuer: name(["CN", a]) }, { subject: name(["CN", b]) });
+    expect(isSame(" A  b ", "a B")).toBe(true);
+    expect(isSame("\ufeffReal\u3000", "Real")).toBe(false);
+    expect(isSame(part(0x03, bytes("004142")), "0303004142")).toBe(false);
+  });
+
+  it("is written as no certificate is", () => {
+    const text = (kind: number, digits: string) => ({ subject: name(["CN", part(kind, bytes(digits))]) });
+    const wrong: make.Wanted[] = [
+      ...[text(0x0c, "ff"), text(0x0c, "eda080"), text(0x1e, "004100"), text(0x1e, "d83dde00"), text(0x03, "0941")],
+      ...[{ from: "2001010000Z" }, { from: "200101000000" }],
+      { extensions: [part(0x30, bytes("0604551d13800400"))] },
+    ];
+    expect(wrong.map(isRead)).toEqual(wrong.map(() => false));
+    expect(refusalOfText(certificate())).toEqual([undefined, "refused"]);
+  });
+  /** A certificate in a text, alone and with a byte behind it. */
+  const refusalOfText = (own: Buffer) =>
+    [own, Buffer.concat([own, Buffer.of(0)])].map((given) => {
+      const pem = `-----BEGIN CERTIFICATE-----\n${given.toString("base64")}\n-----END CERTIFICATE-----\n`;
+      return typeof answer(() => new Certificate(text(pem))) === "string" ? "refused" : undefined;
+    });
+
+  it("is for no host where one of its names cannot be read", () => {
+    const wrong = ["a00306012a", "a00a06012aa0030c01610500", "a403300101", "a5020500", "88022a80", "8800"];
+    for (const digits of wrong) {
+      const names = sequence(host("a.example.com"), bytes(digits));
+      const own = read({ extensions: [extension("2.5.29.17", names)] });
+      expect(() => own.checkHost("a.example.com", 0)).toThrow("Operation failed");
+      expect(own.toLegacy().subjectaltname).toBe("DNS:");
+    }
+  });
+
+  it("has a mailbox in another kind of text", () => {
+    const own = (kind: number) =>
+      read({ extensions: [alternativeNames(make.other("1.3.6.1.5.5.7.8.9", part(kind, text("a@b.example"))))] });
+    expect([0x0c, 0x16, 0x04].map((kind) => own(kind).checkEmail("a@b.example", 0))).toEqual([
+      "a@b.example",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("wants to keep the reader busy", () => {
+    const start = performance.now();
+    expect(crypto.certVerifySpkac(text(`${" ".repeat(30_000)}!`))).toBe(false);
+    const long = part(0x06, new Uint8Array(80_000).fill(0x81).fill(1, 79_999));
+    expect(isRead({ extensions: [sequence(long, bytes("0400"))] })).toBe(false);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
 describe("#10724 a program", () => {
   const holds = (word: string) => {
     const { bindings } = shippedFiles(

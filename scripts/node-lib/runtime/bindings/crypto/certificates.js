@@ -2,12 +2,13 @@
 "use strict";
 /** Certificates (`src/crypto/crypto_x509.cc`): the class below Node's `X509Certificate`. */
 const { library } = requireBuiltin;
-const { ACCESS, ALTERNATIVE_NAMES, readCertificate, timeText } = library.internalBinding("certificates/certificate");
+const { readCertificate, timeText } = library.internalBinding("certificates/certificate");
+const { ACCESS, ALTERNATIVE_NAMES, furtherUses } = library.internalBinding("certificates/extensions");
 const { accessText, alternativeNames } = library.internalBinding("certificates/general-names");
 const { hasAddress, matchingHost, matchingMailbox } = library.internalBinding("certificates/matching");
 const { linesOf, objectOf } = library.internalBinding("certificates/names");
 const { signatureName } = library.internalBinding("certificates/object-names");
-const { canHaveIssued, furtherUses, isIssuer } = library.internalBinding("certificates/usage");
+const { canHaveIssued, isIssuer } = library.internalBinding("certificates/usage");
 const { bytesOf, failure, opensslFailure } = library.internalBinding("crypto/bytes");
 const { digestNamed } = library.internalBinding("crypto/digests");
 const { fitsAlgorithm, isSignedBy } = library.internalBinding("crypto/certificate-signatures");
@@ -41,12 +42,17 @@ function readable(read) {
   }
 }
 
+/** In a text, nothing may follow the certificate. */
+function readWhole(bytes) {
+  const certificate = readCertificate(bytes);
+  return certificate.bytes.length === bytes.length ? certificate : undefined;
+}
 /** The certificate in a text or a document. */
 function parsed(view) {
   const bytes = new Uint8Array(bytesOf(view));
   const text = readPem(base64Of(bytes, "latin1"), (label) => LABELS.includes(label));
   const certificate =
-    (text && readable(() => readCertificate(fromBase64(text.base64)))) ?? readable(() => readCertificate(bytes));
+    (text && readable(() => readWhole(fromBase64(text.base64)))) ?? readable(() => readCertificate(bytes));
   if (certificate === undefined) throw opensslFailure("0480006C", "PEM routines", "no start line", "PEM_");
   return certificate;
 }
@@ -60,8 +66,8 @@ function fingerprint(certificate, name) {
 
 /** The other names of whom the certificate is for: undefined without any, null where they cannot be read. */
 const otherNames = ({ extensions }) =>
-  extensions.has(ALTERNATIVE_NAMES) ? (alternativeNames(extensions.get(ALTERNATIVE_NAMES).bytes) ?? null) : undefined;
-const accessOf = ({ extensions }) => (extensions.has(ACCESS) ? accessText(extensions.get(ACCESS).bytes) : undefined);
+  extensions.has(ALTERNATIVE_NAMES) ? (alternativeNames(extensions.get(ALTERNATIVE_NAMES)) ?? null) : undefined;
+const accessOf = ({ extensions }) => (extensions.has(ACCESS) ? accessText(extensions.get(ACCESS)) : undefined);
 const usesOf = (certificate) => readable(() => furtherUses(certificate));
 const mayIssue = (certificate) => readable(() => isIssuer(certificate)) === true;
 
@@ -116,23 +122,25 @@ function matched(find) {
 }
 const dateOf = (seconds) => new Date(seconds === undefined ? NaN : seconds * 1000);
 
+/** In a number before or after a dot, where others would take it for an octal one. */
+const LEADING_ZERO = /(^|[.:])0\d+\.|\.0\d/;
 /** The bytes of an address as a caller writes it. */
 function addressOf(text) {
-  if (isIPv4(text) && !/(^|\.)0\d/.test(text)) return text.split(".").map(Number);
-  const bytes = /[%\0]/.test(text) ? undefined : bytesOfIPv6(text);
+  if (isIPv4(text) && !LEADING_ZERO.test(text)) return Uint8Array.from(text.split("."), Number);
+  const bytes = /[%\0]/.test(text) || LEADING_ZERO.test(text) ? undefined : bytesOfIPv6(text);
   if (bytes === undefined) throw invalidName();
   return bytes;
 }
 
-/** By the object of `NativeX509Certificate`: the certificate, and that of its issuer where TLS found it. */
+/** By the object of `NativeX509Certificate`. */
 const kept = new WeakMap();
-const certificateOf = (value) => kept.get(value).certificate;
+const certificateOf = (value) => kept.get(value);
 const isX509Certificate = (value) => kept.has(value);
 
 /** Node takes the methods from the prototype and calls them on its own objects. */
 class NativeX509Certificate {
   constructor(source) {
-    kept.set(this, kept.get(source) ?? { certificate: parsed(source) });
+    kept.set(this, kept.get(source) ?? parsed(source));
   }
   subject() {
     return linesOf(certificateOf(this).subject);
@@ -221,7 +229,8 @@ class NativeX509Certificate {
     return legacyOf(certificateOf(this));
   }
   getIssuerCert() {
-    return kept.get(this).issuer;
+    // Only TLS finds one.
+    return undefined;
   }
 }
 

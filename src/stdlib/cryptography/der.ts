@@ -4,7 +4,7 @@ import { joined, together } from "./blocks.js";
 import { bytesOfNumber, numberOfBytes } from "./number-bytes.js";
 
 /** The first byte of each part. */
-export const BOOLEAN = 0x01;
+const BOOLEAN = 0x01;
 export const INTEGER = 0x02;
 const BITS = 0x03;
 const OCTETS = 0x04;
@@ -22,6 +22,33 @@ export function bytesOfHex(digits: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length: digits.length / 2 }, (_, index) =>
     parseInt(digits.slice(2 * index, 2 * index + 2), 16),
   );
+}
+
+/** Longer ones exist only to keep a reader busy. */
+const LONGEST_IDENTIFIER = 1024;
+/** The bytes of an identifier, where each of its numbers is whole and as short as it can be. */
+export function checkedIdentifier(bytes: Uint8Array): Uint8Array {
+  const isPadded = bytes.some((byte, at) => byte === 0x80 && (at === 0 || bytes[at - 1]! < 0x80));
+  if (bytes.length === 0 || bytes.length > LONGEST_IDENTIFIER || bytes.at(-1)! >= 0x80 || isPadded)
+    throw new Error("bad identifier");
+  return bytes;
+}
+
+/** The bytes of an integer, which must be as short as it can be. */
+export function checkedInteger(bytes: Uint8Array): Uint8Array {
+  const [first, second = 0] = bytes;
+  const isPadded = bytes.length > 1 && (second >= 0x80 ? first === 0xff : first === 0);
+  if (first === undefined || isPadded) throw new Error("bad number");
+  return bytes;
+}
+
+/** The bytes of bits: the first byte says how many at the end do not count, and those become 0. */
+export function countedBits(bytes: Uint8Array): Uint8Array {
+  const [left = 8] = bytes;
+  if (left > 7 || (left > 0 && bytes.length === 1)) throw new Error("bad bits");
+  const counted = bytes.slice(1);
+  if (left > 0) counted[counted.length - 1]! &= 0xff << left;
+  return counted;
 }
 
 /** Reads one part after the other, and throws where the next is not what the caller asks for. */
@@ -74,6 +101,19 @@ export class DerReader {
     if (this.kind !== undefined) throw new Error("more than expected");
   }
 
+  /** What `read` makes of the parts, which must be all. */
+  exactly<Contents>(read: (reader: this) => Contents): Contents {
+    const contents = read(this);
+    this.end();
+    return contents;
+  }
+  /** What `read` makes of each part up to the end. */
+  all<Contents>(read: (reader: this) => Contents): Contents[] {
+    const contents: Contents[] = [];
+    while (this.kind !== undefined) contents.push(read(this));
+    return contents;
+  }
+
   sequence(): DerReader {
     return new DerReader(this.#contents(SEQUENCE));
   }
@@ -86,19 +126,30 @@ export class DerReader {
   }
   /** With the sign in the highest bit. */
   integerBytes(): Uint8Array {
-    return this.#contents(INTEGER);
+    return checkedInteger(this.#contents(INTEGER));
   }
   integer(): bigint {
     const bytes = this.integerBytes();
-    if (bytes.length === 0 || bytes[0]! >= 0x80) throw new Error("negative number");
+    if (bytes[0]! >= 0x80) throw new Error("negative number");
     return numberOfBytes(bytes);
   }
   /** In hexadecimal digits. */
   identifier(): string {
-    return hexOf(this.#contents(IDENTIFIER));
+    return hexOf(checkedIdentifier(this.#contents(IDENTIFIER)));
+  }
+  /** A flag, which is not there where it is false. */
+  flag(): boolean {
+    if (this.kind !== BOOLEAN) return false;
+    const bytes = this.contents();
+    if (bytes.length !== 1) throw new Error("bad flag");
+    return bytes[0] !== 0;
   }
   octets(): Uint8Array {
     return this.#contents(OCTETS);
+  }
+  /** Bits of any number. */
+  anyBits(): Uint8Array {
+    return countedBits(this.#contents(BITS));
   }
   /** Bits that fill whole bytes. */
   bits(): Uint8Array {

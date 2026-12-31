@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The other names of whom a certificate is for: hosts, addresses, mailboxes (RFC 5280), as Node writes them. */
-import { DerReader } from "../cryptography/der.js";
-import { lineOf, readName, textOfLatin1, textOfUtf8 } from "./names.js";
+import { DerReader, checkedIdentifier, hexOf } from "../cryptography/der.js";
+import { textOfLatin1 } from "../cryptography/number-bytes.js";
+import type { Name } from "./names.js";
+import { lineOf, readName, textOfUtf8 } from "./names.js";
 import { accessMethodName, dotted } from "./object-names.js";
 
 /** The number of each kind. */
@@ -23,19 +25,32 @@ export interface GeneralName {
 /** Kinds that have parts of their own. */
 const WITH_PARTS = new Set([OTHER, X400, DIRECTORY, EDI]);
 
+/** Throws where the name cannot be read, whoever asks for it: then the others beside it do not count either. */
+const CHECKS: Partial<Record<number, (bytes: Uint8Array) => unknown>> = {
+  [OTHER]: readOther,
+  [DIRECTORY]: readDirectory,
+  [EDI]: (bytes) =>
+    new DerReader(bytes).exactly((reader) => {
+      for (const number of [0, 1]) if (reader.has(number)) reader.whole();
+    }),
+  [REGISTERED]: checkedIdentifier,
+};
+
 export function readGeneralName(reader: DerReader): GeneralName {
   const tag = reader.kind!;
   const kind = tag & 0x1f;
   const isKnown = tag >= 0x80 && tag < 0xc0 && kind <= REGISTERED && tag >= 0xa0 === WITH_PARTS.has(kind);
   if (!isKnown) throw new Error("wrong name");
-  return { kind, bytes: reader.contents() };
+  const bytes = reader.contents();
+  CHECKS[kind]?.(bytes);
+  return { kind, bytes };
 }
 
-export function readGeneralNames(bytes: Uint8Array): GeneralName[] {
-  const reader = DerReader.outer(bytes);
-  const names: GeneralName[] = [];
-  while (reader.kind !== undefined) names.push(readGeneralName(reader));
-  return names;
+export const readGeneralNames = (bytes: Uint8Array): GeneralName[] =>
+  new DerReader(bytes).exactly((outer) => outer.sequence().all(readGeneralName));
+
+export function readDirectory(bytes: Uint8Array): Name {
+  return new DerReader(bytes).exactly((reader) => readName(reader.sequence()));
 }
 
 const isControl = (code: number): boolean => code < 0x20 || code === 0x7f;
@@ -66,7 +81,8 @@ function addressText(bytes: Uint8Array): string {
 }
 
 /** By the identifier: what names of another kind are called, and the kind of text that they have. */
-const [UTF8_TEXT, ASCII_TEXT] = [0x0c, 0x16];
+export const UTF8_TEXT = 0x0c;
+const ASCII_TEXT = 0x16;
 export const MAILBOX = "1.3.6.1.5.5.7.8.9";
 const OTHERS: Record<string, readonly [string, number]> = {
   [MAILBOX]: ["SmtpUTF8Mailbox", UTF8_TEXT],
@@ -78,10 +94,10 @@ const OTHERS: Record<string, readonly [string, number]> = {
 
 /** The identifier of a name of another kind, and its value. */
 export function readOther(bytes: Uint8Array): { kind: string; tag: number; bytes: Uint8Array } {
-  const reader = new DerReader(bytes);
-  const kind = dotted(reader.identifier());
-  const value = reader.numbered(0);
-  return { kind, tag: value.kind!, bytes: value.contents() };
+  return new DerReader(bytes).exactly((reader) => {
+    const kind = dotted(reader.identifier());
+    return reader.numbered(0).exactly((value) => ({ kind, tag: value.kind!, bytes: value.contents() }));
+  });
 }
 
 function otherText(given: Uint8Array): string {
@@ -104,7 +120,7 @@ function generalNameText({ kind, bytes }: GeneralName): string | undefined {
     case X400:
       return "X400Name:<unsupported>";
     case DIRECTORY: {
-      const line = lineOf(readName(DerReader.outer(bytes)));
+      const line = lineOf(readDirectory(bytes));
       return line === undefined ? undefined : `DirName:${safely(line, true)}`;
     }
     case EDI:
@@ -114,7 +130,7 @@ function generalNameText({ kind, bytes }: GeneralName): string | undefined {
     case ADDRESS:
       return `IP Address:${addressText(bytes)}`;
     default:
-      return `Registered ID:${dotted(Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""))}`;
+      return `Registered ID:${dotted(hexOf(bytes))}`;
   }
 }
 
@@ -135,15 +151,14 @@ export function alternativeNames(bytes: Uint8Array): string | undefined {
 /** Where more about the certificate is found, a line for each place. */
 export function accessText(bytes: Uint8Array): string | undefined {
   try {
-    const reader = DerReader.outer(bytes);
-    const lines: string[] = [];
-    while (reader.kind !== undefined) {
-      const place = reader.sequence();
-      const method = dotted(place.identifier());
-      const text = generalNameText(readGeneralName(place));
-      if (text === undefined) return undefined;
-      lines.push(`${accessMethodName(method) ?? method} - ${text}`);
-    }
+    const lines = DerReader.outer(bytes).all((places) =>
+      places.sequence().exactly((place) => {
+        const method = dotted(place.identifier());
+        const text = generalNameText(readGeneralName(place));
+        return text && `${accessMethodName(method) ?? method} - ${text}`;
+      }),
+    );
+    if (lines.includes(undefined)) return undefined;
     return lines.length === 0 ? undefined : lines.join("\n");
   } catch {
     return undefined;

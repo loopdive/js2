@@ -1,30 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Reads a certificate (X.509, RFC 5280): whose public key it is, who says so, and until when. */
-import { BOOLEAN, DerReader, hexOf } from "../cryptography/der.js";
-import { readName, textOfLatin1 } from "./names.js";
+import { DerReader, countedBits, hexOf } from "../cryptography/der.js";
+import { equalBytes } from "../cryptography/equal-bytes.js";
+import { textOfLatin1 } from "../cryptography/number-bytes.js";
+import { readName } from "./names.js";
 import type { Name } from "./names.js";
 import { dotted } from "./object-names.js";
 
 const [UTC_TIME, FULL_TIME] = [0x17, 0x18];
 
-/** The identifiers of the extensions that js2 reads. */
-export const SUBJECT_KEY = "2.5.29.14";
-export const KEY_USAGE = "2.5.29.15";
-export const ALTERNATIVE_NAMES = "2.5.29.17";
-export const BASIC_CONSTRAINTS = "2.5.29.19";
-export const AUTHORITY_KEY = "2.5.29.35";
-export const EXTENDED_USAGE = "2.5.29.37";
-export const ACCESS = "1.3.6.1.5.5.7.1.1";
-
-export interface Extension {
-  readonly isCritical: boolean;
-  readonly bytes: Uint8Array;
-}
-
 export interface Certificate {
   readonly bytes: Uint8Array;
-  /** 1 to 3. */
-  readonly version: number;
   /** In hexadecimal digits, with a sign where it is negative. */
   readonly serial: string;
   readonly issuer: Name;
@@ -34,7 +20,8 @@ export interface Certificate {
   readonly to: number | undefined;
   /** The document of the public key. */
   readonly key: Uint8Array;
-  readonly extensions: ReadonlyMap<string, Extension>;
+  /** By the identifier, as `extensions.ts` reads them. */
+  readonly extensions: ReadonlyMap<string, Uint8Array>;
   /** What the issuer signed, how, and the signature. */
   readonly signed: Uint8Array;
   readonly algorithm: Uint8Array;
@@ -47,8 +34,10 @@ function readTime(reader: DerReader): number | undefined {
   const kind = reader.kind;
   if (kind !== UTC_TIME && kind !== FULL_TIME) throw new Error("no time");
   const text = textOfLatin1(reader.contents());
-  const digits = (kind === UTC_TIME ? /^(\d\d)(\d{10})Z$/ : /^(\d{4})(\d{10})Z$/).exec(text);
-  if (!digits) return undefined;
+  const digits = (kind === UTC_TIME ? /^(\d\d)(\d{10})(Z|[+-]\d{4})$/ : /^(\d{4})(\d{10})(Z|[+-]\d{4})$/).exec(text);
+  if (!digits) throw new Error("no time");
+  // RFC 5280 wants the time of Greenwich.
+  if (digits[3] !== "Z") return undefined;
   const given = Number(digits[1]);
   const year = kind === FULL_TIME ? given : given < 50 ? 2000 + given : 1900 + given;
   const [month, day, hour, minute, second] = digits[2]!.match(/../g)!.map(Number) as [number, number, number, number, number]; // prettier-ignore
@@ -59,70 +48,74 @@ function readTime(reader: DerReader): number | undefined {
   return date.getTime() / 1000 + hour * 3600 + minute * 60 + second;
 }
 
-/** An integer as OpenSSL writes it: whole bytes, and a minus sign before a negative one. */
-function serialOf(bytes: Uint8Array): string {
+/** The bytes of an integer as OpenSSL writes it: whole bytes, and a minus sign before a negative one. */
+export function serialOf(bytes: Uint8Array): string {
   if (bytes.every((byte) => byte === 0)) return "0";
   const isNegative = bytes[0]! >= 0x80;
-  const size = BigInt(`0x${hexOf(bytes) || "0"}`);
+  const size = BigInt(`0x${hexOf(bytes)}`);
   const digits = (isNegative ? (1n << BigInt(8 * bytes.length)) - size : size).toString(16).toUpperCase();
   return `${isNegative ? "-" : ""}${digits.length % 2 === 0 ? "" : "0"}${digits}`;
 }
 
-function readExtensions(reader: DerReader): Map<string, Extension> {
-  const extensions = new Map<string, Extension>();
-  const list = reader.numbered(3).sequence();
-  while (list.kind !== undefined) {
-    const entry = list.sequence();
-    const identifier = dotted(entry.identifier());
-    const isCritical = entry.kind === BOOLEAN && entry.contents()[0] !== 0;
-    const bytes = entry.octets();
-    entry.end();
-    // RFC 5280 forbids a second one: which of the two holds is not for a reader to choose.
-    if (extensions.has(identifier)) throw new Error("extension twice");
-    extensions.set(identifier, { isCritical, bytes });
-  }
+function readExtensions(list: DerReader): Map<string, Uint8Array> {
+  const extensions = new Map<string, Uint8Array>();
+  for (const reader of list.all((one) => one.sequence()))
+    reader.exactly(() => {
+      const identifier = dotted(reader.identifier());
+      reader.flag();
+      // RFC 5280 forbids a second one: which of the two holds is not for a reader to choose.
+      if (extensions.has(identifier)) throw new Error("extension twice");
+      extensions.set(identifier, reader.octets());
+    });
   return extensions;
 }
+
+/** The identifier of an algorithm, which may have one part more. */
+export const algorithmIdentifier = (algorithm: Uint8Array): string =>
+  DerReader.outer(algorithm).exactly((reader) => {
+    const identifier = dotted(reader.identifier());
+    if (reader.kind !== undefined) reader.whole();
+    return identifier;
+  });
 
 /** Throws where `bytes` do not start with a certificate. */
 export function readCertificate(bytes: Uint8Array): Certificate {
   const whole = new DerReader(bytes).whole();
-  const outer = DerReader.outer(whole);
-  const signed = outer.whole();
-  const algorithm = outer.whole();
-  const signature = outer.bits();
-  outer.end();
+  return DerReader.outer(whole).exactly((outer) => {
+    const signed = outer.whole();
+    const algorithm = outer.whole();
+    return {
+      bytes: whole,
+      ...DerReader.outer(signed).exactly((reader) => readSigned(reader, algorithm)),
+      signed,
+      algorithm,
+      algorithmIdentifier: algorithmIdentifier(algorithm),
+      signature: outer.bits(),
+    };
+  });
+}
 
-  const reader = DerReader.outer(signed);
-  const version = reader.has(0) ? Number(reader.numbered(0).integer()) + 1 : 1;
+type Signed = Omit<Certificate, "bytes" | "signed" | "algorithm" | "algorithmIdentifier" | "signature">;
+function readSigned(reader: DerReader, algorithm: Uint8Array): Signed {
+  // The version; what is there says as much.
+  if (reader.has(0)) reader.numbered(0).exactly((version) => version.integerBytes());
   const serial = serialOf(reader.integerBytes());
   // The issuer names its algorithm in what it signs too, so that nobody can put another one outside.
-  if (hexOf(reader.whole()) !== hexOf(algorithm)) throw new Error("two algorithms");
+  if (!equalBytes(reader.whole(), algorithm)) throw new Error("two algorithms");
   const issuer = readName(reader.sequence());
-  const validity = reader.sequence();
-  const from = readTime(validity);
-  const to = readTime(validity);
+  const [from, to] = reader.sequence().exactly((validity) => [readTime(validity), readTime(validity)]);
   const subject = readName(reader.sequence());
   const key = reader.whole();
+  DerReader.outer(key).exactly((document) => {
+    algorithmIdentifier(document.whole());
+    document.anyBits();
+  });
   // Unique identifiers of issuer and subject, which nobody uses.
-  while (reader.kind === 0x81 || reader.kind === 0x82) reader.whole();
-  const extensions = reader.has(3) ? readExtensions(reader) : new Map<string, Extension>();
-  reader.end();
-  return {
-    bytes: whole,
-    version,
-    serial,
-    issuer,
-    subject,
-    from,
-    to,
-    key,
-    extensions,
-    signed,
-    algorithm,
-    algorithmIdentifier: dotted(DerReader.outer(algorithm).identifier()),
-    signature,
-  };
+  for (const kind of [0x81, 0x82]) if (reader.kind === kind) countedBits(reader.contents());
+  const extensions = reader.has(3)
+    ? reader.numbered(3).exactly((one) => readExtensions(one.sequence()))
+    : new Map<string, Uint8Array>();
+  return { serial, issuer, subject, from, to, key, extensions };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
