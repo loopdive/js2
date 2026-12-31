@@ -4,8 +4,13 @@ import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/
 import type { IrInstr, IrInstrBinary, IrInstrIf, IrInstrSlotRead, IrValueId } from "../core/nodes.js";
 import { mirroredRelation, negatedRelation } from "./counter-bounds.js";
 
+/** Answers the instruction that defines a value. */
+export type DefinitionOf = Pick<ReadonlyMap<IrValueId, IrInstr>, "get">;
+
 /** `slot ** power <relation> bound` holds, where neither is NaN. Where one is, only `ne` can hold. */
 export interface SlotTest {
+  /** The answer of the operator that compared them. */
+  readonly comparison: IrValueId;
   /** A comparison held that no NaN passes. Otherwise the opposite one did not hold, or the two are not equal. */
   readonly excludesNaN: boolean;
   readonly slot: number;
@@ -17,11 +22,7 @@ export interface SlotTest {
 }
 
 /** What is known on the way that is taken where `condition` holds, or where it does not. */
-export function slotTestsOf(
-  condition: IrValueId,
-  holds: boolean,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
-): readonly SlotTest[] {
+export function slotTestsOf(condition: IrValueId, holds: boolean, defs: DefinitionOf): readonly SlotTest[] {
   return decidedComparisons(condition, holds, defs).flatMap(([comparison, isTrue]) =>
     testsOfComparison(comparison, isTrue, defs),
   );
@@ -31,7 +32,7 @@ export function slotTestsOf(
 export function decidedComparisons(
   condition: IrValueId,
   holds: boolean,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
+  defs: DefinitionOf,
 ): readonly (readonly [IrInstrBinary, boolean])[] {
   return [...decidedConditions(condition, holds, defs)].flatMap(([value, isTrue]) => {
     const def = defs.get(value);
@@ -50,7 +51,7 @@ export function decidedComparisons(
 export function decidedConditions(
   condition: IrValueId,
   holds: boolean,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
+  defs: DefinitionOf,
 ): ReadonlyMap<IrValueId, boolean> {
   const asked = new Map<IrValueId, boolean>();
   /** Whether each condition holds that decided this one. It grows while it is walked. */
@@ -69,7 +70,7 @@ export function decidedConditions(
 function bothAsked(
   { cond, thenValue, elseValue }: IrInstrIf,
   isTrue: boolean,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
+  defs: DefinitionOf,
 ): readonly IrValueId[] | undefined {
   const [skipped, last] = isTrue ? [elseValue, thenValue] : [thenValue, elseValue];
   const other = defs.get(skipped);
@@ -83,20 +84,18 @@ export function testedRelationOf(op: string): NumberRelation | undefined {
   return comparison?.operands === "uint32" ? undefined : comparison?.relation;
 }
 
-function testsOfComparison(
-  { op, lhs, rhs }: IrInstrBinary,
-  holds: boolean,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
-): readonly SlotTest[] {
-  if (op === "i32.lt_u" && holds) return testsBelowLength(lhs, rhs, defs);
+function testsOfComparison(instr: IrInstrBinary, holds: boolean, defs: DefinitionOf): readonly SlotTest[] {
+  const { op, lhs, rhs, result } = instr;
+  if (op === "i32.lt_u" && holds) return testsBelowLength(instr, defs);
   const asked = testedRelationOf(op);
   if (!asked) return [];
   const relation = holds ? asked : negatedRelation(asked);
+  const comparison = result!;
   // `!(a < b)` holds for NaN and so does `a != b`, but not `!(a != b)`.
   const excludesNaN = relation === "eq" || (holds && relation !== "ne");
   return [
-    { ...slotPowerOf(lhs, defs), relation, bound: rhs, excludesNaN },
-    { ...slotPowerOf(rhs, defs), relation: mirroredRelation(relation), bound: lhs, excludesNaN },
+    { ...slotPowerOf(lhs, defs), comparison, relation, bound: rhs, excludesNaN },
+    { ...slotPowerOf(rhs, defs), comparison, relation: mirroredRelation(relation), bound: lhs, excludesNaN },
   ].filter((test): test is SlotTest => "slot" in test);
 }
 
@@ -104,23 +103,17 @@ function testsOfComparison(
  * (#9479) An index below a length: the i32 is the number without its fraction, and that is below the length too. The i32 of
  * NaN is 0, which can be below it as well.
  */
-function testsBelowLength(
-  index: IrValueId,
-  length: IrValueId,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
-): readonly SlotTest[] {
+function testsBelowLength({ lhs: index, rhs: length, result }: IrInstrBinary, defs: DefinitionOf): readonly SlotTest[] {
   const conversion = defs.get(index);
   if (conversion?.kind !== "unary" || conversion.op !== "i32.trunc_sat_f64_s") return [];
   const read = defs.get(conversion.rand);
   if (read?.kind !== "slot.read" || defs.get(length)?.kind !== "vec.len") return [];
-  return [{ slot: read.slotIndex, reads: [read.result!], power: 1, relation: "lt", bound: length, excludesNaN: false }];
+  const tested = { slot: read.slotIndex, reads: [read.result!], power: 1 } as const;
+  return [{ ...tested, comparison: result!, relation: "lt", bound: length, excludesNaN: false }];
 }
 
 /** The slot whose number or whose square `value` is. */
-function slotPowerOf(
-  value: IrValueId,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
-): Pick<SlotTest, "slot" | "reads" | "power"> | undefined {
+function slotPowerOf(value: IrValueId, defs: DefinitionOf): Pick<SlotTest, "slot" | "reads" | "power"> | undefined {
   const readOf = (number: IrValueId): IrInstrSlotRead | undefined => {
     const def = defs.get(number);
     const read = def?.kind === "unary" && def.op === "f64.convert_i32_s" ? defs.get(def.rand) : def;

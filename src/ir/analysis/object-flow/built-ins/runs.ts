@@ -3,9 +3,10 @@
 // (#8869, #9067) Runs the functions of the language. A callback can be such a function too, down to one that calls
 // itself, so that what one of them calls runs again only where something can have changed.
 import { AFTER_THE_FILE } from "../clock.js";
+import { Growth } from "../facts.js";
 import { join, type Known, UNDEFINED } from "../known.js";
 import type { Machine } from "../machine.js";
-import { type Arguments, Cell, Growth } from "../objects.js";
+import { type Arguments, argumentsFrom, Cell } from "../objects.js";
 import type { Call } from "./calls.js";
 
 /** What one function gets and gives at one place, over all its calls there. */
@@ -14,7 +15,9 @@ class Run {
   readonly #self = new Cell(this.#growth);
   readonly #listed: Cell[] = [];
   #more?: Cell;
+  /** Whether another function called it at its place, or it called itself. */
   #isCalled = false;
+  #cyclic = false;
   isRunning = false;
   /** It was called with values that it has not run with. */
   hasNewInputs = false;
@@ -24,10 +27,15 @@ class Run {
 
   constructor(readonly result: Cell) {}
 
-  call(self: Known, { listed, more }: Arguments): void {
+  call(self: Known, args: Arguments): void {
     const before = this.#growth.count;
+    // Reentering a bound function can prepend arguments on every turn. Keep a finite prefix for this cycle.
+    const { listed } = args;
+    this.#cyclic ||= this.isRunning;
+    const width = this.#cyclic ? this.#listed.length : listed.length;
+    const more = listed.length > width ? argumentsFrom(args, width) : args.more;
     const rest = more ? join(more, UNDEFINED) : UNDEFINED;
-    while (this.#listed.length < listed.length) {
+    while (this.#listed.length < width) {
       const next = new Cell(this.#growth);
       if (this.#isCalled) next.add(this.#more ? join(this.#more, UNDEFINED) : UNDEFINED);
       this.#listed.push(next);
@@ -39,7 +47,9 @@ class Run {
     this.#isCalled = true;
   }
 
+  /** The same values can give more in a later round. */
   isDue({ growth, clock }: Machine): boolean {
+    if (!this.#isCalled) return false;
     return this.hasNewInputs || this.#round !== growth.round || clock.now < this.#since;
   }
 
@@ -60,7 +70,13 @@ export class Runs {
 
   /** What the function `path` gives for the call, which `run` finds out. */
   run(path: string, call: Call, run: (call: Call) => Known): Known {
-    const own = this.#at(path, call);
+    return this.runAt(this.machine.cellAt(call.at, `run ${path}`), call, run);
+  }
+
+  /** A bound function has its own result cell, chosen when it is made. */
+  runAt(cell: Cell, call: Call, run: (call: Call) => Known): Known {
+    if (!this.#runs.has(cell)) this.#runs.set(cell, new Run(cell));
+    const own = this.#runs.get(cell)!;
     if (this.#isNested) {
       own.call(call.self, call.args);
       if (!own.isRunning && own.isDue(this.machine)) this.#settle(own, call, run);
@@ -68,15 +84,9 @@ export class Runs {
     }
     this.#isNested = own.isRunning = true;
     const result = run(call);
-    if (own.hasNewInputs) this.#settle(own, call, run);
+    if (own.isDue(this.machine)) this.#settle(own, call, run);
     this.#isNested = own.isRunning = false;
     return join(result, own.result);
-  }
-
-  #at(path: string, { at }: Call): Run {
-    const result = this.machine.cellAt(at, `run ${path}`);
-    if (!this.#runs.has(result)) this.#runs.set(result, new Run(result));
-    return this.#runs.get(result)!;
   }
 
   /** Runs it with all that it was called with, until it does not call itself with more. */

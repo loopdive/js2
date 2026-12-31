@@ -2,19 +2,16 @@
 //
 // #9227 — `import … from "node:path"` in an ordinary compile, and what is left of Node's files for it.
 
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { standInsHash } from "../scripts/node-lib/lib-source.mts";
+import { NodeLibrary, standInsHash } from "../scripts/node-lib/lib-source.mts";
 import { cutFiles } from "../src/node-library/cut-files.js";
 import { RUNTIME, STAND_INS_HASH } from "../src/node-library/generated/node-files.js";
 import { libraryFacts } from "../src/node-library/library-file.js";
 import { wholeModules } from "../src/node-library/library-text.js";
 import { joinNodeModules } from "../src/node-library/module-files.js";
 import { mayImportNodeModule } from "../src/node-library/shipped-modules.js";
+import { runOnIrPath } from "./helpers/ir-path-program.js";
 
 describe("#9227 what is left of a file of lib/", () => {
   /** The text of each file that a program with the module `main` keeps, without empty lines. */
@@ -132,10 +129,9 @@ module.exports.run = () => self.b(); module.exports.b = () => 6; module.exports.
 });
 
 describe("#9227 the files that join a program", () => {
-  it("ships js2's part of Node as it is in scripts/node-lib/runtime", () => {
-    const runtime = fileURLToPath(new URL("../scripts/node-lib/runtime/", import.meta.url));
-    const read = (name: string) => readFileSync(`${runtime}${name}.js`, "utf8");
-    for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(read(name));
+  it("ships the current runtime scripts and bindings built from the standard library", () => {
+    const library = new NodeLibrary("/none");
+    for (const [name, text] of Object.entries(RUNTIME)) expect(text, name).toBe(library.runtime(name));
     expect(STAND_INS_HASH, "npx tsx scripts/build-node-library.mts").toBe(standInsHash());
   });
 
@@ -163,6 +159,12 @@ describe("#9227 the files that join a program", () => {
     expect(files[module]).not.toContain("dirname }");
   });
 
+  it("leaves the glob matcher out of a program that only joins paths", () => {
+    const text = 'import { join } from "node:path"; join("a", "b");';
+    const { files } = joinNodeModules({ files: { "a.js": text } });
+    expect(files["<node-library>.js"]).not.toContain('"internal/deps/minimatch/index": function');
+  });
+
   it("does not load the library for types alone", () => {
     const types = 'import type { ParsedPath } from "node:path"; import { type PlatformPath } from "path";';
     const names = (text: string) => Object.keys(joinNodeModules({ files: { "a.ts": text } }).files);
@@ -178,13 +180,10 @@ import { relative } from "path/posix";
 const parsed: ParsedPath = path.parse("/home/user/file.txt");
 console.log(path.join("a", "..", "b"), join("/x", "y"), base("/x/y.txt", ".txt"), relative("/a/b", "/a/c"));
 console.log(all.resolve("/a", "../b"), all.win32.join("a", "b"), all.sep, parsed.name, path.format(parsed));
+console.log(path.matchesGlob("src/a.js", "src/**"), path.matchesGlob("src/a.ts", "src/*.js"));
 try { (path as any).join(1); } catch (error: any) { console.log(error.name, error.code, error.message); }
 export function up(name: string): string { return path.dirname(name); }`;
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    "--max-old-space-size=4096",
-    ...["--import", "tsx", fileURLToPath(new URL("helpers/run-on-ir-path.ts", import.meta.url)), program],
-  ]);
-  const { printed, errors } = JSON.parse(stdout) as { printed: string; errors: unknown[] };
+  const { printed, errors } = await runOnIrPath(program);
   expect(errors).toEqual([]);
   const { posix, win32 } = path;
   const parsed = posix.parse("/home/user/file.txt");
@@ -196,6 +195,7 @@ export function up(name: string): string { return path.dirname(name); }`;
       posix.relative("/a/b", "/a/c"),
     ].join(" "),
     [posix.resolve("/a", "../b"), win32.join("a", "b"), posix.sep, parsed.name, posix.format(parsed)].join(" "),
+    [posix.matchesGlob("src/a.js", "src/**"), posix.matchesGlob("src/a.ts", "src/*.js")].join(" "),
     'TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1)',
   ]);
 }, 900_000);

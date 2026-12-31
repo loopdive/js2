@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { instantiateWasm } from "../src/runtime-instantiate.js";
+import { instantiateWasm } from "../src/runtime.js";
 import type { CompileOptions } from "../src/index.js";
 
 // #2592 — standalone TypedArray.of / TypedArray.from static factories. Both CE'd

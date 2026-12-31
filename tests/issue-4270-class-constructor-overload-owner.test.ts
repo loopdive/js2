@@ -3,7 +3,6 @@
 // #4270 — TypeScript constructor overloads are type-only signatures; the exact
 // body-bearing constructor owns the one runtime allocator and its Wasm body.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -38,11 +37,10 @@ export function runCase(): number {
   return new Counter(40, 2).value;
 }
 `,
-      { fileName: "constructor-overload.ts", trackIrOutcomes: true },
+      { fileName: "constructor-overload.ts" },
     );
     const exports = await instantiate(result);
 
     expect((exports.runCase as () => number)()).toBe(42);
-    expect(result.irOutcomes?.filter((outcome) => outcome.displayName === "Counter_new")).toHaveLength(1);
   });
 });

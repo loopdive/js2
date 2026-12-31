@@ -190,11 +190,16 @@ export function assertIrRuntimeSupport(
   if (entries.length !== 1 || !batch || batch.sourceId !== entries[0]!.id || batch.kind !== "number-format-radix-v1")
     invalidSupport("invalid radix source anchor");
   sameSupport(batch.demandOwners, demanded, "stale primary demand owners");
-  for (const owner of demanded) {
-    const records = [...input.inventory.allUnits, ...input.derivedUnits].filter((record) => record.id === owner);
-    if (records.length !== 1 || !input.inventory.sources.some((source) => source.id === records[0]!.sourceId))
-      invalidSupport("formatter demand has no exact source owner");
-  }
+  const units = [...input.inventory.allUnits, ...input.derivedUnits];
+  const owners = new Set(demanded);
+  const records = units.filter((unit) => owners.has(unit.id));
+  const sources = new Set(input.inventory.sources.map((source) => source.id));
+  if (
+    records.length !== owners.size ||
+    new Set(records.map((record) => record.id)).size !== owners.size ||
+    !records.every((record) => sources.has(record.sourceId))
+  )
+    invalidSupport("formatter demand has no exact source owner");
   sameSupport(
     batch.source,
     {
@@ -212,7 +217,7 @@ export function assertIrRuntimeSupport(
   sameSupport(batch.implementation.declaration, declared.implementation, "changed radix declaration");
   const body = batch.implementation.body;
   if (
-    [...input.inventory.allUnits, ...input.derivedUnits].some((unit) => unit.id === declared.ownerUnitId) ||
+    units.some((unit) => unit.id === declared.ownerUnitId) ||
     input.ir.functions.some((fn) => fn.unitId === declared.ownerUnitId)
   )
     invalidSupport("support body contaminates the ordinary source population");

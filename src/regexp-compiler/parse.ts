@@ -59,22 +59,19 @@ import {
   RE_FLAG_V,
   RE_WORD_RANGES,
 } from "../runtime/contracts/regexp-bytecode.js";
-import {
-  evaluateUnicodeStringClass,
-  hasUnicodeStringSetSyntax,
-  unicodeStringPropertyEscape,
-  type UnicodeStringSet,
-} from "./unicode-string-properties.js";
+import { evaluateClassSet, type UnicodeStringSet } from "./unicode-string-properties.js";
+import { isBufferBoundary } from "../shared/contracts/regexp-host-pattern.js";
 import { complementRanges } from "../shared/contracts/regexp-unicode-ranges.js";
-import { codePointSource, enumerateClassRanges, parseStringDisjunction, type CpRanges } from "./unicode.js";
+import { codePointSource, enumerateClassRanges, type CpRanges } from "./unicode.js";
 
 export type ReNode =
   | { kind: "char"; code: number }
   | { kind: "any" }
   | { kind: "class"; ranges: Array<[number, number]>; negated: boolean }
   | { kind: "cpclass"; ranges: CpRanges; negated: boolean }
-  | { kind: "bol" }
-  | { kind: "eol" }
+  /** `ofInput`: the bound of the whole input, also under the `m` flag. */
+  | { kind: "bol"; ofInput?: true }
+  | { kind: "eol"; ofInput?: true }
   | { kind: "wordBoundary"; negated: boolean }
   | { kind: "backref"; index: number }
   | { kind: "lookaround"; node: ReNode; negated: boolean; behind: boolean }
@@ -90,6 +87,22 @@ export type ReNode =
   | { kind: "repeat"; node: ReNode; min: number; max: number; greedy: boolean } // max=-1 => unbounded
   // capIndex<0 => non-capturing. `alias`: the capture every group of a repeated name also writes (#8847).
   | { kind: "group"; node: ReNode; capIndex: number; name: string | null; alias?: number };
+
+const END_OF_INPUT: ReNode = { kind: "eol", ofInput: true };
+const optional = (code: number): ReNode => ({ kind: "opt", node: { kind: "char", code }, greedy: true });
+/** `\Z`: only a line terminator, or none, is left of the input. */
+const END_OR_FINAL_TERMINATOR: ReNode = {
+  kind: "lookaround",
+  negated: false,
+  behind: false,
+  node: {
+    kind: "alt",
+    options: [
+      { kind: "concat", parts: [optional(0x0d), optional(0x0a), END_OF_INPUT] },
+      { kind: "concat", parts: [{ kind: "class", ranges: [[0x2028, 0x2029]], negated: false }, END_OF_INPUT] },
+    ],
+  },
+};
 
 export interface ParsedRegex {
   root: ReNode;
@@ -164,8 +177,6 @@ const SPACE: Array<[number, number]> = [
 const NOT_DIGIT = complementRanges(DIGIT, 0xffff);
 const NOT_WORD = complementRanges(WORD, 0xffff);
 const NOT_SPACE = complementRanges(SPACE, 0xffff);
-const PROPERTY_OF_STRINGS_RE =
-  /\\[pP]\{(?:Basic_Emoji|Emoji_Keycap_Sequence|RGI_Emoji(?:_Flag_Sequence|_Modifier_Sequence|_Tag_Sequence|_ZWJ_Sequence)?)\}/;
 
 /**
  * Decode the UnicodeEscapeSequence spelling permitted inside a RegExp group
@@ -355,6 +366,14 @@ class Parser {
     return this.cpClass(enumerateClassRanges(source, this.enumFlags()));
   }
 
+  /**
+   * Lower a class or a set escape. In u mode the host resolves negation, properties and case folding exactly (#1911
+   * Slice B); in v mode the operators work on folded sets, some with strings, so the class is evaluated here.
+   */
+  private uSet(source: string): ReNode {
+    return this.vMode ? this.uStringSet(evaluateClassSet(source, this.iState)) : this.uEnum(source);
+  }
+
   private cpClass(ranges: CpRanges): ReNode {
     return { kind: "cpclass", ranges, negated: false };
   }
@@ -419,160 +438,6 @@ class Parser {
     if (set.ranges.length > 0) options.push(this.cpClass(set.ranges));
     if (root.terminal) options.push({ kind: "concat", parts: [] });
     if (options.length === 0) return this.cpClass([]);
-    return options.length === 1 ? options[0]! : { kind: "alt", options };
-  }
-
-  /**
-   * Lower a v-mode `[…]` class that contains one or more `\q{…}` string
-   * disjunctions (§22.2.1 ClassStringDisjunction). `source` is the full class
-   * text including the surrounding brackets, already extracted by
-   * `extractClassSource`.
-   *
-   * A `\q{s1|s2|…}` operand matches the literal STRING `si` (a possibly
-   * multi-code-point sequence), so it cannot be a member of the single-code-point
-   * range set the host enumerator produces. We desugar the whole class to an
-   * **alternation**: each multi-code-point operand becomes a `concat` of
-   * single-code-point arms, unioned with the residual code-point class (the rest
-   * of the members, enumerated the usual way).
-   *
-   * Per spec the class set is matched longest-first, so the alternation arms are
-   * ordered by descending code-point length: multi-char operands precede the
-   * single-code-point class (length 1), which precedes the empty operand
-   * (length 0). Single-length operands and the class tie (they consume the same
-   * one code point), so their relative order is immaterial.
-   *
-   * Negated classes containing strings (`[^\q{…}]`) are a host SyntaxError and
-   * never reach here. `\q{…}` inside a top-level set operation (`&&`/`--`) is
-   * narrowly refused (loud `RegexUnsupportedError`) for this slice. #2591.
-   */
-  private uEnumClassWithStrings(source: string): ReNode {
-    // Strip the outer brackets. `extractClassSource` guarantees a leading `[`
-    // and trailing `]`.
-    const body = source.slice(1, -1);
-    if (body.startsWith("^")) {
-      // Should be unreachable — a negated class with strings is a host
-      // SyntaxError pre-validated at the literal site — but refuse loudly.
-      throw new RegexUnsupportedError("negated v-mode class with \\q{…} strings");
-    }
-
-    // Scan the body once: reject top-level set operations carrying strings, and
-    // collect the `\q{…}` operand spans (start..end of the `{…}` body).
-    const qSpans: Array<{ bodyStart: number; bodyEnd: number; full: [number, number] }> = [];
-    let depth = 0;
-    for (let i = 0; i < body.length; ) {
-      const c = body[i]!;
-      if (c === "\\") {
-        // `\q{…}` only matters at depth 0 (a nested `[…]` operand is its own
-        // class — strings there are part of a set operation we refuse below).
-        if (body[i + 1] === "q" && body[i + 2] === "{") {
-          const fullStart = i;
-          let j = i + 3;
-          while (j < body.length && body[j] !== "}") {
-            if (body[j] === "\\") {
-              // A `\u{H…}` escape carries its own braces — skip the whole block
-              // so its closing `}` is not mistaken for the `\q{` terminator.
-              if (body[j + 1] === "u" && body[j + 2] === "{") {
-                j += 3;
-                while (j < body.length && body[j] !== "}") j++;
-                j++; // consume the escape's closing `}`
-              } else {
-                j += 2;
-              }
-            } else {
-              j++;
-            }
-          }
-          if (body[j] !== "}") throw new RegexUnsupportedError("unterminated \\q{…}");
-          if (depth === 0) qSpans.push({ bodyStart: i + 3, bodyEnd: j, full: [fullStart, j + 1] });
-          i = j + 1;
-          continue;
-        }
-        i += 2;
-        continue;
-      }
-      if (c === "[") depth++;
-      else if (c === "]") depth--;
-      else if (depth === 0 && (body.startsWith("&&", i) || body.startsWith("--", i))) {
-        // A top-level set operation combined with a string disjunction needs
-        // string-aware set algebra (a string survives `&&` only if both
-        // operands contain it). Out of slice scope — refuse loudly so the
-        // result is an honest compile_error, never a wrong match. #2591.
-        throw new RegexUnsupportedError(
-          "\\q{…} string disjunction inside a v-mode set operation (&&/--) — #2591 residual",
-        );
-      }
-      i++;
-    }
-
-    if (qSpans.length === 0) {
-      // No top-level `\q{…}` after all (it was nested in a set operand we'd have
-      // refused, or escaped) — fall back to the plain enumerator/refusal.
-      return this.uEnum(source);
-    }
-
-    const flagStr = this.enumFlags();
-    const caseFold = this.iState;
-    const arms: Array<{ len: number; node: ReNode }> = [];
-
-    // Build one alternation arm per disjunction operand.
-    for (const span of qSpans) {
-      const operands = parseStringDisjunction(body.slice(span.bodyStart, span.bodyEnd));
-      for (const cps of operands) {
-        if (cps.length === 0) {
-          // Empty operand → matches the empty string (a zero-width arm).
-          arms.push({ len: 0, node: { kind: "concat", parts: [] } });
-          continue;
-        }
-        const parts: ReNode[] = [];
-        for (const cp of cps) {
-          // Under `i`, fold each literal code point through the host so the
-          // operand matches case-insensitively (reuses the Slice B oracle).
-          if (caseFold) {
-            parts.push(this.cpClass(enumerateClassRanges(codePointSource(cp), flagStr)));
-          } else {
-            parts.push(this.uChar(cp));
-          }
-        }
-        arms.push({ len: cps.length, node: parts.length === 1 ? parts[0]! : { kind: "concat", parts } });
-      }
-    }
-
-    // Residual code-point class = the class with every top-level `\q{…}` span
-    // removed. If anything is left (ranges/escapes/props), enumerate it as a
-    // single-code-point class and add it as a length-1 arm.
-    let residual = "";
-    let prev = 0;
-    for (const span of qSpans) {
-      residual += body.slice(prev, span.full[0]);
-      prev = span.full[1];
-    }
-    residual += body.slice(prev);
-    if (residual.length > 0) {
-      // Remaining members (ranges/escapes/props) survive as a single-code-point
-      // class. `enumerateClassRanges` returns an empty set for a vacuous residual
-      // (e.g. `\q{ab}` alone leaves ``), in which case no arm is added.
-      const residualRanges = enumerateClassRanges(`[${residual}]`, flagStr);
-      if (residualRanges.length > 0) {
-        arms.push({ len: 1, node: this.cpClass(residualRanges) });
-      } else if (PROPERTY_OF_STRINGS_RE.test(residual)) {
-        // A residual that enumerates to NO code points but names a
-        // **property of strings** (`\p{Basic_Emoji}`, `\p{RGI_Emoji}`, …; the
-        // fixed §22.2.1.9 list) contributes multi-code-point members the
-        // single-code-point enumerator cannot represent. Refuse loudly rather
-        // than silently drop those members (which would make
-        // `[\p{Emoji_Keycap_Sequence}\q{…}]` return a wrong answer for the
-        // property's strings). #2591 residual.
-        throw new RegexUnsupportedError(
-          "v-mode class mixes \\q{…} with a property-of-strings (\\p{…}) member — #2591 residual",
-        );
-      }
-    }
-
-    // Order longest-first (spec: try longer strings before shorter ones), with a
-    // stable order among equal lengths.
-    arms.sort((a, b) => b.len - a.len);
-    const options = arms.map((a) => a.node);
-    if (options.length === 0) return this.cpClass([]); // never matches
     return options.length === 1 ? options[0]! : { kind: "alt", options };
   }
 
@@ -728,25 +593,8 @@ class Parser {
     if (c === undefined) throw new RegexUnsupportedError("unexpected end of pattern");
     if (c === "(") return this.parseGroup();
     if (c === "[") {
-      // u/v mode: hand the raw class source to the host enumerator — it
-      // resolves negation, properties, set operations, and case folding
-      // exactly; the result desugars to unit-level nodes. #1911 Slice B.
       if (this.unicode) {
-        const classSrc = this.extractClassSource();
-        if (this.vMode && hasUnicodeStringSetSyntax(classSrc)) {
-          // Keep #2591's proven direct-q union path. String properties and
-          // top-level algebra use #3665's first-class finite set evaluator.
-          if (
-            classSrc.includes("\\q{") &&
-            !classSrc.includes("\\p{") &&
-            !classSrc.includes("&&") &&
-            !classSrc.includes("--")
-          ) {
-            return this.uEnumClassWithStrings(classSrc);
-          }
-          return this.uStringSet(evaluateUnicodeStringClass(classSrc, this.enumFlags()));
-        }
-        return this.uEnum(classSrc);
+        return this.uSet(this.extractClassSource());
       }
       return this.parseClass();
     }
@@ -897,7 +745,7 @@ class Parser {
     // through the host enumerator. #1911 Slice B.
     if (e === "d" || e === "D" || e === "w" || e === "W" || e === "s" || e === "S") {
       this.next();
-      if (this.unicode) return this.uEnum(`\\${e}`);
+      if (this.unicode) return this.uSet(`\\${e}`);
       if (e === "d") return { kind: "class", ranges: DIGIT, negated: false };
       if (e === "D") return { kind: "class", ranges: DIGIT, negated: true };
       if (e === "w") return { kind: "class", ranges: WORD, negated: false };
@@ -910,6 +758,11 @@ class Parser {
       // §22.2.2.6: under u+i, IsWordChar adds U+017F/U+212A, which the VM's ASCII word check lacks.
       if (this.unicode && this.iState) return this.foldedWordBoundary(e === "B");
       return { kind: "wordBoundary", negated: e === "B" };
+    }
+    if (this.unicode && isBufferBoundary(e)) {
+      this.next();
+      if (e === "A") return { kind: "bol", ofInput: true };
+      return e === "z" ? END_OF_INPUT : END_OR_FINAL_TERMINATOR;
     }
     if (e >= "1" && e <= "9") {
       // DecimalEscape (§22.2.1): a backreference when the decimal value does
@@ -958,9 +811,7 @@ class Parser {
       return this.backrefNode(idx);
     }
     if ((e === "p" || e === "P") && this.unicode) {
-      const source = this.extractPropertyEscapeSource();
-      const stringSet = this.vMode ? unicodeStringPropertyEscape(source) : null;
-      return stringSet === null ? this.uEnum(source) : this.uStringSet(stringSet);
+      return this.uSet(this.extractPropertyEscapeSource());
     }
     if (this.unicode) return this.parseUnicodeEscapeTail();
     return { kind: "char", code: this.parseEscapedCodeUnit() };
@@ -1135,7 +986,6 @@ class Parser {
         throw new RegexUnsupportedError(`bad \\x escape`);
       }
       case "u": {
-        if (this.peek() === "{") throw new RegexUnsupportedError("\\u{…} code-point escape — #1539 Phase 2c/2d");
         // \uHHHH — exactly four hex digits. Annex B: an incomplete `\u` is an
         // IdentityEscape for the literal `u` (`/\u/` matches `u`). Same
         // read-without-consume fallback; u/v mode stays strict.

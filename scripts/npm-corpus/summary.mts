@@ -95,6 +95,14 @@ export function publishedPackages(
 const callsWhere = (rows: readonly Row[], holds: (call: Call) => boolean): string[] =>
   rows.flatMap((row) => (row.calls ?? []).filter(holds).map(({ call }) => `${row.file}: ${call}`));
 
+const hasProgram = ({ calls, refusal }: Row): boolean => calls !== undefined && refusal === undefined;
+
+/** The packages of `before` with a program that have none in `after`, each with the reason: refused, or out of time. */
+export function lostPrograms(before: readonly Row[], after: readonly Row[]): string[] {
+  const had = new Set(before.filter(hasProgram).map(({ file }) => file));
+  return after.filter((row) => had.has(row.file) && !hasProgram(row)).map((row) => `${row.file}: ${reasonOf(row)}`);
+}
+
 /** The calls of the packages both runs measured that `before` gets right and `after` does not. */
 export function lostCalls(before: readonly Row[], after: readonly Row[]): string[] {
   const measured = new Set(after.map(({ file }) => file));

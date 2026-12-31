@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Python's `math` for evaluated programs: calculated now where the numbers are known, else by the typed frontend's. */
+import { refuse } from "../diagnostics.js";
+import type { Node } from "../syntax.js";
+import { asFloat } from "./wide-integers.js";
+import { toInteger } from "./arithmetic.js";
+import { numericMethod } from "./number-conversions.js";
+import { bind, type Call } from "./builtins.js";
+import { raise } from "./errors.js";
+import type { Evaluator } from "./evaluator.js";
+import { membersOf } from "./iteration.js";
+import { operated } from "./operators.js";
+import { calledLater } from "./scalars.js";
+import { type Signature, takes } from "./signatures.js";
+import { bool, float, int, isNumber, isConstant, type ScalarType, type Value } from "./values.js";
+
+/** `now`: the result for known numbers. */
+const calculation = (
+  name: string,
+  type: ScalarType,
+  count: 1 | 2 | readonly [1, 1 | 2],
+  now: (values: readonly number[], at: Node) => Value,
+): Signature<Call> =>
+  takes(count, (run, args, at) => {
+    // An object can stand for a number.
+    const given = args.map((value) => argument(run, value, at));
+    if (given.every(isConstant))
+      return now(
+        given.map((each) => Number((each as { value: unknown }).value)),
+        at,
+      );
+    return calledLater(run.residual, type, name, given, "math");
+  });
+
+const DOMAIN = "math domain error";
+
+/** A float for the numbers that `holds` accepts. */
+const real = (
+  name: string,
+  compute: (value: number) => number,
+  holds: (value: number) => boolean = Number.isFinite,
+  most: 1 | 2 = 1,
+): Signature<Call> =>
+  calculation(name, "float", [1, most] as const, (values, at) => {
+    if (!values.every((value) => holds(value) || Number.isNaN(value))) return raise("ValueError", DOMAIN, at);
+    const [result, by] = values.map(compute);
+    if (values.every(Number.isFinite) && !Number.isFinite(result))
+      return raise("OverflowError", "math range error", at);
+    if (by === 0) return raise("ZeroDivisionError", "float division by zero", at);
+    return float(by === undefined ? result! : result! / by);
+  });
+
+const whole = (name: string, cut: (value: number) => number): Signature<Call> =>
+  calculation(name, "int", 1, ([value], at) => toInteger(value!, cut, at));
+
+const isPositive = (value: number): boolean => value > 0;
+
+function argument(run: Evaluator, v: Value, at: Node) {
+  const x = numericMethod(run, v, "__float__", at) ?? numericMethod(run, v, "__index__", at) ?? v;
+  if (x.kind === "wide") return asFloat(x.value, at);
+  if (isNumber(x)) return x;
+  return raise("TypeError", "must be real number", at);
+}
+
+// Scale towards the desired binade in exact powers of two. Only the last multiplication may round.
+function ldexp(x: number, n: number, at: Node): Value {
+  if (!Number.isFinite(x) || x === 0) return float(x);
+  n = Math.max(-2200, Math.min(n, 2200));
+  while (n > 1023) {
+    x *= 2 ** 1023;
+    n -= 1023;
+  }
+  while (n < -1022) {
+    x *= 2 ** -1022;
+    n += 1022;
+  }
+  const y = x * 2 ** n;
+  return Number.isFinite(y) ? float(y) : raise("OverflowError", "math range error", at);
+}
+
+const MATH: Readonly<Record<string, Signature<Call>>> = {
+  acos: real("acos", Math.acos, (value) => Math.abs(value) <= 1),
+  ceil: whole("ceil", Math.ceil),
+  cos: real("cos", Math.cos),
+  exp: real("exp", Math.exp, () => true),
+  fabs: real("fabs", Math.abs, () => true),
+  floor: whole("floor", Math.floor),
+  isfinite: calculation("isfinite", "bool", 1, ([value]) => bool(Number.isFinite(value))),
+  isnan: calculation("isnan", "bool", 1, ([x]) => bool(Number.isNaN(x))),
+  isinf: calculation("isinf", "bool", 1, ([x]) => bool(Math.abs(x!) === Infinity)),
+  copysign: calculation("copysign", "float", 2, ([a, b]) => {
+    const x = Math.abs(a!),
+      y = b!;
+    if (Number.isNaN(y)) {
+      const bits = new DataView(new ArrayBuffer(8));
+      bits.setFloat64(0, y);
+      return float(bits.getInt8(0) < 0 ? -x : x);
+    }
+    return float(y < 0 || Object.is(y, -0) ? -x : x);
+  }),
+  ldexp: takes(2, (run, [a, b], at) => {
+    const v = argument(run, a!, at);
+    if (v.kind === "dynamic") return refuse("math function needs a known number", at);
+    const x = Number(v.value);
+    if (b?.kind !== "int" && b?.kind !== "bool" && b?.kind !== "wide")
+      return raise("TypeError", "Expected an int as second argument to ldexp.", at);
+    return ldexp(x, Number(b.value), at);
+  }),
+  lgamma: takes(1, (_, __, at) => refuse("math.lgamma is not supported", at)),
+  log: real("log", Math.log, isPositive, 2),
+  log2: real("log2", Math.log2, isPositive),
+  prod: takes(1, (run, [values], at) =>
+    membersOf(run, values!, at).reduce((total, value) => operated(run, "*", total, value, at), int(1)),
+  ),
+  sin: real("sin", Math.sin),
+  sqrt: real("sqrt", Math.sqrt, (value) => value >= 0),
+  trunc: whole("trunc", Math.trunc),
+};
+
+export const mathModule = (run: () => Evaluator): Map<string, Value> =>
+  new Map([
+    ...bind(run, MATH),
+    ["pi", float(Math.PI)],
+    ["tau", float(2 * Math.PI)],
+    ["e", float(Math.E)],
+    ["inf", float(Infinity)],
+    ["nan", float(NaN)],
+  ]);

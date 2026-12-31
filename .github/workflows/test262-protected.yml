@@ -1,8 +1,8 @@
 name: Test262 protected tests
 
 # #8864 (project-lead decision 2026-12-23): a test262 test that was ever green
-# on the standalone IR path stays green. The merge queue gates every edition up
-# to ES2015 (`gatedThrough` in scripts/test262-current-edition.json); this lane
+# on the standalone IR path stays green. The merge queue gates every numbered
+# edition, including the draft (#10335). This lane
 # measures the ever-green tests of everything else on main after the merge.
 #
 # One run at a time, the newest merge next: a waiting run that a newer merge
@@ -22,11 +22,13 @@ on:
       - "vitest.config.ts"
       - "src/**"
       - "scripts/build-test262-bundles.sh"
-      - "scripts/compiler-fork-worker.mjs"
+      - "scripts/compiler-bundle-entry.ts"
       - "scripts/compiler-pool.ts"
       - "scripts/generate-editions.ts"
+      - "scripts/lib/temporal-library.mjs"
+      - "scripts/lib/wasm-exn-render.mjs"
+      - "scripts/negative-verdict.mjs"
       - "scripts/prune-node-modules.mjs"
-      - "scripts/quickjs-artifact/**"
       - "scripts/test262-*"
       - "tests/test262-*"
   workflow_dispatch:
@@ -48,7 +50,6 @@ env:
   TEST262_COMPILER_PATH: ir
   TEST262_TARGET: standalone
   TEST262_ORACLE_MODE: honest
-  JS2WASM_EVAL_ENGINE: quickjs
   TEST262_IT_TIMEOUT_MS: "300000"
   TEST262_INCLUDE_PROPOSALS: "1"
   VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
@@ -111,8 +112,6 @@ jobs:
         with:
           test262: "true"
       - uses: ./.github/actions/test262-runner-setup
-        with:
-          providers: "false"
       - uses: actions/download-artifact@v7
         with:
           name: test262-protected-scope
@@ -146,8 +145,6 @@ jobs:
         with:
           test262: "true"
       - uses: ./.github/actions/test262-runner-setup
-        with:
-          providers: "false"
       - uses: actions/download-artifact@v7
         with:
           name: test262-protected-scope
@@ -175,7 +172,7 @@ jobs:
           node --experimental-strip-types "$scope_ts" meta --scope edition --editions protected \
             --compiler-path ir --target standalone --source-sha "$GITHUB_SHA" \
             --test262-sha "$(git submodule status test262 | awk '{print $1}' | tr -d '+-')" \
-            --eval-engine "$JS2WASM_EVAL_ENGINE" --out measurement/scope.json
+            --out measurement/scope.json
           node --experimental-strip-types "$scope_ts" fetch-baseline --artifact "$MEASUREMENT" \
             --from HEAD^ --meta measurement/scope.json --dest baseline
           from=$(node -p "require('./baseline/baseline-ref.json').sha" 2>/dev/null || echo HEAD^)

@@ -31,6 +31,12 @@ export function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (ind
 export const lengthInVector = (builder: IrFunctionBuilder, length: IrValueId, longest: IrValueId) =>
   indexBelow(builder, length, (at) => builder.emitBinary("i32.le_u", at, longest, I32));
 
+/** ToLength of a number, but for the upper end, where making the array throws in any case. */
+export function asLength(builder: IrFunctionBuilder, value: IrValueId): IrValueId {
+  const isPositive = builder.emitBinary("f64.gt", value, number(builder, 0), I32);
+  return builder.emitSelect(isPositive, builder.emitUnary("f64.trunc", value, F64), number(builder, 0), F64);
+}
+
 /** The key of an access: as a number, which a hole stands for undefined in, and as a value for the generic operations. */
 export interface ElementKey {
   readonly number: IrValueId;

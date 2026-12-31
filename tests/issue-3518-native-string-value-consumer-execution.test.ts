@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceBuffer } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
@@ -22,6 +23,7 @@ import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
 import { gcModule } from "./helpers/gc-module.js";
+import { selectNativeStringLiteral } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 
 // These are source programs, not reservation probes. No helper bodies, imports,
 // acceptance tokens, or modules are manufactured by this test.
@@ -81,8 +83,7 @@ async function execute(
     const demands = collectNativeStringValueDemands(program, accepted.runtime);
     const unboxes = demands.intrinsics.filter(
       (entry) =>
-        entry.instruction.id === "js.number.unbox" &&
-        demands.buffers[demands.occurrences[entry.occurrence]!.bufferIndex]!.view === "projection",
+        entry.instruction.id === "js.number.unbox" && occurrenceBuffer(demands, entry.occurrence).view === "projection",
     );
     expect(unboxes.length).toBeGreaterThan(0);
     for (const entry of unboxes)
@@ -141,7 +142,9 @@ async function execute(
       };
       const literalGlobal = (text: string, utf8: boolean) => {
         const rows = declarations.filter(
-          (row) => row.role[0] === "literal-global" && row.role[1] === `${utf8 ? "u8" : "u16"}:${text}`,
+          (row) =>
+            row.role[0] === "literal-global" &&
+            row.role[1] === selectNativeStringLiteral(utf8, utf8, text, "utf8-guaranteed").key,
         );
         expect(rows).toHaveLength(1);
         const declaration = rows[0]!;
@@ -168,7 +171,9 @@ async function execute(
       };
       if (literalText.length > 10_000) {
         const rows = declarations.filter(
-          (row) => row.role[0] === "literal-materializer" && row.role[1] === `__strlit_materialize:u16:${literalText}`,
+          (row) =>
+            row.role[0] === "literal-materializer" &&
+            row.role[1] === selectNativeStringLiteral(false, false, literalText).key,
         );
         expect(rows).toHaveLength(1);
         const final = indexFor(rows[0]!.key);

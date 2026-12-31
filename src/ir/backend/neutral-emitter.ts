@@ -34,12 +34,7 @@ import {
   stringBuilderPresizedInitInstrs,
   stringBuilderReadInstrs,
 } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
-import type {
-  BackendEmitter,
-  BackendI32BitwiseOp,
-  BackendNumericConversionOp,
-  BackendScalarConstType,
-} from "./emitter.js";
+import type { BackendEmitter, BackendI32BitwiseOp, BackendNumericConversionOp } from "./emitter.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
@@ -188,12 +183,28 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
+  }
+
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
     out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
   }
 
   emitBufferSet(array: number, out: LoweredInstr[]): void {
     out.push({ op: "sequence.set", type: array, inBounds: true });
+  }
+
+  emitBufferFill(type: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.fill", type });
+  }
+
+  emitBufferCopy(to: number, from: number, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.copy", to, from });
   }
 
   emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
@@ -269,8 +280,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push((op === "ref.is_null" ? { op: "object.is_null" } : { op }) as LoweredInstr);
   }
 
-  emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {
-    out.push(type === "f64" ? { op: "f64.const", value } : { op: "i32.const", value });
+  emitI32Const(value: number, out: LoweredInstr[]): void {
+    out.push({ op: "i32.const", value });
   }
 
   emitNumericConversion(op: BackendNumericConversionOp, out: LoweredInstr[]): void {
@@ -329,8 +340,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "br_if", depth });
   }
 
-  // ---- (a3) control-flow family (#1584 §2a). The bytecode backend realizes
-  // the same intent as JZ/JNZ/JMP + backpatch labels.
+  // ---- (a3) control-flow family (#1584 §2a).
   emitBlock(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "block", blockType, body });
   }
@@ -457,8 +467,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: layout.structTypeIdx, field: layout.capFieldIdx(index) });
   }
 
-  // ---- (a1) call family (#1584 §2a). The bytecode backend realizes the same
-  // intent as OP.CALL / OP.CALL_REF.
+  // ---- (a1) call family (#1584 §2a).
   emitCall(funcIdx: number, out: LoweredInstr[], prototypeMethod?: string): void {
     out.push({ op: "call", funcIdx, ...(prototypeMethod && { prototypeMethod }) });
   }
@@ -467,8 +476,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "function.call", type: funcTypeIdx });
   }
 
-  // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
-  // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
+  // ---- (a2) struct/object family (#1584 §2a).
   emitAggregateNew(
     layout: IrObjectStructLowering,
     _fieldCount: number,
@@ -494,8 +502,7 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  // ---- (a4) try-throw family (#1584 §2a). The bytecode backend realizes the
-  // same intent as OP.THROW / OP.TRY_START+TRY_END + the exceptionTable.
+  // ---- (a4) try-throw family (#1584 §2a).
   emitThrow(tagIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "throw", tagIdx });
   }

@@ -4,16 +4,10 @@
 // each on the IR: a use the pass does not know keeps the object. The second half compares whole programs with JS.
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import {
-  AllocSiteRegistry,
-  forEachInstrDeep,
-  IrFunctionBuilder,
-  irVal,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-  verifyIrFunction,
-} from "../src/ir/index.js";
+import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
+import { forEachInstrDeep, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { emitDefineDataProperty } from "../src/ir/objects/define-data-property.js";
 import { scalarizeRecords } from "../src/ir/passes/scalar-records.js";
@@ -22,7 +16,6 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 
 const identities = createTestIrFunctionIdentityFactory("issue-8530");
 const EXTERNREF = irVal({ kind: "externref" });
-const F64 = irVal({ kind: "f64" });
 const BIT = irVal({ kind: "i32" });
 
 const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
@@ -61,6 +54,16 @@ describe("#8530 a literal whose every use is known", () => {
     expect(fn.slots).toBeUndefined();
     expect(fn.blocks[0]!.terminator).toMatchObject({ values: [fn.params[0]!.value] });
     expect(verifyIrFunction(fn)).toEqual([]);
+  });
+
+  it("a discarded view never contributes a negative alias id", () => {
+    const fn = withLiteral((_b, _o, value) => value);
+    const block = fn.blocks[0]!;
+    const view = block.instrs.at(-1)!;
+    expect(view.kind).toBe("coerce.to_externref");
+    const instrs = [...block.instrs.slice(0, -1), { ...view, result: null, resultType: null }];
+    const dropped = { ...fn, blocks: [{ ...block, instrs }] };
+    expect(scalarizeRecords(dropped)).toBe(dropped);
   });
 
   it("a field that is written is a slot, and the write succeeds", () => {
@@ -199,5 +202,55 @@ describe("#8530 programs agree with JavaScript", () => {
       for (const n of [0, 1, 4, 7.5])
         expect([name, n, (exports[name] as (n: number) => number)(n)]).toEqual([name, n, js(n)]);
     }
+  });
+});
+
+describe("#9775 grouped literal definitions", () => {
+  it.each(["break", "throw"])("preserves the partial object after a nested %s", (exit) => {
+    const b = new IrFunctionBuilder(identities.next("escape"), [EXTERNREF], false, new AllocSiteRegistry());
+    const v = b.addParam("v", EXTERNREF);
+    b.openBlock();
+    const label = b.freshLoopLabel();
+    let object!: IrValueId;
+    const body = b.collectBodyInstrs(() => {
+      object = call(b, "js.object.create-default", []);
+      emitDefineDataProperty(b, object, text(b, "x"), v, FULL_DATA_DESCRIPTOR);
+      const cond = b.emitRefIsNull(v);
+      const then = b.collectBodyInstrs(() => {
+        if (exit === "break") b.emitBrLabel(label, "break");
+        else b.emitThrow(v);
+      });
+      b.emitIfStmt({ cond, then, else: [] });
+      emitDefineDataProperty(b, object, text(b, "y"), v, FULL_DATA_DESCRIPTOR);
+    });
+    if (exit === "break") b.emitLabeledBlock({ label, body });
+    else b.emitTry({ body, catchClause: { payloadSlot: -1, body: [] } });
+    b.terminate({ kind: "return", values: [object] });
+    const fn = b.finish();
+    expect(verifyIrFunction(fn)).toEqual([]);
+    expect(scalarizeRecords(fn, true)).toBe(fn);
+  });
+  it("does not move the allocation across the first occurrence of a shared write", () => {
+    const b = new IrFunctionBuilder(identities.next("shared"), [EXTERNREF], false, new AllocSiteRegistry());
+    const v = b.addParam("v", EXTERNREF);
+    b.openBlock();
+    const object = call(b, "js.object.create-default", []);
+    emitDefineDataProperty(b, object, text(b, "x"), v, FULL_DATA_DESCRIPTOR);
+    b.emitSlotWrite(b.declareSlot("saved", { kind: "externref" }), object);
+    emitDefineDataProperty(b, object, text(b, "y"), v, FULL_DATA_DESCRIPTOR);
+    b.terminate({ kind: "return", values: [object] });
+    const fn = b.finish(),
+      block = fn.blocks[0]!;
+    const shared = block.instrs.find((i) => i.kind === "slot.write")!;
+    expect(shared).toBeDefined();
+    const repeated = { ...fn, blocks: [{ ...block, instrs: [...block.instrs, shared] }] };
+    expect(verifyIrFunction(repeated)).toEqual([]);
+    const after = scalarizeRecords(repeated, true);
+    expect(verifyIrFunction(after)).toEqual([]);
+    const { instrs } = after.blocks[0]!;
+    const creation = instrs.findIndex((i) => i.result === object);
+    // Only the first definition stands in front of the write, so the allocation goes no further than there.
+    expect(instrs.slice(creation, creation + 3).map(({ kind }) => kind)).toEqual(["call", "call", "slot.write"]);
+    expect(instrs.filter(({ kind }) => kind === "slot.write")).toHaveLength(2);
   });
 });

@@ -33,10 +33,8 @@ async function runStandalone(body: string): Promise<string | null> {
     allowJs: true,
     fileName: "issue-4207.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     target: "standalone" as const,
     deferTopLevelInit: true,
-    hostBridge: "always",
   } as Parameters<typeof compile>[1]);
   expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
   expect(WebAssembly.validate(result.binary), "module must be valid Wasm").toBe(true);

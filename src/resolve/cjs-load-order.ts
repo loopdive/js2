@@ -8,6 +8,7 @@
 // at another time (`cjs-leading-code.ts`) has any order.
 
 import { wrapperNames } from "../cjs-wrapper-names.js";
+import { everyReturn } from "../shared/function-returns.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { bindingNames } from "./module-specifiers.js";
@@ -22,9 +23,9 @@ export interface LoadedModule {
   readonly isTimeless: boolean;
 }
 
-function returns(node: ts.Node): boolean {
-  if (ts.isReturnStatement(node)) return true;
-  return !ts.isFunctionLike(node) && ts.forEachChild(node, returns) === true;
+/** No return owned by Node's wrapper is legal in an ES module body. */
+export function hasNoWrapperReturn(source: ts.SourceFile): boolean {
+  return !source.text.includes("return") || everyReturn(source, () => false);
 }
 
 /**
@@ -55,7 +56,7 @@ function fitsTopLevel(source: ts.SourceFile): boolean {
     !replaced.has("module") &&
     !source.text.includes("__cjs_load") &&
     !source.statements.some((statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "exports") &&
-    !source.statements.some(returns) &&
+    hasNoWrapperReturn(source) &&
     !repeatsFunctionName(source)
   );
 }
@@ -96,8 +97,10 @@ export function modulesLoadedInOrder(entry: string, modules: ReadonlyMap<string,
   const visit = (file: string, loaded: boolean): void => {
     if (visited.has(file)) return;
     visited.add(file);
-    const { source, isCommonJs, loads } = modules.get(file)!;
-    if (isTimeless(file) || (isCommonJs && loaded && fitsTopLevel(source) && !isOnCycle(file))) inOrder.add(file);
+    const module = modules.get(file)!;
+    const { isCommonJs, loads } = module;
+    if (isTimeless(file) || (isCommonJs && loaded && fitsTopLevel(module.source) && !isOnCycle(file)))
+      inOrder.add(file);
     // An ES module has loaded its imports before it runs. A file loaded on demand ends the order for those after it.
     let ordered = !isCommonJs || inOrder.has(file);
     for (const { target, leading } of loads) {

@@ -64,6 +64,7 @@ function runGateStep(gate: string, code: number): { status: number | null; outpu
     // `node -e` is the benchmark step's try/catch-wrapped freshness read, which
     // always exits 0 for real — it must not inherit the gate's code.
     writeFileSync(join(dir, "node"), `#!/bin/sh\n[ "$1" = "-e" ] && exit 0\nexit ${code}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "gh"), "#!/bin/sh\n", { mode: 0o755 });
     const out = join(dir, "gh-output");
     writeFileSync(out, "");
     const res = spawnSync("bash", ["-e", "-c", body], {
@@ -73,7 +74,7 @@ function runGateStep(gate: string, code: number): { status: number | null; outpu
         GITHUB_OUTPUT: out,
         GITHUB_REPOSITORY: "loopdive/js2wasm",
         IS_FORCED: "false",
-        FORCE: "false",
+        FORCE: "",
         LAST_REFRESH: "",
       },
       encoding: "utf8",
@@ -230,11 +231,20 @@ describe("#3915 queue-length reading", () => {
 
 describe("#9610 a push past the floor waits for a cheap moment", () => {
   const minute = 60_000;
+  const group = (createdAt: string) => ({
+    headCommit: { committedDate: "2026-12-28T10:06:42Z", checkSuites: { nodes: [{ createdAt }] } },
+  });
+  const ageOf = (...entries: unknown[]) =>
+    oldestGroupAge({
+      repo: "o/r",
+      nowMs: Date.parse("2026-12-28T12:20:42Z"),
+      exec: () => JSON.stringify(entries),
+    });
   /** Runs the wait against the ages the queue has at each poll. */
   function wait(ages: (number | Error)[], limitMs = 45 * minute) {
     let clock = 0;
     let polls = 0;
-    const said = awaitCheapMoment({
+    const end = awaitCheapMoment({
       age() {
         const age = ages[Math.min(polls++, ages.length - 1)]!;
         if (age instanceof Error) throw age;
@@ -244,29 +254,55 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
       now: () => clock,
       sleep: (ms: number) => void (clock += ms),
     });
-    return { said, polls };
+    return { ...end, polls };
   }
 
   it("waits until the groups are new, and goes on past an unreadable queue", () => {
     expect(wait([0]).polls).toBe(1);
     expect(wait([9 * minute, new Error("HTTP 502"), 14 * minute, 20_000])).toEqual({
+      cheap: true,
       said: "the oldest merge group is 20 s old",
       polls: 4,
     });
   });
 
-  it("gives up at the limit, so the artifact cannot freeze", () => {
+  it("gives up at the limit", () => {
     expect(wait([5 * minute], minute)).toEqual({
+      cheap: false,
       said: "no cheap moment in 1 min; the oldest merge group is 5 min old",
       polls: 4,
     });
   });
 
-  it("takes the oldest group's age, and 0 when none is built", () => {
-    const at = Date.parse("2026-12-25T22:49:00Z");
-    const age = (answer: string) => oldestGroupAge({ repo: "o/r", nowMs: at, exec: (() => answer) as never });
-    expect(age("2026-12-25T22:35:00Z\n2026-12-25T22:34:00Z\n")).toBe(15 * minute);
-    expect(age("")).toBe(0);
+  it("(#9804) leaves a push without a cheap moment to the next run, up to twice the floor", () => {
+    const bin = mkdtempSync(join(tmpdir(), "gate-gh-"));
+    const gate = (groupAge: number, artifactAge: number) => {
+      const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const groups = JSON.stringify([group(at(groupAge))]);
+      const gh = `#!/bin/sh\ncase "$*" in *checkSuites*"createdAt"*) echo '${groups}';; *) echo 6;; esac\n`;
+      writeFileSync(join(bin, "gh"), gh, { mode: 0o755 });
+      const args = ["--repo", "o/r", "--last-refresh", at(artifactAge), "--wait-minutes", "0.00001"];
+      return spawnSync(process.execPath, [resolve(ROOT, "scripts/main-push-queue-gate.mjs"), ...args], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      }).status;
+    };
+    expect(gate(51 * minute, 6.3 * 60 * minute)).toBe(10);
+    expect(gate(51 * minute, 12.1 * 60 * minute)).toBe(0);
+    expect(gate(minute, 6.3 * 60 * minute)).toBe(0);
+  });
+
+  it("recognizes fresh checks on a rebuilt group with a two-hour-old commit date", () => {
+    const rebuilt = group("2026-12-28T12:19:42Z");
+    const waiting = { headCommit: null };
+    expect(ageOf(rebuilt, waiting)).toBe(minute);
+    expect(ageOf(rebuilt, waiting, group("2026-12-28T12:05:42Z"))).toBe(15 * minute);
+    expect(ageOf(waiting)).toBe(0);
+    expect(ageOf()).toBe(0);
+  });
+
+  it("cannot declare the queue safe when a current head has no readable check time", () => {
+    expect(() => ageOf({ headCommit: { checkSuites: { nodes: [] } } })).toThrow();
+    expect(() => ageOf(group("bad date"), group("2026-12-28T12:19:42Z"))).toThrow();
   });
 
   it("only a push that costs a rebuild waits", () => {
@@ -274,6 +310,7 @@ describe("#9610 a push past the floor waits for a cheap moment", () => {
     expect(decide({ ...base, queueLen: 21, ageHours: 6 }).costsRebuild).toBe(true);
     expect(decide({ ...base, queueLen: 0, ageHours: 6 }).costsRebuild).toBeUndefined();
     const job = readFileSync(".github/workflows/benchmark-refresh.yml", "utf8");
+    expect(job).toMatch(/promote-benchmarks:[\s\S]*?checks: read/);
     expect(job).toContain("--wait-minutes 45");
     expect(job).toMatch(/promote-benchmarks:[\s\S]*?timeout-minutes: 65/);
   });
@@ -324,38 +361,18 @@ describe("#3915 wiring: benchmark-refresh.yml", () => {
   });
 });
 
-describe("#3915 wiring: refresh-baseline.yml", () => {
-  const wf = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
-  const gate = workflowStep(wf, "Gate the main audit push on the merge queue");
-  const promote = workflowStep(wf, "Commit baseline refresh to main (audit trail)");
+describe("#3915 wiring: baseline-summary-sync.yml", () => {
+  const wf = readFileSync(resolve(ROOT, ".github/workflows/baseline-summary-sync.yml"), "utf8");
+  const gate = workflowStep(wf, "Wait for a quiet merge queue (#3915)");
+  const push = workflowStep(wf, "Bank on the tip of main and push");
 
-  it("guards the main audit push with the gate's output", () => {
-    expect(gate).toContain("id: queue_gate");
-    expect(promote).toContain("if: steps.queue_gate.outputs.decision == 'proceed'");
-    expect(promote).toContain("git push deploykey HEAD:main");
+  it("guards the push with the gate's output, six hours at most", () => {
+    expect(gate).toContain("id: gate");
+    expect(gate).toContain("--stale-after-hours 6");
+    expect(push).toContain("if: steps.gate.outputs.decision == 'proceed'");
+    expect(push).toContain("git push deploykey HEAD:main");
   });
 
-  it("declares the gated fallback instead of carrying its own staleness floor", () => {
-    expect(gate).toContain("--fallback");
-    expect(gate).toContain("baseline-summary-sync.yml");
-    expect(gate).not.toContain("--stale-after-hours");
-  });
-
-  it("never defers an emergency (forced) recovery run", () => {
-    expect(gate).toContain('if [ "${IS_FORCED}" = "true" ]; then FORCE_ARG="--force"; fi');
-  });
-
-  /**
-   * The step script is executed VERBATIM here, under the same `bash -e {0}`
-   * that GitHub uses, with a stub `node` supplying the exit code. This is the
-   * only assertion that proves the exit-code -> output mapping actually works
-   * rather than merely looking right.
-   *
-   * The specific bug it pins: `node ...` on its own line followed by `RC=$?`
-   * ABORTS THE WHOLE STEP under `-e` before `RC` is ever read, so the DEFER
-   * path would surface as a red step instead of a skipped push. Only the
-   * `|| RC=$?` form survives. Verified by running both idioms.
-   */
   it.each(GATE_EXIT_TABLE)("running the step script verbatim, node exit %i -> status %i, %s", (code, status, out) => {
     const r = runGateStep(gate, code);
     expect(r.status, r.stderr).toBe(status);
@@ -382,32 +399,13 @@ describe("#6799 wiring: diff-test.yml", () => {
 });
 
 describe("#3915 class coverage: no un-gated pusher is left behind", () => {
-  /**
-   * The reported instance was `benchmark-refresh`. The class is "a workflow
-   * that pushes to `loopdive/js2wasm:main`". These five are the whole class as
-   * of 2026-09-06: two were already gated inline by #1951, #3915 gated the two
-   * that were not, and #5344 re-enabled `diff-test`'s baseline promotion —
-   * gated by the same shared script from the start, because this list is what
-   * says whether that was remembered. Every other `git push` in
-   * `.github/workflows/` targets the baselines repo or a non-main branch;
-   * `npm-compat-refresh.yml` mentions `HEAD:main` only in the comment
-   * explaining why it stopped doing it (#3988) and promotes through a PR.
-   */
-  const cases: Array<[string, string]> = [
-    // gated here (#3915) — via the shared script
-    ["benchmark-refresh.yml", "main-push-queue-gate.mjs"],
-    ["refresh-baseline.yml", "main-push-queue-gate.mjs"],
-    // (#5344) re-enabled after being commented out post-#491; same shared gate
-    ["diff-test.yml", "main-push-queue-gate.mjs"],
-    // gated inline by #1951 — left alone deliberately; promote-baseline is the
-    // most load-bearing promote path in the repo and its gate works.
-    ["test262-sharded.yml", "mergeQueue"],
-    ["baseline-summary-sync.yml", "mergeQueue"],
-  ];
+  // Every workflow that pushes to `main`. `npm-compat-refresh.yml` mentions `HEAD:main` only in the comment that explains
+  // why it stopped doing it (#3988): it promotes through a PR.
+  const cases = ["benchmark-refresh.yml", "diff-test.yml", "baseline-summary-sync.yml"];
 
-  it.each(cases)("%s gates its push to main (via %s)", (file, marker) => {
+  it.each(cases)("%s gates its push to main", (file) => {
     const wf = readFileSync(resolve(ROOT, ".github/workflows", file), "utf8");
     expect(wf).toContain("HEAD:main");
-    expect(wf).toContain(marker);
+    expect(wf).toContain("main-push-queue-gate.mjs");
   });
 });

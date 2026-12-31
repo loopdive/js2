@@ -43,8 +43,14 @@ export const when = (
 ): void =>
   builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
 
+/** Places of an array as numbers, neither of them behind its end. */
+export interface ElementRange {
+  readonly start: IrValueId;
+  readonly end: IrValueId;
+}
+
 /** An array that has its elements in `vector`. */
-class ProvenArray {
+export class ProvenArray {
   constructor(
     protected readonly builder: IrFunctionBuilder,
     protected readonly vector: IrValueId,
@@ -59,14 +65,14 @@ class ProvenArray {
     return this.builder.emitIfElseValue(isBelow, own, () => this.readAbsent(key), content, "else");
   }
 
-  /** The element at `index`, which the vector has at any time. */
-  readPresent(index: number): IrValueId {
-    return this.get(word(this.builder, index));
-  }
-
   /** What is under a key that is no index of the vector. */
   protected readAbsent(_key: ElementKey): IrValueId {
     return this.elements.hole();
+  }
+
+  /** The element at `index`, which the vector has at any time. */
+  readPresent(index: number): IrValueId {
+    return this.get(word(this.builder, index));
   }
 
   /** The index that `key` names, and whether the vector has it. */
@@ -96,7 +102,7 @@ class ProvenArray {
 }
 
 /** The vector, and the second array or null: every index that the vector could hold is only there. */
-class GrowingArray extends ProvenArray {
+export class GrowingArray extends ProvenArray {
   constructor(
     builder: IrFunctionBuilder,
     private readonly array: IrValueId,
@@ -104,6 +110,17 @@ class GrowingArray extends ProvenArray {
     private readonly isDense: boolean,
   ) {
     super(builder, builder.emitClassGet(array, ELEMENTS_SLOT, irVec(elements.type)), elements);
+  }
+
+  /** (#9888) What `made` gives for a new vector of the elements in the range, or `other` where they are not all in this. */
+  part({ start, end }: ElementRange, made: (vector: IrValueId) => IrValueId, other: () => IrValueId): IrValueId {
+    const { builder, vector } = this;
+    const { type } = this.elements;
+    const place = (index: IrValueId) => builder.emitUnary("i32.trunc_sat_f64_s", index, I32);
+    const slice = irIntrinsicFuncRef(irVecOperationSymbol("slice", type));
+    const own = () => made(builder.emitCall(slice, [vector, place(start), place(end)], irVec(type))!);
+    const isLonger = builder.emitBinary("f64.gt", end, builder.emitVecLen(vector), I32);
+    return builder.emitIfElseValue(isLonger, other, own, irDynamic(), "then");
   }
 
   #hasOthers(): IrValueId {
@@ -117,7 +134,7 @@ class GrowingArray extends ProvenArray {
     const { builder } = this;
     const others = this.#readOthers();
     const present = () => read(builder.emitBox(others, irDynamic()));
-    return builder.emitIfElseValue(builder.emitRefIsNull(others), none, present, type);
+    return builder.emitIfElseValue(builder.emitRefIsNull(others), none, present, type, "else");
   }
 
   override others(): IrValueId {
@@ -148,7 +165,7 @@ class GrowingArray extends ProvenArray {
     this.builder.emitVecSet(this.vector, index, this.elements.stored(content), IN_BOUNDS);
   }
 
-  /** Stores at `index`, which the vector has at any time. */
+  /** The same for a store. */
   writePresent(index: number, content: IrValueId): void {
     this.#set(word(this.builder, index), content);
   }

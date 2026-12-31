@@ -16,7 +16,7 @@ export const SAMPLES = 5;
 export const CALIBRATE_TARGET_MS = 50;
 const MAX_REPS = 1 << 14;
 
-/** @returns {{ bench: string, lane: string, reps: number | null, tamper: boolean }} */
+/** @returns {{ bench: string, lane: string, reps: number | null, tamper: boolean, wasm?: string }} */
 export function parseWorkerArgs(argv = process.argv.slice(2)) {
   const get = (name) => {
     const i = argv.indexOf(`--${name}`);
@@ -28,6 +28,7 @@ export function parseWorkerArgs(argv = process.argv.slice(2)) {
     lane: get("lane") ?? "",
     reps: reps && reps !== "auto" ? Number(reps) : null,
     tamper: argv.includes("--tamper"),
+    wasm: get("wasm"),
   };
 }
 
@@ -116,6 +117,11 @@ export function measureRun(run, reps, now) {
     run(reps);
     samples.push(now() - t0);
   }
+  return runFigures(reps, count, samples);
+}
+
+/** The figures of a row: `samples` are the milliseconds of calls that each ran `count` iterations. */
+export function runFigures(reps, count, samples) {
   const usPerRun = samples.map((ms) => (ms * 1000) / count);
   const meanUsPerRun = usPerRun.reduce((a, b) => a + b, 0) / usPerRun.length;
   return {

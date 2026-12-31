@@ -11,10 +11,12 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { isPrivateName } from "../eval/written-names.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { resolvesToNonGlobalBinding, resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { isTypeofOperand } from "../bindings/identifier-read.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -28,25 +30,29 @@ import {
   sourceRunsUnseenCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
-import { GLOBAL_FUNCTION_IDS, GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_OBJECT_ID,
+  OBJECT_STATIC_NAMES,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import {
   identifierValueSymbol,
   isNonReferenceName,
-  occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { ANY, declaredBinding, mayIntroduceGlobal } from "./declared-name-binding.js";
 import { mayWriteGlobal, nameWrites } from "./name-writes.js";
 import { type CallsInSight, callsInSight } from "../functions/calls-in-sight.js";
-import { keyValues } from "../objects/key-values.js";
+import { keyValues, type NameKnowledge } from "../objects/key-values.js";
 import { isDirectMathCallee } from "./math-method-table.js";
 import {
   memberWrites,
+  writesMember,
   nameKeyValues,
   objectCreateCallee,
   realmMemberFacts,
@@ -65,12 +71,18 @@ import {
 import {
   argumentKeys,
   askedMemberKey,
+  computedKeys,
+  memberKey,
+  describedKeys,
   namesBesideGlobalObject,
   namesOfOtherRealms,
   patternKeys,
+  replacesByName,
 } from "./global-names-by-key.js";
+import { memberIsRealms, prototypesArePristine } from "./pristine-prototypes.js";
 import { isMathUnreached } from "./unreached-math.js";
-import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
+import { globalsReplacedAround, libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
  * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
@@ -97,12 +109,6 @@ function keepsValue(reference: ts.Identifier): boolean {
   if (ts.isBinaryExpression(parent))
     return parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && parent.right === use;
   return ts.isPropertyAccessExpression(parent);
-}
-
-/** (#8832) `reference` is the object of a dot member the program writes: `X.k = …`, `X.k++`, `delete X.k`, `[X.k] = …`. */
-function writesMember(reference: ts.Identifier): boolean {
-  const member = outermostParenthesized(reference).parent;
-  return ts.isPropertyAccessExpression(member) && occurrenceIsWriteTarget(member);
 }
 
 /** What one walk over the sources finds of the names they bind, write and use. */
@@ -182,6 +188,7 @@ function bindingFacts(
       ts.forEachChild(node, visit);
     };
     visit(file);
+    for (const name of globalsReplacedAround(file)) rebound.add(name);
     // (#8551) A read by a computed name may answer any built-in.
     if (sourceComputedGlobalReads(file).length) REALM_GLOBAL_NAMES.forEach((name) => escaped.add(name));
   };
@@ -196,14 +203,35 @@ function bindingFacts(
  */
 export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
   // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
-  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
-  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
-  const namesKnown = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
-  return writes.some((write) => {
+  const facts = bindingFacts([sourceFile], NO_REPEATED, NO_CALLS);
+  const namesKnown = namesHeld([sourceFile], facts);
+  return facts.writes.some((write) => {
     if (!("computedKey" in write)) return false;
     const values = keyValues(write.computedKey, namesKnown);
     return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
   });
+}
+
+/**
+ * What the names of `files` hold, a parameter included where all calls of its function in the whole program are in
+ * sight. Nothing where the global object can be written under a name that these files do not spell.
+ */
+export function knownNames(
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+  program: readonly ts.SourceFile[],
+): NameKnowledge | undefined {
+  return namesHeld(files, bindingFacts(files, NO_REPEATED, callsInSight(checker, program)));
+}
+
+function namesHeld(
+  files: readonly ts.SourceFile[],
+  { bindings, writes }: Pick<BindingFacts, "bindings" | "writes">,
+): NameKnowledge | undefined {
+  if (files.some(sourceMayWriteGlobalObject)) return undefined;
+  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
+  // A local name can be that of a global which other code reads.
+  return nameKeyValues(bindings, spelled, { isGlobal: (name) => !resolvesToSourceBinding(name) });
 }
 
 /**
@@ -222,13 +250,15 @@ export type UnboundGlobalName = "absent" | "global-object" | "object-prototype" 
 
 interface BuiltinGlobalFacts {
   readonly rebinds: (name: string) => boolean;
+  /** The global functions a write may replace ({@link replacesGlobalFunction}). */
+  readonly replacesFunction: (name: string) => boolean;
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
     created: readonly string[],
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
-  readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly foldsBuiltinMember: (identifier: ts.Identifier, keepsObjectKeys: boolean) => boolean;
   readonly mayReadComputedKey: (name: string) => boolean;
   readonly globalNames: GlobalNamesByKey;
 }
@@ -241,6 +271,11 @@ interface BuiltinGlobalFacts {
 export interface GlobalNamesByKey {
   readonly stored: ReadonlySet<string>;
   readonly live: ReadonlySet<string>;
+  /**
+   * (#9588) Those a Script declares and the source reads both off another realm's global object, for whose sake the
+   * built-in is stored, and off the program's own, where the declaration's value belongs.
+   */
+  readonly contested: ReadonlySet<string>;
 }
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -295,11 +330,25 @@ function builtinGlobalFacts(
     argumentKeys,
     askedMemberKey,
     patternKeys,
+    computedKeys(sourceFiles, replacesByName),
+    describedKeys,
   );
-  const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
-  const live = new Set(replaced.filter((name) => !declaredByScript(name)));
-  const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
-  const escaped = new Set([...found.escaped, ...own]);
+  const replacedOf = (builtIns: ReadonlyMap<string, unknown>): Set<string> =>
+    new Set([...rebound].filter((name) => builtIns.has(name) && !lexical.has(name) && !declaredByScript(name)));
+  const live = replacedOf(HELD_GLOBALS);
+  // (#9812) The realm seeds each global function's property, so a name of one is live without being asked for.
+  const liveFunctions = replacedOf(GLOBAL_FUNCTION_IDS);
+  const isBuiltinsProperty = (name: string): boolean => lexical.has(name) || !declaredByScript(name);
+  const own = new Set([...[...spelled].filter(isBuiltinsProperty), ...live]);
+  const computed = namesBesideGlobalObject(checker, sourceFiles, HELD_GLOBALS, computedKeys(sourceFiles));
+  const askedByComputedKey = [...computed].filter(isBuiltinsProperty);
+  const ofOtherRealms = namesOfOtherRealms(sourceFiles);
+  const declaredBuiltins = new Set([...ofOtherRealms].filter((name) => !own.has(name) && declaredByScript(name)));
+  const contested =
+    declaredBuiltins.size > 0
+      ? namesBesideGlobalObject(checker, sourceFiles, declaredBuiltins, argumentKeys, memberKey, patternKeys)
+      : declaredBuiltins;
+  const escaped = new Set([...found.escaped, ...own, ...askedByComputedKey]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -322,7 +371,7 @@ function builtinGlobalFacts(
     (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)) || typeOnlyInLib(identifier));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && !written.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(
+  const { writtenKeys, storeKeys, writesArraysByKey, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(
     writes,
     bindings,
     createIsBuiltin,
@@ -339,37 +388,56 @@ function builtinGlobalFacts(
   for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
-  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
-  const stored = new Set([...own, ...namesOfOtherRealms(sourceFiles)]);
+  // own global object, which could change one, stops (`js.object.set`), so none is live or escaped. (#9730) So does a
+  // write of a name only a computed key asks for: the bare name stays the built-in, as fast as without that key.
+  const stored = new Set([...own, ...askedByComputedKey, ...ofOtherRealms]);
   let mathIsUnreached: boolean | undefined;
   const isUnreached = (name: string): boolean =>
     name === "Math" && (mathIsUnreached ??= isMathUnreached(sourceFiles, stored));
-  const keepsMember = (name: string, member: ts.PropertyAccessExpression): boolean =>
-    writtenKeys?.has(member.name.text) === false &&
-    !escaped.has(name) &&
-    (!(written.has(name) || writesArraysByKey) || isDirectMathCallee(member));
-  // The TS binder can expose a cancelled block function as a global in another Script.
-  // Its declaration still belongs to that other Script's block, never this read's scope.
+  // (#10446) Computed reads can obscure the written keys. Array.isArray
+  // can also fold if no read exposes the constructor and no writer can name the method.
+  let keepsArrayTest: boolean | undefined;
+  let noStaticStores: boolean | undefined;
+  const stableStatics = () =>
+    (noStaticStores ??= !!storeKeys && !OBJECT_STATIC_NAMES.some((key) => storeKeys.has(key)));
+  const keepsMember = (name: string, member: ts.PropertyAccessExpression, keepsObjectKeys: boolean): boolean => {
+    if (escaped.has(name)) return false;
+    const stableReceiver = !written.has(name) && !writesArraysByKey;
+    // A computed read may hide a writer. Only accept the independent proof for the precise static.
+    if (stableReceiver && keepsObjectKeys && name === "Object" && member.name.text === "keys" && !writtenKeys)
+      return stableStatics();
+    const untouched =
+      writtenKeys?.has(member.name.text) === false && stableReceiver && (name !== "Object" || stableStatics());
+    if (name === "Array" && member.name.text === "isArray")
+      return (keepsArrayTest ??= untouched
+        ? !sourceFiles.some((file) => sourceRunsUnseenCode(file))
+        : writtenKeys === undefined &&
+          !written.has(name) &&
+          memberIsRealms("isArray", sourceFiles, () => false) &&
+          prototypesArePristine("Array", sourceFiles, () => false));
+    return untouched || (writtenKeys?.has(member.name.text) === false && isDirectMathCallee(member));
+  };
   const hasBinding = (id: ts.Identifier): boolean => {
     const symbol = identifierValueSymbol(checker, id);
     if (!symbol) return false;
-    return (
-      !symbol.declarations?.length ||
-      !symbol.declarations.every(
-        (d) =>
-          // A lib's `process` beside the program's `globalThis.process = …`: neither binds the name.
-          d.getSourceFile().isDeclarationFile ||
-          isGlobalPropertyWrite(d, id.text) ||
-          (ts.isFunctionDeclaration(d) &&
-            !!d.name &&
-            d.getSourceFile() !== id.getSourceFile() &&
-            sourceFiles.includes(d.getSourceFile()) &&
-            !mayIntroduceGlobal(d.name)),
-      )
-    );
+    // (#10105) TypeScript invents a declarationless symbol for an unbound JS require call.
+    // (#10307) Inside a function and under typeof, in modules and scripts alike, the name is looked up at execution.
+    // Other top-level uses still need linking.
+    if (!symbol.declarations?.length)
+      return symbol.name !== "require" || !(isTypeofOperand(id) || ts.findAncestor(id, ts.isFunctionLike));
+    return symbol.declarations.some((d) => {
+      const file = d.getSourceFile();
+      if (file.isDeclarationFile || isGlobalPropertyWrite(d, id.text)) return false;
+      // The checker can expose a cancelled block function in another Script as a global.
+      if (ts.isFunctionDeclaration(d) && d.name && file !== id.getSourceFile() && sourceFiles.includes(file))
+        return mayIntroduceGlobal(d.name);
+      return true;
+    });
   };
+  const isLive = (name: string): boolean => live.has(name) || liveFunctions.has(name);
   const facts: BuiltinGlobalFacts = {
     rebinds: (name) => rebound.has(name),
+    replacesFunction: (name) => liveFunctions.has(name),
     pristine,
     mayWriteKey,
     unboundGlobal: (closedSites, created) => {
@@ -390,19 +458,19 @@ function builtinGlobalFacts(
         const unbound =
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           // (#8762) A live name's write goes to the property the read asks for.
-          (live.has(name) ||
+          (isLive(name) ||
             (!visible.has(name) &&
               (isModuleSourceFile(file) || !visibleInTexts.has(name)) &&
               !declaredHere &&
               (inherited || !realmGlobalMayHold(name)) &&
-              // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
-              // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+              // (#8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+              // declares it: a host's (`document`).
               (!hasBinding(identifier) || libOnly(identifier)))) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
           !runsAfterUnseenCode(file) &&
-          !live.has(name) &&
+          !isLive(name) &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
@@ -420,21 +488,25 @@ function builtinGlobalFacts(
             : undefined;
         }
         if (unwritten && !created.includes(name)) return "absent";
-        return enclosingScopeMayBindUnseen(identifier, closedSites) ? undefined : "global-object";
+        const mayBindUnseen = isLive(name) ? evalMayDeclareAround : enclosingScopeMayBindUnseen;
+        return mayBindUnseen(identifier, closedSites) ? undefined : "global-object";
       };
     },
-    foldsBuiltinMember: (identifier) => {
+    foldsBuiltinMember: (identifier, keepsObjectKeys) => {
       const member = identifier.parent;
       return (
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
         !runsAfterUnseenCode(identifier.getSourceFile()) &&
-        (isUnreached(identifier.text) || keepsMember(identifier.text, member)) &&
+        // (#10220) The compiler's own files mean the built-in, whatever the program stores.
+        (isValueBridgeFile(identifier.getSourceFile().fileName) ||
+          isUnreached(identifier.text) ||
+          keepsMember(identifier.text, member, keepsObjectKeys)) &&
         pristine(identifier)
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    globalNames: { stored, live },
+    globalNames: { stored, live, contested },
   };
   byRepeated.set(repeated, facts);
   return facts;
@@ -461,6 +533,7 @@ export function unboundProgramGlobal(
  * function declarations become properties of the global object, which the read asks at run time.
  */
 function enclosingScopeMayBindUnseen(identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>): boolean {
+  if (isPrivateName(identifier.text)) return false;
   return !!ts.findAncestor(identifier, ts.isWithStatement) || evalMayDeclareAround(identifier, closedSites);
 }
 
@@ -507,6 +580,24 @@ export function mayWriteGlobalKey(
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
 
+/** (#10129) The built-in globals that code of the program may replace, also by a name it gives the global object. */
+export function globalsReplacedBy(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): readonly string[] {
+  const sources = ownSources(sourceFiles);
+  const { globalNames, replacesFunction, mayWriteKey } = builtinGlobalFacts(checker, sources);
+  const besideObject = namesBesideGlobalObject(checker, sources, GLOBAL_FUNCTION_IDS, argumentKeys, askedMemberKey);
+  const functions = [...GLOBAL_FUNCTION_IDS.keys()].filter(
+    (name) => replacesFunction(name) || (besideObject.has(name) && mayWriteKey(name, NO_SITES)),
+  );
+  return [...globalNames.live, ...functions].sort();
+}
+
+/** (#9812) Whether a write that names the global function `name` may replace it: every bare use asks the property. */
+export const replacesGlobalFunction = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  name: string,
+): boolean => builtinGlobalFacts(checker, ownSources(sourceFiles)).replacesFunction(name);
+
 /** Whether a declaration or a write by name may replace the global `name` in the program. */
 export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>
   builtinGlobalFacts(checker, ownSources(sourceFiles)).rebinds(name);
@@ -537,7 +628,8 @@ export function unchangedGlobalMember(
     if (!isScriptThis(object) && !readsGlobalThisObject(object, isPristineGlobal)) return undefined;
     const id = name === "globalThis" ? GLOBAL_OBJECT_ID : (realmConstructorId(name) ?? realmObjectOf(name))?.id;
     if (id === undefined || rebinds(name) || globalNames.live.has(name)) return undefined;
-    return isTableEntry(expr) && mayWriteKey(name, closedSites) ? undefined : id;
+    // (#9218) An object that stores the key, as another realm's may, takes a write that no source spells beside it.
+    return (globalNames.stored.has(name) || isTableEntry(expr)) && mayWriteKey(name, closedSites) ? undefined : id;
   };
 }
 
@@ -606,8 +698,12 @@ export function foldsBuiltinMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   repeated?: RepeatedGlobals,
+  keepsObjectKeys = false,
 ): (identifier: ts.Identifier) => boolean {
-  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part, repeated).foldsBuiltinMember);
+  return perPart(sourceFiles, (part) => {
+    const facts = builtinGlobalFacts(checker, part, repeated);
+    return (id) => facts.foldsBuiltinMember(id, keepsObjectKeys);
+  });
 }
 
 /**

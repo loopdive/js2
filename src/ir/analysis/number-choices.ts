@@ -3,8 +3,10 @@
  * The magnitude and the extremes of integers as a comparison and a `select` (#9320): what `integer-math.ts` makes of
  * `Math.abs`, `Math.min` and `Math.max`, and what the ranges and the zeros of the answer rest on.
  */
-import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
-import type { IrInstr, IrInstrSelect, IrValueId } from "../core/nodes.js";
+import type { NumberRelation } from "../../shared/contracts/number-comparisons.js";
+import type { IrValueId } from "../core/nodes.js";
+import { comparisonOf, Op } from "../packed/codes.js";
+import type { Definitions } from "../packed/definitions.js";
 
 /** The relation of the first number to the second one where it is the extreme. */
 const EXTREMES = { "math.min": "lt", "math.max": "gt" } as const satisfies Record<string, NumberRelation>;
@@ -16,27 +18,27 @@ export type NumberChoice =
 
 export const extremeRelationOf = (id: string): "lt" | "gt" | undefined => EXTREMES[id as Extreme];
 
-/** `a < b ? a : b` and `a > b ? a : b`, and `x > 0 ? x : 0 - x`. */
-export function numberChoiceOf(
-  { condition, whenTrue, whenFalse }: IrInstrSelect,
-  defs: ReadonlyMap<IrValueId, IrInstr>,
-): NumberChoice | undefined {
-  const test = defs.get(condition);
-  if (test?.kind !== "binary" || test.lhs !== whenTrue) return undefined;
-  const comparison = numberComparisonOf(test.op);
-  if (!comparison || comparison.operands === "uint32") return undefined;
-  if (test.rhs === whenFalse) {
-    const id = (Object.keys(EXTREMES) as Extreme[]).find((each) => EXTREMES[each] === comparison.relation);
-    return id && { kind: "extreme", id };
+/** What `select` is: `a < b ? a : b` or `a > b ? a : b`, or `x > 0 ? x : 0 - x`. */
+export function numberChoiceOf(select: IrValueId, defs: Definitions): NumberChoice | undefined {
+  const [test, whenTrue, whenFalse] = [0, 1, 2].map((index) => defs.operandOf(select, index)) as [
+    IrValueId,
+    IrValueId,
+    IrValueId,
+  ];
+  const comparison = comparisonOf(defs.operationOf(test));
+  if (!comparison || comparison.operands === "uint32" || defs.operandOf(test, 0) !== whenTrue) return undefined;
+  const { relation } = comparison;
+  const bound = defs.operandOf(test, 1);
+  if (bound === whenFalse) {
+    if (relation === EXTREMES["math.min"]) return { kind: "extreme", id: "math.min" };
+    return relation === EXTREMES["math.max"] ? { kind: "extreme", id: "math.max" } : undefined;
   }
-  const negated = defs.get(whenFalse);
-  const isNegated = negated?.kind === "binary" && negated.op.endsWith(".sub") && negated.rhs === whenTrue;
-  if (comparison.relation !== "gt" || !isNegated || !isZero(test.rhs, defs) || !isZero(negated.lhs, defs))
+  const isNegated = DIFFERENCES.has(defs.operationOf(whenFalse)) && defs.operandOf(whenFalse, 1) === whenTrue;
+  if (relation !== "gt" || !isNegated || !isZero(bound, defs) || !isZero(defs.operandOf(whenFalse, 0), defs))
     return undefined;
   return { kind: "magnitude", of: whenTrue };
 }
 
-function isZero(value: IrValueId, defs: ReadonlyMap<IrValueId, IrInstr>): boolean {
-  const def = defs.get(value);
-  return def?.kind === "const" && "value" in def.value && Number(def.value.value) === 0;
-}
+const DIFFERENCES: ReadonlySet<number> = new Set([Op["f64.sub"], Op["i32.sub"], Op["i64.sub"]]);
+
+const isZero = (value: IrValueId, defs: Definitions): boolean => defs.constantOf(value) === 0;

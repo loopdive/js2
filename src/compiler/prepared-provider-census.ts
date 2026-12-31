@@ -13,6 +13,7 @@ import type {
   PreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedCellTypeIndices,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
@@ -36,7 +37,11 @@ import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
-import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  isProjected,
+  ownsNativeStrings,
+} from "../ir/program/native-string-value-demands.js";
 import { irNativeStringDemands, irStringConcatManyDemand } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
@@ -58,7 +63,6 @@ import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
-import type { StructTypeDef } from "../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type {
   NativeDeclaredValType,
@@ -384,10 +388,7 @@ function literalUsesJoin(
   const demands = collectNativeStringValueDemands(program, projection);
   const literals = new Map(
     demands.literals.flatMap((demand, index) =>
-      demand.kind === "string.const" &&
-      demands.buffers[demands.occurrences[demand.occurrence]!.bufferIndex]!.view === "projection"
-        ? [[index, demand] as const]
-        : [],
+      demand.kind === "string.const" && isProjected(demands, demand.occurrence) ? [[index, demand] as const] : [],
     ),
   );
   const uses = setup.resources.literalUses;
@@ -535,18 +536,13 @@ function nativeRows(
 }
 const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefinition) =>
   kind === "backend-op" || kind === "backend-sequence" || kind === "backend-composite";
-/** (#8948) The sealed classes, whose slots the ABI bound, and (#9151) the copies that the structs of some of them extend. */
-function sealedClassTypes(emission: EmittedPreparedIrProgram): ReadonlySet<number> {
-  const found = new Set<number>();
-  for (const { bindingId } of emittedPhysicalSetupPlan(emission).sealedClasses ?? []) {
-    let at = emittedProgramBindingIndex(emission, bindingId)!.index;
-    while (at >= 0 && !found.has(at)) {
-      found.add(at);
-      at = (emission.module.types[at] as StructTypeDef).superTypeIdx ?? -1;
-    }
-  }
-  return found;
-}
+/** (#8948) The structs of the sealed classes, whose slots the ABI bound. */
+const sealedClassTypes = (emission: EmittedPreparedIrProgram): ReadonlySet<number> =>
+  new Set(
+    (emittedPhysicalSetupPlan(emission).sealedClasses ?? []).map(
+      ({ bindingId }) => emittedProgramBindingIndex(emission, bindingId)!.index,
+    ),
+  );
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
@@ -590,13 +586,17 @@ export function runtimeCensus(
       ? { native: { types: vectors.types, globals: new Set() } }
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
-  const classes = sealedClassTypes(emission);
-  const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
-    new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(union(union(native.slots.types, realm?.types), frames.types), vectors.types), classes),
-      globals: union(native.slots.globals, realm?.globals),
+      types: new Set([
+        ...native.slots.types,
+        ...(realm?.types ?? []),
+        ...frames.types,
+        ...vectors.types,
+        ...sealedClassTypes(emission),
+        ...emittedCellTypeIndices(emission),
+      ]),
+      globals: new Set([...native.slots.globals, ...(realm?.globals ?? [])]),
     },
   };
 }

@@ -146,11 +146,14 @@ export const DOM_GLOBALS = [
   "AbortSignal",
 ];
 
-export function installReactTestEnvironment() {
-  const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+export const createTestPage = () =>
+  new JSDOM("<!doctype html><html><head></head><body></body></html>", {
     url: "http://localhost/",
     pretendToBeVisual: true,
   });
+
+export function installReactTestEnvironment() {
+  const dom = createTestPage();
   const { window } = dom;
   const previous = new Map();
   for (const name of DOM_GLOBALS) {

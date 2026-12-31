@@ -56,7 +56,7 @@ program that uses something from the right column is refused with its name.
 | `process.argv`, `process.env`, `process.exit(3)`, `process.stdin` | the other members of `process` |
 | `readFileSync`, `writeFileSync` and [six more](standalone-io.md#process-and-nodefs), with `--dir` for files | the other modules of Node |
 | Timers, `await`, `Promise.all` | |
-| `Math.random`, `Date.now`, `performance.now` | `crypto.getRandomValues`, `crypto.randomUUID` ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning)) |
+| `Math.random`, `Date.now`, `performance.now`, `crypto.getRandomValues`, `crypto.randomUUID` | |
 | `JSON.parse`, also read through an interface | |
 | `TextEncoder`, `TextDecoder`, regular expressions | `URL`, `Headers`, `fetch`, `structuredClone` |
 
@@ -78,6 +78,11 @@ a 59 kB body. Cloudflare allows [64 MiB per Worker](https://developers.cloudflar
 [`examples/edge-workloads`](../examples/edge-workloads/README.md) measures four
 typical Workers (JSON API, signed session, HTML page, redirects) against the same
 source as plain JavaScript, cold and warm.
+
+[`examples/workerd-node`](../examples/workerd-node/README.md) runs a
+`node:http` server in workerd. Instead of the JSON envelope on stdin, each
+request arrives on a WASI socket. The example compares status, content type
+and response bytes with the same source running under Node.
 
 ## Shopify Functions
 

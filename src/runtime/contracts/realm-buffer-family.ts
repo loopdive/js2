@@ -4,7 +4,11 @@
  * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
+import { THREAD_HOST_CONTRACT } from "../../shared/contracts/thread-host.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
+
+/** Prefix before the original argument when a TypedArray length fails ToIndex. */
+export const TYPED_LENGTH_PREFIX = "Invalid typed array length: ";
 
 /** The buffers, `ArrayBuffer` and `DataView`. */
 export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
@@ -31,9 +35,8 @@ export const ARRAY_BUFFER_IS_VIEW = "isView";
 
 /**
  * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
- * accessor and an element read and write. `Uint8Clamped` and (#8653) the BigInt types are a TypedArray's only, and
- * (#8419) `Float16` a DataView's only (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`). The selector the realm's bodies read is a
- * type's position in the list of its kind of view.
+ * accessor and an element read and write. `Uint8Clamped` is a TypedArray's only. The selector the realm's bodies read is
+ * a type's position in the list of its kind of view.
  */
 export const ELEMENT_SIZE = Object.freeze({
   Int8: 1,
@@ -54,22 +57,18 @@ export const BIGINT_ELEMENTS = Object.freeze(["BigInt64", "BigUint64"] as const)
 export type BigIntElement = (typeof BIGINT_ELEMENTS)[number];
 /** The element types of Numbers. */
 export type ViewElement = Exclude<keyof typeof ELEMENT_SIZE, BigIntElement>;
-const numberElementsBut = <T extends ViewElement>(other: T) =>
-  Object.freeze(
-    (Object.keys(ELEMENT_SIZE) as (keyof typeof ELEMENT_SIZE)[]).filter(
-      (element): element is Exclude<ViewElement, T> =>
-        element !== other && !BIGINT_ELEMENTS.some((bigint) => bigint === element),
-    ),
-  );
-export const TYPED_ARRAY_ELEMENTS = numberElementsBut("Float16");
-export type TypedArrayElement = (typeof TYPED_ARRAY_ELEMENTS)[number];
+export const TYPED_ARRAY_ELEMENTS = Object.freeze(
+  (Object.keys(ELEMENT_SIZE) as (keyof typeof ELEMENT_SIZE)[]).filter(
+    (element): element is ViewElement => !BIGINT_ELEMENTS.some((bigint) => bigint === element),
+  ),
+);
 /**
  * The element types of a realm's TypedArrays, by position the selector its bodies and the IR read: (#8653) the BigInt
  * types last, where it holds them, so a selector past the Number types is a BigInt type's.
  */
-export const realmArrayElements = (bigints: boolean): readonly (TypedArrayElement | BigIntElement)[] =>
+export const realmArrayElements = (bigints: boolean): readonly (ViewElement | BigIntElement)[] =>
   bigints ? [...TYPED_ARRAY_ELEMENTS, ...BIGINT_ELEMENTS] : TYPED_ARRAY_ELEMENTS;
-export const DATA_VIEW_ELEMENTS = numberElementsBut("Uint8Clamped");
+export const DATA_VIEW_ELEMENTS = Object.freeze(TYPED_ARRAY_ELEMENTS.filter((element) => element !== "Uint8Clamped"));
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
@@ -117,10 +116,31 @@ export const ARRAY_BUFFER_STATICS: readonly RealmMethod[] = [[ARRAY_BUFFER_IS_VI
  * which only a realm holding one of them serves.
  */
 export const BUFFER_TRANSFER_METHODS = Object.freeze(["transfer", "transferToFixedLength"] as const);
-export type BufferTransferMethod = (typeof BUFFER_TRANSFER_METHODS)[number];
+export type BufferTransferMethod = keyof typeof BUFFER_TRANSFER_MODE;
 export const BUFFER_TRANSFER_IDS: readonly string[] = BUFFER_TRANSFER_METHODS.map(
   (name) => `%ArrayBuffer.prototype.${name}%`,
 );
+/** (#9725) How ArrayBufferCopyAndDetach makes its answer: of a fixed length, resizable as its source is, or immutable. */
+export const BUFFER_TRANSFER_MODE = Object.freeze({
+  transfer: 1,
+  transferToFixedLength: 0,
+  transferToImmutable: 2,
+} as const);
+/** (#9725) The methods of ArrayBuffer.prototype that answer an immutable buffer (ES2027). */
+export const IMMUTABLE_BUFFER_METHODS = Object.freeze(["transferToImmutable", "sliceToImmutable"] as const);
+export const IMMUTABLE_BUFFER_IDS: readonly string[] = IMMUTABLE_BUFFER_METHODS.map(
+  (name) => `%ArrayBuffer.prototype.${name}%`,
+);
+/**
+ * (#9725) The contracts only a realm that can make an immutable buffer serves: the slice into one, and whether a buffer,
+ * or the one that a view is on, is immutable.
+ */
+export const IMMUTABLE_BUFFER_CONTRACTS = Object.freeze([
+  "js.object.buffer-slice-immutable",
+  "js.object.buffer-is-immutable",
+] as const);
+export type ImmutableBufferContract = (typeof IMMUTABLE_BUFFER_CONTRACTS)[number];
+export const IMMUTABLE_BUFFER_MESSAGE = "Cannot modify an immutable ArrayBuffer";
 /**
  * (#8692) §25.1.6.5, (#8929) §25.2.5.3: the method that changes the byte length of a buffer whose length varies, which
  * a realm holds only where the program names it.
@@ -163,8 +183,8 @@ export const DETACHED_BUFFER_MESSAGE = "Cannot perform this operation on a detac
  */
 export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
 
-/** (#7978) The TypedArray constructors of ES2015, by element type. */
-export type TypedArrayConstructor = `${TypedArrayElement}Array`;
+/** (#7978) The TypedArray constructors of Number elements, by element type. */
+export type TypedArrayConstructor = `${ViewElement}Array`;
 export const TYPED_ARRAY_CONSTRUCTORS = Object.freeze(
   TYPED_ARRAY_ELEMENTS.map((element): TypedArrayConstructor => `${element}Array`),
 );
@@ -173,12 +193,6 @@ export type BigIntArrayConstructor = `${BigIntElement}Array`;
 export const BIGINT_ARRAY_CONSTRUCTORS = Object.freeze(
   BIGINT_ELEMENTS.map((element): BigIntArrayConstructor => `${element}Array`),
 );
-/**
- * The TypedArray constructor of a later edition the realm does not hold (Float16, ES2025): the realm's global object
- * has no such property, so `typeof` of the name is "undefined" (the harness's feature test) and any other read of it
- * is refused by name.
- */
-export const UNHELD_TYPED_ARRAY_CONSTRUCTORS: ReadonlySet<string> = new Set(["Float16Array"]);
 /** %TypedArray% (§23.2.1), the constructors' [[Prototype]]: no global names it. */
 export const TYPED_ARRAY_ID = "%TypedArray%";
 /** A realm holds the TypedArrays whole: where it holds this prototype, it holds every TypedArray row. */
@@ -206,14 +220,20 @@ export const TYPED_ARRAY_COPY_END = {
   "count of a clone": 3,
 } as const;
 
+/** (#9490) What `js.object.typed-array-search` looks for: the method whose elements and answer it has. */
+export const TYPED_ARRAY_SEARCH = { indexOf: 0, lastIndexOf: 1, includes: 2 } as const;
+export type TypedArraySearch = keyof typeof TYPED_ARRAY_SEARCH;
+
 /**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#8168) IsTypedArrayOutOfBounds,
- * the read and the write of a Number element of a value that may be a TypedArray, and (#8332) a Uint8Array's text forms
- * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
+ * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#9490) the index of an
+ * element equal to a Number (`typed-array-search`), (#9494) an element repeated behind itself (`typed-array-fill`),
+ * (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may be a TypedArray, the
+ * read of its `length`, what a loop holds of its arrays (`typed-array-held-…` and `steady-…`), and (#8332) a
+ * Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -227,9 +247,19 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-copy",
+  "js.object.typed-array-search",
+  "js.object.typed-array-fill",
   "js.object.typed-array-out-of-bounds",
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
+  "js.object.typed-array-read-length",
+  "js.object.typed-array-held-length",
+  "js.object.typed-array-held-elements",
+  "js.object.typed-array-held-read",
+  "js.object.typed-array-held-write",
+  "js.object.steady-length",
+  "js.object.steady-elements",
+  "js.object.steady-number",
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
@@ -264,6 +294,20 @@ export const SHARED_BUFFER_RESIZE_CONTRACTS = Object.freeze([
   "js.object.grow-shared-array-buffer",
 ] as const);
 export type SharedBufferResizeContract = (typeof SHARED_BUFFER_RESIZE_CONTRACTS)[number];
+/** (#10122) What a program calls whose shared buffers lie in a memory with other programs; any other calls none of them. */
+export const SHARED_MEMORY_CONTRACTS = Object.freeze([
+  "js.object.shared-buffer-name",
+  "js.object.shared-buffer-named",
+  "js.object.shared-element-replace",
+  "js.object.shared-element-wait",
+  "js.object.shared-element-notify",
+  "js.object.shared-waiter-woken",
+  "js.object.shared-waiter-leave",
+  "js.object.shared-mail",
+  "js.object.shared-mail-wait",
+  THREAD_HOST_CONTRACT,
+] as const);
+export type SharedMemoryContract = (typeof SHARED_MEMORY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
   ...BUFFER_BIGINT_CONTRACTS,
@@ -271,8 +315,10 @@ export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BIGINT_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
   ...BUFFER_TRANSFER_CONTRACTS,
+  ...IMMUTABLE_BUFFER_CONTRACTS,
   ...BUFFER_RESIZE_CONTRACTS,
   ...SHARED_BUFFER_RESIZE_CONTRACTS,
+  ...SHARED_MEMORY_CONTRACTS,
 ]);
 export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 
@@ -292,7 +338,7 @@ export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
  * methods (§25.1.6.2-4, §25.2.5.4-5).
  */
 export const NAMED_BUFFER_ACCESSORS = Object.freeze({
-  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable"] as const),
+  ArrayBuffer: Object.freeze(["detached", "maxByteLength", "resizable", "immutable"] as const),
   SharedArrayBuffer: Object.freeze(["growable", "maxByteLength"] as const),
   DataView: Object.freeze([] as const),
   TypedArray: Object.freeze([] as const),

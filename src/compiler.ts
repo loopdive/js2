@@ -1,45 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { withSplitVariables } from "./checker/js-retyped-variables.js";
-import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parsed-data-types.js";
+import { OPTIMIZER_WARNING } from "./shared/contracts/optimizer-warning.js";
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
-import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { markOnCompiledLibrary, markReplacedGlobals, markStartupGoesOn } from "./ir/realm-library/program-parts.js";
 import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
-import {
-  analyzeFiles,
-  analyzeMultiSource,
-  analyzeSource,
-  IncrementalLanguageService,
-  IncrementalProjectLanguageService,
-  type TypedAST,
-  type MultiTypedAST,
-  type ProjectModuleResolutions,
-} from "./checker/index.js";
-import {
-  collectDtsEntrypointSeeds,
-  DTS_ENTRY_DECLS_NAME,
-  resolveDtsEntryDeclarations,
-} from "./checker/dts-entrypoint-seeds.js";
+import { type TypedAST, type MultiTypedAST } from "./checker/index.js";
 import { getNullablePrimitiveInfo } from "./checker/type-mapper.js";
-import { WASI_NODE_FS_ALIAS_SENTINEL } from "./checker/node-capability-map.js";
-import { generateLinearModule, generateLinearMultiModule } from "./codegen-linear/index.js";
-import { resetCompileDepth } from "./codegen/expressions.js";
-import { resetDerivationFlagCache } from "./derivation-flags.js";
-import { deadBindingElisionApplies } from "./deadcode-elide.js";
-import { generateModule, generateMultiModule } from "./codegen/index.js";
-import type { CodegenOptions } from "./codegen/context/types.js";
-import {
-  emitIrCutoverAudit,
-  finalizeSingleSourceIrTelemetry,
-  isIrCutoverAuditRequested,
-  readIrCompileRoute,
-  withDefaultIrCompileRoute,
-} from "./compiler/ir-cutover-invocation.js";
-import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
-import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
-import type { WasmModule } from "./ir/types.js";
+import { createEmptyModule, type WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
@@ -53,10 +21,12 @@ import {
   type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
+import type { LinearOnlyStep } from "./ir/prepared-program/linear-only-steps.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import { compileIrLibrary } from "./compiler/ir-program-driver.js";
-import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import { hostFor, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
 import {
+  inLinearMemory,
   preparedPipelineArtifacts,
   preparedPresentationRequest,
   type PreparedPipelineInput,
@@ -64,7 +34,6 @@ import {
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
-import { buildExportBoundaryPolicies } from "./boundary-policy.js";
 import { buildCompileExplanation } from "./compile-explain.js";
 import {
   findSmallestNodeAtPosition,
@@ -72,33 +41,18 @@ import {
   isArraySearchElementDiagnostic,
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
-import {
-  buildImportManifest,
-  checkJsTypeCoverage,
-  DOWNGRADE_DIAG_CODES,
-  looksLikeTsSyntaxOnJs,
-} from "./compiler/import-manifest.js";
-import {
-  applyCabiTransform,
-  EMPTY_FAILURE_TELEMETRY,
-  failResult,
-  generateDts,
-  generateImportsHelper,
-  widenNonDefaultableTypes,
-  type FailureTelemetry,
-  type ObjectCompileResult,
-} from "./compiler/output.js";
-import { stampAllocationOwners } from "./wasm/physical/allocation-owner.js";
+import { buildImportManifest, DOWNGRADE_DIAG_CODES } from "./compiler/import-manifest.js";
+import type { LlvmObjects } from "./native/clang.js";
+import { optimizeCommand } from "./compiler/command-optimization.js";
+import { throughLlvm } from "./compiler/llvm-optimizer.js";
+import { failResult, generateDts, generateImportsHelper, widenNonDefaultableTypes } from "./compiler/output.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
-import {
-  gateEmittedModule,
-  pushSourceAnchoredDiagnostic,
-  rewriteEvalSuperCallWithMap,
-  withEngineRejectedIrOutcomes,
-} from "./compiler/validation.js";
-import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import { unpacked } from "./emit/finished-module.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
+import { gateEmittedModule, pushSourceAnchoredDiagnostic } from "./compiler/validation.js";
+import { type LoweredPreparedProgram, lowerPreparedProgram } from "./compiler/prepared-lowering.js";
+import type { LibraryModule } from "./shared/contracts/library-link.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
-import { emitObject } from "./emit/object.js";
 import {
   extractRuntimeGroup,
   fingerprintRuntimeGroup,
@@ -106,74 +60,16 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
-import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
-import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
-import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
-import { preprocessImports } from "./import-resolver.js";
-import { PositionMap } from "./position-map.js";
-import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
-import { profileCount, profilePhase } from "./compile-profile.js";
-import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
-import { needsConsolePrelude } from "./compiler/console-prelude.js";
-import { lexScriptSource } from "./compiler/script-source.js";
-import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
-import * as irIds from "./compiler/ir-outcome-inventory.js";
-import { buildLinearOptions } from "./compiler/linear-options.js";
+import { withCustomSection } from "./emit/wasm-sections.js";
+import { profilePhase } from "./compile-profile.js";
+import { resolveCompileTargetProfile } from "./target-profile.js";
+import type { CompletedModule } from "./compiler/kernel-image.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
 import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
-import { generateWit, renderPreparedWit } from "./wit-generator.js";
-import {
-  foldGroundCallsInMultiFilesForCompile as foldGroundCallsInMulti,
-  foldGroundExportCallsForCompile as foldGroundCalls,
-} from "./compiler/ground-call-fold.js";
-import { readEnv } from "./env.js";
-export type { ObjectCompileResult } from "./compiler/output.js";
-
-/**
- * Propagate codegen diagnostics raised by the linear-memory backend (#1868).
- *
- * The WasmGC backend returns `{ module, errors }` and the caller fails the
- * compile when any `Codegen error:` is present. The linear-memory backend
- * historically only returned a `WasmModule` and accumulated its
- * unsupported-construct diagnostics into `ctx.errors`, which the compiler
- * never read — so an unhandled construct (e.g. `String.prototype.repeat`)
- * silently produced a structurally invalid binary (a stack-underflowing
- * `local.set`/`local.tee`) while reporting `success: true`. That invalid
- * wasm then crashed downstream consumers (the benchmark harness, #1868).
- *
- * `mod.codegenErrors` now surfaces those diagnostics. Returns `true` when the
- * linear backend reported at least one error (after copying them into
- * `errors`), telling the caller to bail with `success: false` instead of
- * emitting the invalid binary.
- */
-const CODEGEN_ERROR_PREFIX = "Codegen error:";
-
-/**
- * Cosmetic-only: prefix a linear-backend diagnostic with `"Codegen error:"`
- * for human readability when it isn't already so prefixed. The compile-failure
- * gate keys on severity (#1921), not on this prefix.
- */
-function withCodegenPrefix(message: string): string {
-  return message.startsWith(CODEGEN_ERROR_PREFIX) ? message : `${CODEGEN_ERROR_PREFIX} ${message}`;
-}
-
-function collectLinearCodegenErrors(mod: WasmModule, errors: CompileError[]): boolean {
-  let fatal = false;
-  const diags = mod.codegenErrors;
-  if (!diags || diags.length === 0) return false;
-  for (const err of diags) {
-    if (isFatalCodegenDiagnostic(err)) fatal = true;
-    errors.push({
-      message: withCodegenPrefix(err.message),
-      line: err.line,
-      column: err.column,
-      severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
-    });
-  }
-  return fatal;
-}
+import { renderPreparedWit } from "./wit-generator.js";
 
 const HARD_TS_DIAG_CODES = new Set([
   2322, // "Type 'X' is not assignable to type 'Y'"
@@ -418,43 +314,6 @@ function identifierHasNonNullProofInAncestor(id: ts.Identifier, checker: ts.Type
   return false;
 }
 
-/**
- * #1928 — compute a diagnostic's `(line, character)` in the USER's original
- * source. `diag.start` is an offset in the rewritten `processedSource`; map it
- * back through the composed pre-parse `PositionMap`, then resolve the line and
- * column from the original `source` text. When the map is identity (no rewrite
- * fired) this is equivalent to the old direct
- * `diag.file.getLineAndCharacterOfPosition` lookup. Falls back to the processed
- * position if `diag.file` is somehow absent.
- */
-function remapDiagnosticPosition(
-  diag: ts.Diagnostic,
-  originalSource: string,
-  positionMap: PositionMap,
-): { line: number; character: number } {
-  if (!diag.file) return { line: 0, character: 0 };
-  const processedStart = diag.start ?? 0;
-  if (positionMap.isIdentity) {
-    return diag.file.getLineAndCharacterOfPosition(processedStart);
-  }
-  const origOffset = Math.min(Math.max(0, positionMap.toInputOffset(processedStart)), originalSource.length);
-  return originalLineAndCharacter(originalSource, origOffset);
-}
-
-function originalLineAndCharacter(source: string, offset: number): { line: number; character: number } {
-  // Resolve line/column from the original text. Counting newlines is O(offset)
-  // but diagnostics are few; a shared line-start index would be premature here.
-  let line = 0;
-  let lastNewline = -1;
-  for (let i = 0; i < offset; i++) {
-    if (source.charCodeAt(i) === 10 /* \n */) {
-      line++;
-      lastNewline = i;
-    }
-  }
-  return { line, character: offset - lastNewline - 1 };
-}
-
 function isGuardedNullablePrimitiveDiagnostic(diag: ts.Diagnostic, checker: ts.TypeChecker): boolean {
   if (diag.code !== 2322 && diag.code !== 2345) return false;
   const file = diag.file;
@@ -587,11 +446,12 @@ export function sourceFailsToParse(
   source: ts.SourceFile,
   ast: Pick<MultiTypedAST, "syntacticDiagnostics">,
   options: CompileOptions,
+  isFunctionBody = false,
 ): boolean {
   return (
     ast.syntacticDiagnostics.some(
       (d) => d.category === 1 && d.file === source && !TOLERATED_SYNTAX_CODES.has(d.code),
-    ) || sourceEarlyErrors(source, options).some((error) => error.severity !== "warning")
+    ) || sourceEarlyErrors(source, options, isFunctionBody).some((error) => error.severity !== "warning")
   );
 }
 
@@ -600,50 +460,14 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
   if (checker && isBindingPatternFalsePositive(diag, checker)) return false;
   if (checker && isJsDefaultInferredParamFalsePositive(diag, checker)) return false;
   if (checker && isGuardedNullablePrimitiveDiagnostic(diag, checker)) return false;
-  if (isProxyHandlerTrapDiagnostic(diag)) return false;
-  if (isInOperatorOperandDiagnostic(diag)) return false;
-  if (isArraySearchElementDiagnostic(diag)) return false;
-  return true;
+  return ![isProxyHandlerTrapDiagnostic, isInOperatorOperandDiagnostic, isArraySearchElementDiagnostic].some((is) =>
+    is(diag),
+  );
 }
 
 /**
- * Detect named imports from node:fs / fs before import preprocessing strips them.
- * Returns a Set of function names imported from the fs module.
- */
-function detectNodeFsImports(source: string): Set<string> {
-  const result = new Set<string>();
-  const sf = ts.createSourceFile("__detect_fs__.ts", source, ts.ScriptTarget.Latest, true);
-  for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const mod = stmt.moduleSpecifier.text;
-      if (mod === "node:fs" || mod === "fs") {
-        const clause = stmt.importClause;
-        if (clause?.isTypeOnly) continue;
-        if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-          for (const spec of clause.namedBindings.elements) {
-            if (spec.isTypeOnly) continue;
-            if (spec.propertyName && spec.propertyName.text !== spec.name.text) {
-              result.add(WASI_NODE_FS_ALIAS_SENTINEL);
-              continue;
-            }
-            result.add(spec.name.text);
-          }
-        }
-      }
-    }
-  }
-  return result;
-}
-
-/**
- * #2771 — does the entry source statically import (or `require`) a RELATIVE
- * module (`./x` / `../x`)? The single-source `compile()` path reads exactly one
- * file and strips every import in `preprocessImports`, so a relative import is
- * silently unresolved — its bindings lower to bogus `env.*` host imports (which
- * the WASI strict-no-host gate then rejects). The CLI uses this to route such an
- * entry to the multi-file bundler (`compileProject`), which resolves the
- * relative deps through the TS program. Package / `node:` / bare-specifier
- * imports are NOT relative and stay on the single-source path (byte-neutral).
+ * (#2771) Whether the source imports or requires a relative module (`./x`, `../x`), so that `compile`, which reads
+ * nothing from disk, cannot compile it alone. The command compiles every file with `compileProject` (#10158).
  */
 export function entryHasRelativeImports(source: string): boolean {
   const sf = ts.createSourceFile("__detect_rel__.ts", source, ts.ScriptTarget.Latest, true);
@@ -679,54 +503,6 @@ export function entryHasRelativeImports(source: string): boolean {
   };
   visit(sf);
   return found;
-}
-
-/**
- * #2657 — the source-import module string for js2wasm's raw linear-memory access
- * intrinsics (`store32`/`load32`/`store8`/`load8`). These are NOT WASI host
- * functions — they lower to inline `i32.store`/`i32.load`/`i32.store8`/
- * `i32.load8_u` ops over the module's own exported `memory`. They are honestly
- * named under a `wasm:` intrinsic namespace (mirroring `wasm:js-string`) so the
- * source never mislabels a compiler intrinsic as a WASI host import: only
- * `fd_read`/`fd_write` come from `"wasi_snapshot_preview1"`, the real WASI core
- * module. (No host provides a `wasi_snapshot_preview1.store32`.)
- */
-export const WASM_MEMORY_INTRINSIC_MODULE = "wasm:memory";
-
-/**
- * #2657 — detect the LOCAL names of the raw-WASI source imports BEFORE import
- * preprocessing strips them (preprocessing rewrites them to bare `declare
- * function` stubs, losing the module origin). Two honestly-separated surfaces:
- *
- *  - `rawWasi`: named imports from `"wasi_snapshot_preview1"` — the real WASI
- *    Preview-1 fd syscalls (`fd_read`/`fd_write`). The most honest pure-WASI-P1
- *    path for fd-based IO, with no `node:fs` surface (loopdive/js2wasm#389). These
- *    bind directly to the WASI import funcs.
- *  - `memAccessors`: named imports from `"wasm:memory"` — js2wasm's inline
- *    linear-memory access intrinsics (`store32`/`load32`/`store8`/`load8`). These
- *    are NOT imports; they lower to a single WASM memory op.
- *
- * The returned LOCAL names (honoring `as` aliases) drive `tryCompileRawWasiCall`.
- * Both sets are empty for any program that doesn't import the respective module,
- * so the rest of the compiler is unaffected.
- */
-function detectRawWasiImports(source: string): { rawWasi: Set<string>; memAccessors: Set<string> } {
-  const rawWasi = new Set<string>();
-  const memAccessors = new Set<string>();
-  const sf = ts.createSourceFile("__detect_raw_wasi__.ts", source, ts.ScriptTarget.Latest, true);
-  for (const stmt of sf.statements) {
-    if (!ts.isImportDeclaration(stmt) || !stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
-    const mod = stmt.moduleSpecifier.text;
-    const target =
-      mod === "wasi_snapshot_preview1" ? rawWasi : mod === WASM_MEMORY_INTRINSIC_MODULE ? memAccessors : undefined;
-    if (!target) continue;
-    const clause = stmt.importClause;
-    if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-      // `el.name` is the LOCAL binding (after any `as` alias) the call sites use.
-      for (const el of clause.namedBindings.elements) target.add(el.name.text);
-    }
-  }
-  return { rawWasi, memAccessors };
 }
 
 /**
@@ -776,33 +552,66 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
 }
 
 /**
- * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
- * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
+ * Whether the optimizer may change the types of the module: no other js2 module shares objects with it. (#10227) In linear
+ * memory there are none. The types would only move into a group, which engines and the native build without garbage
+ * collection can't read.
+ */
+const ownsItsTypes = (
+  { regExpModule, libraryModule, runtimeRecGroupFingerprint }: CompileResult,
+  { target }: CompileOptions,
+): boolean => target !== "linear" && !regExpModule && !libraryModule && !runtimeRecGroupFingerprint;
+
+/**
+ * #1927 — apply the optional optimizers, LLVM (#10170) and Binaryen's wasm-opt, to an already
+ * produced {@link CompileResult}. Only this step of the pipeline is async;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
- * compile already failed. `anchor` supplies the source file used to attribute a
+ * behavior is defined once. A no-op when `requestedOptimization` finds no wish for it or the
+ * compile already failed. `anchor` supplies the source file or location used to attribute a
  * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
 export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor?: ts.SourceFile,
+  anchor?: ts.SourceFile | Pick<CompileError, "line" | "column">,
+  isWholeProgram = true,
+  objects?: LlvmObjects,
 ): Promise<CompileResult> {
   if (!result.success) return result;
   const warn = (message: string): void => {
-    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
-    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+    if (anchor && "statements" in anchor)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning", OPTIMIZER_WARNING);
+    else {
+      const { line, column } = anchor ?? { line: 0, column: 0 };
+      result.errors.push({ message, line, column, severity: "warning", code: OPTIMIZER_WARNING });
+    }
   };
   const requested = requestedOptimization(options);
   if (!requested) {
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
     return result;
   }
-  const optResult = await optimizeBinaryAsync(result.binary, {
+  if (options.optimizer) {
+    result = await throughLlvm(result, requested, objects);
+    if (!result.success) return result;
+  }
+  if (result.regExpModule) {
+    const engine = await optimizeBinaryAsync(result.regExpModule, {
+      ...requested,
+      preserveNames: options.preserveDebugNames,
+    });
+    if (engine.optimized) result.regExpModule = engine.binary;
+    if (engine.warning) warn("RegExp module: " + engine.warning);
+  }
+  const optimize =
+    options.target === "linear" && options.environment === "wasi" && options.laneWidth === "open" && !options.optimizer
+      ? optimizeCommand
+      : optimizeBinaryAsync;
+  const optResult = await optimize(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    isWholeProgram: isWholeProgram && ownsItsTypes(result, options),
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
@@ -824,161 +633,6 @@ export async function applyOptimize(
   return result;
 }
 
-/**
- * #1927 — single resolver that maps {@link CompileOptions} → the backend
- * {@link CodegenOptions} bundle, so every driver (single / multi / files)
- * passes an IDENTICAL object to the generator. Before this, only the
- * single-source path forwarded `experimentalIR` / `nodeBuiltins` /
- * `wasiNodeFsFuncs` / `allowFs` / `jsxRuntime`, silently giving multi-file
- * users a weaker, different compiler with the IR overlay off.
- *
- * `prep` carries import preprocessing/collection results. Single-source uses
- * `preprocessImports`; multi-source separately collects graph-wide Node/WASI
- * metadata while retaining real module declarations.
- */
-function buildCodegenOptions(
-  options: CompileOptions,
-  emitSourceMap: boolean,
-  prep?: {
-    nodeBuiltins?: import("./import-resolver.js").NodeBuiltinImport[];
-    wasiNodeFsFuncs?: Set<string>;
-    wasiRawImports?: Set<string>;
-    wasiMemAccessors?: Set<string>;
-    jsxRuntime?: import("./import-resolver.js").JsxRuntimeImport;
-    dtsEntrypointSeeds?: import("./checker/dts-entrypoint-seeds.js").DtsEntrypointSeeds;
-  },
-): CodegenOptions {
-  rejectRemovedOptions(options);
-  const targetProfile = resolveCompileTargetProfile(options);
-  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
-    throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
-  }
-  if (options.standaloneGlobalThisImport !== undefined) {
-    const { owns, get } = options.standaloneGlobalThisImport;
-    if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
-      throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
-    }
-    if (targetProfile.target !== "standalone") {
-      throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
-    }
-    if (!options.standaloneGlobalThisImport.module || !options.standaloneGlobalThisImport.name) {
-      throw new Error("Compile option standaloneGlobalThisImport requires non-empty module and name fields.");
-    }
-    if (!options.link?.includes(options.standaloneGlobalThisImport.module)) {
-      throw new Error("Compile option standaloneGlobalThisImport requires its provider module to be listed in link.");
-    }
-    if (options.standaloneGlobalThisImport.call !== undefined && !options.standaloneGlobalThisImport.call) {
-      throw new Error("Compile option standaloneGlobalThisImport.call must be non-empty when provided.");
-    }
-    if (
-      options.standaloneGlobalThisImport.exceptionTag !== undefined &&
-      !options.standaloneGlobalThisImport.exceptionTag
-    ) {
-      throw new Error("Compile option standaloneGlobalThisImport.exceptionTag must be non-empty when provided.");
-    }
-  }
-  if (
-    options.standaloneAllocationOwnerExport !== undefined &&
-    (targetProfile.target !== "standalone" || !options.standaloneAllocationOwnerExport)
-  ) {
-    throw new Error("standaloneAllocationOwnerExport requires standalone and a non-empty export name.");
-  }
-  if (
-    options.standaloneScriptVarBindings &&
-    (targetProfile.target !== "standalone" ||
-      !options.scriptGoal ||
-      !options.standaloneGlobalThisImport?.owns ||
-      !options.standaloneGlobalThisImport.get ||
-      !options.standaloneGlobalThisImport.exceptionTag)
-  ) {
-    throw new Error(
-      "standaloneScriptVarBindings requires standalone, scriptGoal, ownership-aware shared realm reads and a shared exception tag",
-    );
-  }
-  if (options.standaloneMicrotaskNotifyImport !== undefined) {
-    const { module, name } = options.standaloneMicrotaskNotifyImport;
-    if (targetProfile.target !== "standalone" || !module || !name || !options.link?.includes(module)) {
-      throw new Error(
-        "standaloneMicrotaskNotifyImport requires standalone, non-empty module/name, and its namespace in link.",
-      );
-    }
-  }
-  return {
-    irCutoverRoute: readIrCompileRoute(options, "compileSourceSync"),
-    sourceMap: emitSourceMap,
-    fast: options.fast,
-    nativeStrings: options.nativeStrings,
-    hostBridge: options.hostBridge,
-    semanticProviders: options.semanticProviders,
-    utf8Storage: options.utf8Storage,
-    testRuntime: options.testRuntime,
-    wasi: targetProfile.target === "wasi",
-    ambientPlatform: targetProfile.ambientPlatform,
-    // #2783 — the dynamic-linking axis: namespaces to leave as link-time imports
-    // (deduped). `link: ["node:fs"]` is the only spelling; the old `linkNodeShims`
-    // boolean was removed.
-    link: [...new Set(options.link ?? [])],
-    linkedPackageBindings: options.linkedPackageBindings,
-    standalone: targetProfile.target === "standalone",
-    standaloneGlobalThisImport: options.standaloneGlobalThisImport,
-    standaloneMicrotaskNotifyImport: options.standaloneMicrotaskNotifyImport,
-    runtimeEvalProvider: options.runtimeEvalProvider,
-    // (#2141 S1) honest any-boxing regime flag (default off = legacy tag-5 ABI).
-    honestAnyBoxing: options.honestAnyBoxing,
-    unionAnyRep: options.unionAnyRep,
-    // (#684) usage-based any-local f64 inference (default on; see CodegenOptions).
-    useUsageInfer: options.useUsageInfer,
-    // (#4218) oracle backend selection (default: the TS5 checker).
-    oracleBackend: options.oracleBackend,
-    // (#2141 S2/S3, #2626) tag-5 boxed-VALUE eq classifier flag (default off).
-    tag5ValueEqClassifier: options.tag5ValueEqClassifier,
-    // (#4173) fast tag-pair dispatch in the dynamic-eq helpers (default on).
-    fastStrictEq: options.fastStrictEq,
-    // (#2106 S1) standalone $undefined tag-1 singleton regime flag (default off).
-    undefinedSingleton: options.undefinedSingleton,
-    // (#2796) Diff-test-harness fidelity — defer top-level init to an export so
-    // the host runs it after setExports (symmetric with standalone `_start`).
-    deferTopLevelInit: options.deferTopLevelInit,
-    exceptionKindExport: options.exceptionKindExport,
-    standaloneScriptVarBindings: options.standaloneScriptVarBindings,
-    strictNoHostImports: targetProfile.strictEnvImportGate,
-    // (#2119) thread module-strictness inference uniformly across all drivers.
-    inferModuleStrictArguments: options.inferModuleStrictArguments,
-    // (#6474) opt-in: let the multi-file path read the entry's own source goal.
-    entryScriptGoal: options.entryScriptGoal,
-    // Phase 2 (#1131): default experimentalIR to on so recursive numeric
-    // kernels (fib, factorial, etc.) compile without the boxing roundtrip the
-    // legacy path emits for untyped JS parameters. Pass `experimentalIR: false`
-    // to force the legacy path for bit-by-bit divergence tests or emergency
-    // revert. Forwarded to ALL drivers now (#1927); `generateMultiModule`
-    // ignores it until #2138 wires the IR overlay into the multi generator.
-    experimentalIR: options.experimentalIR !== false,
-    // #3519 — opt-in typed terminal ledger; routing remains hybrid.
-    trackIrOutcomes: options.trackIrOutcomes === true || isIrCutoverAuditRequested(),
-    // (#2973) Forward the IR-first opt-out. The eval / new Function host shims
-    // set this so a post-claim IR-first hard error in a sub-compile is not
-    // swallowed by the shim's fallback catch into a silent wrong answer.
-    disableIrFirst: options.disableIrFirst === true,
-    // Import preprocessing/collection results. JSX remains single-source-only;
-    // Node/WASI metadata is also collected graph-wide in compileMultiSource.
-    nodeBuiltins: prep?.nodeBuiltins,
-    wasiNodeFsFuncs: prep?.wasiNodeFsFuncs,
-    wasiRawImports: prep?.wasiRawImports,
-    wasiMemAccessors: prep?.wasiMemAccessors,
-    // (#4238 slice 1) internal provider-build enablers — all default-off, so a
-    // compile that does not set them is byte-identical.
-    externNativeTypes: options.externNativeTypes === true,
-    externImportModule: options.externImportModule,
-    importMemory: options.importMemory,
-    runtimeProvider: options.runtimeProvider === true,
-    canonicalRuntimeTypes: options.canonicalRuntimeTypes === true,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    exportsConsumedByWasm: options.exportsConsumedByWasm === true,
-    jsxRuntime: prep?.jsxRuntime,
-    dtsEntrypointSeeds: prep?.dtsEntrypointSeeds,
-  };
-}
-
 /** #1927 — the shared pipeline core. See {@link runPipeline}. */
 export interface PipelineInput {
   /** Per-file user sources for early-error / safe / hardened passes. */
@@ -989,9 +643,6 @@ export interface PipelineInput {
   multiAst: MultiTypedAST | null;
   /** Pre-collected error/warning diagnostics (TS + JS-coverage warnings). */
   errors: CompileError[];
-  /** Resolved codegen option bundle (see buildCodegenOptions). */
-  codegenOptions: CodegenOptions;
-  irInventoryOptions?: irIds.IrInventoryOptions;
   /** For source-map sourcesContent: original-name → original text. */
   sourcesContent: Map<string, string>;
   /** Anchor file for pushSourceAnchoredDiagnostic on codegen/emit throws. */
@@ -1009,16 +660,16 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
-  /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
-  relocatableObject?: boolean;
+  /** Adds what a frontend of another language needs in the module once all passes have run. */
+  completeModule?: (module: WasmModule) => CompletedModule | undefined;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
 export type PipelineOutputContext = Pick<
   PipelineInput,
-  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent"
+  "errors" | "options" | "entryAst" | "diagnosticAnchor" | "sourcesContent" | "completeModule"
 > & {
-  readonly codegenOptions: Pick<CodegenOptions, "link">;
+  readonly regExpSlots?: readonly number[];
   readonly preparedStartup?: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>["startup"];
 };
 
@@ -1035,129 +686,6 @@ function isWasmException(e: unknown): boolean {
   );
 }
 
-/**
- * #1927 — the single, shared front-end pipeline core. Owns everything from ES
- * early-error detection down through binary/WAT/dts/WIT emit. It is SYNCHRONOUS
- * and STOPS before the optional wasm-opt pass — the async entry points apply
- * {@link applyOptimize} over its result. This preserves the asymmetry that
- * `compileSourceSync` (the `eval` host shim's entry) must stay synchronous and
- * ignore `optimize`, while the multi entry points are async.
- *
- * The three entry adapters differ ONLY in how they build the AST(s) and collect
- * the leading TS-diagnostic `errors` (region A); everything below the
- * parse/check split is identical and lives here.
- */
-function runPipeline(input: PipelineInput): CompileResult {
-  const { errors, options, entryAst, multiAst, diagnosticAnchor } = input;
-  if (options.standaloneScriptVarBindings && multiAst) {
-    throw new Error(
-      "standaloneScriptVarBindings requires independent single-source Scripts, not a flattened module graph",
-    );
-  }
-  const targetProfile = resolveCompileTargetProfile(options);
-  const emitWatOutput = options.emitWat !== false;
-
-  const sourceFailure = preparedFrontendBoundary.validateOrdinary(input);
-  if (sourceFailure) return sourceFailure;
-
-  const emitSourceMap = options.sourceMap === true;
-  const useLinear = targetProfile.backend === "linear";
-
-  // Step 2: Generate the module (IR/codegen).
-  let mod;
-  let telemetry: Partial<FailureTelemetry> = EMPTY_FAILURE_TELEMETRY;
-  try {
-    if (useLinear) {
-      mod = multiAst
-        ? generateLinearMultiModule(multiAst, { exposeArenaReset: options.allocator === "arena-reset" })
-        : generateLinearModule(entryAst, buildLinearOptions(options, input.irInventoryOptions));
-      // Fail the compile on unsupported linear-backend constructs instead of
-      // emitting a structurally invalid binary (#1868).
-      if (collectLinearCodegenErrors(mod, errors)) {
-        return failResult(errors);
-      }
-    } else {
-      const result = profilePhase("codegen", () =>
-        multiAst
-          ? generateMultiModule(multiAst, input.codegenOptions)
-          : generateModule(entryAst, input.codegenOptions, input.irInventoryOptions),
-      );
-      mod = result.module;
-      telemetry = {
-        fallbackCounts: result.fallbackCounts,
-        irPostClaimErrors: result.irPostClaimErrors,
-        irCompiledFuncs: result.irCompiledFuncs,
-        irFirstSkipped: multiAst ? undefined : (result as ReturnType<typeof generateModule>).irFirstSkipped,
-        irOutcomes: result.irOutcomes,
-        irBodyRouteAudit: result.irBodyRouteAudit,
-      };
-      // (#3153) Post-claim demotion telemetry sink. When
-      // `JS2WASM_IR_POSTCLAIM_LOG=<path>` is set, append one JSONL record per
-      // post-claim demotion (selector claimed, from-ast/resolve/lower threw —
-      // exactly the #3143 IR-first divergence population) so a whole test-suite
-      // run doubles as an empirical throw-site meter. Same env-gated telemetry
-      // pattern as JS2WASM_LOG_IR_FALLBACKS; inert (no fs touch) when unset.
-      const postClaimLog = readEnv("JS2WASM_IR_POSTCLAIM_LOG");
-      if (postClaimLog && result.irPostClaimErrors?.length) {
-        try {
-          // Dynamic import kept out of the module graph on purpose: this is
-          // node-only telemetry and `compiler.ts` is also bundled for the
-          // browser playground, where `node:fs` must not be a static dep.
-          // `createRequire` via process.getBuiltinModule (node >= 20.16) or a
-          // guarded globalThis require both work; simplest portable form:
-          const fs = (
-            globalThis as { process?: { getBuiltinModule?: (m: string) => unknown } }
-          ).process?.getBuiltinModule?.("node:fs") as typeof import("node:fs") | undefined;
-          if (!fs) throw new Error("node:fs unavailable");
-          const { appendFileSync } = fs;
-          const file = options.fileName ?? "<source>";
-          const lines = result.irPostClaimErrors
-            .map((e) => JSON.stringify({ file, func: e.func, kind: e.kind, message: e.message }))
-            .join("\n");
-          appendFileSync(postClaimLog, lines + "\n");
-        } catch {
-          // Telemetry must never fail a compile.
-        }
-      }
-      // Propagate codegen errors with source locations. #1921 — a deliberate
-      // "degrade" diagnostic is surfaced as a non-fatal "warning"; the fatal
-      // decision is made by isFatalCodegenDiagnostic on the raw severity.
-      for (const err of result.errors) {
-        errors.push({
-          message: err.message,
-          line: err.line,
-          column: err.column,
-          severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
-          ...(err.file ? { file: err.file } : {}),
-          ...(err.code ? { code: err.code } : {}),
-        });
-      }
-      // #1921 — gate on severity, not a "Codegen error:" message prefix.
-      if (result.errors.some(isFatalCodegenDiagnostic)) {
-        return failResult(errors, telemetry);
-      }
-    }
-  } catch (e) {
-    // Let host WebAssembly exceptions propagate instead of swallowing them as a
-    // "Codegen error:" (so e.g. an `eval` host shim throw surfaces to the host).
-    if (isWasmException(e)) throw e;
-    pushSourceAnchoredDiagnostic(
-      errors,
-      diagnosticAnchor,
-      `Codegen error: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-    return failResult(errors, telemetry);
-  }
-
-  return finalizePipelineModule(input, mod, telemetry, {
-    targetProfile,
-    emitWatOutput,
-    emitSourceMap,
-    relocatableObject: input.relocatableObject === true,
-  });
-}
-
 /** The checks of the sources, and what the prepared driver is asked for if they pass. */
 function preparedPipelineRequest(
   input: PreparedPipelineInput,
@@ -1171,6 +699,8 @@ function preparedPipelineRequest(
     } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
+  const outputFailed = (result: CompileResult) =>
+    ({ kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(result) }) as const;
   const diagnostics = multiAst ?? {
     entryFile: entryAst.sourceFile,
     sourceFiles: [entryAst.sourceFile],
@@ -1180,25 +710,20 @@ function preparedPipelineRequest(
   };
   const collectedDiagnosticStart = errors.length;
   if (collectMultiDiagnostics(diagnostics, options, errors)) {
-    const rejected = {
-      kind: "output-failed" as const,
-      errors,
-      artifacts: preparedPipelineArtifacts(failResult(errors)),
-    };
+    const rejected = outputFailed(failResult(errors));
     preparedFrontendBoundary.syntax(rejected, diagnostics, errors, collectedDiagnosticStart);
     return rejected;
   }
   const targetProfile = resolveCompileTargetProfile(options);
   const sourceFailure = validatePipelineSource(snapshot);
   if (sourceFailure) {
-    const rejected = { kind: "output-failed" as const, errors, artifacts: preparedPipelineArtifacts(sourceFailure) };
+    const rejected = outputFailed(sourceFailure);
     preparedFrontendBoundary.early(sourceFailure, rejected);
     return rejected;
   }
   // The single-source compiler's type gate, asked after the early pass so that a hard diagnostic which is also an
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
-  if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
-    return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
+  if (!multiAst && singleSourceHasHardTypeErrors(entryAst)) return outputFailed(failResult(errors));
   const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
   return { kind: "request", request, targetProfile };
 }
@@ -1208,7 +733,10 @@ export function compilePreparedLibrary(input: PreparedPipelineInput) {
   const prepared = preparedPipelineRequest(input, undefined);
   if (prepared.kind !== "request") return prepared;
   const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
-  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+  if (result.kind !== "library") return result;
+  const host = hostFor(prepared.targetProfile.environment, input.options);
+  const uses = { host, besideLinear: input.besideLinear === true };
+  return { kind: "library" as const, library: presentLibrary(result, uses) };
 }
 
 /**
@@ -1222,9 +750,17 @@ export function runPreparedIrPipelinePresentation(
   library?: CompiledLibrary,
 ): PreparedIrPipelinePresentationResult {
   if (library)
-    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])]) {
       markOnCompiledLibrary(source, library.globals);
-  const requested = preparedPipelineRequest(input, unlowerableBodies);
+      if (!library.part) continue;
+      markReplacedGlobals(source, library.part.replacedGlobals);
+      if (!library.part.isLast) markStartupGoesOn(source);
+    }
+  const linearLacks = new Set<LinearOnlyStep>();
+  const requested = preparedPipelineRequest(
+    input.besideLinear ? { ...input, tellLinearOnlyStep: (step) => void linearLacks.add(step) } : input,
+    unlowerableBodies,
+  );
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
@@ -1236,20 +772,15 @@ export function runPreparedIrPipelinePresentation(
     ? { token: beginPreparedPresentationFinalization(prepared) }
     : undefined;
   const wit: PreparedWitFinalization | undefined = options.wit ? { presentation: prepared } : undefined;
-  const finalized = finalizePipelineModule(
-    { ...prepared.output, preparedStartup: prepared.startup },
-    finalization?.token.outputModule ?? prepared.emission.module,
-    undefined,
-    {
-      targetProfile,
-      emitWatOutput: options.emitWat !== false,
-      emitSourceMap: options.sourceMap === true,
-      relocatableObject: false,
-      library,
-    },
-    finalization,
-    wit,
-  );
+  const output = { ...prepared.output, preparedStartup: prepared.startup };
+  const emitted = finalization?.token.outputModule ?? prepared.emission.module;
+  const form = {
+    targetProfile,
+    emitWatOutput: options.emitWat !== false,
+    emitSourceMap: options.sourceMap === true,
+    library,
+  };
+  const finalized = finalizePipelineModule(output, emitted, form, finalization, wit);
   if (wit?.gaps) return { kind: "presentation-unsupported", gaps: wit.gaps };
   if (finalized.success && finalization && !finalization.receipt)
     throw new PreparedIrProgramInvariantError(
@@ -1258,12 +789,18 @@ export function runPreparedIrPipelinePresentation(
     );
   const artifacts = preparedPipelineArtifacts(finalized);
   if (!finalized.success) return { kind: "output-failed", errors: finalized.errors, artifacts };
+  const linear =
+    input.besideLinear && (!library || library.bodies)
+      ? inLinearMemory(output, form, input.linearPropertyReadProfiling)
+      : undefined;
   return {
     kind: "artifacts",
     program: prepared.program,
     emission: prepared.emission,
     startup: prepared.startup,
     artifacts,
+    linearArtifacts: linear && preparedPipelineArtifacts(finalizePipelineModule(linear.output, emitted, linear.form)),
+    linearLacks,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
   };
 }
@@ -1285,13 +822,10 @@ interface PreparedWitFinalization {
 function finalizePipelineModule(
   input: PipelineOutputContext,
   emitted: WasmModule,
-  telemetry: Partial<FailureTelemetry> | undefined,
   output: {
     targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
     emitWatOutput: boolean;
     emitSourceMap: boolean;
-    /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
-    relocatableObject: boolean;
     /** (#8635) The library the module is on top of. Its own module is finished, so the last rewriting is left out. */
     library?: CompiledLibrary;
   },
@@ -1299,37 +833,19 @@ function finalizePipelineModule(
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject, library } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, library } = output;
   const fail = (message: string): CompileResult => {
     pushSourceAnchoredDiagnostic(errors, diagnosticAnchor, message, "error");
-    return failResult(errors, telemetry);
+    return failResult(errors);
   };
-  if (options.environment === "wasi" && targetProfile.target !== "wasi" && !input.preparedStartup)
-    return fail(
-      'Compile option environment: "wasi" needs the IR pipeline (#8920); the ordinary one has target: "wasi"',
-    );
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
   publishPlainNumberExports(mod.exports);
 
-  // Step 2b: Apply C ABI transformations if requested (linear target only).
-  let cHeader: string | undefined;
-  if (options.abi === "c" && options.target === "linear") {
-    const cabiResult = applyCabiTransform(mod, options.moduleName ?? "module", entryAst);
-    cHeader = cabiResult.cHeader;
-  }
-
   // Step 2c: Widen non-defaultable ref types to ref_null in locals, params, and
   // results. Avoids "uninitialized non-defaultable local" and struct.get/set
   // type errors.
-  if (options.standaloneAllocationOwnerExport !== undefined) {
-    try {
-      stampAllocationOwners(mod, options.standaloneAllocationOwnerExport);
-    } catch (error) {
-      return fail(`Allocation provenance: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   widenNonDefaultableTypes(mod);
   if (finalization) finalization.receipt = completePreparedPresentationFinalization(finalization.token);
 
@@ -1338,36 +854,32 @@ function finalizePipelineModule(
     return fail(`Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
-  let encodingModule = mod;
+  let regExpModule: Uint8Array | undefined;
+  let encodingModule: Parameters<typeof emitBinary>[0] = mod;
   let startedWhileCompiling = false;
+  /** Where part of the code was compiled beforehand. */
+  let emitLinked: LoweredPreparedProgram["emitOnLibrary"];
+  let libraryModule: LibraryModule | undefined;
+  let programPart: Uint8Array | undefined;
   try {
     if (input.preparedStartup)
-      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
-        mod,
-        targetProfile,
-        options,
-        relocatableObject,
-        library !== undefined,
-      ));
+      ({
+        module: encodingModule,
+        started: startedWhileCompiling,
+        emitOnLibrary: emitLinked,
+        regExpModule,
+      } = lowerPreparedProgram(mod, targetProfile, options, library, input.regExpSlots));
+    else if (options.regExpLink === "separate") return fail("Separate RegExp needs a standalone Prepared program.");
+    const completed = input.completeModule?.(gcProgram(unpacked(encodingModule)));
+    if (completed) ({ module: encodingModule, emit: emitLinked } = completed);
   } catch (e) {
     return emitFailed(e);
   }
 
-  // #4401/#6979 — The native semantic regime is the only ECMAScript
-  // implementation, so no WasmGC profile publishes a module that recovered a
-  // retired host-semantic import (or an unclassified one) after a native
-  // lowering declined. Value adapters, lifecycle hooks, explicit platform
-  // capabilities, selected accelerators and the named #5385 regime gaps remain
-  // valid imports; everything else classifies `unknown` and is rejected here,
-  // before binary/WAT/helper emission, so an unsupported construct is a compile
-  // diagnostic rather than a module that depends on a retired runtime path.
+  // #4401/#6979 Reject unclassified imports before emission so a declined
+  // native lowering cannot bring back a retired host-semantic dependency.
   const imports = buildImportManifest(encodingModule);
-  const hostImportInventory = buildHostImportInventory(
-    encodingModule,
-    imports,
-    input.codegenOptions.link,
-    targetEnvironment,
-  );
+  const hostImportInventory = buildHostImportInventory(encodingModule);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -1392,7 +904,7 @@ function finalizePipelineModule(
     });
     if (rendered.kind === "unsupported") {
       wit.gaps = rendered.gaps;
-      return failResult(errors, telemetry);
+      return failResult(errors);
     }
     wit.text = rendered.text;
   }
@@ -1401,10 +913,8 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let sourceMapJson: string | undefined;
   try {
-    if (library) {
-      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
-    } else if (relocatableObject) {
-      binary = profilePhase("emit-object", () => emitObject(encodingModule));
+    if (emitLinked) {
+      ({ binary, libraryModule, programPart } = profilePhase("emit-binary", emitLinked));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
@@ -1412,6 +922,10 @@ function finalizePipelineModule(
       binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
+    }
+    const { loopHelpers } = encodingModule;
+    if (loopHelpers) {
+      binary = withCustomSection(binary, HELPERS_SECTION, emitBinary({ ...createEmptyModule(), ...loopHelpers }));
     }
   } catch (e) {
     return emitFailed(e);
@@ -1465,7 +979,6 @@ function finalizePipelineModule(
     capabilityRequirements,
     targetEnvironment,
   );
-  const exportBoundaryPolicies = buildExportBoundaryPolicies(mod.exportSignatures, targetProfile);
   // Step 6: Generate WIT from the same frozen capability requirements used by
   // explain output and adapter validation, never from a parallel authority map.
   let witOutput: string | undefined;
@@ -1476,40 +989,31 @@ function finalizePipelineModule(
         "prepared WIT lacks preflighted text",
       );
     witOutput = wit.text;
-  } else if (options.wit) {
-    const witOpts = typeof options.wit === "object" ? options.wit : undefined;
-    witOutput = generateWit(entryAst, {
-      ...witOpts,
-      imports: encodingModule.imports,
-      types: encodingModule.types,
-      capabilities: capabilityRequirements,
-    });
   }
   const adapterManifest = createJavaScriptAdapterManifest({
     targetProfile,
     imports,
-    stringPool: mod.stringPool,
     capabilities: capabilityRequirements,
     exportSignatures: mod.exportSignatures,
-    exportBoundaries: exportBoundaryPolicies,
   });
   // Step 7: Generate the helper from the same frozen adapter plan returned to
   // API callers. The serialized helper therefore cannot silently recover the
   // low-level buildImports compatibility defaults.
-  const importsHelper = generateImportsHelper(adapterManifest);
+  const importsHelper = generateImportsHelper(adapterManifest, !!regExpModule, libraryModule?.name);
 
-  // Step 8 (#4420, #6776): engine validation, ON unless `validate: false`.
-  // Wired HERE, at the one exit every driver funnels through (compileSourceSync
-  // / compileSource / compileMultiSource / compileFilesSource all return
-  // runPipeline's result), so no caller can be validated while another is not.
-  // Runs BEFORE the async wasm-opt pass, which validates its own output
-  // (#1941), so this gate answers for what CODEGEN produced. The binary is
-  // still returned on failure — a caller that just learned its module is
-  // invalid needs the bytes to dump or diff.
-  const emittedBinaryAccepted = gateEmittedModule(binary, options, errors, diagnosticAnchor);
+  // #4420, #6776 Validate every emitted binary before async optimization.
+  // Keep the bytes on failure for diagnostics.
+  const emittedBinaryAccepted =
+    gateEmittedModule(binary, options, errors, diagnosticAnchor) &&
+    [regExpModule, libraryModule?.binary].every(
+      (companion) => !companion || gateEmittedModule(companion, options, errors, diagnosticAnchor),
+    );
 
   return {
     binary,
+    ...(regExpModule && { regExpModule }),
+    ...(libraryModule && { libraryModule }),
+    ...(programPart && { programPart }),
     wat,
     dts,
     importsHelper,
@@ -1524,22 +1028,18 @@ function finalizePipelineModule(
     hostImportSummary,
     capabilityRequirements,
     capabilityProviderDiagnostics,
-    cHeader,
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
     startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
-    exportBoundaryPolicies,
     adapterManifest,
     explanation: buildCompileExplanation({
       target: targetProfile,
       hostImports: hostImportSummary,
       capabilities: capabilityRequirements,
       capabilityDiagnostics: capabilityProviderDiagnostics,
-      exportBoundaries: exportBoundaryPolicies,
     }),
-    ...withEngineRejectedIrOutcomes(telemetry, emittedBinaryAccepted, errors), // (#7001)
   };
 }
 
@@ -1605,470 +1105,6 @@ const TOLERATED_SYNTAX_CODES = new Set([
   8017,
 ]);
 
-export async function compileSource(
-  source: string,
-  options: CompileOptions = {},
-  /** Optional persistent language service for incremental compilation */
-  languageService?: IncrementalLanguageService,
-): Promise<CompileResult> {
-  // The whole codegen pipeline is synchronous; the ONLY async step is the
-  // optional Binaryen wasm-opt pass. Run the synchronous core, then apply
-  // optimization (when requested) over the produced binary. A synchronous
-  // entry point (compileSourceSync) is preserved for callers that cannot be
-  // async — notably the JS `eval` host shim in runtime-eval.ts, which never
-  // optimizes.
-  const result = compileSingleSource(source, withDefaultIrCompileRoute(options, "compile"), languageService, {
-    valueBridge: true,
-  });
-
-  return applyOptimize(result, options);
-}
-
-/**
- * Synchronous compilation core (no Binaryen optimization).
- *
- * Identical to {@link compileSource} but never runs the async wasm-opt pass —
- * the `optimize` option is ignored here. Use this only from synchronous
- * contexts that cannot await (the `eval` host shim). All other callers should
- * use the async {@link compileSource}.
- */
-export function compileSourceSync(
-  source: string,
-  options: CompileOptions = {},
-  /** Optional persistent language service for incremental compilation */
-  languageService?: IncrementalLanguageService,
-): CompileResult {
-  return compileSingleSource(source, options, languageService, {});
-}
-
-interface SingleSourceRoute {
-  /** The internal `compileToObject` route (#8082). */
-  readonly relocatableObject?: boolean;
-  /** Append the value bridge when an export's signature needs it (#8932). */
-  readonly valueBridge?: boolean;
-  /** Bring the console library: a first analysis found that the program may print an object (#7172). */
-  readonly printsObjects?: boolean;
-}
-
-/** `compileSourceSync`'s body. */
-function compileSingleSource(
-  source: string,
-  options: CompileOptions,
-  languageService: IncrementalLanguageService | undefined,
-  route: SingleSourceRoute,
-): CompileResult {
-  // Reset compile-expression recursion depth counter for this compilation unit.
-  // Without this, the depth accumulates across compilations in the same process
-  // (e.g., test262 worker pool), causing false "depth exceeded" errors.
-  resetCompileDepth();
-
-  // (#4415) Re-read the derivation flags once for this compile instead of on
-  // every predicate call. `process.env` is ~85x slower than a cached boolean
-  // and these predicates run in the hot lowering path. Resetting HERE — the one
-  // choke point every compile passes through, including the re-entrant
-  // runtime-eval path — is what keeps the ~244 test sites that set and delete
-  // these variables between compiles working.
-  resetDerivationFlagCache();
-
-  // #2146 — fail fast if any codegen delegate was never wired, instead of
-  // throwing an obscure error only when the relevant feature is exercised. This entry pulls
-  // in every registrar module statically (via the codegen imports above), so the
-  // assertion always passes on the production path; it only fires if a future
-  // refactor breaks the registrar-import chain.
-  assertCodegenRegistrationsComplete();
-
-  const errors: CompileError[] = [];
-  const targetProfile = resolveCompileTargetProfile(options);
-
-  // Step 0a: Apply compile-time define substitutions (#1043)
-  // #1928 — each pre-parse rewrite returns a PositionMap (output → its input);
-  // we compose them so diagnostics computed against `processedSource` can be
-  // reported at the user's ORIGINAL line/column instead of the rewritten one.
-  const lexed = lexScriptSource(source, options);
-  const defineResult = applyDefineSubstitutionsWithMap(lexed.source, options.define ?? {});
-  // #6836 — `for (let; ;)` / `for ([x = 'x' in o] of …)` heads TypeScript misparses.
-  const forHeadResult = normalizeForHeadParserCompat(defineResult.source, {
-    scriptGoal: options.inferModuleStrictArguments === false,
-  });
-  const definedSource = forHeadResult.source;
-
-  // Step 0a.4: library text ahead of the program, for what the target has no import for.
-  const preludes = applySourcePreludes(targetProfile, definedSource, options, route.printsObjects === true);
-
-  // Step 0a.5: Rewrite CommonJS `const X = require('Y')` patterns to ESM `import`
-  // declarations (#1279). This must run before preprocessImports so the resulting
-  // import statements get the same declare-stub treatment as user-written imports,
-  // and before `detectNodeFsImports` so `const fs = require('node:fs')` is picked
-  // up as a node:fs import for WASI mode.
-  const cjsResult = rewriteCjsRequireWithMap(preludes.source);
-  const cjsRewritten = cjsResult.source;
-
-  // Step 0b: Pre-process imports (replace import * as X with declare namespace)
-  // #1054: rewrite eval("...super()...") to a throwing IIFE so early-error
-  // rules for PerformEval fire at runtime.
-  //
-  // Before preprocessing strips import declarations, detect node:fs imports
-  // for WASI mode (preprocessing replaces them with declare stubs).
-  // #1491 — detect named fs imports: WASI lowers them to syscalls (#1035);
-  // other targets refuse them at the call site.
-  // #1928/#1054 — same-line eval/super rewrites still contribute structural provenance.
-  const evalResult = rewriteEvalSuperCallWithMap(cjsRewritten);
-  const cjsRewritten2 = evalResult.source;
-  const wasiNodeFsFuncs = detectNodeFsImports(cjsRewritten);
-  // #2657 — raw `wasi_snapshot_preview1` fd_read/fd_write imports + the
-  // `wasm:memory` inline linear-memory accessors (detected pre-preprocessing,
-  // like node:fs above). Both empty for every program that doesn't import the
-  // respective module, so it's byte-neutral elsewhere.
-  const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
-  const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
-  let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → preludes → for-head → define → script lexing back to the original source.
-  const positionMap = preprocessed.positionMap
-    .compose(evalResult.positionMap)
-    .compose(cjsResult.positionMap)
-    .compose(preludes.positionMap)
-    .compose(forHeadResult.positionMap)
-    .compose(defineResult.positionMap)
-    .compose(lexed.positionMap);
-
-  // Step 1: Parse and type-check
-  let isJsMode = options.allowJs === true || (options.fileName?.endsWith(".js") ?? false);
-  const defaultFileName = options.fileName ?? (isJsMode ? "input.js" : "input.ts");
-  const effectiveFileName = options.moduleName ?? defaultFileName;
-  let irInventory = irIds.maybe(
-    positionMap,
-    options.trackIrOutcomes || isIrCutoverAuditRequested() || targetProfile.backend === "linear",
-  );
-  // #2645/#2736 — `--target node`/`deno` (formerly `--platform node`) implies
-  // node-style emulation so the ambient surface and the importable `node:<mod>`
-  // capability gate share one target model. This EFFECTIVE flag drives the
-  // TS2580 message gate below too (so the node/deno host doesn't get pointed at
-  // `--emulate node` it already has via `--target`).
-  const effectiveEmulateNode =
-    options.emulateNode === true || options.platform === "node" || options.platform === "deno";
-  // #2752 — when the `process.stdin` Readable prelude (or any future TS source
-  // prelude) was injected ahead of a `.js`-named user file, parse the combined
-  // unit under the TS grammar so the prelude's TS syntax (type annotations,
-  // `private`, signature declarations) isn't hard-rejected with TS8009/8010/8017.
-  // ScriptKind-only override; `.js`-derived lenient checking stays intact.
-  const forceTsGrammar = preludes.requiresTsGrammar || preprocessed.requiresTsGrammar;
-
-  processedSource = foldGroundCalls(processedSource, effectiveFileName, options.optimize, isJsMode && !forceTsGrammar);
-
-  // Step 1a: #3418 — elide dead pure top-level bindings before parsing (which
-  // compiles do, and why: `deadBindingElisionApplies`).
-  if (deadBindingElisionApplies(targetProfile, options.standaloneScriptVarBindings)) {
-    const scriptKind = isJsMode && !forceTsGrammar ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-    const elision = irIds.elideWithIrIds(processedSource, effectiveFileName, scriptKind, irInventory);
-    processedSource = elision.source;
-    irInventory = elision.inventoryOptions;
-  }
-
-  // (#743) Flag-gated (`JS2WASM_DTS_ENTRYPOINT_SEEDS`, **ON by default since
-  // 2026-08-08**; `=0` disables): resolve the entry's shipped sibling `.d.ts`
-  // (explicit option or on-disk sibling). `undefined` — which is still the
-  // common case, since most entries have no sibling declaration file — leaves
-  // every path below byte-identical.
-  const dtsEntryDecls = resolveDtsEntryDeclarations(options.fileName, options.entryDeclarations);
-
-  let ast: TypedAST;
-  if (languageService && dtsEntryDecls === undefined) {
-    // Incremental path: reuse cached lib files via the language service
-    languageService.updateSource(processedSource, effectiveFileName, forceTsGrammar);
-    ast = languageService.analyze({
-      // A `.js` unit may be parsed with TS grammar after preprocessing injects
-      // typed declarations (timers/import stubs). Keep its JS environment and
-      // lib-global resolution explicit: the language service otherwise infers
-      // allowJs from the forced ScriptKind.TS and drops ambient DOM bindings.
-      allowJs: isJsMode,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-      ...(options.platform ? { platform: options.platform } : {}),
-    });
-  } else {
-    ast = analyzeSource(processedSource, effectiveFileName, {
-      allowJs: options.allowJs,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-      emulateNode: options.emulateNode,
-      forceTsGrammar,
-      ...(options.platform ? { platform: options.platform } : {}),
-      ...(dtsEntryDecls !== undefined ? { entryDeclarationsText: dtsEntryDecls } : {}),
-    });
-  }
-
-  // Auto-detect: if parsing as TS fails with syntax errors that look like
-  // the source is plain JS, retry with allowJs mode enabled.
-  if (!isJsMode) {
-    const syntaxErrors = ast.syntacticDiagnostics.filter((d) => d.category === 1 && d.file === ast.sourceFile);
-    if (syntaxErrors.length > 0 && looksLikeTsSyntaxOnJs(syntaxErrors)) {
-      // Retry as JS
-      isJsMode = true;
-      const jsFileName = effectiveFileName.replace(/\.ts$/, ".js");
-      if (languageService) {
-        languageService.updateSource(processedSource, jsFileName);
-        ast = languageService.analyze({ allowJs: true });
-      } else {
-        ast = analyzeSource(processedSource, jsFileName, {
-          allowJs: true,
-          emulateNode: options.emulateNode,
-          ...(options.platform ? { platform: options.platform } : {}),
-        });
-      }
-    }
-  }
-
-  if (singleSourceHasHardTypeErrors(ast)) {
-    ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
-  }
-
-  if (!route.printsObjects && needsConsolePrelude(targetProfile, [ast.sourceFile], ast.checker)) {
-    const printing = compileSingleSource(source, options, languageService, { ...route, printsObjects: true });
-    // Without the console library, the program's own errors are all there is to report.
-    if (printing.success) return printing;
-  }
-
-  // In JS mode, check for untyped parameters and add helpful warnings
-  if (isJsMode) {
-    const typeWarnings = checkJsTypeCoverage(ast);
-    errors.push(...typeWarnings);
-  }
-
-  // TS diagnostics that the wasm codegen can handle gracefully —
-  // downgrade from error to warning so they don't block compilation.
-  // (Uses module-level DOWNGRADE_DIAG_CODES set defined above)
-
-  // Collect TS diagnostics as errors (or warnings for handled cases)
-  for (const diag of ast.diagnostics) {
-    if (diag.category === 1) {
-      // Error
-      // #1928 — `diag.start` is an offset in `processedSource`. Map it back to
-      // the user's original source (through the composed pre-parse rewrite map)
-      // and compute the line/column there, so reported positions match what the
-      // user wrote rather than the rewritten text. A no-op when no rewrite fired
-      // (identity map) — same result as the old direct lookup.
-      const pos = remapDiagnosticPosition(diag, source, positionMap);
-      const severity = diagnosticSeverity(diag, ast.checker);
-      // #1929 — flatten the full DiagnosticMessageChain (keeps the "because…"
-      // elaboration) instead of only the head .messageText.
-      let message = ts.flattenDiagnosticMessageText(diag.messageText, "\n");
-      // #2603 — TS2580 ("Cannot find name 'X'. Do you need to install type
-      // definitions for node?") flags a Node global. When node-emulation is off,
-      // point the user at `--emulate node` (which turns it on and silences this)
-      // rather than at @types/node.
-      if (!effectiveEmulateNode && diag.code === 2580) {
-        const name = message.match(/Cannot find name '([^']+)'/)?.[1] ?? "process";
-        message = `Cannot find name '${name}'. Add \`--emulate node\` to enable Node API emulation (or install @types/node).`;
-      }
-      errors.push({
-        message,
-        line: pos.line + 1,
-        column: pos.character + 1,
-        severity: severity as "error" | "warning",
-        code: diag.code,
-        ...(diag.file ? { file: diag.file.fileName } : {}),
-      });
-    }
-  }
-
-  const hasSyntaxErrors = ast.syntacticDiagnostics.some(
-    (d) => d.category === 1 && d.file === ast.sourceFile && !TOLERATED_SYNTAX_CODES.has(d.code),
-  );
-
-  if ((hasSyntaxErrors || singleSourceHasHardTypeErrors(ast)) && errors.length > 0) {
-    return failResult(errors);
-  }
-
-  // (#743) Seed map consumed verbatim by BOTH inference lanes (IR fixpoint and
-  // legacy call-site scan) — one shared object, so the lanes cannot see
-  // different seeds. Undefined whenever the flag is off or nothing is seedable.
-  const dtsSeeds =
-    dtsEntryDecls !== undefined
-      ? collectDtsEntrypointSeeds(ast.program.getSourceFile(DTS_ENTRY_DECLS_NAME), ast.sourceFile)
-      : undefined;
-
-  const bridge = route.valueBridge
-    ? valueBridgePrelude(options, {
-        entryFile: ast.sourceFile,
-        checker: ast.checker,
-        sourceFiles: [ast.sourceFile],
-        claims: dtsSeeds,
-      })
-    : undefined;
-  if (bridge) return compileSingleSource(source + bridge, options, languageService, { ...route, valueBridge: false });
-
-  // #8916 — after the errors of the declared types are reported.
-  ast = withParsedDataAsAny(ast);
-
-  // #1927 — everything from ES early-error detection through emit is shared.
-  // This single-source path runs the full rewrite prologue and threads its data
-  // into codegen; the synchronous eval contract stops before wasm-opt.
-  const emitSourceMap = options.sourceMap === true;
-  const sourcesContent = new Map<string, string>();
-  sourcesContent.set(effectiveFileName, source);
-  const result = runPipeline({
-    userSourceFiles: [ast.sourceFile],
-    entryAst: ast,
-    multiAst: null,
-    errors,
-    codegenOptions: buildCodegenOptions(options, emitSourceMap, {
-      nodeBuiltins: preprocessed.nodeBuiltins,
-      wasiNodeFsFuncs,
-      wasiRawImports,
-      wasiMemAccessors,
-      jsxRuntime: preprocessed.jsxRuntime,
-      ...(dtsSeeds ? { dtsEntrypointSeeds: dtsSeeds } : {}),
-    }),
-    ...(irInventory ? { irInventoryOptions: irInventory } : {}),
-    sourcesContent,
-    diagnosticAnchor: ast.sourceFile,
-    // #1958 — single-source: the lone source is the entry, so always run ES
-    // early-error detection (the `eval` host shim compiles with allowJs:true and
-    // relies on it). The multi paths keep the allowJs-dependency skip.
-    runEarlyErrorsOnAllowJs: true,
-    options,
-    relocatableObject: route.relocatableObject,
-  });
-  return finalizeSingleSourceIrTelemetry(result, ast.sourceFile, source, positionMap);
-}
-
-/**
- * Compile to a relocatable Wasm object file (.o): the executable module of the
- * same pipeline, encoded with relocations (#8082).
- */
-export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
-  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, {
-    relocatableObject: true,
-  });
-  return { object: success ? binary : new Uint8Array(0), success, errors };
-}
-
-/**
- * Compile multiple TypeScript source files into a single Wasm module.
- * Supports cross-file imports: `import { foo } from "./bar"`.
- */
-export async function compileMultiSource(
-  files: Record<string, string>,
-  entryFile: string,
-  options: CompileOptions = {},
-  projectService?: IncrementalProjectLanguageService,
-  projectResolutions?: ProjectModuleResolutions,
-  printsObjects = false,
-): Promise<CompileResult> {
-  const errors: CompileError[] = [];
-
-  // Apply define substitutions to all source files (#1043)
-  const definedFiles = options.define
-    ? Object.fromEntries(Object.entries(files).map(([k, v]) => [k, applyDefineSubstitutions(v, options.define!)]))
-    : files;
-
-  // Rewrite CJS `const X = require('Y')` to ESM `import X from 'Y'` (#1279) across
-  // every input file. This runs before TypeScript's analyzer so the require() calls
-  // are seen as proper module imports during cross-file resolution.
-  const rewrittenFiles = profilePhase("cjs-rewrite", () =>
-    Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
-  );
-  const multiTargetProfile = resolveCompileTargetProfile(options);
-  const preludedFiles = applySourcePreludesToFiles(multiTargetProfile, rewrittenFiles, printsObjects);
-  const processedFiles = profilePhase("ground-call-fold", () =>
-    foldGroundCallsInMulti(preludedFiles, entryFile, options.optimize),
-  );
-  profileCount("input-files", Object.keys(processedFiles).length);
-
-  const analyzeOptions = {
-    allowJs: options.allowJs,
-    skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-    // #2528 — propagate the ambient-platform selection into multi-file analysis.
-    ...(options.platform ? { platform: options.platform } : {}),
-  };
-  let multiAst: MultiTypedAST;
-  if (projectService && projectResolutions === undefined) {
-    profilePhase("analyze/update-project", () => projectService.updateProject(processedFiles, entryFile));
-    multiAst = profilePhase("analyze/checker", () => projectService.analyze(analyzeOptions));
-  } else {
-    multiAst = profilePhase("analyze", () =>
-      analyzeMultiSource(processedFiles, entryFile, undefined, analyzeOptions, projectResolutions),
-    );
-  }
-  profileCount("source-files", multiAst.sourceFiles.length);
-  profileCount("program-files", multiAst.program.getSourceFiles().length);
-
-  if (!printsObjects && needsConsolePrelude(multiTargetProfile, multiAst.sourceFiles, multiAst.checker)) {
-    const printing = await compileMultiSource(files, entryFile, options, projectService, projectResolutions, true);
-    if (printing.success) return printing;
-  }
-
-  if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
-
-  const bridge = valueBridgePrelude(options, multiAst);
-  const bridged = bridge && { ...files, [entryFile]: files[entryFile] + bridge };
-  if (bridged)
-    return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions, printsObjects);
-  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
-
-  // #1927 — early-errors / safe / hardened validation + codegen + emit are the
-  // shared pipeline core (runPipeline). The multi path runs hardened mode now
-  // too (parity gain). `nodeBuiltins`/`wasiNodeFsFuncs`/`jsxRuntime` stay
-  // undefined for multi mode — imports resolve through the TS program, not
-  // `preprocessImports` (a separate change, tracked alongside #2138). Multi
-  // diagnostics use direct `getLineAndCharacterOfPosition` (no PositionMap
-  // remap), so the diagnostic loop stays in this adapter.
-  const emitSourceMap = options.sourceMap === true;
-  // The AST surface codegen/dts/wit consume — the synthesized entry TypedAST.
-  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
-  const sourcesContent = new Map<string, string>();
-  for (const [name, content] of Object.entries(files)) {
-    sourcesContent.set(name, content);
-  }
-  // #2771 — detect WASI fd-IO surfaces across EVERY bundled file (entry + its
-  // relative `./*.ts` deps), not just the entry. The multi path resolves cross-
-  // file imports through the TS program and never runs `preprocessImports`, so
-  // before this it left `wasiNodeFsFuncs`/`wasiRawImports`/`wasiMemAccessors`
-  // undefined — a `node:fs` `readSync`/`writeSync` (or a raw
-  // `wasi_snapshot_preview1` fd call) living in a SHARED helper file silently
-  // lowered to a host `env.*` import (rejected by the WASI strict-no-host gate)
-  // instead of a WASI `fd_read`/`fd_write`. We union the same string scanners the
-  // single-source path uses (`detectNodeFsImports` / `detectRawWasiImports`) over
-  // the CJS-rewritten file map so codegen lowers those calls module-wide. The
-  // unions are empty for any program that imports none of these modules, so
-  // existing multi-file compiles stay byte-identical. JSX runtime collection
-  // remains a separate preprocessImports-parity change.
-  const wasiNodeFsFuncs = new Set<string>();
-  const wasiRawImports = new Set<string>();
-  const wasiMemAccessors = new Set<string>();
-  const nodeBuiltins = collectGraphNodeBuiltinImports(Object.values(processedFiles));
-  for (const content of Object.values(processedFiles)) {
-    for (const name of detectNodeFsImports(content)) wasiNodeFsFuncs.add(name);
-    const { rawWasi, memAccessors } = detectRawWasiImports(content);
-    for (const name of rawWasi) wasiRawImports.add(name);
-    for (const name of memAccessors) wasiMemAccessors.add(name);
-  }
-  return applyOptimize(
-    emitIrCutoverAudit(
-      runPipeline({
-        userSourceFiles: multiAst.sourceFiles,
-        entryAst,
-        multiAst,
-        errors,
-        codegenOptions: buildCodegenOptions(withDefaultIrCompileRoute(options, "compileMulti"), emitSourceMap, {
-          nodeBuiltins,
-          wasiNodeFsFuncs,
-          wasiRawImports,
-          wasiMemAccessors,
-        }),
-        sourcesContent,
-        diagnosticAnchor: multiAst.entryFile,
-        // #3506 — retain real `.js` roots (`allowJs`) while allowing a syntax
-        // oracle to opt back into the ECMAScript early-error pass. Kept separate
-        // from strictJsSyntax because resolution-phase tests must observe the
-        // linked graph without manufacturing a parse rejection.
-        runEarlyErrorsOnAllowJs: options.enforceJsEarlyErrors === true,
-        options,
-      }),
-    ),
-    options,
-    multiAst.entryFile,
-  );
-}
-
 /**
  * #1927/#6794 — the TS-diagnostic gate shared by both multi-file adapters
  * (`compileMultiSource` and `compileFilesSource`). Pushes the reportable
@@ -2129,69 +1165,4 @@ function collectMultiDiagnostics(
     multiAst.diagnostics.some((d) => isHardTypeScriptDiagnostic(d, multiAst.checker) && isEntryDiag(d));
 
   return (hasSyntaxErrors || hasHardTypeErrors) && errors.length > 0;
-}
-
-/**
- * Compile a TypeScript project from an entry file on disk.
- * Uses ts.createProgram with real filesystem access -- TypeScript resolves
- * all imports automatically via standard module resolution.
- */
-export async function compileFilesSource(
-  entryPath: string,
-  options: CompileOptions = {},
-  /** The value bridge, once a first analysis found that the entry needs it (#8932). */
-  entrySuffix = "",
-): Promise<CompileResult> {
-  const errors: CompileError[] = [];
-
-  // #1927 — NOTE: unlike compileMultiSource, this path does NOT apply
-  // define-substitution or the CJS `require` rewrite. analyzeFiles() builds the
-  // TS program directly from disk via ts.createProgram (no in-memory source
-  // map to rewrite), so wiring those in requires a rewriting CompilerHost — a
-  // separate, larger change deferred to a follow-up rather than risk a behavior
-  // leak in this structural refactor. The shared core (runPipeline) still gives
-  // this path early-errors / hardened-mode / IR-option parity with the others.
-  let multiAst = analyzeFiles(entryPath, {
-    allowJs: options.allowJs,
-    skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-    // #4452 — tsconfig discovery / opt-out. Omitted when unset so the
-    // default (search upward from the entry) stays the analyzer's own.
-    ...(options.tsconfig !== undefined ? { tsconfig: options.tsconfig } : {}),
-    entrySuffix,
-  });
-
-  // #6794 — the SAME gate as compileMulti: tolerated syntax codes, and the
-  // allowJs entry-only / no-semantic-bail policy. This path used to fail a JS
-  // project on sloppy octals or decorators that compileProject accepts.
-  if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
-
-  const bridge = valueBridgePrelude(options, multiAst);
-  if (bridge) return compileFilesSource(entryPath, options, bridge);
-  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
-
-  // #1927 — early-errors / safe / hardened validation + codegen + emit are the
-  // shared pipeline core (runPipeline). This path gains hardened-mode parity
-  // too. The source-map sourcesContent comes from the on-disk source files.
-  const emitSourceMap = options.sourceMap === true;
-  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
-  const sourcesContent = new Map<string, string>();
-  for (const sf of multiAst.sourceFiles) {
-    sourcesContent.set(sf.fileName, sf.getFullText());
-  }
-  return applyOptimize(
-    emitIrCutoverAudit(
-      runPipeline({
-        userSourceFiles: multiAst.sourceFiles,
-        entryAst,
-        multiAst,
-        errors,
-        codegenOptions: buildCodegenOptions(withDefaultIrCompileRoute(options, "compileFiles"), emitSourceMap),
-        sourcesContent,
-        diagnosticAnchor: multiAst.entryFile,
-        options,
-      }),
-    ),
-    options,
-    multiAst.entryFile,
-  );
 }

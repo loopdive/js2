@@ -11,7 +11,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AllocSiteRegistry, irVal, type IrType } from "../../src/ir/index.js";
+import { AllocSiteRegistry } from "../../src/ir/analysis/alloc-registry.js";
+import { irVal, type IrType } from "../../src/ir/core/types.js";
 
 const F64: IrType = irVal({ kind: "f64" });
 const STR: IrType = { kind: "string" };

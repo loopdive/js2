@@ -21,8 +21,6 @@ async function runStandalone(source: string): Promise<unknown> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
   } as never);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const mod = await WebAssembly.compile(result.binary);

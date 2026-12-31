@@ -40,6 +40,7 @@ export function reserveNumberBuffers(
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
       if ("buffer" in instr) buffers.set(instr.buffer.id, instr.buffer);
+      if (instr.kind === "buffer.copy") buffers.set(instr.source.id, instr.source);
       if (instr.kind === "buffer.value") values.add(instr.buffer.id);
       else if (instr.kind.startsWith("memory.")) addressesMemory = true;
     });

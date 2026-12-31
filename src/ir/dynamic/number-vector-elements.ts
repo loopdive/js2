@@ -8,15 +8,15 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
-import { sameVector, type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
+import { sameVector, type VectorMethodCall } from "../arrays/vector-methods.js";
+import { elementRanges } from "./element-ranges.js";
+import { remembered } from "./remembered-answers.js";
+import { type SizedVectors, sizedVectors } from "./sized-vectors.js";
 import { vectorIndexProof, type VectorIndexProgram, type VectorOrigin } from "./vector-index-proof.js";
+import { someVectorUse, storedValues, type VectorGroup } from "./vector-uses.js";
 
-/** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
-export type VectorGroup = EmptyArrayInferenceResult;
-
-export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | "isShared"> {
+export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | "isShared" | "elementRange"> {
   readonly oracle: TypeOracle;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** The body of the function every use of the group is in. A parameter of it may hold the group, too. */
@@ -24,11 +24,13 @@ export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | 
   /** (#9302) The groups of other functions that hold the same vectors. None of them takes elements away. */
   readonly sharedWith: (group: VectorGroup) => readonly VectorGroup[];
   readonly solved: FixpointQuestions;
+  /** The array is one: every use of it is proven. */
+  readonly isVector: (expression: ts.Expression) => boolean;
   /** The number may stand for a missing element. */
   readonly mayBeMissing: (value: ts.Expression) => boolean;
 }
 
-export interface VectorElements {
+export interface VectorElements extends Pick<SizedVectors, "isWorthItsMemory"> {
   /** (#8382) The access reads or stores an element the vector surely has by then. */
   readonly hasElement: (element: ts.ElementAccessExpression) => boolean;
   /** The index names an element, not a property, and one close enough that filling the gap before it is cheap. */
@@ -49,7 +51,7 @@ export interface VectorElements {
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements(program: VectorGroups): VectorElements {
-  const { oracle, groupOf, bodyOf, sharedWith, solved, mayBeMissing } = program;
+  const { oracle, ranges, groupOf, bodyOf, sharedWith, solved, mayBeMissing } = program;
 
   /**
    * The declaration that the vector comes from: each name of one is initialized by the literal, by a call or by a name
@@ -81,23 +83,46 @@ export function vectorElements(program: VectorGroups): VectorElements {
     return { allocation, isReceiver };
   };
   const isShared = (vector: ts.Expression): boolean => sharedWith(groupOf(vector)!).length > 0;
-  const { isWithin, isUpTo } = vectorIndexProof({ ...program, allocationOf, isShared });
+  const storedIn = remembered((group: VectorGroup) => storedValues(groupOf, group, bodyOf(group)));
+  const elementRange = elementRanges({
+    ...program,
+    groupsAround: (group) => {
+      const groups = new Set([group]);
+      for (const each of groups) for (const other of sharedWith(each)) groups.add(other);
+      return groups;
+    },
+    storedValues: storedIn,
+    takesFromOthers: remembered((group) => someUse(group, { call: (called) => makesVector(called, group) })),
+    isNatural: (value, vector) => indexes.isNatural(value, vector),
+    isGapless: (vector) => isGapless(vector),
+    hasElement: (element) => hasElement(element),
+  });
+  const indexes = vectorIndexProof({ ...program, allocationOf, isShared, elementRange });
+  const { isWithin, isUpTo, isShortAfter } = indexes;
+  const { isWorthItsMemory, startsWithoutHole } = sizedVectors({
+    ...program,
+    isShortAfter,
+    mostAhead: MAX_ELEMENTS_AHEAD,
+  });
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isWithin(element, -1);
 
   /**
    * A store goes past the end, something puts what may be a missing element of an array into the vector, or (#8537) a
-   * method makes the vector out of one with a gap.
+   * method makes the vector out of one with a gap, or (#9393) it starts with holes.
    */
   const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
   const opensGapItself = (group: VectorGroup): boolean =>
-    someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
-      store: (element) => !isWithin(element, 0) || storedInto(element).some(mayBeMissing),
-      literal: ({ elements }) => elements.some(mayBeMissing),
-      call: ({ call, receiver, method }) =>
-        call.arguments.some((argument, index) => method.arguments[index] === "stored" && mayBeMissing(argument)) ||
-        (method.result === "vector" && groupOf(call) === group && !isGapless(receiver)),
+    storedIn(group).some(({ value }) => value && mayBeMissing(value)) ||
+    someUse(group, {
+      store: (element) => !isWithin(element, 0),
+      sized: (array) => !startsWithoutHole(array),
+      call: (called) => makesVector(called, group) && !isGapless(called.receiver),
     });
+  const someUse = (group: VectorGroup, asked: Parameters<typeof someVectorUse>[3]): boolean =>
+    someVectorUse(groupOf, (used) => used === group, bodyOf(group), asked);
+  const makesVector = ({ call, method }: VectorMethodCall, group: VectorGroup): boolean =>
+    method.result === "vector" && groupOf(call) === group;
   const isGapless = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     return group !== undefined && !opensGap(group);
@@ -107,51 +132,15 @@ export function vectorElements(program: VectorGroups): VectorElements {
     const named = outermostParenthesized(literal).parent;
     if (!ts.isVariableDeclaration(named)) return 0;
     const array = arrayOf(named.name as ts.Identifier)!;
-    return Math.min(surePushes({ oracle }, array, completesNormally), MAX_ELEMENTS_AHEAD);
+    return Math.min(surePushes(ranges, array, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {
+    isWorthItsMemory,
     hasElement,
     namesElement: (element) => isWithin(element, 0) || isUpTo(element, MAX_ELEMENTS_AHEAD),
     findsElement: (element) => isGapless(element.expression) && hasElement(element),
     isGapless,
     roomOf,
   };
-}
-
-/** (#8537) Whether code in `root` stores into vectors of the groups `isOf` accepts, allocates one or calls a method on one, as asked. */
-export function someVectorUse(
-  groupOf: VectorGroups["groupOf"],
-  isOf: (group: VectorGroup) => boolean,
-  root: ts.Node,
-  asked: {
-    readonly store?: (element: ts.ElementAccessExpression) => boolean;
-    readonly literal?: (literal: ts.ArrayLiteralExpression) => boolean;
-    /** Also for a call that makes a vector of such a group out of another one. */
-    readonly call: (call: VectorMethodCall) => boolean;
-  },
-): boolean {
-  const isUsed = (vector: ts.Expression): boolean => {
-    const group = groupOf(vector);
-    return group !== undefined && isOf(group);
-  };
-  const isAsked = (node: ts.Node): boolean => {
-    if (ts.isElementAccessExpression(node)) {
-      if (asked.store && isUsed(node.expression) && isStoreTarget(node) && asked.store(node)) return true;
-    } else if (ts.isArrayLiteralExpression(node)) {
-      if (asked.literal && isUsed(node) && asked.literal(node)) return true;
-    } else {
-      const called = vectorMethodCall(node);
-      const ofGroup = called && [called.receiver, called.call].some(isUsed);
-      if (ofGroup && asked.call(called)) return true;
-    }
-    return forEachChild(node, isAsked) === true;
-  };
-  return isAsked(root);
-}
-
-/** What a plain assignment puts into `target`. An update or a compound assignment stores a number it computed. */
-function storedInto(target: ts.Expression): readonly ts.Expression[] {
-  const user = target.parent;
-  return ts.isBinaryExpression(user) && user.operatorToken.kind === ts.SyntaxKind.EqualsToken ? [user.right] : [];
 }

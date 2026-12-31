@@ -19,7 +19,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
 import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
@@ -77,7 +76,6 @@ async function compileAndWrap() {
     allowJs: true,
     skipSemanticDiagnostics: true,
     platform: "web",
-    experimentalIR: true,
     emitWat: false,
     deferTopLevelInit: true,
   });

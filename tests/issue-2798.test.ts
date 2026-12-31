@@ -21,17 +21,15 @@
 //     AND standalone.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // Host-mode harness (buildImports + setExports — the canonical host runtime glue
 // so a newly-imported helper can never be silently masked).
 async function run(source: string, fn = "test"): Promise<unknown> {
   const result = await compile(source);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setExports?.(instance.exports as Record<string, Function>);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn]();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn]();
 }
 
 // Standalone harness (empty imports `{}` — a leaked host import fails
@@ -42,8 +40,8 @@ async function runStandalone(source: string, fn = "test"): Promise<number> {
   const r = await compile(source, { target: "standalone" });
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as Record<string, () => number>)[fn]() as number;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => number>)[fn]() as number;
 }
 
 describe("#2798 Row 9 — typed-array OOB element read → JS `undefined`", () => {

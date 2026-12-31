@@ -12,6 +12,7 @@ import type { MultiTypedAST } from "../src/checker/index.js";
 import { ts } from "../src/ts-api.js";
 import { linkedIntlLibrary } from "./helpers/intl-library.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { temporalGlobalLibrary } from "./helpers/temporal-library.js";
 import { failingFiles } from "./helpers/temporal-test262.js";
 
 const SLOW = 600_000;
@@ -56,17 +57,18 @@ describe("the members a program gets", () => {
   });
 });
 
-/** Every file that fails, by directory: it needs another language, another calendar, Temporal or a second realm. */
+/** Every file that fails, by directory: it needs another calendar or a second realm. */
 const LATER: Record<string, readonly string[]> = JSON.parse(
   readFileSync(new URL("./fixtures/intl402-later.json", import.meta.url), "utf8"),
 );
 
-describe("test262 in node, with English as the only language", () => {
+describe("test262 in node, with Temporal and all languages", () => {
+  const libraries = `{ ${temporalGlobalLibrary()} }\n${linkedIntlLibrary()}`;
   it.each(Object.entries(LATER))(
     "%s",
     (name, later) => {
       const directory = new URL(`../test262/test/intl402/${name}/`, import.meta.url);
-      const { count, failures } = failingFiles(linkedIntlLibrary(), directory);
+      const { count, failures } = failingFiles(libraries, directory);
       expect(count).toBeGreaterThan(50);
       expect(Object.keys(failures)).toEqual(later);
     },

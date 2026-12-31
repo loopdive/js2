@@ -3,12 +3,6 @@
 // where `C` is a COMPILED CLASS, in standalone: NewPromiseCapability constructs `C` through the
 // native construct driver (a class has no [[Call]], so D1's `__apply_closure` bridge cannot serve
 // it), and the iterable is driven step by step with IteratorClose on an abrupt element step.
-//
-// Every behaviour case was RED on the slice's base: a class receiver fell through to the
-// `env::Promise_<method>` host import, which a standalone module cannot satisfy, so the source
-// did not compile host-free at all. The control pins what must NOT move: the host (gc) lane never
-// names the drive while standalone does. (A Promise-subclass receiver — #5197 G9 — was a second,
-// negative control until D4 gave it a standalone representation; it is now admitted.)
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -142,24 +136,10 @@ export function test(): number {
     expect(value).toBe(1);
   });
 
-  it("control: the host (gc) lane never takes the class-receiver drive; standalone does", async () => {
-    const source = `class K { constructor(ex: any) { ex(function (): void {}, function (): void {}); } static resolve(v: any): any { return v; } }
-export function test(): number { Promise.all.call(K, []); return 1; }`;
-    const gc = await compile(source, { fileName: "issue-6651-d3-gc.ts" });
-    expect(gc.success).toBe(true);
-    if (!gc.success) return;
-    expect(new TextDecoder("latin1").decode(gc.binary).includes("__promise_class_drive")).toBe(false);
-    const standalone = await compileStandalone(source);
-    expect(new TextDecoder("latin1").decode(standalone).includes("__promise_class_drive")).toBe(true);
-  });
-
-  it("a Promise-subclass receiver (#5197 G9) is admitted since D4 — its class object is constructible", async () => {
-    const result = await compile(
-      `class S extends Promise<any> {}
-export function test(): number { Promise.all.call(S, []); return 1; }`,
-      { fileName: "issue-6651-d3-subclass.ts", target: "standalone", nativeStrings: true },
-    );
-    const text = result.success ? new TextDecoder("latin1").decode(result.binary) : "";
-    expect(text.includes("__promise_class_drive")).toBe(true);
+  it("a subclass of Promise as the receiver", async () => {
+    const value = await runStandalone(`
+class S extends Promise<any> {}
+export function test(): number { return (Promise.all.call(S, []) as any) instanceof S ? 1 : 0; }`);
+    expect(value).toBe(1);
   });
 });

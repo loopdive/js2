@@ -46,7 +46,8 @@ export function isAlwaysRunBy({ body }: FunctionNode, statement: ts.Statement): 
   return !statements.slice(0, statements.indexOf(statement)).some(canReturn);
 }
 
-const canReturn = (node: ts.Node): boolean =>
+/** Whether `node` has a `return` of the function it is in. */
+export const canReturn = (node: ts.Node): boolean =>
   api.isReturnStatement(node) || (!runsApart(node) && api.forEachChild(node, canReturn) === true);
 
 /** Place `index` of `count`. */

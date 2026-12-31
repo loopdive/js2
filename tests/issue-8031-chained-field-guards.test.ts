@@ -3,12 +3,13 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -18,6 +19,9 @@ const script = `
   // Request the shared property-read normalizer and the receiver layout.
   note(read(new Number(1))); note(read(new Boolean(false))); note(read(new String("s")));
   function C(o) { this.options = o; }
+  // The tests of fields are for programs with compact records; those with wide records read fields another way (#9685).
+  function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+  new Small();
   ${Array.from({ length: 132 }, (_, i) => `C.prototype.f${i} = ${i};`).join("\n")}
   C.prototype.touch = function() {
     note(this.f0); note(this.f1); note(this.f2); note(this.f3); note(this.f4); note(this.f5);
@@ -103,7 +107,7 @@ it("skips only proven false chains and resumes the original tests in order on a 
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     (new WebAssembly.Instance(mod).exports.__module_init as () => void)();
 
-    const [fast, fallback] = observe(structuredClone(emission.mock.calls.at(-1)![0]));
+    const [fast, fallback] = observe(structuredClone(lastEmitted(emission)!));
     expect(fast).toBeGreaterThan(0);
     expect(fallback).toBeGreaterThan(0);
     expect(fast! + fallback!).toBe(expected.visits);

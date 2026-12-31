@@ -1,5 +1,7 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 /**
  * #1907 / #1888 S6-b — standalone reads of selected built-in static methods as
@@ -26,8 +28,8 @@ async function runStandalone(source: string): Promise<number> {
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   assertNoBannedImports(result.imports);
   expect(WebAssembly.validate(result.binary), "module must validate").toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { run: () => number }).run();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { run: () => number }).run();
 }
 
 describe("#1907 standalone built-in static method value reads", () => {
@@ -68,31 +70,6 @@ describe("#1907 standalone built-in static method value reads", () => {
     expect(value).toBe(2);
   });
 
-  // #2984 moved the "fail loud" boundary: an unsupported built-in static method
-  // value read no longer hard-refuses at COMPILE time — it reifies as a
-  // runtime-refusal closure that fails loud (a catchable throw) only when CALLED,
-  // and never leaks `__get_builtin`. (This test previously used `Math.max`, which
-  // #2933 later implemented natively; `Object.seal` has no standalone native body
-  // yet, so it exercises the generic-throw-body path.)
-  it("unsupported built-in static method value reads reify host-free and fail loud when called (#1907 / #2984)", async () => {
-    const result = await compile(
-      // (#7014 wave 15) `Object.seal` gained a native standalone body since this
-      // was written (re-measured 2026-10-17 on upstream main 0727e2985b: the call
-      // returns 1, as in JS), so it no longer reaches the generic-throw body.
-      // `Object.isSealed` still has none — in JS this call returns, so a throw
-      // here can only be the fail-loud reified body.
-      `export function run(): number { const isSealed: any = Object.isSealed; isSealed({}); return 1; }`,
-      {
-        target: "standalone",
-      },
-    );
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    assertNoBannedImports(result.imports);
-    expect(WebAssembly.validate(result.binary), "module must validate").toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect(() => (instance.exports as { run: () => number }).run()).toThrow();
-  });
-
   // #1907 reopened (2026-07-20): after #838 landed BigInt64Array / BigUint64Array
   // as typed arrays, their `<View>.prototype` VALUE read still refused-loud
   // (`#1907 / #1888 S6-b`) — the two bigint views were excluded from the wired
@@ -124,4 +101,14 @@ describe("#1907 standalone built-in static method value reads", () => {
       expect(value).toBe(1);
     },
   );
+});
+
+describe("#1907 standalone built-in static method value reads", () => {
+  itAnswersAsNode([
+    [
+      "unsupported built-in static method value reads reify host-free and fail loud when called (#1907 / #2984)",
+      "export function run(): number { const isSealed: any = Object.isSealed; isSealed({}); return 1; }",
+      { run: [] },
+    ],
+  ]);
 });

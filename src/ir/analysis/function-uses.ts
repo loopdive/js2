@@ -1,71 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Where the values and the slots of a function are used. */
-import {
-  collectTerminatorUses,
-  directUses,
-  forEachInstrDeep,
-  type IrBlock,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-} from "../core/nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+/** How often the values of a function are used, and by which instructions. */
+import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
-import { stateSlotsOf } from "./effects.js";
+import type { PackedFunction } from "../packed/packed-function.js";
+import { readingOf, usersIn } from "../packed/reading.js";
 
-/** How often each value is used. */
-export function useCountsOf(fn: IrFunction): Map<IrValueId, number> {
-  const counts = new Map<IrValueId, number>();
-  const count = (value: IrValueId): unknown => counts.set(value, (counts.get(value) ?? 0) + 1);
-  forEachBodyInstruction(fn, (instr) => directUses(instr).forEach(count));
-  for (const block of fn.blocks) collectTerminatorUses(block).forEach(count);
+/** How often each value is used, by the states of a suspended function too. */
+export function useCountsIn(packed: PackedFunction): Uint32Array {
+  const counts = new Uint32Array(packed.allValues);
+  const count = (value: IrValueId): unknown => counts[value]!++;
+  packed.forEachInstruction((instr) => packed.forEachOperand(instr, count));
+  packed.forEachTerminatorUse(count);
+  forEachStateUse(packed.fn, count);
+  return counts;
+}
+
+export const useCountsOf = (fn: IrFunction): Uint32Array => useCountsIn(readingOf(fn));
+
+/** Calls `count` with each use of a value in the states of a suspended function. */
+export function forEachStateUse(fn: IrFunction, count: (value: IrValueId) => void): void {
   for (const state of fn.asyncPlan?.states ?? []) {
+    for (const root of state.body) forEachInstrDeep(root, (instr) => directUses(instr).forEach(count));
     for (const { value } of stateUpdates(state)) count(value);
     terminatorUses(state.terminator).forEach(count);
     if (state.terminator.kind === "suspend") state.terminator.live.forEach(count);
   }
-  return counts;
 }
 
-export interface SlotUses {
-  readonly reads: readonly IrValueId[];
-  /** Absent for a slot that is no f64, or that an instruction keeps its own state in. */
-  readonly writes?: readonly IrValueId[];
-}
-
-export interface FunctionUses {
-  readonly users: ReadonlyMap<IrValueId, readonly IrInstr[]>;
-  readonly slots: ReadonlyMap<number, SlotUses>;
-  /** What a block hands on as an f64, to its successor or to the caller. */
-  readonly passedOn: ReadonlySet<IrValueId>;
-}
-
-/** `isPassedOn` tells the blocks whose terminator counts as a use of an f64. */
-export function usesOf(fn: IrFunction, isPassedOn: (block: IrBlock) => boolean = () => true): FunctionUses {
-  const users = new Map<IrValueId, IrInstr[]>();
-  const reads = new Map<number, IrValueId[]>();
-  const writes = new Map<number, IrValueId[]>();
-  const state = new Set((fn.slots ?? []).flatMap((slot) => slot.stringBuilder?.presize?.boundSlot ?? []));
-  const add = <K, V>(lists: Map<K, V[]>, key: K, value: V): void => {
-    const list = lists.get(key);
-    if (list) list.push(value);
-    else lists.set(key, [value]);
-  };
-  for (const { instrs } of fn.blocks) {
-    for (const instr of instrs) {
-      forEachInstrDeep(instr, (nested) => {
-        for (const use of directUses(nested)) add(users, use, nested);
-        for (const slot of stateSlotsOf(nested)) state.add(slot);
-        if (nested.kind === "slot.read") add(reads, nested.slotIndex, nested.result!);
-        else if (nested.kind === "slot.write") add(writes, nested.slotIndex, nested.value);
-      });
-    }
-  }
-  const slots = new Map<number, SlotUses>();
-  for (const { index, type } of fn.slots ?? []) {
-    const isPlain = type.kind === "f64" && !state.has(index);
-    slots.set(index, { reads: reads.get(index) ?? [], writes: isPlain ? (writes.get(index) ?? []) : undefined });
-  }
-  const passedOn = new Set(fn.blocks.filter(isPassedOn).flatMap((block) => collectTerminatorUses(block)));
-  return { users, slots, passedOn };
+/** Answers the instructions of `fn` that use a value, for a step that works on objects. */
+export function instructionsUsing(fn: IrFunction): (value: IrValueId) => readonly IrInstr[] {
+  const { sources } = readingOf(fn);
+  const { users } = usersIn(fn);
+  return (value) => Array.from(users.of(value), (user) => sources[user]!);
 }

@@ -18,7 +18,7 @@ import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
 import { takesFunctionObject } from "../ir/functions/arguments-object.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
-import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
+import { primitiveKind, primitiveSignature, type PrimitiveSignature } from "../frontend/function-export-signature.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
@@ -26,6 +26,7 @@ import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
+  preparedIrDataMismatch,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
   type EmittedPreparedIrProgram,
@@ -39,13 +40,16 @@ import {
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
-import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
-import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import type { IrUnitId, IrBindingId, IrSyntheticUnitRole } from "../shared/contracts/ir-identity.js";
+import { exportSignatureForSlots, type ValType, type TypeDef, type Instr, type ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
+import { rowsByKey } from "../shared/contracts/rows-by-key.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
-import { preparedIrDataMismatch } from "../ir/program/data.js";
+import { numberProof } from "../ir/prepared-program/numeric-declarations.js";
+import type { LinearOnlyStep } from "../ir/prepared-program/linear-only-steps.js";
 import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
+import { regExpEngineSlots } from "./regexp-link.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
@@ -79,17 +83,15 @@ import {
 } from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
-import { bundleArtifactHash } from "../bundle-manifest.js";
+import { artifactHash } from "./artifact-hash.js";
 import {
   copyCallTargetProfile,
   guardedCallFacts,
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
-import type { SourceFunction } from "../ir/text/slow-spots.js";
-import { reportedFunctions } from "./program-performance-report.js";
+import { type ReportedProgram, reportedProgram } from "./program-performance-report.js";
 import { loweringTrace } from "../ir/lowering/lowering-trace.js";
-import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
   moduleGuardHolds,
@@ -98,6 +100,8 @@ import {
 } from "../backend/wasmgc/program/module-boundary.js";
 
 export interface PreparedProfileOptions {
+  /** Keep the interpreter in the same binary (default) or emit it separately when needed. */
+  regExpLink?: "static" | "separate";
   /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
   truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
   /** Profiled source targets for the guarded native Function.prototype.call path. */
@@ -117,10 +121,27 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
-   * its own questions let time pass, and there is no page.
+   * Import the embedder's services where requested. True yields to the host for timers. "random" asks only for
+   * random bits, keeping the program's own clock and synchronous timer drain.
    */
-  hostServices?: boolean;
+  hostServices?: boolean | "random";
+  /** Use externref strings at JavaScript imports and exports on either backend.
+   * Requires a JS engine with wasm:js-string (instantiateWasm enables the builtins).
+   * Leave off for portable modules and native hosts. Internal strings keep their native layout. */
+  jsStringBuiltins?: boolean;
+  /** One slot per private Intl constructor in declaration order. */
+  intlReceivers?: readonly import("../shared/contracts/direct-intl.js").IntlKind[];
+  /** Compiler-owned specialization of the page service. */
+  directPage?: import("../shared/contracts/direct-dom.js").DirectDom;
+  /**
+   * (#9503) On the IR path: the program cannot measure how long its own code runs (default: false). Its clocks stand
+   * still while it runs, and a program that needs its page or other JavaScript code of its host is an error. This makes
+   * attacks such as Spectre harder and does not prevent them: whoever sees from outside how long the program runs can
+   * still measure. Keep secrets in another process. See docs/untrusted-code.md.
+   */
+  hideTime?: boolean;
+  /** (#10123) A WASI command that another program starts on a thread: the exception that ends it is for that program. */
+  isThread?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -140,7 +161,6 @@ export function preparedBackendOptions(
     ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
     ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
     ...preparedNumberFormatOptions(target),
-    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
 }
 
@@ -181,7 +201,7 @@ export type IrProgramPresentationStartup =
  */
 export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
   /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
-  readonly sourceFunctions?: readonly SourceFunction[];
+  readonly reported?: ReportedProgram;
 };
 export type IrProgramPresentationResult =
   | {
@@ -198,6 +218,9 @@ export type IrProgramPresentationResult =
 export type PreparedIrPresentationArtifacts = Pick<
   CompileResult,
   | "binary"
+  | "regExpModule"
+  | "libraryModule"
+  | "programPart"
   | "wat"
   | "dts"
   | "importsHelper"
@@ -213,13 +236,11 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "capabilityRequirements"
   | "capabilityProviderDiagnostics"
   | "explanation"
-  | "cHeader"
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
   | "startedWhileCompiling"
   | "exportSignatures"
-  | "exportBoundaryPolicies"
   | "adapterManifest"
 >;
 export type PreparedIrPipelinePresentationResult =
@@ -229,6 +250,10 @@ export type PreparedIrPipelinePresentationResult =
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
+      /** (#9668) The same program in linear memory, for a compile that asks for it. */
+      readonly linearArtifacts?: PreparedIrPresentationArtifacts;
+      /** What a compile for linear memory alone would have done to it as well. */
+      readonly linearLacks: ReadonlySet<LinearOnlyStep>;
       readonly finalization?: PreparedPresentationFinalizationReceipt;
     }
   | {
@@ -286,17 +311,6 @@ function physicalSlotMatches(
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
   );
-}
-function booleanExportSignature(declaration: PrimitiveDeclaration): ExportSignature | undefined {
-  if (![...declaration.params, ...declaration.results].some((slot) => slot === "boolean" || slot === "promise"))
-    return undefined;
-  const signature: ExportSignature = {
-    params: declaration.params.map((slot) => (slot === "boolean" ? "boolean" : "other")),
-    result:
-      declaration.results[0] === "promise" ? "promise" : declaration.results[0] === "boolean" ? "boolean" : "other",
-  };
-  Object.freeze(signature.params);
-  return Object.freeze(signature);
 }
 /** A value a reference widening must treat: a non-defaultable reference, or one outside the native setup. */
 type ReferenceDemand = (value: ValType) => boolean;
@@ -404,6 +418,12 @@ interface PresentationCapture {
   declarations: DeclarationCapture[];
   globals: GlobalCapture[];
 }
+// (#9375) Previous capture checked every parameter and return slot. The
+// signature is independent of literal values, but the declaration is fresh.
+function numberSignature(node: ts.FunctionDeclaration): PrimitiveSignature {
+  return { params: node.parameters.map(() => "number"), result: "number", synchronous: true };
+}
+
 function capturePresentation(request: IrProgramPresentationRequest, gap: GapRecorder): PresentationCapture {
   const { preparation, output } = request;
   // Only plain option data is copied. Compiler-owned AST/checker/link identities stay intact.
@@ -414,7 +434,6 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const context: PipelineOutputContext = {
     ...output,
     options,
-    codegenOptions: Object.freeze({ link: output.codegenOptions.link }),
   };
   if (
     output.entryAst.sourceFile !== input.entrySource ||
@@ -428,8 +447,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "entry AST, checker, diagnostic anchor and preparation source must be identical",
     );
   const names = new Set<string>();
+  const analyzed = new Set(output.entryAst.program.getSourceFiles());
   for (const source of input.sourceFiles) {
-    if (names.has(source.fileName) || !output.entryAst.program.getSourceFiles().includes(source))
+    if (names.has(source.fileName) || !analyzed.has(source))
       gap("source", "source-association", "source graph contains a duplicate or foreign source", {
         sourceFile: source.fileName,
       });
@@ -457,18 +477,14 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.abi === "c" || options.optimize)
-    gap(
-      "options",
-      "unproved-output-option",
-      "C ABI and optimization require a separate complete presentation contract",
-    );
-  const expectedLinks = [...new Set(options.link ?? [])];
-  if (
-    expectedLinks.length !== (context.codegenOptions.link?.length ?? 0) ||
-    expectedLinks.some((link, index) => link !== context.codegenOptions.link?.[index])
-  )
-    gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
+  if (options.optimize)
+    gap("options", "unproved-output-option", "optimization requires a separate complete presentation contract");
+  const proof =
+    input.isCommand && !options.wit && !preparedValidationEnabled()
+      ? numberProof(input.sourceFiles, input.entrySource)
+      : undefined;
+  const reuse = proof?.restored;
+  let numericSlots = true;
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
@@ -485,10 +501,13 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isIdentifier(declaration.name)) continue;
       // A Boolean global keeps its own `i32` storage, which no global export presents. (#9041) A pattern leaf is a
       // carrier whatever its type.
-      const kind = ts.isBindingElement(declaration)
-        ? undefined
-        : primitiveKind(input.checker.getTypeAtLocation(declaration));
-      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const kind = reuse
+        ? "number"
+        : ts.isBindingElement(declaration)
+          ? undefined
+          : primitiveKind(input.checker.getTypeAtLocation(declaration));
+      const slot = kind === "number" ? "number" : kind !== "boolean" && values ? "value" : undefined;
+      if (kind !== "number") numericSlots = false;
       const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
       if (modified && exportLeavesProgram(declaration, input) && !slot)
         gap(
@@ -513,28 +532,32 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         // (#9348) Nor does one that leads with its function object.
-        const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const signature =
-          leadsWithNewTarget || takesFunctionObject(node) ? undefined : primitiveSignature(input.checker, node);
-        const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
+        const lane = createsFunctionObjects(input.policy);
+        const leads =
+          !reuse && (newTargetParameter(node, lane) || takesFunctionObject(node, lane ? input.checker : undefined));
+        const signature = reuse ? numberSignature(node) : leads ? undefined : primitiveSignature(input.checker, node);
+        if (node.parent !== source) numericSlots = false;
+        const loc = { ...span(node), name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);
         // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
         // value whose call answers the promise object.
         const typedAsync = keepsTypedAsyncContract(input.policy, node);
-        const presented = signature?.result === "promise" && !hostExport && !typedAsync ? undefined : signature;
+        const exportsValue = hostExport && exportsAsValue(input.checker, node, input);
+        const presented =
+          signature?.result === "promise" && !typedAsync && (!hostExport || exportsValue) ? undefined : signature;
         // (#8038, #8386) A generator is a function value too: its call answers a generator object; (#8330) so is an
         // async function where the lane makes function objects.
         const value = createsFunctionObjects(input.policy) ? !typedAsync : !isAsyncFunction(node);
-        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
+        if (!presented && (hostExport ? exportsValue : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(
             "declaration",
             "non-numeric-boundary",
-            leadsWithNewTarget
-              ? "an exported function that reads new.target has no slot for it in its export's signature (#7844)"
+            leads
+              ? "an exported function that reads new.target or its function object has no slot for it in its export's signature (#7844)"
               : "complete synchronous numeric or Boolean function declarations are required",
             { sourceFile: source.fileName },
           );
@@ -558,10 +581,24 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
             }),
           );
       }
-      ts.forEachChild(node, visit);
+      if (!reuse) ts.forEachChild(node, visit);
     };
-    visit(source);
+    // Numeric replay checked all source texts and every editable operand.
+    // Positions still come from the current parse, including after width changes.
+    if (reuse) source.statements.forEach(visit);
+    else visit(source);
   }
+  if (proof && !reuse)
+    proof.presented =
+      numericSlots &&
+      declarations.every(
+        (row) =>
+          row.slots === "primitive" &&
+          row.synchronous &&
+          row.results.length === 1 &&
+          row.results[0] === "number" &&
+          row.params.every((slot) => slot === "number"),
+      );
   return { input, backend, context, names, declarations, globals };
 }
 function joinDeclarations(
@@ -576,21 +613,20 @@ function joinDeclarations(
   )
     gap("inventory.sources", "source-census", "prepared source population differs from captured analyzed graph");
   const captures = new Map<IrUnitId, DeclarationCapture>();
+  const files = new Map(program.inventory.sources.map((row) => [row.id, row.originalFileName]));
+  const key = (file: string, start: number, end: number) => `${start}:${end}:${file}`;
+  const atSpan = rowsByKey(declarations, (row) => key(row.sourceFile, row.start, row.end));
   for (const unit of program.inventory.terminalUnits) {
     if (unit.kind === "module-init") continue;
-    const source = program.inventory.sources.find((row) => row.id === unit.sourceId);
-    const matches = declarations.filter(
-      (row) =>
-        row.sourceFile === source?.originalFileName &&
-        row.start === unit.declarationStart &&
-        row.end === unit.declarationEnd,
-    );
-    if (matches.length !== 1)
+    const sourceFile = files.get(unit.sourceId);
+    const matches =
+      sourceFile === undefined ? undefined : atSpan.get(key(sourceFile, unit.declarationStart, unit.declarationEnd));
+    if (matches?.length !== 1)
       gap(
         "inventory.terminalUnits",
         "declaration-join",
         "terminal unit has no unique exact source/declaration capture",
-        { unitId: unit.id, sourceFile: source?.originalFileName },
+        { unitId: unit.id, sourceFile },
       );
     else captures.set(unit.id, matches[0]!);
   }
@@ -623,12 +659,17 @@ function checkAbiExports(
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
+  // (#9569) Only bodies call the versions of a function, so one gets whatever the function holds: a closure's captures.
+  const versions = new Set<IrUnitId | undefined>(
+    program.derivedUnits.filter(({ role }) => role === "parameter-guess").map(({ id }) => id),
+  );
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
     if (contract.kind === "callable") {
       const unitId =
         plan.intent.kind === "callable" && plan.intent.origin === "source" ? plan.intent.unitId : undefined;
-      if (contract.promise || !callableCarried(program, contract, inCall, closureBodies.has(unitId)))
+      const isCarried = versions.has(unitId) || callableCarried(program, contract, inCall, closureBodies.has(unitId));
+      if (contract.promise || !isCarried)
         gap(
           "abi.callable",
           "non-numeric-contract",
@@ -769,7 +810,7 @@ function checkAbiExports(
         );
       else {
         if (witExports) captureWitExport(contract.externalName, plan.id, unitId!, declaration, witExports, gap);
-        const signature = booleanExportSignature(declaration);
+        const signature = exportSignatureForSlots(declaration.params, declaration.results);
         if (signature) signatures[contract.externalName] = signature;
       }
     }
@@ -917,14 +958,12 @@ function joinStartup(
     if (adapterIndex !== undefined) {
       const adapter = mod.functions[adapterIndex - importCount(mod, "func")];
       const signature = adapter && mod.types[adapter.typeIdx];
+      const required = rowsByKey(program.abi.entries, ({ plan }) =>
+        plan.intent.kind === "callable" && plan.slotPolicy === "required" ? plan.intent.unitId : undefined,
+      );
       const slots = unitIds.map((unitId) => {
-        const matches = program.abi.entries.filter(
-          (entry) =>
-            entry.plan.intent.kind === "callable" &&
-            entry.plan.intent.unitId === unitId &&
-            entry.plan.slotPolicy === "required",
-        );
-        return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
+        const matches = required.get(unitId);
+        return matches?.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
       const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
       slots.unshift(...libraryStart.map((index) => ({ space: "function" as const, index })));
@@ -999,10 +1038,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
   const hashesByFile = new Map(
     capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
-      ? [...capture.context.sourcesContent].map(([file, text]) => [
-          file,
-          bundleArtifactHash(new TextEncoder().encode(text)),
-        ])
+      ? [...capture.context.sourcesContent].map(([file, text]) => [file, artifactHash(new TextEncoder().encode(text))])
       : [],
   );
   const input =
@@ -1010,9 +1046,16 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
   const run = () => runIrProgramDriver(input, capture.backend, request.library);
-  const isReported = capture.context.options.performanceReport === true;
+  const { performanceReport } = capture.context.options;
+  const isReported = performanceReport === true || performanceReport === "unknowns";
+  let stringRoutes: readonly ts.Node[] | undefined = performanceReport === "unknowns" ? [] : undefined;
   const isTraced = capture.backend.sourceMap || isReported;
-  const result = isTraced ? loweringTrace.record(run) : run();
+  const result = isTraced
+    ? loweringTrace.record(run, {
+        placesCode: capture.backend.sourceMap,
+        observeStringMethods: stringRoutes && ((places) => void (stringRoutes = places as readonly ts.Node[])),
+      })
+    : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1097,8 +1140,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
   const support = emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
-    const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
-    const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
+    const indexOf = (role: IrSyntheticUnitRole) => {
+      const unit = program.derivedUnits.find((derived) => derived.role === role);
+      return unit && emittedProgramBindingIndex(emission, irUnitCallableBindingId(unit.id));
+    };
+    const normalize = indexOf("runtime-support:property-read-base");
+    mod.stackOverflow = indexOf("runtime-support:stack-overflow")?.index;
     const runtime = emittedNativeRealmSlots(emission);
     if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
     if (runtime?.builtinSingletons) {
@@ -1148,10 +1195,14 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       units,
       derivedUnits,
       abi,
-      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+      ...(isReported && { reported: reportedProgram(program, capture.input, stringRoutes) }),
     }),
     emission,
-    output: Object.freeze({ ...capture.context, preparedStartup: startup }),
+    output: Object.freeze({
+      ...capture.context,
+      preparedStartup: startup,
+      ...(capture.context.options.regExpLink === "separate" && { regExpSlots: regExpEngineSlots(support) }),
+    }),
     startup,
     ...(detached ? { requiresDetachedFinalization: true as const } : {}),
   });

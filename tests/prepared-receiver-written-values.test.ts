@@ -176,6 +176,27 @@ it("forwards the written value only with both the write and the method-cache pro
   ]);
 });
 
+it("keeps local copies before a forwarded read and rejects writes to the receiver or view", () => {
+  for (const destination of [0, 1, 2, 3]) {
+    const { mod, apply } = fixture();
+    const fn = mod.functions[entry]!;
+    fn.locals.push({ name: "copy", type: anyref });
+    fn.body.unshift(get(0), set(destination));
+    const added = apply()?.get(entry);
+    if (destination !== 3) {
+      expect(added).toBeUndefined();
+      expect(mod.functions[caller]!.body.at(-1)).toEqual(call(bridge));
+    } else {
+      expect(mod.functions[added!]!.body.slice(0, 4)).toMatchObject([
+        get(0),
+        set(5),
+        get(3),
+        { op: "if", then: [get(2)], else: boundRead(0, 1, 4, 1) },
+      ]);
+    }
+  }
+});
+
 it("keeps the original call when an effect, reassignment, or different receiver invalidates the proof", () => {
   for (const change of ["reassign", "observe", "caller effect", "callee effect", "receiver"] as const) {
     const { mod, apply, miss } = fixture();

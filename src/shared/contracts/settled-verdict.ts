@@ -119,17 +119,29 @@ export interface PreparedIrSettledVerdicts {
 /**
  * The path from `value` to its first part that can still change (a function, an accessor, an object that is neither a
  * collection `collectionMembers` lists nor an `isFrozenDataNode`), or undefined when there is none. `""` is `value`
- * itself. A node `known` accepts is not walked; a cycle is walked once.
+ * itself. A node `known` accepts is not walked; a cycle is walked once. Tests can pass a smaller positive integer as `segmentSize` to exercise rollover.
  */
 export function firstMutablePart(
   value: unknown,
   collectionMembers: FrozenCollectionMembers,
   known: DeeplyFrozen,
+  segmentSize = 2 ** 23,
 ): string | undefined {
-  const visited = new Set<object>();
+  // A single V8 Set tops out at 2^24 objects. Keep older segments searchable for
+  // cycles and shared children. Small walks still allocate just one Set.
+  let visited = new Set<object>();
+  let earlier: Set<object>[] | undefined;
   const mutablePart = (item: unknown): string | undefined => {
     if (typeof item === "function") return "";
-    if (item === null || typeof item !== "object" || visited.has(item) || known(item)) return undefined;
+    if (item === null || typeof item !== "object" || visited.has(item)) return undefined;
+    if (earlier) {
+      for (let i = 0; i < earlier.length; i++) if (earlier[i]!.has(item)) return undefined;
+    }
+    if (known(item)) return undefined;
+    if (visited.size === segmentSize) {
+      (earlier ??= []).push(visited);
+      visited = new Set<object>();
+    }
     visited.add(item);
     const members = collectionMembers(item);
     if (members) {

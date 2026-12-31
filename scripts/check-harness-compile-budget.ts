@@ -30,8 +30,7 @@
 // SCOPE / caveat. `ts.forEachChild` is a getter-only export (not
 // monkey-patchable), so DIRECT `ts.forEachChild` call sites are not counted —
 // the meter covers the SHARED-helper traversal class. New per-file source scans
-// should use the shared helper (src/codegen/source-scan-predicates.ts already
-// does); broadening coverage to the remaining direct sites is a follow-up.
+// should use the shared helper; broadening coverage to the remaining direct sites is a follow-up.
 //
 // USAGE
 //   npx tsx scripts/check-harness-compile-budget.ts            # gate (CI)
@@ -42,7 +41,6 @@
 // beyond `marginPct` fails; an intentional/justified slowdown is banked with
 // `--update` (like the LOC / IR ratchets). Set from post-#3433 main.
 
-import "./lib/direct-path.mjs";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

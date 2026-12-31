@@ -5,8 +5,11 @@
  * (#8374): what the program does to a built-in changes nothing in the library, and the library's names and definitions
  * are no facts about the program's code.
  */
-import type { ts } from "../../ts-api.js";
+import { anyNode } from "../../shared/identifier-positions.js";
+import { ts } from "../../ts-api.js";
 import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
+import { REALM_CODE_FILE } from "../../shared/contracts/realm-code-file.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
@@ -23,44 +26,84 @@ export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly s
   markRunsAfterUnseenCode(source);
 }
 
+const replacedGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
+
+/** (#10129) `source` belongs to a part of a program that may replace the built-in globals `names`, in whichever part. */
+export const markReplacedGlobals = (source: ts.SourceFile, names: readonly string[]): void =>
+  void replacedGlobals.set(source, names);
+
+/** The built-in globals that code in other parts of the program of `source` may replace. */
+export const globalsReplacedAround = (source: ts.SourceFile): readonly string[] => replacedGlobals.get(source) ?? [];
+
+const startupGoesOn = new WeakSet<ts.SourceFile>();
+
+/** (#10129) `source` belongs to a part of a program behind which another part starts, so the queued jobs wait for that. */
+export const markStartupGoesOn = (source: ts.SourceFile): void => void startupGoesOn.add(source);
+
+/** Whether no code starts behind that of `source` and those before it, if it is the last of its compile. */
+export const endsProgramStartup = (source: ts.SourceFile): boolean => !startupGoesOn.has(source);
+
 /** (#8759) `source` is compiled as a library whose functions are built-ins to every program. */
 export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSources.add(source);
 
-/** Whether the functions of `source` are built-ins to the program. */
-export const holdsBuiltins = (source: ts.SourceFile): boolean => builtinSources.has(source) || isLibrarySource(source);
+/** Whether `source` is compiled without the programs that will run on it. */
+export const isCompiledAhead = (source: ts.SourceFile): boolean => builtinSources.has(source);
+
+/**
+ * Whether the functions of `source` are built-ins to the program: a library's, or (#10252) the bridge's, which stand for
+ * the page and the host.
+ */
+export const holdsBuiltins = (source: ts.SourceFile): boolean =>
+  isCompiledAhead(source) || isLibrarySource(source) || isValueBridgeFile(source.fileName);
 
 /** Every question below answers `source` as `library`'s from here on. */
 export function markLibrarySource(source: ts.SourceFile, library: RealmLibrary): void {
   librarySources.set(source, library);
-  // (#9178) The checker asks for the proven types, which reads the parts, before the libraries are marked.
-  partsOf = new WeakMap();
 }
 
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
+
+/** (#10137) Whether `source` is a library's with that proof. */
+export const leavesBuiltIns = (source: ts.SourceFile): boolean => librarySources.get(source)?.leavesBuiltIns === true;
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
 export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [
   ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
 ];
 
-/** Whether a library among `sources` brings `member`. */
-export const libraryBrings = (sources: Iterable<ts.SourceFile>, member: string): boolean =>
-  [...sources].some((source) => librarySources.get(source)?.members.includes(member) === true);
+/** Whether a library among `sources` brings `member` of the global object `holder`. */
+export const libraryBrings = (sources: Iterable<ts.SourceFile>, holder: string, member: string): boolean =>
+  [...sources].some((source) => {
+    const library = librarySources.get(source);
+    return library?.holder === holder && library.members.includes(member);
+  });
 
 /** (#9315) Whether a library among `sources` freezes the realm's built-ins. */
 export const libraryFreezesBuiltIns = (sources: readonly ts.SourceFile[]): boolean =>
   sources.some((source) => librarySources.get(source)?.freezesBuiltIns === true);
 
-type Sources = readonly ts.SourceFile[];
-let partsOf = new WeakMap<Sources, readonly Sources[]>();
+/** Whether `source` is analysed apart from the program's own. */
+export const standsApart = (source: ts.SourceFile): boolean => isLibrarySource(source) || isRealmCodeFile(source);
 
-/** `sources` by who analyses them together: the program's own first, then each library's. One list per part. */
+type Sources = readonly ts.SourceFile[];
+const partsOf = new WeakMap<Sources, readonly Sources[]>();
+
+/**
+ * (#10175) Whether `source` is the Script beside a program's modules with the code for other realms. It is sloppy code,
+ * runs before the modules to give their realm its libraries, and sees none of their names: a part of its own.
+ */
+export const isRealmCodeFile = ({ fileName }: ts.SourceFile): boolean => fileName === REALM_CODE_FILE;
+
+/**
+ * `sources` by who analyses them together: the program's own first, then each library's and the code for other realms.
+ * One list per part.
+ */
 export function programParts(sources: Sources): readonly [Sources, ...Sources[]] {
   let parts = partsOf.get(sources);
   if (parts === undefined) {
-    const libraries = sources.filter(isLibrarySource);
-    const own = libraries.length ? sources.filter((source) => !isLibrarySource(source)) : sources;
-    partsOf.set(sources, (parts = [own, ...libraries.map((library) => [library])]));
+    const apart = sources.filter(standsApart);
+    const own = apart.length ? sources.filter((source) => !standsApart(source)) : sources;
+    partsOf.set(sources, (parts = [own, ...apart.map((source) => [source])]));
   }
   return parts as readonly [Sources, ...Sources[]];
 }
@@ -68,12 +111,18 @@ export function programParts(sources: Sources): readonly [Sources, ...Sources[]]
 /** The program's own sources. */
 export const ownSources = (sources: Sources): Sources => programParts(sources)[0];
 
+/**
+ * Whether a `try` in `sources` can catch something. The runtime has handlers, too, around the body of an async function
+ * for one: a program with only those keeps the whole depth that the engine has.
+ */
+export const tries = (sources: Sources): boolean => sources.some((source) => anyNode(source, ts.isTryStatement));
+
 /** The part of `sources` that `node` belongs to. */
 export function partOf(sources: Sources, node: ts.Node): Sources {
-  const [own, ...libraries] = programParts(sources);
-  if (libraries.length === 0) return own;
+  const [own, ...apart] = programParts(sources);
+  if (apart.length === 0) return own;
   const file = node.getSourceFile();
-  return libraries.find((part) => part.includes(file)) ?? own;
+  return apart.find((part) => part.includes(file)) ?? own;
 }
 
 /** `answer` of the part of `sources` a node belongs to. */
@@ -81,11 +130,17 @@ export function perPart<N extends ts.Node, T>(
   sources: Sources,
   answer: (part: Sources) => (node: N) => T,
 ): (node: N) => T {
+  // A predicate such as "is this the built-in typed array constructor?" can require
+  // a complete binding and call analysis. Only the first actual use in a part needs it.
+  const predicate = (part: Sources) => {
+    let ask: ((node: N) => T) | undefined;
+    return (node: N) => (ask ??= answer(part))(node);
+  };
   const parts = programParts(sources);
-  if (parts.length === 1) return answer(sources);
-  const answers = new Map(parts.map((part) => [part, answer(part)]));
+  if (parts.length === 1) return predicate(sources);
+  const answers = new Map(parts.map((part) => [part, predicate(part)]));
   return (node) => answers.get(partOf(sources, node))!(node);
 }
 
-/** The libraries' sources, which startup runs before the program's. */
+/** The sources of the other parts, which startup runs before the program's. */
 export const sourcesOfLibraries = (sources: Sources): Sources => programParts(sources).slice(1).flat();

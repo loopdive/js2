@@ -83,7 +83,7 @@ const BRANCHES: Row[] = [
   ["a name that nothing declares", guarded(`typeof TOOLS !== "undefined"`), USES, ["A"]],
   ["with the text first", guarded(`"undefined" !== typeof TOOLS`), USES, ["A"]],
   ["as one part of `&&`", guarded(`typeof TOOLS !== "undefined" && TOOLS.on`), USES, ["A"]],
-  ["a variable without a value", `var tools; ${guarded(`typeof tools !== "undefined"`)}`, USES, ["A"]],
+  ["a variable without a value", `var tools; ${guarded(`typeof tools !== "undefined"`)}`, USES, []],
   ["a conditional expression", `${A} var k = typeof TOOLS !== "undefined" ? Object.keys(new A(1)) : 0;`, USES, ["A"]],
   [
     "a global that is stored later",

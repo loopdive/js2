@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { directlyWrittenIdentifier, hasDynamicScope, identifierWritesOf } from "../../shared/binding-writes.js";
+import {
+  directlyWrittenIdentifier,
+  hasDynamicScope,
+  identifierWritesOf,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
@@ -8,13 +14,16 @@ import {
   int32Range,
   multiplyRanges,
   safeRange,
-  shiftRangesLeft,
   subtractRanges,
   type IntegerRange,
 } from "./integer-range.js";
+import { jsBitwiseBinop } from "./operand-admissibility.js";
+import { bitwiseRange } from "./operator-ranges.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
+  /** Every read of the variable, which need not be a `const`, finds the value of its initializer or throws. */
+  readonly keepsInitializer?: (declaration: ts.VariableDeclaration) => boolean;
   /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
   readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
   /** The answers so far, `null` for no range. Without them `a ^ b ^ c …` and `const b = a + a` ask twice per level. */
@@ -31,12 +40,27 @@ export function staticRangeContextOf(source: {
   return oracle && { oracle };
 }
 
-/** Conservative integer range proof for literals, `const` bindings and counted loops. */
+/** Conservative integer range proof for literals, constant variables, counted loops and what bitwise operators answer. */
 export function staticIntegerRange(
   ctx: StaticIntegerRangeContext | undefined,
   expression: ts.Expression,
 ): StaticIntegerRange | undefined {
   return ctx && staticIntegerRangeInner(ctx, expression, new Set());
+}
+
+/** The one integer that `expression` is, if nothing is lost by not evaluating it: `f() & 0` calls `f`. */
+export function staticIntegerConstant(
+  ctx: StaticIntegerRangeContext | undefined,
+  expression: ts.Expression,
+): number | undefined {
+  const isKnown = (part: ts.Expression): boolean => {
+    const node = skipOuterExpressions(part);
+    if (!staticIntegerRange(ctx, node)) return false;
+    if (ts.isPrefixUnaryExpression(node)) return isKnown(node.operand);
+    return !ts.isBinaryExpression(node) || (isKnown(node.left) && isKnown(node.right));
+  };
+  const range = staticIntegerRange(ctx, expression);
+  return range && range.min === range.max && isKnown(expression) ? range.min : undefined;
 }
 
 /**
@@ -65,17 +89,21 @@ const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AsteriskToken,
 ]);
 
-/** What declarations have been found to hold, for everyone who asks with the same oracle. Some oracles outlive programs. */
+/**
+ * What declarations have been found to hold, for everyone who asks with the same facts: `keepsInitializer`, which is
+ * about the program of one oracle, or that oracle. Some oracles outlive programs.
+ */
 interface KnownRanges {
   readonly constants: WeakMap<ts.VariableDeclaration, StaticIntegerRange | undefined>;
   readonly loops: WeakMap<ts.VariableDeclaration, CountedLoop | undefined>;
 }
 
-const knownRanges = new WeakMap<StaticIntegerRangeContext["oracle"], KnownRanges>();
+const knownRanges = new WeakMap<object, KnownRanges>();
 
-function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
-  let known = knownRanges.get(oracle);
-  if (!known) knownRanges.set(oracle, (known = { constants: new WeakMap(), loops: new WeakMap() }));
+function knownRangesOf({ oracle, keepsInitializer }: StaticIntegerRangeContext): KnownRanges {
+  const facts = keepsInitializer ?? oracle;
+  let known = knownRanges.get(facts);
+  if (!known) knownRanges.set(facts, (known = { constants: new WeakMap(), loops: new WeakMap() }));
   return known;
 }
 
@@ -160,13 +188,12 @@ function provenIntegerRange(
       return safeRange(left && right && subtractRanges(left, right));
     case ts.SyntaxKind.AsteriskToken:
       return safeRange(left && right && multiplyRanges(left, right));
-    case ts.SyntaxKind.LessThanLessThanToken:
-      return left && right && shiftRangesLeft(left, right);
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
       return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
     default:
-      return undefined;
+      // One operand must be a known Number: two BigInts make a BigInt.
+      return (left ?? right) && bitwiseRange(jsBitwiseBinop(current.operatorToken.kind), left, right);
   }
 }
 
@@ -177,17 +204,18 @@ function constIdentifierRange(
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
   if (!declaration.initializer) return undefined;
-  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) {
-    return undefined;
-  }
   // Do not fold a lexical binding through its temporal dead zone. Comparing
   // source positions also rejects a later declaration referenced from an
-  // earlier const initializer.
+  // earlier initializer.
   if (identifier.getSourceFile() !== declaration.getSourceFile() || identifier.getStart() <= declaration.getEnd()) {
     return undefined;
   }
   const { initializer } = declaration;
-  return once(knownRangesOf(ctx).constants, declaration, () => staticIntegerRangeInner(ctx, initializer, visiting));
+  return once(knownRangesOf(ctx).constants, declaration, () =>
+    isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList) || ctx.keepsInitializer?.(declaration)
+      ? staticIntegerRangeInner(ctx, initializer, visiting)
+      : undefined,
+  );
 }
 
 /** `for (counter = start; counter < bound; counter += step)`, into whose counter nothing else stores while it runs. */

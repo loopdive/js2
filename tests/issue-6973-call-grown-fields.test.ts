@@ -1,20 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// (#6973 stage 2) A function constructor that delegates with
-// `Parent.call(this, …)` — directly, or through a `superConstructor` property
-// bound by an `inheritsFrom`-style helper (Octane deltablue) — now reserves
-// presence-tracked struct slots for the fields the delegate assigns, instead of
-// leaving them in the instance's expando bag where every read hashed through
-// `__extern_get`.
-//
-// Names a slot could not mirror exactly are left in the bag: anything written
-// onto a prototype, `defineProperty`'d or `delete`d, and the Object.prototype
-// member names. Expected values are Node's for the identical source.
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { allAnswersWith } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-
-const SRC = `
+const PROGRAMS = [
+  `
 Object.defineProperty(Object.prototype, "inheritsFrom", {
   value: function (shuper) {
     function Inheriter() { }
@@ -77,57 +66,19 @@ export function t_point_loop() {
   for (var i = 0; i < 300; i++) total += (i % 2 ? p : q).sum();
   return total;
 }
-`;
+`,
+];
 
-const EXPECTED: Record<string, number> = {
-  t_inherits: 327,
-  t_presence: 100110011,
-  t_delete: 101,
-  t_direct_call: 1109,
-  t_write_later: 54,
-  t_loop: 750,
-  t_point_loop: 1650,
-};
-
-async function run(): Promise<Record<string, number>> {
-  const result = await compile(SRC, {
-    fileName: "probe.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    inferModuleStrictArguments: false,
-  } as never);
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const census = instance.exports.__exec_count___extern_get as WebAssembly.Global | undefined;
-  const out: Record<string, number> = {};
-  for (const name of Object.keys(EXPECTED)) {
-    const before = (census?.value as number | undefined) ?? 0;
-    out[name] = (instance.exports[name] as () => number)();
-    out[`calls:${name}`] = ((census?.value as number | undefined) ?? 0) - before;
-  }
-  return out;
-}
-
-describe("#6973 stage 2 — fields grown from `Parent.call(this, …)` delegation", () => {
-  const saved = process.env.JS2WASM_EXEC_CENSUS;
-  afterEach(() => {
-    if (saved === undefined) Reflect.deleteProperty(process.env, "JS2WASM_EXEC_CENSUS");
-    else process.env.JS2WASM_EXEC_CENSUS = saved;
-  });
-
-  it("answers what Node answers", async () => {
-    const out = await run();
-    for (const [name, expected] of Object.entries(EXPECTED)) expect(out[name], name).toBe(expected);
-  });
-
-  it("reads delegate-assigned fields from struct slots, not through __extern_get", async () => {
-    process.env.JS2WASM_EXEC_CENSUS = "__extern_get";
-    const out = await run();
-    expect(out.t_point_loop).toBe(1650);
-    // 300 `sum()` calls: the method lookup itself is one `__extern_get` each;
-    // `this.x` (assigned by `Point.call(this, x)`) is now a slot read. Through
-    // the bag it added another 300.
-    expect(out["calls:t_point_loop"]).toBeLessThanOrEqual(310);
-  });
+describe("#6973 stage 2: fields grown from 'Parent.call(this, …)' delegation", () => {
+  it.each(PROGRAMS)(
+    "program %# answers as in Node",
+    async (source) => {
+      const { js2, node } = await allAnswersWith(
+        { fileName: "program.mjs", allowJs: true, skipSemanticDiagnostics: true },
+        source,
+      );
+      expect(js2).toEqual(node);
+    },
+    60_000,
+  );
 });

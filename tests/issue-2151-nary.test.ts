@@ -22,6 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runStandalone(src: string, target: "standalone" | "wasi" = "standalone"): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target });
@@ -31,7 +32,7 @@ async function runStandalone(src: string, target: "standalone" | "wasi" = "stand
     const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
     expect(imports, "standalone module must have zero host imports").toEqual([]);
   }
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test(): number }).test();
 }
 
@@ -82,7 +83,7 @@ describe("#2151 Slice 2 — N-ary any-receiver method dispatch (standalone)", ()
       { target: "wasi" },
     );
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expect((instance.exports as { test(): number }).test()).toBe(9);
   });
 });

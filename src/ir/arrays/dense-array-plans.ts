@@ -8,7 +8,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { i32LiteralValue, peelExpr } from "../analysis/i32-slots.js";
 import { isBitwiseOperator } from "../analysis/operand-admissibility.js";
-import { staticIntegerRange, staticRangeContextOf } from "../analysis/static-numeric-range.js";
+import { staticIntegerConstant, staticRangeContextOf } from "../analysis/static-numeric-range.js";
 import { type LaneResolver, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 function isPureDenseFillRhs(expr: ts.Expression, arrayName: string): boolean {
@@ -142,8 +142,8 @@ interface FillLane {
 export function allocatedFill(literal: ts.ArrayLiteralExpression, lane: FillLane): AllocatedFill | null {
   const plan = denseFillPlanForLiteral(literal);
   if (plan === null || !onPreparedDynamicLane(lane.resolver)) return plan;
-  const bound = staticIntegerRange(staticRangeContextOf(lane), plan.bound);
-  return bound && bound.min === bound.max ? { ...plan, length: Math.max(bound.max, 0) } : null;
+  const bound = staticIntegerConstant(staticRangeContextOf(lane), plan.bound);
+  return bound === undefined ? null : { ...plan, length: Math.max(bound, 0) };
 }
 
 /** The fill `loop` does, if `lane` allocated its literal in the final length. */

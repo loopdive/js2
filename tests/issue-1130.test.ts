@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports as buildRuntimeImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(source: string): Promise<Record<string, Function>> {
   const result = await compile(source);
@@ -71,11 +72,14 @@ describe("#1130 PR-0: defineProperty array-index length growth", () => {
     );
     expect(e.test()).toBe(0);
   });
+});
 
-  it("grows a string[] vec consistently", async () => {
-    const e = await run(
+describe("#1130 PR-0: defineProperty array-index length growth", () => {
+  itAnswersAsNode([
+    [
+      "grows a string[] vec consistently",
       `export function test(): number { const arr: string[] = ["a"]; Object.defineProperty(arr, "3", { value: "z" }); let c = 0; arr.forEach(function (v: string) { c++; }); return c; }`,
-    );
-    expect(e.test()).toBe(4);
-  });
+      { test: [] },
+    ],
+  ]);
 });

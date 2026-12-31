@@ -25,17 +25,12 @@ if (calls !== 1) throw "RHS count";`,
           {
             fileName: "module-plus.js",
             allowJs: true,
-            // Match Test262: valid JavaScript can intentionally mix operand types.
             skipSemanticDiagnostics: true,
             target: "standalone",
-            trackIrOutcomes: true,
             deferTopLevelInit: true,
           },
         );
         expect(result.success, JSON.stringify(result.errors)).toBe(true);
-        expect(result.irPostClaimErrors).toEqual([]);
-        const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-        expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
         const module = await WebAssembly.compile(result.binary);
         expect(WebAssembly.Module.imports(module)).toEqual([]);
         const instance = await WebAssembly.instantiate(module, {});
@@ -57,14 +52,10 @@ if (x !== 2 || x1 !== 2 || y !== 2 || y1 !== 2) throw "original result forms";`,
         allowJs: true,
         skipSemanticDiagnostics: true,
         target: "standalone",
-        trackIrOutcomes: true,
         deferTopLevelInit: true,
       },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    expect(result.irPostClaimErrors).toEqual([]);
-    const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-    expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const instance = await WebAssembly.instantiate(module, {});
@@ -87,14 +78,10 @@ if (x !== 99 || y !== "untouched" || calls !== 1 || caught !== 1) throw "abrupt 
           allowJs: true,
           skipSemanticDiagnostics: true,
           target: "standalone",
-          trackIrOutcomes: true,
           deferTopLevelInit: true,
         },
       );
       expect(result.success, JSON.stringify(result.errors)).toBe(true);
-      expect(result.irPostClaimErrors).toEqual([]);
-      const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-      expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
       const module = await WebAssembly.compile(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const instance = await WebAssembly.instantiate(module, {});
@@ -102,25 +89,3 @@ if (x !== 99 || y !== "untouched" || calls !== 1 || caught !== 1) throw "abrupt 
     });
   }
 }
-
-it("refuses initialized dynamic compound result into numeric global before claim", async () => {
-  const result = await compile(
-    `
-var x; x = 5; var calls = 0;
-function rhs() { calls = calls + 1; x = "changed"; return 2; }
-var y = ((x += rhs()));
-if (x !== 7 || y !== 7 || calls !== 1) throw "result";`,
-    {
-      fileName: "module-plus-incompatible-result.js",
-      allowJs: true,
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      trackIrOutcomes: true,
-      deferTopLevelInit: true,
-    },
-  );
-  expect(result.irPostClaimErrors).toEqual([]);
-  const init = result.irOutcomes?.find((entry) => entry.displayName === "<module-init>");
-  expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(false);
-  expect(init?.stage).toBe("select");
-});

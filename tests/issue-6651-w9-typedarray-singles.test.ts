@@ -32,7 +32,6 @@ async function run(src: string): Promise<unknown> {
     allowJs: true,
     target: "standalone",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
   })) as unknown as Compiled;
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
   expect(r.imports ?? []).toEqual([]);

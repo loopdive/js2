@@ -65,6 +65,16 @@ describe("#9584 conflicts are found before the queue", () => {
     expect(pairs).toEqual(["head-1 head-2"]);
   });
 
+  it("is not held back by a queued PR that conflicts with main itself (#9934)", () => {
+    const access = {
+      pathsOf: () => ["src/a.ts"],
+      conflicts: () => true,
+      leavesQueue: (head: string) => head === "head-2",
+    };
+    expect(firstConflict(pr(1), [pr(2)], access)).toBeUndefined();
+    expect(firstConflict(pr(1), [pr(2), pr(3)], access)).toMatchObject({ number: 3 });
+  });
+
   it("reads a PR's file list once", () => {
     let calls = 0;
     const pathsOf = changedPaths(() => `src/a.ts\nsrc/${++calls}.ts\n`, "o/r");
@@ -88,7 +98,7 @@ describe("#9584 conflicts are found before the queue", () => {
     report(1, "aaa", ahead);
     report(1, "aaa", ahead);
     expect(comments).toHaveLength(1);
-    expect(comments[0]).toContain("git fetch origin pull/7/head && git merge FETCH_HEAD");
+    expect(comments[0]).toContain("Wait until #7 has landed, then merge `main` once");
     report(1, "bbb", ahead);
     report(1, "bbb");
     report(1, "bbb");

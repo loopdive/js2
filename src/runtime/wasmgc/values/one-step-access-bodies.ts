@@ -6,6 +6,8 @@
  */
 import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { unitInRange } from "./string-char-code-at-body.js";
+import type { NativeStringLayout } from "./string-layouts.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
@@ -20,7 +22,7 @@ import {
   requireDense,
   writeDenseLength,
 } from "./dense-array-bodies.js";
-import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee, miss } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
@@ -30,7 +32,6 @@ export type ObjectOperands = Pick<
   "state" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary"
 >;
 
-const miss: NeutralInstr = { op: "br_if", depth: 0 };
 export const orNull = (body: NeutralInstr[]): NeutralInstr[] => [
   { op: "block", blockType: { kind: "empty" }, body: [...body, { op: "return" }] },
   { op: "value.null" },
@@ -108,19 +109,21 @@ const lastElement = (d: DenseArrayTypes, elements: number, length: number): Neut
   { op: "sequence.get", type: d.elementsTypeIdx },
 ];
 
+/** Consume a saved field value. Failure leaves the enclosing block before any observable read. */
+export function denseTail(arrays: DenseArrayTypes, value: number, first: number): Definition {
+  const { at, locals } = denseLocals(arrays, first);
+  const length = at.elements + 1;
+  return {
+    locals: [...locals, { name: "length", type: { kind: "i32" } }],
+    body: [...fullArray(arrays, [get(value)], at, length), ...lastElement(arrays, at.elements, length)],
+  };
+}
+
 /** `(object, key) -> value`: the last element of the array in an own data property of an ordinary object. */
 export function buildFieldTailRead(d: ObjectOperands, arrays: DenseArrayTypes): Definition {
   const field = ownFieldLocals(d);
-  const { at, locals } = denseLocals(arrays, 2 + field.length);
-  const length = at.elements + 1;
-  return {
-    locals: [...field, ...locals, { name: "length", type: { kind: "i32" } }],
-    body: orNull([
-      ...ownField(d, 2),
-      ...fullArray(arrays, [get(2)], at, length),
-      ...lastElement(arrays, at.elements, length),
-    ]),
-  };
+  const tail = denseTail(arrays, 2, 2 + field.length);
+  return { locals: [...field, ...tail.locals], body: orNull([...ownField(d, 2), ...tail.body]) };
 }
 
 const receiver: NeutralInstr[] = [get(0), { op: "value.to_object" }];
@@ -182,7 +185,31 @@ export function buildShift(d: DenseArrayTypes): Definition {
 }
 
 /** `(array, value) -> length`: Array.prototype.push of one value, whose Set meets no inherited property. */
-export function buildPush(d: DenseArrayOperations): Definition {
+export const buildPush = (d: DenseArrayOperations): Definition => buildInsert(d, () => []);
+
+/** (#9718) `(array, value) -> length`: Array.prototype.unshift of one value. The others move up by one. */
+export const buildUnshift = (d: DenseArrayOperations): Definition =>
+  buildInsert(d, ({ array, elements }, length) => [
+    // The append may have moved the elements to a larger sequence.
+    get(array),
+    denseArrayField(d, "elements"),
+    tee(elements),
+    i32Const(1),
+    get(elements),
+    i32Const(0),
+    get(length),
+    { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+    get(elements),
+    i32Const(0),
+    get(1),
+    { op: "sequence.set", type: d.elementsTypeIdx },
+  ]);
+
+/** The append of one value to a dense array without a hole, `move` it to its place, and the new length. */
+function buildInsert(
+  d: DenseArrayOperations,
+  move: (at: { readonly array: number; readonly elements: number }, length: number) => NeutralInstr[],
+): Definition {
   const { at, locals } = denseLocals(d, 2);
   const length = at.elements + 1;
   const array: NeutralInstr[] = [get(at.array), { op: "object.non_null" }];
@@ -201,6 +228,7 @@ export function buildPush(d: DenseArrayOperations): Definition {
       ...array,
       get(1),
       { op: "call", funcIdx: d.append },
+      ...move(at, length),
       get(length),
       i32Const(1),
       { op: "i32.add" },
@@ -216,6 +244,33 @@ export function buildDenseElements(d: DenseArrayTypes): Definition {
   return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
 }
 
+/** (#9598) `(value, index: f64) -> element`: that of a dense array; null for a hole and an index past the end. */
+export function buildDenseElement(d: DenseArrayTypes): Definition {
+  const { at, locals } = denseLocals(d, 2);
+  const index = at.elements + 1;
+  return {
+    locals: [...locals, { name: "index", type: { kind: "i32" } }],
+    body: orNull([
+      ...requireDense(d, receiver, at),
+      get(1),
+      { op: "i32.trunc_sat_f64_u" },
+      tee(index),
+      { op: "f64.convert_i32_u" },
+      get(1),
+      { op: "f64.ne" },
+      miss,
+      get(index),
+      get(at.array),
+      denseArrayField(d, "size"),
+      { op: "i32.ge_u" },
+      miss,
+      get(at.elements),
+      get(index),
+      { op: "sequence.get", type: d.elementsTypeIdx },
+    ]),
+  };
+}
+
 /** (#9074) `(value) -> length: i32`: the length of a dense array, -1 for anything else. */
 export function buildDenseLength(d: DenseArrayTypes): Definition {
   const { at, locals } = denseLocals(d, 1);
@@ -223,17 +278,10 @@ export function buildDenseLength(d: DenseArrayTypes): Definition {
   return { locals, body: [{ op: "block", blockType: { kind: "empty" }, body }, i32Const(-1)] };
 }
 
-/**
- * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
- * everything else, a hole and an index past the end among them.
- */
-export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+/** The first argument is the dense storage, guarded by the caller. Even a
+ * valid array index can exceed capacity after a length extension. */
+function denseRead(d: DenseArrayTypes, read: NeutralInstr[], missing: NeutralInstr): Definition {
   const [elements, element] = [2, 3];
-  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
-    get(element),
-    { op: "object.is", type },
-    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
-  ];
   return {
     locals: [
       { name: "elements", type: nullable(d.elementsTypeIdx) },
@@ -252,10 +300,59 @@ export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHan
         { op: "sequence.get", type: d.elementsTypeIdx },
         { op: "value.to_object" },
         set(element),
-        ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
-        ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+        ...read,
       ]),
-      f64Const(Number.NaN),
+      missing,
     ],
   };
+}
+
+/** A flat single-unit string yields its unit. A different length cannot match
+ * (-1). Holes, ropes and other values resume the ordinary loop (-2). */
+export function buildDenseUnit(d: DenseArrayTypes, layout: NativeStringLayout): Definition {
+  const element = 3,
+    flat = 4;
+  const type = layout.nativeStrTypeIdx;
+  const probe = denseRead(
+    d,
+    [
+      get(element),
+      { op: "object.is", type },
+      ifEmpty([
+        get(element),
+        { op: "object.as", type },
+        tee(flat),
+        { op: "record.get", type, field: 0 },
+        i32Const(1),
+        { op: "i32.ne" },
+        ifEmpty([i32Const(-1), { op: "return" }]),
+        ...unitInRange(layout, flat, false),
+        { op: "return" },
+      ]),
+    ],
+    i32Const(-2),
+  );
+  probe.locals.push({ name: "flat", type: nullable(type) });
+  return probe;
+}
+
+/**
+ * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
+ * everything else, a hole and an index past the end among them.
+ */
+export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+  const element = 3;
+  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
+    get(element),
+    { op: "object.is", type },
+    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
+  ];
+  return denseRead(
+    d,
+    [
+      ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
+      ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+    ],
+    f64Const(Number.NaN),
+  );
 }

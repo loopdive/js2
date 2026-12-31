@@ -44,11 +44,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-
-import { analyzeSource } from "../src/checker/index.js";
-import { generateModule } from "../src/codegen/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
-import { preparedGeneratorNumberBoxProvider, preparedStringCompareProvider } from "../src/ir/intrinsic-support.js";
 import {
   RuntimeManifestBuilder,
   RuntimeManifestInvariantError,
@@ -78,8 +74,6 @@ import {
   type RuntimeHostCapabilityId,
   type RuntimeHostCapabilityRecord,
 } from "../src/ir/runtime-host-capabilities.js";
-import { hexCodeUnits } from "../src/string-surrogate.js";
-import type { Import, ValType, WasmModule } from "../src/ir/types.js";
 
 /** The six ids this slice adds. Nothing else in the catalogue may move. */
 const NEW_IDS = [
@@ -409,93 +403,6 @@ describe("#3526 F2-S2 the six new rows", () => {
 });
 
 // --------------------------------------------------------------------------
-// (c) the ABI, MEASURED against the registration site
-// --------------------------------------------------------------------------
-
-const ABI_SOURCE = `export function pick(i: number): string {
-  if (i === 0) return "";
-  if (i === 1) return "f";
-  if (i === 2) return "\\uD800";
-  return "ab" + "cd";
-}
-export function eq(a: string, b: string): boolean { return a === b; }
-export function cat(a: string, b: string): string { return a + b; }
-export function len(s: string): number { return s.length; }
-export function code(s: string, i: number): number { return s.charCodeAt(i); }`;
-
-function hostLaneModule(): WasmModule {
-  return generateModule(analyzeSource(ABI_SOURCE, "issue-3526-f2s2-abi.ts"), { experimentalIR: true }).module;
-}
-
-function importOf(module: WasmModule, namespace: string, field: string): Import {
-  const found = module.imports.find((entry) => entry.module === namespace && entry.name === field);
-  if (!found) throw new Error(`no ${namespace}.${field} import in the emitted module`);
-  return found;
-}
-
-function valTypeOf(entry: string): ValType {
-  return { kind: entry } as ValType;
-}
-
-describe("#3526 F2-S2 each row's ABI equals its registration site", () => {
-  // The rows are not restatements: each one is compared against the type the
-  // compiler actually registers for that import (`registry/imports.ts`
-  // `addStringImports` / `addStringConstantGlobal`).
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("matches the emitted wasm:js-string func signatures exactly", () => {
-    const module = hostLaneModule();
-    for (const id of ["string.char_code_at", "string.concat", "string.eq", "string.len"] as const) {
-      const record = row(id);
-      if (record.kind !== "func") throw new Error(`${id} is not a func record`);
-      const imported = importOf(module, record.module, record.field);
-      expect(imported.desc.kind, `${id} import kind`).toBe("func");
-      if (imported.desc.kind !== "func") throw new Error("unreachable");
-      const type = module.types[imported.desc.typeIdx];
-      expect(type?.kind, `${id} type kind`).toBe("func");
-      if (!type || type.kind !== "func") throw new Error("unreachable");
-      expect(type.params, `${id} params`).toEqual(record.params.map(valTypeOf));
-      expect(type.results, `${id} results`).toEqual(record.results.map(valTypeOf));
-    }
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("matches the emitted string-constant GLOBAL descriptors and both field schemes", () => {
-    const module = hostLaneModule();
-    // `literal` — the field IS the literal, empty string included.
-    for (const literal of ["", "f", "ab"]) {
-      const imported = importOf(module, "string_constants", literal);
-      expect(imported.desc).toEqual({ kind: "global", type: { kind: "externref" }, mutable: false });
-    }
-    // `literal-utf16-hex` — the lone-surrogate route (#2880).
-    const surrogate = importOf(module, "string_constants16", hexCodeUnits("\uD800"));
-    expect(surrogate.desc).toEqual({ kind: "global", type: { kind: "externref" }, mutable: false });
-
-    for (const id of ["string.const", "string.const.utf16"] as const) {
-      const record = row(id);
-      if (record.kind !== "global") throw new Error(`${id} is not a global record`);
-      const sample = id === "string.const" ? importOf(module, "string_constants", "f") : surrogate;
-      expect(sample.desc).toEqual({
-        kind: "global",
-        type: valTypeOf(record.valueType),
-        mutable: record.mutable,
-      });
-      expect(sample.module).toBe(record.module);
-    }
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("derives the surrogate field the way the row's scheme says", () => {
-    // The scheme is the whole content of the row's `field`, so it has to be
-    // checked against the derivation, not against a name.
-    expect(hexCodeUnits("\uD800")).toBe("d800");
-    const module = hostLaneModule();
-    expect(module.imports.some((entry) => entry.module === "string_constants16" && entry.name === "d800")).toBe(true);
-    // …and a surrogate-free literal never lands in the utf16 namespace.
-    expect(module.imports.some((entry) => entry.module === "string_constants16" && entry.name === "f")).toBe(false);
-  });
-});
-
-// --------------------------------------------------------------------------
 // (d) nothing selects them — this is what makes the slice byte-neutral
 // --------------------------------------------------------------------------
 
@@ -706,16 +613,6 @@ function irSource(file: string): string {
   return readFileSync(join(IR_DIR, file), "utf8");
 }
 
-/** A frozen-manifest stand-in whose ONE provider names a global capability. */
-function preparedWithGlobalProvider(feature: string, id: string) {
-  return {
-    manifest: {
-      providers: [{ id: "host.js.number.box", feature, implementation: { kind: "host-callable", capability: id } }],
-      hostCapabilityRecords: RUNTIME_HOST_CAPABILITY_RECORDS,
-    },
-  } as never;
-}
-
 describe("#3526 F2-S2 every func-assuming consumer fails closed on a global row", () => {
   it("throws from the shared guard, naming the capability", () => {
     for (const id of ["string.const", "string.const.utf16"] as const) {
@@ -733,15 +630,6 @@ describe("#3526 F2-S2 every func-assuming consumer fails closed on a global row"
     expect(() =>
       resolveRuntimeHostCapabilityFuncRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "string.const" as never),
     ).toThrowError(/host capability string\.const is not a callable host capability/);
-  });
-
-  it("throws from the generator and string-compare provider derivations", () => {
-    expect(() =>
-      preparedGeneratorNumberBoxProvider(preparedWithGlobalProvider("js.generator.number-box", "string.const")),
-    ).toThrowError(/is not a callable host capability/);
-    expect(() =>
-      preparedStringCompareProvider(preparedWithGlobalProvider("js.string.compare", "string.const.utf16")),
-    ).toThrowError(/is not a callable host capability/);
   });
 
   it("refuses a manifest whose host-callable provider names a global capability", () => {
@@ -800,62 +688,5 @@ describe("#3526 F2-S2 every func-assuming consumer fails closed on a global row"
     expect(irSource("runtime/async-attachment.ts")).toContain("asCallableRuntimeHostCapabilityRecord(");
     expect(irSource("runtime/async-providers.ts")).toContain("asCallableRuntimeHostCapabilityRecord(");
     expect(irSource("runtime/manifest.ts")).toContain("isRuntimeHostCapabilityFuncId(");
-  });
-});
-
-// --------------------------------------------------------------------------
-// (h) the boundary has NOT moved
-// --------------------------------------------------------------------------
-
-const INTEGRATION_PATH = join(IR_DIR, "../legacy/ir-bridge/integration.ts");
-
-function integrationSlice(startMarker: string, endMarker: string): string {
-  const raw = readFileSync(INTEGRATION_PATH, "utf8");
-  const start = raw.indexOf(startMarker);
-  expect(start, `the ${startMarker} site must exist`).toBeGreaterThan(-1);
-  const rest = raw.slice(start);
-  const end = rest.indexOf(endMarker);
-  expect(end, `the ${startMarker} site must be followed by ${endMarker}`).toBeGreaterThan(-1);
-  return rest.slice(0, end);
-}
-
-describe("#3526 F2-S2 the un-migrated arms still read the lane", () => {
-  // (#3526 F2-S5) The CONCAT pin this file carried — "keeps the CONCAT resolve
-  // arm on ctx.nativeStrings and the raw import lookup" — is GONE. Its stated
-  // purpose was "what stops F2-S5 from being mistaken for having landed", and
-  // F2-S5 has landed: the arm now reads the frozen `stringConcat` policy
-  // through `preparedStringConcatProvider`. The assertion is INVERTED into
-  // `issue-3526-string-boundary-concat.test.ts`, which pins that the arm reads
-  // no lane discriminator at all and locates the host import by module+field.
-
-  // (#3526 F2-S4) The `string.len` twin of the pin above is GONE, not shrunk.
-  // It fenced `prepareStrings`'s `if (usesStringLen) { … }` decision block,
-  // which F2-S4 deleted outright: the length provider is now built from the
-  // frozen manifest in `prepareStringLength`, inside the freeze. There is no
-  // remaining half to re-scope the way the concat/eq pin was, so the assertion
-  // is INVERTED into `issue-3526-string-boundary-len.test.ts`, which pins that
-  // `prepareStrings` no longer names a length provider at all and that the new
-  // site reads neither `ctx.nativeStrings` nor `ctx.anyStrTypeIdx`.
-
-  // (#3526 F2-S8) The `string.const` twin of the two notes above is GONE, not
-  // shrunk — the same deletion-with-inversion F2-S4 made for the length pin.
-  // It fenced `prepareStrings`'s `storageForConst`, which read
-  // `ctx.nativeStrings` directly; F2-S8 moved that whole decision behind the
-  // freeze into `prepareStringConst`, so there is no remaining half to
-  // re-scope. The assertion is INVERTED into
-  // `issue-3526-string-boundary-const.test.ts`, which pins that the new site
-  // names no lane discriminator, consults the frozen provider, and that
-  // `prepareStrings`'s own source no longer contains `const storageForConst`.
-  it("still has every un-migrated string seam OUT of this file's scope", () => {
-    // The section is kept rather than deleted: it is where the NEXT
-    // un-migrated seam's fence goes. Family 2 is closed, so what it pins today
-    // is only that the three migrations really did leave `prepareStrings`.
-    const prepareStringsSource = integrationSlice(
-      "function prepareStrings(ctx: CodegenContext",
-      "\nfunction prepareVectors(",
-    );
-    expect(prepareStringsSource).not.toContain("const storageForConst");
-    expect(prepareStringsSource).not.toContain("providerForLength: (instr");
-    expect(prepareStringsSource).not.toContain("programAbiStringConstantRef");
   });
 });

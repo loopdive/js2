@@ -8,6 +8,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
@@ -258,7 +259,7 @@ const namedCapture =
       return [
         writeSlot(at.reached, next),
         realmCall("js.object.string-substring", [at.template, start, close], name),
-        realmCall("js.object.get", [groups, name, groups], value),
+        objectOperation(b, "get", [groups, name, groups], value),
         ...captureText(b, instr, value, r),
       ];
     };

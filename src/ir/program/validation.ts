@@ -25,10 +25,11 @@ import { irBindingKey } from "../core/declared-types.js";
 import { functionContents } from "../analysis/function-contents.js";
 import { forEachNestedBuffer } from "../core/nodes.js";
 import type { IrDeclaredSignature } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { containsDynamic, type IrType } from "../core/types.js";
 import { ProgramAbiMap } from "./abi.js";
 import { callablePlanAbiMismatch, preparedIrProgramCallableResults } from "./callable-results.js";
 import {
+  sameSignature,
   preparedIrCallableSignature,
   preparedIrClassLayoutKey,
   preparedIrDataKey,
@@ -46,7 +47,6 @@ import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { HELD_GLOBALS } from "./builtin-prototype-keys.js";
-import { containsDynamic } from "./dynamic-carrier-types.js";
 import {
   prepareIrProgramRuntimeCallables,
   preparedIrRuntimeAbiAnchor,
@@ -73,7 +73,7 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
     invocation.target !== "standalone" ||
     invocation.kind === "called" ||
     new Set(keys.map(({ name }) => name)).size !== keys.length ||
-    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    keys.some(({ name, state }) => !name || !["stored", "fixed", "declared", "undetermined"].includes(state)) ||
     storedKeys.length !== stored.size ||
     storedKeys.some(({ name }) => !stored.has(name))
   );
@@ -90,18 +90,6 @@ const invalidGlobalNames = ({
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
-}
-
-function sameSignature(
-  left: { readonly params: readonly string[]; readonly results: readonly string[] },
-  right: { readonly params: readonly string[]; readonly results: readonly string[] },
-): boolean {
-  return (
-    left.params.length === right.params.length &&
-    left.results.length === right.results.length &&
-    left.params.every((value, index) => value === right.params[index]) &&
-    left.results.every((value, index) => value === right.results[index])
-  );
 }
 
 function validateEntry(entry: PreparedIrAbiEntry, entries: ReadonlyMap<string, PreparedIrAbiEntry>): void {

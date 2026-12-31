@@ -5,7 +5,7 @@
 // The seam between IR-lowering *intent* (`src/ir/lower.ts` decides "read
 // field N of this object", "build a closure cell", "box a scalar") and the
 // concrete *ops* a backend emits ("WasmGC: struct.get typeIdx fieldIdx" vs
-// "linear: i32.load offset" vs "bytecode: OP_GETFIELD slot").
+// "linear: i32.load offset").
 //
 // This generalises the pattern `lower.ts` already shipped for strings:
 // `resolver.emitStringConst()` / `emitStringConcat()` / `emitStringEquals()`
@@ -35,9 +35,7 @@
 // existing `emit*` resolver methods.
 //
 // The `out: Instr[]` sink is WasmGC/linear-shaped (both backends share the
-// `Instr` union -- see codegen-axes "types.ts stays shared"). It does NOT fit
-// bytecode (`number[]`); #1715 generalises the sink to reach a stack-VM. That
-// generalisation is the #1715 deliverable, not a Phase-1 blocker.
+// `Instr` union -- see codegen-axes "types.ts stays shared").
 
 import type { IrBackendKind } from "./legality.js";
 import type { IrMemoryInstr } from "../core/nodes.js";
@@ -54,19 +52,10 @@ import type {
   IrUnionLowering,
   IrVecLayout,
   IrVecLowering,
-  LinearVecLowering,
 } from "./handles.js";
 import type { StringBackendEmitter } from "./string-contract.js";
 import type { WordOperation as BackendI32BitwiseOp } from "../core/number-operators.js";
 export type { BackendI32BitwiseOp };
-
-// #1714: the vec primitives accept either backend's vec-layout handle. WasmGc
-// uses IrVecLayout (typeIdx-based); Linear uses LinearVecLowering
-// (offset-based). Each emitter narrows to its own shape. This is the
-// "widen to a handle union" option from the #1713 spec section 7.
-type VecLayout = IrVecLayout | LinearVecLowering;
-/** (#9480) A bare array takes no change. */
-type MutableVecLayout = IrVecLowering | LinearVecLowering;
 
 /**
  * Backend-neutral scalar operations used while expanding composite JS
@@ -74,9 +63,7 @@ type MutableVecLayout = IrVecLowering | LinearVecLowering;
  * them for a multi-step lowering without leaking raw Wasm into a non-Wasm
  * sink, while each backend still chooses its native typed representation.
  */
-export type BackendScalarConstType = "i32" | "f64";
 export type BackendNumericConversionOp =
-  | "i32.trunc_sat_f64_u"
   | "f32.demote_f64"
   | "f64.convert_i32_s"
   | "f64.convert_i32_u"
@@ -85,7 +72,7 @@ export type BackendNumericConversionOp =
 /**
  * #1584: the trait is generic over its SINK type `S`. `NeutralEmitter` /
  * `LinearEmitter` use `S = LoweredInstr[]` (the default — every pre-#1584 caller is
- * unchanged). `BytecodeEmitter` uses `S = BytecodeSink` (a flat opcode stream).
+ * unchanged).
  * The sink abstraction is the ONE representation-specific seam the #1715 finding
  * identified; this generic parameter realizes it.
  *
@@ -95,9 +82,7 @@ export type BackendNumericConversionOp =
  *    (it builds each arm into its own sink, then hands both to `emitIf`).
  *  - `pushRaw(out, instr)` — the raw-`Instr` escape hatch (#1584 contract
  *    §0a-1). `lower.ts` still has ~119 inline pushes for op families not yet
- *    migrated behind the trait. On WasmGC these append to the `Instr[]`; on the
- *    bytecode sink they hit an unrealized op family and throw (the
- *    not-yet-migrated boundary, surfaced loudly). As each family migrates
+ *    migrated behind the trait. These append to the `Instr[]`. As each family migrates
  *    (§2a), its sites move from `pushRaw` to a typed primitive.
  */
 export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter<S> {
@@ -115,22 +100,29 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * when the IR result type is f64 (that is an IR-result-type coercion, not
    * a backend op, so it stays in lower.ts).
    */
-  emitVecLen(layout: VecLayout, out: S): void;
+  emitVecLen(layout: IrVecLayout, out: S): void;
   /**
    * vec ref on stack -> data-region handle. WasmGC leaves a `(ref $arr)`;
    * a linear backend would leave an `i32` base pointer. Both feed
    * `emitElemGet`, which closes the abstraction so `lower.ts` never reasons
    * about what is on the stack between the two calls.
    */
-  emitVecDataPtr(layout: VecLayout, out: S): void;
+  emitVecDataPtr(layout: IrVecLayout, out: S): void;
   /** data-region handle + i32 index on stack -> element value. `inBounds`: see `IrVecAccess`. */
-  emitElemGet(layout: VecLayout, out: S, inBounds?: true): void;
+  emitElemGet(layout: IrVecLayout, out: S, inBounds?: true): void;
   /**
    * data-region handle + i32 index + element value on stack -> in-place store.
    * `valueScratchLocal` is an element-typed local available to backends whose
    * address calculation must temporarily move the topmost value.
    */
-  emitElemSet(layout: MutableVecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
+  emitElemSet(layout: IrVecLowering, valueScratchLocal: number, out: S, inBounds?: true): void;
+  /**
+   * (#8495) As `emitElemGet`, but it reads as many elements from the index on as a `v128` holds. A backend that has no
+   * instruction for that has neither method.
+   */
+  emitLanesGet?(layout: IrVecLayout, out: S): void;
+  /** data-region handle + i32 index + `v128` on stack -> in-place store of all its elements. */
+  emitLanesSet?(layout: IrVecLayout, out: S): void;
   /**
    * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
    * without number buffers has neither method.
@@ -138,12 +130,16 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferGet?(array: number, packed: boolean, out: S): void;
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
+  /** (#10016) The array of a number buffer + i32 index + element value + i32 count on stack -> all elements stored. */
+  emitBufferFill?(array: number, out: S): void;
+  /** (#10016) The array and i32 index of the target + the ones of the source + i32 count on stack -> elements copied. */
+  emitBufferCopy?(array: number, source: number, out: S): void;
   /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
   emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
   /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
   emitMemory?(instr: IrMemoryInstr, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
-  emitVecSetLength(layout: MutableVecLayout, out: S): void;
+  emitVecSetLength(layout: IrVecLowering, out: S): void;
   /**
    * #1804 — N element values on the stack (e0 deepest … eN top) -> a fully
    * built vec ref. When `capacity === N`, WasmGC uses `array.new_fixed`;
@@ -154,7 +150,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * allocated lazily by `lower.ts`. A bare array needs none.
    */
   emitVecNewFixed(
-    layout: VecLayout,
+    layout: IrVecLayout,
     count: number,
     capacity: number,
     dataScratchLocal: number | undefined,
@@ -170,7 +166,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   /** Pass-through unary op. */
   emitUnary(op: IrUnop, out: S): void;
   /** Scalar literal used by a backend-neutral composite lowering. */
-  emitScalarConst(type: BackendScalarConstType, value: number, out: S): void;
+  emitI32Const(value: number, out: S): void;
   /** Numeric conversion used by a backend-neutral composite lowering. */
   emitNumericConversion(op: BackendNumericConversionOp, out: S): void;
   /** Native 32-bit bitwise operation; operands are already in the i32 domain. */
@@ -194,11 +190,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // The structured `block` / `loop` wrappers. The caller (real `lower.ts`)
   // pre-lowers the wrapped region into its own sink (via `newSink()`), embedding
   // any `br` / `br_if` whose `depth` counts block/loop nesting outward (De Bruijn).
-  // Neutral realizes them as `{op:"block",body}` / `{op:"loop",body}`. Bytecode realizes them by splicing
-  // `body` and resolving its pending `br`/`br_if` jumps to `JZ`/`JNZ`/`JMP` with
-  // backpatched targets (block ⇒ forward exit label, loop ⇒ backward header
-  // label), exactly as `emitIf` already lowers structured `if` (issue §1c/§2a:
-  // "loop / block / br_if … lowered to JZ/JNZ/JMP + backpatch labels").
+  // Neutral realizes them as `{op:"block",body}` / `{op:"loop",body}`.
   /** Wrap `body` in a structured block; `body` was built via `newSink()`. */
   emitBlock(blockType: BlockType, body: S, out: S): void;
   /** Wrap `body` in a structured loop; `body` was built via `newSink()`. */
@@ -216,7 +208,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
 
   // ---- ref-coercion / null family — MIGRATED behind the trait (#2953) ----
   // Typed nulls and reference casts are representation operations: WasmGC
-  // uses the nullable heap-type op family, while a linear or bytecode backend
+  // uses the nullable heap-type op family, while a linear backend
   // needs its own sentinel/tag representation. The caller owns operand
   // evaluation and passes either an abstract IrType or an already-resolved
   // runtime type handle; the emitter owns the terminal coercion sequence.
@@ -232,8 +224,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // ---- function-reference family — MIGRATED behind the trait (#2953) ------
   // The caller resolves the lifted function handle and owns its position in
   // the closure-construction operand order. The backend owns how that handle
-  // becomes a first-class callable value (WasmGC: ref.func; linear/bytecode:
-  // table or VM-callable handle once those representations land).
+  // becomes a first-class callable value (WasmGC: ref.func; linear:
+  // table handle once that representation lands).
   /** Materialize compiled function `funcIdx` as a first-class callable value. */
   emitFuncRef(funcIdx: number, out: S): void;
 
@@ -263,7 +255,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   /** (#3673/#4241) Optional: push the closure HEADER operands — declared arity
    *  and the `$bag` expando slot — between the lifted-func reference and the
    *  capture values. Only backends whose closure layout carries that header
-   *  (WasmGC root-wrapper hierarchy) implement this; bytecode/linear closures
+   *  (WasmGC root-wrapper hierarchy) implement this; linear closures
    *  have their own representation. */
   emitClosureArityOperand?(arity: number, out: S): void;
   /** closure ref on the stack -> its abstract funcref field. */
@@ -274,8 +266,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // ---- (a1) call family — MIGRATED behind the trait (#1584 §2a) -----------
   // The first op-family to move from inline `lower.ts` pushes to typed trait
   // primitives. Neutral realizes them as `{op:"call"}` / `{op:"function.call"}`,
-  // Linear only the first; Bytecode realizes `OP.CALL` / `OP.CALL_REF`. Generic
-  // over the sink `S` (the a0-tail seam) so both backends drive the same arms.
+  // Linear only the first.
   /** Direct call to compiled function `funcIdx`. Args already on the stack. */
   emitCall(funcIdx: number, out: S, prototypeMethod?: string): void;
   /** Indirect call through a typed funcref already on the stack. */
@@ -284,8 +275,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // ---- (a2) struct/object family — MIGRATED behind the trait (#1584 §2a) ---
   // The object struct ops (object.new / object.get / object.set). Neutral
   // realizes them as `{op:"record.new"}` / `{op:"record.get"}` /
-  // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
-  // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
+  // `{op:"record.set"}`.
   /** Allocate an aggregate from `fieldCount` values already on the stack
    * (canonical field order, field0 deepest); leaves the new struct ref.
    * (#9205) `isTemporary`: nothing reaches it any more when the function ends. */
@@ -300,9 +290,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // pre-lowers the try/catch/finally regions into their own sinks (via
   // `newSink()`), exactly as it builds the WasmGC `try`'s body/catch/catchAll as
   // separate `Instr[]`. Neutral realizes them (`{op:"throw"}` /
-  // `{op:"try",body,catches,catchAll}` / `{op:"rethrow"}`); Bytecode realizes
-  // `OP.THROW` / `OP.TRY_START`+`TRY_END` + an `exceptionTable` sink field
-  // (issue §1c/§2a). Finally semantics are compiled away in `lower.ts` (inlined
+  // `{op:"try",body,catches,catchAll}` / `{op:"rethrow"}`). Finally semantics are compiled away in `lower.ts` (inlined
   // on every exit path + an inner try/catch_all+rethrow), so neither backend
   // needs a finally concept — both only see throw/try/catch_all/rethrow.
   /** Throw the exception value already on the stack via the `__exn` tag. */
@@ -319,9 +307,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // Mutable closure-capture cells (`struct (field $value (mut T))`). Neutral
   // realizes them as `{op:"record.new"}` / `{op:"record.get"}` / `{op:"record.set"}`
   // over the cell's type and field. A ref-cell is structurally a 1-field mutable struct, so
-  // a future bytecode/linear wiring mirrors the (a2) struct family
-  // (STRUCT_NEW fieldCount=1 / STRUCT_GET|SET fieldIdx=0); until then those
-  // backends fail loudly, exactly like the other not-yet-wired families.
+  // a future linear wiring mirrors the (a2) struct family; until then that
+  // backend fails loudly, exactly like the other not-yet-wired families.
   /** value on the stack -> a new ref-cell holding it. */
   emitRefCellNew(layout: IrRefCellLowering, out: S): void;
   /** cell ref on the stack -> the cell's stored value. */

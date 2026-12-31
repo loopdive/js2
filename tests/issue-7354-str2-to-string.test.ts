@@ -6,8 +6,6 @@
 // to the one native formatter binding (`number-to-string-target.ts`).
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -39,12 +37,8 @@ afterEach(async () => {
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
-async function run(source: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
-  const result = await compile(source, options());
+async function run(source: string, goal: Partial<Test262CompileOptions> = {}): Promise<"returned" | "threw"> {
+  const result = await compile(source, { ...options(), ...goal });
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -169,15 +163,16 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
         'var g = globalThis;\nvar s = String("a");\nvar t = g;',
         'identifier "globalThis" is not in scope',
       ],
-      [
-        "the script's own function String",
-        'function String(v) { return "x"; }\nvar s = String("a");',
-        'direct call to "String" has no exact AST-site plan',
-      ],
     ],
     (row) => row[0] === "a read of globalThis",
   )("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source)).toContain(expected);
+  });
+
+  it("calls the script's own function String", async () => {
+    const source = 'function String(v) { return "x"; }\nif (String("a") !== "x" || `${1}` !== "1") throw 1;';
+    const script = { scriptGoal: true, inferModuleStrictArguments: false, skipSemanticDiagnostics: true };
+    expect(await run(source, script)).toBe("returned");
   });
 
   it("loses the plan when another script declares String", async () => {

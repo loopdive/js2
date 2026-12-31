@@ -184,11 +184,25 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
   });
 
   it.each([
-    ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + 2]() { return this.v; } }`],
+    [
+      "a field that holds a function",
+      `class A { n = () => 2; constructor(v) { this.v = v; } get2() { return this.v + this.n(); } }`,
+    ],
+    [
+      "a test for a private name",
+      `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return #n in this; } }`,
+    ],
+    ["a computed name", `class A { constructor(v) { this.v = v; } ["get" + String(2)]() { return this.v; } }`],
     ["new.target", `class A { constructor(v) { this.v = v; this.t = new.target === A; } get2() { return this.t; } }`],
     ["arguments", `class A { constructor(v) { this.v = arguments.length; } get2() { return this.v; } }`],
-    ["a pattern", `class A { constructor({ length }) { this.v = length; } get2() { return this.v; } }`],
-    ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
+    [
+      "a default that makes a function",
+      `class A { constructor(v, f = () => v) { this.v = f(); } get2() { return this.v; } }`,
+    ],
+    [
+      "a pattern with a default",
+      `class A { constructor({ length = 1 }) { this.v = length; } get2() { return this.v; } }`,
+    ],
     ["no constructor", `class A { get2() { return 2; } }`],
     [
       "another object from the constructor",
@@ -199,11 +213,13 @@ describe("#9425 what a struct cannot promise", { timeout: 240_000 }, () => {
   );
 
   it.each([
-    ["a field", `class A { n = 2; constructor(v) { this.v = v; } get2() { return this.v + this.n; } }`],
-    ["an accessor", `class A { constructor(v) { this.v = v; } get w() { return this.v; } get2() { return this.w; } }`],
-    ["a private field", `class A { #n; constructor(v) { this.#n = v; this.v = v; } get2() { return this.#n; } }`],
+    // (#9664) The read does not look at `this`.
     ["super", `class A { constructor(v) { this.v = v; } get2() { return typeof super.toString + this.v; } }`],
-    ["a default value", `class A { constructor(v = 3) { this.v = v; } get2() { return this.v; } }`],
+    ["a class expression", `var A = class { constructor(v) { this.v = v; } get2() { return this.v; } };`],
+    [
+      "a setter that makes a function",
+      `class A { constructor(v) { this.v = v; } set w(v) { this.v = (function () { return v; })(); } get2() { this.w = 5; return this.v; } }`,
+    ],
   ])("give a class with %s a struct all the same", (_, source) =>
     agrees(`${source} function test() { return [new A("abc").get2(), new A(1).get2()].join(); }`, ["A"]),
   );

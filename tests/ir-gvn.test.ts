@@ -16,7 +16,6 @@
 // differ from the correct one iff the merge actually fired on the executed
 // path.
 import { afterEach, describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -33,7 +32,7 @@ async function run(
   // including "undefined", reads as OFF.
   process.env.JS2WASM_IR_GVN = gvnMode;
   try {
-    const r = await compile(source, { nativeStrings: true, experimentalIR: true });
+    const r = await compile(source, { nativeStrings: true });
     if (!r.success) throw new Error(`compile failed:\n${r.errors.map((e) => e.message).join("\n")}`);
     const { instance } = await WebAssembly.instantiate(r.binary, buildImports(r.imports, undefined, r.stringPool));
     return (instance.exports[fnName] as (...a: unknown[]) => unknown)(...args);

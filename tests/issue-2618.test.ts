@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // #2618 — Proxy (host) apply/construct call path, slice 1: START-timing + the
 // callable-target [[ProxyTarget]] wrap.

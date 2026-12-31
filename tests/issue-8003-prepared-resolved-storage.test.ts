@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -68,15 +68,21 @@ it("reuses ordinary storage while preserving virtual indices, closure properties
     runnerOptions(),
     freshRealmOut,
   );
-  const mod = emission.mock.calls.at(-1)?.[0];
+  const mod = lastEmitted(emission);
   if (!mod) throw new Error("Missing Wasm emission");
   expect(mod.imports).toEqual([]);
   observe(structuredClone(mod));
 }, 180_000);
 
-it("preserves the named abort before inheriting a hidden property", async () => {
-  const src = access + 'Object.prototype.compile = 9; var s = new String("x"); var f = read(/a/, "compile");';
-  expect(await abortsAtRunTime(src, runnerOptions(), undefined, (body) => runInNewContext(body, {}))).toContain(
-    "%RegExp.prototype%",
-  );
-}, 180_000);
+it(
+  "reads the RegExp method behind a changed Object.prototype",
+  () =>
+    agreesWithNode(
+      access +
+        'Object.prototype.compile = 9; var s = new String("x"); var out = typeof read(/a/, "compile") + read(s, "compile");',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180_000,
+);

@@ -9,6 +9,7 @@ import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint
 import { hostError } from "./thrown-value.js";
 import { type TextTransfer, textTransfer } from "./value-bridge-text.js";
 import {
+  ABSENT_PREFIX,
   isValueBridgeName,
   RUN_JOBS,
   TYPED_ARRAY_NAMES,
@@ -22,6 +23,24 @@ import {
 type Exports = Record<string, any>;
 type Handle = unknown;
 
+// A buffer can belong to several views. Keep its private copy separate from the public objects of this call.
+class Copies<K, BufferCopy> extends Map<K, unknown> {
+  private buffers?: Map<K, BufferCopy>;
+
+  buffer(key: K, copy: () => BufferCopy): BufferCopy {
+    const buffers = (this.buffers ??= new Map());
+    if (!buffers.has(key)) buffers.set(key, copy());
+    return buffers.get(key)!;
+  }
+}
+// Transfer bit patterns, including the payload of a NaN. Both ends can use words on an aligned buffer.
+function storage(buffer: ArrayBufferLike) {
+  return buffer.byteLength % 4 ? new Uint8Array(buffer) : new Uint32Array(buffer);
+}
+
+type Inputs = Copies<object, Handle>;
+type Outputs = Copies<Handle, ArrayBuffer>;
+
 interface PendingPromise {
   readonly state: Handle;
   readonly resolve: (value: unknown) => void;
@@ -32,14 +51,17 @@ function typeName(value: unknown): string {
   return typeof value === "object" ? Object.prototype.toString.call(value).slice(8, -1) : typeof value;
 }
 
-/** Gives a result, or what a promise resolves to, the typed array type its export declares. */
+/**
+ * Gives a result, or what a promise resolves to, the typed array type its export declares, where the engine has it: Node
+ * 22 lacks `Float16Array`.
+ */
 function asTypedArray(value: unknown, name: string): unknown {
   if (value instanceof Promise) return value.then((settled) => asTypedArray(settled, name));
-  return Array.isArray(value) ? (globalThis as Exports)[name].from(value) : value;
+  return Array.isArray(value) ? ((globalThis as Exports)[name]?.from(value) ?? value) : value;
 }
 
-/** Without trailing `undefined`s, which ask for the same as leaving the arguments out. */
-function passedCount(args: readonly unknown[]): number {
+/** Only the typed scalar ABI encodes an optional trailing `undefined` as omission. */
+function scalarCount(args: readonly unknown[]): number {
   let count = args.length;
   while (count > 0 && args[count - 1] === undefined) count--;
   return count;
@@ -56,6 +78,11 @@ export function settleAfterCall(exports: Exports): void {
 
 class ValueBridge {
   private pending: PendingPromise[] = [];
+
+  private pollQueued = false;
+
+  // One past the largest live watch handle in modules with a numbered value table.
+  private retained = 0;
 
   private depth = 0;
 
@@ -102,17 +129,17 @@ class ValueBridge {
   }
 
   private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
-    const seen = new Map<object, Handle>();
+    const seen = new Copies<object, Handle>();
     const params: Handle[] = [];
     const slots = wrapper.length - 1;
     const restAt = hasRest ? slots - 1 : slots;
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = this.run(wrapper, count, ...params);
+    // The values in padded slots cannot distinguish a missing argument from an explicit undefined.
+    const handle = this.run(wrapper, args.length, ...params);
     const threw = this.invoke("take_threw") === 1;
-    const value = this.toHost(handle, new Map());
+    const value = this.toHost(handle, new Copies());
     this.checkpoint();
     if (threw) throw value;
     return value;
@@ -133,7 +160,7 @@ class ValueBridge {
 
   /** The typed form: only strings need carrying, every other argument crosses as it is. */
   callScalar(wrapper: Function, types: string, args: readonly unknown[]): unknown {
-    const count = passedCount(args);
+    const count = scalarCount(args);
     const params = Array.from(types.slice(0, -1), (type, index) => {
       const omitted = index >= count && type === type.toUpperCase();
       if (type.toLowerCase() !== "s") return omitted ? 0 : args[index];
@@ -148,7 +175,12 @@ class ValueBridge {
     return types.endsWith("b") ? result !== 0 : result;
   }
 
-  private toModule(value: unknown, seen: Map<object, Handle>): Handle {
+  private text(value: string): Handle {
+    this.texts.write(value);
+    return this.invoke("text_end");
+  }
+
+  private toModule(value: unknown, seen: Inputs): Handle {
     switch (typeof value) {
       case "undefined":
         return this.invoke("from_undefined");
@@ -157,8 +189,7 @@ class ValueBridge {
       case "boolean":
         return this.invoke("from_boolean", value ? 1 : 0);
       case "string":
-        this.texts.write(value);
-        return this.invoke("text_end");
+        return this.text(value);
       case "bigint":
         this.texts.write(String(value));
         return this.build("bigint", value);
@@ -169,30 +200,68 @@ class ValueBridge {
     }
   }
 
-  private objectToModule(value: object, seen: Map<object, Handle>): Handle {
+  private inputView(value: ArrayBufferView, seen: Inputs): Handle {
+    const name = TYPED_ARRAY_NAMES.find((candidate) => {
+      const ctor = (globalThis as Exports)[candidate];
+      return ctor && value instanceof ctor;
+    });
+    const elements = value as unknown as ArrayLike<number | bigint>;
+    const view = this.helper(`view_${name}`);
+    if (view) {
+      const copied = seen.buffer(value.buffer, () => {
+        const data = storage(value.buffer);
+        const copy = this.invoke("new_bytes", data.byteLength);
+        const put = this.helper("put_bits")!;
+        for (let i = 0; i < data.length; i++) put(copy, i, data[i]);
+        return copy;
+      });
+      return view(copied, value.byteOffset, elements.length);
+    }
+    // Older modules accept only the elements of a view.
+    const array = this.build(`new_${name}`, value, elements.length);
+    for (let index = 0; index < elements.length; index++) {
+      const element = elements[index]!;
+      this.invoke(`put_${name}`, array, index, typeof element === "bigint" ? this.toModule(element, seen) : element);
+    }
+    return array;
+  }
+
+  private objectToModule(value: object, seen: Inputs): Handle {
     const remember = (handle: Handle): Handle => {
       seen.set(value, handle);
       return handle;
     };
     if (Array.isArray(value)) {
       const array = remember(this.invoke("array"));
-      for (let index = 0; index < value.length; index++) this.invoke("push", array, this.toModule(value[index], seen));
+      // Copy own indexed values once, not named properties, descriptors or the source prototype.
+      // An older module only knows how to append values. A new one can skip a whole gap per call.
+      const gap = this.helper("array_gap");
+      const length = value.length;
+      let next = 0;
+      for (let index = 0; index < length; index++) {
+        if (gap && !Object.hasOwn(value, index)) continue;
+        if (next !== index) gap!(array, index);
+        this.invoke("push", array, this.toModule(value[index], seen));
+        next = index + 1;
+      }
+      if (next !== length) gap!(array, length);
       return array;
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      const name = TYPED_ARRAY_NAMES.find((candidate) => value instanceof globalThis[candidate])!;
-      const elements = value as unknown as ArrayLike<number | bigint>;
-      const array = remember(this.build(`new_${name}`, value, elements.length));
-      for (let index = 0; index < elements.length; index++) {
-        const element = elements[index]!;
-        this.invoke(`put_${name}`, array, index, typeof element === "bigint" ? this.toModule(element, seen) : element);
-      }
-      return array;
+      return remember(this.inputView(value, seen));
     }
     if (value instanceof Date) return remember(this.build("date", value, value.getTime()));
     if (value instanceof RegExp) {
-      const [source, flags] = [this.toModule(value.source, seen), this.toModule(value.flags, seen)];
-      return remember(this.build("regexp", value, source, flags));
+      const [source, flags] = [this.text(value.source), this.text(value.flags)];
+      const pattern = remember(this.build("regexp", value, source, flags));
+      if (!Object.is(value.lastIndex, 0)) {
+        const index = this.toModule(value.lastIndex, seen);
+        const setIndex = this.helper("regexp_index");
+        if (setIndex) setIndex(pattern, index);
+        // Earlier bridges used ordinary assignment, which works on the existing lastIndex property.
+        else this.invoke("set", pattern, this.text("lastIndex"), index);
+      }
+      return pattern;
     }
     if (value instanceof Map) {
       const map = remember(this.build("map", value));
@@ -210,18 +279,18 @@ class ValueBridge {
     }
     const object = remember(this.invoke("object"));
     for (const key of Object.keys(value)) {
-      this.invoke("set", object, this.toModule(key, seen), this.toModule((value as Exports)[key], seen));
+      this.invoke("set", object, this.text(key), this.toModule((value as Exports)[key], seen));
     }
     return object;
   }
 
-  private elements(handle: Handle, seen: Map<Handle, unknown>, into: unknown[] = []): unknown[] {
+  private elements(handle: Handle, seen: Outputs, into: unknown[] = []): unknown[] {
     const length = this.invoke("count", handle) as number;
     for (let index = 0; index < length; index++) into.push(this.toHost(this.invoke("at", handle, index), seen));
     return into;
   }
 
-  private toHost(handle: Handle, seen: Map<Handle, unknown>): unknown {
+  private toHost(handle: Handle, seen: Outputs): unknown {
     const kind = this.invoke("kind", handle) as number;
     switch (kind) {
       case K.undefined:
@@ -246,16 +315,26 @@ class ValueBridge {
     }
   }
 
-  private objectToHost(kind: number, handle: Handle, seen: Map<Handle, unknown>): unknown {
+  private objectToHost(kind: number, handle: Handle, seen: Outputs): unknown {
     const remember = <T>(value: T): T => {
       seen.set(handle, value);
       return value;
     };
     switch (kind) {
-      case K.array:
-        return this.elements(this.invoke("list", handle), seen, remember([]));
+      case K.array: {
+        const array = remember<unknown[]>([]);
+        const at = this.helper("array_at");
+        if (!at) return this.elements(this.invoke("list", handle), seen, array);
+        const length = this.invoke("count", handle);
+        for (let index = 0; index < length; index++) {
+          const child = at(handle, index);
+          if (child !== -1) array[index] = this.toHost(child, seen);
+        }
+        array.length = length;
+        return array;
+      }
       case K.bytes:
-        return remember(this.typedArray(handle, seen));
+        return remember(this.outputView(handle, seen));
       case K.map: {
         const map = remember(new Map());
         const entries = this.elements(this.invoke("map_entries", handle), seen);
@@ -269,10 +348,13 @@ class ValueBridge {
       }
       case K.date:
         return remember(new Date(this.invoke("date_time", handle)));
-      case K.regexp:
-        return remember(
+      case K.regexp: {
+        const pattern = remember(
           new RegExp(this.read(handle, "source", seen) as string, this.read(handle, "flags", seen) as string),
         );
+        pattern.lastIndex = this.read(handle, "lastIndex", seen) as number;
+        return pattern;
+      }
       case K.promise:
         return remember(this.promise(handle));
       case K.error:
@@ -282,16 +364,29 @@ class ValueBridge {
     }
   }
 
-  private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
+  private outputView(handle: Handle, seen: Outputs): unknown {
     const name = this.helper("view_name")?.(handle);
-    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.texts.read(name));
+    const type = name === undefined ? "Uint8Array" : this.texts.read(name);
+    const getBuffer = this.helper("view_buffer");
+    const construct = (globalThis as Exports)[type];
+    if (!getBuffer || !construct?.BYTES_PER_ELEMENT) return asTypedArray(this.elements(handle, seen), type);
+    const key = getBuffer(handle);
+    const buffer = seen.buffer(key, () => {
+      const source = this.invoke("view_bytes", key);
+      const copy = new ArrayBuffer(this.read(key, "byteLength", seen) as number);
+      const data = storage(copy);
+      const get = this.helper("read_bits")!;
+      for (let i = 0; i < data.length; i++) data[i] = get(source, i);
+      return copy;
+    });
+    return new construct(buffer, this.read(handle, "byteOffset", seen), this.invoke("count", handle));
   }
 
-  private read(handle: Handle, key: string, seen: Map<Handle, unknown>): unknown {
-    return this.toHost(this.invoke("get", handle, this.toModule(key, new Map())), seen);
+  private read(handle: Handle, key: string, seen: Outputs): unknown {
+    return this.toHost(this.invoke("get", handle, this.text(key)), seen);
   }
 
-  private properties<T extends object>(handle: Handle, target: T, seen: Map<Handle, unknown>): T {
+  private properties<T extends object>(handle: Handle, target: T, seen: Outputs): T {
     const keys = this.invoke("keys", handle);
     const count = this.invoke("count", keys) as number;
     for (let index = 0; index < count; index++) {
@@ -306,7 +401,7 @@ class ValueBridge {
     return target;
   }
 
-  private error(handle: Handle, remember: (value: Error) => Error, seen: Map<Handle, unknown>): Error {
+  private error(handle: Handle, remember: (value: Error) => Error, seen: Outputs): Error {
     const name = String(this.read(handle, "name", seen));
     const error = remember(hostError(name, this.read(handle, "message", seen) as string));
     return this.properties(handle, error, seen);
@@ -316,59 +411,77 @@ class ValueBridge {
   private promise(handle: Handle): Promise<unknown> {
     const state = this.invoke("watch", handle);
     return new Promise((resolve, reject) => {
-      this.pending.push({ state, resolve, reject });
+      this.keep({ state, resolve, reject });
     });
+  }
+
+  private keep(entry: PendingPromise): void {
+    this.pending.push(entry);
+    if (typeof entry.state === "number") this.retained = Math.max(this.retained, entry.state + 1);
   }
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
     const release = this.exports[VALUES_END];
     if (!release) return;
-    const kept = this.pending.map(({ state }) => (state as number) + 1);
-    release(Math.max(0, ...kept));
+    release(this.retained);
   }
 
   /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for; shows what was printed. */
   checkpoint(): void {
-    scheduleNativeMicrotaskCheckpoint(this.exports);
+    scheduleNativeMicrotaskCheckpoint(this.exports, this.afterDrain);
     const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
     printConsoleOutput(this.exports);
-    if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
+    if (!this.pending.length || this.pollQueued) return;
+    this.pollQueued = true;
+    queueMicrotask(() => {
+      this.pollQueued = false;
+      this.withValues(() => this.settle());
+    });
   }
+
+  // A native drain after the observation point can settle more watches.
+  // Empty drains must not each rescan the same open promises.
+  private readonly afterDrain = (): void => {
+    if (!this.pollQueued && this.pending.length) this.withValues(() => this.settle());
+  };
 
   private settle(): void {
     const waiting = this.pending;
     this.pending = [];
+    this.retained = 0;
+    let unresolved = 0;
     for (const entry of waiting) {
       const done = this.invoke("watch_done", entry.state) as number;
       if (done === 0) {
-        this.pending.push(entry);
+        this.keep(entry);
+        unresolved++;
         continue;
       }
       try {
-        const value = this.toHost(this.invoke("watch_value", entry.state), new Map());
+        const value = this.toHost(this.invoke("watch_value", entry.state), new Copies());
         (done === 1 ? entry.resolve : entry.reject)(value);
       } catch (error) {
         entry.reject(error);
       }
     }
     // A settled promise can hold another one, which nothing has looked at yet.
-    if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
+    if (this.pending.length > unresolved) this.checkpoint();
   }
 }
 
 /**
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
- * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
- * promise that an earlier call answered. Shows what the module printed so far, as `printing` says.
+ * the module's own exports. What a call of a remaining export returns has to go through `afterCall`: it may stand for
+ * `undefined`, and the call may have settled a promise that an earlier one answered. Shows what the module printed so far, as `printing` says.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
   printing?: PrintOptions,
-): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
+): { wrapped: Record<string, any>; remaining: string[]; afterCall: (name: string, result: unknown) => unknown } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
@@ -384,6 +497,10 @@ export function splitValueBridge(
   return {
     wrapped,
     remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)),
-    afterCall: () => bridge.checkpoint(),
+    afterCall(name, result) {
+      const isAbsent = Number.isNaN(result) && exports[ABSENT_PREFIX + name]?.() === 1;
+      bridge.checkpoint();
+      return isAbsent ? undefined : result;
+    },
   };
 }

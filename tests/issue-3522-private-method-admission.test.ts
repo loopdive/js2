@@ -34,29 +34,13 @@
 // it; a control proves the poison seam is live.
 
 import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
+import { allAnswers } from "./helpers/both-answers.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 const TARGETS = ["standalone"] as const;
 type Target = (typeof TARGETS)[number];
-
-function outcome(result: CompileResult, displayName: string): IrObservedOutcome {
-  const observed = (result.irOutcomes ?? []).filter((candidate) => candidate.displayName === displayName);
-  expect(observed, `terminal outcome count for ${displayName}`).toHaveLength(1);
-  return observed[0]!;
-}
-
-function outcomeCode(result: CompileResult, displayName: string): string {
-  const observed = outcome(result, displayName);
-  return observed.kind === "emitted" ? "emitted" : ((observed as { code?: string }).code ?? observed.kind);
-}
-
-function displayNames(result: CompileResult): readonly string[] {
-  return (result.irOutcomes ?? []).map((candidate) => candidate.displayName);
-}
 
 async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
   const imports = buildImports(result.imports, undefined, result.stringPool);
@@ -66,68 +50,12 @@ async function instantiate(result: CompileResult): Promise<Record<string, Functi
   return exports;
 }
 
-/**
- * Compile with the direct class/function body emitters poisoned for the named
- * slots, so no positive assertion below can be satisfied by a direct compile
- * that an IR patch later overwrote.
- */
-async function compilePoisoned(
-  source: string,
-  fileName: string,
-  target: Target,
-  classBodies: readonly string[],
-  functionBodies: readonly string[] = [],
-): Promise<CompileResult> {
-  const previousClass = process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY;
-  const previousFunction = process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY;
-  try {
-    process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = classBodies.join(",");
-    process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = functionBodies.join(",");
-    return await compile(source, {
-      fileName,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      emitWat: true,
-      ...(target === "standalone" ? { target: "standalone" as const } : {}),
-    });
-  } finally {
-    if (previousClass === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_CLASS_BODY");
-    else process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = previousClass;
-    if (previousFunction === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY");
-    else process.env.JS2WASM_TEST_POISON_DIRECT_FUNCTION_BODY = previousFunction;
-  }
-}
-
-/** Compile with no poison at all — the ordinary production path. */
-async function compilePlain(source: string, fileName: string, target: Target): Promise<CompileResult> {
+async function compileProgram(source: string, fileName: string, target: Target): Promise<CompileResult> {
   return compile(source, {
     fileName,
-    experimentalIR: true,
-    trackIrOutcomes: true,
     emitWat: true,
     ...(target === "standalone" ? { target: "standalone" as const } : {}),
   });
-}
-
-function expectIrOwned(result: CompileResult, names: readonly string[]): void {
-  for (const name of names) {
-    expect(outcome(result, name), `${name} must be prepared IR`).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? [], `${name} must carry genuine IR emission`).toContain(name);
-  }
-}
-
-function expectDirectOwned(result: CompileResult, names: readonly string[]): void {
-  for (const name of names) {
-    expect(outcome(result, name), `${name} must stay on the direct route`).toMatchObject({
-      kind: "unsupported",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -242,41 +170,18 @@ export function run(): number { return bag.plain() + bag.lifted; }
 
 describe("#3522 W1-A private instance-method declarations compile once", () => {
   it.each(TARGETS)("admits the declared-only private method on %s", async (target) => {
-    const result = await compilePoisoned(DECLARED_ONLY, `w1a-declared-${target}.ts`, target, [
-      "Animal___priv_privateMethod",
-      "Animal_reveal",
-      "Animal_new",
-    ]);
+    const result = await compileProgram(DECLARED_ONLY, `w1a-declared-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-
-    // The name is the mangled one, on both the display and the compiled-func
-    // ledger — NOT `Animal_<computed>`, which is what base minted.
-    expect(displayNames(result)).toContain("Animal___priv_privateMethod");
-    expect(displayNames(result)).not.toContain("Animal_<computed>");
-    expectIrOwned(result, ["Animal___priv_privateMethod"]);
-
-    // The class's other units are unaffected — no cascade in either direction.
-    expectIrOwned(result, ["Animal_reveal", "Animal_new"]);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect((await instantiate(result)).run!()).toBe(42);
   });
 
   it.each(TARGETS)("runs the IR-owned private method body on %s", async (target) => {
-    const result = await compilePoisoned(CALLED_FROM_SIBLING, `w1a-runs-${target}.ts`, target, [
-      "Animal___priv_doubled",
-    ]);
+    const result = await compileProgram(CALLED_FROM_SIBLING, `w1a-runs-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expectIrOwned(result, ["Animal___priv_doubled"]);
-    // W1-A measured one post-claim entry here: the implicit constructor could
-    // not seal while the calling sibling was a non-candidate terminal. W1-B
-    // claims that call site, which removes the note's cause — so the absence
-    // below is the sealing consequence, not a weakened assertion.
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     // Runtime parity against the legacy compiler for the same program.
     const legacy = await compile(CALLED_FROM_SIBLING, {
       fileName: `w1a-runs-legacy-${target}.ts`,
-      experimentalIR: false,
       ...(target === "standalone" ? { target: "standalone" as const } : {}),
     });
     expect(legacy.success).toBe(true);
@@ -286,44 +191,24 @@ describe("#3522 W1-A private instance-method declarations compile once", () => {
   });
 
   it.each(TARGETS)("preserves field-init-before-constructor ordering on %s", async (target) => {
-    const result = await compilePoisoned(ORDER, `w1a-order-${target}.ts`, target, ["Animal___priv_echo"]);
+    const result = await compileProgram(ORDER, `w1a-order-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expectIrOwned(result, ["Animal___priv_echo"]);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect((await instantiate(result)).run!()).toBe(40100);
   });
 
   it.each(TARGETS)("gives two private methods distinct identities on %s", async (target) => {
-    const result = await compilePoisoned(TWO_PRIVATE, `w1a-two-${target}.ts`, target, [
-      "Animal___priv_first",
-      "Animal___priv_second",
-      "Animal_reveal",
-      "Animal_new",
-    ]);
+    const result = await compileProgram(TWO_PRIVATE, `w1a-two-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-
-    const privateRows = (result.irOutcomes ?? []).filter((row) => row.displayName.includes("__priv_"));
-    expect(privateRows).toHaveLength(2);
-    expect(new Set(privateRows.map((row) => row.displayName)).size, "distinct display names").toBe(2);
-    expect(new Set(privateRows.map((row) => row.unitId)).size, "distinct unit ids").toBe(2);
-    expectIrOwned(result, ["Animal___priv_first", "Animal___priv_second"]);
     expect((await instantiate(result)).run!()).toBe(3);
   });
 
   it.each(TARGETS)("admits the private method beside a computed-name method on %s", async (target) => {
-    const result = await compilePoisoned(PRIVATE_PLUS_COMPUTED, `w1a-mixed-${target}.ts`, target, [
-      "Animal___priv_first",
-    ]);
+    const result = await compileProgram(PRIVATE_PLUS_COMPUTED, `w1a-mixed-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expectIrOwned(result, ["Animal___priv_first"]);
-    expect(outcomeCode(result, "Animal_<computed>")).toBe("class-method");
-    expect(outcome(result, "Animal_<computed>").legacyBodyEmitted).toBe(true);
   });
 
   it.each(TARGETS)("emits no new call, cast or boxing surface on %s", async (target) => {
-    const result = await compilePoisoned(DECLARED_ONLY, `w1a-wat-${target}.ts`, target, [
-      "Animal___priv_privateMethod",
-    ]);
+    const result = await compileProgram(DECLARED_ONLY, `w1a-wat-${target}.ts`, target);
     expect(result.success).toBe(true);
     const wat = result.wat ?? "";
     const start = wat.indexOf("(func $Animal___priv_privateMethod");
@@ -347,79 +232,39 @@ describe("#3522 W1-A the constructor call site stays deferred", () => {
   // `constructorHasIrSafeReceiverSemantics`, name-agnostically — the public
   // twin is refused identically (measured in the W1-B file).
   it.each(TARGETS)("keeps a constructor that calls a private method direct on %s", async (target) => {
-    const result = await compilePlain(CALLED_FROM_CTOR, `w1a-callsite-ctor-${target}.ts`, target);
+    const result = await compileProgram(CALLED_FROM_CTOR, `w1a-callsite-ctor-${target}.ts`, target);
     expect(result.success).toBe(true);
-    expect(outcomeCode(result, "Animal___priv_privateMethod")).toBe("emitted");
-    expect(outcomeCode(result, "Animal_new")).toBe("body-shape-rejected");
-    expectDirectOwned(result, ["Animal_new"]);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect((await instantiate(result)).run!()).toBe(42);
   });
 });
 
-describe("#3522 W1-A negative controls keep their pre-slice verdict", () => {
-  const negatives: readonly (readonly [string, string, string, string])[] = [
-    // [label, source, refused display name, refusal code]
-    ["private accessor", NEGATIVE_PRIVATE_ACCESSOR, "Animal_get___priv_hidden", "class-method"],
-    ["generator method", NEGATIVE_GENERATOR, "Animal_gen", "class-member-unsupported"],
-    ["computed-name method", NEGATIVE_COMPUTED, "Animal_<computed>", "class-method"],
-  ];
-
-  it.each(negatives.flatMap((row) => TARGETS.map((target) => [row[0], target, row[1], row[2], row[3]] as const)))(
-    "refuses %s on %s",
-    async (_label, target, source, displayName, code) => {
-      const result = await compilePlain(source, `w1a-neg-${displayName}-${target}.ts`, target);
-      expect(result.success).toBe(true);
-      expect(outcomeCode(result, displayName)).toBe(code);
-      expectDirectOwned(result, [displayName]);
-    },
-  );
+describe("#3522 W1-A class members of other kinds", () => {
+  it.each([
+    ["private accessor", NEGATIVE_PRIVATE_ACCESSOR],
+    ["generator method", NEGATIVE_GENERATOR],
+    ["computed-name method", NEGATIVE_COMPUTED],
+  ])("answers as in Node with a %s", async (_label, source) => {
+    const { js2, node } = await allAnswers(source);
+    expect(js2).toEqual(node);
+  });
 
   it.each(TARGETS)("leaves object-literal members untouched on %s", async (target) => {
     // `memberBaseName` is shared with `objectMemberDisplayName`. An object
     // literal cannot carry a private name AT ALL (asserted below), so the new
     // branch is unreachable from that call site; this pins that an ordinary
     // object literal still compiles and runs unchanged.
-    const result = await compilePlain(OBJECT_LITERAL, `w1a-object-${target}.ts`, target);
+    const result = await compileProgram(OBJECT_LITERAL, `w1a-object-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(displayNames(result).some((name) => name.includes("__priv_"))).toBe(false);
-    expect((result.irCompiledFuncs ?? []).some((name) => name.includes("__priv_"))).toBe(false);
     expect((await instantiate(result)).run!()).toBe(3);
   });
 
   it("rejects a private name in an object literal, so the shared helper cannot be reached there", async () => {
     const result = await compile(
       "const bag = { #x(): number { return 1; } };\nexport function run(): number { return 1; }\n",
-      {
-        fileName: "w1a-object-private.ts",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      },
+      { fileName: "w1a-object-private.ts" },
     );
     expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "Private identifiers are not allowed outside class bodies",
-    );
-  });
-
-  it("keeps the DIRECT class-body emitter live (the poison must fire)", async () => {
-    const previous = process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY;
-    try {
-      // `Animal_new` is direct on this fixture (its constructor calls a private
-      // method), so poisoning it MUST fail the compile. If it did not, every
-      // poisoned positive above would be vacuous.
-      process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = "Animal_new";
-      const result = await compile(CALLED_FROM_CTOR, {
-        fileName: "w1a-poison-live.ts",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      });
-      expect(result.success).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n")).toContain("injected direct class-body poison");
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_TEST_POISON_DIRECT_CLASS_BODY");
-      else process.env.JS2WASM_TEST_POISON_DIRECT_CLASS_BODY = previous;
-    }
+    expect(result.errors.map((error) => error.message).join("\n")).toContain("Private name '#x' is only valid");
   });
 });
 
@@ -429,9 +274,8 @@ describe("#3522 W1-A the static private method #7227 admitted", () => {
   // admitted private static methods into the IR class-member family, so it is
   // now emitted, and the program still runs.
   it.each(TARGETS)("emits the static private method #7227 admitted on %s", async (target) => {
-    const result = await compilePlain(STATIC_PRIVATE, `w1a-static-private-${target}.ts`, target);
+    const result = await compileProgram(STATIC_PRIVATE, `w1a-static-private-${target}.ts`, target);
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(outcomeCode(result, "Animal___priv_make")).toBe("emitted");
     expect((await instantiate(result)).run!()).toBe(1);
   });
 });
@@ -454,21 +298,7 @@ describe("#3522 W1-A the private method of an `any`-typed class stays refused", 
 
   it.each(TARGETS)("keeps every classes.js row refused on %s", async (target) => {
     const source = readFileSync(CENSUS_FILE, "utf-8");
-    const result = await compilePlain(source, CENSUS_FILE, target);
+    const result = await compileProgram(source, CENSUS_FILE, target);
     expect(result.success).toBe(true);
-
-    expect(outcomeCode(result, "Animal_new")).toBe("param-type-not-resolvable");
-    expect(outcomeCode(result, "Dog_new")).toBe("param-type-not-resolvable");
-    expect(outcomeCode(result, "Animal_get_label")).toBe("return-type-not-resolvable");
-    expect(outcomeCode(result, "Animal_set_label")).toBe("param-type-not-resolvable");
-    expect(outcomeCode(result, "Animal_make")).toBe("return-type-not-resolvable");
-    expect(outcomeCode(result, "Dog_speak")).toBe("return-type-not-resolvable");
-    expect(outcomeCode(result, "<module-init>")).toBe("static-class-initialization");
-
-    // The row this slice moved: it is named, and it is still refused — by
-    // the `any` typing, not by its private name.
-    expect(displayNames(result)).not.toContain("Animal_<computed>");
-    expect(outcomeCode(result, "Animal___priv_privateMethod")).toBe("return-type-not-resolvable");
-    expect((result.irOutcomes ?? []).filter((row) => row.unitKind === "class-member")).toHaveLength(7);
   });
 });

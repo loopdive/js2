@@ -7,6 +7,19 @@
 const { setHandleActive, completer } = requireBuiltin.library.internalBinding("timers");
 let lastAsyncId = 0;
 
+/** Enter a system callback that has no Node async id of its own. */
+function dispatch(handle, callback, args) {
+  const { callbackTrampoline } = requireBuiltin.library;
+  if (!callbackTrampoline) return Reflect.apply(callback, handle, args);
+  const hooks = requireBuiltin("internal/async_hooks");
+  hooks.pushAsyncContext(0, 0, handle);
+  try {
+    return callbackTrampoline.call(handle, 0, handle, callback, ...args);
+  } finally {
+    hooks.popAsyncContext(0);
+  }
+}
+
 module.exports.HandleWrap = class HandleWrap {
   #isActive = false;
   #hasReference = true;
@@ -29,7 +42,7 @@ module.exports.HandleWrap = class HandleWrap {
   /** Calls the program's function `name` of this handle, unless it closes before its turn comes. */
   report(name, ...args) {
     this.complete(() => {
-      if (!this.#isClosing) this[name](...args);
+      if (!this.#isClosing) dispatch(this, this[name], args);
     });
   }
   getAsyncId() {
@@ -50,6 +63,8 @@ module.exports.HandleWrap = class HandleWrap {
     if (this.#isClosing) return;
     this.#isClosing = true;
     this.setActive(false);
-    this.complete(() => callback?.call(this));
+    this.complete(() => {
+      if (callback != null) dispatch(this, callback, []);
+    });
   }
 };

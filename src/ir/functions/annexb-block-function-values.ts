@@ -24,7 +24,12 @@ import { isStrictContext } from "../../shared/is-strict-function.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
-import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
+import {
+  addsVar,
+  annexBBlockFunctions,
+  scopeBindsName,
+  type AnnexBBlockFunction,
+} from "../../shared/annexb-block-functions.js";
 import type { ScriptVarTarget } from "./annexb-block-function-lowering.js";
 import {
   declarationValueBindings,
@@ -119,7 +124,7 @@ function freshVars(functions: readonly AnnexBBlockFunction[]): readonly AnnexBBl
 
 /** The names some declaration writes and nothing else declares. */
 const varNames = (functions: readonly AnnexBBlockFunction[]): Set<string> =>
-  new Set(functions.filter((entry) => entry.writesVar && !entry.varExists).map((entry) => entry.declaration.name.text));
+  new Set(functions.filter(addsVar).map((entry) => entry.declaration.name.text));
 
 /** (#8143) Whether a declaration's var binding is a property of the global object, not a home. */
 export type OwnsVarProperty = (declaration: ts.FunctionDeclaration) => boolean;

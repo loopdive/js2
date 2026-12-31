@@ -25,15 +25,6 @@ async function runScript(body: string): Promise<void> {
   (instance.exports as { __module_init: () => void }).__module_init();
 }
 
-/**
- * The one `NativeFunction` production this compiler emits — §20.2.3.5 step 3's
- * implementation-defined form, and the string
- * `test262/harness/nativeFunctionMatcher.js` accepts when the exact source text
- * is unavailable. Compared inline (never through a helper) so the LEFT operand
- * is statically string-typed and the comparison takes the content-compare route.
- */
-const NATIVE_FN = `"function () { [native code] }"`;
-
 describe("#4265 ToString of a callable (standalone)", () => {
   it("a function declaration does not stringify as [object Object]", async () => {
     // RED before the fix: "[object Object]".
@@ -41,19 +32,16 @@ describe("#4265 ToString of a callable (standalone)", () => {
       function plain(a, b) { return a; }
       var s = "" + plain;
       CHK(s !== "[object Object]", "function stringified as the object tag: " + s);
-      CHK(s === ${NATIVE_FN}, "not NativeFunction syntax: " + s);
+      CHK(s === "function plain(a, b) { return a; }", "not the source text: " + s);
     `);
   });
 
   it("a class value does not stringify as [object Object]", async () => {
-    // The object tag is accepted by neither arm of
-    // `assertToStringOrNativeFunction`; the NativeFunction form is accepted by
-    // the second.
     await runScript(`
       class A { m() { return 1; } }
       var s = "" + A;
       CHK(s !== "[object Object]", "class stringified as the object tag: " + s);
-      CHK(s === ${NATIVE_FN}, "not NativeFunction syntax: " + s);
+      CHK(s === "class A { m() { return 1; } }", "not the source text: " + s);
     `);
   });
 

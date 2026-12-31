@@ -1,0 +1,12 @@
+// The website on https://runboxed.org, beside GitHub Pages. Setup: docs/ci-policy.md §6, "The website on runboxed.org".
+{
+  "name": "js2-website",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "runboxed.org", "custom_domain": true }],
+  "assets": {
+    // Built by `pnpm build:pages`. The deploy copies `assetsignore` into it as `.assetsignore`.
+    "directory": "../../dist/pages",
+  },
+}

@@ -2,7 +2,7 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
-import { decoratorsOf } from "../../../shared/class-syntax.js";
+import { decoratorsOf, isClassConstructor } from "../../../shared/class-syntax.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
 import { join, type Known, NONE, OBJECT, objectsOf, only, open, UNDEFINED } from "./known.js";
@@ -79,8 +79,9 @@ export class Definitions {
       const own = isStatic ? self : instance;
       const home = isStatic ? object : this.evaluation.flow.functions.prototypeOf(node);
       const place: Place = { own, inClass: node, home };
-      // The names are evaluated with the class, outside of its members.
-      const keys = member.name ? this.evaluation.nameKeys(member.name) : [];
+      // The names are evaluated with the class, outside of its members. The parser gives a static method named
+      // `constructor` no name.
+      const keys = member.name ? this.evaluation.nameKeys(member.name) : ["constructor"];
       this.evaluation.within(place, () => {
         if (api.isClassStaticBlockDeclaration(member)) return this.evaluation.statements.statement(member.body);
         if (api.isPropertyDeclaration(member)) {
@@ -91,8 +92,11 @@ export class Definitions {
           };
           // That of an instance runs for each `new`.
           clock.at(clock.now, store, isStatic ? clock.stores : undefined);
-        } else if (isFunction(member) && !api.isConstructorDeclaration(member)) this.member(only(home), keys, member);
-        else if (isFunction(member)) this.#enclosed(member);
+        } else if (isFunction(member) && !isClassConstructor(member)) {
+          // An object that a parent returns inherits nothing from the class, and gets the private methods itself.
+          const isGiven = !isStatic && api.isPrivateIdentifier(member.name!);
+          this.member(isGiven ? join(only(home), instance.result) : only(home), keys, member);
+        } else if (isFunction(member)) this.#enclosed(member);
       });
     }
     return join(
@@ -123,7 +127,7 @@ export class Definitions {
   member(target: Known, keys: readonly Key[], member: FunctionNode): void {
     const fn = this.function(member);
     const accessor = api.isGetAccessor(member) ? "get" : api.isSetAccessor(member) ? "set" : undefined;
-    if (accessor) for (const object of objectsOf(target)) for (const key of keys) object.define(accessor, key, fn);
+    if (accessor) for (const key of keys) this.evaluation.flow.defineAccessor(target, key, accessor, fn, member);
     this.define(target, keys, accessor ? NONE : fn, accessor !== "set");
   }
 

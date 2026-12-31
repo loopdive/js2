@@ -29,7 +29,14 @@ const LINE_TERMINATORS = unitSet(RE_LINE_TERMINATOR_ESCAPES.map(([unit]) => [uni
 
 export const union = (left: UnitSet, right: UnitSet): UnitSet => unitSet([...left, ...right]);
 
-function complement(set: UnitSet): UnitSet {
+/** The only accepted code unit, if there is exactly one. */
+export function onlyUnit(set: UnitSet | undefined): number | undefined {
+  if (set?.length !== 1) return undefined;
+  const [lo, hi] = set[0]!;
+  return lo === hi ? lo : undefined;
+}
+
+export function complement(set: UnitSet): UnitSet {
   const gaps: [number, number][] = [];
   let next = 0;
   for (const [lo, hi] of set) {

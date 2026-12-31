@@ -1,0 +1,827 @@
+{
+  "@babel/parser@8.1.9": {
+    "types": "https://unpkg.com/@babel/parser@8.1.9/lib/index.d.ts",
+    "test": "https://github.com/babel/babel/blob/ff23d546add06b8d56035d357db86517722d3329/packages/babel-parser/test/options.js"
+  },
+  "@babel/types@8.1.8": {
+    "types": "https://unpkg.com/@babel/types@8.1.8/lib/index.d.ts",
+    "test": "https://github.com/babel/babel/blob/72a920cdb4d4f07bd9990840ac0b0280830967c1/packages/babel-types/test/asserts.js"
+  },
+  "@jridgewell/sourcemap-codec@1.6.0": {
+    "types": "https://unpkg.com/@jridgewell/sourcemap-codec@1.6.0/types/sourcemap-codec.d.mts",
+    "test": "https://github.com/jridgewell/sourcemaps/blob/94c82a925ca79d5eb193ce45d7f0824a4d91e77d/packages/sourcemap-codec/test/codec.test.ts"
+  },
+  "@types/node@26.6.12": {
+    "types": "https://unpkg.com/@types/node@26.6.12/index.d.ts",
+    "test": "https://github.com/DefinitelyTyped/DefinitelyTyped/blob/5ffe6b53a195748f1c18cacc8e4ae96e84f9bc0d/types/node/node-tests.ts",
+    "approximate": true
+  },
+  "acorn@8.16.0": {
+    "types": "https://unpkg.com/acorn@8.16.0/dist/acorn.d.ts",
+    "test": "https://github.com/acornjs/acorn/blob/610d62d8f9cf44ca0e70c516b40c92452235c81b/test/tests-async-iteration.js"
+  },
+  "acorn@8.19.2": {
+    "types": "https://unpkg.com/acorn@8.19.2/dist/acorn.d.ts",
+    "test": "https://github.com/acornjs/acorn/blob/a6778602db10a56c6dec967cb91ccc4472ca5181/test/run.js",
+    "kind": "runner",
+    "benchmark": {
+      "source": "https://github.com/acornjs/acorn/blob/a6778602db10a56c6dec967cb91ccc4472ca5181/acorn/src/index.js"
+    }
+  },
+  "ajv@8.21.0": {
+    "types": "https://unpkg.com/ajv@8.21.0/dist/ajv.d.ts",
+    "test": "https://github.com/ajv-validator/ajv/blob/fec9ef330ab303899dacb0e0aee87fb19418b1b3/spec/ajv.spec.ts"
+  },
+  "ansi-regex@6.6.0": {
+    "types": "https://unpkg.com/ansi-regex@6.6.0/index.d.ts",
+    "test": "https://github.com/chalk/ansi-regex/blob/7e21a3e137887b61c7f4148992c220548577ba3a/test.js"
+  },
+  "ansi-styles@7.0.0": {
+    "types": "https://unpkg.com/ansi-styles@7.0.0/index.d.ts",
+    "test": "https://github.com/chalk/ansi-styles/blob/c1c3dd4e017a2938807aaff0d361f46d086aeab7/test/test.js"
+  },
+  "arg@5.0.2": {
+    "types": "https://unpkg.com/arg@5.0.2/index.d.ts",
+    "test": "https://github.com/vercel/arg/blob/20e630a8a581dfe7ac9a47290b9be66d2ac5c752/test.js"
+  },
+  "argparse@3.0.5": {
+    "types": "https://unpkg.com/argparse@3.0.5/lib/argparse.d.ts",
+    "test": "https://github.com/nodeca/argparse/blob/36a3ad86c88009681e0f3c59990ac18f54604478/test/test_argparse.js"
+  },
+  "axios@1.16.1": {
+    "types": "https://unpkg.com/axios@1.16.1/index.d.ts",
+    "test": "https://github.com/axios/axios/blob/1337d6b537afb2d3f501074c8ac4ef4308221197/tests/unit/adapters/adapters.test.js"
+  },
+  "balanced-match@5.0.2": {
+    "types": "https://unpkg.com/balanced-match@5.0.2/dist/commonjs/index.d.ts",
+    "test": "https://github.com/juliangruber/balanced-match/blob/b3ca96de4ab538c94a086c37daa1bfeab3d5d450/test/test.ts"
+  },
+  "base64-js@1.5.1": {
+    "types": "https://unpkg.com/base64-js@1.5.1/index.d.ts",
+    "test": "https://github.com/beatgammit/base64-js/blob/88957c9943c7e2a0f03cdf73e71d579e433627d3/test/convert.js"
+  },
+  "big.js@7.0.1": {
+    "types": "https://unpkg.com/@types/big.js@7.0.0/index.d.ts",
+    "test": "https://github.com/MikeMcl/big.js/blob/e19cc83cb965bdef18cb31423d81f60140c9e7be/test/methods/plus.js"
+  },
+  "bignumber.js@11.1.5": {
+    "types": "https://unpkg.com/bignumber.js@11.1.5/dist/bignumber.d.mts",
+    "test": "https://github.com/MikeMcl/bignumber.js/blob/275cd85181041d7b6bebf8ef9b70ee0b1bf056b0/test/methods/plus.js"
+  },
+  "brace-expansion@5.1.6": {
+    "types": "https://unpkg.com/brace-expansion@5.1.6/dist/commonjs/index.d.ts",
+    "test": "https://github.com/juliangruber/brace-expansion/blob/40cafd25f50fadaeaa32350692b69fc2bebb521b/test/index.js"
+  },
+  "braces@3.0.3": {
+    "types": "https://unpkg.com/@types/braces@3.0.5/index.d.ts",
+    "test": "https://github.com/micromatch/braces/blob/74b2db2938fad48a2ea54a9c8bf27a37a62c350d/test/bash-spec.js"
+  },
+  "bytes@3.1.2": {
+    "types": "https://unpkg.com/@types/bytes@3.1.7/index.d.ts",
+    "test": "https://github.com/visionmedia/bytes.js/blob/9ddc13b6c66e0cb293616fba246e05db4b6cef4d/test/bytes.js"
+  },
+  "camelcase@10.0.1": {
+    "types": "https://unpkg.com/camelcase@10.0.1/index.d.ts",
+    "test": "https://github.com/sindresorhus/camelcase/blob/78cb275991c513b7fc824a4ba8f6a99de021df57/test.js"
+  },
+  "chalk@6.0.1": {
+    "types": "https://unpkg.com/chalk@6.0.1/source/index.d.ts",
+    "test": "https://github.com/chalk/chalk/blob/47fc05abd46171b235e24174cd2dba83d25bf037/test/chalk.js"
+  },
+  "change-case@5.4.4": {
+    "types": "https://unpkg.com/change-case@5.4.4/dist/index.d.ts",
+    "test": "https://github.com/blakeembrey/change-case/blob/8aaff31471c918d3eac2b40939c601bee37375dd/packages/change-case/src/index.spec.ts"
+  },
+  "classnames@2.5.1": {
+    "types": "https://unpkg.com/classnames@2.5.1/index.d.ts",
+    "test": "https://github.com/JedWatson/classnames/blob/2e3683264bab067d13938b5eb03a96391a089cb4/tests/index.mjs"
+  },
+  "clsx@2.1.1": {
+    "types": "https://unpkg.com/clsx@2.1.1/clsx.d.ts",
+    "test": "https://github.com/lukeed/clsx/blob/925494cf31bcd97d3337aacd34e659e80cae7fe2/test/index.js"
+  },
+  "color-convert@3.1.3": {
+    "types": "https://unpkg.com/color-convert@3.1.3/index.d.ts",
+    "test": "https://github.com/Qix-/color-convert/blob/5c106a633b5cd2de554d9c287ad31f9eeca7a271/test/basic.js"
+  },
+  "color-name@2.1.1": {
+    "types": "https://unpkg.com/@types/color-name@2.0.0/index.d.ts",
+    "test": "https://github.com/colorjs/color-name/blob/ac6cd6f0e4105534fd8da9ce6707dfecd7dd7d93/test.js"
+  },
+  "color-string@2.1.4": {
+    "types": "https://unpkg.com/color-string@2.1.4/index.d.ts",
+    "test": "https://github.com/Qix-/color-string/blob/247fb2c0e76cc88408cc2834df2843a1ed078b60/test.js"
+  },
+  "color@5.0.3": {
+    "types": "https://unpkg.com/color@5.0.3/index.d.ts",
+    "test": "https://github.com/Qix-/color/blob/4fda9a3edf1a966070e4cd9ed91e47b500df2110/test/index.js"
+  },
+  "commander@15.1.0": {
+    "types": "https://unpkg.com/commander@15.1.0/typings/index.d.ts",
+    "test": "https://github.com/tj/commander.js/blob/a5a7dc084d4d2b7932e85ca049c5204e50a2c721/tests/args.literal.test.js"
+  },
+  "compare-versions@6.1.1": {
+    "types": "https://unpkg.com/compare-versions@6.1.1/lib/esm/index.d.ts",
+    "test": "https://github.com/omichelsen/compare-versions/blob/497a7e0c5fc00c6bb16f3aa81ce32fe2acdd43cd/test/sort.ts"
+  },
+  "content-type@3.1.1": {
+    "types": "https://unpkg.com/content-type@3.1.1/dist/index.d.ts",
+    "test": "https://github.com/jshttp/content-type/blob/d005d8bfd9846bb9eb73a9aad0944536e1a5cf39/src/parse.spec.ts"
+  },
+  "cookie@2.0.1": {
+    "types": "https://unpkg.com/cookie@2.0.1/dist/index.d.ts",
+    "test": "https://github.com/jshttp/cookie/blob/51c485421a95ee796de6d8dab53a5ade0a20db8a/src/parse-cookie.spec.ts"
+  },
+  "cookie@2.0.2": {
+    "types": "https://unpkg.com/cookie@2.0.2/dist/index.d.ts",
+    "test": "https://github.com/jshttp/cookie/blob/a437ef03993af559900010f62c294647589c29db/src/parse-cookie.spec.ts"
+  },
+  "crc-32@1.2.2": {
+    "types": "https://unpkg.com/crc-32@1.2.2/types/index.d.ts",
+    "test": "https://github.com/SheetJS/js-crc32/blob/6a752a8568e37e824e85da3abf45ff883ae2f651/test.js"
+  },
+  "csv-parse@7.0.3": {
+    "types": "https://unpkg.com/csv-parse@7.0.3/lib/sync.d.ts",
+    "test": "https://github.com/adaltas/node-csv/blob/594c6469c4a7376c1048d13c47859c2f91674206/packages/csv-parse/test/options.js"
+  },
+  "date-fns@4.4.0": {
+    "types": "https://unpkg.com/date-fns@4.4.0/index.d.ts",
+    "test": "https://github.com/date-fns/date-fns/blob/cd53d2538cfa318404eff7ade6449b49bf34562e/pkgs/core/src/addDays/test.ts"
+  },
+  "dayjs@1.11.23": {
+    "types": "https://unpkg.com/dayjs@1.11.23/index.d.ts",
+    "test": "https://github.com/iamkun/dayjs/blob/4549b8d03307891143e8a50d39fcdab1f16f77cf/test/parse.test.js"
+  },
+  "debug@4.4.3": {
+    "types": "https://unpkg.com/@types/debug@4.1.13/index.d.ts",
+    "test": "https://github.com/debug-js/debug/blob/6b2c5fbdb7d414483d9e306ef234acb4cd7ea67c/test.js"
+  },
+  "decamelize@7.0.0": {
+    "types": "https://unpkg.com/decamelize@7.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/decamelize/blob/48866469ca1793e1f163a964fc77e839f5038a3f/test.js"
+  },
+  "decimal.js@10.6.0": {
+    "types": "https://unpkg.com/decimal.js@10.6.0/decimal.d.ts",
+    "test": "https://github.com/MikeMcl/decimal.js/blob/1a6e845004b29a3b7dcef78fe92b8d786634f4e2/test/modules/plus.js"
+  },
+  "deepmerge@4.3.1": {
+    "types": "https://unpkg.com/deepmerge@4.3.1/index.d.ts",
+    "test": "https://github.com/TehShrike/deepmerge/blob/5b87756a5671635679001cbac72aa42f23472c81/test/merge.js"
+  },
+  "define-properties@1.2.1": {
+    "types": "https://unpkg.com/@types/define-properties@1.1.5/index.d.ts",
+    "test": "https://github.com/ljharb/define-properties/blob/d7a4db30214eb06d3997dc3e662c11dfe95b25bd/test/index.js"
+  },
+  "dequal@2.0.3": {
+    "types": "https://unpkg.com/dequal@2.0.3/index.d.ts",
+    "test": "https://github.com/lukeed/dequal/blob/37d4f27de03fa6264e406cd03288cec8255fca4c/test/index.js"
+  },
+  "diff@10.0.1": {
+    "types": "https://unpkg.com/diff@10.0.1/libesm/index.d.ts",
+    "test": "https://github.com/kpdecker/jsdiff/blob/d905551a8a4d252cbf553cd4fa0c445e07539acb/test/diff/word.js"
+  },
+  "dlv@1.1.3": {
+    "types": "https://unpkg.com/@types/dlv@1.1.5/index.d.ts",
+    "test": "https://github.com/developit/dlv/blob/e636db817a96e4ca4710b407163fb992748b3b80/test.js"
+  },
+  "dot-prop@10.2.0": {
+    "types": "https://unpkg.com/dot-prop@10.2.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/dot-prop/blob/d5d11c71a70bfb643a45d22821ed6d284240fce5/test.js"
+  },
+  "dset@3.1.4": {
+    "types": "https://unpkg.com/dset@3.1.4/index.d.ts",
+    "test": "https://github.com/lukeed/dset/blob/05b1ec0f8cebe3b5d5667285bc7da90f38a7215e/test/index.js"
+  },
+  "emoji-regex@11.0.0": {
+    "types": "https://unpkg.com/emoji-regex@11.0.0/index.d.ts",
+    "test": "https://github.com/mathiasbynens/emoji-regex/blob/28a10d9e23663582faed522853d2ddae38868ca9/test/tests.mjs"
+  },
+  "entities@9.0.0": {
+    "types": "https://unpkg.com/entities@9.0.0/dist/index.d.ts",
+    "test": "https://github.com/fb55/entities/blob/a007e7256d47924f43389e3eaf66d2825f6773ef/src/index.spec.ts"
+  },
+  "es-errors@1.3.0": {
+    "types": "https://unpkg.com/es-errors@1.3.0/index.d.ts",
+    "test": "https://github.com/ljharb/es-errors/blob/5599cf0ebe75cc3685445f83ca80207a357fdb12/test/index.js"
+  },
+  "esbuild@0.28.2": {
+    "types": "https://unpkg.com/esbuild@0.28.2/lib/main.d.ts",
+    "test": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/scripts/js-api-tests.js",
+    "benchmark": {
+      "source": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/lib/npm/node.ts",
+      "helper": true,
+      "test": "https://github.com/evanw/esbuild/blob/609683d892977362a0f99026cb74b96263d728a9/scripts/end-to-end-tests.js"
+    }
+  },
+  "escape-html@1.0.3": {
+    "types": "https://unpkg.com/@types/escape-html@1.0.4/index.d.ts",
+    "test": "https://github.com/DefinitelyTyped/DefinitelyTyped/blob/05766ab10a4987e93fdee7627f9fe9e7bc6d1a65/types/escape-html/escape-html-tests.ts",
+    "kind": "types"
+  },
+  "escape-string-regexp@5.0.0": {
+    "types": "https://unpkg.com/escape-string-regexp@5.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/escape-string-regexp/blob/ba9a4473850cb367936417e97f1f2191b7cc67dd/test.js"
+  },
+  "eslint-visitor-keys@5.0.1": {
+    "types": "https://unpkg.com/eslint-visitor-keys@5.0.1/dist/index.d.ts",
+    "test": "https://github.com/eslint/js/blob/a52a694e064952bd55cf6050049062464a0c1304/packages/eslint-visitor-keys/tests/lib/index.test.js"
+  },
+  "eslint@10.0.3": {
+    "types": "https://unpkg.com/eslint@10.0.3/lib/types/index.d.ts",
+    "test": "https://github.com/eslint/eslint/blob/bfce7eaa0ec5d6591fd247b7ff57b51e45fb88a1/tests/lib/shared/deep-merge-arrays.js"
+  },
+  "eslint@10.17.0": {
+    "types": "https://unpkg.com/eslint@10.17.0/lib/types/universal.d.ts",
+    "test": "https://github.com/eslint/eslint/blob/730fb46b00b2ab6dc1b977b685972d8b6389950a/tests/lib/linter/apply-disable-directives.js",
+    "benchmark": {
+      "source": "https://github.com/eslint/eslint/blob/730fb46b00b2ab6dc1b977b685972d8b6389950a/lib/linter/linter.js"
+    }
+  },
+  "esprima@4.0.1": {
+    "types": "https://unpkg.com/@types/esprima@4.0.6/index.d.ts",
+    "test": "https://github.com/jquery/esprima/blob/0ed4b8afdf2abd416f738977672c6232836f410a/test/api-tests.js"
+  },
+  "estraverse@5.3.0": {
+    "types": "https://unpkg.com/@types/estraverse@5.1.7/index.d.ts",
+    "test": "https://github.com/estools/estraverse/blob/ec3f900528eac270a51f7b079edeae086e7ebce4/test/es6.js"
+  },
+  "esutils@2.0.3": {
+    "types": "https://unpkg.com/@types/esutils@2.0.2/index.d.ts",
+    "test": "https://github.com/estools/esutils/blob/8c2741c0154723fb92da137a0c97845b03b0943a/test/keyword.coffee"
+  },
+  "eventemitter3@5.0.4": {
+    "types": "https://unpkg.com/eventemitter3@5.0.4/index.d.ts",
+    "test": "https://github.com/primus/eventemitter3/blob/b0144e940ace8add8f335a8adfbed9284eb419f3/test/test.js"
+  },
+  "extend@3.0.2": {
+    "types": "https://unpkg.com/@types/extend@3.0.4/index.d.ts",
+    "test": "https://github.com/justmoon/node-extend/blob/8d106d23931c0802e8b88188b0aac433e13358d9/test/index.js"
+  },
+  "fast-deep-equal@3.1.3": {
+    "types": "https://unpkg.com/fast-deep-equal@3.1.3/index.d.ts",
+    "test": "https://github.com/epoberezkin/fast-deep-equal/blob/d807ffc5013e710deb1c63d463a03f729bcd144d/spec/index.spec.js"
+  },
+  "fast-json-stable-stringify@2.1.0": {
+    "types": "https://unpkg.com/fast-json-stable-stringify@2.1.0/index.d.ts",
+    "test": "https://github.com/epoberezkin/fast-json-stable-stringify/blob/b3ab8bdfb91cb182c93475c2c3518d6224672bb4/test/cmp.js"
+  },
+  "fastest-levenshtein@1.0.16": {
+    "types": "https://unpkg.com/fastest-levenshtein@1.0.16/mod.d.ts",
+    "test": "https://github.com/ka-weihe/fastest-levenshtein/blob/03d621ba324d0f665b3b7f557429ca622560d9a3/test.ts"
+  },
+  "fflate@0.8.4": {
+    "types": "https://unpkg.com/fflate@0.8.4/esm/browser.d.ts",
+    "test": "https://github.com/101arrowz/fflate/blob/f64ca79db88dbb021bd9f16191dbe212ed66515d/test/0-valid.ts"
+  },
+  "fill-range@7.1.1": {
+    "types": "https://unpkg.com/@types/fill-range@7.0.3/index.d.ts",
+    "test": "https://github.com/jonschlinkert/fill-range/blob/95349d0841497279f2f4dbfef62bd551d6648449/test/steps.js"
+  },
+  "find-up@8.0.0": {
+    "types": "https://unpkg.com/find-up@8.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/find-up/blob/5a009c227a484e503b78566412b1c0fd3dab3c27/test/findup.js"
+  },
+  "flat@6.0.1": {
+    "types": "https://unpkg.com/flat@6.0.1/index.d.ts",
+    "test": "https://github.com/hughsk/flat/blob/05ac9ca6c4f612ca5ac30cd3ca8ccc396d97c4bf/test/test.js"
+  },
+  "fraction.js@5.3.4": {
+    "types": "https://unpkg.com/fraction.js@5.3.4/fraction.d.mts",
+    "test": "https://github.com/rawify/Fraction.js/blob/32737c93d0aa669efc51b326e40b07eb1b934afc/tests/fraction.test.js"
+  },
+  "function-bind@1.1.2": {
+    "types": "https://unpkg.com/@types/function-bind@1.1.10/index.d.ts",
+    "test": "https://github.com/Raynos/function-bind/blob/40197beb5f4cf89dd005f0b268256c1e4716ea81/test/index.js"
+  },
+  "fuse.js@7.5.0": {
+    "types": "https://unpkg.com/fuse.js@7.5.0/dist/fuse.d.ts",
+    "test": "https://github.com/krisk/Fuse/blob/457fe762c6418357896d78311f7def8c937a64f8/test/match.test.js"
+  },
+  "glob-parent@7.0.0": {
+    "types": "https://unpkg.com/glob-parent@7.0.0/index.d.ts",
+    "test": "https://github.com/gulpjs/glob-parent/blob/14213ad96719c9035b94613709dea4f1687933a4/test/index.test.js"
+  },
+  "glob@15.0.17": {
+    "types": "https://unpkg.com/glob@15.0.17/dist/commonjs/index.d.ts",
+    "test": "https://github.com/isaacs/node-glob/blob/b4b017d9ed67a61884794fe45606bc123ccb927d/test/absolute.ts"
+  },
+  "graphemer@1.4.0": {
+    "types": "https://unpkg.com/graphemer@1.4.0/lib/index.d.ts",
+    "test": "https://github.com/flmnt/graphemer/blob/ed86fe916dad2d90407c66fc6182d3c40f7fc827/tests/index.test.ts"
+  },
+  "has-symbols@1.1.0": {
+    "types": "https://unpkg.com/has-symbols@1.1.0/index.d.ts",
+    "test": "https://github.com/inspect-js/has-symbols/blob/270f0a67b5f4cb12715e0a84e672aaee64d1b4f1/test/index.js"
+  },
+  "hash-sum@2.0.0": {
+    "types": "https://unpkg.com/@types/hash-sum@1.0.2/index.d.ts",
+    "test": "https://github.com/bevacqua/hash-sum/blob/6b528bacaa7e1c9031cd649c718f4106a17e827d/test.js"
+  },
+  "hasown@2.0.4": {
+    "types": "https://unpkg.com/hasown@2.0.4/index.d.ts",
+    "test": "https://github.com/inspect-js/hasOwn/blob/97f3a857d30d06e4081626ea6e5e3c00023627ff/test/index.js"
+  },
+  "he@2.0.0": {
+    "types": "https://unpkg.com/@types/he@1.2.3/index.d.ts",
+    "test": "https://github.com/mathiasbynens/he/blob/e5658eccfecf6dfccee8797ca5126a3f22855609/tests/he.test.mjs"
+  },
+  "hono@4.12.16": {
+    "types": "https://unpkg.com/hono@4.12.16/dist/types/index.d.ts",
+    "test": "https://github.com/honojs/hono/blob/90d4182aabd328e2ec6af3f25ec62ddc574ad8cb/src/adapter/aws-lambda/conninfo.test.ts"
+  },
+  "iconv-lite@0.7.3": {
+    "types": "https://unpkg.com/iconv-lite@0.7.3/lib/index.d.ts",
+    "test": "https://github.com/pillarjs/iconv-lite/blob/43694e28291d3b0cb3a452c77be40c4fd3a4bd85/test/big5-test.js"
+  },
+  "ieee754@1.2.1": {
+    "types": "https://unpkg.com/ieee754@1.2.1/index.d.ts",
+    "test": "https://github.com/feross/ieee754/blob/b60d148be9cad718f9ff007c211c2427cdc180a4/test/basic.js"
+  },
+  "ignore@7.0.18": {
+    "types": "https://unpkg.com/ignore@7.0.18/index.d.ts",
+    "test": "https://github.com/kaelzhang/node-ignore/blob/db809fd69670f3d34a9f62b09b24e64acd62c2c8/test/git-check-ignore.test.js"
+  },
+  "immer@11.2.26": {
+    "types": "https://unpkg.com/immer@11.2.26/dist/immer.d.ts",
+    "test": "https://github.com/immerjs/immer/blob/1d7a9ad7eeb4b4d2c6d3dcb872a3426f174194ac/__tests__/base.js"
+  },
+  "indent-string@6.0.0": {
+    "types": "https://unpkg.com/indent-string@6.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/indent-string/blob/4d37be9198352c1ff458e377d60a88797f0cd666/test.js"
+  },
+  "ini@7.0.0": {
+    "types": "https://unpkg.com/@types/ini@4.1.1/index.d.ts",
+    "test": "https://github.com/npm/ini/blob/847941ced4fb8465f0ccb383fd8b15c7e5aa09fc/test/bar.js"
+  },
+  "is-callable@1.2.7": {
+    "types": "https://unpkg.com/@types/is-callable@1.1.2/index.d.ts",
+    "test": "https://github.com/inspect-js/is-callable/blob/f23584dd25c26473e702e80a5e8e7e79e2a89aee/test/index.js"
+  },
+  "is-extglob@2.1.1": {
+    "types": "https://unpkg.com/@types/is-extglob@2.1.0/index.d.ts",
+    "test": "https://github.com/jonschlinkert/is-extglob/blob/10a74787acbe79abf02141c5d487950d1b197b15/test.js"
+  },
+  "is-glob@4.0.3": {
+    "types": "https://unpkg.com/@types/is-glob@4.0.4/index.d.ts",
+    "test": "https://github.com/micromatch/is-glob/blob/627ca7e552c69e8d62d620b4715a2658267b3d17/test.js"
+  },
+  "is-number@7.0.0": {
+    "types": "https://unpkg.com/@types/is-number@7.0.5/index.d.ts",
+    "test": "https://github.com/jonschlinkert/is-number/blob/98e8ff1da1a89f93d1397a24d7413ed15421c139/test.js"
+  },
+  "is-plain-object@5.1.0": {
+    "types": "https://unpkg.com/is-plain-object@5.1.0/is-plain-object.d.ts",
+    "test": "https://github.com/jonschlinkert/is-plain-object/blob/74620fdf57c9d2809c6b0d112bb12ceaae3d7308/test.js"
+  },
+  "is-regex@1.2.1": {
+    "types": "https://unpkg.com/is-regex@1.2.1/index.d.ts",
+    "test": "https://github.com/inspect-js/is-regex/blob/7c5a8cf9456d3cfe5e905bc620acb0e1bad61812/test/index.js"
+  },
+  "isexe@4.0.0": {
+    "types": "https://unpkg.com/isexe@4.0.0/dist/commonjs/index.d.ts",
+    "test": "https://github.com/isaacs/isexe/blob/2e7df7dabc4f68e88cf6b32b9029225ba52c6b0c/test/index.ts"
+  },
+  "jest@30.4.2": {
+    "types": "https://unpkg.com/jest@30.4.2/build/index.d.ts",
+    "test": "https://github.com/jestjs/jest/blob/746f2a0f57c56e3bba555280f0587d40f3db95c0/packages/babel-jest/src/__tests__/getCacheKey.test.ts"
+  },
+  "js-md5@0.11.0": {
+    "types": "https://unpkg.com/js-md5@0.11.0/index.d.ts",
+    "test": "https://github.com/emn178/js-md5/blob/66db5dbd993c5c8a80ac90f1cb0edf5a9b01b5b6/tests/test.js"
+  },
+  "js-sha256@1.1.0": {
+    "types": "https://unpkg.com/js-sha256@1.1.0/index.d.ts",
+    "test": "https://github.com/emn178/js-sha256/blob/0f3bc529d45a5b9580462506f4bdd5d3eb84942e/tests/test.js"
+  },
+  "js-yaml@5.6.1": {
+    "types": "https://unpkg.com/js-yaml@5.6.1/dist/js-yaml.d.ts",
+    "test": "https://github.com/nodeca/js-yaml/blob/18af21fa17262d41e4209fcf7c873d61c6c8425e/test/core/dist.test.mjs"
+  },
+  "jsdom@30.0.1": {
+    "types": "https://unpkg.com/@types/jsdom@30.0.0/index.d.ts",
+    "test": "https://github.com/jsdom/jsdom/blob/6584485f094d5b271553005b68804c93a455c002/test/api/basics.js"
+  },
+  "json-schema-traverse@1.0.0": {
+    "types": "https://unpkg.com/json-schema-traverse@1.0.0/index.d.ts",
+    "test": "https://github.com/epoberezkin/json-schema-traverse/blob/6b45983cd76270042cc79527da5c8972f13599ec/spec/index.spec.js"
+  },
+  "json-stringify-safe@5.0.1": {
+    "types": "https://unpkg.com/@types/json-stringify-safe@5.0.3/index.d.ts",
+    "test": "https://github.com/isaacs/json-stringify-safe/blob/3890dceab3ad14f8701e38ca74f38276abc76de5/test/stringify_test.js"
+  },
+  "json5@2.2.3": {
+    "types": "https://unpkg.com/json5@2.2.3/lib/index.d.ts",
+    "test": "https://github.com/json5/json5/blob/c3a75242772a5026a49c4017a16d9b3543b62776/test/parse.js"
+  },
+  "kind-of@6.0.3": {
+    "types": "https://unpkg.com/@types/kind-of@6.0.3/index.d.ts",
+    "test": "https://github.com/jonschlinkert/kind-of/blob/abab085d65f7ee978011da8f135291892fcd97db/test/test.js"
+  },
+  "klona@2.0.6": {
+    "types": "https://unpkg.com/klona@2.0.6/index.d.ts",
+    "test": "https://github.com/lukeed/klona/blob/6ad153073b7529769010ddbde1938372e1702f5b/test/index.js"
+  },
+  "leven@4.1.0": {
+    "types": "https://unpkg.com/leven@4.1.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/leven/blob/235e7758c8ec95fc3a30ef32528ce1fa409c040a/test.js"
+  },
+  "lines-and-columns@2.0.4": {
+    "types": "https://unpkg.com/lines-and-columns@2.0.4/build/index.d.ts",
+    "test": "https://github.com/eventualbuddha/lines-and-columns/blob/eea2581b131685f2c21de777fd037c8ddd343354/test/test.ts"
+  },
+  "linkedom@0.18.15": {
+    "types": "https://unpkg.com/linkedom@0.18.15/types/esm/index.d.ts",
+    "test": "https://github.com/WebReflection/linkedom/blob/6e2ae0ca56adc00f9e6e7d35971f22d676a454ff/test/html/anchor-element.js"
+  },
+  "lit@3.3.3": {
+    "types": "https://unpkg.com/lit@3.3.3/development/index.d.ts",
+    "test": "https://github.com/lit/lit/blob/20afabd3c5bfd49fdcdf1b8518e05c7f99a46db6/packages/lit-element/src/test/lit-element_dev_mode_disable_test.ts"
+  },
+  "lodash-es@4.18.1": {
+    "types": "https://unpkg.com/@types/lodash-es@4.17.12/index.d.ts",
+    "test": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/test/test.js"
+  },
+  "lodash.isequal@4.5.0": {
+    "types": "https://unpkg.com/@types/lodash.isequal@4.5.8/index.d.ts",
+    "test": "https://github.com/lodash/lodash/blob/ab73503859a2d2f7f603bc8a293ce93ecc071e83/test/test.js"
+  },
+  "lodash.merge@4.6.2": {
+    "types": "https://unpkg.com/@types/lodash.merge@4.6.9/index.d.ts",
+    "test": "https://github.com/lodash/lodash/blob/ddfd9b11a0126db2302cb70ec9973b66baec0975/test/test.js",
+    "kind": "related"
+  },
+  "lodash@4.18.1": {
+    "types": "https://unpkg.com/@types/lodash@4.17.28/index.d.ts",
+    "test": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/test/test.js",
+    "benchmark": {
+      "source": "https://github.com/lodash/lodash/blob/cb0b9b9212521c08e3eafe7c8cb0af1b42b6649e/lodash.js"
+    }
+  },
+  "lru-cache@11.6.6": {
+    "types": "https://unpkg.com/lru-cache@11.6.6/dist/esm/index.d.ts",
+    "test": "https://github.com/isaacs/node-lru-cache/blob/189e9686eee140799bcaa57e67126c34535468a6/test/basic.test.ts"
+  },
+  "lru-cache@11.6.8": {
+    "types": "https://unpkg.com/lru-cache@11.6.8/dist/commonjs/index.d.ts",
+    "test": "https://github.com/isaacs/node-lru-cache/blob/0bfa1566b2b6720b7e02049f1a8d7b56de849725/test/basic.test.ts"
+  },
+  "magic-string@1.5.3": {
+    "types": "https://unpkg.com/magic-string@1.5.3/dist/index.d.mts",
+    "test": "https://github.com/made-in-common/magic-string/blob/ba8d7fea28252cd9f02b65818a3707ea04871390/src/index.test.ts"
+  },
+  "markdown-it@15.2.1": {
+    "types": "https://unpkg.com/markdown-it@15.2.1/dist/markdown-it.d.mts",
+    "test": "https://github.com/markdown-it/markdown-it/blob/3bd0cd70eb915e955b7270f41d60676a2f88cbcd/test/markdown-it/misc.test.mjs"
+  },
+  "marked@18.0.2": {
+    "types": "https://unpkg.com/marked@18.0.2/lib/marked.d.ts",
+    "test": "https://github.com/markedjs/marked/blob/c4f4529d69d254458831f3c22187d080db2f3c83/test/unit/marked.test.js"
+  },
+  "marked@18.4.4": {
+    "types": "https://unpkg.com/marked@18.4.4/lib/marked.d.ts",
+    "test": "https://github.com/markedjs/marked/blob/245f1bd3aed0286d8bcc881c2dce0e8a422790f8/test/specs/commonmark/commonmark.0.31.2.json",
+    "kind": "fixture",
+    "benchmark": {
+      "source": "https://github.com/markedjs/marked/blob/245f1bd3aed0286d8bcc881c2dce0e8a422790f8/src/marked.ts"
+    }
+  },
+  "md5@2.3.0": {
+    "types": "https://unpkg.com/@types/md5@2.3.6/index.d.ts",
+    "test": "https://github.com/pvorb/node-md5/blob/2788bbf53f29d9f7df822c1bb08c74184b50f147/test.js"
+  },
+  "micromatch@4.0.8": {
+    "types": "https://unpkg.com/@types/micromatch@4.0.10/index.d.ts",
+    "test": "https://github.com/micromatch/micromatch/blob/8bd704ec0d9894693d35da425d827819916be920/test/bash.spec.js"
+  },
+  "mime-db@1.54.0": {
+    "types": "https://unpkg.com/@types/mime-db@1.43.6/index.d.ts",
+    "test": "https://github.com/jshttp/mime-db/blob/5207a32f76e77ed2f63421641449f8addeacb0a5/test/index.js"
+  },
+  "mime-types@3.0.2": {
+    "types": "https://unpkg.com/@types/mime-types@3.0.1/index.d.ts",
+    "test": "https://github.com/jshttp/mime-types/blob/29a0302d799933a45384892df0722f3c5bb1b033/test/test.js"
+  },
+  "mime@4.1.2": {
+    "types": "https://unpkg.com/mime@4.1.2/dist/src/index.d.ts",
+    "test": "https://github.com/broofa/mime/blob/f2e2240c96e64ea60dcbfb9cff54aeda24126b2b/test/mime.test.js"
+  },
+  "min-indent@1.0.1": {
+    "types": "https://unpkg.com/@types/min-indent@1.0.2/index.d.ts",
+    "test": "https://github.com/thejameskyle/min-indent/blob/f0d5c6c309c964b67c41cd8bf28e6f58058fdc64/test.js"
+  },
+  "minimatch@11.0.22": {
+    "types": "https://unpkg.com/minimatch@11.0.22/dist/esm/index.d.ts",
+    "test": "https://github.com/isaacs/minimatch/blob/124c4febe65d711938ba19196e93076a54c04ee6/test/basic.js"
+  },
+  "minimatch@11.0.28": {
+    "types": "https://unpkg.com/minimatch@11.0.28/dist/commonjs/index.d.ts",
+    "test": "https://github.com/isaacs/minimatch/blob/e41000ee9d87bbf03de746bb895e977ad4ca1376/test/basic.js"
+  },
+  "minimist@1.2.8": {
+    "types": "https://unpkg.com/@types/minimist@1.2.5/index.d.ts",
+    "test": "https://github.com/minimistjs/minimist/blob/6901ee286bc4c16da6830b48b46ce1574703cea1/test/num.js"
+  },
+  "mitt@3.0.1": {
+    "types": "https://unpkg.com/mitt@3.0.1/index.d.ts",
+    "test": "https://github.com/developit/mitt/blob/b240473b5707857ba2c6a8e6d707c28d1e39da49/test/index_test.ts"
+  },
+  "moment@2.30.1": {
+    "types": "https://unpkg.com/moment@2.30.1/moment.d.ts",
+    "test": "https://github.com/moment/moment/blob/485d9a7d709bd5f3869a7ad24630cf0746d072dc/src/test/locale/af.js"
+  },
+  "moment@2.31.0": {
+    "types": "https://unpkg.com/moment@2.31.0/ts3.1-typings/moment.d.ts",
+    "test": "https://github.com/moment/moment/blob/15b45d48a176312e8f34143c5a800090abf4787f/src/test/moment/add_subtract.js"
+  },
+  "ms@2.1.3": {
+    "types": "https://unpkg.com/@types/ms@2.1.0/index.d.ts",
+    "test": "https://github.com/vercel/ms/blob/1c6264b795492e8fdecbc82cb8802fcfbfc08d26/tests.js"
+  },
+  "murmurhash-js@1.0.0": {
+    "types": "https://unpkg.com/@types/murmurhash-js@1.0.7/index.d.ts",
+    "test": "https://github.com/DefinitelyTyped/DefinitelyTyped/blob/318169ab25ba341af8b1f385ab83d639dcebb663/types/murmurhash-js/murmurhash-js-tests.ts",
+    "kind": "types"
+  },
+  "nanoevents@10.0.0": {
+    "types": "https://unpkg.com/nanoevents@10.0.0/index.d.ts",
+    "test": "https://github.com/ai/nanoevents/blob/5f33bc60bbb5fa8b5b39d1959f777b72b2258b36/test/index.test.ts"
+  },
+  "nanoid@6.0.2": {
+    "types": "https://unpkg.com/nanoid@6.0.2/index.d.ts",
+    "test": "https://github.com/ai/nanoid/blob/3167e108865702c0539d8e552365ed840ac9d8d9/test/index.test.js"
+  },
+  "object-assign@4.1.1": {
+    "types": "https://unpkg.com/@types/object-assign@4.0.33/index.d.ts",
+    "test": "https://github.com/sindresorhus/object-assign/blob/a89774b252c91612203876984bbd6addbe3b5a0e/test.js"
+  },
+  "object-hash@3.0.0": {
+    "types": "https://unpkg.com/@types/object-hash@3.0.6/index.d.ts",
+    "test": "https://github.com/puleos/object-hash/blob/04db18b253f62d9ef88203b64560693b33812868/test/index.js"
+  },
+  "p-limit@7.3.3": {
+    "types": "https://unpkg.com/p-limit@7.3.3/index.d.ts",
+    "test": "https://github.com/sindresorhus/p-limit/blob/4d4ec71803d8736567249c3dde06ea82795ae7c7/test.js"
+  },
+  "pako@3.0.3": {
+    "types": "https://unpkg.com/pako@3.0.3/dist/pako.d.ts",
+    "test": "https://github.com/nodeca/pako/blob/d0101a9cf08e5260d962e47d1a095f530231e61d/test/deflate.test.mjs"
+  },
+  "papaparse@5.7.2": {
+    "types": "https://unpkg.com/@types/papaparse@5.5.3/index.d.ts",
+    "test": "https://github.com/mholt/PapaParse/blob/7fe53c8c46cf00f7b59db403af4f2a91eaa54dc4/tests/test.js"
+  },
+  "parse-json@8.3.0": {
+    "types": "https://unpkg.com/parse-json@8.3.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/parse-json/blob/6fee59751db59a539fdf53537101a1d7c6378a65/test.js"
+  },
+  "path-browserify@1.0.1": {
+    "types": "https://unpkg.com/@types/path-browserify@1.0.3/index.d.ts",
+    "test": "https://github.com/browserify/path-browserify/blob/872fec31a8bac7b9b43be0e54ef3037e0202c5fb/test/index.js",
+    "benchmark": {
+      "source": "https://github.com/browserify/path-browserify/blob/872fec31a8bac7b9b43be0e54ef3037e0202c5fb/index.js",
+      "helper": true
+    }
+  },
+  "path-key@4.0.0": {
+    "types": "https://unpkg.com/path-key@4.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/path-key/blob/d5ad08865acad539d2d64655f14987a7ad764451/test.js"
+  },
+  "path-to-regexp@9.0.1": {
+    "types": "https://unpkg.com/path-to-regexp@9.0.1/dist/index.d.ts",
+    "test": "https://github.com/pillarjs/path-to-regexp/blob/fa86f5718a587553ac87bf293ef553fc41b8c7c5/src/index.spec.ts"
+  },
+  "picocolors@1.1.1": {
+    "types": "https://unpkg.com/picocolors@1.1.1/picocolors.d.ts",
+    "test": "https://github.com/alexeyraspopov/picocolors/blob/6f0a4638348ed20633d623ee973f9c9a96f65104/tests/test.js"
+  },
+  "picomatch@4.0.7": {
+    "types": "https://unpkg.com/@types/picomatch@4.0.3/index.d.ts",
+    "test": "https://github.com/micromatch/picomatch/blob/6bb40679c218cefba5d4e9662408c5fdf699a8bb/test/api.picomatch.js"
+  },
+  "pluralize@8.0.0": {
+    "types": "https://unpkg.com/@types/pluralize@0.0.33/index.d.ts",
+    "test": "https://github.com/blakeembrey/pluralize/blob/0265e4d131ecad8e11c420fa4be98b75dc92c33d/test.js"
+  },
+  "postcss-value-parser@4.2.0": {
+    "types": "https://unpkg.com/postcss-value-parser@4.2.0/lib/index.d.ts",
+    "test": "https://github.com/TrySound/postcss-value-parser/blob/d4a582692533fc87cbab348136e1dbea365d5a94/test/index.js"
+  },
+  "postcss@8.5.35": {
+    "types": "https://unpkg.com/postcss@8.5.35/lib/postcss.d.ts",
+    "test": "https://github.com/postcss/postcss/blob/7c6320aa2e0b538be78d7a10e1c0668d167df1b8/test/parse.test.ts"
+  },
+  "prettier@3.10.3": {
+    "types": "https://unpkg.com/prettier@3.10.3/standalone.d.ts",
+    "test": "https://github.com/prettier/prettier/blob/1e091656dc8fc802b8b555db8ce891fbdc130bca/tests/format/js/_errors_/assignment/format.test.js",
+    "benchmark": {
+      "source": "https://github.com/prettier/prettier/blob/1e091656dc8fc802b8b555db8ce891fbdc130bca/src/standalone.js"
+    }
+  },
+  "prettier@3.8.1": {
+    "types": "https://unpkg.com/prettier@3.8.1/index.d.ts",
+    "test": "https://github.com/prettier/prettier/blob/90983f40dce5e20beea4e5618b5e0426a6a7f4f0/tests/unit/ast-path.js"
+  },
+  "punycode@2.3.1": {
+    "types": "https://unpkg.com/@types/punycode@2.1.4/index.d.ts",
+    "test": "https://github.com/mathiasbynens/punycode.js/blob/9e1b2cda98d215d3a73fcbfe93c62e021f4ba768/tests/tests.js"
+  },
+  "qs@6.17.2": {
+    "types": "https://unpkg.com/@types/qs@6.15.1/index.d.ts",
+    "test": "https://github.com/ljharb/qs/blob/4250edaae73315825c221b700f372ec7f086855e/test/parse.js"
+  },
+  "quick-lru@8.0.0": {
+    "types": "https://unpkg.com/quick-lru@8.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/quick-lru/blob/651b51f02e3bae95918c51d8f4fd4fb5d8effda2/test.js"
+  },
+  "ramda@0.33.0": {
+    "types": "https://unpkg.com/@types/ramda@0.32.0/es/index.d.ts",
+    "test": "https://github.com/ramda/ramda/blob/6269c51c4d20cd7639ee08ea9d7ea152c23b6e99/test/map.js"
+  },
+  "react-dom@19.2.6": {
+    "types": "https://unpkg.com/@types/react-dom@19.2.7/index.d.ts",
+    "test": "https://github.com/facebook/react/blob/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/CSSPropertyOperations-test.js"
+  },
+  "react-dom@19.3.1": {
+    "types": "https://unpkg.com/@types/react-dom@19.3.0/server.d.ts",
+    "test": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-dom/src/__tests__/ReactDOMServerIntegrationAttributes-test.js",
+    "benchmark": {
+      "source": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-dom/server.browser.js"
+    }
+  },
+  "react-is@19.3.1": {
+    "types": "https://unpkg.com/@types/react-is@19.3.0/index.d.ts",
+    "test": "https://github.com/react/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react-is/src/__tests__/ReactIs-test.js"
+  },
+  "react@19.2.6": {
+    "types": "https://unpkg.com/@types/react@19.2.18/index.d.ts",
+    "test": "https://github.com/facebook/react/blob/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react/src/__tests__/ReactChildren-test.js"
+  },
+  "react@19.3.1": {
+    "types": "https://unpkg.com/@types/react@19.3.4/index.d.ts",
+    "test": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react/src/__tests__/React-hooks-arity.js",
+    "benchmark": {
+      "source": "https://github.com/facebook/react/blob/61aa00df822d0eb76d0362eb8b6fdd3527693efe/packages/react/src/ReactClient.js"
+    }
+  },
+  "readable-stream@4.8.0": {
+    "types": "https://unpkg.com/@types/readable-stream@4.0.25/index.d.ts",
+    "test": "https://github.com/nodejs/readable-stream/blob/ffeeda66ce1c154ab43ada0f74e7110896a5d9dc/src/test/browser/test-stream-duplex.js"
+  },
+  "redux@5.0.1": {
+    "types": "https://unpkg.com/redux@5.0.1/dist/redux.d.ts",
+    "test": "https://github.com/reduxjs/redux/blob/50b010210df25c470386f7e39a9389a4a77b3842/test/applyMiddleware.spec.ts"
+  },
+  "roman-numerals@0.3.2": {
+    "types": "https://unpkg.com/@types/roman-numerals@0.3.2/index.d.ts",
+    "test": "https://unpkg.com/roman-numerals@0.3.2/test/toRoman.js"
+  },
+  "safe-buffer@5.2.1": {
+    "types": "https://unpkg.com/safe-buffer@5.2.1/index.d.ts",
+    "test": "https://github.com/feross/safe-buffer/blob/89d3d5b4abd6308c6008499520373d204ada694b/test/basic.js"
+  },
+  "seedrandom@3.0.5": {
+    "types": "https://unpkg.com/@types/seedrandom@3.0.8/index.d.ts",
+    "test": "https://github.com/davidbau/seedrandom/blob/4460ad325a0a15273a211e509f03ae0beb99511a/test/nodetest.js"
+  },
+  "semver@7.8.6": {
+    "types": "https://unpkg.com/@types/semver@7.8.0/index.d.ts",
+    "test": "https://github.com/npm/node-semver/blob/b37b033b585ad5e575afeccadb426ea41bc6cea4/test/functions/major.js"
+  },
+  "signal-exit@4.1.0": {
+    "types": "https://unpkg.com/signal-exit@4.1.0/dist/mjs/index.d.ts",
+    "test": "https://github.com/tapjs/signal-exit/blob/458776d9cf8be89712aa1f7b45bb2163ce15ef4a/test/signal-exit-test.ts"
+  },
+  "slash@5.1.0": {
+    "types": "https://unpkg.com/slash@5.1.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/slash/blob/98b618f5a3bfcb5dd374b204868818845b87bb2f/test.js"
+  },
+  "smol-toml@1.9.1": {
+    "types": "https://unpkg.com/smol-toml@1.9.1/dist/index.d.ts",
+    "test": "https://github.com/squirrelchat/smol-toml/blob/69aa050fef018b71799519bb2cbb54f158a0c5f9/test/parse.test.ts"
+  },
+  "source-map-js@1.3.0": {
+    "types": "https://unpkg.com/source-map-js@1.3.0/source-map.d.ts",
+    "test": "https://github.com/7rulnik/source-map-js/blob/5fef0c21dba03277e97d5bf22fc9e18d77342c5b/test/test-api.js"
+  },
+  "source-map@0.8.0": {
+    "types": "https://unpkg.com/source-map@0.8.0/source-map.d.ts",
+    "test": "https://github.com/mozilla/source-map/blob/ac0a1a6342dd0e50b407b1997b32784a3fbe8a67/test/test-api.js"
+  },
+  "string-width@9.0.0": {
+    "types": "https://unpkg.com/string-width@9.0.0/index.d.ts",
+    "test": "https://github.com/sindresorhus/string-width/blob/3082bffe020ae22b11b7288bb831a9cf0fd82d69/test.js"
+  },
+  "strip-ansi@8.0.0": {
+    "types": "https://unpkg.com/strip-ansi@8.0.0/index.d.ts",
+    "test": "https://github.com/chalk/strip-ansi/blob/a27c6e05e06318f47c5b2635597355d7b44d3361/test.js"
+  },
+  "strip-indent@4.1.1": {
+    "types": "https://unpkg.com/strip-indent@4.1.1/index.d.ts",
+    "test": "https://github.com/sindresorhus/strip-indent/blob/102b553f9efaec1c2451cd9ac2385269768f1fed/test.js"
+  },
+  "styled-components@6.4.4": {
+    "types": "https://unpkg.com/styled-components@6.4.4/dist/index.d.ts",
+    "test": "https://github.com/styled-components/styled-components/blob/5f69a304df5de81aae114928dcd98896c627c94a/packages/styled-components/src/constructors/test/createGlobalStyle.rsc.test.tsx"
+  },
+  "stylelint@17.14.1": {
+    "types": "https://unpkg.com/stylelint@17.14.1/types/stylelint/index.d.ts",
+    "test": "https://github.com/stylelint/stylelint/blob/cd66b035087270dd62d33542154463266cc5e81a/lib/formatters/__tests__/compactFormatter.test.mjs"
+  },
+  "supports-color@11.0.0": {
+    "types": "https://unpkg.com/supports-color@11.0.0/index.d.ts",
+    "test": "https://github.com/chalk/supports-color/blob/e2a4cd3c44eb384b075161ef32859cd29ce1aa7f/test.js"
+  },
+  "tailwindcss@4.3.3": {
+    "types": "https://unpkg.com/tailwindcss@4.3.3/dist/lib.d.mts",
+    "test": "https://github.com/tailwindlabs/tailwindcss/blob/c2b24dd15fed1c59dd521bd86082f520c9f5ad0d/packages/tailwindcss/src/ast.test.ts"
+  },
+  "three@0.185.1": {
+    "types": "https://unpkg.com/@types/three@0.185.4/index.d.ts",
+    "test": "https://github.com/mrdoob/three.js/blob/2431a09f46f34c560bc8e44b33be0e567723d5b9/test/unit/src/animation/AnimationAction.tests.js"
+  },
+  "tiny-invariant@1.3.3": {
+    "types": "https://unpkg.com/tiny-invariant@1.3.3/dist/esm/tiny-invariant.d.ts",
+    "test": "https://github.com/alexreardon/tiny-invariant/blob/a6b189389aeaf2b6b2d8517bd3869ec993de4507/test/type-narrowing.spec.ts"
+  },
+  "tinycolor2@1.6.0": {
+    "types": "https://unpkg.com/@types/tinycolor2@1.4.6/index.d.ts",
+    "test": "https://github.com/bgrins/TinyColor/blob/a93228a6782bfe9a6154da14f5a7ece3ad9fb6c4/test.js"
+  },
+  "title-case@4.3.2": {
+    "types": "https://unpkg.com/title-case@4.3.2/dist/index.d.ts",
+    "test": "https://github.com/blakeembrey/change-case/blob/38e6b4f9115cf93b18ca9b1b4a620a32751499cb/packages/title-case/src/index.spec.ts"
+  },
+  "to-regex-range@5.0.1": {
+    "types": "https://unpkg.com/@types/to-regex-range@5.0.3/index.d.ts",
+    "test": "https://github.com/micromatch/to-regex-range/blob/c05ef9ec07e7703d146467934098ecbde9d0bd95/test/test.js"
+  },
+  "toposort@2.0.2": {
+    "types": "https://unpkg.com/@types/toposort@2.0.7/index.d.ts",
+    "test": "https://github.com/marcelklehr/toposort/blob/3e3d72d1b48196ab0e87348d142ef23788a5bb67/test.js"
+  },
+  "tslib@2.9.1": {
+    "types": "https://unpkg.com/tslib@2.9.1/tslib.d.ts",
+    "test": "https://github.com/Microsoft/tslib/blob/f16778939f07f107f3caa52db371f0a853a96708/test/node/exportStructure.test.js"
+  },
+  "type-fest@6.0.3": {
+    "types": "https://unpkg.com/type-fest@6.0.3/index.d.ts",
+    "test": "https://github.com/sindresorhus/type-fest/blob/fb6bf5f00ee658e1dacc91cb9cd12d5abbbc499f/test-d/absolute.ts"
+  },
+  "typescript@5.9.3": {
+    "types": "https://unpkg.com/typescript@5.9.3/lib/typescript.d.ts",
+    "test": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/testRunner/unittests/asserts.ts",
+    "benchmark": {
+      "source": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/compiler/program.ts",
+      "test": "https://github.com/microsoft/TypeScript/blob/c63de15a992d37f0d6cec03ac7631872838602cb/src/testRunner/unittests/programApi.ts"
+    }
+  },
+  "undici-types@8.14.1": {
+    "types": "https://unpkg.com/undici-types@8.14.1/index.d.ts",
+    "test": "https://github.com/nodejs/undici/blob/25e65a1af44afaa2e1d4c616a5f66b0ed758145f/test/types/api.test-d.ts"
+  },
+  "uuid@14.0.1": {
+    "types": "https://unpkg.com/uuid@14.0.1/dist/index.d.ts",
+    "test": "https://github.com/uuidjs/uuid/blob/70177807e9229dfacde2038dc1e722f1828f358a/src/test/parse.test.ts"
+  },
+  "uuid@14.0.3": {
+    "types": "https://unpkg.com/uuid@14.0.3/dist/index.d.ts",
+    "test": "https://github.com/uuidjs/uuid/blob/993ff7b64a289ef7f921ccafc8bb98ef9461d214/test/browser/browser.spec.js"
+  },
+  "webpack@5.109.2": {
+    "types": "https://unpkg.com/webpack@5.109.2/types.d.ts",
+    "test": "https://github.com/webpack/webpack/blob/6a24bd65b72c43207c36ce61b54e1f5833486906/test/AbstractMethodError.unittest.js"
+  },
+  "which@7.0.0": {
+    "types": "https://unpkg.com/@types/which@3.0.5/index.d.ts",
+    "test": "https://github.com/npm/node-which/blob/297db11d58eebe01551ae0875a127a89ee63d2cb/test/index.js"
+  },
+  "wrap-ansi@11.0.0": {
+    "types": "https://unpkg.com/wrap-ansi@11.0.0/index.d.ts",
+    "test": "https://github.com/chalk/wrap-ansi/blob/07b67b39728c45ed2438a297ba010009ae87106a/test.js"
+  },
+  "ws@8.23.4": {
+    "types": "https://unpkg.com/@types/ws@8.18.2/index.d.ts",
+    "test": "https://github.com/websockets/ws/blob/ad13b491cb21315e96a720087003322b59da0ccd/test/websocket.test.js"
+  },
+  "yallist@5.0.0": {
+    "types": "https://unpkg.com/yallist@5.0.0/dist/esm/index.d.ts",
+    "test": "https://github.com/isaacs/yallist/blob/a082c2dd872bb3cd8fb92359ed66605064957cd4/test/basic.js"
+  },
+  "yaml@2.9.1": {
+    "types": "https://unpkg.com/yaml@2.9.1/dist/index.d.ts",
+    "test": "https://github.com/eemeli/yaml/blob/1440ecd3d1bff41e4ac399f8f6839e810328bd16/tests/yaml-test-suite.ts"
+  },
+  "yargs-parser@22.0.1": {
+    "types": "https://unpkg.com/@types/yargs-parser@21.0.3/index.d.ts",
+    "test": "https://github.com/yargs/yargs-parser/blob/ba35e0c615e0af802d663b67caf60d8282d34423/test/yargs-parser.mjs"
+  },
+  "zod@4.6.7": {
+    "types": "https://unpkg.com/zod@4.6.7/index.d.cts",
+    "test": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/v4/classic/tests/string.test.ts",
+    "benchmark": {
+      "source": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/index.ts",
+      "types": "https://unpkg.com/zod@4.6.7/index.d.ts",
+      "test": "https://github.com/colinhacks/zod/blob/b500a2ee95134f81d74da7911d7378dd2853d042/packages/zod/src/v4/classic/tests/anyunknown.test.ts"
+    }
+  }
+}

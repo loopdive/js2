@@ -1,41 +1,8 @@
-// IR-path equivalence for conditional expressions (ternary `a ? b : c`).
-//
-// Lowered through Wasm `select`: both arms are evaluated, and the result is
-// picked by the condition. This is runtime-equivalent to legacy's `if/else`
-// block form because Phase 1 expressions are pure (no calls, no side effects,
-// no exceptions) — the spec divergence between eager-both-arms (`select`)
-// and lazy-one-arm (legacy `if`) only matters when arms can differ on side
-// effects, which Phase 1 excludes by construction.
-//
-// Byte-identity with legacy is NOT asserted for ternaries — legacy uses the
-// `if`/`else` structured op; IR uses `select`.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// The conditional operator: js2 answers what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean>,
-): Promise<{ legacy: unknown; ir: unknown }> {
-  const legacy = await compile(source, { nativeStrings: true });
-  if (!legacy.success) {
-    throw new Error(`legacy compile failed:\n${legacy.errors.map((e) => e.message).join("\n")}`);
-  }
-  const ir = await compile(source, { nativeStrings: true, experimentalIR: true });
-  if (!ir.success) {
-    throw new Error(`ir compile failed:\n${ir.errors.map((e) => e.message).join("\n")}`);
-  }
-  const [{ instance: lInst }, { instance: rInst }] = await Promise.all([
-    WebAssembly.instantiate(legacy.binary, buildImports(legacy.imports, undefined, legacy.stringPool)),
-    WebAssembly.instantiate(ir.binary, buildImports(ir.imports, undefined, ir.stringPool)),
-  ]);
-  const lFn = lInst.exports[fnName] as (...a: unknown[]) => unknown;
-  const rFn = rInst.exports[fnName] as (...a: unknown[]) => unknown;
-  return { legacy: lFn(...args), ir: rFn(...args) };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const CASES: {
   name: string;
@@ -100,11 +67,11 @@ const CASES: {
   },
 ];
 
-describe("IR path — ternary equivalence with legacy", () => {
+describe("the conditional operator: js2 answers what Node answers", () => {
   for (const c of CASES) {
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args);
-      expect(ir).toStrictEqual(legacy);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
 });

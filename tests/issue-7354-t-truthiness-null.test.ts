@@ -4,9 +4,8 @@
 // `js.value.to_boolean`, whose native function is the ordinary pipeline's `__is_truthy` body (one shared
 // builder). `null` is the carrier's null reference, as on the ordinary standalone pipeline, so it stays apart
 // from the `undefined` singleton under strict equality and the `undefined` probe; `=== null` is `ref.is_null`.
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import * as emitter from "../src/emit/binary.js";
 import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
 import type { IrFunction, IrInstr } from "../src/ir/core/nodes.js";
@@ -42,16 +41,11 @@ async function compileYielding(
   compileOptions: Test262CompileOptions,
   unlowerableBodies?: "abort" | "refuse",
 ) {
-  await new Promise((resolve) => setImmediate(resolve));
   return compile(source, compileOptions, undefined, unlowerableBodies);
 }
 
 /** Compile a script through the strict Prepared entry, run its top-level code and report whether it threw. */
 async function run(source: string, fileName?: string): Promise<"returned" | "threw"> {
-  for (const spy of [vi.spyOn(gc, "generateModule"), vi.spyOn(linear, "generateLinearModule")])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compileYielding(source, options("standalone", fileName));
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
@@ -62,16 +56,6 @@ async function run(source: string, fileName?: string): Promise<"returned" | "thr
     expect((error as object).constructor.name).toBe("Exception");
     return "threw";
   }
-}
-
-/**
- * The name the path refuses `source` by. (#7354 U) Compiled without abort bodies: under them a refusal inside a
- * function becomes that function's abort body, and these cases are about the name of the refusal.
- */
-async function refusal(source: string, target: "standalone" | "gc" = "standalone", fileName?: string) {
-  const result = await compileYielding(source, options(target, fileName), "refuse");
-  expect(result.success).toBe(false);
-  return messages(result).join("\n");
 }
 
 /** node's verdict on the same script: the reference every answer is checked against. */
@@ -167,7 +151,7 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
         out += v ? "1" : "0";
       }
     `);
-    const mod = emission.mock.calls[0]?.[0];
+    const mod = lastEmitted(emission);
     const helper = mod?.functions.find((fn) => fn.name === "__is_truthy");
     if (!mod || !helper) throw new Error("Missing Prepared ToBoolean helper");
     const first = helper.body.find((op) => op.op === "ref.test" || op.op === "ref.is_null");

@@ -14,7 +14,6 @@ async function run(source: string): Promise<number> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
   } as Parameters<typeof compile>[1]);
   expect(r.success).toBe(true);
   expect(r.imports.filter((i) => i.module !== "wasm:js-string")).toEqual([]);

@@ -2,7 +2,7 @@
 
 import { expect, it } from "vitest";
 import { outlineColdRegions, type ColdRegionProfile } from "../src/backend/wasmgc/program/outline-cold-regions.js";
-import { bundleArtifactHash } from "../src/bundle-manifest.js";
+import { artifactHash } from "../src/compiler/artifact-hash.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
 import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
@@ -58,7 +58,7 @@ function start(mod: NeutralModule) {
 }
 
 function apply(mod: NeutralModule, ...sites: ColdRegionProfile["functions"][number]["sites"]) {
-  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitGc(mod))][0]!);
+  const bodySha256 = artifactHash([...emittedFunctionBodies(emitGc(mod))][0]!);
   return outlineColdRegions(
     mod,
     { schema: "wasmgc-cold-if-v1", functions: [{ name: "run", bodySha256, sites }] },
@@ -112,7 +112,7 @@ it("moves a nested failure arm with typed live inputs and private owned scratch"
 it("requires matching identity and all-cold counts, and shares disjoint identical arms", () => {
   const branch = (): NeutralInstr[] => [get(0), { op: "if", blockType: empty, then: work(), else: [n(3), globalSet] }];
   const before = fixture([...branch(), ...branch(), globalGet]);
-  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitGc(before))][0]!);
+  const bodySha256 = artifactHash([...emittedFunctionBodies(emitGc(before))][0]!);
   const profile: ColdRegionProfile = {
     schema: "wasmgc-cold-if-v1",
     functions: [{ name: "run", bodySha256, sites: [cold(0), cold(1)] }],

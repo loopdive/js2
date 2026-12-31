@@ -4,10 +4,9 @@
 // that is neither writable nor configurable (§19.1), so a write fails (strict code throws, §6.2.5.6 step 3.c), `delete`
 // is false (§13.5.1.2), and a Script's `var` of the name declares nothing (§9.1.1.4.17).
 import { afterEach, expect, it, vi } from "vitest";
-import { firstConstBindingWrite } from "../src/ir/bindings/const-binding-writes.js";
 import { isGlobalConstantVar } from "../src/ir/modules/module-init-vars.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -64,13 +63,9 @@ var u = { undefined: undefined }, x = f();
 var out = [String(f()), x === undefined, typeof x, typeof u.undefined].join();`,
 );
 
-it(
-  "refuses a function that returns an undefined a var types as a number",
-  async () =>
-    expect(
-      await refusal("var undefined = 4; function f() { return undefined; } var out = String(f());", runnerOptions()),
-    ).toContain("undefined"),
-  SLOW,
+agrees(
+  "a function returns the global's undefined, whatever a var of the name was given",
+  "var undefined = 4; function f() { return undefined; } var out = String(f());",
 );
 
 agrees(
@@ -91,13 +86,6 @@ try { throw 5; } catch (undefined) { undefined = 6; out += undefined; }
 switch (1) { case 1: let Infinity = 2; Infinity++; out += Infinity; }
 out += f() + "," + g(2) + "," + NaN + Infinity + undefined;`,
 );
-
-it("a var of a class static block hides an outer const of its name", () => {
-  const write = (text: string) =>
-    firstConstBindingWrite(ts.createSourceFile("t.js", text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS))?.text;
-  expect(write("const x = 1; class C { static { { var x = 2; } x = 3; } }")).toBeUndefined();
-  expect(write("const x = 1; class C { static { x = 3; } }")).toBe("x");
-});
 
 it("only a Script's var of the name declares nothing", () => {
   const constantVar = (text: string): boolean => {

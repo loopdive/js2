@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2160 — `String(arr)` array→primitive coercion in standalone.
@@ -71,14 +72,14 @@ describe("#2160 String() array→primitive coercion — standalone", () => {
         `leaked ${re}`,
       ).toEqual([]);
     }
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expectAll(instance.exports as Record<string, () => number>, "standalone");
   });
 
   it("coerces arrays via native toString (WASI, no host imports)", async () => {
     const r = await compile(MODULE_SRC, { target: "wasi" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expectAll(instance.exports as Record<string, () => number>, "WASI");
   });
 });

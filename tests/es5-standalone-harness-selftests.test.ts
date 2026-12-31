@@ -26,39 +26,10 @@
 //
 // Do NOT relax an entry from `"pass"` to `"fail"` to make CI green. That is the
 // exact silent rot this file exists to prevent; fix the compiler instead.
-//
-// ## Why `runTest262File` and not `wrapTest`
-//
-// `runTest262File` compiles the LITERAL upstream harness
-// (`assembleOriginalHarness`) — the real sta.js / assert.js / propertyHelper.js
-// sources. The `wrapTest` preamble is a different, TypeScript-shim harness
-// whose `verifyNotWritable` / `verifyEnumerable` / `verifyConfigurable` are
-// literal `{}` no-ops (`buildPreamble`, tests/test262-runner.ts). Pointing this
-// file at the shim would measure the shim, not the compiler.
-//
-// ## Why the refusal provider is built first
-//
-// `assembleOriginalHarness` emits a `$262.evalScript` shim (`return
-// eval(sourceText)`) into EVERY assembled test, so every module here links
-// `js2wasm:runtime-eval`. Without a provider in the cache the module dies at
-// instantiation and the link error OVERWRITES the real signature (#4162) —
-// every entry would read `"fail"` for the wrong reason.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import {
-  buildRuntimeEvalRefusalProviderSource,
-  computeCompilerBundleHash,
-  defaultRuntimeEvalProviderCacheDir,
-  readCachedRuntimeEvalProvider,
-  runtimeEvalProviderCacheKey,
-  runtimeEvalRefusalCachePath,
-  writeCachedRuntimeEvalProvider,
-  RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS,
-} from "../scripts/runtime-eval-provider.mjs";
-import { resetTest262RuntimeEvalProviderForTest } from "../scripts/test262-import-object.mjs";
 import { runTest262File } from "./test262-runner.js";
 
 const REPO_ROOT = join(__dirname, "..");
@@ -183,27 +154,7 @@ const EXPECTED: ReadonlyArray<{ file: string; status: "pass" | "fail"; note: str
   },
 ];
 
-/**
- * Make the refusal provider available in the shared cache, compiling it if the
- * prebuild step has not run in this checkout. Idempotent and cache-keyed — the
- * same write `scripts/build-runtime-eval-provider.mjs --refusal-only` performs.
- */
-async function ensureRefusalProviderCached(): Promise<void> {
-  const source = buildRuntimeEvalRefusalProviderSource();
-  const key = runtimeEvalProviderCacheKey(source, computeCompilerBundleHash());
-  const dir = defaultRuntimeEvalProviderCacheDir();
-  if (readCachedRuntimeEvalProvider(dir, key, runtimeEvalRefusalCachePath)) return;
-  const r = await compile(source, RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS);
-  expect(r.success, "refusal provider must compile").toBe(true);
-  writeCachedRuntimeEvalProvider(dir, key, r.binary!, runtimeEvalRefusalCachePath);
-  resetTest262RuntimeEvalProviderForTest();
-}
-
 describe.skipIf(!HARNESS_AVAILABLE)("#4251 standalone harness self-tests", () => {
-  beforeAll(async () => {
-    await ensureRefusalProviderCached();
-  }, 600_000);
-
   // (#4003) CI-LOAD MITIGATION — not a fix, and not cosmetic.
   //
   // `runTest262File` compiles AND runs a standalone module synchronously inside

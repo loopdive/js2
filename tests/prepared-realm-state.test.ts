@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import {
-  carryRealmState,
-  receiverViewRealmComparison,
-  registerRecordFactory,
-  registerReceiverFactory,
-} from "../src/backend/wasmgc/program/realm-state.js";
+import { carryRealmState } from "../src/backend/wasmgc/program/realm-state.js";
 import { i32Const as n, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
+import { type Packed, packModule } from "../src/wasm/physical/packed-code.js";
+import { declines, emitGc, neutralModule, type NeutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const realm = { state: 0, initialize: 0 };
+const pack = (mod: NeutralModule) => packModule(mod, false, "neutral");
+const carry = (mod: Packed<NeutralModule>) => carryRealmState(mod, realm);
+const carried = (mod: NeutralModule) => onColumns(carry, mod);
+const isKept = (mod: NeutralModule) => declines(carry, mod);
 const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const set = (index: number): PlainInstr => ({ op: "global.set", index });
 const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
@@ -97,7 +97,7 @@ function checks(mod: NeutralModule, i: number) {
 
 it("carries a ready edge across tail calls but a normal initializer return only proves inert reentry", () => {
   const base = fixture();
-  const projected = carryRealmState(base, realm);
+  const projected = carried(base);
   expect(checks(base, 1)).toBe(2);
   expect(checks(projected, 1)).toBe(0);
   expect(checks(projected, 5)).toBe(1);
@@ -106,12 +106,32 @@ it("carries a ready edge across tail calls but a normal initializer return only 
     expect([x.guarded(), x.initRead(), x.during.value, x.guarded()]).toEqual([-1, 1, 0, 1]);
   }
 });
+it("keeps an unchanged block, and gives a shared one its own version where another fact holds", () => {
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
+  const shared: NeutralInstr[] = [n(2), { op: "drop" }];
+  const base = fixture();
+  base.exports.push({ name: "open", desc: { kind: "func", index: 5 } });
+  base.functions[5]!.body = [block([n(1), { op: "drop" }]), block(shared), ...ensure, block(shared), ...compare];
+  const packed = pack(base);
+  const blocks = ({ code, functions }: typeof packed) => {
+    const { list } = functions[5]!;
+    return Array.from({ length: code.end(list) - code.start(list) }, (_, at) => code.start(list) + at)
+      .filter((row) => code.name(row) === "block")
+      .map((row) => code.nestedIn(row)[0]!);
+  };
+  const [alone, before] = blocks(packed);
+  const changed = carryRealmState(packed, realm);
+  const [first, second, third] = blocks(changed);
+  expect([first, second]).toEqual([alone, before]);
+  expect(third).not.toBe(before);
+  expect(changed.code.unpack(third!, new Map())).toEqual(shared);
+});
 it("keeps failed retries and a trap leaving the state at one distinct from normal completion", () => {
-  const failed = instance(carryRealmState(fixture([fail]), realm));
+  const failed = instance(carried(fixture([fail])));
   expect(() => failed.initRead()).toThrow();
   expect(() => failed.initRead()).toThrow();
   expect(failed.guarded()).toBe(-1);
-  const interrupted = instance(carryRealmState(fixture([{ op: "unreachable" }]), realm));
+  const interrupted = instance(carried(fixture([{ op: "unreachable" }])));
   expect(() => interrupted.initRead()).toThrow();
   expect(interrupted.initRead()).toBe(0);
   expect(interrupted.guarded()).toBe(-1);
@@ -126,12 +146,12 @@ it("intersects ordinary and exposed callers instead of trusting a single guarded
   ]) {
     const m = fixture();
     expose(m);
-    expect(checks(carryRealmState(m, realm), 1)).toBe(2);
+    expect(checks(carried(m), 1)).toBe(2);
   }
 });
 it("rejects foreign writers, exposed state, effectful reentry and nonterminal success", () => {
   const wrong = fixture([n(0), set(0)]);
-  expect(carryRealmState(wrong, realm)).toBe(wrong);
+  expect(isKept(wrong)).toBe(true);
   for (const mutate of [
     (m: NeutralModule) => m.functions[3]!.body.unshift(n(1), ifEmpty([n(0), set(0)])),
     (m: NeutralModule) => m.exports.push({ name: "state", desc: { kind: "global", index: 0 } }),
@@ -143,7 +163,7 @@ it("rejects foreign writers, exposed state, effectful reentry and nonterminal su
   ]) {
     const m = fixture();
     mutate(m);
-    expect(carryRealmState(m, realm)).toBe(m);
+    expect(isKept(m)).toBe(true);
   }
 });
 
@@ -153,8 +173,11 @@ function recordFixture(interrupt = false) {
   const any = { kind: "anyref" } as const;
   const base: NeutralInstr = { op: "local.get", index: 0 };
   const cast: NeutralInstr = { op: "object.as", type: 2 };
-  const make: NeutralInstr = { op: "record.new", type: 3 };
-  registerRecordFactory(make, { ...realm, object: 2, record: 3, createWithPrototype: 6 });
+  const make: NeutralInstr = {
+    op: "record.new",
+    type: 3,
+    factory: { ...realm, object: 2, record: 3, createWithPrototype: 6 },
+  };
   m.types.push(
     { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields: [] },
     {
@@ -203,7 +226,7 @@ function recordFixture(interrupt = false) {
 it("uses the ordinary allocation before readiness and propagates the final subtype witness across a call", () => {
   for (const trap of [true, false]) {
     const { m } = recordFixture(trap);
-    const projected = carryRealmState(m, realm);
+    const projected = carried(m);
     expect(checks(m, 8)).toBe(1);
     expect(checks(projected, 8)).toBe(0);
     expect(checks(projected, 7)).toBe(1);
@@ -216,6 +239,25 @@ it("uses the ordinary allocation before readiness and propagates the final subty
       expect(x.record()).toBe(trap ? 0 : 1);
     }
   }
+});
+it("takes a factory for the same when another object says the same", () => {
+  const { m, body, choice } = recordFixture();
+  // The same choice once more, on the prototype that the first one gets.
+  body.splice(2, 0, n(0), n(1), { op: "i32.lt_u" }, structuredClone(choice), { op: "drop" });
+  expect(checks(carried(m), 8)).toBe(0);
+});
+it("leaves a block alone that another function has too", () => {
+  const m = fixture();
+  const shared: NeutralInstr[] = [...compare, { op: "drop" }];
+  const block: NeutralInstr = { op: "block", blockType: empty, body: shared };
+  m.functions[1]!.body = [...ensure, block, ...compare];
+  m.functions[5]!.body = [block, ...ensure, ...compare];
+  m.exports.push({ name: "open", desc: { kind: "func", index: 5 } });
+  const inBlock = (mod: NeutralModule, i: number) =>
+    mod.functions[i]!.body.flatMap((op) => (op.op === "block" ? op.body : []));
+  const projected = carried(m);
+  expect(inBlock(projected, 1)).toEqual([n(1), { op: "drop" }]);
+  expect(inBlock(projected, 5)).toEqual(shared);
 });
 it("requires every producer, a unique physical type, the original fallback and a non-nullable test", () => {
   for (const change of [
@@ -235,11 +277,11 @@ it("requires every producer, a unique physical type, the original fallback and a
   ]) {
     const data = recordFixture();
     change(data);
-    expect(checks(carryRealmState(data.m, realm), 8)).toBe(1);
+    expect(checks(carried(data.m), 8)).toBe(1);
   }
 });
 
-function receiverFixture(interrupt = false) {
+function receiverFixture(interrupt = false, secondary = false) {
   const m = fixture([call(7), set(2), ...(interrupt ? [{ op: "unreachable" } as const] : [])]);
   const obj = { kind: "ref_null", typeIdx: 2 } as const;
   const any = { kind: "anyref" } as const;
@@ -247,30 +289,44 @@ function receiverFixture(interrupt = false) {
   const cell = { name: "owner", type: obj, mutable: true };
   const view = { kind: "ref", typeIdx: 3 } as const;
   const base: NeutralInstr = { op: "local.get", index: 0 };
-  const make: NeutralInstr = { op: "record.new", type: 4 };
-  registerReceiverFactory(make, { ...realm, object: 2, record: 4, view: 3, createWithPrototype: 6 });
+  const fields = secondary ? [cell, count] : [count];
+  const make: NeutralInstr = {
+    op: "record.new",
+    type: 4,
+    factory: { ...realm, object: 2, record: 4, view: 3, createWithPrototype: 6 },
+  };
   m.types.push(
-    { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields: [count] },
+    { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields },
     { kind: "struct", name: "view", final: true, superTypeIdx: -1, fields: [cell] },
     {
       kind: "struct",
       name: "promoted",
       final: true,
       superTypeIdx: 2,
-      fields: [count, { name: "view", type: view, mutable: false }],
+      fields: [...fields, { name: "view", type: view, mutable: false }],
     },
     { kind: "func", params: [obj], results: [any] },
   );
-  const header = n(1);
+  const header = secondary ? [base, n(1)] : [n(1)];
   const table: NeutralInstr[] = [
     { op: "object.null", type: 2 },
     { op: "record.new", type: 3 },
   ];
   m.globals.push({ name: "misses", type: view, mutable: false, init: [...table] });
   const first: NeutralInstr = { op: "br_if", depth: 0 };
-  const promoted: NeutralInstr[] = [header, ...table, make, { op: "return" }];
-  const choice = ifEmpty([base, { op: "record.get", type: 2, field: 0 }, n(1), { op: "i32.ge_u" }, ifEmpty(promoted)]);
+  const promoted: NeutralInstr[] = [...header, ...table, make, { op: "return" }];
+  const threshold: NeutralInstr[] = [n(1)];
+  if (secondary)
+    threshold.push(n(2), base, { op: "record.get", type: 2, field: 0 }, { op: "object.is_null" }, { op: "select" });
+  const choice = ifEmpty([
+    base,
+    { op: "record.get", type: 2, field: fields.length - 1 },
+    ...threshold,
+    { op: "i32.ge_u" },
+    ifEmpty(promoted),
+  ]);
   const body: NeutralInstr[] = [
+    ...(secondary ? [{ op: "object.null", type: 2 } as const] : []),
     n(2),
     { op: "record.new", type: 2 },
     call(6),
@@ -292,7 +348,7 @@ function receiverFixture(interrupt = false) {
       typeIdx: 5,
       exported: false,
       locals: [],
-      body: [base, { op: "object.is_null" }, { op: "i32.eqz" }, choice, header, { op: "record.new", type: 2 }],
+      body: [base, { op: "object.is_null" }, { op: "i32.eqz" }, choice, ...header, { op: "record.new", type: 2 }],
     },
     {
       name: "consumer",
@@ -314,12 +370,26 @@ function receiverFixture(interrupt = false) {
     { name: "record", desc: { kind: "func", index: 7 } },
     { name: "shared", desc: { kind: "func", index: 9 } },
   );
-  return { m, make, body, first, promoted };
+  return { m, make, body, first, promoted, choice };
 }
+it("authenticates the pure prototype threshold before removing the consumer realm check", () => {
+  for (const effect of [false, true]) {
+    const { m, choice } = receiverFixture(false, true);
+    if (choice.op !== "if") throw new Error("Missing promotion choice");
+    if (effect) choice.then.splice(3, 0, n(0), set(1));
+    const projected = carried(m);
+    expect(checks(projected, 6)).toBe(effect ? 0 : 1);
+    expect(checks(projected, 7)).toBe(effect ? 1 : 0);
+    const x = instance(projected);
+    expect(x.record()).toBe(0);
+    expect(x.initRead()).toBe(1);
+    expect(x.record()).toBe(1);
+  }
+});
 it("gates only promotion, preserving a shared non-null miss view and ordinary pre-init allocation", () => {
   for (const trap of [true, false]) {
     const { m } = receiverFixture(trap);
-    const projected = carryRealmState(m, realm);
+    const projected = carried(m);
     expect(checks(projected, 6)).toBe(1);
     expect(checks(projected, 7)).toBe(0);
     expect(checks(projected, 8)).toBe(0);
@@ -374,84 +444,6 @@ it("requires identical pure allocation arms, exclusive producers and an identica
   ]) {
     const data = receiverFixture();
     change(data);
-    expect(checks(carryRealmState(data.m, realm), 7)).toBe(1);
-  }
-});
-
-function projectedReceiverFixture(
-  change: "none" | "unregistered" | "wrong-type" | "wrong-depth" | "wrong-local" | "mutable-sentinel" | "no-null",
-  interrupted = false,
-) {
-  const { m, body } = receiverFixture(interrupted);
-  const view = { kind: "ref_null", typeIdx: 3 } as const;
-  const get = (index: number): PlainInstr => ({ op: "local.get", index });
-  const reject = (depth = 0): PlainInstr => ({ op: "br_if", depth });
-  const marker = receiverViewRealmComparison(change === "wrong-type" ? 2 : 4, 3, 3);
-  m.functions[7]!.locals.push({ name: "view", type: view }, { name: "other", type: view });
-  const guards: NeutralInstr[] = [
-    get(1),
-    global(3),
-    change === "unregistered" ? { ...marker } : marker,
-    reject(),
-    ...(change === "no-null"
-      ? []
-      : [
-          get(change === "wrong-local" ? 2 : 1),
-          { op: "object.is_null" } as const,
-          reject(change === "wrong-depth" ? 1 : 0),
-        ]),
-  ];
-  body.splice(8, 4, ...guards);
-  body.splice(
-    4,
-    0,
-    get(0),
-    { op: "object.is", type: 4 },
-    {
-      op: "if",
-      blockType: { kind: "val", type: view },
-      then: [get(0), { op: "object.as", type: 4 }, { op: "record.get", type: 4, field: 1 }],
-      else: [global(3)],
-    },
-    { op: "local.set", index: 1 },
-  );
-  if (change === "wrong-depth")
-    m.functions[7]!.body = [{ op: "block", blockType: empty, body: [m.functions[7]!.body[0]!] }, n(0)];
-  if (change === "mutable-sentinel") m.globals[3]!.mutable = true;
-  return m;
-}
-
-it("uses a registered and fully checked receiver view as the existing realm-readiness witness", () => {
-  for (const interrupted of [false, true]) {
-    const before = projectedReceiverFixture("none", interrupted);
-    const after = carryRealmState(before, realm);
-    expect(checks(before, 7)).toBe(1);
-    expect(checks(after, 7)).toBe(0);
-    expect(checks(after, 8)).toBe(0);
-    expect(checks(after, 9)).toBe(1);
-    for (const candidate of [before, after]) {
-      const x = instance(candidate);
-      expect(x.record()).toBe(0);
-      if (interrupted) expect(() => x.initRead()).toThrow();
-      else expect(x.initRead()).toBe(1);
-      expect(x.during.value).toBe(0);
-      expect(x.record()).toBe(interrupted ? 0 : 1);
-    }
-  }
-});
-
-it("retains the realm precheck for a structurally or nominally mismatched receiver view guard", () => {
-  for (const mismatch of [
-    "unregistered",
-    "wrong-type",
-    "wrong-depth",
-    "wrong-local",
-    "mutable-sentinel",
-    "no-null",
-  ] as const) {
-    const before = projectedReceiverFixture(mismatch);
-    const after = carryRealmState(before, realm);
-    expect(checks(after, 7), mismatch).toBe(1);
-    for (const candidate of [before, after]) expect(instance(candidate).record(), mismatch).toBe(0);
+    expect(checks(carried(data.m), 7)).toBe(1);
   }
 });

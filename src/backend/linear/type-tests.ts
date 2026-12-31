@@ -11,10 +11,21 @@ import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
 import { hasTag, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
+/** Which types a tag decides alone. */
+export type TagAnswers = ReadonlyMap<number, boolean>;
+
 export class TypeTests {
   readonly #types: DeclaredTypes;
   readonly #functions: FunctionTable;
   readonly #tagDecides = new Map<number, boolean>();
+
+  /** What was asked about types and their tags so far. */
+  get answers(): TagAnswers {
+    return new Map(this.#tagDecides);
+  }
+  agrees(answers: TagAnswers): boolean {
+    return [...answers].every(([type, decided]) => this.#decidedByTag(type) === decided);
+  }
 
   constructor(types: DeclaredTypes, functions: FunctionTable) {
     this.#types = types;
@@ -58,12 +69,13 @@ export class TypeTests {
     ];
   }
 
-  /** `[address or function] -> [i32]`, false for null. `scratch` is an i32 local. */
-  address(type: number, scratch: number): Instr[] {
+  /** `[address or function] -> [i32]`, false for null, which it is not if `nonNull`. `scratch` is an i32 local. */
+  address(type: number, scratch: number, nonNull = false): Instr[] {
     if (this.#types.definition(type).kind === "func") {
       const { first, count } = this.#functions.slots(type);
       return [i32(first), op("i32.sub"), i32(count), op("i32.lt_u")];
     }
+    if (nonNull) return this.#hasNumber(type);
     return [tee(scratch), when([get(scratch), ...this.#hasNumber(type)], [i32(0)], I32)];
   }
 }

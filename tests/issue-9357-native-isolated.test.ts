@@ -35,7 +35,9 @@ it("#9357: isolated files run natively, each with its own memory", { timeout: 12
     "shout.js": `let calls = 0; export function shout(text) { calls += 1; return text.toUpperCase() + "!".repeat(calls); }`,
   });
   expect(await (await start(program))("ada")).toBe("Hello ADA!");
-  const text = moduleToLlvm(program.binary, ["hostBegin", "hostPut", "hostEnd", "hostTake", "export0"]);
+  const text = moduleToLlvm(program.binary, {
+    names: ["hostBegin", "hostPut", "hostEnd", "hostTake", "export0"],
+  });
   expect(text.match(/^@memory\d+ = /gm)!.length).toBeGreaterThan(1);
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
   try {

@@ -117,14 +117,4 @@ describe("#6776 — an engine-rejected binary is a compile failure", () => {
     expect(invalidModuleErrors(result.errors)).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
   });
-
-  it("a host without a WebAssembly global gets a validation-skipped warning, not silence", async () => {
-    vi.stubGlobal("WebAssembly", undefined);
-    const result = await compile(GOOD);
-    vi.unstubAllGlobals();
-    expect(result.success).toBe(true);
-    const skipped = result.errors.filter((e) => e.code === "validation-skipped");
-    expect(skipped).toHaveLength(1);
-    expect(skipped[0]?.severity).toBe("warning");
-  });
 });

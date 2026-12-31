@@ -10,10 +10,10 @@ import {
   setLength,
   setOrThrow,
   stringMutation,
-  unlessRemovedByRealm,
+  unlessAnsweredByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
-import { insertArguments } from "./dynamic-array-push.js";
+import { insertArguments, insertOne } from "./dynamic-array-push.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -75,20 +75,16 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
         ),
       ];
     };
-  return unlessRemovedByRealm(
-    b,
-    call,
-    "js.object.try-array-shift",
-    (r) => arrayLikeReceiver(b, call, "shift", stringMutation(b, instr, "shift"), shift, r),
-    result,
-  );
+  return unlessAnsweredByRealm(b, "js.object.try-array-shift", [call.receiver], (r) =>
+    arrayLikeReceiver(b, call, "shift", stringMutation(b, instr, "shift"), shift, r),
+  )(result);
 }
 
 /**
  * Array.prototype.unshift (§23.1.3.37) moves the elements up by the number of arguments, from the last one down, and
  * Sets the arguments at the start. Without arguments it moves nothing.
  */
-export const arrayUnshift = insertArguments("unshift", (b, object, length, count) => {
+const unshiftOrdinary = insertArguments("unshift", (b, object, length, count) => {
   const [start, any] = [b.fresh(), b.fresh()];
   const elements = descending(b, length);
   const moved = (from: IrValueId): IrInstr[] => {
@@ -105,3 +101,6 @@ export const arrayUnshift = insertArguments("unshift", (b, object, length, count
   ];
   return { start, instrs };
 });
+
+/** Array.prototype.unshift. */
+export const arrayUnshift = insertOne("js.object.try-array-unshift-one", unshiftOrdinary);

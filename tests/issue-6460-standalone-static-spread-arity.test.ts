@@ -37,6 +37,7 @@
 // in a dozen places, and rewriting it did not fit this slice. The last `it`
 // PINS that residual so the day it is fixed the stale expectation fails loudly
 // instead of rotting.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -61,8 +62,8 @@ async function runStandaloneString(expression: string): Promise<string> {
   if (!result.success) throw new Error(`compile failed: ${result.errors?.[0]?.message}`);
   const module = await WebAssembly.compile(result.binary as Uint8Array);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as { prepare: () => number; at: (i: number) => number };
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as { prepare: () => number; at: (i: number) => number };
   const length = exports.prepare();
   let out = "";
   for (let i = 0; i < length; i++) out += String.fromCharCode(exports.at(i));

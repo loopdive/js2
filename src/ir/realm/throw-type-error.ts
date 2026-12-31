@@ -15,21 +15,24 @@ export const NOT_COERCIBLE = "Cannot convert undefined or null to object";
  */
 export type TypeErrorMaker = "__new_TypeError" | RealmTypeErrorContract;
 
+export type ErrorText = string | (() => IrValueId);
+
 /** `throw new TypeError(message)` through `maker`, or a RangeError. */
 function emitThrowError(
   builder: IrFunctionBuilder,
-  message: string,
+  message: ErrorText,
   maker: TypeErrorMaker | typeof REALM_RANGE_ERROR,
 ): void {
+  const value = typeof message === "string" ? builder.emitStringConst(message) : message();
   if (maker !== "__new_TypeError") {
-    const text = builder.emitCoerceToExternref(builder.emitStringConst(message));
+    const text = builder.emitCoerceToExternref(value);
     const error = builder.emitCall(irIntrinsicFuncRef(maker), [text], irDynamic());
     // invariant (producer-promise): the realm contract has a result — #4502.
     if (error === null) throw new Error("ir/throw-type-error: realm error contract returned no value");
     builder.emitThrow(builder.emitCoerceToExternref(error));
     return;
   }
-  const boxed = builder.emitBox(builder.emitStringConst(message), irDynamic(JS_TAG_IDS.String));
+  const boxed = builder.emitBox(value, irDynamic(JS_TAG_IDS.String));
   const error = builder.emitCall(irRuntimeFuncRef(maker), [boxed], irVal({ kind: "externref" }));
   // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
   if (error === null) throw new Error("ir/throw-type-error: TypeError constructor returned no value");
@@ -47,7 +50,7 @@ export function emitThrowTypeErrorIf(
 }
 
 /** (#9091) `if (cond) throw new RangeError(message)`, the realm's. */
-export function emitThrowRangeErrorIf(builder: IrFunctionBuilder, cond: IrValueId, message: string): void {
+export function emitThrowRangeErrorIf(builder: IrFunctionBuilder, cond: IrValueId, message: ErrorText): void {
   when(builder, cond, () => emitThrowError(builder, message, REALM_RANGE_ERROR));
 }
 

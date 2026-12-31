@@ -1,17 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7202 — the #7160 own-brand guard for `#x in v` rejected the class-object and
-// prototype singletons with one `ref.eq` pair per class in the declaring
-// class's subtree, at every site. A class with descendants now calls one shared
-// helper that switches on the receiver's `__tag` and tests only that class's
-// two singletons. The answers must not change: instances of the class and of
-// every subclass (direct and chained) are in, every singleton is out, also
-// when a subclass's singletons were never materialised (their globals are
-// still null), for class-expression subclasses and for an unrelated class with
-// the same layout (#7158 twin). Each row is diffed against native JS on the gc
-// (native-first), standalone and wasi lanes, for 1, 3 and 10 subclasses.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+// #7202 — `#x in v` for an instance of the declaring class and of every
+// subclass (direct and chained), and for what is not one: class objects,
+// prototypes, a class with the same private name, plain values. Each row is
+// compared with Node on standalone and WASI, for 1, 3 and 10 subclasses.
+import { describe } from "vitest";
+import { programsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
 /** `D0..D{n-1}`: even ones extend `C`, odd ones (from 3) extend the previous one. */
 function hierarchy(n: number): string {
@@ -34,9 +28,7 @@ function rows(n: number): [string, string][] {
     ["C.prototype", `return C.has(C.prototype);`],
     ["instance of the first subclass", `return C.has(new D0());`],
     ["instance of the last subclass", `return C.has(new ${last}());`],
-    // The last subclass's class object and prototype are never read before
-    // these instance rows run, so their globals are still null.
-    ["unmaterialised subclass singletons: instance first", `return C.has(new ${mid}()) && new ${mid}().t();`],
+    ["instance and inherited method of a middle subclass", `return C.has(new ${mid}()) && new ${mid}().t();`],
     ["the last subclass constructor", `return C.has(${last});`],
     ["the last subclass prototype", `return C.has(${last}.prototype);`],
     [
@@ -59,50 +51,23 @@ function rows(n: number): [string, string][] {
   ];
 }
 
-const LANES = ["standalone", "wasi"] as const;
-
-async function expectSameOnAllLanes(n: number, body: string): Promise<void> {
-  const src = `${hierarchy(n)}function value(): boolean { ${body} }\nexport function test(): number { return value() ? 1 : 0; }`;
-  const expected = evaluateAsJs(src).test!();
-  for (const target of LANES) {
-    const lane = target;
-    const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
+const program = (declarations: string, body: string): string =>
+  `${declarations}export function test(): boolean { ${body} }`;
 
 for (const n of [1, 3, 10]) {
   describe(`#7202 \`#x in v\` own-brand guard with ${n} subclass(es)`, () => {
-    for (const [name, body] of rows(n)) {
-      it(name, async () => {
-        await expectSameOnAllLanes(n, body);
-      });
-    }
+    programsAgreeWithNode(rows(n).map(([name, body]) => [name, program(hierarchy(n), body)]));
   });
 }
 
-describe("#7202 the guard is one shared helper, not a per-site chain", () => {
-  it("each site is a call; the helper is emitted once per declaring class", async () => {
-    let src = `class C { #x = 1; static a(v: any) { return #x in v; } static b(v: any) { return #x in v; } }\n`;
-    for (let i = 0; i < 10; i++) src += `class D${i} extends C {}\n`;
-    src += `export function test(): number { const o: any = new C(); return (C.a(o) ? 1 : 0) + (C.b(D0) ? 2 : 0); }`;
-    for (const target of LANES) {
-      const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-      expect(result.success, target).toBe(true);
-      expect(result.wat.match(/\(func \$__private_in_own_brand_C_/g)?.length, target).toBe(1);
-      const instance = await instantiateWithRuntime(result);
-      expect((instance.exports.test as () => unknown)(), target).toBe(1);
-    }
-  });
-
-  it("a class without subclasses keeps the inline guard", async () => {
-    const src = `class C { #x = 1; static a(v: any) { return #x in v; } }\nexport function test(): number { return (C.a(new C()) ? 1 : 0) + (C.a(C) ? 2 : 0); }`;
-    const result = await compile(src, { fileName: "probe.ts" });
-    expect(result.success).toBe(true);
-    expect(result.wat).not.toContain("__private_in_own_brand_");
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)()).toBe(1);
-  });
+describe("#7202 the guard answers the same at every site", () => {
+  const SITES = `class C { #x = 1; static a(v: any) { return #x in v; } static b(v: any) { return #x in v; } }\n`;
+  const SUBCLASSES = Array.from({ length: 10 }, (_, i) => `class D${i} extends C {}\n`).join("");
+  programsAgreeWithNode([
+    [
+      "two sites in a class with ten subclasses",
+      program(SITES + SUBCLASSES, "const o: any = new C(); return C.a(o) && !C.b(D0);"),
+    ],
+    ["a class without subclasses", program(SITES, "return C.a(new C()) && !C.a(C);")],
+  ]);
 });

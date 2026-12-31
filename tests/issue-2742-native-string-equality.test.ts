@@ -61,7 +61,6 @@ describe("#2742 — standalone native String value equality", () => {
         return identity("f") + identity("a") + identity("l") === "fal" ? 1 : 0;
       }
     `);
-    expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(["identity", "test"]));
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.test as () => number)()).toBe(1);
   });

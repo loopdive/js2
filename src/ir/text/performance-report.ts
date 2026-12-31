@@ -4,6 +4,8 @@
 // does at run time instead, and in which functions. Data only: the command line prints it and the website shows it.
 
 import type { SlowSpot, SourceFunction } from "./slow-spots.js";
+import type { UnknownsReport } from "./unknowns.js";
+import { proofCounts, type ProvenOperation, type TypeProof } from "./type-proofs.js";
 
 export const PERFORMANCE_REPORT_SCHEMA_VERSION = 1 as const;
 
@@ -40,6 +42,8 @@ export interface ReportedTotal {
 
 export interface PerformanceReport {
   readonly schemaVersion: typeof PERFORMANCE_REPORT_SCHEMA_VERSION;
+  /** (#9513) How many of the operations that need to know a type have which answer. */
+  readonly types: Readonly<Record<TypeProof, number>>;
   readonly functionCount: number;
   /** The functions with a slow place or measured time, by time where it was measured, otherwise by estimated cost. */
   readonly functions: readonly ReportedFunction[];
@@ -47,6 +51,8 @@ export interface PerformanceReport {
   readonly work: readonly ReportedTotal[];
   /** What has no proven type, the most costly first. */
   readonly unproven: readonly ReportedTotal[];
+  /** (#9864) Where the program stops being known, for a compile that asks for it. */
+  readonly unknowns?: UnknownsReport;
 }
 
 const LISTED_PLACES = 20;
@@ -55,7 +61,7 @@ const LISTED_UNPROVEN = 50;
 /** `part` of `whole`, to a hundredth of a percent. */
 export const roundedShare = (part: number, whole: number): Share =>
   whole === 0 ? 0 : Math.round((part / whole) * 1e4) / 1e4;
-const costOf = (spots: readonly SlowSpot[]): number => spots.reduce((sum, { cost }) => sum + cost, 0);
+export const costOf = (spots: readonly SlowSpot[]): number => spots.reduce((sum, { cost }) => sum + cost, 0);
 
 function totals(
   functions: readonly SourceFunction[],
@@ -83,6 +89,7 @@ const unprovenName = ({ unproven }: SlowSpot, { name }: SourceFunction): string 
 /** `wasmFunction` finds the code of a function of the IR, if the module still has it. */
 export function performanceReport(
   functions: readonly SourceFunction[],
+  operations: readonly Pick<ProvenOperation, "proof">[],
   wasmFunction: (part: SourceFunction["parts"][number]) => WasmFunction | undefined,
 ): PerformanceReport {
   const whole = costOf(functions.flatMap(({ spots }) => spots));
@@ -101,6 +108,7 @@ export function performanceReport(
   );
   return {
     schemaVersion: PERFORMANCE_REPORT_SCHEMA_VERSION,
+    types: proofCounts(operations),
     functionCount: functions.length,
     functions: rows.sort((a, b) => b.cost - a.cost),
     work: totals(functions, ({ work }) => work, whole),

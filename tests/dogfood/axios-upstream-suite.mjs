@@ -11,6 +11,7 @@ import {
   UPSTREAM_TEST_SHIM,
   cliUpstreamHarness,
   compileAndRunUpstreamModule,
+  filteredUpstreamPaths,
   summarizeUpstreamRuns,
   writeUpstreamReport,
 } from "./upstream-suite-runner.mjs";
@@ -55,13 +56,7 @@ export async function runHarness({ quiet = false } = {}) {
   const log = quiet ? () => {} : (...values) => console.log(...values);
   const packageSetup = setupNpmCompatCatalogPackage("axios");
   const suite = setupAxiosUpstreamSuite();
-  const fileFilter = String(process.env.DOGFOOD_AXIOS_FILTER ?? "").trim();
-  const selectedPaths = fileFilter
-    ? suite.selectedPaths.filter((filePath) => suite.relativePath(filePath).includes(fileFilter))
-    : suite.selectedPaths;
-  if (selectedPaths.length === 0) {
-    throw new Error(`[dogfood] no Axios upstream file matches DOGFOOD_AXIOS_FILTER=${JSON.stringify(fileFilter)}`);
-  }
+  const selectedPaths = filteredUpstreamPaths(suite, "DOGFOOD_AXIOS_FILTER");
   const runs = [];
 
   log(`[dogfood] axios@${packageSetup.version} upstream ${suite.pin.tag} (${suite.pin.commit.slice(0, 12)})`);
@@ -75,8 +70,19 @@ export async function runHarness({ quiet = false } = {}) {
       generatedPath,
       packageSetup.root,
     );
-    const source = `${UPSTREAM_TEST_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
-    const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
+    const nativeSource = `${UPSTREAM_TEST_SHIM}\n${transformed}\n${UPSTREAM_TEST_EXPORTS}`;
+    // The import binds Buffer in the test module. The published decoder reads it from the global object.
+    const source = suite.pin.bufferGlobalFiles.includes(file)
+      ? `import { Buffer } from "node:buffer";\nglobalThis.Buffer = Buffer;\n${nativeSource}`
+      : nativeSource;
+    // Axios runs tests/unit in Node. The pinned estimator uses Buffer for its input and expected byte count.
+    const result = await compileAndRunUpstreamModule({
+      generatedPath,
+      source,
+      nativeSource,
+      timeoutMs: 240_000,
+      workerEnv: suite.pin.nodePlatformFiles.includes(file) ? { DOGFOOD_PLATFORM: "node" } : undefined,
+    });
     runs.push({ file, result });
     log(
       `[dogfood] ${file}: ${result.native.statuses.filter(Boolean).length}/${result.native.count} native; ` +

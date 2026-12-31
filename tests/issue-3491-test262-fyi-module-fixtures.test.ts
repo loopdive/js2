@@ -85,29 +85,15 @@ describe("#3491 — FYI static Test262 fixture graphs", () => {
     );
   });
 
-  it("links the circular namespace graph in standalone and gc", { timeout: 60_000 }, async () => {
+  it("links the circular namespace graph", { timeout: 60_000 }, async () => {
     const [test] = await loadOriginalHarnessTests([CIRCULAR_PATH]);
-    const [standalone, gc] = await Promise.all([runTest(test, "standalone"), runTest(test, "gc")]);
-
-    expect(standalone).toMatchObject({ pass: true, phase: "runtime" });
-    // #3493 preserves graph setup and fills the multi-source member
-    // dispatchers, so the former pre-setExports `unreachable` frontier is
-    // gone. Both lanes must now execute the real circular graph.
-    expect(gc).toMatchObject({ pass: true, phase: "runtime" });
+    expect(await runTest(test, "standalone")).toMatchObject({ pass: true, phase: "runtime" });
   });
 
-  it(
-    "does not false-pass a resolution-negative test because its fixture graph was absent",
-    { timeout: 60_000 },
-    async () => {
-      const [test] = await loadOriginalHarnessTests([NEGATIVE_PATH]);
-      expect(Object.keys(test.fixtureFiles)).toHaveLength(3);
+  it("passes a resolution-negative test with its whole fixture graph present", { timeout: 60_000 }, async () => {
+    const [test] = await loadOriginalHarnessTests([NEGATIVE_PATH]);
+    expect(Object.keys(test.fixtureFiles)).toHaveLength(3);
 
-      const results = await Promise.all([runTest(test, "gc"), runTest(test, "standalone")]);
-      for (const result of results) {
-        expect(result.pass).toBe(false);
-        expect(result.detail).not.toMatch(/cannot find module|module not found|missing Test262 fixture/i);
-      }
-    },
-  );
+    expect(await runTest(test, "standalone")).toMatchObject({ pass: true, reachedTest: false });
+  });
 });

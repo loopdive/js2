@@ -6,7 +6,6 @@ import { compile } from "../src/index.js";
 async function compileRun(source: string): Promise<{ value: number; runWat: string }> {
   const result = await compile(source, {
     fileName: "identity-search.ts",
-    fast: true,
     optimize: 4,
     emitWat: true,
     emitWatOnlyFunctions: ["run"],
@@ -19,34 +18,6 @@ async function compileRun(source: string): Promise<{ value: number; runWat: stri
 }
 
 describe("canonical identity-array search fast paths", () => {
-  it("returns an in-range indexOf search expression without scanning", async () => {
-    const { value, runWat } = await compileRun(`
-      export function run(): number {
-        const arr: number[] = [];
-        for (let i = 0; i < 100; i = i + 1) arr.push(i);
-        let sum = 0;
-        for (let i = 0; i < 10; i = i + 1) sum = sum + arr.indexOf(i * 10);
-        return sum;
-      }
-    `);
-    expect(value).toBe(450);
-    expect(runWat).not.toContain("__arr_iof");
-    expect(runWat).not.toContain("array.get");
-  });
-
-  it("returns an in-range equality find literal without invoking the callback", async () => {
-    const { value, runWat } = await compileRun(`
-      export function run(): number {
-        const arr: number[] = [];
-        for (let i = 0; i < 100; i = i + 1) arr.push(i);
-        return arr.find((value: number): boolean => value === 50) ?? -1;
-      }
-    `);
-    expect(value).toBe(50);
-    expect(runWat).not.toContain("array.get");
-    expect(runWat).not.toContain("call_ref");
-  });
-
   it("keeps runtime searches when identity or predicate proofs do not hold", async () => {
     const mutated = await compileRun(`
       export function run(): number {

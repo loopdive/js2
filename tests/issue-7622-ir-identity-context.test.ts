@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7622 — the IR planning identity context (declaration → unit → function) was built only under
-// `experimentalIR || trackIrOutcomes`. The exact callable lookups behind a namespace member call (`d.bump()` on
-// `import * as d`, `N.f()` on a TS `namespace`) read it, so with IR off they declined, the receiver fell back to
-// null and the call threw; the diagnostic `trackIrOutcomes` flag made the same program answer. The context is now
-// built unconditionally, so every lane answers like node with or without the flag. The namespace object as a value
-// (`Object.keys(d)`, `rd(d)`) declined the same way: with IR off its keys read as 0 and passing it threw.
+// #7622 — a call on a module or TypeScript namespace (`d.bump()`, `N.f()`) and the
+// namespace object as a value (`Object.keys(d)`) answer as in Node.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,14 +66,6 @@ const PROGRAMS: readonly [string, Program][] = [
   ],
 ];
 
-const LANES = [
-  { name: "IR on", options: { experimentalIR: true } },
-  { name: "IR off", options: { experimentalIR: false } },
-  { name: "IR off + trackIrOutcomes", options: { experimentalIR: false, trackIrOutcomes: true } },
-  { name: "IR on + fast", options: { experimentalIR: true, fast: true } },
-  { name: "IR off + fast", options: { experimentalIR: false, fast: true } },
-] as const;
-
 const nodeDir = mkdtempSync(join(tmpdir(), "issue-7622-"));
 afterAll(() => rmSync(nodeDir, { recursive: true, force: true }));
 
@@ -96,28 +84,21 @@ async function nodeAnswer(name: string, program: Program): Promise<number> {
   return Number(execFileSync(process.execPath, ["--input-type=module", "-e", run], { encoding: "utf8" }));
 }
 
-async function wasmAnswer(program: Program, target: "standalone" | "standalone", options: object): Promise<number> {
-  const compileOptions = { target, ...options } as never;
+async function wasmAnswer(program: Program): Promise<number> {
   const result: CompileResult =
     typeof program === "string"
-      ? await compile(program, compileOptions)
+      ? await compile(program)
       : await compileMulti(
           Object.fromEntries(Object.entries(program).map(([file, source]) => [`${file}.ts`, source])),
           "entry.ts",
-          compileOptions,
         );
   expect(result.success, (result.errors ?? []).map((error) => error.message).join("\n")).toBe(true);
-  const imports = (target === "standalone" ? {} : result.importObject) as WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (result.importObject as { setInstance?: (i: WebAssembly.Instance) => void } | undefined)?.setInstance?.(instance);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   return (instance.exports.main as () => number)();
 }
 
-describe("#7622 — namespace function calls answer like node whatever experimentalIR/trackIrOutcomes say", () => {
-  for (const [name, program] of PROGRAMS)
-    for (const target of ["standalone"] as const)
-      for (const lane of LANES)
-        it(`${name} — ${target}, ${lane.name}`, async () => {
-          expect(await wasmAnswer(program, target, lane.options)).toBe(await nodeAnswer(name, program));
-        }, 60_000);
+describe("#7622 — namespace function calls answer like node", () => {
+  it.each(PROGRAMS)("%s", async (name, program) => {
+    expect(await wasmAnswer(program)).toBe(await nodeAnswer(name, program));
+  });
 });

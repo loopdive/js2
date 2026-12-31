@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1470 — `String(...)` coercion of `null` / `undefined` / boolean / no-arg
@@ -56,7 +57,7 @@ async function instantiateStandalone(source: string, target: "standalone" | "was
     ).toEqual([]);
   }
   // Empty import object — proves the module is JS-host-free.
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return instance.exports as Record<string, () => number>;
 }
 

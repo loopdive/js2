@@ -7,7 +7,6 @@
 import {
   identifierValueSymbol,
   isJsPropertyDeclarationTarget,
-  skipOuterExpressions,
   stripParens,
   updatedIdentifier,
 } from "../../shared/binding-writes.js";
@@ -19,17 +18,7 @@ import * as bindingValue from "./module-binding-value-kinds.js";
 import { updateRetypesModuleBinding } from "./update-retyped-bindings.js";
 import { isBoundedPreparedAccessorClass } from "../classes/class-accessor-safety.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
-import {
-  irPreparedNestedOrdinaryClass,
-  irPreparedNestedOrdinaryClassBindingName,
-  type IrBindingId,
-  type IrClassId,
-  type IrNestedClassFieldCallAdmission,
-  type IrSourceId,
-  type IrUnitId,
-} from "../identity.js";
-import type { IrClassShape } from "../nodes.js";
-import type { IrSelectionOptions } from "../selection-options.js";
+import { type IrBindingId, type IrSourceId, type IrUnitId } from "../identity.js";
 import type { BigIntOperandPredicate } from "../dynamic/bigint-operand-refusal.js";
 import { makeFnctorArrayMethodPlan, type IrFnctorArrayMethodPlan } from "../classes/fnctor-array-method.js";
 export type { IrFnctorArrayMethodPlan } from "../classes/fnctor-array-method.js";
@@ -63,413 +52,12 @@ import {
 export type IrPrimitiveExpressionFamily = "number" | "boolean" | "string";
 export type IrDeclaredPrimitiveExpressionFamily = IrPrimitiveExpressionFamily | "primitive-union";
 
-export type IrLegacyLocalClassExpressionResolver = (expression: ts.Expression) => string | undefined;
-
-/** Exact local-class evidence retained across the legacy class-name seam. */
-export interface IrLocalClassExpressionIdentity {
-  readonly classId: IrClassId;
-  readonly legacyName: string;
-}
-
-export type IrLocalClassExpressionResolver = (expression: ts.Expression) => IrLocalClassExpressionIdentity | undefined;
-
 function planningInvariant(code: IrPlanningIdentityInvariantCode, message: string): never {
   throw new IrPlanningIdentityInvariantError(code, message);
 }
 
 function rethrowPlanningInvariant(error: unknown): void {
   if (error instanceof IrPlanningIdentityInvariantError) throw error;
-}
-
-/**
- * Build a checker-backed resolver from an expression's exact instance type to
- * one projected top-level source class. Textual names are deliberately not a
- * fallback: aliases, duplicate declarations, constructor objects, and
- * unprojected classes must not acquire class-instance evidence by spelling.
- */
-export function makeIrLocalClassExpressionResolver(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  projectedShapes: ReadonlyMap<string, IrClassShape>,
-): IrLegacyLocalClassExpressionResolver;
-export function makeIrLocalClassExpressionResolver(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  projectedShapes: ReadonlyMap<string, IrClassShape>,
-  identityContext: IrPlanningIdentityContext,
-  fieldCallAdmission?: IrNestedClassFieldCallAdmission,
-): IrLocalClassExpressionResolver;
-export function makeIrLocalClassExpressionResolver(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  projectedShapes: ReadonlyMap<string, IrClassShape>,
-  identityContext?: IrPlanningIdentityContext,
-  fieldCallAdmission?: IrNestedClassFieldCallAdmission,
-): IrLegacyLocalClassExpressionResolver | IrLocalClassExpressionResolver {
-  if (identityContext) {
-    return makeIrIdentityLocalClassExpressionResolver(
-      checker,
-      sourceFile,
-      projectedShapes,
-      identityContext,
-      fieldCallAdmission,
-    );
-  }
-  return makeIrLegacyLocalClassExpressionResolver(checker, sourceFile, projectedShapes);
-}
-
-/** Existing name-projected resolver retained for the temporary class-shape API. */
-export function makeIrLegacyLocalClassExpressionResolver(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  projectedShapes: ReadonlyMap<string, IrClassShape>,
-): IrLegacyLocalClassExpressionResolver {
-  const declarations: { readonly name: string; readonly symbol: ts.Symbol }[] = [];
-  const nameCounts = new Map<string, number>();
-  const symbolCounts = new Map<ts.Symbol, number>();
-  for (const statement of sourceFile.statements) {
-    if (!ts.isClassDeclaration(statement) || !statement.name) continue;
-    const name = statement.name.text;
-    const shape = projectedShapes.get(name);
-    if (!shape || shape.className !== name) continue;
-    const symbol = checker.getSymbolAtLocation(statement.name);
-    if (!symbol) continue;
-    declarations.push({ name, symbol });
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-    symbolCounts.set(symbol, (symbolCounts.get(symbol) ?? 0) + 1);
-  }
-
-  const classNameBySymbol = new Map<ts.Symbol, string>();
-  for (const declaration of declarations) {
-    if (nameCounts.get(declaration.name) !== 1 || symbolCounts.get(declaration.symbol) !== 1) continue;
-    classNameBySymbol.set(declaration.symbol, declaration.name);
-  }
-
-  const exactProjectedType = (expression: ts.Expression): string | undefined => {
-    try {
-      const type = checker.getTypeAtLocation(expression);
-      if (
-        type.isUnionOrIntersection() ||
-        type.aliasSymbol !== undefined ||
-        (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.Never)) !==
-          0 ||
-        type.getCallSignatures().length !== 0 ||
-        type.getConstructSignatures().length !== 0
-      ) {
-        return undefined;
-      }
-      const symbol = type.getSymbol();
-      return symbol ? classNameBySymbol.get(symbol) : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
-  const resolveExpression = (rawExpression: ts.Expression, seen: Set<ts.VariableDeclaration>): string | undefined => {
-    const expression = skipOuterExpressions(rawExpression);
-    const projected = exactProjectedType(expression);
-    if (!projected) return undefined;
-    if (ts.isConditionalExpression(expression)) {
-      const whenTrue = resolveExpression(expression.whenTrue, new Set(seen));
-      const whenFalse = resolveExpression(expression.whenFalse, new Set(seen));
-      return whenTrue === projected && whenFalse === projected ? projected : undefined;
-    }
-    if (!ts.isIdentifier(expression)) return projected;
-
-    const symbol = checker.getSymbolAtLocation(expression);
-    const declaration = symbol?.valueDeclaration;
-    if (declaration && ts.isVariableDeclaration(declaration)) {
-      if (seen.has(declaration) || !declaration.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0) {
-        return undefined;
-      }
-      seen.add(declaration);
-      return resolveExpression(declaration.initializer, seen) === projected ? projected : undefined;
-    }
-    if (declaration && ts.isParameter(declaration)) {
-      const typeNode = declaration.type;
-      return typeNode &&
-        ts.isTypeReferenceNode(typeNode) &&
-        ts.isIdentifier(typeNode.typeName) &&
-        typeNode.typeName.text === projected
-        ? projected
-        : undefined;
-    }
-    // Binding elements, imports, and other alias-like value declarations need
-    // their own producer proof before they can become class-instance evidence.
-    if (declaration) return undefined;
-    return projected;
-  };
-
-  return (expression) => resolveExpression(expression, new Set());
-}
-
-/** Explicit structural factory; the four-argument overload above is equivalent. */
-export function makeIrIdentityLocalClassExpressionResolver(
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  projectedShapes: ReadonlyMap<string, IrClassShape>,
-  identityContext: IrPlanningIdentityContext,
-  /** (#3522 F4) The one proof-derived admitted-class marker; never recomputed here. */
-  fieldCallAdmission?: IrNestedClassFieldCallAdmission,
-): IrLocalClassExpressionResolver {
-  const sourceId = requireIrPlanningSourceId(identityContext, sourceFile);
-  if (identityContext.sourceFileBySourceId.get(sourceId) !== sourceFile) {
-    return planningInvariant(
-      "source-record-mismatch",
-      `local-class source ${sourceFile.fileName} does not resolve back to the exact planning SourceFile`,
-    );
-  }
-
-  interface ProjectedClass extends IrLocalClassExpressionIdentity {
-    readonly declaration: ts.ClassDeclaration | ts.ClassExpression;
-    readonly symbol: ts.Symbol;
-  }
-
-  const projectedByClassId = new Map<IrClassId, ProjectedClass>();
-  const declarationCounts = new Map<ts.ClassDeclaration | ts.ClassExpression, number>();
-  const symbolCounts = new Map<ts.Symbol, number>();
-  const candidates: ProjectedClass[] = [];
-  for (const record of identityContext.inventory.classes) {
-    if (record.sourceId !== sourceId) continue;
-    const statement = identityContext.declarationByClassId.get(record.id);
-    if (!statement || (!ts.isClassDeclaration(statement) && !ts.isClassExpression(statement))) continue;
-    // Existing nested accessor preparation intentionally leaves its containing
-    // function on the direct path. Only the bounded ordinary-class family owns
-    // the constructor/method/caller graph atomically, so only that family may
-    // widen local-class expression resolution beyond source-file declarations.
-    if (statement.parent !== sourceFile && !irPreparedNestedOrdinaryClass(statement, fieldCallAdmission)) continue;
-    const legacyName =
-      statement.parent === sourceFile && ts.isClassDeclaration(statement)
-        ? statement.name?.text
-        : irPreparedNestedOrdinaryClassBindingName(statement, fieldCallAdmission);
-    if (legacyName === undefined) continue;
-    const shape = projectedShapes.get(legacyName);
-    if (!shape) continue;
-    const classId = record.id;
-    if (classId === undefined || identityContext.declarationByClassId.get(classId) !== statement) {
-      return planningInvariant(
-        "missing-class-declaration",
-        `projected local class ${legacyName} has no exact structural class identity`,
-      );
-    }
-    if (shape.classId !== classId) {
-      return planningInvariant(
-        "class-record-mismatch",
-        `projected local class ${legacyName} carries ${shape.classId} instead of ${classId}`,
-      );
-    }
-    const symbol = statement.name
-      ? checker.getSymbolAtLocation(statement.name)
-      : checker.getTypeAtLocation(statement).getSymbol();
-    if (!symbol) continue;
-    const candidate = { classId, legacyName, declaration: statement, symbol };
-    candidates.push(candidate);
-    declarationCounts.set(statement, (declarationCounts.get(statement) ?? 0) + 1);
-    symbolCounts.set(symbol, (symbolCounts.get(symbol) ?? 0) + 1);
-  }
-  for (const candidate of candidates) {
-    if (declarationCounts.get(candidate.declaration) !== 1 || symbolCounts.get(candidate.symbol) !== 1) continue;
-    if (projectedByClassId.has(candidate.classId)) {
-      return planningInvariant(
-        "duplicate-class-declaration",
-        `class identity ${candidate.classId} occurs more than once in the local-class projection`,
-      );
-    }
-    projectedByClassId.set(candidate.classId, candidate);
-  }
-
-  const assertExpressionSource = (expression: ts.Expression): void => {
-    const expressionSource = expression.getSourceFile();
-    const expressionSourceId = requireIrPlanningSourceId(identityContext, expressionSource);
-    if (expressionSource !== sourceFile || expressionSourceId !== sourceId) {
-      planningInvariant(
-        "source-record-mismatch",
-        `local-class expression source ${expressionSource.fileName} is outside ${sourceFile.fileName}`,
-      );
-    }
-  };
-
-  const projectedClassForSymbol = (symbol: ts.Symbol | undefined): ProjectedClass | undefined => {
-    if (!symbol) return undefined;
-    const declarations = [symbol.valueDeclaration, ...(symbol.declarations ?? [])].filter(
-      (declaration, index, all): declaration is ts.ClassDeclaration | ts.ClassExpression =>
-        declaration !== undefined &&
-        (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) &&
-        all.indexOf(declaration) === index,
-    );
-    if (declarations.length !== 1) return undefined;
-    const declaration = declarations[0]!;
-    const classId = identityContext.classIdByDeclaration.get(declaration);
-    if (classId === undefined || identityContext.declarationByClassId.get(classId) !== declaration) return undefined;
-    const projected = projectedByClassId.get(classId);
-    return projected?.declaration === declaration ? projected : undefined;
-  };
-
-  const exactProjectedType = (expression: ts.Expression): ProjectedClass | undefined => {
-    try {
-      const type = checker.getTypeAtLocation(expression);
-      if (
-        type.isUnionOrIntersection() ||
-        type.aliasSymbol !== undefined ||
-        (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.Never)) !==
-          0 ||
-        type.getCallSignatures().length !== 0 ||
-        type.getConstructSignatures().length !== 0
-      ) {
-        return undefined;
-      }
-      return projectedClassForSymbol(type.getSymbol());
-    } catch (error) {
-      rethrowPlanningInvariant(error);
-      return undefined;
-    }
-  };
-
-  const parameterProjectedType = (parameter: ts.ParameterDeclaration): ProjectedClass | undefined => {
-    const typeNode = parameter.type;
-    if (!typeNode || !ts.isTypeReferenceNode(typeNode)) return undefined;
-    try {
-      // Resolve the annotation's symbol itself. De-aliasing or comparing its
-      // text would let a same-spelled alias/shadow stand in for another class.
-      return projectedClassForSymbol(checker.getSymbolAtLocation(typeNode.typeName));
-    } catch (error) {
-      rethrowPlanningInvariant(error);
-      return undefined;
-    }
-  };
-
-  const resolveExpression = (
-    rawExpression: ts.Expression,
-    seen: Set<ts.VariableDeclaration>,
-  ): ProjectedClass | undefined => {
-    const expression = skipOuterExpressions(rawExpression);
-    const projected = exactProjectedType(expression);
-    if (!projected) return undefined;
-    if (ts.isConditionalExpression(expression)) {
-      const whenTrue = resolveExpression(expression.whenTrue, new Set(seen));
-      const whenFalse = resolveExpression(expression.whenFalse, new Set(seen));
-      return whenTrue?.classId === projected.classId && whenFalse?.classId === projected.classId
-        ? projected
-        : undefined;
-    }
-    if (!ts.isIdentifier(expression)) return projected;
-
-    try {
-      const symbol = checker.getSymbolAtLocation(expression);
-      const declaration = symbol?.valueDeclaration;
-      if (declaration && ts.isVariableDeclaration(declaration)) {
-        if (
-          seen.has(declaration) ||
-          !declaration.initializer ||
-          (declaration.parent.flags & ts.NodeFlags.Const) === 0
-        ) {
-          return undefined;
-        }
-        const nextSeen = new Set(seen);
-        nextSeen.add(declaration);
-        return resolveExpression(declaration.initializer, nextSeen)?.classId === projected.classId
-          ? projected
-          : undefined;
-      }
-      if (declaration && ts.isParameter(declaration)) {
-        return parameterProjectedType(declaration)?.classId === projected.classId ? projected : undefined;
-      }
-      // Binding elements, imports, and other alias-like value declarations
-      // require their own producer proof before they become class evidence.
-      if (declaration) return undefined;
-      return projected;
-    } catch (error) {
-      rethrowPlanningInvariant(error);
-      return undefined;
-    }
-  };
-
-  return (expression) => {
-    assertExpressionSource(expression);
-    const projected = resolveExpression(expression, new Set());
-    return projected ? { classId: projected.classId, legacyName: projected.legacyName } : undefined;
-  };
-}
-
-/** Explicit compatibility boundary for consumers that still require a class name. */
-export function projectIrLocalClassExpressionResolverToLegacy(
-  resolver: IrLocalClassExpressionResolver,
-): IrLegacyLocalClassExpressionResolver {
-  return (expression) => resolver(expression)?.legacyName;
-}
-
-/**
- * Build a checker-backed Array/tuple predicate for selector-only method
- * routing. The IR front-end currently lowers vec `.push(...)`, but not the
- * wider Array prototype surface. Keeping this proof separate from primitive
- * classification lets local classes with methods such as `indexOf` retain
- * ordinary class dispatch while real arrays reject before claim.
- */
-function makeIrArrayExpressionPredicate(checker: ts.TypeChecker): (expr: ts.Expression) => boolean {
-  return (expr) => {
-    try {
-      const type = checker.getTypeAtLocation(stripParens(expr));
-      if (type.isUnion()) {
-        const members = type.types.filter(
-          (member) => (member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) === 0,
-        );
-        return (
-          members.length > 0 && members.every((member) => checker.isArrayType(member) || checker.isTupleType(member))
-        );
-      }
-      return checker.isArrayType(type) || checker.isTupleType(type);
-    } catch {
-      return false;
-    }
-  };
-}
-
-/**
- * (#7106) Build a checker-backed reader of an unwrapped key's number literal
- * type (`const k = 0.5; a[k]` → 0.5), the selector's reader for
- * `staticElementKey`, which says why only a refusal may rest on it.
- */
-function makeIrNumberLiteralTypeValue(checker: ts.TypeChecker): (expr: ts.Expression) => number | undefined {
-  return (expr) => {
-    try {
-      const type = checker.getTypeAtLocation(expr);
-      return type.isNumberLiteral() ? type.value : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-}
-
-/**
- * Build a checker-backed proof that an expression has the ambient lib
- * `RegExp` type. Host-free backends use this only to keep RegExp prototype
- * calls on the native legacy path; user classes that happen to be named
- * `RegExp` must retain normal IR class dispatch.
- */
-export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr: ts.Expression) => boolean {
-  const isAmbientRegExp = (type: ts.Type): boolean => {
-    const symbol = type.aliasSymbol ?? type.getSymbol();
-    if (symbol?.getName() !== "RegExp") return false;
-    const declarations = symbol.getDeclarations() ?? [];
-    return (
-      declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
-    );
-  };
-
-  return (expr) => {
-    try {
-      const type = checker.getTypeAtLocation(stripParens(expr));
-      if (type.isUnion()) {
-        const members = type.types.filter(
-          (member) => (member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) === 0,
-        );
-        return members.length > 0 && members.every(isAmbientRegExp);
-      }
-      return isAmbientRegExp(type);
-    } catch {
-      return false;
-    }
-  };
 }
 
 /**
@@ -623,32 +211,6 @@ function primitiveExpressionClassifier(checker: ts.TypeChecker): IrPrimitiveExpr
   return (expr) => classifyExpression(expr, new Set());
 }
 
-/**
- * (#7106) The checker-backed selection options every IR selection planner
- * passes (`codegen/index.ts`, `legacy/ir-bridge/integration.ts`, the linear backend, the
- * fallback gate): one factory, so the planners cannot drift apart.
- */
-export function makeIrCheckerSelectionOptions(
-  checker: ts.TypeChecker,
-): Pick<
-  IrSelectionOptions,
-  | "classifyPrimitiveExpression"
-  | "classifyDeclaredPrimitiveExpression"
-  | "isArrayExpression"
-  | "isRegExpExpression"
-  | "numberLiteralTypeValue"
-  | "isGlobalBinding"
-> {
-  return {
-    classifyPrimitiveExpression: makeIrPrimitiveExpressionClassifier(checker),
-    classifyDeclaredPrimitiveExpression: makeIrDeclaredPrimitiveExpressionClassifier(checker),
-    isArrayExpression: makeIrArrayExpressionPredicate(checker),
-    isRegExpExpression: makeIrRegExpExpressionPredicate(checker),
-    numberLiteralTypeValue: makeIrNumberLiteralTypeValue(checker),
-    isGlobalBinding: makeIrAmbientBindingPredicate(checker, "no-user"),
-  };
-}
-
 const bigIntOperandPredicates = new WeakMap<ts.TypeChecker, BigIntOperandPredicate>();
 
 /**
@@ -672,16 +234,7 @@ export function bigIntOperandOption(checker: ts.TypeChecker): { isBigIntOperand:
 
 export type IrModuleBindingValueKind = bindingValue.IrModuleBindingValueKind;
 export type IrScriptVarHome = bindingValue.IrScriptVarHome;
-export {
-  capabilityExternBindingOptions, // (#7274) DOM + native-buffer providers, for both planning sites
-  isIrModuleStructValueKind,
-  isIrModuleMapValueKind,
-  isIrModuleNativeBufferValueKind,
-  isIrModuleReferenceValueKind,
-  abiPinnedCapability,
-} from "./module-binding-value-kinds.js";
-// (#7108) Re-exported so the codegen driver reaches it over its existing edge to this module.
-export { makeIrArrayElementFamilyClassifier } from "../array-methods/element-family.js";
+export { isIrModuleReferenceValueKind } from "./module-binding-value-kinds.js";
 // (#7439, #8266, #8369) Re-exported so ir modules that hold only a checker reach its oracle over this module's ir -> checker edge.
 export { checkerOracleOf } from "../../checker/oracle.js";
 
@@ -740,22 +293,6 @@ export type IrModuleBindingRefusalArm =
   | "script-var-use-site"
   | "destructuring-pattern"
   | "inspection-threw";
-
-/**
- * (#5285) One unrepresentable top-level declaration, as reported by
- * `surveyModuleBindingRefusals` (`legacy/ir-bridge/integration.ts`). Declared here rather
- * than beside the survey because `ir/outcomes.ts` carries the list on the
- * `<module-init>` row and must not take an edge on `legacy/ir-bridge/integration.ts`.
- *
- * `name` is `d.name.text`, never a source slice: the corpus carries a
- * non-ASCII binding (`const id = café`, `tests/dogfood/corpus/escapes-unicode.js`).
- */
-export interface IrModuleBindingRefusal {
-  readonly name: string;
-  readonly declaredType: string;
-  readonly initializerKind: string | undefined;
-  readonly arm: IrModuleBindingRefusalArm;
-}
 
 export type IrLegacyModuleBindingInspection =
   | { readonly kind: "supported"; readonly identity: IrLegacyModuleBindingIdentity }
@@ -963,22 +500,6 @@ export interface IrModuleBindingResolverOptions {
 }
 
 const selectedTopLevelAccessorUnitIdsByContext = new WeakMap<IrPlanningIdentityContext, ReadonlySet<IrUnitId>>();
-
-/** Scope exact selected accessor ownership across one synchronous prepared lowering pass. */
-export function withSelectedTopLevelAccessorUnitIds<T>(
-  identityContext: IrPlanningIdentityContext,
-  unitIds: ReadonlySet<IrUnitId>,
-  run: () => T,
-): T {
-  const previous = selectedTopLevelAccessorUnitIdsByContext.get(identityContext);
-  selectedTopLevelAccessorUnitIdsByContext.set(identityContext, new Set(unitIds));
-  try {
-    return run();
-  } finally {
-    if (previous) selectedTopLevelAccessorUnitIdsByContext.set(identityContext, previous);
-    else selectedTopLevelAccessorUnitIdsByContext.delete(identityContext);
-  }
-}
 
 // Builtins which are deliberately excluded by isExternalDeclaredClass but are
 // registered in the legacy extern-class table on the JS-host lane. This keeps
@@ -2395,7 +1916,7 @@ export function makeIrLegacyModuleBindingResolver(
     const mutable = (declaredLexical & ts.NodeFlags.Const) === 0;
     if (writeValue !== undefined && !mutable) return { kind: "unsupported", declaration, arm: "write-to-immutable" };
 
-    // #4204/#4206 — direct codegen widens this binding's compatibility slot
+    // #4204/#4206 — the allocation widens this binding's compatibility slot
     // to externref. IR cannot yet own the corresponding general dynamic
     // assignment/read boundaries, so reject before claim instead of resolving
     // the same slot as f64/i32 and tripping the Program ABI invariant later.
@@ -2423,8 +1944,8 @@ export function makeIrLegacyModuleBindingResolver(
     // #4208 S2 — a non-fast update target whose initializer representation
     // cannot hold the Number written by `++` / `--` uses the IR dynamic
     // carrier. Fast mode has a `$AnyValue` dynamic carrier while compatibility
-    // allocation currently widens these globals to externref, so it stays on
-    // direct codegen until that ABI is unified.
+    // allocation currently widens these globals to externref, so it is
+    // refused until that ABI is unified.
     let valueKind =
       scriptVarCapability ??
       (home === "dynamic" ||
@@ -2897,61 +2418,4 @@ export function makeIrIdentityModuleBindingResolver(
   identityContext: IrPlanningIdentityContext,
 ): IrModuleBindingResolver {
   return makeIrModuleBindingResolver(checker, options, identityContext);
-}
-
-/** Drop the owner sidecar only at a deliberately name-era compatibility boundary. */
-export function projectIrModuleBindingIdentityToLegacy(
-  identity: IrModuleBindingIdentity,
-): IrLegacyModuleBindingIdentity {
-  return {
-    declaration: identity.declaration,
-    mutable: identity.mutable,
-    valueKind: identity.valueKind,
-  };
-}
-
-/** Explicit compatibility adapter for selector/integration consumers not yet owner-aware. */
-export function projectIrModuleBindingResolverToLegacy(
-  resolver: IrModuleBindingResolver,
-): IrLegacyModuleBindingResolver {
-  const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrLegacyModuleBindingInspection => {
-    const inspected = resolver.inspectDirectBinding(node, writeValue);
-    return inspected.kind === "supported"
-      ? { kind: "supported", identity: projectIrModuleBindingIdentityToLegacy(inspected.identity) }
-      : inspected;
-  };
-  const resolve = (node: ts.Identifier, writeValue?: ts.Expression): IrLegacyModuleBindingIdentity | undefined => {
-    const identity = resolver(node, writeValue);
-    return identity ? projectIrModuleBindingIdentityToLegacy(identity) : undefined;
-  };
-  return Object.assign(resolve, {
-    inspectDirectBinding,
-    isDirectModuleBinding: (node: ts.Identifier) => resolver.isDirectModuleBinding(node),
-    isAmbientBinding: (node: ts.Identifier) => resolver.isAmbientBinding(node),
-    isLibOnlyBinding: (node: ts.Identifier) => resolver.isLibOnlyBinding(node),
-    undefinedReadOf: (node: ts.Identifier) => resolver.undefinedReadOf(node),
-    localVariableDeclaration: (node: ts.Identifier) => resolver.localVariableDeclaration(node),
-    localValueDeclaration: (node: ts.Identifier) => resolver.localValueDeclaration(node),
-    externCallArgumentsMatch: (call: ts.CallExpression | ts.NewExpression) => resolver.externCallArgumentsMatch(call),
-    externValueIsPassable: (value: ts.Expression) => resolver.externValueIsPassable(value),
-    scalarExpressionFamily: (expr: ts.Expression) => resolver.scalarExpressionFamily(expr),
-    supportsHostNumberToString: resolver.supportsHostNumberToString,
-    bindingValueMatches: (node: ts.Identifier, value: ts.Expression) => resolver.bindingValueMatches(node, value),
-    readsStringValue: (node: ts.Identifier) => resolver.readsStringValue(node),
-    staticRegExpTestPlan: (node: ts.Expression) => resolver.staticRegExpTestPlan(node),
-    staticNumericArrayPlan: (node: ts.Expression) => resolver.staticNumericArrayPlan(node),
-    retainedFunctionMethodPlan: (call: ts.CallExpression) => resolver.retainedFunctionMethodPlan(call),
-    fnctorArrayMethodPlan: (call: ts.CallExpression) => resolver.fnctorArrayMethodPlan(call),
-    stableFunctionCallPlan: (node: ts.FunctionDeclaration | ts.CallExpression) => {
-      const plan = resolver.stableFunctionCallPlan(node);
-      if (!plan) return undefined;
-      return {
-        declaration: plan.declaration,
-        signature: plan.signature,
-        targetName: plan.targetName,
-        arity: plan.arity,
-        callSites: plan.callSites,
-      };
-    },
-  });
 }

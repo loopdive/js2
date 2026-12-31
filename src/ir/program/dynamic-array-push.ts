@@ -1,19 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   lengthOfArrayLike,
   setGivenOrThrow,
   setLength,
   stringMutation,
+  unlessAnsweredByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
 import { callArguments } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, carried, numberConst, sum } from "./dynamic-value-types.js";
+import { argumentCount, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, numberConst, sum } from "./dynamic-value-types.js";
 
 /** Where a method puts its arguments: the index of the first, and what makes room for them before. */
 interface Place {
@@ -39,9 +40,8 @@ export const setArguments = (
 /**
  * Array.prototype.push (§23.1.3.23), and (#8512) unshift: `method` Sets its arguments at the indices from `placeOf` on,
  * in order, then `length`, and answers the new length; a length past 2^53 - 1 is the TypeError before any Set. A call
- * through the realm's built-in caller reads its arguments from the caller's vector. On a String, a call without
- * arguments is the TypeError of its Set of `length`; with arguments it would first define an index on the String
- * object, which the realm cannot: the run-time abort.
+ * through the realm's built-in caller reads its arguments from the caller's vector. (#9735) On a String, the Set of
+ * `length` is the TypeError; a program without String objects has none to see the elements before.
  */
 export const insertArguments =
   (method: string, placeOf: PlaceOf) =>
@@ -76,34 +76,21 @@ export const insertArguments =
           ),
         ];
       };
-    return arrayLikeReceiver(b, call, method, onString(b, call, method), insert, result);
+    const onString = b.program.objects.mayHoldStringObjects ? undefined : stringMutation(b, instr, method);
+    return arrayLikeReceiver(b, call, method, onString, insert, result);
+  };
+
+/** `insertAll`, but that the realm's `insert` tries a call with one argument first. */
+export const insertOne =
+  (insert: "js.object.try-array-push-one" | "js.object.try-array-unshift-one", insertAll: Algorithm): Algorithm =>
+  (b, call, result) => {
+    const [value, ...others] = call.args;
+    const ordinary: Arm = (r) => insertAll(b, call, r);
+    if (call.argumentVector !== undefined || value === undefined || others.length > 0) return ordinary(result);
+    return unlessAnsweredByRealm(b, insert, [call.receiver, value], ordinary)(result);
   };
 
 const pushOrdinary = insertArguments("push", (_b, _object, length) => ({ start: length, instrs: [] }));
 
-/** Array.prototype.push; one argument on a realm array with room is the realm's fast append. */
-export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { args, argumentVector } = call;
-  const ordinary = (r: IrValueId) => pushOrdinary(b, call, r);
-  if (argumentVector !== undefined || args.length !== 1 || forcesMiss()) return ordinary(result);
-  const [newLength, missed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.try-array-push-one", [call.receiver, args[0]!], newLength),
-    { kind: "unary", op: "ref.is_null", rand: newLength, result: missed, resultType: BOOLEAN },
-    b.branch(missed, ordinary, (r) => [carried(newLength, r)], result, CARRIER),
-  ];
-}
-
-/** The run-time abort of push and unshift with arguments on a String or String object. */
-const STRING_INDEX = "on a String: it would define an index on its String object, then fail to set its length";
-
-/** `method` on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
-function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: BuiltinCall, method: string) {
-  const mutation = stringMutation(b, instr, method);
-  const indices = (r: IrValueId) => b.abort(instr, `Array.prototype.${method} ${STRING_INDEX}`, r);
-  if (argumentVector === undefined) return args.length === 0 ? mutation : indices;
-  return (r: IrValueId): IrInstr[] => {
-    const count = b.fresh();
-    return [argumentCount(argumentVector, count), ...wherePositive(b, count, indices, mutation, r)];
-  };
-}
+/** Array.prototype.push. */
+export const arrayPush = insertOne("js.object.try-array-push-one", pushOrdinary);

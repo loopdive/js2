@@ -15,6 +15,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import type { SealedArray } from "./sealed-facts.js";
 import { ELEMENT_TYPES, F64, I32, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
 import {
@@ -34,6 +35,7 @@ export interface ArrayElements {
   /** What an element is outside the vector until a site gets it. */
   readonly content: IrType;
   readonly hole: () => IrValueId;
+  readonly isHole: (content: IrValueId) => IrValueId;
   readonly into: (value: IrValueId) => IrValueId;
   readonly from: (content: IrValueId) => IrValueId;
   readonly stored: (content: IrValueId) => IrValueId;
@@ -48,6 +50,7 @@ const same = (value: IrValueId): IrValueId => value;
 const numbers = (builder: IrFunctionBuilder): ElementConversions => ({
   content: F64,
   hole: () => emptyContent(builder, OPTIONAL_NUMBER),
+  isHole: (content) => emitF64IsHole(builder, content),
   into: (value) => intoContent(builder, value, OPTIONAL_NUMBER),
   from: (content) => fromContent(builder, content, OPTIONAL_NUMBER),
   stored: same,
@@ -86,6 +89,7 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
   return {
     content: irDynamic(),
     hole: ofNull,
+    isHole: (content) => builder.emitTagTest(content, JS_TAG_IDS.Null),
     into(value) {
       const reference = referenceIn(builder, value);
       if (reference !== undefined) return builder.emitBox(reference, irDynamic());

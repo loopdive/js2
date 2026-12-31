@@ -1,28 +1,60 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8531) Which code can allocate. A loop that cannot has no memory to give back and pays nothing.
+// (#8531) Which code can allocate. A loop that cannot has no memory to give back and pays nothing. For its callers a tidy
+// function (`tidy-functions.ts`) does not allocate: it gives its memory back itself.
 
+import { rememberedByCode } from "../../wasm/model/code-answers.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { CallGraph, mayReach } from "./call-graph.js";
+import { CallGraph, type FunctionSet, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
+
+/** Whether `code` makes sequences, and the types of the records it makes. */
+const newIn = rememberedByCode((code: readonly NeutralInstr[]) => {
+  const records = new Set<number>();
+  let sequences = false;
+  walkInstructionDag(code, (instr) => {
+    if (instr.op === "record.new") records.add(instr.type);
+    else sequences ||= instr.op.startsWith("sequence.new");
+  });
+  return { sequences, records: [...records] };
+});
 
 export class AllocatingCode {
   readonly #types: DeclaredTypes;
   readonly #calls: CallGraph;
-  readonly #functions: ReadonlySet<number>;
+  readonly #functions: FunctionSet;
+  readonly #allCalls: CallGraph;
+  /** The functions that need memory, tidy ones too. */
+  readonly #making: FunctionSet;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes) {
+  constructor(
+    program: PhysicalModuleStorage<NeutralInstr>,
+    types: DeclaredTypes,
+    calls: CallGraph,
+    tidy: ReadonlySet<number>,
+  ) {
     this.#types = types;
     this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
-    this.#functions = this.#calls.reaching(
-      program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
-    );
+    this.#allCalls = calls;
+    const allocating = program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : []));
+    this.#functions = this.#calls.reaching(allocating, tidy);
+    this.#making = calls.reaching(allocating);
   }
 
   has(code: readonly NeutralInstr[]): boolean {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
+  }
+
+  /** Whether `code` needs no memory at all, not even some that it gives back itself. */
+  makesNothing(code: readonly NeutralInstr[]): boolean {
+    return !this.#allocates(code) && !mayReach(this.#allCalls.calls(code), this.#making);
+  }
+
+  /** Whether anything allocates, and by their places, which of the functions at `indices` do. */
+  answers(indices: readonly number[]): readonly unknown[] {
+    return [this.#functions.isEmpty, indices.flatMap((index, place) => (this.#functions.has(index) ? [place] : []))];
   }
 
   /**
@@ -30,11 +62,7 @@ export class AllocatingCode {
    * that makes the argument allocates anyway: the calls of the graph leave it out.
    */
   #allocates(code: readonly NeutralInstr[]): boolean {
-    let allocates = false;
-    walkInstructionDag(code, (instr) => {
-      if (instr.op === "record.new") allocates ||= this.#types.primitive(instr.type) === undefined;
-      else allocates ||= instr.op.startsWith("sequence.new");
-    });
-    return allocates;
+    const { sequences, records } = newIn(code);
+    return sequences || records.some((type) => this.#types.primitive(type) === undefined);
   }
 }

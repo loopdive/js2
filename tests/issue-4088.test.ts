@@ -30,7 +30,7 @@
 // `ok`-returning controls below — they are what prove this file can still tell
 // a trap from a pass.
 import { describe, expect, it } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 type Verdict = "TRAP" | "ok" | string;
 

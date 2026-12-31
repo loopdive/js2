@@ -3,16 +3,11 @@
 /**
  * Run test262 through test262.fyi's original-harness assembler.
  *
- * Unlike tests/test262-runner.ts, this lane performs no wrapTest/buildPreamble
- * rewriting. test262-fyi/data/runner/read.js concatenates the runtime shim,
+ * No source is rewritten: test262-fyi/data/runner/read.js concatenates the runtime shim,
  * upstream assert.js + sta.js, metadata includes, and the raw test body.
  */
 import fs from "node:fs";
-import {
-  parseTest262CompilerPath,
-  requireTest262CompilerPath,
-  test262RequestedCompilerPathMetadata,
-} from "./test262-compiler-path.mjs";
+import { requireTest262CompilerPath, TEST262_REQUESTED_COMPILER } from "./test262-compiler-path.mjs";
 import { execFileSync, fork } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,7 +61,7 @@ Options:
   --limit <n>           Stop after n selected test records
   --workers <n>         Parallel source workers, 1-${MAX_WORKERS} (default: ${DEFAULT_WORKERS})
   --target <target>     standalone (default) or wasi
-  --compiler-path <path> legacy (compatibility; default) or ir (currently unavailable)
+  --compiler-path <path> ir (the default and only path)
   --json <path>         Write the complete result document to path
   --non-authoritative-smoke
                         Allow a runtime mismatch and mark the report non-comparable
@@ -87,7 +82,6 @@ export function parseArgs(argv) {
     limit: Infinity,
     workers: configuredWorkerCount(),
     target: "standalone",
-    compilerPath: parseTest262CompilerPath(process.env.TEST262_COMPILER_PATH),
     json: undefined,
     list: false,
   };
@@ -130,13 +124,13 @@ export function parseArgs(argv) {
       continue;
     }
     if (arg.startsWith("--compiler-path=")) {
-      options.compilerPath = parseTest262CompilerPath(arg.slice("--compiler-path=".length));
+      requireTest262CompilerPath(arg.slice("--compiler-path=".length));
       continue;
     }
     if (arg === "--compiler-path") {
       const value = argv[++i];
-      if (!value) throw new Error("--compiler-path requires legacy or ir");
-      options.compilerPath = parseTest262CompilerPath(value);
+      if (!value) throw new Error("--compiler-path requires a value");
+      requireTest262CompilerPath(value);
       continue;
     }
     if (arg === "--target") {
@@ -167,12 +161,10 @@ function testWorkerOptions(test) {
   const isRuntimeNegative = negative !== true && negative?.phase === "runtime";
   const isNegative = negative === true || (Boolean(negative) && !isRuntimeNegative);
   return {
-    execute: true,
     isNegative,
     isRuntimeNegative,
     negativePhase: negative === true ? undefined : negative?.phase,
     expectedErrorType: negative === true ? undefined : negative?.type,
-    originalHarness: true,
     asyncTest: Boolean(test.flags?.async),
     inferModuleStrictArguments: test.flags?.module === true,
   };
@@ -180,7 +172,9 @@ function testWorkerOptions(test) {
 
 function resultPhase(result) {
   if (result.status === "compile_timeout") return "timeout";
-  if (result.status === "compile_error" || (result.reachedTest === false && !result.isException)) return "compile";
+  // A negative test that the compiler rejects as it should passes with the front end's report.
+  if (result.status === "compile_error" || result.preparedFrontendReport) return "compile";
+  if (result.reachedTest === false && !result.isException) return "compile";
   return "runtime";
 }
 
@@ -263,7 +257,6 @@ export class FyiSourceExecutor {
   }
 
   async runSource(test, source, target) {
-    requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
     const child = await this.startWorker();
     const id = this.nextId++;
     const options = testWorkerOptions(test);
@@ -310,6 +303,7 @@ export class FyiSourceExecutor {
         id,
         source,
         target,
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
         ...options,
         ...(test.entryFile && test.fixtureFiles ? { entryFile: test.entryFile, fixtureFiles: test.fixtureFiles } : {}),
         ...(test.selfModuleGraph === true ? { selfModuleGraph: true } : {}),
@@ -354,7 +348,7 @@ async function main() {
     return;
   }
 
-  requireTest262CompilerPath(options.compilerPath);
+  requireTest262CompilerPath(process.env.TEST262_COMPILER_PATH);
   const runtimeContract = enforceTest262FyiRuntime({ authoritative: !options.nonAuthoritativeSmoke });
   if (!runtimeContract.authoritative) {
     console.warn(
@@ -405,7 +399,7 @@ async function main() {
           const result = await runTest(test, options.target, executor);
           results[index] = {
             file: test.file,
-            ...test262RequestedCompilerPathMetadata(options.compilerPath, options.target),
+            ...TEST262_REQUESTED_COMPILER,
             ...result,
           };
           completed++;
@@ -422,7 +416,7 @@ async function main() {
   const passed = results.filter((result) => result.pass).length;
 
   const document = {
-    ...test262RequestedCompilerPathMetadata(options.compilerPath, options.target),
+    ...TEST262_REQUESTED_COMPILER,
     runner: "test262-fyi-original-harness",
     executor: "project-test262-worker",
     workers: executors.length,

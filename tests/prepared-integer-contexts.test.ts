@@ -244,6 +244,31 @@ function specialize(caller: IrFunction, callees: IrFunction[], profile = false) 
   return result.blocks[0]!.instrs;
 }
 
+it.each([false, true])("never folds through the miss helper of a shared call (profile=%s)", (profile) => {
+  const b = new IrFunctionBuilder(ids.next("dispatch"), [ref]);
+  b.addParam("receiver", ref);
+  b.addParam("closure", ref);
+  b.openBlock();
+  const fallback = finish(b, b.emitIntrinsic("js.number.box", [lit(b, 5)]));
+  const test = new IrFunctionBuilder(ids.next("check"), [i32]);
+  const input = test.addParam("input", ref);
+  test.openBlock();
+  const predicate = finish(test, test.emitIntrinsic("js.value.is_number", [input]));
+  const c = new IrFunctionBuilder(ids.next("caller"), [i32]);
+  const recv = c.addParam("receiver", ref),
+    fn = c.addParam("method", ref);
+  c.openBlock();
+  const value = c.emitCall(irUnitFuncRef(fallback), [recv, fn], ref, "method");
+  const caller = finish(c, c.emitCall(irUnitFuncRef(predicate), [value], i32));
+  const block = caller.blocks[0]!;
+  const [first, ...rest] = block.instrs;
+  if (first?.kind !== "call") throw new Error("Missing dispatch");
+  const shared = { ...caller, blocks: [{ ...block, instrs: [{ ...first, sharedMethodArity: 0 }, ...rest] }] };
+  const run = (fn: IrFunction) => specialize(fn, [fallback, predicate], profile).at(-1);
+  expect(run(caller)).toMatchObject({ kind: "const", value: { value: true } });
+  expect(run(shared)).toMatchObject({ kind: "intrinsic", id: "js.value.is_number" });
+});
+
 it.each([false, true])(
   "folds only the bounded copy after an exact call and preserves its argument evaluation (profile=%s)",
   (profile) => {
@@ -394,3 +419,29 @@ it("does not fold a predicate based on an unresolved recursive result", () => {
   expect(ops.at(-1)).toMatchObject({ kind: "unary", op: "i32.eqz" });
   expect(ops.filter((i) => i.kind === "call")).toHaveLength(1);
 });
+
+it.each([false, true])(
+  "tracks sparse SSA values and keeps unknown arguments distinct when folding (profile=%s)",
+  (profile) => {
+    const predicate = new IrFunctionBuilder(ids.next("below"), [i32]);
+    const x = predicate.addParam("x", f64);
+    predicate.openBlock();
+    const below = finish(predicate, predicate.emitBinary("f64.lt", x, lit(predicate, 256), i32));
+    const b = new IrFunctionBuilder(ids.next("sparse"), [i32]);
+    const input = b.addParam("input", f64);
+    b.openBlock();
+    // Removed instructions leave holes between the parameter and the next live values.
+    for (let i = 0; i < 128; i++) lit(b, i);
+    const known = b.emitBinary("js.bitand", input, lit(b, 255), f64);
+    const bounded = b.emitCall(irUnitFuncRef(below), [known], i32);
+    const arbitrary = b.emitCall(irUnitFuncRef(below), [input], i32);
+    const before = finish(b, b.emitBinary("i32.add", bounded, arbitrary, i32));
+    const block = before.blocks[0]!;
+    const caller = { ...before, blocks: [{ ...block, instrs: block.instrs.slice(128) }] };
+    expect(verifyIrFunction(caller)).toEqual([]);
+    const ops = specialize(caller, [below], profile);
+    expect(ops.filter((op) => op.kind === "const" && op.value.kind === "i32")).toMatchObject([{ value: { value: 1 } }]);
+    expect(ops.filter((op) => op.kind === "binary" && op.op === "f64.lt")).toHaveLength(1);
+    expect(ops.some((op) => op.kind === "call")).toBe(false);
+  },
+);

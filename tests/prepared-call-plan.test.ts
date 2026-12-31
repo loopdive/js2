@@ -2,7 +2,11 @@
 
 import { expect, it } from "vitest";
 import { preparedCallPlan } from "../src/ir/analysis/prepared-call-plan.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
+import { emitResolvedCall } from "../src/ir/lowering/resolved-call.js";
+import { guardedCallFacts } from "../src/backend/wasmgc/program/call-target-profile.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { guessedBody, versionOf } from "../src/ir/passes/function-versions.js";
 import { preparedFieldRegions } from "../src/ir/analysis/prepared-field-regions.js";
 import { irValueTypes } from "../src/ir/analysis/value-types.js";
 import { irUnitFuncRef, irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
@@ -43,7 +47,7 @@ function method(arity: number, duplicate = false) {
   c.terminate({ kind: "return", values: [result] });
   const caller = c.finish();
   const functions = [caller, target, other];
-  return { caller, target, callee, receiver, arg, plan: preparedCallPlan(functions, () => 341) };
+  return { caller, target, other, callee, receiver, arg, plan: preparedCallPlan(functions, () => 341) };
 }
 
 it("isolates method hit proofs and never carries them through a replaceable JS call", () => {
@@ -68,6 +72,103 @@ it("models omitted trailing arguments without inventing a value id or alias", ()
   expect(edge.summary.returned.size).toBe(0);
   expect(method(2).plan.edges.size).toBe(0);
   expect(method(1, true).plan.edges.size).toBe(0);
+});
+
+function sharedMethod(arity: number, mode: "valid" | "cycle" | "ambiguous" | "wrong arity" | "numeric" = "valid") {
+  const { caller, target, other, callee, receiver, arg } = method(arity, mode === "ambiguous");
+  const b = new IrFunctionBuilder(ids.next("fallback"), [ref]);
+  const self = b.addParam("receiver", ref);
+  const fn = b.addParam("method", mode === "numeric" ? i32 : ref);
+  if (arity) b.addParam("arg", ref);
+  b.openBlock();
+  const result = mode === "cycle" ? b.emitCall(irUnitFuncRef(caller), [self, fn], ref) : self;
+  b.terminate({ kind: "return", values: [result] });
+  const fallback = b.finish();
+  const site = caller.blocks[0]!.instrs.find((i) => i.kind === "call")!;
+  const call = {
+    ...site,
+    target: irUnitFuncRef(fallback),
+    sharedMethodArity: mode === "wrong arity" ? arity + 1 : arity,
+  };
+  const entry = caller.blocks[0]!;
+  const root = { ...caller, blocks: [{ ...entry, instrs: entry.instrs.map((i) => (i === site ? call : i)) }] };
+  const plan = preparedCallPlan([root, target, other, fallback], (_owner, _call, to) => (to === target ? 19 : 0));
+  return { plan, root, edge: plan.edges.get(call)!, fallback, target, callee, receiver, arg };
+}
+
+it("gives a guarded source method its own operands, heat and return facts alongside the shared fallback", () => {
+  const { plan, root, edge, fallback, target, callee, receiver, arg } = sharedMethod(1);
+  expect(edge.kind).toBe("guarded");
+  expect(edge.target).toBe(target);
+  expect(edge.fallback).toBe(fallback);
+  expect(edge.args).toEqual([callee, arg]);
+  expect(edge.receiver).toBe(receiver);
+  expect(edge.frequency).toEqual({ local: 1, estimated: 0.5, measured: 19 });
+  expect(edge.summary.result).toEqual({ kind: "argument", parameter: 1 });
+  expect(plan.summaries.get(fallback)?.result).toEqual({ kind: "argument", parameter: 0 });
+  expect(plan.summaries.get(root)?.result.kind).toBe("unknown");
+  const omitted = sharedMethod(0).edge;
+  expect(omitted.actualArity).toBe(0);
+  expect(omitted.summary.result.kind).toBe("undefined");
+});
+
+it("retains a recursion cycle through the shared fallback without making the source hit recursive", () => {
+  const { plan, edge, fallback } = sharedMethod(1, "cycle");
+  expect(edge.recursive).toBe(false);
+  expect([...plan.edges.values()].find((e) => e.caller === fallback)?.recursive).toBe(true);
+});
+
+it.each(["ambiguous", "wrong arity", "numeric"] as const)("declines a %s shared method hint", (mode) => {
+  const { plan, root, edge } = sharedMethod(1, mode);
+  expect(edge).toBeUndefined();
+  expect(plan.summaries.get(root)?.result.kind).toBe("unknown");
+});
+
+it("keys the physical method profile by the already evaluated callee, even at arity zero", () => {
+  const { plan, root, edge, callee, target, fallback } = sharedMethod(0);
+  const emitter = new NeutralEmitter();
+  const source = { sourceId: "source", sourceSha256: "a".repeat(64) };
+  const lookup = guardedCallFacts(
+    {
+      schema: "prepared-call-targets-v1",
+      sites: [
+        {
+          ...source,
+          unitId: root.unitId,
+          value: callee,
+          kind: "guarded",
+          targets: [{ ...source, unitId: target.unitId, hits: 19 }],
+        },
+      ],
+    },
+    () => plan.edges.values(),
+  )!;
+  for (const profile of [true, false]) {
+    const out = emitter.newSink();
+    emitResolvedCall(
+      edge.call,
+      out,
+      emitter,
+      {
+        resolveFunc: () => 3,
+        resolveGlobal: () => 0,
+        resolveType: () => 0,
+        internFuncType: () => 0,
+        ...(profile && { callTargetProfileUnit: root.unitId }),
+      },
+      () => {},
+      root.name,
+    );
+    const op = out[0];
+    if (op?.op !== "call") throw new Error("Missing shared method");
+    expect(op.sharedMethodArity).toBe(0);
+    if (!profile) expect(op.callTargetProfile).toBeUndefined();
+    else {
+      const { unitId, value } = op.callTargetProfile!;
+      expect(lookup(unitId, value, target.unitId)?.inline?.arity).toBe(0);
+      expect(lookup(unitId, value, fallback.unitId)).toBeUndefined();
+    }
+  }
 });
 
 it.each([true, false])("solves slot identity across loop passes and direct calls (same=%s)", (same) => {
@@ -170,6 +271,33 @@ it("keeps field accesses in one region across an alias store and ends it at an u
     ["read x"],
   ]);
 });
+
+it.each(["installed", "same-name unit", "unexpected operand"])(
+  "preserves only the installed receiver at typed entry (%s)",
+  (mode) => {
+    const installed = mode === "installed";
+    const b = new IrFunctionBuilder(ids.next("method"), [ref]);
+    const arg = b.addParam("n", ref);
+    b.openBlock();
+    const symbol = "js.closure.receiver";
+    const target = mode === "same-name unit" ? irUnitFuncRef(ids.next(symbol)) : irIntrinsicFuncRef(symbol);
+    const owner = b.emitCall(target, mode === "unexpected operand" ? [arg] : [], ref);
+    const key = b.emitCoerceToExternref(b.emitStringConst("position"));
+    const value = b.emitCall(irIntrinsicFuncRef("js.object.get"), [owner, key, owner], ref);
+    b.terminate({ kind: "return", values: [value] });
+
+    const original = b.finish();
+    const typed = guessedBody(versionOf(original, new Map([[0, "number"]]))!);
+    const prefix = (fn: IrFunction) => preparedFieldRegions(fn, irValueTypes(fn)).prefix.map((field) => field.key);
+    expect(prefix(typed)).toEqual(installed ? ["position"] : []);
+    expect(prefix(original)).toEqual(prefix(typed));
+    expect(typed.blocks[0]!.instrs[installed ? 1 : 0]).toMatchObject({
+      kind: "intrinsic",
+      id: "js.number.box",
+      result: arg,
+    });
+  },
+);
 
 it("carries the checked lookup only across the first call of a receiver", () => {
   const signature = { params: [ref], returnType: ref };

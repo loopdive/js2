@@ -4,7 +4,6 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
-import { buildLimits } from "../../shared/contracts/build-preference.js";
 import type {
   IrBindingId,
   IrFunctionIdentity,
@@ -12,20 +11,26 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { sourceRunsDynamicCode, sourceMayWriteUnspelledMember } from "../../shared/intrinsic-prototype-writes.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
-import { runsOnce } from "../analysis/object-flow/contexts.js";
-import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
-import { programModules } from "../analysis/object-flow/program-modules.js";
-import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
+import { type RealmNeeds, realmNeeds } from "../analysis/object-flow/realm-needs.js";
+import { programTypes, type WholeProgram } from "../analysis/object-flow/whole-program.js";
+import { OWN_PROPERTY_TESTS } from "../core/own-property-tests.js";
+import { leavesBuiltIns, ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
-import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { irDynamic } from "../core/types.js";
+import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import { arrayTypes } from "../dynamic/source-number-vectors.js";
+import { typedArrayVectors } from "../dynamic/typed-array-vectors.js";
+import { type IrClassShape, irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { type IrDerivedUnitProvenance, recordLiftedUnitProvenance } from "../identity.js";
 import { type FunctionValueGlobal, moduleInitDynamicHome } from "../functions/function-declaration-values.js";
+import { isFunctionPlace } from "../functions/function-places.js";
+import { planSourceGoal } from "../functions/this-binding.js";
 import { createDerivedIrUnitId, createIrBindingId } from "../identity-values.js";
 import { realmMathPlan } from "../realm/realm-static-call.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -33,6 +38,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { libraryBrings } from "../realm-library/program-parts.js";
 import { codeOf, type SealedCallable } from "./sealed-callables.js";
+import { unitOfCode, unitOfMaker, unitOfShared } from "./sealed-units.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
@@ -42,6 +48,8 @@ import { sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
+  /** (#9872) The class of the growing arrays of numbers, where the program has proven arrays. */
+  readonly numberArrays: IrClassShape | undefined;
   /** The bodies of the functions with the text of `fn` that direct calls run, where there are any. */
   bodiesOf(fn: ts.Node): SealedTextBodies | undefined;
   /**
@@ -86,54 +94,90 @@ export interface SealedProgramStorage {
   readonly sourceMapRequest: object | undefined;
 }
 
-/**
- * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
- * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
- * optimizers does not look for the literals.
- */
-function mayHaveSealed(
-  source: ts.SourceFile,
-  { checker, prefer }: Pick<IrProgramSourceInput, "checker" | "prefer">,
-): boolean {
-  const { optimizes } = buildLimits(prefer);
-  return contains(source, (node) =>
-    api.isNewExpression(node)
-      ? !isGlobalName(node.expression, source, checker)
-      : optimizes && isPlainLiteral(node) && !runsOnce(node),
-  );
+export interface ProgramObjectFacts {
+  /** Only where structs are worth it. */
+  readonly sealedFacts?: SealedFacts;
+  readonly tableMemory?: SealedFacts["tableMemory"];
+  /** (#9568) The escape proof belongs to the program. Only linear memory reclaims these blocks itself. */
+  readonly temporaryConstructions?: SealedFacts["temporaryConstructions"];
+  /** (#9902) Whether the program can turn a function object of this function into text. Unknown counts as yes. */
+  readonly becomesText?: (fn: ts.Node) => boolean;
+  readonly needs?: RealmNeeds;
+  /** (#10174) Whether the program's own code leaves the methods of `String.prototype` as they are. */
+  readonly keepsStringMethods?: boolean;
+  readonly objectMethods?: { readonly keys: boolean; readonly ownPropertyCalls: boolean };
+  /** Whether even computed stores and calls leave the console methods alone. */
+  readonly keepsConsoleMethods?: boolean;
 }
 
-const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
-  isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
+type WholeProgramInput = Pick<
+  IrProgramSourceInput,
+  "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+>;
 
-/** Whether `node` is a name that `source` does not declare, as in `new Map()`. */
-const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  api.isIdentifier(node) &&
-  !checker.getSymbolAtLocation(node)?.declarations?.some((declaration) => declaration.getSourceFile() === source);
+/** `sourceFiles` as one program for the object flow; undefined for a library or a program on one (#8635). */
+export function wholeProgram(
+  sourceFiles: readonly ts.SourceFile[],
+  { entrySource, entrySourceGoal, libraryRole, guardsKeys, prefer }: WholeProgramInput,
+): WholeProgram | undefined {
+  const entry = entrySource ?? ownSources(sourceFiles)[0];
+  if (libraryRole || !entry) return undefined;
+  const isScript = planSourceGoal(entry, entrySourceGoal)(entry) === "script";
+  return { sourceFiles, entry, isScript, guardsKeys, prefer };
+}
 
 /**
- * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
- * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
- * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
+ * What is known of the objects that the program's constructors make and of its arrays; empty where it has neither.
+ * `sourceFiles` stand in the order in which they run. (#9165) Several are analysed together, where the imports between
+ * them say all that each gets of the others. A library and a program on one (#8635) have none: the analysis would take the
+ * one for all of the program.
  */
-export function sealedProgramFacts(
-  sources: readonly ts.SourceFile[],
-  input: Pick<
-    IrProgramSourceInput,
-    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
-  >,
+export function programObjectFacts(
+  sourceFiles: readonly ts.SourceFile[],
+  input: WholeProgramInput & Pick<IrProgramSourceInput, "checker" | "joinSources" | "policy">,
   exports: ModuleExports,
-): SealedFacts | undefined {
-  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys } = input;
-  const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, input))) return undefined;
-  const isScript = entrySourceGoal === "script";
-  const modules = programModules({ sources, entry, isScript }, checker, exports);
-  if (!modules) return undefined;
-  const assumptions = { isCompiled: true, isScript, modules, guardsKeys };
-  const known = knownTypesWhile(whileLayoutsArePossible(), entry, checker, assumptions);
-  const facts = known && sealedFacts(known);
-  return facts?.constructors.length && facts.areWorthStructs ? facts : undefined;
+): ProgramObjectFacts {
+  const { checker, policy } = input;
+  const program = nativeDynamicLane(policy) ? wholeProgram(sourceFiles, input) : undefined;
+  const known = program && programTypes(program, checker, exports);
+  if (!known) return {};
+  const becomesText = known.types.flow.conversions.textsOfFunctions();
+  const own = new Set(ownSources(sourceFiles));
+  const isOwn = (fn: ts.Node): boolean => own.has(fn.getSourceFile());
+  const { builtIns } = known.types.flow;
+  const intactLibraries = sourcesOfLibraries(sourceFiles).every(leavesBuiltIns);
+  const uses = {
+    becomesText: (fn: ts.Node) => !isOwn(fn) || becomesText(fn),
+    needs: realmNeeds(known.types, sourceFiles),
+    keepsStringMethods: builtIns.keepsMethods("String.prototype"),
+    objectMethods: {
+      // The flow follows local aliases. Other realms and code compiled from text are outside it.
+      keys:
+        intactLibraries &&
+        !makesRealms(sourceFiles) &&
+        !sourceFiles.some((file) => sourceRunsDynamicCode(file) || sourceMayWriteUnspelledMember(file)) &&
+        builtIns.keepsMethods("Object") &&
+        known.keepsObjectStatics,
+      ownPropertyCalls:
+        intactLibraries &&
+        builtIns.keepsMethods("Function.prototype", ["call"]) &&
+        OWN_PROPERTY_TESTS.every(
+          (name) =>
+            builtIns.keepsMethods("Object.prototype", [name]) &&
+            builtIns.keepsMethods("Object.prototype." + name, ["call"]),
+        ),
+    },
+    keepsConsoleMethods: builtIns.keepsMethods("console"),
+  };
+  if (!known.hasLayouts) return uses;
+  const isVector = typedArrayVectors(checker, sourceFiles, program.entry);
+  const facts = sealedFacts(known.types, isVector, input.joinSources?.replacesBody);
+  return {
+    ...uses,
+    sealedFacts: facts.areWorthStructs ? facts : undefined,
+    tableMemory: facts.tableMemory,
+    temporaryConstructions: facts.temporaryConstructions,
+  };
 }
 
 /** What the lowering needs of `facts`; the storage gets the globals of the prototypes. */
@@ -141,19 +185,16 @@ export function prepareSealedProgram(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-  { codeStrictness, resolver }: Pick<ProgramDynamicContracts, "codeStrictness" | "resolver">,
+  {
+    codeStrictness,
+    numberVectors,
+    resolver,
+  }: Pick<ProgramDynamicContracts, "codeStrictness" | "numberVectors" | "resolver">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   const isOperator = (call: ts.CallExpression): boolean =>
     realmMathPlan(call, (name) => resolver.foldsBuiltinMember?.(name) === true) !== undefined;
-  /** The unit of the constructor, or the one around the literal. */
-  const unitOf = ({ isLiteral, layout: { declaration } }: SealedConstructor): IrUnitId => {
-    if (!isLiteral) return unitOfCode(codeOf(declaration), identity);
-    const around = api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node));
-    return around
-      ? identity.unitIdByDeclaration.get(around)!
-      : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
-  };
+  const unitOf = unitOfMaker(identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -173,10 +214,13 @@ export function prepareSealedProgram(
     prototype: (maker) => homes.get(maker)?.get("prototype"),
     inherited: (maker, key) => homes.get(maker)?.get(`prototype.${key}`),
   };
-  const shapes = sealedShapes(facts, unitOf);
-  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator);
+  const shapes = sealedShapes(facts, unitOf, unitOfShared(identity));
+  const arrayType = arrayTypes(numberVectors);
+  const numbersAt = (place: ts.Node | undefined): IrType | undefined =>
+    place && isFunctionPlace(place) ? arrayType(place) : undefined;
+  const bodies = sealedBodies(facts, shapes, bodyIdentities(facts, identity), isStrict, isOperator, numbersAt);
   // The realm's own console ends at an object, and the program is then compiled again with the library.
-  const showsStructs = libraryBrings(identity.moduleInitUnitIdBySourceFile.keys(), "log");
+  const showsStructs = libraryBrings(identity.moduleInitUnitIdBySourceFile.keys(), "console", "log");
   const sitesOf = (view: SealedView): SealedSites => sealedSites(view, shapes, sealedHomes, bodies, showsStructs);
   const sites = sitesOf(facts);
   const byText = new Map<ts.Node, SealedTextBodies>();
@@ -196,6 +240,7 @@ export function prepareSealedProgram(
   const everySites = [sites, ...allApart.map((body) => body.sites)];
   return {
     sites,
+    numberArrays: facts.arrays.exist ? shapes.arrayOf({ form: "growing", elements: "number" }).shape : undefined,
     bodiesOf: (fn) => byText.get(fn),
     withUnreached(unitId, lowered, allocations) {
       const made = new Set(lowered.lifted.map((fn) => fn.unitId));
@@ -218,13 +263,6 @@ export function prepareSealedProgram(
 
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
-
-/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
-const unitOfCode = (
-  code: ts.Node,
-  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
-): IrUnitId =>
-  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.

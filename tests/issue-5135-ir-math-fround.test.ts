@@ -1,16 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
+import { compile, type CompileResult } from "../src/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { allAnswers } from "./helpers/both-answers.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-5135-ir-math-fround");
@@ -26,13 +25,6 @@ function intrinsicInstructions(fn: IrFunction): IrInstrIntrinsic[] {
     }
   }
   return instructions;
-}
-
-function outcomeFor(result: CompileResult, displayName: string): IrObservedOutcome {
-  const outcome = result.irOutcomes?.find((candidate) => candidate.displayName === displayName);
-  expect(outcome, `missing IR outcome for ${displayName}`).toBeDefined();
-  if (!outcome) throw new Error(`missing IR outcome for ${displayName}`);
-  return outcome;
 }
 
 function expectSuccess(result: CompileResult): void {
@@ -180,18 +172,9 @@ describe("#5135 exact ambient Math.fround IR ownership", () => {
     const result = await compile(SOURCE, {
       fileName: `issue-5135-${label}.ts`,
       ...(target === undefined ? {} : { target }),
-      experimentalIR: true,
-      trackIrOutcomes: true,
       emitWat: true,
     });
     expectSuccess(result);
-    expect(outcomeFor(result, "fround")).toMatchObject({
-      kind: "emitted",
-      legacyBodyEmitted: false,
-      irBodyEmitted: true,
-    });
-    expect(result.irCompiledFuncs ?? []).toContain("fround");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(result.wat).not.toContain("$Math_fround");
     const demote = result.wat?.indexOf("f32.demote_f64") ?? -1;
     const promote = result.wat?.indexOf("f64.promote_f32") ?? -1;
@@ -208,25 +191,6 @@ describe("#5135 exact ambient Math.fround IR ownership", () => {
     } else {
       expect(result.imports.filter((descriptor) => descriptor.name.startsWith("Math_"))).toEqual([]);
     }
-  });
-
-  it("claims and executes the same closed sequence on production linear", async () => {
-    const result = await compile(SOURCE, {
-      fileName: "issue-5135-linear.ts",
-      target: "linear",
-      experimentalIR: true,
-      trackIrOutcomes: true,
-      emitWat: true,
-    });
-    expectSuccess(result);
-    const report = getLastLinearIrReport();
-    expect(report?.compiled).toContain("fround");
-    expect(report?.rejected).toEqual([]);
-    expect(result.wat).toContain("f32.demote_f64");
-    expect(result.wat).toContain("f64.promote_f32");
-    const fround = (await instantiate(result)).fround as (value: number) => number;
-    expect(fround(1 + 2 ** -24)).toBe(1);
-    expect(Object.is(fround(-0), -0)).toBe(true);
   });
 
   it("attaches one dependency-free host-free sequence provider for both Wasm backends", () => {
@@ -268,38 +232,13 @@ describe("#5135 exact ambient Math.fround IR ownership", () => {
     }
   });
 
-  it("is raw-bit identical to direct codegen on WasmGC and to the same oracle on linear", async () => {
-    const [irGc, directGc, irLinear] = await Promise.all([
-      compile(SOURCE, { fileName: "issue-5135-ir-gc.ts", experimentalIR: true, trackIrOutcomes: true }),
-      compile(SOURCE, { fileName: "issue-5135-direct-gc.ts", experimentalIR: false }),
-      compile(SOURCE, {
-        fileName: "issue-5135-ir-linear-parity.ts",
-        target: "linear",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      }),
-    ]);
-    for (const result of [irGc, directGc, irLinear]) expectSuccess(result);
-    expect(outcomeFor(irGc, "fround")).toMatchObject({ kind: "emitted", irBodyEmitted: true });
-
-    const [irGcExports, directGcExports, irLinearExports] = await Promise.all([
-      instantiate(irGc),
-      instantiate(directGc),
-      instantiate(irLinear),
-    ]);
-    const directOracle = directGcExports.fround;
-    const pairs = [
-      [irGcExports.fround, directOracle, "wasmgc"],
-      [irLinearExports.fround, directOracle, "linear"],
-    ] as const;
-    for (const [irExport, directExport, backend] of pairs) {
-      const irFround = irExport as (value: number) => number;
-      const directFround = directExport as (value: number) => number;
-      for (const value of parityValues()) {
-        const label = `${backend} fround parity for 0x${numberBits(value).toString(16)}`;
-        expect(numberBits(irFround(value)), label).toBe(numberBits(directFround(value)));
-      }
-    }
+  it.each(["standalone", "linear"] as const)("answers as Math.fround does for target %s", async (target) => {
+    const result = await compile(SOURCE, { fileName: "issue-5135-parity.ts", target });
+    expectSuccess(result);
+    const fround = (await instantiate(result)).fround as (value: number) => number;
+    // `toBe` tells 0 from -0, and takes every NaN for the same value as JavaScript does.
+    for (const value of parityValues())
+      expect(fround(value), `0x${numberBits(value).toString(16)}`).toBe(Math.fround(value));
   });
 
   it("fails loudly on a malformed backend sequence", () => {
@@ -327,21 +266,8 @@ describe("#5135 exact ambient Math.fround IR ownership", () => {
     expect(() => lowerIrFunctionToWasm(malformed, minimalResolver())).toThrowError(/unsupported backend sequence/);
   });
 
-  it.each(exclusionCases)("rejects %s before claim", async (label, source) => {
-    const result = await compile(source, {
-      fileName: `issue-5135-${label.replaceAll(" ", "-")}.ts`,
-      experimentalIR: true,
-      trackIrOutcomes: true,
-    });
-    expectSuccess(result);
-    expect(outcomeFor(result, "f")).toMatchObject({
-      kind: "unsupported",
-      stage: "select",
-      legacyBodyEmitted: true,
-      irBodyEmitted: false,
-    });
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect((result.irOutcomes ?? []).filter((outcome) => outcome.kind === "invariant")).toEqual([]);
+  it.each(exclusionCases)("%s answers as in Node", async (_label, source) => {
+    const { js2, node } = await allAnswers(source, 0.7);
+    expect(js2).toEqual(node);
   });
 });

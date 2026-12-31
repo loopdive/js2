@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The groups of realm intrinsics that a projection treats alike. */
+import { NATIVE_ARRAY_PROTOTYPE_ALGORITHMS, realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -47,5 +48,16 @@ export const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-line-terminator-range",
 ]);
 
-/** The intrinsics of the methods that `specializeArrayMethodReads` reads from Array.prototype. */
-export const arrayMethodFeatures = new Set<string>(["js.object.try-array-push-one", "js.object.try-array-pop"]);
+/** The intrinsics of the methods that `specializeArrayReads` reads from Array.prototype. */
+export const arrayMethodFeatures = new Set<string>([
+  "js.object.try-array-push-one",
+  "js.object.try-array-pop",
+  "js.object.try-array-unshift-one",
+]);
+
+/** Methods can reach ordinary Get even when no dedicated array intrinsic survived. */
+export const arrayMethodNames: ReadonlySet<string> = new Set(NATIVE_ARRAY_PROTOTYPE_ALGORITHMS);
+const methodIds = new Set<string>(
+  NATIVE_ARRAY_PROTOTYPE_ALGORITHMS.map((name) => realmMethodId("Array.prototype", name)),
+);
+export const isArrayMethod = (id: string) => methodIds.has(id);

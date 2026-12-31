@@ -23,6 +23,8 @@
  * emitter's i/m/s state nests with the group.
  */
 import {
+  BACKREF_CODE_POINTS,
+  BACKREF_FOLDS,
   INSTR_WIDTH,
   ReOp,
   RE_FLAG_I,
@@ -31,6 +33,7 @@ import {
   RE_FLAG_U,
   RE_FLAG_V,
   RE_MAX_REPEAT,
+  RE_UNREACHED_REPEAT,
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
@@ -42,6 +45,9 @@ import { dotCpRanges } from "./unicode.js";
  * 7,654,321 bytes, and the one that builds the program spends up to 13 on an instruction.
  */
 const MAX_PROGRAM_LENGTH = 1 << 19;
+
+/** No string matches it. */
+const NOTHING: ReNode = { kind: "class", ranges: [], negated: false };
 
 /** A lookaround body queued for sub-program emission after the main MATCH.
  *  Snapshot the modifier state (#1911) — the body compiles LATER but must see
@@ -304,20 +310,23 @@ class Emitter {
       case "bol":
         // operand a = multiline flag: when 1, `^` also matches right after a
         // line terminator, not only at position 0.
-        this.emit(ReOp.BOL, this.multiline ? 1 : 0);
+        this.emit(ReOp.BOL, this.multiline && !node.ofInput ? 1 : 0);
         return;
       case "eol":
         // operand a = multiline flag: when 1, `$` also matches right before a
         // line terminator, not only at the end of input.
-        this.emit(ReOp.EOL, this.multiline ? 1 : 0);
+        this.emit(ReOp.EOL, this.multiline && !node.ofInput ? 1 : 0);
         return;
       case "wordBoundary":
         // operand a = negated (`\B`). #1912.
         this.emit(ReOp.WBOUND, node.negated ? 1 : 0);
         return;
       case "backref":
-        // operand a = group index, b = case-insensitive comparison. #1912.
-        this.emit(ReOp.BACKREF, node.index, this.caseInsensitive ? 1 : 0);
+        this.emit(
+          ReOp.BACKREF,
+          node.index,
+          (this.caseInsensitive ? BACKREF_FOLDS : 0) | (this.unicode ? BACKREF_CODE_POINTS : 0),
+        );
         return;
       case "lookaround": {
         // operand a = sub-program start (patched when the queue drains),
@@ -486,7 +495,13 @@ class Emitter {
 
   /** Expand `{min,max}` into mandatory copies + optional/star tail. */
   private compileRepeat(node: ReNode & { kind: "repeat" }): void {
-    const { min, max, greedy } = node;
+    const { min, greedy } = node;
+    const unreached = (count: number) => count >= RE_UNREACHED_REPEAT && !canMatchEmpty(node.node);
+    if (unreached(min)) {
+      this.compileNode(NOTHING);
+      return;
+    }
+    const max = unreached(node.max) ? -1 : node.max;
     // (#7409) `min` mandatory copies are expanded for `{min,}` too, so the cap reads `min` whatever `max` is.
     if (min > RE_MAX_REPEAT || max > RE_MAX_REPEAT) {
       throw new RepeatTooLargeError(`{${min},${max === -1 ? "" : max}} exceeds expansion cap`);

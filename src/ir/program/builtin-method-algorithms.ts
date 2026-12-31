@@ -30,7 +30,7 @@ import {
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { int32 } from "./dynamic-number-steps.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, isOrdinaryObject, isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -38,7 +38,7 @@ import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
-import { ownPropertyOfKind } from "./own-property-guards.js";
+import { ownPropertyOfKind, type OwnPropertyQuery } from "./own-property-guards.js";
 import { inheritsFrom } from "./prototype-chain.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyOwnsProperty } from "./proxy-key-lists.js";
@@ -50,7 +50,7 @@ export type Call = Extract<IrInstr, { kind: "call" }>;
 /**
  * A call that may be of a built-in: its callee, its `this` and its arguments (`args[i]`, absent where the call passes
  * none; `radix`: the first as Number.prototype.toString reads it). A method call's receiver is never `undefined` or
- * `null` (the [[Get]] that read the callee threw); a `detached` one, the caller's `this`, may be any value.
+ * `null` (the [[Get]] that read the callee threw); a `detached` one, of a call through a value, may be any value.
  */
 export interface BuiltinCall {
   readonly instr: Call;
@@ -213,44 +213,68 @@ export const constant =
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
 /**
- * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyOfKind}, a proxy's by {@link proxyOwnsProperty}.
+ * HasOwnProperty of ToObject(`object`), requiring the enumerable attribute too where `enumerable`, answered per kind by
+ * {@link ownPropertyOfKind}, a proxy's by {@link proxyOwnsProperty}.
  */
-export function ownProperty(
+export function ownsProperty(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  method: "hasOwnProperty" | "propertyIsEnumerable",
-  result: IrValueId,
-): IrInstr[] {
-  const { instr } = call;
-  const argument = call.args[0];
-  const [text, key] = [b.fresh(), b.fresh()];
-  const known = constantArgumentOf(b.definitions, argument);
-  const enumerable = method === "propertyIsEnumerable";
+  instr: IrInstr,
+  { object: receiver, key, known, enumerable }: OwnPropertyQuery,
+  detached = false,
+): Arm {
   const ofObject =
     (object: IrValueId): Arm =>
     (r) => {
       const owned = ownPropertyOfKind(b, instr, b.program, { object, key, known, enumerable });
       const arm = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
         isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : owned(kind, s);
-      return b.kindChain(instr, object, r, arm, receiverKinds(b, object, call.detached), CARRIER);
+      return b.kindChain(instr, object, r, arm, receiverKinds(b, object, detached), CARRIER);
     };
-  const owns = withProxies(
+  return withProxies(
     b,
     instr,
-    call.receiver,
+    receiver,
     (proxies, proxy) => proxyOwnsProperty(b, instr, proxies, proxy, key, enumerable),
     ofObject,
     CARRIER,
   );
-  return [
-    // A missing argument is `undefined`, whose ToString is "undefined".
-    ...(argument === undefined
-      ? [b.text("undefined", text), carried(text, key)]
-      : toPropertyKey(b, instr, argument, key)),
-    ...owns(result),
-  ];
 }
+
+/** §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then {@link ownsProperty} of the this value. */
+export function ownProperty(
+  b: ObjectStaticBuilders,
+  call: InPlaceCall,
+  method: "hasOwnProperty" | "propertyIsEnumerable",
+  result: IrValueId,
+): IrInstr[] {
+  const { instr } = call;
+  const argument = call.args[0];
+  const key = b.fresh();
+  const known = constantArgumentOf(b.definitions, argument);
+  const query = { object: call.receiver, key, known, enumerable: method === "propertyIsEnumerable" };
+  const owns = ownsProperty(b, instr, query, call.detached);
+  if (argument === undefined) {
+    const text = b.fresh();
+    return [b.text("undefined", text), carried(text, key), ...owns(result)];
+  }
+  const full: Arm = (r) => [...toPropertyKey(b, instr, argument, key, known), ...owns(r)];
+  // Only a primitive string can pass the probe. Any other input still goes through ToPropertyKey before ToObject.
+  if (query.enumerable || known !== undefined) return full(result);
+  return unlessTableKnows(b, instr, call.receiver, argument, full)(result);
+}
+
+/** (#9695) An ordinary object or array can answer a hashed name before the general kind dispatch. */
+const unlessTableKnows =
+  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, otherwise: Arm): Arm =>
+  (result) => {
+    const [answer, unknown, asked] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.try-array-has-own", [object, key], answer),
+      i32Const(2, unknown),
+      { kind: "binary", op: "i32.eq", lhs: answer, rhs: unknown, result: asked, resultType: BOOLEAN },
+      b.branch(asked, otherwise, (r) => [b.intrinsic(instr, "js.boolean.box", [answer], r)], result, CARRIER),
+    ];
+  };
 
 /**
  * §20.1.3.3: a V that is not an object answers false before ToObject(this value); else V's [[Prototype]] chain is
@@ -314,13 +338,20 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
-export const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
-  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
+/**
+ * (#10446) has-brand rejects non-object layouts before reading the flags. Only
+ * omit it when none of the possible kinds can carry the requested slots.
+ */
+export const brandOfKinds = (
+  b: ObjectStaticBuilders,
+  value: IrValueId,
+  kinds: readonly CarrierKind[],
+  brands: RealmBrand,
+): Arm => (kinds.some(isOrdinaryObject) ? (r) => hasBrand(b, value, brands, r) : constant(false));
 
-/** Whether a carrier of the given kind has the realm's Array brand. */
-export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
-  brandOfKind(b, value, kind, REALM_BRAND.array);
+/** Whether a non-proxy value has the realm's Array brand. */
+export const arrayBrand = (b: ObjectStaticBuilders, value: IrValueId, kinds: readonly CarrierKind[]): Arm =>
+  brandOfKinds(b, value, kinds, REALM_BRAND.array);
 
 /**
  * The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. (#8541)
@@ -330,10 +361,9 @@ const argumentBranded =
   (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
-    if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
-    return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+    const test =
+      argument === undefined ? constant(false) : brandOfKinds(b, argument, b.kinds.kindsOf(argument), brands);
+    return boxedBoolean(b, call.instr, test, result);
   };
 
 /** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */

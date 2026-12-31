@@ -12,7 +12,8 @@ import { STRUCT_VIEW } from "../../shared/contracts/console-output.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { type Known, join, only } from "../analysis/object-flow/known.js";
 import { isPrintCall, type PrintedFields, printedFields, printedWith } from "../analysis/object-flow/printing.js";
-import { type ArrayKind, isSameArrayKind, type ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
+import { isSameArrayKind, type ListKind } from "../analysis/object-flow/array-forms.js";
+import type { ProvenArrays } from "../analysis/object-flow/proven-arrays.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
@@ -30,7 +31,7 @@ import { boxed, fromContent, instanceOf, isInstance, numberOf } from "./sealed-v
 /** The structs that a call can print. */
 export interface SealedPrint {
   readonly objects: ReadonlyMap<SealedConstructor, PrintedFields>;
-  readonly arrays: readonly ArrayKind[];
+  readonly arrays: readonly ListKind[];
 }
 
 /** What is known of a call that prints structs. */
@@ -45,12 +46,12 @@ export function sealedPrintAt(
     (argument): Known => known.expression(api.isSpreadElement(argument) ? argument.expression : argument),
   );
   const objects = new Map<SealedConstructor, PrintedFields>();
-  const kinds: ArrayKind[] = [];
+  const kinds: ListKind[] = [];
   for (const object of printedWith(join(...given))) {
     const maker = constructors.of(object);
     if (maker) objects.set(maker, printedFields(object)!);
     const kind = arrays.kindOf(only(object));
-    if (kind && !kinds.some((other) => isSameArrayKind(kind, other))) kinds.push(kind);
+    if (kind && kind.form !== "typed" && !kinds.some((other) => isSameArrayKind(kind, other))) kinds.push(kind);
   }
   return objects.size > 0 || kinds.length > 0 ? { objects, arrays: kinds } : undefined;
 }
@@ -120,13 +121,8 @@ const objectView = ({ shape, slots }: SealedShape, { always, late }: PrintedFiel
     if (late !== undefined) {
       const content = read(late);
       const inherited = builder.emitDynMemberGet(object, namedKey(builder, late));
-      const isAbsent = builder.emitDynEq(content, inherited, { loose: false, negate: false });
-      when(
-        builder,
-        isAbsent,
-        () => {},
-        () => define(builder, object, late, content),
-      );
+      const isOwn = builder.emitDynEq(content, inherited, { loose: false, negate: true });
+      when(builder, isOwn, () => define(builder, object, late, content));
     }
     return object;
   },
@@ -136,7 +132,7 @@ const objectView = ({ shape, slots }: SealedShape, { always, late }: PrintedFiel
  * Reads any array of the kind, whatever its elements are. Without an index it tells how many elements the vector has, as
  * -1 less that number where undefined is an element and no hole. Index -1 asks for the array with everything else.
  */
-const arrayView = (kind: ArrayKind, shapes: SealedShapes): View => ({
+const arrayView = (kind: ListKind, shapes: SealedShapes): View => ({
   shape: shapes.arrayOf(kind).shape,
   show(builder, value, index) {
     const element = { kind: "dynamic", nullable: "both" } as const;

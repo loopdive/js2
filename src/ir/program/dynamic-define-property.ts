@@ -6,7 +6,7 @@
  */
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrand } from "./builtin-method-algorithms.js";
 import { descriptorFlag, ordinaryAttributes, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import { allowsChange } from "./descriptor-compatibility.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
@@ -209,7 +209,7 @@ const definePossible =
   ): Arm =>
   (r) => {
     const [array, isLength] = [b.fresh(), b.fresh()];
-    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
+    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrand(b, object, [kind])(s);
     const define: Arm = (s) => [realmCall("js.object.descriptor-define", [object, key, fields]), booleanConst(true, s)];
     const where =
       (allowed: Arm, otherwise: Arm): Arm =>

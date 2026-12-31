@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as ts from "typescript";
-import { compilePreparedBenchmark, stripTypes, typedEntryProgram } from "../compiler-bundle.mjs";
+import { compilePreparedBenchmark, LINEAR_COMPILE, stripTypes, typedEntryProgram } from "../compiler-bundle.mjs";
 import { instantiateKernel } from "./host-free-wasm.mjs";
 
 export const PLAYGROUND_WASM_OPTIMIZE_LEVEL = 4;
@@ -33,17 +33,18 @@ export function playgroundKernelSource(root, path) {
 }
 
 /**
- * Compile one kernel export host-free (Prepared standalone, wasm-opt O4 to a fixpoint). A refusal or an
+ * Compile one kernel export host-free (Prepared, wasm-opt O4 to a fixpoint). A refusal or an
  * unoptimizable binary throws with the Prepared path's own message.
  *
  * @param {string} kernel TypeScript kernel source (see `playgroundKernelSource`)
  * @param {string} exportName the niladic number export to measure
+ * @param {object} compile the target, as `compilePreparedBenchmark` takes it
  */
-async function compilePlaygroundKernel(kernel, exportName) {
+async function compilePlaygroundKernel(kernel, exportName, compile) {
   const build = await compilePreparedBenchmark(
     typedEntryProgram(stripTypes(kernel), [{ name: exportName, arity: 0 }]),
     {
-      target: "standalone",
+      ...compile,
       optimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
       optimizePasses: 4,
     },
@@ -99,9 +100,10 @@ function smokeTest(fn) {
  * @param {string} kernel TypeScript kernel source (see `playgroundKernelSource`)
  * @param {string} exportName the niladic number export to measure
  * @param {string} label the kernel's name in error messages
+ * @param {object} [compile] the target, WasmGC when omitted
  */
-export async function compileCheckedKernel(kernel, exportName, label) {
-  const build = await compilePlaygroundKernel(kernel, exportName);
+export async function compileCheckedKernel(kernel, exportName, label, compile = { target: "standalone" }) {
+  const build = await compilePlaygroundKernel(kernel, exportName, compile);
   const wasmValue = smokeTest(await instantiateKernel(build.binary, exportName));
   const jsValue = smokeTest(new Function(jsFactorySource(kernel, exportName, false))()[exportName]);
   if (typeof jsValue !== "number") {
@@ -114,21 +116,24 @@ export async function compileCheckedKernel(kernel, exportName, label) {
 }
 
 /**
- * Compile and check one chart entry (`compileCheckedKernel`), then write the two artifacts the measurement child
- * loads.
+ * Compile and check one chart entry (`compileCheckedKernel`), for WasmGC and for linear memory, then write the
+ * artifacts the measurement child loads.
  *
  * @param {string} root repository root
  * @param {{ path: string, exportName: string }} entry
- * @param {string} artifactDir directory for `<slug>.wasm` and `<slug>.factory.js`
+ * @param {string} artifactDir directory for `<slug>.wasm`, `<slug>.linear.wasm` and `<slug>.factory.js`
  * @param {{ forceOptimizedJs: boolean }} options
  */
 export async function preparePlaygroundArtifacts(root, entry, artifactDir, { forceOptimizedJs }) {
   const kernel = playgroundKernelSource(root, entry.path);
   const { binary } = await compileCheckedKernel(kernel, entry.exportName, entry.path);
+  const linear = await compileCheckedKernel(kernel, entry.exportName, entry.path, LINEAR_COMPILE);
   const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
   const wasmPath = resolve(artifactDir, `${slug}.wasm`);
+  const linearPath = resolve(artifactDir, `${slug}.linear.wasm`);
   const jsSourcePath = resolve(artifactDir, `${slug}.factory.js`);
   writeFileSync(wasmPath, binary);
+  writeFileSync(linearPath, linear.binary);
   writeFileSync(jsSourcePath, jsFactorySource(kernel, entry.exportName, forceOptimizedJs));
-  return { wasmPath, jsSourcePath };
+  return { wasmPath, linearPath, jsSourcePath };
 }

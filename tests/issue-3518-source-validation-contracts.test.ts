@@ -19,7 +19,6 @@ import * as oldStrings from "../src/ir/string-runtime.js";
 import * as strings from "../src/ir/core/string-runtime.js";
 import * as oldSites from "../src/ir/strings/counted-string-append-provenance.js";
 import * as sites from "../src/shared/contracts/ir-counted-string-site-id.js";
-import * as oldSurrogates from "../src/string-surrogate.js";
 import * as surrogates from "../src/shared/contracts/string-surrogate.js";
 import * as oldSymbols from "../src/ir/runtime-symbols.js";
 import * as symbols from "../src/ir/core/runtime-symbols.js";
@@ -27,64 +26,16 @@ import * as oldDates from "../src/ir/date-runtime.js";
 import * as dates from "../src/ir/core/date-callables.js";
 import * as concat from "../src/ir/core/string-callables.js";
 import { JsTag } from "../src/runtime/contracts/js-value-tags.js";
-import { IrFunctionBuilder } from "../src/ir/builder.js";
-import type { IrFunction, IrDeclaredSignature } from "../src/ir/core/nodes.js";
-import { irVal, type IrType } from "../src/ir/core/types.js";
+import { irVal } from "../src/ir/core/types.js";
 import type { IrGlobalBinding } from "../src/ir/core/value-references.js";
 import { createIrBindingId, createDerivedIrUnitId } from "../src/shared/contracts/identity-values.js";
-import { createIrSourceId, createIrUnitId, createIrClassId } from "../src/ir/identity.js";
+import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import type { IrHostDateSnapshotGetter as AstDateGetter } from "../src/ir/ast-lowering-plans.js";
 
 const sourceId = createIrSourceId({ kind: "source", order: 0, sourceKey: "contracts:😀.ts" });
 const unitId = createIrUnitId({ sourceId, lexicalOwnerId: null, kind: "top-level-function", ordinal: 0 });
 const bindingId = createIrBindingId({ ownerId: unitId, domain: "global", role: "value" });
 const f64 = irVal({ kind: "f64" });
-const i32 = irVal({ kind: "i32" });
-
-function semanticFunction(): IrFunction {
-  const builder = new IrFunctionBuilder({ unitId, name: "identity" }, [f64]);
-  const value = builder.addParam("value", f64);
-  builder.openBlock();
-  builder.terminate({ kind: "return", values: [value] });
-  return builder.finish();
-}
-
-function constructorShape(): fnctor.IrFnctorShape {
-  return {
-    kind: "fnctor-shape",
-    sourceId,
-    constructorUnitId: unitId,
-    constructorName: "Constructor",
-    constructorTarget: { kind: "func", name: "Constructor", binding: { kind: "unit", unitId } },
-    reservedLayout: {
-      kind: "type",
-      name: "layout",
-      binding: { kind: "source", bindingId: createIrBindingId({ ownerId: unitId, domain: "type", role: "layout" }) },
-    },
-    fields: [{ name: "value", type: f64, ordinal: 0 }],
-    captures: [
-      { name: "first", type: f64, hasTdzFlag: true, ordinal: 0 },
-      { name: "second", type: { kind: "string" }, hasTdzFlag: true, ordinal: 1 },
-    ],
-    userParamTypes: [i32],
-    hiddenIdentity: true,
-    constructorIdentity: { unitId, paramIndex: 5 },
-  };
-}
-
-function constructorResolution(): fnctor.IrFnctorResolution {
-  const shape = constructorShape();
-  return {
-    shape,
-    structType: shape.reservedLayout,
-    constructor: shape.constructorTarget,
-    captureParamTypes: [f64, { kind: "string" }, i32, i32],
-    userParamTypes: [i32],
-    constructorIdentityParamIndex: 5,
-    hiddenIdentity: true,
-    resultIsExternref: false,
-  };
-}
 
 const aliases: readonly [string, object, object, readonly string[]][] = [
   ["preparation errors", oldErrors, errors, []],
@@ -96,7 +47,6 @@ const aliases: readonly [string, object, object, readonly string[]][] = [
   ["producer", oldProducer, producer, []],
   ["String semantics", oldStrings, strings, []],
   ["counted site grammar", oldSites, sites, []],
-  ["surrogates", oldSurrogates, surrogates, []],
   ["runtime symbols", oldSymbols, symbols, []],
   ["Date callables", oldDates, dates, []],
 ];
@@ -170,52 +120,6 @@ describe("Phase A source validation contracts", () => {
     ).toThrow("source global capability must be dom when present");
   });
 
-  it("shares import field validation while accepting the intentional empty string", () => {
-    const ref = oldGlobals.irImportGlobalRef(sourceId, "env", "", "empty");
-    expect(ref.binding.kind).toBe("import");
-    expect(globals.irGlobalBindingKey(ref.binding)).toMatch(/\|3:env\|0:$/);
-    expect(globals.requireString("", "field")).toBe("");
-    expect(() => oldGlobals.irImportGlobalRef(sourceId, "env", 42 as unknown as string)).toThrow(
-      "global import field must be a string",
-    );
-    expect(() =>
-      globals.irGlobalBindingKey({ kind: "import", bindingId, module: "env", field: 42 } as unknown as IrGlobalBinding),
-    ).toThrow("global import field must be a string");
-    expect(() =>
-      globals.irGlobalBindingKey({
-        kind: "import",
-        bindingId: "",
-        module: "",
-        field: 42,
-      } as unknown as IrGlobalBinding),
-    ).toThrow("global bindingId must be a non-empty string");
-  });
-
-  it("derives declared tables from actual semantic functions and retains explicit overrides", () => {
-    const fn = semanticFunction();
-    const key = declared.irBindingKey({ kind: "unit", unitId })!;
-    const declaredGlobals = new Map([["support:global", f64]]);
-    const derived = declared.irModuleDeclarations({ functions: [fn, { ...fn, params: [] }], declaredGlobals });
-    expect(derived.declaredSignatures?.get(key)).toEqual({ params: [f64], result: f64 });
-    expect(derived.declaredGlobals).toBe(declaredGlobals);
-    const explicit: IrDeclaredSignature = { params: [], result: null };
-    const overridden = oldDeclared.irModuleDeclarations({
-      functions: [fn],
-      declaredSignatures: new Map([[key, explicit]]),
-    });
-    expect(overridden.declaredSignatures?.get(key)).toBe(explicit);
-    expect(declared.irModuleDeclarations({ functions: [] }).declaredSignatures?.size).toBe(0);
-  });
-
-  it.each(["async", "generator"] as const)("keeps the %s unknown result while declaring its true arity", (funcKind) => {
-    const fn = { ...semanticFunction(), funcKind };
-    const key = declared.irBindingKey({ kind: "unit", unitId })!;
-    expect(declared.irModuleDeclarations({ functions: [fn] }).declaredSignatures?.get(key)).toEqual({
-      params: [f64],
-      result: null,
-    });
-  });
-
   it("keeps conservative unknown carriers and diagnostic ordering", () => {
     expect(declared.irBindingKey(null)).toBeNull();
     expect(declared.irBindingKey({ kind: "runtime" })).toBeNull();
@@ -231,44 +135,6 @@ describe("Phase A source validation contracts", () => {
     expect(declared.declaredGlobalProblem("global.set", "g", "i32", "f64")).toBe(
       "global.set g carrier i32 contradicts the module-declared f64",
     );
-  });
-
-  it("retains nominal fnctor targets and values-before-TDZ capture ordering", () => {
-    const resolution = constructorResolution();
-    expect(fnctor.validateIrFnctorResolution(resolution)).toBeNull();
-    expect(
-      fnctor.validateIrFnctorResolution({ ...resolution, captureParamTypes: [f64, i32, { kind: "string" }, i32] }),
-    ).toBe("fnctor resolved capture parameter 1 differs from the shape");
-    expect(fnctor.validateIrFnctorResolution({ ...resolution, constructorIdentityParamIndex: 4 })).toBe(
-      "fnctor resolved identity parameter index differs from the shape",
-    );
-    expect(
-      fnctor.irFnctorShapeEquals(resolution.shape, { ...resolution.shape, constructorName: "diagnostic only" }),
-    ).toBe(true);
-    const other = createIrUnitId({ sourceId, lexicalOwnerId: null, kind: "top-level-function", ordinal: 1 });
-    expect(
-      fnctor.validateIrFnctorResolution({
-        ...resolution,
-        constructor: { ...resolution.constructor, binding: { kind: "unit", unitId: other } },
-      }),
-    ).toBe("fnctor resolved constructor does not preserve the nominal target");
-  });
-
-  it("retains fnctor duplicate, graph-cycle, and hidden identity checks", () => {
-    const shape = constructorShape();
-    expect(fnctor.validateIrFnctorShape({ ...shape, fields: [...shape.fields, shape.fields[0]!] })).toContain(
-      "duplicate field",
-    );
-    expect(fnctor.validateIrFnctorShape({ ...shape, captures: [...shape.captures, shape.captures[0]!] })).toContain(
-      "duplicate first",
-    );
-    const recursive = { ...shape, fields: [] as { name: string; type: IrType; ordinal: number }[] };
-    recursive.fields.push({ name: "self", type: { kind: "fnctor", shape: recursive }, ordinal: 0 });
-    expect(fnctor.validateIrFnctorShape(recursive)).toBe("fnctor shape contains a recursive shape graph");
-    const resolution = constructorResolution();
-    expect(
-      fnctor.validateIrFnctorResolution({ ...resolution, hiddenIdentity: false, constructorIdentityParamIndex: null }),
-    ).toBe("fnctor resolved hidden-identity mode differs from the shape");
   });
 
   it("keeps the single default JS domain and rejects foreign tag conversion", () => {
@@ -333,8 +199,8 @@ describe("Phase A source validation contracts", () => {
 
   it.each([
     [2, 0, true],
-    [2, 536870912, true],
-    [2, 536870913, false],
+    [2, 268435444, true],
+    [2, 268435445, false],
     [1, 1, false],
     [2.5, 0, false],
     [2147483647, 0, true],
@@ -369,28 +235,6 @@ describe("Phase A source validation contracts", () => {
     expect(() => strings.repeatString("x", -1)).toThrow("Invalid count value");
   });
 
-  it("parses canonical real source, class-owner and nested-unit identities", () => {
-    const classId = createIrClassId({ sourceId, lexicalOwnerId: unitId, declarationKind: "expression", ordinal: 0 });
-    const method = createIrUnitId({ sourceId, lexicalOwnerId: classId, kind: "class-instance-method", ordinal: 0 });
-    const identity = { sourceId, ownerUnitId: method, loopStart: 3, loopEnd: 19 };
-    const siteId = oldSites.createIrCountedStringAppendSiteId(identity);
-    const parsed = sites.parseIrCountedStringAppendSiteId(siteId);
-    expect(parsed).toEqual(identity);
-    expect(Object.isFrozen(parsed)).toBe(true);
-    expect(sites.irCountedStringAppendSiteIdIsCurrent(siteId, identity)).toBe(true);
-    expect(sites.irCountedStringAppendSiteIdIsCurrent(siteId, { ...identity, loopEnd: 20 })).toBe(false);
-    expect(() => sites.assertUniqueCurrentIrCountedStringAppendSites([{ ...identity, siteId }])).not.toThrow();
-    expect(() =>
-      sites.assertUniqueCurrentIrCountedStringAppendSites([
-        { ...identity, siteId },
-        { ...identity, siteId },
-      ]),
-    ).toThrow("duplicate counted-string append site");
-    expect(() => sites.assertUniqueCurrentIrCountedStringAppendSites([{ ...identity, siteId, loopEnd: 20 }])).toThrow(
-      "malformed or detached",
-    );
-  });
-
   it("rejects cross-source, derived, and malformed counted-site identities", () => {
     const identity = { sourceId, ownerUnitId: unitId, loopStart: 3, loopEnd: 19 };
     const site = sites.createIrCountedStringAppendSiteId(identity);
@@ -414,15 +258,14 @@ describe("Phase A source validation contracts", () => {
   });
 
   it.each([
-    ["", false, ""],
-    ["a", false, "0061"],
-    ["😀", false, "d83dde00"],
-    ["\ud800", true, "d800"],
-    ["\udc00", true, "dc00"],
-    ["\ud800a", true, "d8000061"],
-  ] as const)("keeps surrogate identity for %j", (input, lone, hex) => {
+    ["", false],
+    ["a", false],
+    ["😀", false],
+    ["\ud800", true],
+    ["\udc00", true],
+    ["\ud800a", true],
+  ] as const)("keeps surrogate identity for %j", (input, lone) => {
     expect(surrogates.hasLoneSurrogate(input)).toBe(lone);
-    expect(surrogates.hexCodeUnits(input)).toBe(hex);
   });
 
   it.each(["getDate", "getMonth", "getFullYear"] as const)(

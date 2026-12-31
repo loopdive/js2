@@ -14,6 +14,7 @@
 // host leak. The `resolve`/`reject` settle closures + throw-before-settle
 // rejection are shared with the inline path.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -29,8 +30,8 @@ async function runHostFree(source: string): Promise<number> {
   const mod = await WebAssembly.compile(result.binary!);
   const envImports = WebAssembly.Module.imports(mod).filter((i) => i.module === "env");
   expect(envImports).toEqual([]); // host-free: no Promise_new / __make_callback / Promise_then
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#2903 R1 — new Promise(value executor) is host-free and correct", () => {

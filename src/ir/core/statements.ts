@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The instructions that a function's slots and its structured control flow are made of, for whoever adds some (#9479). */
-import type { IrInstr, IrLabelId, IrValueId } from "./nodes.js";
+import type { IrInstr, IrInstrIf, IrInstrIfStmt, IrLabelId, IrValueId } from "./nodes.js";
 import { type IrType, irVal } from "./types.js";
 
 /** What an instruction without an answer has in the place of it. */
@@ -30,6 +30,29 @@ export const statementIf = (
   then: readonly IrInstr[],
   otherwise: readonly IrInstr[] = [],
 ): IrInstr => ({ kind: "if.stmt", cond, then, else: otherwise, ...NOTHING });
+
+/** Each arm assigns its answer before the join, which can then answer a different question. */
+export function assigningArms(choice: IrInstrIf, slotIndex: number, site = choice.site) {
+  const arm = (body: readonly IrInstr[], value: IrValueId) => [...body, { ...writeSlot(slotIndex, value), site }];
+  return {
+    then: arm(choice.then, choice.thenValue),
+    else: arm(choice.else, choice.elseValue),
+  };
+}
+
+/** `choice` as a statement whose arms assign its value to the slot `slotIndex`, and what reads the slot behind it. */
+export function choiceInSlot(choice: IrInstrIf, slotIndex: number): { statement: IrInstrIfStmt; read: IrInstr } {
+  const { thenValue, elseValue, result, resultType, ...rest } = choice;
+  return {
+    statement: {
+      ...rest,
+      kind: "if.stmt",
+      ...assigningArms(choice, slotIndex),
+      ...NOTHING,
+    },
+    read: { ...readSlot(slotIndex, result!, resultType!), site: choice.site },
+  };
+}
 
 /** `label: { body }`, which `leave(label)` jumps out of. */
 export const labeledBlock = (label: IrLabelId, body: readonly IrInstr[]): IrInstr => ({

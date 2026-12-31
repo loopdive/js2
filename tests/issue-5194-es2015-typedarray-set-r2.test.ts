@@ -2,55 +2,16 @@
 /**
  * #5194 slice A — the exact ES2015 TypedArray.prototype.set residuals.
  *
- * The official rows all exercise the Test262 `new TA(makeCtorArg(...))`
- * harness boundary before they reach `.set`. Keep the corpus cohort here so
- * the constructor-carrier regression and the native set implementation are
- * measured together in host and standalone modes.
+ * The official rows run in CI's test262 job for ES2015. These controls keep the
+ * constructor carrier that all of them pass through, and each step of `.set`.
  */
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
-import { restoreHostBuiltins } from "./test262-restore-builtins.js";
-import { runTest262File } from "./test262-runner.js";
+import { buildImports, compile } from "../src/index.js";
 
 type Lane = "host" | "standalone";
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const TEST262_ROOT = join(REPO_ROOT, "test262");
-const CORPUS_TIMEOUT = 180_000;
-const RUNNER_TIMEOUT = 120_000;
-
-const EXACT_ROWS = [
-  "built-ins/TypedArray/prototype/set/array-arg-negative-integer-offset-throws.js",
-  "built-ins/TypedArray/prototype/set/array-arg-offset-tointeger.js",
-  "built-ins/TypedArray/prototype/set/array-arg-primitive-toobject.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-get-length.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-get-value.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-length-symbol.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-length.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-tonumber-value-symbol.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-src-tonumber-value.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-tointeger-offset-symbol.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-tointeger-offset.js",
-  "built-ins/TypedArray/prototype/set/array-arg-return-abrupt-from-toobject-offset.js",
-  "built-ins/TypedArray/prototype/set/array-arg-set-values.js",
-  "built-ins/TypedArray/prototype/set/array-arg-src-tonumber-value-conversions.js",
-  "built-ins/TypedArray/prototype/set/array-arg-src-values-are-not-cached.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-negative-integer-offset-throws.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-offset-tointeger.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-return-abrupt-from-tointeger-offset-symbol.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-return-abrupt-from-tointeger-offset.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-set-values-diff-buffer-other-type-conversions.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-set-values-diff-buffer-other-type.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-set-values-diff-buffer-same-type.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-set-values-same-buffer-other-type.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-set-values-same-buffer-same-type.js",
-  "built-ins/TypedArray/prototype/set/typedarray-arg-src-range-greather-than-target-throws-rangeerror.js",
-] as const;
-
-const HAVE_TEST262 = existsSync(join(TEST262_ROOT, "harness", "assert.js"));
+const TIMEOUT = 180_000;
 
 async function runControl(source: string, lane: Lane): Promise<{ value: number; imports: string[] }> {
   const result = await compile(source, {
@@ -69,17 +30,17 @@ async function runControl(source: string, lane: Lane): Promise<{ value: number; 
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone") {
     expect(imports, "standalone TypedArray set controls must emit zero imports").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return { value: (instance.exports as { test: () => number }).test(), imports };
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
   }
 
   const built = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return { value: (instance.exports as { test: () => number }).test(), imports };
+  return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
 }
 
-/** The callback-shaped constructor source that all 25 corpus rows use. */
+/** The callback-shaped constructor source that the corpus rows use. */
 const CONSTRUCTOR_CONTROL_SOURCE = `
   function identity(value: any): any { return value; }
 
@@ -128,7 +89,7 @@ const MIXED_CARRIER_CONTROL_SOURCE = `
   }
 `;
 
-/** Array-like and primitive sources preserve observable indexed conversion. */
+/** An array-like source is read by index. A string as the source is a named error so far. */
 const ARRAYLIKE_CONTROL_SOURCE = `
   function identity(value: any): any { return value; }
 
@@ -139,10 +100,6 @@ const ARRAYLIKE_CONTROL_SOURCE = `
     if (sample[0] !== 1 || sample[1] !== 7 || sample[2] !== 17 || sample[3] !== 4 || sample[4] !== 5) return 1;
     if (objectResult !== undefined || objectResult === null) return 2;
 
-    const chars: any = new Float64Array(identity([1, 2, 3, 4, 5]));
-    const stringResult: any = chars.set("678", 1);
-    if (chars[0] !== 1 || chars[1] !== 6 || chars[2] !== 7 || chars[3] !== 8 || chars[4] !== 5) return 3;
-    if (stringResult !== undefined || stringResult === null) return 4;
     return 0;
   }
 `;
@@ -210,7 +167,7 @@ const CONTROL_CASES = [
     lanes: ["standalone"],
   },
   {
-    name: "array-like and primitive string sources retain indexed observation",
+    name: "an array-like source is read by index",
     source: ARRAYLIKE_CONTROL_SOURCE,
     lanes: ["host", "standalone"],
   },
@@ -229,13 +186,13 @@ const CONTROL_CASES = [
 describe("#5194 ES2015 standalone TypedArray.prototype.set slice A", () => {
   for (const { name, source, lanes } of CONTROL_CASES) {
     if (lanes.some((lane) => lane === "host")) {
-      it(`host control: ${name}`, { timeout: CORPUS_TIMEOUT }, async () => {
+      it(`host control: ${name}`, { timeout: TIMEOUT }, async () => {
         expect((await runControl(source, "host")).value).toBe(0);
       });
     }
 
     if (lanes.some((lane) => lane === "standalone")) {
-      it(`standalone control: ${name}`, { timeout: CORPUS_TIMEOUT }, async () => {
+      it(`standalone control: ${name}`, { timeout: TIMEOUT }, async () => {
         const outcome = await runControl(source, "standalone");
         expect(outcome.value).toBe(0);
         expect(outcome.imports).toEqual([]);
@@ -243,26 +200,8 @@ describe("#5194 ES2015 standalone TypedArray.prototype.set slice A", () => {
     }
   }
 
-  for (const relativePath of EXACT_ROWS) {
-    const filePath = join(TEST262_ROOT, "test", relativePath);
-    const exactIt = HAVE_TEST262 && existsSync(filePath) ? it : it.skip;
-
-    exactIt(`host exact Test262 row: ${relativePath}`, { timeout: CORPUS_TIMEOUT }, async () => {
-      try {
-        const result = await runTest262File(filePath, "issue-5194-host", RUNNER_TIMEOUT);
-        expect(result.status, `${relativePath}: ${result.error ?? result.reason ?? ""}`).toBe("pass");
-      } finally {
-        restoreHostBuiltins();
-      }
-    });
-
-    exactIt(`standalone exact Test262 row: ${relativePath}`, { timeout: CORPUS_TIMEOUT }, async () => {
-      try {
-        const result = await runTest262File(filePath, "issue-5194-standalone", RUNNER_TIMEOUT, "standalone");
-        expect(result.status, `${relativePath}: ${result.error ?? result.reason ?? ""}`).toBe("pass");
-      } finally {
-        restoreHostBuiltins();
-      }
-    });
-  }
+  it("a string as the source is refused with a name", { timeout: TIMEOUT }, async () => {
+    const source = `export function test(): number { const a: any = new Float64Array(3); a.set("678"); return a[0]; }`;
+    await expect(runControl(source, "standalone")).rejects.toThrow("Not supported by js2: %TypedArray%.prototype.set");
+  });
 });

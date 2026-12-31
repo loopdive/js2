@@ -73,22 +73,6 @@ function configure(): void {
 
 configure();
 
-/** Re-read `JS2WASM_COMPILE_PROFILE`. Exposed so tests can toggle it in-process. */
-export function refreshCompileProfileConfig(): void {
-  configure();
-}
-
-/** True when phase instrumentation is active. */
-export function isCompileProfileEnabled(): boolean {
-  return enabled;
-}
-
-/** Drop all accumulated measurements (used by tests). */
-export function resetCompileProfile(): void {
-  records.clear();
-  stack.length = 0;
-}
-
 function fmtMs(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms.toFixed(1)}ms`;
 }
@@ -157,33 +141,6 @@ export function profilePhase<T>(name: string, fn: () => T): T {
     stack.pop();
     close(open);
   }
-}
-
-/**
- * Record a scalar fact about the graph (source count, function count, …) so the
- * profile explains scale as well as time. No-op when profiling is off.
- */
-export function profileCount(name: string, value: number): void {
-  if (!enabled) return;
-  process.stderr.write(`[js2:profile] count ${name}=${value}\n`);
-}
-
-/**
- * (#4645) Record the SCALE of the module being compiled — function count,
- * import count, type count and total instruction count — at a named checkpoint.
- *
- * Phase timings alone cannot distinguish "this pass is quadratic in module
- * size" from "this pass is linear but the module itself grew superlinearly".
- * On the #4645 repro every whole-module finalize pass grew 50–300x for a 2.8x
- * source growth, which only these counts explain. `countInstrs` is called
- * lazily so a non-profiling compile never walks the module.
- */
-export function profileModuleScale(label: string, counts: () => Record<string, number>): void {
-  if (!enabled) return;
-  const parts = Object.entries(counts())
-    .map(([k, v]) => `${k}=${v}`)
-    .join(" ");
-  process.stderr.write(`[js2:profile] scale ${label} ${parts}\n`);
 }
 
 /** Snapshot of everything measured so far, sorted by self time descending. */

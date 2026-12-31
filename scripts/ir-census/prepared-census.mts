@@ -24,7 +24,7 @@
  *   `aborts`), so a file's other blockers are visible before they trap.
  * - Negative tests are skipped: a compile failure is their expected outcome,
  *   so they say nothing about the path.
- * - `--tree <dir>` measures another checkout, as in census.mts.
+ * - `--tree <dir>` measures another checkout.
  */
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -125,7 +125,7 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
 /** An async file's verdict once its module initializer returned: its drain and the markers on its native stdout. */
 function asyncRow(instance: WebAssembly.Instance) {
   const output: string[] = [];
-  const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => output.push(line));
+  const drainError = drainAndCaptureNativeStdout(instance.exports, (line: string) => output.push(line));
   const marker = (prefix: string) => output.find((line) => line.includes(prefix));
   const failure = marker("Test262:AsyncTestFailure");
   const verdict = asyncRowVerdict({

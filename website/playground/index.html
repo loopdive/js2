@@ -149,6 +149,128 @@
         background: rgba(255, 255, 255, 0.14);
         color: #ffffff;
       }
+      .source-view {
+        display: flex;
+        flex-direction: column;
+        container-type: inline-size;
+        height: 100%;
+      }
+      .source-view > div:last-child {
+        min-height: 0;
+      }
+      .program-tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 9px;
+        border-bottom: 1px solid var(--separator-color);
+        color: #b6b6b6;
+        font-size: 12px;
+      }
+      .program-tools label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-left: auto;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .program-tools input {
+        accent-color: #83d2ae;
+      }
+      .program-files {
+        display: flex;
+        min-width: 0;
+        overflow-x: auto;
+        gap: 2px;
+      }
+      .program-files:empty {
+        display: none;
+      }
+      @container (max-width: 500px) {
+        .program-tools {
+          flex-wrap: wrap;
+        }
+        .program-files {
+          flex-basis: 100%;
+        }
+      }
+      .program-tools button {
+        padding: 3px 10px;
+        border: none;
+        border-radius: 6px;
+        background: none;
+        color: var(--muted-text);
+        font: inherit;
+        font-size: 12px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .program-tools button:hover {
+        color: #cfcfcf;
+      }
+      .program-tools > button {
+        color: #ccc;
+        background: var(--button-hover-bg);
+      }
+      .program-tools > button:hover {
+        background: var(--separator-hover);
+      }
+      .program-files button[aria-pressed="true"] {
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+      }
+      .program-files button.has-error {
+        color: #f48771;
+      }
+      #file-dialog {
+        width: min(340px, 92vw);
+        margin: auto;
+        color: inherit;
+        background: var(--surface-bg);
+        border: 1px solid #494949;
+        border-radius: 8px;
+        padding: 20px;
+        font-size: 13px;
+      }
+      #file-dialog::backdrop {
+        background: #0008;
+      }
+      #file-dialog input {
+        display: block;
+        width: 100%;
+        margin-top: 12px;
+        padding: 8px;
+        color: inherit;
+        background: var(--ui-bg);
+        border: 1px solid #646464;
+        border-radius: 4px;
+        font: inherit;
+      }
+      #file-dialog output {
+        display: block;
+        min-height: 32px;
+        padding: 6px 0;
+        color: #f48771;
+      }
+      #file-dialog footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      #file-dialog button {
+        padding: 6px 12px;
+        border: 0;
+        border-radius: 4px;
+        font: inherit;
+        color: inherit;
+        background: var(--button-hover-bg);
+        cursor: pointer;
+      }
+      #file-dialog button[type="submit"] {
+        background: #83d2ae;
+        color: #10251c;
+      }
       .panel-tab-controls > .toolbar-logo {
         display: inline-flex;
         align-items: center;
@@ -655,10 +777,34 @@
         padding: 8px;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
-      #preview-panel * {
+      #preview-panel:not(:has(> scene-view)) * {
         margin: revert;
         padding: revert;
         font: revert;
+      }
+      #preview-panel:has(> scene-view) {
+        position: relative;
+        overflow: hidden;
+        padding: 0;
+      }
+      #preview-panel scene-view {
+        width: 100%;
+        height: 100%;
+      }
+      #preview-panel .labels span {
+        font-size: 11px;
+        padding: 2px 5px;
+      }
+      .scene-error:not(:empty) {
+        position: absolute;
+        inset: auto 0 0;
+        padding: 8px 12px;
+        max-height: 35%;
+        overflow: auto;
+        background: #311a20ee;
+        color: #ffbfb6;
+        font: 12px/1.5 monospace;
+        white-space: pre-wrap;
       }
       #treemap-panel {
         width: 100%;
@@ -1477,7 +1623,7 @@
           </svg>
         </button>
       </div>
-      <button class="toolbar-btn" id="run" disabled>
+      <button class="toolbar-btn" id="run" title="Compile and run" aria-label="Compile and run" disabled>
         <span class="tb-icon lg">&#9654;</span>
       </button>
       <button class="toolbar-btn" id="bench" disabled>
@@ -1489,6 +1635,27 @@
         <span class="tb-label">download</span>
       </button>
     </div>
+    <div class="program-tools" id="program-tools">
+      <button type="button" id="new-file" title="Add a file to this program">+ New file</button>
+      <button type="button" id="make-entry" hidden>Set entry</button>
+      <label title="Recompile after one second without typing">
+        <input type="checkbox" id="live-edits" checked />
+        Live (1s)
+      </label>
+    </div>
+    <dialog id="file-dialog" aria-label="New file">
+      <form>
+        <label>
+          File name
+          <input required autofocus autocomplete="off" spellcheck="false" aria-describedby="file-error" />
+        </label>
+        <output id="file-error" aria-live="polite"></output>
+        <footer>
+          <button type="button">Cancel</button>
+          <button type="submit">Create file</button>
+        </footer>
+      </form>
+    </dialog>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

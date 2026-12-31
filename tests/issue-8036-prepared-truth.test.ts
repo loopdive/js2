@@ -16,7 +16,7 @@ import {
   prepareIrProgramAbiEntries,
   preparedIrDraftAbiLookup,
 } from "../src/ir/prepared-program/program-abi-contracts.js";
-import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { optimizePreparedIrProgramIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

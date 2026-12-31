@@ -3,30 +3,12 @@
 // (#8869) Walks the statements of the code that can run.
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
+import { isGlobalObject } from "./built-ins.js";
 import type { Evaluation } from "./evaluation.js";
-import { isPrimitive, join, type Known, STRING, UNDEFINED } from "./known.js";
+import { join, type Known, objectsOf, open, STRING, UNDEFINED } from "./known.js";
+import { enumerated, listedNames } from "./listed-names.js";
+import type { Key } from "./objects.js";
 import { storeWhereMissing } from "./store-where-missing.js";
-
-/** Every key that `for … in` can give, with "0" for any index of a string, or undefined where the file does not spell them all. */
-function enumerated(value: Known): Set<string> | undefined {
-  const keys = new Set<string>();
-  const seen = new Set<Known["types"]>();
-  const visit = ({ types, open: unknown }: Known): boolean => {
-    if (seen.has(types)) return true;
-    seen.add(types);
-    return (
-      !unknown &&
-      [...types].every((type) => {
-        if (type === "string") keys.add("0");
-        if (typeof type === "string") return isPrimitive(type);
-        const names = type.names();
-        for (const name of names ?? []) keys.add(name);
-        return names !== undefined && visit(type.prototypes);
-      })
-    );
-  };
-  return visit(value) ? keys : undefined;
-}
 
 export class Statements {
   constructor(
@@ -51,6 +33,10 @@ export class Statements {
     } else if (api.isClassDeclaration(node)) {
       const made = this.evaluation.definitions.class(node);
       if (!node.name) this.evaluation.flow.outside.handOut(made);
+    } else if (api.isModuleDeclaration(node)) {
+      // (#9910) A class or function of the same name gets what the namespace exports.
+      this.evaluation.names.bind(this.checker.getSymbolAtLocation(node.name), open("namespace", node));
+      api.forEachChild(node, this.statement);
     } else if (api.isVariableDeclaration(node)) {
       if (node.initializer) this.evaluation.stores.assign(node.name, this.evaluation.expression(node.initializer));
     } else if (api.isReturnStatement(node))
@@ -59,12 +45,11 @@ export class Statements {
     else if (api.isThrowStatement(node)) this.evaluation.flow.thrown.add(this.evaluation.expression(node.expression));
     else if (api.isForInStatement(node)) this.#forIn(node);
     else if (api.isForOfStatement(node)) {
+      const { flow, valueHere } = this.evaluation;
       const values = this.evaluation.expression(node.expression);
-      this.#assignLoop(
-        node.initializer,
-        this.evaluation.flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }),
-      );
-      this.statement(node.statement);
+      this.#assignLoop(node.initializer, flow.iterate(values, node, { isAwaited: node.awaitModifier !== undefined }));
+      const names = listedNames(node.expression, valueHere);
+      this.#eachTurn(node, names && flow.givesElements(values, node) ? names : undefined);
     } else if (api.isWithStatement(node)) {
       this.evaluation.stores.scopeObjects.add(this.evaluation.expression(node.expression));
       this.statement(node.statement);
@@ -119,18 +104,21 @@ export class Statements {
     if (from.types.size === 0 && !from.open) return;
     this.evaluation.flow.list(from, "for-in", node);
     this.#assignLoop(node.initializer, STRING);
+    // (#9859) Some hosts have globals that `for … in` gives.
+    const isOfHost =
+      this.evaluation.flow.audit?.listsReach && objectsOf(from).some((each) => [...each.chain()].some(isGlobalObject));
+    this.#eachTurn(node, isOfHost ? undefined : enumerated(from));
+  }
+
+  /** The body once for each of the names that the loop gives its variable, where nothing else gives it one. */
+  #eachTurn(node: ts.ForInOrOfStatement, names: ReadonlySet<Key> | undefined): void {
+    const { flow, guardsKeys } = this.evaluation;
     const target = api.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
-    const symbol = target && this.checker.getSymbolAtLocation(target);
-    const isKnown = !from.open && !this.evaluation.guardsKeys && symbol && this.evaluation.names.onlyTarget(symbol);
-    const keys = isKnown ? enumerated(from) : undefined;
-    if (!keys) {
-      this.statement(node.statement);
-      return;
-    }
-    for (const key of keys) {
-      this.evaluation.constants.set(symbol!, key);
-      this.statement(node.statement);
-    }
-    this.evaluation.constants.delete(symbol!);
+    const variable = target && this.checker.getSymbolAtLocation(target);
+    const isFollowed = names && !guardsKeys && variable && this.evaluation.names.onlyTarget(variable);
+    const turns = isFollowed ? [...names].map((name) => flow.contexts.ofTurn(node, variable, name)) : [undefined];
+    for (const turn of new Set(turns))
+      if (turn) flow.contexts.within(turn, () => this.statement(node.statement));
+      else this.statement(node.statement);
   }
 }

@@ -8,6 +8,11 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import {
+  REALM_RANGE_ERROR,
+  REALM_TYPE_ERROR,
+  type RealmTypeErrorContract,
+} from "../../shared/contracts/realm-error-contracts.js";
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
@@ -23,7 +28,7 @@ import {
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
 import type { SharedFunction } from "./shared-function-family.js";
 import type { ToPrimitiveHint } from "./to-primitive-variants.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
   irClosureVectorReference,
@@ -209,7 +214,7 @@ export const argumentCountOf = (
  */
 export function passedArgument(
   b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
-  call: BuiltinCall,
+  call: Pick<BuiltinCall, "args" | "argumentVector"> & { readonly instr: IrInstr },
   position: number,
   passed: IrValueId,
 ) {
@@ -372,11 +377,11 @@ export function realmConstructorOf(
  * present element's index (an f64) and value, in source order. The legalization writes it as the realm's array.
  */
 export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
+/** Whether `instr` calls the front end's helper `symbol`. */
+export const isRuntimeCall = (instr: IrInstr | undefined, symbol: string): instr is IrInstrCall =>
+  instr?.kind === "call" && instr.target.binding.kind === "runtime" && instr.target.binding.symbol === symbol;
 /** Whether `instr` is the front end's array literal call. */
-export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
-  instr?.kind === "call" &&
-  instr.target.binding.kind === "runtime" &&
-  instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean => isRuntimeCall(instr, ARRAY_LITERAL_HELPER);
 
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
@@ -518,25 +523,21 @@ export const REALM_RESUME_HELPER = "__ir_realm_resume";
 export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
-  readonly text: (value: string, result: IrValueId) => IrInstr;
+  readonly text: (value: string, result: IrValueId, message?: true) => IrInstr;
 }
+
+export { REALM_RANGE_ERROR, REALM_TYPE_ERROR, type RealmTypeErrorContract };
 
 /**
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
 type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | RealmConstructor<"error">;
-/** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
-export type RealmTypeErrorContract = "js.object.create-type-error";
-export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
-/** The realm contract that builds a RangeError. */
-export const REALM_RANGE_ERROR = "js.object.create-range-error";
-
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
  * string value they are given.
  */
-type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
+export type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
 /** The error `contract` builds, with the string `text` as its message, into `error`. */
 function realmErrorValue(
@@ -574,14 +575,11 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
 function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
   return [
-    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...(typeof message === "string" ? [b.text(message, text, true)] : message(text)),
     ...realmErrorOf(b, contract, text),
   ];
 }
 
-/** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
-export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, REALM_TYPE_ERROR, text);
 /** (#8853) That TypeError into `error`, not thrown. */
 export const typeErrorValue = (b: RealmErrorBuilders, text: IrValueId, error: IrValueId): IrInstr[] =>
   realmErrorValue(b, REALM_TYPE_ERROR, text, error);
@@ -601,7 +599,7 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
 
 /** A RangeError with `message` ({@link realmError}). */
-export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+export const rangeError = (b: RealmErrorBuilders, message: RealmErrorMessage): IrInstr[] =>
   realmError(b, REALM_RANGE_ERROR, message);
 
 /** An Error with `message` ({@link realmError}). */
@@ -689,8 +687,9 @@ export const requiresNew = (
   instr.kind === "dyn.construct" ? undefined : typeErrorAnswer(b, instr, `Constructor ${name} requires 'new'`, result);
 
 /**
- * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. `resultType`: the
- * access's answer, (#8005) a Boolean for Reflect.set.
+ * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. Of the functions that
+ * own `caller`, (#9735) Function.prototype owns no `prototype`. `resultType`: the access's answer, (#8005) a Boolean for
+ * Reflect.set and a delete.
  */
 export function accessFunctionArguments(
   b: RealmErrorBuilders & Pick<ChainBuilders, "branch" | "selectorCall">,
@@ -702,12 +701,16 @@ export function accessFunctionArguments(
   resultType: IrType = b.carrier,
 ): IrInstr[] {
   if (name !== "arguments") return ordinary(result);
-  const [text, key, owns] = [b.fresh(), b.fresh(), b.fresh()];
+  const owns = (own: string, held: IrValueId): IrInstr[] => {
+    const [text, key] = [b.fresh(), b.fresh()];
+    return [b.text(own, text), carried(text, key), ...b.selectorCall("js.object.has-own", [recv, key], 0, held)];
+  };
+  const [caller, prototype, sloppy] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    b.text(SLOPPY_FUNCTION_OWN_CALLER_KEY, text),
-    carried(text, key),
-    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
-    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
+    ...owns(SLOPPY_FUNCTION_OWN_CALLER_KEY, caller),
+    ...owns("prototype", prototype),
+    { kind: "binary", op: "i32.and", lhs: caller, rhs: prototype, result: sloppy, resultType: BOOLEAN },
+    b.branch(sloppy, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
 

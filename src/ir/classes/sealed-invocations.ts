@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
- * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also a function that the program keeps at one
- * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
+ * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also
+ * a function that the program keeps at one place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), and
+ * both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
@@ -13,7 +14,6 @@ import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
-import { hasPlainText, type SealedAddend } from "./sealed-addends.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
@@ -32,7 +32,10 @@ export interface SealedTarget {
 export type MethodAbsence = "never" | "on others" | "until stored";
 
 export interface SealedCall {
-  /** At least one, but for a `super(…)` whose parents have no code. Each receiver is in one of them, or finds undefined or null under the key. */
+  /**
+   * At least one, but for a `super(…)` whose parents have no code. Each receiver is in one of them, or finds undefined or
+   * null under the key.
+   */
   readonly targets: readonly SealedTarget[];
   readonly lacksMethod: MethodAbsence;
   /** The access of the method on its receiver, or undefined where the one target is there without looking. */
@@ -54,16 +57,20 @@ type Form = Pick<SealedCall, "self" | "args"> & { readonly callee: ts.Expression
 export interface SealedInvocations {
   call(node: ts.CallExpression): SealedCall | undefined;
   /** What `+` runs for the operand where it is an instance (`sealed-addends.ts`). */
-  addend(operand: ts.Expression): readonly SealedAddend[] | undefined;
+  addend(operand: ts.Expression): readonly SealedTarget[] | undefined;
 }
 
-/** `accessAt`: what is known of a member access in the current context. */
+/**
+ * `accessAt`: what is known of a member access in the current context. `hasText`: whether `+` on the instance is a direct
+ * call (`hasDirectText`).
+ */
 export function sealedInvocations(
   known: KnownTypes,
   { functionOf }: Pick<SealedLayouts, "functionOf">,
   constructors: SealedConstructors,
   accessAt: (node: Access) => SealedAccess | undefined,
   callables: Callables,
+  hasText: (instance: AbstractObject) => boolean,
 ): SealedInvocations {
   /** Whether it is the `arguments` of the function around it, which is no arrow function's. */
   const isOwnArguments = (node: ts.Expression | undefined): boolean => {
@@ -80,8 +87,9 @@ export function sealedInvocations(
     return !open && others.length === 0 && typeof found === "object" && found.isBuiltIn ? found.origin.at : undefined;
   };
 
-  /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
+  /** `f(…)`, `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. A function that `f(…)` runs has no object as `this`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
+    if (api.isIdentifier(callee)) return { callee, self: undefined, args, isPlain: true };
     if (!isAccess(callee)) return undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
@@ -171,15 +179,13 @@ export function sealedInvocations(
     if (!isPlain && run.lacksMethod !== "never") return undefined;
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
-  const addend = (operand: ts.Expression): readonly SealedAddend[] | undefined => {
-    const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
-    const makersOf = (some: readonly AbstractObject[]) => some.map((instance) => constructors.of(instance)!);
-    const plain = instances.filter((instance) => hasPlainText(instance, known));
-    const others = instances.filter((instance) => !plain.includes(instance));
-    for (const instance of others) constructors.reach(instance, "toString");
-    const targets =
-      targetsOf({ key: "toString", receivers: makersOf(others), hasOtherReceivers: false })?.targets ?? [];
-    return plain.length > 0 ? [...targets, { receivers: makersOf(plain) }] : targets;
+  const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
+    const instances = objectsOf(known.expression(operand)).filter(
+      (object) => constructors.of(object) && hasText(object),
+    );
+    for (const instance of instances) constructors.reach(instance, "toString");
+    const receivers = instances.map((instance) => constructors.of(instance)!);
+    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;
   };
   return { call: callAt, addend };
 }

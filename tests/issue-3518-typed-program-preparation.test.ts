@@ -3,12 +3,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import * as typed from "../src/ir/prepared-program/program-prepare-ir.js";
+import * as contracts from "../src/ir/prepared-program/program-abi-contracts.js";
+import * as runtime from "../src/ir/program-runtime-abi.js";
 import * as middleend from "../src/ir/prepared-program/program-middleend-ir.js";
 import * as legacy from "../src/ir/passes/gvn.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
-import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import * as verification from "../src/ir/runtime/verify.js";
@@ -41,6 +43,22 @@ async function execute(program: ReturnType<typeof requireProgram>, name: string,
 }
 
 describe("source-free typed program preparation, standalone WasmGC", () => {
+  it("makes one draft ABI for an unchanged population and a new ABI for the optimized program", () => {
+    const { packet } = sourcePacket();
+    const declarations = vi.spyOn(runtime, "prepareIrProgramRuntimeCallables");
+    const entries = vi.spyOn(contracts, "prepareIrProgramAbiEntries");
+    const optimize = middleend.optimizePreparedIrProgramIr;
+    vi.spyOn(middleend, "optimizePreparedIrProgramIr").mockImplementation((...args) => {
+      expect(declarations).toHaveBeenCalledTimes(1);
+      expect(entries).toHaveBeenCalledTimes(1);
+      return optimize(...args);
+    });
+    const final = requireProgram(typed.prepareTypedIrProgram(packet, typedOptions));
+    expect(entries).toHaveBeenCalledTimes(2);
+    expect(entries.mock.results[1]!.value).toEqual(final.abi.entries);
+    expect(final.abi.entries.some(({ plan }) => plan.intent.kind === "export")).toBe(true);
+  });
+
   it("prepares complete real source populations, matches the compatibility entry, and executes replay", async () => {
     const { packet } = sourcePacket();
     expect(packet.inventory.sources).toHaveLength(2);
@@ -59,7 +77,7 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     expect(encoded).not.toContain('"controls"');
   });
 
-  it("keeps lexical globals/startup order and retains the located native TDZ materialization refusal", async () => {
+  it("executes both source orders after proving that lexical globals are initialized", async () => {
     const { packet, source } = sourcePacket(startupFiles);
     const reversed = sourcePacket(startupFiles, true).packet;
     expect(packet.inventory.terminalUnits).toHaveLength(3);
@@ -70,6 +88,17 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     const normal = requireProgram(typed.prepareTypedIrProgram(packet, typedOptions));
     const reverse = requireProgram(typed.prepareTypedIrProgram(reversed, typedOptions));
     expect(encodePreparedIrProgram(reverse)).toBe(encodePreparedIrProgram(normal));
+    expect(packet.globals.every((global) => global.binding.tdzGlobalRef !== null)).toBe(true);
+    expect(await execute(normal, "read")).toEqual([132, 132]);
+    expect(await execute(decodePreparedIrProgram(encodePreparedIrProgram(reverse)), "read")).toEqual([132, 132]);
+  });
+
+  it("retains the located native TDZ materialization refusal for a read before initialization", async () => {
+    const { packet } = sourcePacket({
+      "./entry.ts": 'import "./base"; export function read(): number { return 1; }',
+      "./base.ts": "export let digit: number = next; let next: number = 1;",
+    });
+    const normal = requireProgram(typed.prepareTypedIrProgram(packet, typedOptions));
     const refused = await replayProgram(normal, replayOptions("wasmgc", "standalone"));
     expect(refused.kind).toBe("not-accepted");
     if (refused.kind !== "not-accepted") throw new Error("unimplemented native TDZ materialization was accepted");
@@ -246,6 +275,33 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     expect(() => typed.prepareTypedIrProgram(packet, typedOptions, { functions: 0, merged: 0, poisoned: 0 })).toThrow(
       /counters/,
     );
+  });
+
+  it("rejects ambiguous global owners and declarations even when duplicate records are identical", () => {
+    const { packet } = sourcePacket(startupFiles);
+    const { inventory, startup } = packet;
+    const { sourceId, storageOwnerUnitId } = packet.globals[0]!.identity;
+    const duplicate = <T>(records: readonly T[], matches: (record: T) => boolean) => {
+      const record = records.find(matches)!;
+      expect(record).toBeDefined();
+      return [...records, record, record];
+    };
+    const sources = duplicate(inventory.sources, (source) => source.id === sourceId);
+    const allUnits = duplicate(inventory.allUnits, (unit) => unit.id === storageOwnerUnitId);
+    const terminalUnits = duplicate(inventory.terminalUnits, (unit) => unit.id === storageOwnerUnitId);
+    for (const change of [{ sources }, { allUnits }, { terminalUnits }]) {
+      expect(() => admitTypedIrProgramInput({ ...packet, inventory: { ...inventory, ...change } })).toThrow(
+        /typed global/,
+      );
+    }
+    const repeated = duplicate(startup, (plan) => plan.sourceId === sourceId);
+    expect(() => admitTypedIrProgramInput({ ...packet, startup: repeated })).toThrow(/typed global/);
+    const declarations = startup.map((plan) =>
+      plan.sourceId === sourceId
+        ? { ...plan, bindings: duplicate(plan.bindings, (entry) => entry.globalBindingId !== null) }
+        : plan,
+    );
+    expect(() => admitTypedIrProgramInput({ ...packet, startup: declarations })).toThrow(/typed global/);
   });
 
   it.each([

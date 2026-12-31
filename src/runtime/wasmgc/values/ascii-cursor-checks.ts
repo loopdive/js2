@@ -6,7 +6,6 @@
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
-import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
@@ -20,6 +19,7 @@ import {
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
+  hasGuardMark,
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
@@ -132,12 +132,7 @@ export function originalStringPrototype({ kernel: k, stringPrototype }: CursorOp
     objectAs(obj),
   ];
   return [
-    ...prototype,
-    recordGet(obj, OBJECT_FIELD.flags),
-    n(BUILTIN_GUARDED_FLAG),
-    { op: "i32.and" },
-    { op: "i32.eqz" },
-    { op: "i32.eqz" },
+    ...hasGuardMark(obj, [{ op: "global.get", index: stringPrototype }]),
     ...prototype,
     recordGet(obj, OBJECT_FIELD.proto),
     { op: "global.get", index: k.objectPrototype },
@@ -249,7 +244,7 @@ export function checkFalsy(
 ): NeutralInstr[] {
   const same = (index: number): NeutralInstr[] => [
     get(raw),
-    objectAs(COMPARABLE_OBJECT),
+    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
     { op: "global.get", index },
     { op: "object.same" },
     miss(1),
@@ -275,7 +270,10 @@ export function checkFalsy(
       body: [
         ...booleanPayload,
         get(raw),
-        objectIs(COMPARABLE_OBJECT),
+        // Identity comparisons accept null. Keeping the guard and both
+        // casts nullable lets a closed eqref program erase all three.
+        // Foreign carriers still go through their original ToBoolean.
+        { op: "object.is", type: COMPARABLE_OBJECT, nullable: true },
         {
           op: "if",
           blockType: empty,

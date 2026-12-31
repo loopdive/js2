@@ -7,6 +7,8 @@
   "testFileCount": 49,
   "testFilePathSha256": "4007c33faf45e631aab4e31dc4576a44928933e8635d18ae82f43db766015381",
   "registrationSites": 645,
+  "bufferGlobalFiles": ["tests/unit/fromDataURI.test.js"],
+  "nodePlatformFiles": ["tests/unit/estimateDataURLDecodedBytes.test.js"],
   "selectedFiles": [
     "tests/unit/cancel/isCancel.test.js",
     "tests/unit/cancel/canceledError.test.js",

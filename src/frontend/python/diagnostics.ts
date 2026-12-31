@@ -11,10 +11,43 @@ export class PythonCompileError extends Error {
   constructor(
     readonly detail: string,
     readonly position: PythonPosition,
+    /** Undefined: the file that is being compiled. */
+    readonly file?: string,
   ) {
-    super(`line ${position.line}, column ${position.column}: ${detail}`);
+    super(`${file ? `${file}: ` : ""}line ${position.line}, column ${position.column}: ${detail}`);
     this.name = "PythonCompileError";
   }
+
+  in(file: string): PythonCompileError {
+    return new PythonCompileError(this.detail, this.position, file);
+  }
+}
+
+/** What a lambda of the program cannot do with the values that it gets: its own place says more than that of the call. */
+export class LambdaCompileError extends PythonCompileError {}
+
+/** A grammar error is catchable by Python's compile(), unlike a missing compiler feature. */
+export class PythonSyntaxError extends PythonCompileError {
+  constructor(
+    detail: string,
+    position: PythonPosition,
+    readonly width = 1,
+    readonly declarationEnd?: PythonPosition,
+  ) {
+    super(detail, position);
+  }
+}
+export function invalid(message: string, at: { readonly position: PythonPosition }, width = 1): never {
+  throw new PythonSyntaxError(message, at.position, width);
+}
+
+/** Compile-time checks have a range, but no parser line in SyntaxError.args. */
+export function invalidDeclaration(
+  message: string,
+  at: { readonly position: PythonPosition },
+  end: PythonPosition,
+): never {
+  throw new PythonSyntaxError(message, at.position, 0, end);
 }
 
 export function refuse(detail: string, at: { readonly position: PythonPosition }): never {

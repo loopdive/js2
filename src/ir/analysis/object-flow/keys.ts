@@ -2,7 +2,8 @@
 //
 // (#8869) Which property names a value can spell.
 import type ts from "typescript";
-import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { outermostParenthesized, skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Type } from "./known.js";
 import { ANY, INDEX, type Key, SYMBOL } from "./objects.js";
@@ -47,4 +48,22 @@ export function keysOfType(type: Type): readonly Key[] {
     default:
       return [ANY];
   }
+}
+
+/** The keys that lead from an ordinary object to one of the language. */
+const LEADING_KEYS = ["__proto__", "constructor"] as const;
+export type LeadingKey = (typeof LEADING_KEYS)[number];
+/** (#10163) What can make one of them a key that the file does not spell in the access. */
+export type KeySource = "text" | "JSON text";
+
+/** (#9943) Those that the text can be later, itself or as a JSON text, where it is not only compared or spells one here. */
+export function leadingKeysIn(
+  text: ts.StringLiteralLike,
+): { readonly keys: readonly LeadingKey[]; readonly source: KeySource } | undefined {
+  const isKey = (LEADING_KEYS as readonly string[]).includes(text.text);
+  const keys = isKey ? [text.text as LeadingKey] : LEADING_KEYS.filter((key) => text.text.includes(`"${key}"`));
+  if (keys.length === 0) return undefined;
+  const { parent } = outermostParenthesized(text);
+  const isUsedHere = isOperandUse(parent) || api.isCaseClause(parent) || api.isElementAccessExpression(parent);
+  return isUsedHere ? undefined : { keys, source: isKey ? "text" : "JSON text" };
 }

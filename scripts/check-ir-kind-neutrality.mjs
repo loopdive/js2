@@ -4,7 +4,7 @@
 // #4551 — the per-kind neutrality verdict for #3954 phase 2.
 //
 // #3954 phase 2 splits the IR instruction set into a language-neutral core
-// (`src/ir/nodes.ts`) and an ECMAScript dialect (`src/ir/dialect/js.ts`). The
+// (`src/ir/core/nodes.ts`) and an ECMAScript dialect (`src/ir/core/dialect/js.ts`). The
 // first slice moved the 23 UNCONTESTED kinds. What was missing — and what this
 // gate supplies — is a PER-KIND VERDICT for everything else, each with cited
 // evidence, so the remaining moves are argued rather than guessed.
@@ -29,7 +29,7 @@
 //   union or the `IrTerminator` union declared in `src/ir/nodes.ts`.
 //
 // Arms are resolved to their DECLARING interface, which may live in
-// `src/ir/nodes.ts` or in `src/ir/dialect/*.ts`. The three deliberately
+// `src/ir/core/nodes.ts` or in `src/ir/core/dialect/*.ts`. The three deliberately
 // excluded symbolic references live in `src/ir/core/types.ts` (IrTypeRef) and
 // `src/ir/core/value-references.ts` (IrFuncRef / IrGlobalRef). Both old facades
 // remain in the scan so a duplicate or new kind cannot hide behind relocation.
@@ -87,7 +87,7 @@
 //   js         The contract states a behaviour that only ECMAScript specifies,
 //              and a non-ECMAScript producer would have to WORK AROUND it — an
 //              out-of-range sentinel, an implicit coercion, a protocol. Belongs
-//              in `src/ir/dialect/js.ts`.
+//              in `src/ir/core/dialect/js.ts`.
 //
 //   unresolved The evidence does not settle the placement. Two shapes recur:
 //              (a) the kind is a neutral envelope over a payload VOCABULARY that
@@ -118,7 +118,7 @@
 //       that has rotted away means the verdict was derived from something that
 //       is no longer there, so it fails rather than reporting a stale answer.
 //
-//   R3  A kind declared in `src/ir/dialect/` must have verdict `js`. Anything
+//   R3  A kind declared in `src/ir/core/dialect/` must have verdict `js`. Anything
 //       else is a placement error already committed.
 //
 //   R4  Ratchet, against `scripts/ir-kind-neutrality-baseline.json`:
@@ -135,7 +135,7 @@
 // R2 is sound: it fails when a QUOTE is gone. The record used to be brittle in a
 // way R2 is not. Every surviving quote was persisted as `file:<current line>`,
 // and `declaredAt` as `file:<current line>` too, so the R4 table comparison
-// diffed POSITIONS. Adding 14 comment lines to `src/ir/integration.ts` (PR
+// diffed POSITIONS. Adding 14 comment lines to one source file (PR
 // #5525) moved the `forof.string` quote from 7347 to 7361 and turned `quality`
 // red on a PR that changed no kind, no verdict and no count.
 //
@@ -152,8 +152,7 @@
 // `file:line` for the declaration and each cite, and the R2 failure message
 // still names the file. They are simply never persisted, so no edit above a
 // citation can move the record. A quote that genuinely disappears still fails
-// R2 exactly as before; that is what the pinned test in
-// `tests/issue-5298-kind-neutrality-stable-evidence.test.ts` asserts.
+// R2 exactly as before.
 //
 // The writer runs its JSON through prettier, so `--update` /
 // `--update-on-decrease` output is committable without a manual format pass.
@@ -184,7 +183,6 @@ const VALUE_REFERENCES = "src/ir/value-references.ts";
 const CORE_TYPES = "src/ir/core/types.ts";
 const CORE_VALUE_REFERENCES = "src/ir/core/value-references.ts";
 const DIALECT_DIR = path.join("src", "ir", "core", "dialect");
-const LEGACY_DIALECT_DIR = path.join("src", "ir", "dialect");
 const INTRINSIC_VOCABULARY = "src/ir/core/intrinsic-vocabulary.ts";
 const IR_DIR = path.join("src", "ir");
 const BASELINE = "scripts/ir-kind-neutrality-baseline.json";
@@ -385,8 +383,7 @@ const VERDICTS = {
     verdict: "unresolved",
     why:
       "The MEANING is settled and it is not encoding-parameterized: every backend returns the UTF-16 " +
-      "CODE-UNIT count. The linear backend calls `__str_length_utf16` regardless of `inputEncoding`, " +
-      "and the WasmGC native provider reads a field documented as the UTF-16 code-unit length. What " +
+      "CODE-UNIT count: the native string reads a field documented as the UTF-16 code-unit length. What " +
       "is NOT settled is the placement: that commitment is shared verbatim with Java/C#/the whole " +
       "UTF-16 family, so it is not ECMAScript-specific the way `char_at`'s out-of-range sentinel is, " +
       "yet it is a language commitment a Rust or Python producer could not use.",
@@ -397,7 +394,6 @@ const VERDICTS = {
       "by the family, which is the third option.",
     evidence: [
       { file: NODES, quote: "field 0 is the UTF-16 code-unit length" },
-      { file: "src/legacy/ir-bridge/linear-integration.ts", quote: "__str_length_utf16" },
       {
         file: "src/ir/core/string-types.ts",
         quote: 'export type IrStringEncoding = "ascii" | "utf8-guaranteed" | "wtf16";',
@@ -463,6 +459,11 @@ const VERDICTS = {
       { file: NODES, quote: "Write a named field on an object." },
       { file: path.join(DIALECT_DIR, "js.ts"), quote: '"dyn.member_set"' },
     ],
+  },
+  "object.temporary": {
+    verdict: "neutral",
+    why: "Says how long an object lives, for a backend that manages memory itself. It reads nothing and runs nothing.",
+    evidence: [{ file: NODES, quote: "any more when the function that runs this ends" }],
   },
 
   // ── core: closures + ref cells ───────────────────────────────────────────
@@ -592,9 +593,7 @@ const VERDICTS = {
   // ── core: vectors ────────────────────────────────────────────────────────
   //
   // #4551's leading suspicion — that `vec.*` carries JS array holes — is
-  // REFUTED, and the refutation is mechanical: `src/codegen/array-holes.ts` (the
-  // `$Hole` sentinel that makes a JS array sparse) has no importer anywhere
-  // under `src/ir/`. The IR does not model holes; it REFUSES them. A sparse
+  // REFUTED: the IR does not model holes; it REFUSES them. A sparse
   // array literal is excluded from `vec.new_fixed`, and a store into an array
   // known to be holey is routed to a runtime helper instead of `vec.set`. What
   // is left is a dense growable vector with i32 indices and planned in-bounds
@@ -616,7 +615,7 @@ const VERDICTS = {
     absence: {
       dir: IR_DIR,
       pattern: "array-holes",
-      note: "JS array holes ($Hole sentinel) live in src/codegen/array-holes.ts, ABOVE the IR, and nothing under src/ir/ imports it.",
+      note: "The IR has no module for JS array holes.",
     },
   },
   "vec.set": {
@@ -661,6 +660,18 @@ const VERDICTS = {
     verdict: "neutral",
     why: "The store that belongs to `buffer.get`. It keeps the low bits of an i32, and the surrounding IR turns a JS number into that i32.",
     evidence: [{ file: NODES, quote: "Store an i32, of which a packed element keeps the low bits" }],
+  },
+  "buffer.fill": {
+    verdict: "neutral",
+    why: "As many stores of one value as a count says, which all lie in the buffer. The surrounding IR compares the places with the length.",
+    evidence: [
+      { file: NODES, quote: "Store `value`, as `buffer.set` does, into `count` (i32) elements from `index` on" },
+    ],
+  },
+  "buffer.copy": {
+    verdict: "neutral",
+    why: "Moves raw elements between two buffers of the same storage, or within one. The surrounding IR compares the places with the lengths and the order of overlapping ranges with that of the loop.",
+    evidence: [{ file: NODES, quote: "both buffers have the same storage, and the two ranges may overlap" }],
   },
   "buffer.matches": {
     verdict: "neutral",
@@ -716,7 +727,7 @@ const VERDICTS = {
       "splits one protocol across the boundary.",
     evidence: [
       { file: path.join(DIALECT_DIR, "js.ts"), quote: "Code-point extraction intent" },
-      { file: "src/legacy/ir-bridge/integration.ts", quote: "__str_charAt_cp" },
+      { file: "src/ir/lowering/for-of-instructions.ts", quote: "__str_charAt_cp" },
     ],
   },
 
@@ -1127,9 +1138,9 @@ function die() {
 // ── population ────────────────────────────────────────────────────────────
 const dialectFiles = (() => {
   try {
-    return [...walk(DIALECT_DIR), ...walk(LEGACY_DIALECT_DIR)];
+    return walk(DIALECT_DIR);
   } catch {
-    fail("Both canonical and compatibility dialect source directories are required.");
+    fail("The dialect source directory is required.");
     return [];
   }
 })();
@@ -1141,10 +1152,7 @@ const sourceFiles = [
   CORE_TYPES,
   CORE_VALUE_REFERENCES,
   path.join(DIALECT_DIR, "js.ts"),
-  path.join(LEGACY_DIALECT_DIR, "js.ts"),
-  ...dialectFiles.filter(
-    (file) => ![path.join(DIALECT_DIR, "js.ts"), path.join(LEGACY_DIALECT_DIR, "js.ts")].includes(file),
-  ),
+  ...dialectFiles.filter((file) => file !== path.join(DIALECT_DIR, "js.ts")),
 ];
 
 const declared = new Map(); // interface name -> {kind, file, line}
@@ -1286,10 +1294,7 @@ if (grepCount !== population.size + excluded.length) {
 if (failures.length > 0) die();
 
 // ── R1 / R3: verdicts ─────────────────────────────────────────────────────
-const inDialect = (file) =>
-  [DIALECT_DIR, LEGACY_DIALECT_DIR].some((directory) =>
-    path.normalize(file).startsWith(path.normalize(directory) + path.sep),
-  );
+const inDialect = (file) => path.dirname(file) === DIALECT_DIR || path.dirname(file).startsWith(DIALECT_DIR + path.sep);
 
 const table = {}; // persisted: stable keys only (#5298)
 const report = {}; // console-only: current file:line for the same kinds
@@ -1485,7 +1490,7 @@ if (grew.length > 0) {
         (g.key === "unresolved"
           ? ". An unresolved kind is honest, but the set is meant to shrink toward zero — it is #3954 " +
             "phase 2's agenda, not a parking lot."
-          : ". A kind judged ECMAScript belongs in src/ir/dialect/js.ts. If you are adding one, declare " +
+          : ". A kind judged ECMAScript belongs in src/ir/core/dialect/js.ts. If you are adding one, declare " +
             "it there; the dialect's own header says so."),
     );
   }

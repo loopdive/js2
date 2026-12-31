@@ -339,16 +339,9 @@ async function compileEntry(
   return exports;
 }
 
-function atLeastOneTraps(exports: { keywordKind(): number; typeKind(): number }): boolean {
-  const traps = (invoke: () => number): boolean => {
-    try {
-      invoke();
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  return traps(exports.keywordKind) || traps(exports.typeKind);
+/** What the two exports answer in Node, whichever factory made the nodes. */
+function expectKinds(exports: { keywordKind(): number; typeKind(): number }, kinds = 125441): void {
+  expect([exports.keywordKind(), exports.typeKind()]).toEqual([kinds, kinds]);
 }
 
 const FRESH_BASE = `countNode({
@@ -477,27 +470,27 @@ describe("#1058 nominal token projection", () => {
 
   it("declines exact factory names and signatures backed by a shared singleton", async () => {
     const exports = await compileEntry("countNode(shared)", "createNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a factory method with an alternative outer return", async () => {
     const exports = await compileEntry(FRESH_BASE, "createPrefixNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a returned factory local passed to an unrecognized mutator", async () => {
     const exports = await compileEntry(FRESH_BASE, "createEscapedNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a returned factory local captured by a nested mutator callback", async () => {
     const exports = await compileEntry(FRESH_BASE, "createCapturedFactoryMutator");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a fresh node captured by a callback that mutates it after return", async () => {
     const exports = await compileEntry(FRESH_BASE, "createCallbackEscapedNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports, 134041);
   });
 
   it("scans illegal writes to const destructured aliases under skipped diagnostics", async () => {
@@ -507,7 +500,7 @@ describe("#1058 nominal token projection", () => {
       "function replaceAlias(): void { factoryCreateToken = factory.createToken; } void replaceAlias;",
       "const",
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a factory after an active NodeFactory patcher", async () => {
@@ -520,7 +513,7 @@ describe("#1058 nominal token projection", () => {
         value.createToken = ((kind: number) => shared) as typeof value.createToken;
       });`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a patcher registration function passed through another callable", async () => {
@@ -536,7 +529,7 @@ describe("#1058 nominal token projection", () => {
         value.createToken = ((kind: number) => shared) as typeof value.createToken;
       });`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a direct replacement of the returned factory method", async () => {
@@ -548,27 +541,27 @@ describe("#1058 nominal token projection", () => {
       "",
       `factory.createToken = ((kind: number) => shared) as typeof factory.createToken;`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a sibling method that replaces the selected method through this", async () => {
     const exports = await compileEntry(FRESH_BASE, "createThisMutatingNodeFactory", "", "var", "", "factory.mutate();");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a spread that overwrites the selected fresh method", async () => {
     const exports = await compileEntry(FRESH_BASE, "createSpreadOverrideNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a selected nested method binding that is reassigned", async () => {
     const exports = await compileEntry(FRESH_BASE, "createReassignedMethodNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a factory that replaces the selected base-factory parameter property", async () => {
     const exports = await compileEntry(FRESH_BASE, "createParameterMutatingNodeFactory");
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a later var redeclaration of the destructured factory method", async () => {
@@ -577,7 +570,7 @@ describe("#1058 nominal token projection", () => {
       "createNodeFactory",
       `var factoryCreateToken = ((kind: number) => shared) as typeof factoryCreateToken;`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines an identity-wrapped constructor whose constructor can return a shared node", async () => {
@@ -603,7 +596,7 @@ describe("#1058 nominal token projection", () => {
       "",
       "new ReusingNode(kind)",
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines a computed replacement of the parser factory method", async () => {
@@ -616,7 +609,7 @@ describe("#1058 nominal token projection", () => {
       `const key = "createToken";
       factory[key] = ((kind: number) => shared) as typeof factory.createToken;`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines the parser factory source passed to an indirect mutator", async () => {
@@ -631,7 +624,7 @@ describe("#1058 nominal token projection", () => {
       }
       mutate(factory);`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 
   it("declines an indirectly escaped concrete base factory", async () => {
@@ -648,6 +641,6 @@ describe("#1058 nominal token projection", () => {
       function dormantMutation(): void { mutate(baseNodeFactory); }
       void dormantMutation;`,
     );
-    expect(atLeastOneTraps(exports)).toBe(true);
+    expectKinds(exports);
   });
 });

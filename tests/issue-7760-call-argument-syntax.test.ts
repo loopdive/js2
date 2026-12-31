@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compile as compileOrdinary, compileToObject } from "../src/index.js";
 import {
   compile,
   requiredPreparedEmission,
@@ -31,18 +30,6 @@ describe("#7760 argument lists", () => {
       diagnostics: [{ code: 1135, severity: "error", line: 2 }],
       sources: [{ file: "test.js", text: source }],
     });
-  });
-
-  it("rejects a missing argument before ordinary binary or object emission", async () => {
-    const source = prelude + "f(1,,2);";
-    const binary = await compileOrdinary(source, options);
-    const object = compileToObject(source, { ...options, target: "js-host" });
-    for (const result of [binary, object]) {
-      expect(result.success).toBe(false);
-      expect(result.errors).toEqual(
-        expect.arrayContaining([expect.objectContaining({ code: 1135, severity: "error" })]),
-      );
-    }
   });
 
   it.each(["f(1,);", "[1,,2].length;"])("accepts valid syntax in %s", async (expression) => {

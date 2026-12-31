@@ -1,57 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7128 S1 — on standalone the IR claims a function-local `var o = {}` whose
-// every reference is a data-descriptor `Object.defineProperty(o, <static key>,
-// {…})` statement (U1) or a named read `o.k` (U2). The literal lowers to
-// legacy's open `$Object` (`__new_plain_object`), the define to the native
-// `__obj_define_from_desc` applier over a `$Object` descriptor, and the read to
-// `__dyn_member_get`. Every other use keeps the function on legacy, and the gc
-// lane keeps declining.
+// #7128 — `Object.defineProperty` with a data descriptor on an object made by `{}`, and what a function may do with that
+// object before and after. Every answer is Node's.
 
-import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-
-type Target = "standalone" | "gc";
-
-async function build(source: string, target: Target, experimentalIR: boolean, fileName = "issue-7128.js") {
-  const result = await compile(source, {
-    experimentalIR,
-    skipSemanticDiagnostics: true,
-    allowJs: true,
-    target,
-    trackIrOutcomes: true,
-    fileName,
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  return result;
-}
-
-function irBodies(result: Awaited<ReturnType<typeof compile>>): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
-async function run(binary: Uint8Array): Promise<unknown> {
-  const { instance } = await WebAssembly.instantiate(binary, {});
-  try {
-    return (instance.exports.f as () => unknown)();
-  } catch {
-    return "threw";
-  }
-}
-
-/** The same source evaluated by the host engine. */
-function runInNode(source: string): unknown {
-  try {
-    return new Function(`${source.replace(/\bexport /g, "")}; return f();`)();
-  } catch {
-    return "threw";
-  }
-}
+import { expect, it } from "vitest";
+import { allAnswers, js2Exports, nodeExports } from "./helpers/both-answers.js";
 
 const DEFINE = 'Object.defineProperty(o, "x", { value: 2010, writable: true, enumerable: true, configurable: true });';
 
-const CLAIMED: Record<string, string> = {
+const DEFINES: Record<string, string> = {
   "number value read by ===": `export function f() { var o = {}; ${DEFINE} return o.x === 2010 ? 1 : 0; }`,
   "string value, let binding": `export function f() { let o = {}; Object.defineProperty(o, "s", { value: "hi" }); return o.s === "hi" ? 1 : 0; }`,
   "boolean value, const binding": `export function f() { const o = {}; Object.defineProperty(o, "b", { value: true, enumerable: false }); return o.b === true ? 1 : 0; }`,
@@ -67,7 +24,7 @@ const CLAIMED: Record<string, string> = {
   "no define, every reference a read": `export function f() { var o = {}; return o.x === undefined && o.y === undefined ? 1 : 0; }`,
 };
 
-const REFUSED: Record<string, string> = {
+const OTHER_USES: Record<string, string> = {
   "member write": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1, writable: true }); o.x = 2; return o.x === 2 ? 1 : 0; }`,
   "method call": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1, enumerable: true }); return o.propertyIsEnumerable("x") ? 1 : 0; }`,
   "pass to a call": `function g(p) { return p; } export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1 }); g(o); return o.x === 1 ? 1 : 0; }`,
@@ -80,7 +37,6 @@ const REFUSED: Record<string, string> = {
   "element read": `export function f() { var o = {}; Object.defineProperty(o, 0, { value: 7 }); return o[0] === 7 ? 1 : 0; }`,
   "typeof of a read": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1 }); return typeof o.x === "number" ? 1 : 0; }`,
   "+ operand": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 3 }); return o.x + 1 === 4 ? 1 : 0; }`,
-  // Review repros (PR #6957): each read shape the allow-list refuses.
   "inherited method read tested by if": `export function f() { var o = {}; if (o.toString) return 1; return 0; }`,
   "inherited method read tested by ?:": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1 }); return o.hasOwnProperty ? 1 : 0; }`,
   "inherited method read into a local": `export function f() { var o = {}; var t = o.valueOf; return t ? 1 : 0; }`,
@@ -92,29 +48,19 @@ const REFUSED: Record<string, string> = {
   "chained read throws TypeError": `export function f() { var o = {}; try { var t = o.x.y; return 1; } catch (e) { return e instanceof TypeError ? 2 : 3; } }`,
   "optional chain on a read": `export function f() { var o = {}; return o.x?.y === undefined ? 1 : 0; }`,
   "element read of a read": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: "ab" }); return o.x[0] === "a" ? 1 : 0; }`,
-  // Round 2, through a dynamic parameter (an exported call passes no argument,
-  // so legacy is the reference here, not node).
   "dynamic parameter == null": `export function f(p) { return p == null ? 1 : 0; }`,
   "switch on a dynamic parameter": `export function f(p) { switch (p) { case 3: return 1; } return 0; }`,
-  // Round 4 (PR #6957): a local `undefined` is not the carrier's undefined.
   "object-shadowed undefined": `export function f() { var undefined = { y: 1 }; var o = {}; return o.x === undefined ? 1 : 0; }`,
   "number-shadowed undefined": `export function f() { var undefined = 5; var o = {}; Object.defineProperty(o, "x", { value: 5 }); return o.x === undefined ? 1 : 0; }`,
   "shadowed Object": `export function f() { var Object = { defineProperty: function (a, b, c) { return a; } }; var o = {}; Object.defineProperty(o, "x", { value: 1 }); return o.x === undefined ? 1 : 0; }`,
 };
 
-// Round-2 review repros (PR #6957): shapes the dynamic-value scan used to claim
-// and from-ast then demoted after the claim. Each is now refused at select time
-// and must match node with no post-claim error. REFUSED's last two entries reach
-// the same gap through a dynamic parameter.
-const REFUSED_AT_SELECT: Record<string, string> = {
+const READS: Record<string, string> = {
   "read == null": `export function f() { var o = {}; return o.y == null ? 1 : 0; }`,
   "read != null after a define": `export function f() { var o = {}; Object.defineProperty(o, "y", { value: 1 }); return o.y != null ? 1 : 0; }`,
   "null == read": `export function f() { var o = {}; return null == o.y ? 1 : 0; }`,
   "local from a read, then == null": `export function f() { var o = {}; Object.defineProperty(o, "y", { value: 1 }); var v = o.y; return v == null ? 1 : 0; }`,
   "switch on a local from a read": `export function f() { var o = {}; var v = o.y; switch (v) { case 3: return 1; } return 0; }`,
-  // Round 3 (PR #6957): the read is consumed only directly; an alias, a
-  // return/throw and every arithmetic, relational or loose-equality operand stay
-  // on legacy. The first six were claimed before this round.
   "relational and arithmetic consumers": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 3 }); return (o.x > 2 ? 1 : 0) + (o.x - 1 === 2 ? 2 : 0) + (o.x * 2 === 6 ? 4 : 0); }`,
   "loose equality and division": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 3 }); return (o.x == 3 ? 1 : 0) + (o.x / 3 === 1 ? 2 : 0) + (o.x % 2 === 1 ? 4 : 0); }`,
   "read flows into a local": `export function f() { var o = {}; ${DEFINE} var y = o.x; return y === 2010 ? 1 : 0; }`,
@@ -130,70 +76,34 @@ const REFUSED_AT_SELECT: Record<string, string> = {
   "string read * true": `export function f() { var o = {}; Object.defineProperty(o, "x", { value: "5" }); return o.x * true; }`,
 };
 
-describe("#7128 S1 — standalone open-carrier Object.defineProperty", () => {
-  for (const [name, source] of Object.entries(REFUSED_AT_SELECT)) {
-    it(`refuses before the claim and matches legacy and node: ${name}`, async () => {
-      const ir = await build(source, "standalone", true);
-      expect(ir.irPostClaimErrors ?? []).toEqual([]);
-      expect(irBodies(ir)).not.toContain("f");
-      const legacy = await build(source, "standalone", false);
-      const expected = runInNode(source);
-      expect(await run(legacy.binary)).toBe(expected);
-      expect(await run(ir.binary)).toBe(expected);
-    });
+function outcome(f: () => unknown): unknown {
+  try {
+    return f();
+  } catch (error) {
+    return `threw ${(error as Error)?.name}`;
   }
+}
 
-  for (const [name, source] of Object.entries(CLAIMED)) {
-    it(`claims and matches legacy and node: ${name}`, async () => {
-      const ir = await build(source, "standalone", true);
-      expect(ir.irPostClaimErrors ?? []).toEqual([]);
-      expect(irBodies(ir), JSON.stringify(ir.irOutcomes, null, 2)).toContain("f");
-      const legacy = await build(source, "standalone", false);
-      const expected = runInNode(source);
-      expect(await run(legacy.binary)).toBe(expected);
-      expect(await run(ir.binary)).toBe(expected);
-    });
+it.each(Object.entries({ ...DEFINES, ...OTHER_USES, ...READS }))("%s", async (_, source) => {
+  const js2 = await js2Exports(source, { fileName: "issue-7128.js" });
+  expect(outcome(js2.f!)).toEqual(outcome(nodeExports(source).f!));
+});
+
+it("a binding of type any, a returned read and a read behind `!`", async () => {
+  const sources = [
+    `export function f() { var o: any = {}; ${DEFINE} return o.x === 2010 ? 1 : 0; }`,
+    `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 3 }); return o.x; }`,
+    `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1 }); return o.x! === 1 ? 1 : 0; }`,
+  ];
+  for (const source of sources) {
+    const { js2, node } = await allAnswers(source);
+    expect(js2).toEqual(node);
   }
+});
 
-  for (const [name, source] of Object.entries(REFUSED)) {
-    it(`keeps the function on legacy: ${name}`, async () => {
-      const ir = await build(source, "standalone", true);
-      expect(ir.irPostClaimErrors ?? []).toEqual([]);
-      expect(irBodies(ir)).not.toContain("f");
-      const legacy = await build(source, "standalone", false);
-      expect(await run(ir.binary)).toBe(await run(legacy.binary));
-    });
-  }
-
-  it("keeps an annotated binding on legacy", async () => {
-    const source = `export function f() { var o: any = {}; ${DEFINE} return o.x === 2010 ? 1 : 0; }`;
-    const ir = await build(source, "standalone", true, "issue-7128.ts");
-    expect(ir.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(ir)).not.toContain("f");
-    expect(await run(ir.binary)).toBe(1);
-  });
-
-  it("keeps a returned read on legacy (TS source: the .js return type does not resolve)", async () => {
-    const source = `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 3 }); return o.x; }`;
-    const ir = await build(source, "standalone", true, "issue-7128.ts");
-    expect(ir.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(ir)).not.toContain("f");
-    expect(await run(ir.binary)).toBe(3);
-  });
-
-  it("keeps a non-null read on legacy", async () => {
-    const source = `export function f() { var o = {}; Object.defineProperty(o, "x", { value: 1 }); return o.x! === 1 ? 1 : 0; }`;
-    const ir = await build(source, "standalone", true, "issue-7128.ts");
-    expect(ir.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(ir)).not.toContain("f");
-    expect(await run(ir.binary)).toBe(1);
-  });
-
-  it("leaves a module-init binding on legacy (S1 remainder)", async () => {
-    const source = `var obj = {}; Object.defineProperty(obj, "p", { value: 2010 }); var c = (obj.p === 2010); export function f() { return c ? 1 : 0; }`;
-    const ir = await build(source, "standalone", true);
-    expect(ir.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(ir)).not.toContain("<module-init>");
-    expect(await run(ir.binary)).toBe(1);
-  });
+it("an object of the top-level code", async () => {
+  const { js2, node } = await allAnswers(
+    `var obj = {}; Object.defineProperty(obj, "p", { value: 2010 }); var c = (obj.p === 2010); export function f() { return c; }`,
+  );
+  expect(js2).toEqual(node);
 });

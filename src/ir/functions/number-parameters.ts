@@ -4,8 +4,8 @@
  * passes one.
  *
  * On the Prepared path such a parameter is the dynamic value, since a caller may pass anything: `mul32(a, b)` boxes both
- * numbers at each call and takes them apart in each operator. A function of a module that is only ever called by its name
- * has no other callers, so the arguments decide.
+ * numbers at each call and takes them apart in each operator. A function whose calls are all in sight
+ * (`calls-in-sight.ts`) has no other callers, so the arguments decide.
  *
  * Asked before the program is prepared, because the checker types every use of the parameter: the answer becomes the
  * parameter's type (`checker/declared-types.ts`). So this proof stands on its own, on the syntax and on which binding a name
@@ -14,18 +14,20 @@
  * numbers that only depend on each other (a recursive call's argument) stay numbers.
  *
  * (#8968) An element of a typed array is a number or `undefined`, and arithmetic makes a number of either. A parameter
- * takes one too where every use of it applies ToNumber, or asks its truth: then the NaN the call makes of `undefined`
- * answers the same.
+ * takes one too where no use of it tells the two apart (`missing-element-uses.ts`): then the NaN the call makes of
+ * `undefined` answers the same.
  */
 import { type IdentifierWrite, isStoreTarget, skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";
 import type { ProvenDeclaration } from "../../shared/proven-types.js";
 import { referencesTo } from "../../shared/callee-name-index.js";
-import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
-import { fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
+import { holdsIntegers } from "../core/number-buffers.js";
+import { TYPED_ARRAYS } from "../dynamic/number-memory-allocations.js";
+import { isInitializedLexical } from "../dynamic/proven-numbers.js";
+import { copyTarget, isOnlyConstructed, writeStatement } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
@@ -42,6 +44,7 @@ import {
 } from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
+import { untypedMissingNumbers } from "./untyped-missing-numbers.js";
 import type { TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
@@ -144,7 +147,9 @@ export function provenNumbers(
     const isKnownUse = (use: ts.Identifier): boolean => {
       const member = use.parent;
       if (ts.isPropertyAccessExpression(member))
-        return member.name.text === "length" || fillStatement(member.parent)?.array === use;
+        return member.name.text === "length" || writeStatement(member.parent)?.array === use;
+      const target = copyTarget(use);
+      if (target) return isPlainTypedArray(target);
       if (!ts.isElementAccessExpression(member) || member.expression !== use) return use === array.name;
       return isStoreTarget(member) ? isKnown(member) : isNumberOrMissing(member.argumentExpression);
     };
@@ -154,6 +159,11 @@ export function provenNumbers(
       prototypesArePristine("Array", sources, isNumberOrMissing) &&
       referencesTo((array.name as ts.Identifier).text, array.getSourceFile()).every(isKnownUse)
     );
+  };
+  /** (#9978) Its methods are those of the realm. */
+  const isPlainTypedArray = (expression: ts.Expression): boolean => {
+    const array = typedArrayOf(expression);
+    return array !== undefined && !mayHaveProperty(array);
   };
   /** The declaration of the typed array `expression` names. */
   const typedArrayOf = (expression: ts.Expression): ts.VariableDeclaration | undefined => {
@@ -173,18 +183,12 @@ export function provenNumbers(
   const onlyStores = (name: ts.Identifier, isProven: Proof): boolean =>
     preparedOtherWrites(checker, name)?.every((store: IdentifierWrite) => {
       // The elements of a pattern are lowered as dynamic values.
-      if (isAssignedByPatternOrForOfHead(store.target)) return false;
+      if (isAssignedByPatternOrForOfHead(store.target) || ts.isBindingElement(store.target.parent)) return false;
       if (store.kind === "value") return isProven(store.expr);
       return store.kind === "numeric" && isNumberOrMissing(store.target);
     }) === true;
-  const onlyHolds = ({ name, parent, initializer }: ts.VariableDeclaration, isProven: Proof): boolean =>
-    ts.isIdentifier(name) &&
-    // A `var` holds `undefined` before its initializer runs.
-    ts.isVariableDeclarationList(parent) &&
-    isLetOrConstDeclarationList(parent) &&
-    initializer !== undefined &&
-    isProven(initializer) &&
-    onlyStores(name, isProven);
+  const onlyHolds = (variable: ts.VariableDeclaration, isProven: Proof): boolean =>
+    isInitializedLexical(variable) && isProven(variable.initializer) && onlyStores(variable.name, isProven);
   const variableMayBeOther = solved((variable: ts.VariableDeclaration): boolean => !onlyHolds(variable, isNumber));
   const variableMayBeMore = solved(
     (variable: ts.VariableDeclaration): boolean => !onlyHolds(variable, isNumberOrMissing),
@@ -201,19 +205,34 @@ export function provenNumbers(
     return callee !== undefined && !resultMayBeOther(callee);
   };
   const resultMayBeOther = solved((fn: NamedFunction): boolean => returnedExpressions(fn)?.every(isNumber) !== true);
+  /** The key of a number names no property, if it is no missing element itself. */
+  const mayReadNonFinite = ({ expression, argumentExpression }: ts.ElementAccessExpression): boolean => {
+    const own = typedArrayOf(expression);
+    const type = own ? makerOf(own)!.text : typedArrays.groupOf(skipOuterExpressions(expression))?.type;
+    const elements = type && TYPED_ARRAYS.get(type)?.[0];
+    if (!elements || !holdsIntegers({ element: elements })) return true;
+    return !isNumber(argumentExpression) && !isPlainTypedArray(expression);
+  };
+  const { mayBeMissing, mayBeNaN } = untypedMissingNumbers({
+    solved,
+    declarationOf,
+    otherWrites: (name) => preparedOtherWrites(checker, name),
+    calls: () => calls,
+    mayReadNonFinite,
+  });
   const showsMissing = missingShown({
     solved,
     calls,
     declarationOf,
     isMathCall,
+    isNumber,
     isNumberOrMissing,
     storesNumber: (target) =>
       ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
-    lacksUndefinedProperty: (expression) => {
-      const array = typedArrayOf(expression);
-      return array !== undefined && !mayHaveProperty(array);
-    },
-    isNumberParameter: (parameter) => !parameterMayBeOther(parameter),
+    mayBeMissing,
+    mayBeNaN,
+    lacksUndefinedProperty: isPlainTypedArray,
+    isNumberHolder: (holder) => !(ts.isParameter(holder) ? parameterMayBeOther(holder) : variableMayBeOther(holder)),
   });
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
     if (!takesProvenType(parameter)) return true;

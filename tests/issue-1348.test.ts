@@ -30,7 +30,7 @@ async function runWasm(src: string): Promise<unknown> {
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
   }
-  const importResult = buildImports(r.imports, undefined, r.stringPool, { globalSandbox: {} });
+  const importResult = buildImports(r.imports, undefined, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, importResult as any);
   if (typeof importResult.setExports === "function") {
     importResult.setExports(instance.exports as any);

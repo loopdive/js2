@@ -5,10 +5,11 @@
  * them in one form.
  */
 import { ts } from "../../ts-api.js";
-import type { TailCall } from "../functions/function-returns.js";
+import { isOneOfSeveral, tailCallsOf } from "../../shared/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
+import { valueType } from "./sealed-values.js";
 
 /** What holds a result of any of them: a type of its own where all agree, up to null and undefined. */
 export function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
@@ -29,21 +30,23 @@ interface Chain {
   readonly members: Set<SealedCallable>;
   /** One of them also returns what a call gives that is not direct. */
   isOpen: boolean;
+  /** (#9609) One of them returns such a result as one of several values. */
+  isJoined: boolean;
 }
 
 /**
  * The form of the results of the functions that return calls or that such calls run. Code that is no body for direct
  * calls may return one too: it keeps its own frame for that call, and no such call comes back to it without a frame.
- * `tailCallsIn`: the calls whose results the body returns as they are.
  */
 export function chainedResults(
   facts: SealedFacts,
   resultOf: (callable: SealedCallable) => SlotStorage | undefined,
-  tailCallsIn: (callable: SealedCallable) => readonly TailCall[],
+  isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
+  isOperator: (call: ts.CallExpression) => boolean,
 ): ReadonlyMap<SealedCallable, SlotStorage> {
   const chains = new Map<SealedCallable, Chain>();
   const chainOf = (callable: SealedCallable): Chain => {
-    const chain = chains.get(callable) ?? { members: new Set([callable]), isOpen: false };
+    const chain = chains.get(callable) ?? { members: new Set([callable]), isOpen: false, isJoined: false };
     chains.set(callable, chain);
     return chain;
   };
@@ -51,22 +54,29 @@ export function chainedResults(
     const [chain, other] = [chainOf(caller), chainOf(callee)];
     if (chain === other) return;
     chain.isOpen ||= other.isOpen;
+    chain.isJoined ||= other.isJoined;
     for (const member of other.members) {
       chain.members.add(member);
       chains.set(member, chain);
     }
   };
   for (const [callable, { calls }] of facts.bodies) {
-    for (const call of tailCallsIn(callable)) {
+    if (ts.isClassLike(callable.fn)) continue; // the code of its fields returns nothing
+    for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
+      // It runs no function of the program, so that the frame does not matter to it.
+      if (ts.isCallExpression(call) && isOperator(call)) continue;
       const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;
+      if (isOneOfSeveral(call)) chainOf(callable).isJoined = true;
       for (const { callable: callee } of known?.targets ?? []) link(callable, callee);
     }
   }
-  const formOf = ({ members, isOpen }: Chain): SlotStorage => {
+  const formOf = ({ members, isOpen, isJoined }: Chain): SlotStorage => {
     const storage = isOpen ? DYNAMIC : commonStorage([...members].map(resultOf));
-    // The site's value of an int32 is an f64, so that handing it on converts it.
-    return storage.kind === "int32" ? DYNAMIC : storage;
+    // The site's value of an int32 is an f64, so that handing it on converts it. A reference is handed on as it is, but
+    // not when it is one of several values.
+    const isConverted = storage.kind === "int32" || (isJoined && valueType(storage).kind === "dynamic");
+    return isConverted ? DYNAMIC : storage;
   };
   const forms = new Map([...new Set(chains.values())].map((chain) => [chain, formOf(chain)]));
   return new Map([...chains].map(([callable, chain]) => [callable, forms.get(chain)!]));

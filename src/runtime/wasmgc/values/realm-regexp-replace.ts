@@ -7,7 +7,8 @@
  * RegExpBuiltinExec does, so the final miss leaves it 0; an empty match moves the next search on by
  * AdvanceStringIndex. The capture names table resolves named substitutions, including absent captures.
  *
- * The result is one growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
+ * With an empty template a single retained span is a view. Otherwise the result uses one
+ * growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
  * the template are copied in as a segment (data, start, count), so no intermediate string is made.
  *
  * Also the flags read the IR makes first (`__realm_regexp_global`, {@link regExpGlobalBody}).
@@ -26,8 +27,7 @@ import {
   isHeldObject,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
-import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
+import { hasGuardMark } from "./ordinary-object-descriptor-common.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
@@ -36,23 +36,38 @@ import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-tes
 export interface RegExpReplaceOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** Pushes the flat replacement template, ToString(replaceValue). */
   readonly replacement: readonly NeutralInstr[];
-  /** The UTF-16 code unit array of a flat string. */
-  readonly units: TypeHandle;
   /** The f64 parameter the core reads as `lastIndex`: the next search's start. */
   readonly position: number;
+  /** The most code units of a string, and the throw of a longer result. */
+  readonly longest: { readonly units: number; readonly exceeded: readonly NeutralInstr[] };
 }
 
 const add = (): PlainInstr => ({ op: "i32.add" });
 const sub = (): PlainInstr => ({ op: "i32.sub" });
 const I32 = { kind: "i32" } as const;
 const DOLLAR = "$".charCodeAt(0);
-const LOCALS = ["length", "next", "start", "end", "from", "count", "t", "step", "run", "index", "code"] as const;
+const LOCALS = [
+  "length",
+  "next",
+  "start",
+  "end",
+  "from",
+  "count",
+  "t",
+  "step",
+  "run",
+  "index",
+  "code",
+  "size",
+  "view",
+  "offset",
+] as const;
 
 /**
  * The function's locals and its reads of them. `out[0, length)` is the result so far; `segment[from, from + count)`
  * the code units the next append copies; `start` / `end` the match; `next` the subject position the result has reached;
  * `t` / `step` GetSubstitution's position in the template and its advance; `run` the end of a `$`-free run; `index` /
- * `code` a reference's operands; `global` / `unicode` the RegExp's flags.
+ * `code` a reference's operands; `size` what an append needs; `global` / `unicode` the RegExp's flags.
  */
 function replaceFrame(
   d: RegExpReplaceOperands,
@@ -128,11 +143,17 @@ export function regExpReplaceResult(
     set(f.unicode),
     ...d.replacement,
     set(f.template),
-    ...f.lengthOf(d.subject),
     ...f.lengthOf(f.template),
-    add(),
-    { op: "sequence.new_default", type: d.units },
-    set(f.out),
+    when(
+      [
+        ...f.lengthOf(d.subject),
+        ...f.lengthOf(f.template),
+        add(),
+        { op: "sequence.new_default", type: d.units },
+        set(f.out),
+      ],
+      [int(1), set(f.view), ...f.field(d.subject, 2), set(f.out)],
+    ),
     blockLoop([
       ...exec.core,
       get(f.matched),
@@ -143,8 +164,9 @@ export function regExpReplaceResult(
       ...f.slot([int(1)]),
       set(f.end),
       ...f.segmentOf(d.subject, [get(f.next)], [get(f.start)]),
-      ...append(f),
-      ...substitution(f),
+      ...retain(f),
+      ...f.lengthOf(f.template),
+      when(substitution(f)),
       get(f.end),
       set(f.next),
       get(f.global),
@@ -163,18 +185,53 @@ export function regExpReplaceResult(
       { op: "br", depth: 0 },
     ]),
     ...f.segmentOf(d.subject, [get(f.next)], f.lengthOf(d.subject)),
-    ...append(f),
+    ...retain(f),
+    get(f.view),
     get(f.length),
-    int(0),
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    when([get(f.template), { op: "value.from_object" }, { op: "return" }]),
+    get(f.length),
+    get(f.offset),
     get(f.out),
     { op: "record.new", type: d.flatString },
     { op: "value.from_object" },
   ];
 }
 
-/** Copy the segment to the end of `out`, which doubles first where it is too short. */
-function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): NeutralInstr[] {
-  const copy: NeutralInstr = { op: "sequence.copy", to: d.units, from: d.units };
+/** For deletion keep the first nonempty span by its absolute offset. Never write into the subject. */
+function retain(f: ReplaceFrame): NeutralInstr[] {
+  const { d, view, offset, from, length, count, out, segment } = f;
+  const materialize: NeutralInstr[] = [
+    ...f.lengthOf(d.subject),
+    { op: "sequence.new_default", type: d.units },
+    tee(out),
+    int(0),
+    get(segment),
+    get(offset),
+    get(length),
+    { op: "sequence.copy", to: d.units, from: d.units },
+    int(0),
+    set(view),
+    int(0),
+    set(offset),
+    ...copySegment(f),
+  ];
+  return [
+    get(count),
+    when([
+      get(view),
+      when<NeutralInstr>(
+        [get(length), when(materialize, [get(from), set(offset), get(count), set(length)])],
+        append(f),
+      ),
+    ]),
+  ];
+}
+
+/** Copy the segment to the end of `out`, which first grows to the double, at most a string's length, where it is too short. */
+function append(f: ReplaceFrame): NeutralInstr[] {
+  const { d, out, grown, length, count, size } = f;
   return [
     get(length),
     get(count),
@@ -186,24 +243,40 @@ function append({ d, out, grown, segment, length, from, count }: ReplaceFrame): 
       get(length),
       get(count),
       add(),
+      tee(size),
+      int(d.longest.units),
+      { op: "i32.gt_u" },
+      when([...d.longest.exceeded]),
+      get(size),
       int(1),
       { op: "i32.shl" },
+      int(d.longest.units),
+      get(size),
+      int(d.longest.units / 2),
+      { op: "i32.lt_u" },
+      { op: "select" },
       { op: "sequence.new_default", type: d.units },
       tee(grown),
       int(0),
       get(out),
       int(0),
       get(length),
-      { ...copy },
+      { op: "sequence.copy", to: d.units, from: d.units },
       get(grown),
       set(out),
     ]),
+    ...copySegment(f),
+  ];
+}
+
+function copySegment({ d, out, segment, length, from, count }: ReplaceFrame): NeutralInstr[] {
+  return [
     get(out),
     get(length),
     get(segment),
     get(from),
     get(count),
-    copy,
+    { op: "sequence.copy", to: d.units, from: d.units },
     get(length),
     get(count),
     add(),
@@ -375,13 +448,7 @@ export function regExpGlobalBody(d: {
 }): { locals: LocalDef[]; body: NeutralInstr[] } {
   const [object, matcher] = [1, 2];
   const intact: NeutralInstr[] = d.guard
-    ? [
-        ...objectFlags(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }]),
-        int(BUILTIN_GUARDED_FLAG),
-        { op: "i32.and" },
-        int(0),
-        { op: "i32.ne" },
-      ]
+    ? hasGuardMark(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }])
     : [];
   const prototype: NeutralInstr[] = d.guard
     ? [

@@ -147,7 +147,7 @@ describe("#5328 dynamic-dispatch arm returning externref into an f64 call site",
     expect((exports.inArithmetic as () => number)()).toBe(43);
   });
 
-  it("leaves the genuinely-undefined result and the externref twin unchanged", async (ctx) => {
+  it("answers undefined where the callee does, and its text", async (ctx) => {
     const result = await compileFixture(
       { "dep.js": DEP_NUMBER, "dep-str.js": DEP_STRING, "main.js": ENTRY },
       "main.js",
@@ -156,15 +156,7 @@ describe("#5328 dynamic-dispatch arm returning externref into an f64 call site",
     expect(result.success).toBe(true);
     const exports = await instantiate(result);
 
-    // DOCUMENTED RESIDUAL, asserted so it cannot move silently. The callee
-    // really returns `undefined` here, and the `f64` carrier at this call site
-    // cannot represent that. Measured NaN before the fix (the
-    // `0x7FF00000DEADC0DE` sentinel) and NaN after it
-    // (`__unbox_number(undefined)`'s quiet NaN) — both read as "not a number",
-    // neither reads as `undefined`. Giving `expectedReturn` the `undefSentinel`
-    // brand for a `T | undefined` return is the real fix and is much wider than
-    // this change.
-    expect((exports.undefinedResult as () => number)()).toBeNaN();
+    expect((exports.undefinedResult as () => unknown)()).toBeUndefined();
     // Preserved: the `string | undefined` twin already took a matching arm.
     expect((exports.stringTwin as () => string)()).toBe("n7");
   });

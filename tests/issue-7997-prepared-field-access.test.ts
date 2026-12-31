@@ -3,7 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
@@ -12,6 +12,7 @@ import type { Instr } from "../src/wasm/model/instructions.js";
 import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -73,12 +74,49 @@ const script = `
   Object.defineProperty(state, "score", {value: 20});
   note(score()); note(score()); note(calls);
 
+  // Bind the same object through two roots. A dynamic write must retire
+  // both projections. Neither getters nor reentry may replay the lookup.
+  var token = {}, next = {}, catalog = {item: token, a: 17}, linked = catalog;
+  function first(v) { return v === catalog.item; }
+  function second(v) { return v === linked.item; }
+  function readBoth(v) { note(first(v)); note(second(v)); }
+  function replace(o,k,v) { o[k]=v; }
+  function exercise() {
+    note(catalog.a); note(catalog.b); note(catalog.c); note(catalog.d);
+    note(catalog.e); note(catalog.f); note(catalog.g); note(catalog.item === token);
+    note(linked.a); note(linked.b); note(linked.c); note(linked.d);
+    note(linked.e); note(linked.f); note(linked.g); note(linked.item === token);
+  }
+  exercise(); readBoth(token); readBoth(next);
+  replace(linked,"item",next); readBoth(token); readBoth(next);
+  linked.item = 42; readBoth(42); readBoth(next);
+  function number() { return catalog.a; }
+  function primitives() {
+    var count=0;
+    for (var i=0;i<32;++i) if(first(42)&&second(42)&&number()===17) count++;
+    note(count);
+  }
+  catalog = {item: token}; linked = catalog; readBoth(token); readBoth(next);
+  delete linked.item; readBoth(token); readBoth(undefined);
+  linked.item = token; readBoth(token); readBoth(next);
+  Object.defineProperty(catalog,"item",{configurable:true,get:function() {
+    calls++; catalog = {item: next}; note(first(next)); return token;
+  }});
+  note(first(token)); note(first(next)); note(calls);
+  linked = catalog; readBoth(next); readBoth(token);
+  Object.defineProperty(linked,"item",{get:function(){calls++; throw 31;}});
+  try { note(second(next)); } catch(error) { note(error); }
+  note(calls);
+
   function Tiny(n) { this.label = "fresh"; this.score = n; this.done = false; }
   function createTiny(n) { return new Tiny(n); }
-  function enumerate(o) { note(Object.keys(o).length); }
+  // Unlike Object.keys, this makes a property table of a compact record.
+  function enumerate(o) { note(Object.getOwnPropertyNames(o).length); }
   state = createTiny(21);
   note(score()); note(score()); state.score = 22; note(score());
   enumerate(state);
+  catalog = {item: token, a:17}; linked=catalog; readBoth(token); note(number());
+  linked.item=42; primitives();
 `;
 
 function counter(mod: WasmModule, name: string): Instr[] {
@@ -146,31 +184,52 @@ function observe(mod: WasmModule) {
   expect(clears).toBeGreaterThan(0);
   expect(dispatches).toBe(1);
   expect(entryProjections).toBe(1);
+  const binds = counter(mod, "binds");
   const body = mod.functions[bind]!.body;
+  body.unshift(...binds);
   const fallback = body.findIndex((op) => calls(op, generic));
   expect(fallback).toBeGreaterThanOrEqual(0);
   body.splice(fallback, 0, ...counter(mod, "fieldMisses"));
-  // This is the only compact allocation. Its table must stay lazy until enumeration.
   const bodyOf = (name: string) => {
     const fn = mod.functions.find((item) => item.name === name);
     if (!fn) throw new Error("Missing " + name);
     return fn.body;
   };
+  // All three descriptors are warm by this call, including the two
+  // formerly containing an object. None should require another lookup.
+  bodyOf("primitives").unshift({ op: "i32.const", value: 0 }, binds.at(-1)!);
+  const projections = new Map<number, Instr[]>();
+  for (const name of ["first", "second"]) {
+    const indices: number[] = [];
+    walkInstructionDag(bodyOf(name), (op) => {
+      if (op.op === "global.get" && mod.globals[op.index]?.name?.startsWith("moduleObject")) indices.push(op.index);
+    });
+    expect(indices).toHaveLength(1);
+    projections.set(indices[0]!, counter(mod, name + "Hits"));
+  }
+  expect(projections.size).toBe(2);
+
+  // The only compact allocation must stay lazy until enumeration.
   const enumeration = counter(mod, "enumerations");
   const compact = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
   if (!compact) throw new Error("Missing compact record type");
   const created = counter(mod, "created");
   const seen = new WeakSet<Instr[]>();
-  function observeAllocation(body: Instr[]) {
+  function observeTargets(body: Instr[]) {
     if (seen.has(body)) return;
     seen.add(body);
     for (let i = body.length - 1; i >= 0; i--) {
       const op = body[i]!;
       if (op.op === "struct.new" && op.typeIdx === compact!.typeIndex) body.splice(i, 0, ...created);
-      walkChildren(op, observeAllocation);
+      const load = body[i - 3];
+      if (op.op === "if" && load?.op === "global.get") {
+        const hit = projections.get(load.index);
+        if (hit) op.then.unshift(...hit);
+      }
+      walkChildren(op, observeTargets);
     }
   }
-  for (const fn of mod.functions) observeAllocation(fn.body);
+  for (const fn of mod.functions) observeTargets(fn.body);
   bodyOf("enumerate").unshift(...enumeration);
   bodyOf("__materialize_record").unshift(
     ...counter(mod, "materialized"),
@@ -181,6 +240,9 @@ function observe(mod: WasmModule) {
   const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
   const exports = new WebAssembly.Instance(wasm).exports;
   (exports.__module_init as () => void)();
+  expect((exports.firstHits as WebAssembly.Global).value).toBe(7);
+  expect((exports.secondHits as WebAssembly.Global).value).toBe(5);
+  expect((exports.binds as WebAssembly.Global).value).toBe(0);
   expect((exports.fieldHits as WebAssembly.Global).value).toBeGreaterThanOrEqual(31);
   expect((exports.fieldMisses as WebAssembly.Global).value).toBeGreaterThan(0);
   expect((exports.created as WebAssembly.Global).value).toBe(1);
@@ -207,7 +269,7 @@ it.each([
       expect(WebAssembly.Module.imports(mod)).toEqual([]);
       const instance = new WebAssembly.Instance(mod);
       expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-      const captured = emission.mock.calls.at(-1)?.[0];
+      const captured = lastEmitted(emission);
       if (!captured) throw new Error("Missing Wasm emission");
       observe(structuredClone(captured));
     } finally {

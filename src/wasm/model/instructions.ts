@@ -166,8 +166,12 @@ type InstrBase =
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
   | { op: "i32.ctz" }
+  | { op: "i32.popcnt" }
+  | { op: "i32.rotl" }
   | { op: "i64.clz" }
   | { op: "i64.ctz" }
+  | { op: "i64.popcnt" }
+  | { op: "i64.rotl" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
   | { op: "i32.trunc_sat_f64_s" }
@@ -211,11 +215,14 @@ type InstrBase =
   | { op: "return"; properTail?: true }
   | { op: "end" }
   // (#9133) `keptByArgument`: the argument keeps the result, and a second call with it allocates nothing.
+  // (#10179) `readsBuiltin`: the program's own code reads a built-in object with this call of its getter.
   | {
       op: "call";
       funcIdx: FuncHandle;
       prototypeMethod?: string;
+      sharedMethodArity?: number;
       keptByArgument?: true;
+      readsBuiltin?: true;
       truthProfile?: { unitId: string; value: number };
       callTargetProfile?: { unitId: string; value: number };
     }
@@ -292,6 +299,8 @@ type InstrBase =
   | { op: "i64.store"; align: number; offset: number }
   | { op: "i32.store8"; align: number; offset: number }
   | { op: "i32.store16"; align: number; offset: number }
+  // (#9566) Atomic access to linear memory. The alignment is the size of what is accessed.
+  | { op: AtomicOp; align: number; offset: number }
   // Integer division and remainder
   | { op: "i32.div_u" }
   | { op: "i32.div_s" }
@@ -311,6 +320,7 @@ type InstrBase =
   | { op: "f32.sub" }
   | { op: "f32.mul" }
   | { op: "f32.div" }
+  | { op: "f32.copysign" }
   | { op: "f32.eq" }
   | { op: "f32.ne" }
   | { op: "f32.lt" }
@@ -318,6 +328,10 @@ type InstrBase =
   | { op: "f32.gt" }
   | { op: "f32.ge" }
   | { op: "f32.neg" }
+  | { op: "f32.ceil" }
+  | { op: "f32.floor" }
+  | { op: "f32.trunc" }
+  | { op: "f32.nearest" }
   | { op: "f32.abs" }
   | { op: "f32.sqrt" }
   | { op: "f32.convert_i32_s" }
@@ -423,7 +437,32 @@ type InstrBase =
   | { op: "v128.load32_zero"; align: number; offset: number }
   | { op: "v128.load64_zero"; align: number; offset: number };
 
+/** Of several threads, one after the other touches what these name, in one order that all of them see. */
+export type AtomicOp =
+  | "i32.atomic.load"
+  | "i64.atomic.load"
+  | "i32.atomic.store"
+  | "i64.atomic.store"
+  | "i32.atomic.rmw.add"
+  | "i32.atomic.rmw.cmpxchg"
+  | "i64.atomic.rmw.cmpxchg"
+  | "i32.atomic.load8_u"
+  | "i32.atomic.load16_u"
+  | "i32.atomic.store8"
+  | "i32.atomic.store16"
+  | "i32.atomic.rmw8.cmpxchg_u"
+  | "i32.atomic.rmw16.cmpxchg_u"
+  | "memory.atomic.notify"
+  | "memory.atomic.wait32";
+
 export type Instr = InstrBase & Positioned;
+
+/** The instruction with the operation `Op`. `Extract` would miss one that is declared for several operations at once. */
+export type InstrOf<Op, I = Instr> = I extends { op: infer Ops } ? (Op extends Ops ? I : never) : never;
+/** The fields that an instruction always has. One that can be missing is a mark of the optimizer. */
+export type FieldOf<Op, I = InstrOf<Op>> = {
+  [Name in keyof I & string]-?: Name extends "op" ? never : undefined extends I[Name] ? never : Name;
+}[keyof I & string];
 
 export type BlockType = { kind: "empty" } | { kind: "val"; type: ValType } | { kind: "type"; typeIdx: TypeHandle };
 

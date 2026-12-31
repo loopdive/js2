@@ -21,7 +21,7 @@ import {
   NATIVE_STR_FIELD_LEN,
   TAIL_STRING_USED_FIELD,
 } from "./string-layouts.js";
-import { copyFlat, type FlatCopyLocals } from "./string-unit-copy.js";
+import { copyFlat, flatOr, type FlatCopyLocals } from "./string-unit-copy.js";
 
 /** Already resolved index spaces, not resource-admission authority. */
 export interface StringConcatLayout {
@@ -43,11 +43,13 @@ export interface GrowingStrings {
 }
 
 export interface StringConcatResources {
+  readonly linear?: boolean;
   readonly flattenIdx: FuncHandle;
   readonly emptyIdentity: boolean;
 }
 
 export interface StringBatchedConcatResources {
+  readonly linear?: boolean;
   readonly flattenIdx: FuncHandle;
   readonly concatIdx: FuncHandle;
   /** One independently produced literal sequence per original null guard. */
@@ -72,7 +74,8 @@ const [LEN_A, LEN_B, NEW_LEN, FLAT_A, FLAT_B] = [2, 3, 4, 5, 6];
 const [DATA, AT, SOURCE, FROM, CURSOR] = [7, 8, 9, 10, 11];
 const [ROPE, TAIL, ROOM, RIGHT, ROOMY] = [12, 13, 14, 15, 16];
 
-const COPY: FlatCopyLocals = { data: DATA, at: AT, source: SOURCE, from: FROM, cursor: CURSOR };
+const LINEAR_COPY: FlatCopyLocals = { data: DATA, at: AT, source: SOURCE, from: FROM };
+const COPY: FlatCopyLocals = { ...LINEAR_COPY, cursor: CURSOR };
 
 /** Each cast stands in the arm of its own test, where an engine need not check again. */
 const whenIs = (operand: number, type: TypeHandle, cast: number, then: NeutralInstr[]): NeutralInstr[] => [
@@ -82,7 +85,7 @@ const whenIs = (operand: number, type: TypeHandle, cast: number, then: NeutralIn
 ];
 
 /** Both operands copied into one new sequence, with `room` more code units behind them. */
-function copyBoth(layout: StringConcatLayout, flattenIdx: FuncHandle, room: number): NeutralInstr[] {
+function copyBoth(layout: StringConcatLayout, flattenIdx: FuncHandle, room: number, copy = COPY): NeutralInstr[] {
   const flatten = (operand: number, flat: number): NeutralInstr[] => [
     get(operand),
     { op: "call", funcIdx: flattenIdx },
@@ -97,10 +100,10 @@ function copyBoth(layout: StringConcatLayout, flattenIdx: FuncHandle, room: numb
     set(DATA),
     i32(0),
     set(AT),
-    ...copyFlat(layout, FLAT_A, LEN_A, COPY),
+    ...copyFlat(layout, FLAT_A, LEN_A, copy),
     get(LEN_A),
     set(AT),
-    ...copyFlat(layout, FLAT_B, LEN_B, COPY),
+    ...copyFlat(layout, FLAT_B, LEN_B, copy),
   ];
 }
 
@@ -259,6 +262,7 @@ export function buildStringConcatDefinition(
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx, hashedStrTypeIdx, growing } = layout;
   const { flattenIdx, emptyIdentity } = resources;
+  const copy = resources.linear && !growing ? LINEAR_COPY : COPY;
   const data = { kind: "ref" as const, typeIdx: strDataTypeIdx };
   // Returning the other immutable string avoids a copy for `let out = ""; out += value`.
   const unlessEmpty = (length: number, other: number): NeutralInstr[] => [
@@ -278,7 +282,8 @@ export function buildStringConcatDefinition(
       { name: "data", type: data },
       i32Local("at"),
       { name: "source", type: data },
-      ...["from", "cursor"].map(i32Local),
+      i32Local("from"),
+      ...(copy.cursor === undefined ? [] : [i32Local("cursor")]),
       ...(growing === undefined
         ? []
         : [
@@ -302,7 +307,7 @@ export function buildStringConcatDefinition(
       { op: "i32.lt_u" },
       ifEmpty<NeutralInstr>([
         ...(growing === undefined ? [] : growShortText(layout, flattenIdx, growing.roomy)),
-        ...copyBoth(layout, flattenIdx, 0),
+        ...copyBoth(layout, flattenIdx, 0, copy),
         ...answerText(layout, hashedStrTypeIdx),
       ]),
       ...(growing === undefined ? [] : appendToTail(layout, growing.tail)),
@@ -334,7 +339,7 @@ export function buildStringBatchedConcatDefinition(
     at: arity + 4,
     source: arity + 5,
     from: arity + 6,
-    cursor: arity + 7,
+    ...(resources.linear ? {} : { cursor: arity + 7 }),
   };
   const length = (operand: number): NeutralInstr[] => [get(operand), recordGet(anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
   const body: NeutralInstr[] = [];
@@ -346,6 +351,10 @@ export function buildStringBatchedConcatDefinition(
   // ("dereferencing a null pointer in __str_concat_N"). §7.1.17 ToString of
   // that carrier is "undefined", so substitute exactly that — never the empty
   // string, which would silently corrupt the concatenation.
+  const readPart = (operand: number): NeutralInstr[] => {
+    const read: NeutralInstr[] = [get(operand), { op: "call", funcIdx: flattenIdx }];
+    return resources.linear ? flatOr(operand, strTypeIdx, [...read, { op: "object.non_null" }]) : read;
+  };
   const operands = Array.from({ length: arity }, (_, index) => index);
   for (const index of operands) {
     body.push(
@@ -372,8 +381,7 @@ export function buildStringBatchedConcatDefinition(
       i32(0),
       set(copy.at),
       ...operands.flatMap((operand) => [
-        get(operand),
-        { op: "call" as const, funcIdx: flattenIdx },
+        ...readPart(operand),
         set(flat),
         ...length(operand),
         set(count),
@@ -402,7 +410,8 @@ export function buildStringBatchedConcatDefinition(
       { name: "data", type: data },
       i32Local("at"),
       { name: "source", type: data },
-      ...["from", "cursor"].map(i32Local),
+      i32Local("from"),
+      ...(resources.linear ? [] : [i32Local("cursor")]),
     ],
     body,
   };

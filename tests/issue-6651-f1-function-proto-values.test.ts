@@ -29,7 +29,6 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 
 /**
  * Compile+run `body` as the whole of a `standalone` module export. `code(v)`
@@ -54,14 +53,7 @@ async function run(body: string): Promise<unknown> {
     target: "standalone",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    {
-      target: "standalone",
-      providerLabel: "issue-6651-f1",
-    },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 

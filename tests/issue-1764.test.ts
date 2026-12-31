@@ -25,6 +25,7 @@ describe("#1764 — edge-serverless benchmark methodology", () => {
     expect(script).toContain("benchmarks/wasmtime-cold-host");
     expect(script).toContain("fresh `Store` + `Instance`");
     expect(script).toContain("wasmtime run` CLI cannot model pooling");
+    expect(script).toContain("compilePreparedBenchmark(program");
     expect(script).not.toContain("WebAssembly.compile(wasm)");
     expect(script).not.toContain("timeV8WasmFreshInstance");
 

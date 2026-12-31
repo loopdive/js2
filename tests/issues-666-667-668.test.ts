@@ -14,7 +14,7 @@ describe("Issue #666: await outside async should not block compilation", () => {
         return val;
       }
       `,
-      { fast: true },
+      {},
     );
     expect(result.errors.length).toBe(0);
   });
@@ -35,7 +35,7 @@ describe("Issue #667: hint is not defined (spread in expression position)", () =
         return sum(...nums);
       }
       `,
-      { fast: true },
+      {},
     );
     // Should not have "hint is not defined" error
     const hintError = result.errors.find((e: any) => e.message?.includes("hint"));

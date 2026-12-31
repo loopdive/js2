@@ -98,33 +98,41 @@ export function thisFamilyValue(
   );
 }
 
-/** `Object(…args)` or `new Object(…args)`, into the instruction's result. */
+/** `Object(…args)` or `new Object(…args)`, into the instruction's result. A Proxy is an object, so it stays itself. */
 export function dynamicObjectConstruction(
   b: RealmConstructionBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
 ): IrInstr[] {
   const value = args[0];
-  const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
-  if (value === undefined) return empty(instr.result!);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => toObjectOf(b, value, kind, r)?.instrs ?? empty(r);
-  return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+  if (value === undefined) return [realmCall("js.object.create-default", [], instr.result!)];
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    toObjectOf(b, value, kind, r)?.instrs ?? [realmCall("js.object.create-default", [], r)];
+  return b.answeringProxies.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
 export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] =>
   toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
 
-/** (#9343) The object a for-in walks: a string's String object; the realm's key list answers any other value. */
+/**
+ * (#9343) The object a for-in walks: a string's String object, (#9741, #10181) any other primitive's own. A Symbol or a
+ * BigInt whose object the program does not hold gets an empty one, for nothing can add to its prototype there. The
+ * realm's key list answers an object, `undefined` and `null`.
+ */
 export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const receiver = instr.args[0]!;
-  return b.answeringProxies.splitKinds(
+  return b.answeringProxies.kindChain(
     instr,
     receiver,
-    (kind) => kind === "string",
-    (r) => toObjectOf(b, receiver, "string", r)!.instrs,
-    () => (r) => [carried(receiver, r)],
     instr.result!,
+    (kind, r) => {
+      if (!(kind in OBJECT_OF_PRIMITIVE)) return [carried(receiver, r)];
+      return isFamilyPrimitive(kind)
+        ? (heldObjectOf(b, b.program.objects, receiver, kind, r) ?? [realmCall("js.object.create-default", [], r)])
+        : toObjectOf(b, receiver, kind, r)!.instrs;
+    },
+    b.kinds.kindsOf(receiver),
     CARRIER,
   );
 }

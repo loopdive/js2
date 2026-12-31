@@ -121,7 +121,6 @@ async function exportsOf(): Promise<Record<string, () => unknown>> {
     allowJs: true,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    hostBridge: "off",
   } as never);
   expect(result.success, result.errors.map((item) => item.message).join("\n")).toBe(true);
   const imports = result.importObject ?? {};

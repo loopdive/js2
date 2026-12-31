@@ -6,10 +6,13 @@ import {
   NUMBER_DECIMAL_FORMAT_METHODS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
-import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import {
+  ERROR_CAPTURE_STACK_TRACE,
+  ERROR_PREPARE_STACK_TRACE,
+  ERROR_STACK,
+} from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
-import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOLS } from "../../runtime/contracts/well-known-symbols.js";
 import {
   isNamedConstructor,
   LAZY_ITERATOR_NAMES,
@@ -22,9 +25,19 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
  * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
- * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says.
+ * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says,
+ * (#10122) whether it shares its buffers' bytes with other programs,
+ * and (#9722) whether it makes the object that emulates `undefined`.
  */
-type OwnObjectFacts = "namesSymbol" | "isCommand" | "yieldsToHost" | "cannotBlock";
+type OwnObjectFacts =
+  | "localRecords"
+  | "mayFixNestedData"
+  | "namesSymbol"
+  | "isCommand"
+  | "yieldsToHost"
+  | "cannotBlock"
+  | "sharesBytes"
+  | "emulatesUndefined";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -72,25 +85,28 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
 export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts>> = {
   present: true,
   functions: true,
-  regexpSymbolMethods: new Set(REGEXP_SYMBOL_METHODS.map(({ name }) => name)),
+  reachableSymbols: WELL_KNOWN_SYMBOLS,
   iteratorKey: true,
   holdsIterators: true,
   reachesIterator: true,
   storesIntoIterators: true,
-  symbolKeys: new Set(Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]),
+  symbolKeys: WELL_KNOWN_SYMBOLS,
   delegatesYield: true,
   derivedClasses: true,
   rawJson: true,
   schedulesAgents: true,
   tracksRejections: true,
+  tracksPromiseHooks: true,
   carriesAsyncContext: true,
   mathOwnProperties: true,
   mutableObjectStatics: true,
   globalObject: true,
+  weakCollections: true,
   globalNames: true,
   argumentsObjects: true,
   argumentLists: true,
   listsOwnKeys: true,
+  readsListedNames: true,
   queriesOwnKeys: true,
   readsDescriptors: true,
   realmFamilies: new Set(Object.keys(FAMILIES) as RealmFamily[]),
@@ -104,6 +120,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
     ...NATIVE_STRING_STATICS,
     ERROR_STACK,
     ERROR_CAPTURE_STACK_TRACE,
+    ERROR_PREPARE_STACK_TRACE,
   ]),
   newTargetConstructors: new Set(VALUE_CONSTRUCTORS.filter(isNamedConstructor)),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
@@ -112,7 +129,10 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   createsFromPrototype: true,
   moduleNamespaces: true,
   setsPrototypeOf: true,
+  linksFresh: true,
   recompilesRegExp: true,
   resizableBuffers: true,
+  spellsDecomposed: true,
+  immutableBuffers: true,
   onlyRegExpPatterns: false,
 };

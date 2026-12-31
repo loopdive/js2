@@ -16,18 +16,9 @@ for (const strict of [false, true]) {
         `${strict ? '"use strict";' : ""}${initialization}
 if (value !== null) throw "null identity lost";
 if (value === undefined) throw "null became undefined";`,
-        {
-          fileName: "dynamic-null.js",
-          allowJs: true,
-          target: "standalone",
-          trackIrOutcomes: true,
-          deferTopLevelInit: true,
-        },
+        { fileName: "dynamic-null.js", allowJs: true, target: "standalone", deferTopLevelInit: true },
       );
       expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-      expect(result.irPostClaimErrors).toEqual([]);
-      const init = result.irOutcomes?.find((o) => o.displayName === "<module-init>");
-      expect(init?.irBodyEmitted, JSON.stringify(init)).toBe(true);
       const module = await WebAssembly.compile(result.binary);
       expect(WebAssembly.Module.imports(module)).toEqual([]);
       const instance = await WebAssembly.instantiate(module, {});

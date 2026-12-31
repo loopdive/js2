@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { namedKey, typeErrorValue, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
@@ -24,6 +24,7 @@ interface PropertySentence {
 /** An access's TypeError. `name` is the property's: a constant, or a carrier that holds a string. */
 export interface PropertyError extends PropertySentence {
   readonly name: string | IrValueId;
+  readonly receiver?: { readonly value: IrValueId; readonly describe: Arm };
 }
 
 /** The sentence before and after the property's name. */
@@ -31,7 +32,7 @@ const SENTENCES: Readonly<Record<FailedAccess, (kind: CarrierKind) => readonly [
   read: (kind) => [`Cannot read properties of ${kind} (reading '`, "')"],
   set: (kind) => [`Cannot set properties of ${kind} (setting '`, "')"],
   assign: (kind) => ["Cannot assign to read only property '", `' of ${kind}`],
-  delete: (kind) => ["Cannot delete property '", `' of ${kind}`],
+  delete: (kind) => ["Cannot delete property '", kind === "object" ? "' of " : `' of ${kind}`],
   create: (kind) => ["Cannot create property '", `' on ${kind}`],
 };
 
@@ -51,10 +52,14 @@ export function propertyErrorOfHelper(symbol: string): PropertySentence | undefi
 /** The shared function a helper symbol of this module names, if it names one. */
 export function sharedPropertyError(symbol: string): SharedFunction | undefined {
   const sentence = propertyErrorOfHelper(symbol);
-  return sentence && { name: `__property_error:${sentence.access}:${sentence.kind}`, parameters: ["name"] };
+  if (!sentence) return undefined;
+  const { access, kind } = sentence;
+  const parameters = access === "delete" && kind === "object" ? ["name", "receiver"] : ["name"];
+  return { name: `__property_error:${access}:${kind}`, parameters };
 }
 
-export interface PropertyErrorBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "framed" | "intrinsic"> {
+export interface PropertyErrorBuilders
+  extends RealmErrorBuilders, Pick<ChainBuilders, "concat" | "framed" | "intrinsic"> {
   /** Whether the program's shared functions make these TypeErrors; else each site does. */
   readonly sharedPropertyErrors: boolean;
 }
@@ -66,12 +71,16 @@ export function propertyErrorValue(
   { access, kind }: PropertySentence,
   name: IrValueId,
   result: IrValueId,
+  describe?: Arm,
 ): IrInstr[] {
   const [text, message] = [b.fresh(), b.fresh()];
   const [before, after] = SENTENCES[access](kind);
+  const prefix = describe ? b.fresh() : message;
+  const suffix = describe ? b.fresh() : message;
   return [
     b.intrinsic(instr, "js.value.as_string", [name], text),
-    ...b.framed(before, text, after, message),
+    ...b.framed(before, text, after, prefix),
+    ...(describe ? [...describe(suffix), b.concat(prefix, suffix, message)] : []),
     ...typeErrorValue(b, message, result),
   ];
 }
@@ -87,8 +96,8 @@ export function throwPropertyError(b: PropertyErrorBuilders, instr: IrInstr, err
   return [
     ...name.instrs,
     ...(b.sharedPropertyErrors
-      ? [sharedCall(instr, helper, [name.key], value, CARRIER)]
-      : propertyErrorValue(b, instr, error, name.key, value)),
+      ? [sharedCall(instr, helper, error.receiver ? [name.key, error.receiver.value] : [name.key], value, CARRIER)]
+      : propertyErrorValue(b, instr, error, name.key, value, error.receiver?.describe)),
     { kind: "throw", value, result: null, resultType: null },
   ];
 }

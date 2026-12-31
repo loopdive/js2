@@ -29,12 +29,7 @@ import {
   reserveNativeValueResources,
   fillNativeValueResources,
 } from "../../src/backend/wasmgc/resources/native-values.js";
-import {
-  reserveNativeInvocationResources,
-  nativeInvocationGetterDispatch,
-  fillNativeInvocationResources,
-  requireCompletedNativeInvocation,
-} from "../../src/backend/wasmgc/resources/native-invocation.js";
+import { reserveNativeInvocationResources } from "../../src/backend/wasmgc/resources/native-invocation.js";
 import {
   beginNativeSourceClosureEmission,
   bindNativeSourceClosureUnits,
@@ -45,9 +40,7 @@ import {
 } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
-import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
-import { emitBinary } from "../../src/emit/binary.js";
+import type { ValType } from "../../src/wasm/model/instructions.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
 import {
   preparedNativeStringResolver,
@@ -253,54 +246,4 @@ export function fillActualGetterUnits(f: GetterInvocationFixture, strings?: Nati
     fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, unitResolver, f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
-}
-
-/** Source-body dispatch control. Full ordinary-object Get is separately composed by its real owner. */
-export function getterInvocationRuntime(f: GetterInvocationFixture) {
-  const method = nativeInvocationGetterDispatch(f.tx, f.pack, f.access);
-  const getter = f.invocation.getterUses[0]!;
-  const shape = f.sourceOwner.types.shapes.find((row) => row.id === getter.shapeId)!;
-  const captureTypes = f.source.shapes.find((row) => row.id === getter.shapeId)!.captures;
-  if (captureTypes.length !== 1 || captureTypes[0]?.kind !== "val" || captureTypes[0].val.kind !== "f64")
-    throw new Error("control requires the actual one-f64 captured source getter");
-  const make = f.tx.reserveFunction("getter-test:make", "make", {
-    params: [{ kind: "f64" }],
-    results: [{ kind: "externref" }],
-  });
-  const run = f.tx.reserveFunction("getter-test:run", "run", {
-    params: [{ kind: "externref" }, { kind: "externref" }],
-    results: [{ kind: "f64" }],
-  });
-  const callables = freezeGetterInvocation(f);
-  fillGetterInvocationDependencies(f);
-  fillNativeInvocationResources(f.tx, f.pack, callables, f.exception);
-  fillActualGetterUnits(f);
-  const emitter = new NeutralEmitter(getterResolver(f)),
-    body: Instr[] = [];
-  emitter.emitFuncRef(f.slots.get(getter.liftedUnitId)!.handle, body);
-  emitter.emitClosureArityOperand(0, body);
-  body.push({ op: "local.get", index: 0 });
-  emitter.emitClosureNew(shape.lowering, 1, body);
-  emitter.emitToExternref(body);
-  f.tx.fillFunction(make, { locals: [], body });
-  f.tx.fillFunction(run, {
-    locals: [],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: method.handle },
-      { op: "call", funcIdx: f.values.functions.unboxNumber.handle },
-    ],
-  });
-  requireCompletedNativeInvocation(f.tx, f.pack);
-  for (const [name, token] of Object.entries({ make, run }))
-    f.tx.defineExport("getter-test:export:" + name, name, token);
-  f.tx.seal();
-  const compiled = new WebAssembly.Module(emitBinary(f.module) as BufferSource);
-  if (WebAssembly.Module.imports(compiled).length)
-    throw new Error("getter dispatch control unexpectedly imports a provider");
-  return new WebAssembly.Instance(compiled).exports as unknown as {
-    make(capture: number): unknown;
-    run(receiver: unknown, getter: unknown): number;
-  };
 }

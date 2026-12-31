@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-25T22:36:57.502Z",
+  "timestamp": "2026-12-31T09:37:44.833Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -24,13 +24,13 @@
       "jsSizeRaw": 149,
       "jsSizeGzip": 111,
       "wasmSizeRaw": 753,
-      "wasmSizeGzip": 208,
+      "wasmSizeGzip": 207,
       "hostJsGzip": 0,
-      "wasmTotalGzip": 208,
+      "wasmTotalGzip": 207,
       "jsParseMs": 0.001,
       "jsParseBatchSize": 4096,
       "wasmCompileMs": 0.0017,
-      "wasmCompileBatchSize": 1770,
+      "wasmCompileBatchSize": 2797,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0017
@@ -47,10 +47,10 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.001,
-      "jsParseBatchSize": 4096,
+      "jsParseMs": 0.0014,
+      "jsParseBatchSize": 2656,
       "wasmCompileMs": 0.0015,
-      "wasmCompileBatchSize": 3451,
+      "wasmCompileBatchSize": 3336,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0015
@@ -63,17 +63,17 @@
       "wasmOptimizeLevel": 4,
       "jsSizeRaw": 140,
       "jsSizeGzip": 126,
-      "wasmSizeRaw": 1255,
-      "wasmSizeGzip": 688,
+      "wasmSizeRaw": 1370,
+      "wasmSizeGzip": 702,
       "hostJsGzip": 0,
-      "wasmTotalGzip": 688,
+      "wasmTotalGzip": 702,
       "jsParseMs": 0.001,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0045,
-      "wasmCompileBatchSize": 1119,
+      "wasmCompileMs": 0.0044,
+      "wasmCompileBatchSize": 1121,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0045
+      "wasmTotalMs": 0.0044
     },
     {
       "name": "array",
@@ -88,9 +88,9 @@
       "hostJsGzip": 0,
       "wasmTotalGzip": 139,
       "jsParseMs": 0.001,
-      "jsParseBatchSize": 4096,
+      "jsParseBatchSize": 3124,
       "wasmCompileMs": 0.0017,
-      "wasmCompileBatchSize": 2971,
+      "wasmCompileBatchSize": 2982,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
       "wasmTotalMs": 0.0017

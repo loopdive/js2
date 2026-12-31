@@ -36,7 +36,7 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 const ESCAPE_SRC = `// @ts-nocheck
 var defaults = { ecmaVersion: 5, sourceType: "script" };
@@ -80,10 +80,10 @@ async function runHost(source: string, arg: number, fn: string): Promise<unknown
   const result = await compile(source);
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   imports.setInstance?.(instance);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn](arg);
 }
 
 describe("#2944 poisoned $Object escape discipline (host)", () => {
@@ -105,6 +105,6 @@ describe("#2944 poisoned $Object escape discipline (host)", () => {
     // Instantiates with EMPTY imports — a leaked host import fails here. The
     // standalone RUNTIME still has the pre-existing (separate) escape gap, so
     // we do not call test() — #2944 leaves standalone bytes untouched.
-    await WebAssembly.instantiate(r.binary, {});
+    await WebAssembly.instantiate(r.binary, r.importObject);
   });
 });

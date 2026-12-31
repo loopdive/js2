@@ -4,10 +4,8 @@
 // GitHub skips a job whose `needs` did not all succeed unless its `if:` holds a
 // status function (always(), !cancelled(), success(), failure()). It also
 // propagates a skipped ancestor THROUGH an always() job into its dependants
-// (the #3611 hazard, documented at `promote-baseline`). The #7551 routing
-// changes which events run which jobs — `changes` does not run on schedule, the
-// legacy matrix now runs on schedule — so a job that was fine per-merge could be
-// skipped, green, on the scheduled run. That is exactly how the scheduled full-corpus
+// (the #3611 hazard, documented in the workflow). `changes` does not run on schedule, so a job
+// that is fine per-merge can be skipped, green, on the scheduled run. That is exactly how the scheduled full-corpus
 // IR measurement would have stopped running.
 //
 // This models every event: each job's `if:` is evaluated three-valued (true /
@@ -35,15 +33,6 @@ type Event = (typeof EVENTS)[number];
 /** (#7917) A PR's head repository: this repository, or the team fork (a third of the open queue). */
 const HEAD_REPOS = ["loopdive/js2", "ttraenkler/js2"] as const;
 type HeadRepo = (typeof HEAD_REPOS)[number];
-
-/**
- * Jobs whose ancestors are skipped only together with the job itself, through
- * a correlated condition the three-valued model cannot see. Each needs a reason.
- */
-const CORRELATED: Record<string, string> = {
-  "test262-standalone-linked":
-    "dispatch-only and gated on inputs.standalone_linked, the same input that gates its only conditional ancestor (standalone-harness-provider); every other ancestor runs on dispatch",
-};
 
 interface Job {
   name: string;
@@ -229,7 +218,7 @@ function violations(jobs: Job[], event: Event): string[] {
   const states = runStates(jobs, event);
   const out: string[] = [];
   for (const job of jobs) {
-    if (states.get(job.name) === "skipped" || STATUS_FUNCTION.test(job.condition) || CORRELATED[job.name]) continue;
+    if (states.get(job.name) === "skipped" || STATUS_FUNCTION.test(job.condition)) continue;
     const skippable = [...ancestors(jobs, job.name)].filter((a) => states.get(a) !== "run");
     if (skippable.length > 0) out.push(`${job.name} (may-skip ancestors: ${skippable.join(", ")})`);
   }
@@ -251,6 +240,7 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(jobs.find((j) => j.name === "merge-ir-measurement")!.needs).toEqual([
       "compiler-path-measurement-plan",
       "test262-ir-measurement-shard",
+      "compile-realm-library",
     ]);
   });
 
@@ -260,10 +250,10 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     });
   }
 
-  it("the daily run reaches the full IR measurement and the legacy matrix", () => {
+  it("the daily run reaches the full IR measurement and its check", () => {
     const states = runStates(jobs, "schedule");
     expect(states.get("changes")).toBe("skipped");
-    for (const job of ["test262-ir-measurement-shard", "merge-ir-measurement", "test262-shard", "merge-report"])
+    for (const job of ["test262-ir-measurement-shard", "merge-ir-measurement", "check-full-measurement"])
       expect(states.get(job), job).not.toBe("skipped");
   });
 
@@ -271,10 +261,13 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
     expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
   });
 
-  it("the queue's IR shards do not wait for the Temporal library (#9413)", () => {
-    for (const event of ["merge_group", "push"] as const)
-      expect(runStates(jobs, event).get("compile-realm-library"), event).toBe("skipped");
-    expect(runStates(jobs, "schedule").get("compile-realm-library")).toBe("run");
+  it("queue and daily shards can use Temporal and still run if its build fails (#9413, #10335)", () => {
+    for (const event of ["merge_group", "push", "schedule"] as const) {
+      expect(runStates(jobs, event).get("compile-realm-library"), event).not.toBe("skipped");
+      const failed = runStates(jobs, event, new Set(["compile-realm-library"]));
+      expect(failed.get("test262-ir-measurement-shard"), event).not.toBe("skipped");
+      expect(failed.get("merge-ir-measurement"), event).not.toBe("skipped");
+    }
   });
 
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {
@@ -404,9 +397,10 @@ describe("#7558 required contexts: slim pull request, full merge queue", () => {
     }
   });
 
-  it("pull_request: nothing else in ci.yml runs", () => {
+  it("pull_request: ci.yml runs only the changed root tests (#9619)", () => {
     const states = runStates(parseJobs(read("ci.yml")), "pull_request");
-    expect([...states].filter(([, s]) => s !== "skipped")).toEqual([]);
+    // "maybe": not for a draft.
+    expect([...states].filter(([, s]) => s !== "skipped")).toEqual([["quality-lane", "maybe"]]);
   });
 
   it("the model has teeth: a PR-only quality condition is flagged in the merge queue", () => {
@@ -445,7 +439,11 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   const quality = jobs.find((j) => j.name === "quality")!;
   const parts = jobs.filter((j) => j.name.startsWith("quality-")).map((j) => j.name);
   const lanesJob = jobText(ci, "quality-lane");
-  const lanes = [...lanesJob.matchAll(/^ {10}- (?:\{ )?lane: ([a-z-]+)/gm)].map((m) => m[1]!);
+  /** The two matrices of `include`: a pull request's, then every other event's. */
+  const [prMatrix, queueMatrix] = [...lanesJob.matchAll(/^ {10}'(\[.*\])'/gm)].map(
+    (m) => JSON.parse(m[1]!) as { lane: string; shard?: string }[],
+  ) as [{ lane: string; shard?: string }[], { lane: string; shard?: string }[]];
+  const lanes = [...new Set(queueMatrix.map((entry) => entry.lane))];
   const verdict = stepScript(jobText(ci, "quality"), "Every quality lane succeeded");
   const judge = (result: string) =>
     spawnSync("bash", ["-c", verdict], { env: { ...process.env, LANES: result }, encoding: "utf8" }).status;
@@ -463,10 +461,11 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
     for (const result of ["failure", "cancelled", "skipped", ""]) expect(judge(result), result).toBe(1);
   });
 
-  it("merge_group: quality still runs after its lanes failed; pull_request: both are skipped", () => {
+  it("merge_group: quality still runs after its lanes failed; pull_request: it is skipped", () => {
     expect(runStates(jobs, "merge_group", new Set(["quality-lane"])).get("quality")).toBe("run");
     const pr = runStates(jobs, "pull_request");
-    expect([pr.get("quality-lane"), pr.get("quality")]).toEqual(["skipped", "skipped"]);
+    // "maybe": the lanes run unless the PR is a draft (#9619).
+    expect([pr.get("quality-lane"), pr.get("quality")]).toEqual(["maybe", "skipped"]);
   });
 
   it("queue quality failures prevent the long root suite without suppressing main diagnostics", () => {
@@ -485,7 +484,9 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
   });
 
   it("every gate step names a lane that exists, and every lane runs a gate", () => {
-    expect(new Set(lanes)).toEqual(new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed"]));
+    expect(new Set(lanes)).toEqual(
+      new Set(["lint", "ir", "guards", "ratchets", "root-tests", "speed", "npm", "library", "library-tests"]),
+    );
     // A step gated on a misspelt lane would never run anywhere, silently.
     for (const [, lane] of lanesJob.matchAll(/matrix\.lane [!=]= '([a-z-]+)'/g)) expect(lanes).toContain(lane);
     for (const lane of lanes) expect(lanesJob, lane).toContain(`matrix.lane == '${lane}'`);
@@ -499,7 +500,9 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
 
   it("the root-test shards partition the selection", () => {
     const program = /awk -v shard="\$SHARD" '([^']+)'/.exec(lanesJob)![1]!;
-    const shards = [...lanesJob.matchAll(/lane: root-tests, shard: (\d+\/\d+)/g)].map((m) => m[1]!);
+    const rootTests = queueMatrix.filter((entry) => entry.lane === "root-tests");
+    expect(prMatrix).toEqual(rootTests); // (#9619) all of them, and nothing else
+    const shards = rootTests.map((entry) => entry.shard!);
     expect(shards).toEqual(["1/3", "2/3", "3/3"]);
     const list = join(mkdtempSync(join(tmpdir(), "issue-7563-")), "selection.txt");
     const files = Array.from({ length: 10 }, (_, i) => `tests/f${i}.test.ts`);

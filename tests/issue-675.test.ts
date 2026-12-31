@@ -6,16 +6,15 @@
  */
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(src: string): Promise<any> {
   const r = await compile(src, { fileName: "test.ts" });
   if (!r.success) {
     throw new Error(`Compilation failed: ${r.errors[0]?.message}`);
   }
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  return instance.exports;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return wrapCompiledExports(r, instance);
 }
 
 describe("Issue #675: Dynamic import()", () => {

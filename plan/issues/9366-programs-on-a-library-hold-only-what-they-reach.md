@@ -60,7 +60,7 @@ Spreading or listing an object is no such use, because the realm's built-ins are
 the text does not spell is one, because that can change it.
 
 The library's own text counts too. The console library reads properties by computed keys and calls none of what it finds, so
-`compileOnConsole` asks for the small form (`onlyReached`). For every other library nothing is left out.
+`imageOf` (`src/compiler/library-image.ts`) asks for the small form (`onlyReached`). For every other library nothing is left out.
 
 **Quality.** The passes and the emitter are reused; the reference walk is the instruction walk validation uses.
 

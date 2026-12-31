@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 const H = "function h() { return 1; }";
 const HK = `${H} function k() { return 2; }`;
@@ -103,10 +103,9 @@ async function runOrdinary(ext: "js" | "ts", declarations: string, body: string,
   });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
   const built = buildImports(result.imports, {}, result.stringPool);
-  const imports = target === "standalone" ? {} : built;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return (instance.exports.g as () => unknown)();
+  return (wrapCompiledExports(result, instance).g as () => unknown)();
 }
 
 describe.each(["standalone"] as const)("#7456 — reassigned function declarations and script vars (%s)", (target) => {

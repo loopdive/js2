@@ -12,10 +12,9 @@
  *     only Math/JSON/Reflect); it now also keeps expandos on builtin
  *     constructor carriers, except their own static surface.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-import { isBuiltinNamespaceExpandoWriteTarget } from "../src/codegen/builtin-write-keeps.js";
 import { compile } from "../src/index.js";
-import { ts } from "../src/ts-api.js";
 
 async function runStandalone(source: string): Promise<unknown> {
   const result = await compile(source, {
@@ -28,8 +27,8 @@ async function runStandalone(source: string): Promise<unknown> {
     true,
   );
   expect(result.imports ?? [], "must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { main: () => unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main: () => unknown }).main();
 }
 
 const EXTEND = `
@@ -155,54 +154,5 @@ describe("#1472 standalone expando methods on builtin carriers", () => {
       await runStandalone(`
         export function main() { return Object.keys({ a: 1, b: 2 }).length; }`),
     ).toBe(2);
-  });
-
-  it("negative control: Buffer stays a ReferenceError in a host-free module", async () => {
-    // node (no Buffer global in a host-free realm): ReferenceError
-    expect(
-      await runStandalone(`
-        export function main() {
-          try { Buffer.isBuffer(1); } catch (e) { return e instanceof ReferenceError ? 1 : 0; }
-          return -1;
-        }`),
-    ).toBe(1);
-  });
-});
-
-describe("#1472 keep predicate scope for constructor carriers", () => {
-  const EMPTY: ReadonlySet<string> = new Set<string>();
-  const ctx = { moduleGlobals: EMPTY, topLevelFunctionNames: EMPTY, classSet: EMPTY };
-
-  function lhsOf(code: string): ts.Expression {
-    const sf = ts.createSourceFile("t.ts", code, ts.ScriptTarget.ESNext, true);
-    const stmt = sf.statements[0] as ts.ExpressionStatement;
-    return (stmt.expression as ts.BinaryExpression).left;
-  }
-
-  it.each([
-    ["Object.extend = f;", true],
-    ['Object["extend"] = f;', true],
-    ["Array.zz = f;", true],
-    ["Function.zz = f;", true],
-    ["TypeError.thrower = f;", true],
-    // own static surface — stays dropped
-    ["Object.keys = f;", false],
-    ["Array.isArray = f;", false],
-    ["Number.MAX_VALUE = 1;", false],
-    ["Symbol.iterator = 1;", false],
-    ["Object.length = 1;", false],
-    ["Function.name = 1;", false],
-    // whole-prototype replacement belongs to other arms
-    ["Object.prototype = {};", false],
-    // typed arrays are not in the carrier set
-    ["Uint8Array.zz = f;", false],
-    ["Object[k] = f;", false],
-  ])("%s → %s", (code, want) => {
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf(code), ctx)).toBe(want);
-  });
-
-  it("declines when a user binding shadows the constructor", () => {
-    const shadowed = { moduleGlobals: new Set(["Object"]), topLevelFunctionNames: EMPTY, classSet: EMPTY };
-    expect(isBuiltinNamespaceExpandoWriteTarget(lhsOf("Object.extend = f;"), shadowed)).toBe(false);
   });
 });

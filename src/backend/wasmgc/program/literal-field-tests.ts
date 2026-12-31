@@ -9,6 +9,8 @@ import {
   localSlotTable,
   i32Const as n,
   ifEmpty,
+  miss,
+  eqz,
   nullableRef,
   recordGet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
@@ -16,25 +18,23 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkChildren, walkInstructionMultiplicity } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { extendOwnDataRow } from "../startup/own-data-rows.js";
 import { boundRead } from "./receiver-written-values.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { guardCompactFieldAbsence, scanOwnRecordKeys } from "./compact-record-access.js";
-import { loadValue, type RecordLayout } from "./compact-record-storage.js";
+import { readCompactPredicate, type CompactFields } from "./compact-record-access.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const miss: NeutralInstr = { op: "br_if", depth: 0 };
-const eqz: NeutralInstr = { op: "i32.eqz" };
 const ret: NeutralInstr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
-type CompactFields = { layout: RecordLayout; absent: number };
 
 export function checkedMap(
   { object, state }: NativeReceiverSlots,
@@ -42,7 +42,7 @@ export function checkedMap(
   map: number,
   ordinaryOnly = false,
   realmChecked = false,
-  decline = miss,
+  decline: NeutralInstr = miss,
   missingMap: NeutralInstr[] = [decline],
 ): NeutralInstr[] {
   const flagMask: NeutralInstr[] = ordinaryOnly ? [] : [n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
@@ -74,32 +74,48 @@ export function checkedMap(
   ];
 }
 
-/** For a checked map and a hashed key, return only an exact slot. The caller
- * must still reject tombstones and apply its own descriptor-kind policy. */
-export function hintedPropertyCell(
-  { propMap, propEntry, hashedString }: NativeReceiverSlots,
+/** Leave on an empty bucket, otherwise report whether this is a collision.
+ * A matching cell still needs the caller's descriptor checks. */
+export function propertyCollision(
+  { propMap, propEntry }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr,
+  index: NeutralInstr[],
 ): NeutralInstr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    ...index,
     { op: "sequence.get", type: propMap },
     tee(at.cell),
     { op: "object.is_null" },
     decline,
     ...buildExactObjectKeyMatch(propEntry, at.cell, key),
     eqz,
-    decline,
   ];
+}
+
+/** Leave unless the slot contains this exact key. */
+export function hintedPropertyCell(
+  slots: NativeReceiverSlots,
+  at: { map: number; cell: number },
+  key: number,
+  decline: NeutralInstr = miss,
+  index = buildObjectHintedIndex(slots.hashedString, key, [
+    get(at.map),
+    { op: "sequence.length" },
+    n(1),
+    { op: "i32.sub" },
+  ]),
+): NeutralInstr[] {
+  return [...propertyCollision(slots, at, key, decline, index), decline];
 }
 
 export function liveField(
   s: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-  decline = miss,
+  decline: NeutralInstr = miss,
 ): NeutralInstr[] {
   const { propEntry } = s;
   return [
@@ -256,8 +272,7 @@ function reader(
       get(1),
       { op: "object.is_null" },
       compactSlow,
-      ...scanOwnRecordKeys(d, owner, 1, (position) => [...loadValue(d, owner, position), { op: "br", depth: 2 }]),
-      ...guardCompactFieldAbsence(d, owner, 1, length, keyHash, compact.absent, 2),
+      ...readCompactPredicate(compact, owner, 1, length, keyHash, 2),
       n(0),
       ret,
     ]);
@@ -323,24 +338,14 @@ function savedConsumer(
 }
 
 // The immediately preceding set dominates its get on every iteration.
-// Count encoded reads, saturating at two visits per shared instruction array.
 function repeatedReads(body: NeutralInstr[]) {
-  const visits = new WeakMap<NeutralInstr[], number>();
-  const pending = [body];
   const seen = new Set<number>();
   const repeated = new Set<number>();
-  while (pending.length) {
-    const ops = pending.pop()!;
-    const count = visits.get(ops) ?? 0;
-    if (count === 2) continue;
-    visits.set(ops, count + 1);
-    for (const op of ops) {
-      walkChildren(op, (child) => pending.push(child));
-      if (op.op !== "local.get") continue;
-      if (seen.has(op.index)) repeated.add(op.index);
-      seen.add(op.index);
-    }
-  }
+  walkInstructionMultiplicity([body], (op) => {
+    if (op.op !== "local.get") return;
+    if (seen.has(op.index)) repeated.add(op.index);
+    seen.add(op.index);
+  });
   return repeated;
 }
 
@@ -379,12 +384,9 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
     op?.op === "object.is_null" ||
     (op?.op === "object.is" && op.type === SMALL_INTEGER) ||
     (test.isNumber !== undefined && match(op, test.isNumber));
+  const readsFields = callersOf(mod, [fused]);
   const functions = mod.functions.map((fn) => {
-    let hasRead = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (match(op, fused)) hasRead = true;
-    });
-    if (!hasRead) return fn;
+    if (!readsFields(fn.body)) return fn;
     let changed = false;
     let repeated: Set<number> | undefined;
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
@@ -412,6 +414,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
           const consume = throughLocal || truth(store);
           if (
             (consume || valueTest(ops[i + 3]) || savedConsumer(ops, i + 3, valueTest, undefinedTest)) &&
+            (!consume || !compact?.unique || compact.unique.has(op.index)) &&
             !forcesMiss()
           ) {
             const target = consume ? (predicate ??= add(true)) : (value ??= add(false));
@@ -475,18 +478,17 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   slots: NativeReceiverSlots,
   binder: number,
   predicate: number | undefined,
+  reader?: number,
 ): M {
   const test = slots.fieldTest;
   if (!test || predicate === undefined) return mod;
   const match = directCallMatcher(mod);
+  const testsFields = callersOf(mod, [predicate, reader]);
+  const values = new Map<number, Set<number>>();
   const roots = new Map<number, Set<number>>();
   const candidates = new Map<number, Map<NeutralInstr[], Map<number, number>>>();
   for (const [id, fn] of mod.functions.entries()) {
-    let possible = false;
-    walkInstructionDag(fn.body, (op) => {
-      if (match(op, predicate)) possible = true;
-    });
-    if (!possible) continue;
+    if (!testsFields(fn.body)) continue;
     const pending = [fn.body],
       seen = new Set<NeutralInstr[]>();
     while (pending.length) {
@@ -495,7 +497,8 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
       seen.add(ops);
       for (const [i, op] of ops.entries()) {
         walkChildren(op, (children) => pending.push(children));
-        if (!match(op, predicate) || i < 8) continue;
+        const value = reader !== undefined && match(op, reader);
+        if ((!value && !match(op, predicate)) || i < 8) continue;
         const read = rootedFieldRead(ops, i - 5, slots, (op) => match(op, binder));
         const [save, base, key, cast, site] = ops.slice(i - 5, i);
         if (
@@ -511,8 +514,9 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
           site?.op !== "i32.const"
         )
           continue;
-        let keys = roots.get(read.key);
-        if (!keys) roots.set(read.key, (keys = new Set()));
+        const index = value ? values : roots;
+        let keys = index.get(read.key);
+        if (!keys) index.set(read.key, (keys = new Set()));
         keys.add(key.index);
         let sites = candidates.get(id);
         if (!sites) candidates.set(id, (sites = new Map()));
@@ -529,6 +533,8 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
   const undef = immutableUndefined(mod, slots);
   // One scratch set per caller and a bounded number of expanded sites.
   let budget = 12;
+  const extra = [...roots.get(root)!, ...(values.get(root) ?? [])].slice(0, budget);
+  const row = extendOwnDataRow(mod, slots.object, slots.propEntry, extra);
   for (const [id, sites] of candidates) {
     if (!budget) break;
     const fn = mod.functions[id]!,
@@ -555,25 +561,64 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
         }
         const base = ops[i - 4]!;
         if (base.op !== "local.get") throw new Error("Missing bound field base");
+        const leaf = ops[i - 3]!;
+        if (leaf.op !== "global.get") throw new Error("Missing bound field key");
+        const field = row?.columns.get(leaf.index);
+        const truth = match(op, predicate!);
+        if (!truth && field === undefined) {
+          out.push(op);
+          continue;
+        }
         budget--;
         const original = out.splice(-4);
-        // Keep the rooted Get outside this block. Only the original leaf
-        // reader may execute JS on miss. A collision, accessor, tombstone or
-        // lazy compact record all fall back with the original diagnostic.
-        out.push({
-          op: "block",
-          blockType: { kind: "val", type: i32 },
-          body: [
-            {
-              op: "block",
-              blockType: { kind: "empty" },
-              body: [
+        const read: NeutralInstr[] =
+          row && field !== undefined
+            ? [
+                get(base.index),
+                { op: "object.is", type: row.type },
+                eqz,
+                miss,
+                { op: "global.get", index: slots.state },
+                n(BUILTIN_REALM_INITIALIZED),
+                { op: "i32.ne" },
+                miss,
+                get(base.index),
+                { op: "object.as", type: row.type },
+                recordGet(slots.object, OBJECT_FIELD.flags),
+                miss,
+                get(base.index),
+                { op: "object.as", type: row.type },
+                recordGet(row.type, field),
+                tee(at.cell),
+                { op: "object.is_null" },
+                miss,
+                ...maskOwnDataEntryFlags(slots.propEntry, at.cell),
+                miss,
+                get(at.cell),
+                recordGet(slots.propEntry, PROP_ENTRY_FIELD.value),
+              ]
+            : [
                 ...checkedMap(slots, base.index, at.map),
                 original[1]!,
                 original[2]!,
                 set(at.key),
                 ...liveField(slots, at, at.key),
-                ...fieldTruth(test!, at.value, undef, (depth) => ({ op: "br", depth: depth + 1 })),
+              ];
+        // Keep the rooted Get outside this block. Only the original leaf
+        // reader may execute JS on miss. A collision, accessor, tombstone or
+        // lazy compact record all fall back with the original diagnostic.
+        out.push({
+          op: "block",
+          blockType: { kind: "val", type: truth ? i32 : anyref },
+          body: [
+            {
+              op: "block",
+              blockType: { kind: "empty" },
+              body: [
+                ...read,
+                ...(truth
+                  ? fieldTruth(test!, at.value, undef, (depth) => ({ op: "br", depth: depth + 1 }))
+                  : [{ op: "br", depth: 1 } as const]),
               ],
             },
             ...original,
@@ -586,5 +631,5 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
     const body = rewrite(fn.body);
     if (before !== budget) functions[id] = { ...fn, body, locals: [...fn.locals, ...locals] };
   }
-  return { ...mod, functions };
+  return { ...(row?.module ?? mod), functions };
 }

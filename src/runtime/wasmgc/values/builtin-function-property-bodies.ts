@@ -36,9 +36,11 @@ import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 /**
  * What tells an own miss of a constructor held in part: (#9158) the own keys the realm left out, where all of its keys
- * are known, so that any other is a miss; else keys it is known to lack.
+ * are known, so that any other is a miss, and their hashes; else keys it is known to lack.
  */
-export type OwnMissKeys<Key> = { readonly leftOut: readonly Key[] } | { readonly lacked: readonly Key[] };
+export type OwnMissKeys<Key> =
+  | { readonly leftOut: readonly Key[]; readonly hashes: readonly number[] }
+  | { readonly lacked: readonly Key[] };
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
   /** (#8162) Whether the program makes a module namespace object. */
@@ -49,6 +51,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly findOwn: FuncHandle;
   readonly stringVirtualOwn?: FuncHandle;
   readonly sameValue: FuncHandle;
+  /** Where the realm holds such an object (`buildHeldInPartMiss`), whether it is known to lack a key. */
+  readonly heldInPartMiss?: FuncHandle;
   /**
    * The prototype and initial string shape of these ordinary, partially materialized realm objects are known; (#8138)
    * `whole`: a row that lists every own key (`NativeRealmIntrinsic.listsEveryOwnKey`) with none hidden, whose stored
@@ -59,6 +63,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
     /** The well-known keys that a miss in the storage proves absent: never there, or stored and deleted since. */
     readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
+    readonly hiddenHashes: readonly number[];
     readonly whole?: true;
   }[];
   /** A key's array index as an i64, or -1. */
@@ -96,7 +101,7 @@ export function entryField(
   return [...nonnull(local), { op: "record.get", type: d.entryTypeIdx, field: fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
-export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
+const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
 type CatalogMark = "identityOnly" | "fixed" | "guarded";
 /** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark` ((#8150) objects only: `guarded`). */
@@ -127,18 +132,29 @@ type EffectiveWriteOperands = Pick<
  * (#7580) The step before a write about to take effect on the storage `storage` pushes (a `$Object`): a function's
  * bag or (#7826) a plain object. On fixed storage (`BUILTIN_FIXED_FLAG`) it aborts: the Prepared path answers its
  * fixed properties without reading them, so no define, [[Set]] or delete may change one, whatever route reached the
- * object. (#8150) It clears the guard mark (`BUILTIN_GUARDED_FLAG`), so the RegExp VM's gate sees the change. Each
- * emitted only where the realm holds such a row. The written key is local 1 in every caller.
+ * object. (#8150) It clears the guard mark ({@link clearGuardMark}). Each emitted only where the realm holds such a
+ * row. The written key is local 1 in every caller. `onHeld`: what stops a write that replaces a built-in others read;
+ * (#9787) not every define does.
  */
-export const beforeEffectiveWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...abortOnHeldGlobalWrite(d, storage),
+export const beforeEffectiveWrite = (
+  d: EffectiveWriteOperands,
+  storage: readonly NeutralInstr[],
+  onHeld: readonly NeutralInstr[] = abortOnHeldGlobalWrite(d, storage),
+): NeutralInstr[] => [
+  ...onHeld,
   ...(holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : []),
-  ...(holdsMarked(d, "guarded")
-    ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "value.from_object" }], BUILTIN_GUARDED_FLAG)
-    : []),
+  ...clearGuardMark(d, storage),
 ];
+/** (#8150) The guard mark (`BUILTIN_GUARDED_FLAG`) taken off the storage `storage` pushes, so that who relies on it asks the table. */
+export const clearGuardMark = (
+  d: Pick<EffectiveWriteOperands, "entries" | "objects" | "objectTypeIdx">,
+  storage: readonly NeutralInstr[],
+): NeutralInstr[] =>
+  holdsMarked(d, "guarded")
+    ? clearObjectFlag(d.objectTypeIdx, [...storage, { op: "value.from_object" }], BUILTIN_GUARDED_FLAG)
+    : [];
 /** `then` where the object `object` pushes (a `$Object`) is the held object in `global`. */
 const whereObjectIs = (
   { objectTypeIdx }: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
@@ -155,12 +171,18 @@ const whereObjectIs = (
 ];
 /**
  * (#8551) The abort of a write that would replace a built-in the global object holds, where some read
- * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object.
+ * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object. `replaces`: turns
+ * whether the key is such a one into whether the write replaces its value too, where not every write does.
  */
-const abortOnHeldGlobalWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] =>
+const abortOnHeldGlobalWrite = (
+  d: EffectiveWriteOperands,
+  storage: readonly NeutralInstr[],
+  replaces: readonly NeutralInstr[] = [],
+): NeutralInstr[] =>
   d.globalObject?.holdsNames
     ? whereObjectIs(d, storage, d.globalObject.object, [
         ...isHeldGlobalKey(d.globalObject, 1),
+        ...replaces,
         { op: "if", blockType: empty, then: abortUnmodelledRow(d, storage) },
       ])
     : [];
@@ -363,6 +385,9 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       body: [
         ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
+        ...(d.heldInPartMiss === undefined
+          ? []
+          : [get(0), get(1), call(d.heldInPartMiss), { op: "br_if", depth: 0 } as const]),
         ...proven,
         ...shapeMiss,
         ...abortUnmodelledRow(d, storage),
@@ -409,12 +434,28 @@ export function buildBuiltinFunctionDefine(
   const bindings = d.moduleBindings === true && kind !== "attributes";
   const [value, word, entry, bits, getter, current] = [2, count - 1, count, count + 1, count + 2, count + 3];
   const local = { value, word, entry, bits, current };
+  const givesValue: NeutralInstr[] = [
+    n(0),
+    { op: "i32.ne" },
+    get(word),
+    { op: "i32.trunc_f64_s" },
+    n(flags.hasValue),
+    { op: "i32.and" },
+    n(0),
+    { op: "i32.ne" },
+    { op: "i32.and" },
+  ];
+  const onHeld = {
+    data: abortOnHeldGlobalWrite(d, bag(d), givesValue),
+    accessor: abortOnHeldGlobalWrite(d, bag(d)),
+    attributes: [],
+  }[kind];
   const adjustDefine = kind === "accessor" ? refuseModuleBindingAccessor : relaxModuleBindingDefine;
   return {
     locals: bindings ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
       ...(bindings ? adjustDefine(d, local, readModuleBinding(d, 0, entry, getter)) : []),
-      ...beforeEffectiveWrite(d, bag(d)),
+      ...beforeEffectiveWrite(d, bag(d), onHeld),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as NeutralInstr] : []),
       get(0),
       call(d.bag),

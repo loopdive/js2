@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import * as legacy from "../src/legacy/ir-bridge/async-prepare.js";
 import * as canonical from "../src/ir/async/async-prepare-ir.js";
 import { verifyIrAsyncPlan } from "../src/ir/async-plan.js";
 import { prepareWholeProgramAsyncFunctions } from "../src/ir/prepared-program/runtime-program-producers.js";
@@ -36,15 +35,6 @@ function source(path: string) {
 
 describe("IR-only async preparation extraction", () => {
   it.each([
-    "prepareSequentialCountedLoopIrFunction",
-    "prepareFinalMainIrFunction",
-    "prepareSuspendingIrFunction",
-    "prepareSingleAwaitIrFunction",
-  ] as const)("compatibility exports the identical %s function object", (name) => {
-    expect(legacy[name]).toBe(canonical[name]);
-  });
-
-  it.each([
     "src/ir/async/async-prepare-ir.ts",
     "src/ir/prepared-program/runtime-program-producers.ts",
     "src/ir/async/async-linear-prepare.ts",
@@ -70,30 +60,6 @@ describe("IR-only async preparation extraction", () => {
       (node) => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.endsWith("/identity.js"),
     );
     expect(oldImports.every((node) => node.importClause?.isTypeOnly)).toBe(true);
-  });
-
-  it("prepares a real single await without changing its owner or inventing runtime attachments", () => {
-    const fn = oneAwaitFunction();
-    const before = structuredClone(fn);
-    const prepared = canonical.prepareSuspendingIrFunction(fn)!;
-    expect(prepared).not.toBeNull();
-    expect(prepared.main.unitId).toBe(fn.unitId);
-    expect(prepared.main.asyncPlan!.states.map((state) => state.terminator.kind)).toEqual(["suspend", "resolve"]);
-    expect(verifyIrAsyncPlan(prepared.main.asyncPlan!)).toEqual([]);
-    expect(prepared.stateFunctions).toHaveLength(1);
-    expect(prepared.provenance).toEqual([
-      {
-        id: createDerivedIrUnitId({ parentId: fn.unitId, role: "ir-async-state", ordinal: 0 }),
-        parentId: fn.unitId,
-        role: "ir-async-state",
-        ordinal: 0,
-      },
-    ]);
-    expect(prepared.stateFunctions[0]!.unitId).toBe(prepared.provenance[0]!.id);
-    expect(prepared.stateFunctions[0]!.blocks[0]!.terminator).toEqual({ kind: "return", values: [asValueId(0)] });
-    expect(prepared.main.asyncRuntime).toBeUndefined();
-    expect(fn).toEqual(before);
-    expect(legacy.prepareSuspendingIrFunction(fn)).toEqual(prepared);
   });
 
   it("preserves generic sequential fallback and both live awaits", () => {
@@ -133,7 +99,20 @@ describe("IR-only async preparation extraction", () => {
     ]);
     expect(verifyIrAsyncPlan(prepared.main.asyncPlan!)).toEqual([]);
     expect(prepared.main.asyncPlan!.states.map((state) => state.body.length)).toEqual([0, 0, 1]);
-    expect(prepared.stateFunctions[0]!.blocks[0]!.instrs).toEqual([two.blocks[0]!.instrs[2]]);
+    // The call names the owner's two await results. The helper numbers its own parameters from zero.
+    const helper = prepared.stateFunctions[0]!;
+    expect(prepared.main.asyncPlan!.states[2]!.body[0]).toMatchObject({
+      kind: "call",
+      target: { binding: { unitId: helper.unitId } },
+      args: [asValueId(1), asValueId(2)],
+      result: asValueId(3),
+    });
+    expect(helper.params.map((param) => param.value)).toEqual([asValueId(0), asValueId(1)]);
+    const block = helper.blocks[0]!;
+    expect(block.instrs).toEqual([
+      { ...two.blocks[0]!.instrs[2], lhs: asValueId(0), rhs: asValueId(1), result: asValueId(2) },
+    ]);
+    expect(block.terminator).toEqual({ kind: "return", values: [asValueId(2)] });
     expect(prepared.main.asyncPlan!.spills.map((spill) => spill.value)).toContain(asValueId(1));
     expect(prepared.provenance.map((record) => record.id)).toEqual([
       createDerivedIrUnitId({ parentId: fn.unitId, role: "ir-async-state", ordinal: 0 }),
@@ -210,25 +189,11 @@ describe("IR-only async preparation extraction", () => {
     expect(result).toMatchObject({ unitId: fn.unitId, location: { sourceId }, code: "verifier-failure" });
   });
 
-  it.each([
-    ["async function f(p: Promise<number>) { const n = await p; return n; }", true],
-    ["function f(p: number) { const n = p; return n; }", false],
-    ["async function f(p: Promise<number>) { const n = await p; return p; }", false],
-    ["async function f(p: Promise<number>) { const n = await p; n; return n; }", false],
-    ["async function* f(p: Promise<number>) { const n = await p; return n; }", false],
-  ] as const)("retains the AST-only predicate for %s", (text, expected) => {
-    const ast = ts.createSourceFile("predicate.ts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-    const fn = ast.statements[0]!;
-    expect(ts.isFunctionDeclaration(fn)).toBe(true);
-    if (!ts.isFunctionDeclaration(fn)) throw new Error("missing fixture declaration");
-    expect(legacy.isSingleAwaitReturnAsyncCandidate(fn)).toBe(expected);
-  });
-
   it("runs nonempty async production with frontend/legacy identity loads actively forbidden", () => {
     const script = `
       import assert from 'node:assert/strict';
       import { registerHooks } from 'node:module';
-      const blocked = ['/src/ts-api.ts', '/src/ir/identity.ts', '/src/ir/from-ast.ts', '/src/legacy/ir-bridge/async-prepare.ts', '/src/ir/passes/gvn.ts'];
+      const blocked = ['/src/ts-api.ts', '/src/ir/identity.ts', '/src/ir/from-ast.ts', '/src/ir/passes/gvn.ts'];
       registerHooks({ resolve(specifier, context, next) {
         const result = next(specifier, context);
         if (blocked.some(path => result.url.endsWith(path)) || result.url.includes('/src/checker/') || result.url.includes('/src/codegen/')) throw Error('blocked source service: ' + result.url);

@@ -4,7 +4,7 @@
  * keeps the realm's console methods in the program, and with them their abort sites, yet prints no object.
  */
 import { EQUALITY_OPERATORS } from "../shared/ambient-intrinsics.js";
-import { CONSOLE_METHOD_NAMES } from "../shared/contracts/console-output.js";
+import { CONSOLE_METHOD_NAMES, holdsFormatDirective } from "../shared/contracts/console-output.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -12,8 +12,11 @@ import { ts } from "../ts-api.js";
  * proof (`JSON.parse(text) as number`): a program that breaks it keeps the realm's abort, and never prints wrong text.
  */
 export function mayPrintObjects(sources: readonly ts.SourceFile[], checker: ts.TypeChecker): boolean {
+  let spelled: boolean | undefined;
+  const spellsDirective = (): boolean =>
+    (spelled ??= sources.some((source) => !source.isDeclarationFile && holdsDirective(source)));
   const mayPrint = (node: ts.Node): boolean =>
-    namesConsole(node) ? !printsPrimitives(node, checker) : (ts.forEachChild(node, mayPrint) ?? false);
+    namesConsole(node) ? !printsPrimitives(node, checker, spellsDirective) : (ts.forEachChild(node, mayPrint) ?? false);
   return sources.some(mayPrint);
 }
 
@@ -34,22 +37,52 @@ export function printObjects(sources: readonly ts.SourceFile[], checker: ts.Type
 const namesConsole = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
   (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "console";
 
-function printsPrimitives(name: ts.Expression, checker: ts.TypeChecker): boolean {
+/** Whether a literal in the code below `node` spells a directive of a format string. */
+const holdsDirective = (node: ts.Node): boolean =>
+  ts.isLiteralExpression(node) || ts.isTemplateLiteralToken(node)
+    ? holdsFormatDirective(node.text)
+    : (ts.forEachChild(node, holdsDirective) ?? false);
+
+/**
+ * Whether the first of several arguments can be a format string. A type tells that a value is a string, not which, so
+ * a text from elsewhere can be one if the program spells a directive anywhere.
+ */
+const mayBeFormat = (first: ts.Expression, checker: ts.TypeChecker, spellsDirective: () => boolean): boolean =>
+  ts.isStringLiteralLike(first)
+    ? holdsFormatDirective(first.text)
+    : mayHoldPercent(first, checker) && spellsDirective();
+
+/** Whether the text of `value` can hold a `%`: `took ${ms} ms` and `"n is " + n` with numbers can't. */
+function mayHoldPercent(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (ts.isStringLiteralLike(value)) return value.text.includes("%");
+  if (ts.isTypeOfExpression(value) || checker.getTypeAtLocation(value).flags & NO_TEXT) return false;
+  if (ts.isParenthesizedExpression(value)) return mayHoldPercent(value.expression, checker);
+  if (ts.isTemplateExpression(value)) {
+    return (
+      value.head.text.includes("%") ||
+      value.templateSpans.some((span) => span.literal.text.includes("%") || mayHoldPercent(span.expression, checker))
+    );
+  }
+  if (!ts.isBinaryExpression(value) || value.operatorToken.kind !== ts.SyntaxKind.PlusToken) return true;
+  return mayHoldPercent(value.left, checker) || mayHoldPercent(value.right, checker);
+}
+
+function printsPrimitives(name: ts.Expression, checker: ts.TypeChecker, spellsDirective: () => boolean): boolean {
   if (isTested(name)) return true;
   const method = name.parent;
   if (!ts.isPropertyAccessExpression(method) || method.expression !== name) return false;
-  if (!CONSOLE_METHOD_NAMES.has(method.name.text) || isTested(method)) return true;
+  const assertion = method.name.text === "assert";
+  if ((!assertion && !CONSOLE_METHOD_NAMES.has(method.name.text)) || isTested(method)) return true;
   const call = method.parent;
   if (!ts.isCallExpression(call) || call.expression !== method) return false;
-  const [first, ...rest] = call.arguments;
+  // assert consumes its condition before forwarding the remaining arguments to warn.
+  if (assertion && call.arguments.length && ts.isSpreadElement(call.arguments[0])) return false;
+  const printed = assertion ? call.arguments.slice(1) : call.arguments;
+  const [first, ...rest] = printed;
   if (first === undefined) return true;
-  const formats = rest.length > 0 && isFormat(checker.getTypeAtLocation(first));
-  return !formats && call.arguments.every((value) => isPrimitive(value, checker));
+  const formats = rest.length > 0 && mayBeFormat(first, checker, spellsDirective);
+  return !formats && printed.every((value) => isPrimitive(value, checker));
 }
-
-/** Whether a string of this type is known to hold a directive. */
-const isFormat = (type: ts.Type): boolean =>
-  type.isUnion() ? type.types.some(isFormat) : type.isStringLiteral() && type.value.includes("%");
 
 /** `typeof v`, `!v`, `v && …`, `v === w`, `if (v)`, `v;`: the value itself goes nowhere. */
 export function isTested(value: ts.Expression): boolean {
@@ -68,6 +101,8 @@ const PRIMITIVE =
   ts.TypeFlags.BigIntLike |
   ts.TypeFlags.BooleanLike |
   ts.TypeFlags.ESSymbolLike;
+/** The types whose values have no `%` in their text. */
+const NO_TEXT = PRIMITIVE & ~ts.TypeFlags.StringLike;
 const ABSENT = ts.TypeFlags.Null | ts.TypeFlags.VoidLike;
 
 /** A variable that is only `null` or `undefined` to the checker gets its object where the checker does not look. */

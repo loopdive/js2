@@ -54,26 +54,6 @@ export function staticPrivateThisCallClassName(
 }
 
 /**
- * (#7227) Does the private name read by `<recv>.#x` resolve to a METHOD or an
- * ACCESSOR rather than a field? The lowerer reads a private name only as the
- * `class.get` of a `__priv_x` struct slot; a private method/accessor has no
- * slot ("class C has no field __priv_x"), so the selector refuses the read
- * instead of claiming a body the lowerer must demote. The declaring class is
- * the nearest enclosing class that declares `#x` — private names resolve
- * lexically and are never inherited.
- */
-export function privateNameReadsNonField(name: ts.PrivateIdentifier): boolean {
-  for (let cursor: ts.Node | undefined = name.parent; cursor; cursor = cursor.parent) {
-    if (!ts.isClassLike(cursor)) continue;
-    const declaration = cursor.members.find(
-      (member) => member.name !== undefined && ts.isPrivateIdentifier(member.name) && member.name.text === name.text,
-    );
-    if (declaration) return !ts.isPropertyDeclaration(declaration);
-  }
-  return false;
-}
-
-/**
  * (#7227, #7234) Is `name` bound more than once in `node`'s source file?
  * The static-call arm keys class shapes by NAME, so any second binding of the
  * name that can shadow the class — a sibling `class C`, `const C = class {}`,

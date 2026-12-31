@@ -3,9 +3,14 @@ import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
-import { foldStandaloneProcessEnv, foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
+import {
+  foldStandaloneProcessEnv,
+  foldStandaloneProcessEnvBranches,
+  type OtherNames,
+} from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
+import { BrowserFiles, type BrowserManifest } from "./resolve/browser-files.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
 import {
   importSpecifier,
@@ -13,6 +18,7 @@ import {
   parseModule,
   staticRequireSpecifiers,
 } from "./resolve/module-specifiers.js";
+import { ProjectFiles } from "./resolve/project-files.js";
 import { isStaticFile, StaticFiles } from "./resolve/static-files.js";
 import { requestedCompileTarget } from "./target-profile.js";
 
@@ -21,7 +27,7 @@ export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-proje
 interface PackageScope {
   readonly directory: string;
   /** What the manifest's JSON holds: null, or a value whose members may have any type. */
-  readonly manifest: { readonly imports?: unknown; readonly type?: unknown } | null;
+  readonly manifest: (BrowserManifest & { readonly imports?: unknown; readonly type?: unknown }) | null;
 }
 
 export interface ModuleResolutionDiagnostic {
@@ -47,6 +53,7 @@ function getFs(): typeof import("node:fs") | null {
  * (e.g., "./utils") to actual file paths on disk.
  */
 export class ModuleResolver {
+  private readonly projectFiles = new ProjectFiles();
   private compilerOptions: ts.CompilerOptions;
   private host: ts.ModuleResolutionHost;
   private externals: Set<string>;
@@ -70,13 +77,10 @@ export class ModuleResolver {
    */
   readonly foldSource: (source: string, filePath: string) => string;
   /** Every `process.env` read folded, for the graph that links `require` calls itself (`cjs-loader-graph.ts`). */
-  readonly foldEnvironment: (source: string) => string;
-  /**
-   * (#6855) Resolve a bare specifier on an ESM `import` edge through the
-   * package's `exports` map, as Node's ESM loader does. Standalone only: the
-   * JS-host lane keeps TypeScript's Node10 `main` resolution unchanged.
-   */
-  private readonly esmPackageExports: boolean;
+  readonly foldEnvironment: (source: string, others: OtherNames) => string;
+  private readonly conditions: ExportConditions;
+  /** What packages name for a page, for a program that runs on one. */
+  readonly browserFiles: BrowserFiles | undefined;
   /**
    * Create a resolver rooted at a directory.
    *
@@ -92,8 +96,10 @@ export class ModuleResolver {
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
     const define = options?.define;
     const target = requestedCompileTarget(options);
-    this.esmPackageExports = target === "standalone";
-    this.foldEnvironment = (source) => foldStandaloneProcessEnv(source, define);
+    const isForPage = options?.platform === "web";
+    this.conditions = isForPage ? PAGE_CONDITIONS : NODE_CONDITIONS;
+    this.browserFiles = isForPage ? new BrowserFiles((filePath) => this.packageScope(filePath)) : undefined;
+    this.foldEnvironment = (source, others) => foldStandaloneProcessEnv(source, define, others);
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>
@@ -102,6 +108,30 @@ export class ModuleResolver {
               (specifier) => this.resolve(specifier, filePath) !== null,
             )
         : (source) => source;
+
+    this.host = {
+      fileExists: (fileName) => this.projectFiles.isFile(fileName),
+      readFile: (fileName) => {
+        try {
+          return getFs()!.readFileSync(fileName, "utf-8");
+        } catch {
+          return undefined;
+        }
+      },
+      directoryExists: (dirName) => this.projectFiles.isDirectory(dirName),
+      getCurrentDirectory: () => rootDir,
+      getDirectories: (dirPath) => {
+        try {
+          return getFs()!
+            .readdirSync(dirPath, { withFileTypes: true })
+            .filter((d) => d.isDirectory())
+            .map((d) => d.name);
+        } catch {
+          return [];
+        }
+      },
+      realpath: this.projectFiles.realpath,
+    };
 
     // Build compiler options for TS resolver
     const moduleDirs = options?.resolve?.modules ?? ["node_modules"];
@@ -118,73 +148,19 @@ export class ModuleResolver {
       // Try to load tsconfig.json paths if available
       ...this.loadTsconfigPaths(),
     };
-
-    this.host = {
-      fileExists: (fileName) => {
-        try {
-          return getFs()!.statSync(fileName).isFile();
-        } catch {
-          return false;
-        }
-      },
-      readFile: (fileName) => {
-        try {
-          return getFs()!.readFileSync(fileName, "utf-8");
-        } catch {
-          return undefined;
-        }
-      },
-      directoryExists: (dirName) => {
-        try {
-          return getFs()!.statSync(dirName).isDirectory();
-        } catch {
-          return false;
-        }
-      },
-      getCurrentDirectory: () => rootDir,
-      getDirectories: (dirPath) => {
-        try {
-          return getFs()!
-            .readdirSync(dirPath, { withFileTypes: true })
-            .filter((d) => d.isDirectory())
-            .map((d) => d.name);
-        } catch {
-          return [];
-        }
-      },
-      realpath: (p) => {
-        try {
-          return getFs()!.realpathSync(p);
-        } catch {
-          return p;
-        }
-      },
-    };
   }
 
-  /**
-   * Try to load tsconfig.json paths configuration from the root directory.
-   */
+  /** The `paths` and `baseUrl` that the `tsconfig.json` of the root directory states or inherits. */
   private loadTsconfigPaths(): Partial<ts.CompilerOptions> {
     const tsconfigPath = path.join(this.rootDir, "tsconfig.json");
-    try {
-      if (!getFs()!.statSync(tsconfigPath).isFile()) return {};
-    } catch {
-      return {};
-    }
+    if (!this.host.fileExists(tsconfigPath)) return {};
+    const { config, error } = ts.readConfigFile(tsconfigPath, this.host.readFile);
+    if (error || !config) return {};
 
-    const configFile = ts.readConfigFile(tsconfigPath, (p) => getFs()!.readFileSync(p, "utf-8"));
-    if (configFile.error || !configFile.config) return {};
-
-    const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, this.rootDir);
-    const result: Partial<ts.CompilerOptions> = {};
-    if (parsed.options.paths) {
-      result.paths = parsed.options.paths;
-    }
-    if (parsed.options.baseUrl) {
-      result.baseUrl = parsed.options.baseUrl;
-    }
-    return result;
+    // The files of the project are of no interest, so nothing looks for them on the disk.
+    const host = { ...this.host, useCaseSensitiveFileNames: true, readDirectory: () => [] };
+    const { paths, baseUrl } = ts.parseJsonConfigFileContent(config, host, this.rootDir).options;
+    return { ...(paths && { paths }), ...(baseUrl && { baseUrl }) };
   }
 
   /**
@@ -212,7 +188,7 @@ export class ModuleResolver {
     const resolutionContainingFile = this.host.realpath?.(containingFile) ?? containingFile;
 
     // Build a cache key from the canonical importer identity.
-    const esmExports = edge === "esm-import" && this.esmPackageExports && pkgName !== null;
+    const esmExports = edge === "esm-import" && pkgName !== null;
     const cacheKey = `${resolutionContainingFile}::${specifier}${esmExports ? "::esm" : ""}`;
     if (this.resolveCache.has(cacheKey)) {
       return this.resolveCache.get(cacheKey)!;
@@ -266,7 +242,7 @@ export class ModuleResolver {
       // file with no body beside it stays.
       if (!pkgName && (/^\.{1,2}(\/|$)/.test(specifier) || path.isAbsolute(specifier))) {
         const body = resolved.replace(/\.d\.([cm]?)ts$/i, ".$1js");
-        if (body !== resolved && this.tryStatFile(body)) resolved = this.host.realpath?.(body) ?? body;
+        if (body !== resolved && this.projectFiles.isFile(body)) resolved = this.host.realpath?.(body) ?? body;
       }
 
       // TypeScript's standard resolver prefers `.d.ts` declarations over
@@ -309,6 +285,12 @@ export class ModuleResolver {
     } catch {
       return null;
     }
+  }
+
+  /** What a `require` in an ES module or a TypeScript file loads; only for a package do conditions tell it from an import. */
+  resolveRequireInModule(specifier: string, containingFile: string): string | null {
+    const inPackage = getBarePackageName(specifier) && this.resolveRequire(specifier, containingFile);
+    return inPackage || this.resolve(specifier, containingFile);
   }
 
   /** The `type` of the package `filePath` belongs to, which tells Node how to load its `.js` files. */
@@ -387,7 +369,7 @@ export class ModuleResolver {
     while (!seenDirs.has(dir)) {
       seenDirs.add(dir);
       const pkgRoot = path.join(dir, "node_modules", pkgName);
-      if (this.tryStatDir(pkgRoot)) {
+      if (this.projectFiles.isDirectory(pkgRoot)) {
         const found = this.probeImplementationPath(pkgRoot, afterPkg, probeExtensions);
         if (found) return found;
       }
@@ -400,7 +382,7 @@ export class ModuleResolver {
     // Fall back to rootDir/node_modules/<pkg> in case the containing file
     // lives outside the normal project tree (e.g. synthetic test inputs).
     const rootPkg = path.join(this.rootDir, "node_modules", pkgName);
-    if (this.tryStatDir(rootPkg)) {
+    if (this.projectFiles.isDirectory(rootPkg)) {
       const found = this.probeImplementationPath(rootPkg, afterPkg, probeExtensions);
       if (found) return found;
     }
@@ -409,7 +391,7 @@ export class ModuleResolver {
 
   /**
    * (#6855) Node's PACKAGE_EXPORTS_RESOLVE for an ESM `import` of a bare
-   * specifier: the package's `exports` map under `ESM_EXPORT_CONDITIONS`. TypeScript's Node10 resolver ignores `exports` and answers
+   * specifier: the package's `exports` map under the platform's conditions. TypeScript's Node10 resolver ignores `exports` and answers
    * `main`, which for a dual package is often a UMD/CJS build — stylis's
    * `dist/umd/stylis.js` populates no ESM namespace, so every named import of
    * it read `undefined` (styled-components module init threw "called value is
@@ -434,13 +416,13 @@ export class ModuleResolver {
       !Array.isArray(exportsField) &&
       Object.keys(exportsField).some((key) => key.startsWith("."));
     const target = isSubpathMap
-      ? matchSubpathImports(exportsField as Record<string, unknown>, subpath, ESM_EXPORT_CONDITIONS)
+      ? matchSubpathImports(exportsField as Record<string, unknown>, subpath, this.conditions.exports)
       : subpath === "."
-        ? resolveImportConditions(exportsField, "", ESM_EXPORT_CONDITIONS)
+        ? resolveImportConditions(exportsField, "", this.conditions.exports)
         : null;
     if (target === null || !target.startsWith("./")) return null;
     const targetPath = path.resolve(pkgRoot, target);
-    if (!this.tryStatFile(targetPath)) return null;
+    if (!this.projectFiles.isFile(targetPath)) return null;
     return this.host.realpath?.(targetPath) ?? targetPath;
   }
 
@@ -449,32 +431,10 @@ export class ModuleResolver {
     let dir = path.dirname(containingFile);
     for (;;) {
       const pkgRoot = path.join(dir, "node_modules", pkgName);
-      if (this.tryStatFile(path.join(pkgRoot, "package.json"))) return this.host.realpath?.(pkgRoot) ?? pkgRoot;
+      if (this.projectFiles.isFile(path.join(pkgRoot, "package.json"))) return this.host.realpath?.(pkgRoot) ?? pkgRoot;
       const parent = path.dirname(dir);
       if (parent === dir) return null;
       dir = parent;
-    }
-  }
-
-  /** True if `p` exists and is a directory. */
-  private tryStatDir(p: string): boolean {
-    const fs = getFs();
-    if (!fs) return false;
-    try {
-      return fs.statSync(p).isDirectory();
-    } catch {
-      return false;
-    }
-  }
-
-  /** True if `p` exists and is a file. */
-  private tryStatFile(p: string): boolean {
-    const fs = getFs();
-    if (!fs) return false;
-    try {
-      return fs.statSync(p).isFile();
-    } catch {
-      return false;
     }
   }
 
@@ -487,17 +447,17 @@ export class ModuleResolver {
     // Bare specifier (no subpath): read package.json `main` / `module`.
     if (afterPkg === "") {
       const pkgJsonPath = path.join(pkgRoot, "package.json");
-      if (this.tryStatFile(pkgJsonPath)) {
+      if (this.projectFiles.isFile(pkgJsonPath)) {
         try {
           const pkg = JSON.parse(getFs()!.readFileSync(pkgJsonPath, "utf-8"));
           const mainField: string | undefined = pkg.module ?? pkg.main;
           if (typeof mainField === "string" && mainField.length > 0) {
             const mainPath = path.resolve(pkgRoot, mainField);
-            if (this.tryStatFile(mainPath)) return mainPath;
+            if (this.projectFiles.isFile(mainPath)) return mainPath;
             for (const ext of exts) {
               if (ext === "") continue;
               const withExt = mainPath + ext;
-              if (this.tryStatFile(withExt)) return withExt;
+              if (this.projectFiles.isFile(withExt)) return withExt;
             }
           }
         } catch {
@@ -508,7 +468,7 @@ export class ModuleResolver {
       for (const ext of exts) {
         if (ext === "") continue;
         const indexPath = path.join(pkgRoot, "index" + ext);
-        if (this.tryStatFile(indexPath)) return indexPath;
+        if (this.projectFiles.isFile(indexPath)) return indexPath;
       }
       return null;
     }
@@ -516,20 +476,20 @@ export class ModuleResolver {
     // Subpath specifier: try the exact path first, then strip `.d.ts` or
     // probe additional extensions.
     const direct = path.join(pkgRoot, afterPkg);
-    if (this.tryStatFile(direct)) return direct;
+    if (this.projectFiles.isFile(direct)) return direct;
 
     // If the specifier ended in `.js` but only a `.ts` body exists on disk,
     // swap the extension.
     if (afterPkg.endsWith(".js")) {
       const asTs = path.join(pkgRoot, afterPkg.slice(0, -3) + ".ts");
-      if (this.tryStatFile(asTs)) return asTs;
+      if (this.projectFiles.isFile(asTs)) return asTs;
       const asMjs = path.join(pkgRoot, afterPkg.slice(0, -3) + ".mjs");
-      if (this.tryStatFile(asMjs)) return asMjs;
+      if (this.projectFiles.isFile(asMjs)) return asMjs;
     }
 
     // A dot does not make an extension: `get-proto/Object.getPrototypeOf`.
     for (const ext of exts) {
-      if (ext !== "" && this.tryStatFile(direct + ext)) return direct + ext;
+      if (ext !== "" && this.projectFiles.isFile(direct + ext)) return direct + ext;
     }
     return null;
   }
@@ -549,7 +509,7 @@ export class ModuleResolver {
     if (scope === null) return null;
     const imports = scope.manifest?.imports;
     if (typeof imports !== "object" || imports === null || Array.isArray(imports)) return null;
-    const target = matchSubpathImports(imports as Record<string, unknown>, specifier);
+    const target = matchSubpathImports(imports as Record<string, unknown>, specifier, this.conditions.imports);
     if (target === null) return null;
     // A relative target names a file inside the declaring package; anything else
     // is an ordinary specifier (`"#deps": "lodash-es"`) and re-enters resolution.
@@ -571,7 +531,7 @@ export class ModuleResolver {
     const root = path.parse(dir).root;
     for (;;) {
       const file = path.join(dir, "package.json");
-      if (this.tryStatFile(file)) {
+      if (this.projectFiles.isFile(file)) {
         try {
           return { directory: dir, manifest: JSON.parse(getFs()!.readFileSync(file, "utf-8")) };
         } catch {
@@ -593,33 +553,31 @@ export class ModuleResolver {
   }
 }
 
-/**
- * Export conditions applied to package-`imports` targets, in Node's ESM order.
- *
- * The dogfood/native comparison lane executes these graphs under Node, so the
- * compiled module must pick the SAME branch Node picks — otherwise a package
- * that ships a `browser` no-op beside its real implementation would silently
- * run different code in the two lanes and mask real defects.
- */
-const SUBPATH_IMPORT_CONDITIONS: ReadonlySet<string> = new Set(["node", "import", "default"]);
+/** Which branch of a package's conditional `exports` and `imports` an ESM `import` takes. */
+interface ExportConditions {
+  readonly exports: ReadonlySet<string>;
+  readonly imports: ReadonlySet<string>;
+}
 
 /**
- * (#6855) Export conditions for a bare-package `import` edge under
- * `--target standalone`: Node's ESM set plus the bundler `module` condition.
- * js2wasm links the whole graph into one module the way a bundler does, and
- * `module` names the package's own ESM build — the file the legacy resolver
- * already picked through `pkg.module` (`findImplementationBody`). Without it,
- * `@emotion/is-prop-valid` would move from its ESM build to Node's
- * `cjs.mjs` → `cjs.js` CommonJS wrapper. Key order inside the package's
- * conditions object still decides, exactly as in Node.
+ * (#6855) Node's ESM set, so that a program picks the branch Node picks: the dogfood lane compares the two. For
+ * `exports` it adds the bundlers' `module`, which names the package's own ESM build. js2wasm links the whole graph into
+ * one module the way a bundler does; without it, `@emotion/is-prop-valid` would move from its ESM build to Node's
+ * `cjs.mjs` → `cjs.js` CommonJS wrapper. Key order inside the package's conditions object decides, as in Node.
  */
-const ESM_EXPORT_CONDITIONS: ReadonlySet<string> = new Set(["module", "node", "import", "default"]);
+const conditionsOf = (platform: "node" | "browser"): ExportConditions => ({
+  exports: new Set(["module", platform, "import", "default"]),
+  imports: new Set([platform, "import", "default"]),
+});
+const NODE_CONDITIONS = conditionsOf("node");
+/** Bundlers' set for a page: lit's build for Node has a `document` of its own. */
+const PAGE_CONDITIONS = conditionsOf("browser");
 
 /** Resolve a conditions value (string | array | conditions object) to a target. */
 function resolveImportConditions(
   value: unknown,
   substitution: string,
-  conditions: ReadonlySet<string> = SUBPATH_IMPORT_CONDITIONS,
+  conditions: ReadonlySet<string>,
   depth = 0,
 ): string | null {
   if (depth > 8) return null;
@@ -648,7 +606,7 @@ function resolveImportConditions(
 function matchSubpathImports(
   imports: Record<string, unknown>,
   specifier: string,
-  conditions: ReadonlySet<string> = SUBPATH_IMPORT_CONDITIONS,
+  conditions: ReadonlySet<string>,
 ): string | null {
   if (Object.hasOwn(imports, specifier)) {
     const exact = resolveImportConditions(imports[specifier], "", conditions);

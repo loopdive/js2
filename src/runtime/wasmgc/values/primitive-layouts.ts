@@ -143,6 +143,13 @@ export interface ToBooleanLayout {
   readonly wideBigIntTypeIdx?: number;
   /** `$AnyString` (the length is field 0): `""` is falsy (#2080). */
   readonly anyStringTypeIdx: number | undefined;
+  /** (#9722) `(externref) -> i32`: the object that emulates `undefined`, which is falsy. */
+  readonly emulatesUndefinedIdx?: number;
+}
+
+/** ToBoolean after checking and casting the carrier. Its tag determines the result. */
+export function anyValueTruth(type: number): NeutralInstr[] {
+  return [{ op: "record.get", type, field: 0 }, { op: "i32.const", value: 1 }, { op: "i32.gt_u" }];
 }
 
 /** Ordered comparison rejects both signs of zero and every NaN. */
@@ -206,14 +213,7 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
   if (anyValueTypeIdx !== undefined)
-    body.push(
-      ...(booleanFirst ? [any()] : internalize()),
-      ...arm(anyValueTypeIdx, [
-        { op: "record.get", type: anyValueTypeIdx, field: 0 },
-        { op: "i32.const", value: 1 },
-        { op: "i32.gt_u" },
-      ]),
-    );
+    body.push(...(booleanFirst ? [any()] : internalize()), ...arm(anyValueTypeIdx, anyValueTruth(anyValueTypeIdx)));
   if (booleanFirst) body.push(...string);
   const converted = booleanFirst || (layout.schedule === "tag-first" && anyValueTypeIdx !== undefined);
   body.push(
@@ -236,6 +236,14 @@ export function buildToBooleanDefinition(layout: ToBooleanLayout): { locals: Loc
       ]),
     );
   if (!booleanFirst) body.push(...string);
-  body.push({ op: "i32.const", value: 1 });
+  body.push(
+    ...(layout.emulatesUndefinedIdx === undefined
+      ? ([{ op: "i32.const", value: 1 }] satisfies NeutralInstr[])
+      : ([
+          { op: "local.get", index: 0 },
+          { op: "call", funcIdx: layout.emulatesUndefinedIdx },
+          { op: "i32.eqz" },
+        ] satisfies NeutralInstr[])),
+  );
   return { locals, body };
 }

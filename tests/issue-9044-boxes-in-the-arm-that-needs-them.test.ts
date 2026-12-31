@@ -2,7 +2,8 @@
 //
 // #9044 — the box of a number moves into the one arm of an `if` that has all its uses.
 import { describe, expect, it } from "vitest";
-import { asBlockId, asValueId, irVal, verifyIrFunction, type IrFunction, type IrInstr } from "../src/ir/index.js";
+import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { sinkBoxedNumbers } from "../src/ir/passes/sink-boxed-numbers.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -35,8 +36,8 @@ const choose = (thenValue: number, elseValue: number, then: IrInstr[], otherwise
     result: asValueId(9),
     resultType: CARRIER,
   }) as IrInstr;
-const loop = (body: IrInstr[]): IrInstr =>
-  ({ kind: "while.loop", result: null, resultType: null, condValue: COND, cond: [], body }) as unknown as IrInstr;
+const loop = (body: IrInstr[], cond: IrInstr[] = []): IrInstr =>
+  ({ kind: "while.loop", result: null, resultType: null, condValue: COND, cond, body }) as unknown as IrInstr;
 
 function functionOf(instrs: IrInstr[], result: number = OTHER): IrFunction {
   return {
@@ -105,6 +106,11 @@ const MOVED: readonly (readonly [string, IrInstr[], IrInstr[], number?])[] = [
     "an arm of the same pass of a loop",
     [loop([box(), branch([read(BOX, 4)])])],
     [loop([branch([box(), read(BOX, 4)])])],
+  ],
+  [
+    "an arm in the body of the loop whose condition makes it",
+    [loop([branch([read(BOX, 4)])], [box()])],
+    [loop([branch([box(), read(BOX, 4)])], [])],
   ],
 ];
 

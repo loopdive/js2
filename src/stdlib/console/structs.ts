@@ -4,26 +4,27 @@
  * over a function that gives an ordinary object for one (`ir/classes/sealed-printing.ts`), and for an array how many
  * elements it has in a row; asked with an index it gives the element there. Any other value it gives back.
  */
-import { BUILT_IN_CLASSES, enumerableKeys, getOwnPropertyDescriptor, getPrototypeOf, hasOwn } from "./built-ins.js";
-import { className } from "./class-name.js";
+import { enumerableKeys, getPrototypeOf, hasOwn } from "./built-ins.js";
 
-type View = (value: unknown, index?: number) => unknown;
-
-/** `STRUCT_VIEW` of `shared/contracts/console-output.ts`. */
-const VIEW = "js2:structs";
+/** The name is `STRUCT_VIEW` of `shared/contracts/console-output.ts`; the proof behind `library-facts.ts` finds it here. */
+interface View {
+  "js2:structs"(value: unknown, index?: number): unknown;
+}
 
 let view: View | undefined;
 
-/** The function in `self`, the `this` of the console's method. */
-const viewIn = (self: unknown): View | undefined =>
-  typeof self === "object" && self !== null && self !== console && getPrototypeOf(self) === null && hasOwn(self, VIEW)
-    ? (self as Record<string, View>)[VIEW]
-    : undefined;
+/** Whether `self`, the `this` of the console's method, has the function. */
+const isView = (self: unknown): self is View =>
+  typeof self === "object" &&
+  self !== null &&
+  self !== console &&
+  getPrototypeOf(self) === null &&
+  hasOwn(self, "js2:structs");
 
 /** What `print` writes with the view that `self` hands over. */
 export function printedFor(self: unknown, print: () => string): string {
   const before = view;
-  view = viewIn(self);
+  view = isView(self) ? self : undefined;
   try {
     return print();
   } finally {
@@ -31,62 +32,51 @@ export function printedFor(self: unknown, print: () => string): string {
   }
 }
 
+/** Whether the call that is printing hands over structs. */
+export const showsStructs = (): boolean => view !== undefined;
+
 /** `value` as an object whose properties can be listed. */
 export function viewed(value: object): object {
   if (view === undefined) return value;
-  const shown = view(value);
+  const shown = view["js2:structs"](value);
   if (typeof shown !== "number") return shown as object;
   const count = shown < 0 ? -1 - shown : shown;
   const elements: unknown[] = new Array(count);
   for (let i = 0; i < count; i++) {
-    const element = view(value, i);
+    const element = view["js2:structs"](value, i);
     if (shown < 0 || element !== undefined) elements[i] = element;
   }
-  const others = view(value, -1) as unknown[] | undefined;
+  const others = view["js2:structs"](value, -1) as Record<string, unknown> | undefined;
   if (others !== undefined) addOthers(elements, others);
   return elements;
 }
 
-/** The elements go before what `others` still has in their place. */
-function addOthers(elements: unknown[], others: unknown[]): void {
-  for (const key of enumerableKeys(others) as unknown as number[])
-    if (!hasOwn(elements, key)) elements[key] = others[key];
-  if (others.length > elements.length) elements.length = others.length;
-}
-
-/** `value` without a struct in it, for the built-ins that take a whole object apart. */
-export const withoutStructs = (value: unknown): unknown => (view === undefined ? value : copied(value, [], []));
-
-/** `value` for `JSON.stringify`. */
-export function forJson(value: unknown): unknown {
-  if (view === undefined) return value;
-  const met: object[] = [];
-  const copy = copied(value, met, []);
-  for (const each of met) {
-    const shown = viewed(each);
-    // Its code would run on the copy. The compiler makes no struct of such an object where it sees a format with `%j`.
-    if (shown !== each && typeof (shown as Record<string, unknown>).toJSON === "function")
-      throw new Error("%j of an object with toJSON is not supported in a format that the program does not spell");
+/**
+ * The elements go before what `others` still has in their place. Its keys were numbers or undefined, and are spelled as
+ * such for the proof behind `library-facts.ts`.
+ */
+function addOthers(elements: unknown[] & { undefined?: unknown }, others: Readonly<Record<string, unknown>>): void {
+  for (const key of enumerableKeys(others)) {
+    if (hasOwn(elements, key)) continue;
+    if (key === "undefined") elements.undefined = others[key];
+    else elements[Number(key)] = others[key];
   }
-  return copy;
+  elements.length = Math.max(elements.length, others.length as number);
 }
 
-/** `made` has the copies of `met`. */
-function copied(value: unknown, met: object[], made: unknown[]): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  const before = met.indexOf(value);
-  if (before >= 0) return made[before];
+export const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
+
+/** What becomes a number as `value` does, `around` which it stands: no struct with a text of its own is printed. */
+export function withoutStructs(value: unknown, around: readonly unknown[] = []): unknown {
+  if (view === undefined || !isObject(value)) return value;
   const shown = viewed(value);
-  const name = className(shown);
-  // A date or a wrapper has more than its properties.
-  if (name !== "Object" && name !== "Array" && name !== null && BUILT_IN_CLASSES.includes(name)) return value;
-  const copy = Array.isArray(shown) ? new Array<unknown>(shown.length) : Object.create(getPrototypeOf(shown));
-  met.push(value);
-  made.push(copy);
-  for (const key of enumerableKeys(shown)) {
-    const descriptor = getOwnPropertyDescriptor(shown, key)!;
-    if (hasOwn(descriptor, "value")) descriptor.value = copied(descriptor.value, met, made);
-    Object.defineProperty(copy, key, descriptor);
+  if (!Array.isArray(shown)) return shown === value ? value : "[object Object]";
+  if (around.includes(value)) return "";
+  const texts: unknown[] = [];
+  let isSame = shown === value;
+  for (let i = 0; i < shown.length; i++) {
+    texts.push(withoutStructs(shown[i], [...around, value]));
+    isSame &&= texts[i] === shown[i];
   }
-  return copy;
+  return isSame ? value : texts.join();
 }

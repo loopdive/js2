@@ -317,20 +317,44 @@ function isNonDataObject(value: object): boolean {
 }
 
 /**
+ * Visits what `item` holds, with the keys. Two faults that only a producer of prepared data can make are looked for with
+ * the self-checks on alone (#7380): an accessor, which is refused, and a property of an array beside its elements, which
+ * is frozen too. Asking for each descriptor and for the keys of each array took most of the time that freezing takes.
+ */
+function forEachPart(item: object, visit: (part: unknown, key: PropertyKey) => void): void {
+  const checked = preparedValidationEnabled();
+  if (!checked && Array.isArray(item)) {
+    // Not `forEach`: an own property of `item` can redirect it.
+    for (let index = 0; index < item.length; index++) if (index in item) visit(item[index], index);
+    return;
+  }
+  for (const key of Reflect.ownKeys(item)) {
+    if (checked && !("value" in Object.getOwnPropertyDescriptor(item, key)!))
+      invalidPreparedData(`runtime property ${String(key)} must be non-executable data`);
+    visit((item as Record<PropertyKey, unknown>)[key], key);
+  }
+}
+
+/**
  * How many nodes the in-place freezer remembers. A visit of a frozen node changes nothing, so it can forget them all: a
  * program can have more nodes than the 2^24 entries a Set holds.
  */
 const REMEMBERED_VISITS = 2 ** 20;
 
-/** Freeze what its producer owns, bodies and runtime attachments, without replacing authenticated identities. */
-export function freezePreparedIrRuntimeValue<T>(value: T): T {
+/**
+ * Freeze what its producer owns, bodies and runtime attachments, without replacing authenticated identities. `source`
+ * is what `value` was made of: a part of `value` that is the same object at the same place in it is deeply frozen
+ * already, if `source` holds prepared data there, and is not walked again.
+ */
+export function freezePreparedIrRuntimeValue<T>(value: T, source?: object): T {
   const visited = new Set<object>();
   const active = new Set<object>();
   const collections: FrozenCollection[] = [];
   let dataNodesOnly = true;
-  const freeze = (item: unknown): void => {
+  const freeze = (item: unknown, original?: unknown): void => {
     if (typeof item === "function") invalidPreparedData("runtime data cannot contain executable functions");
     if (item === null || typeof item !== "object") return;
+    if (item === original && isDeeplyFrozenPreparedIrValue(item)) return;
     if (active.has(item)) {
       if (!isRecursiveIrClassShape(item))
         invalidPreparedData("runtime data must be acyclic outside exact IR class shapes");
@@ -355,19 +379,16 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     } else {
       if (isNonDataObject(item)) invalidPreparedData("runtime data contains mutable or executable context state");
       dataNodesOnly &&= hasDataPrototype(item);
-      for (const key of Reflect.ownKeys(item)) {
-        const descriptor = Object.getOwnPropertyDescriptor(item, key);
-        if (!descriptor || !("value" in descriptor))
-          invalidPreparedData(`runtime property ${String(key)} must be non-executable data`);
-        freeze(descriptor.value);
-      }
+      forEachPart(item, (part, key) =>
+        freeze(part, (original as Partial<Record<PropertyKey, unknown>> | null | undefined)?.[key]),
+      );
     }
     active.delete(item);
     Object.freeze(item);
     if (visited.size === REMEMBERED_VISITS) visited.clear();
     visited.add(item);
   };
-  freeze(value);
+  freeze(value, source);
   // Only after the whole walk (a refusal part-way, or a cycle back to an ancestor, leaves members still unfrozen), and
   // only when every node walked is one `isFrozenDataNode` accepts: an array with a foreign prototype is frozen as data
   // but must not be vouched for by a settled collection above it.

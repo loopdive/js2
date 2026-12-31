@@ -1,10 +1,11 @@
 ---
 id: 9664
 title: "The classes of a three.js scene keep general objects"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: high
 horizon: m
 feasibility: hard
@@ -14,9 +15,6 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9150, 9547, 9589]
 related: [9611, 9631, 9656]
-# 2026-12-26: `+=` now asks for the text of a struct as `+` does, through one helper for both (+5 lines after the shared arm).
-loc-budget-allow:
-  - src/ir/from-ast.ts
 ---
 
 # #9664: The classes of a three.js scene keep general objects
@@ -39,8 +37,7 @@ takes 6.6 ms.
 
 Each place is answered where the fact belongs, and none gets a list of names of three.js.
 
-- `object-flow/conditions.ts`: `mayHold`, next to `decided`. It only leaves out what no value found so far reaches, which stays right
-  while the analysis goes on: values are only added. Used by `Evaluation.decided`, so `if`, `?:` and `&&` ask one place.
+- Place 1 and the text of a struct (`+`, `+=`): main answers them since #10051 and #10199, so nothing of this issue is left there.
 - `classes/sealed-callables.ts`: `ofParent` is the one answer to what `super(…)` runs: a body, nothing, or unknown. It replaces the
   lookups of `constructorOf`, `hasCallableParent` and `superCall`.
 - `classes/general-uses.ts`: a read through `super` of a spelled key that runs no accessor does not look at `this`.
@@ -51,16 +48,18 @@ Each place is answered where the fact belongs, and none gets a list of names of 
   and attributes, made only while it prints.
   - `object-flow/printing.ts` and `text-methods.ts` say which objects reach a print call, whether the order of their fields is one, and
     which methods the text of an object could call (`toJSON` only if a text of the program has `%j`).
-  - `classes/sealed-printing.ts` builds the view, `stdlib/console/structs.ts` uses it. A program without printed structs keeps the
-    ordinary library (`ordinary/structs.ts`).
-  - Text of a struct (`+`, `+=`): `sealed-addends.ts`; without a method of its own it is `[object Object]`.
+  - `classes/sealed-printing.ts` builds the view, `stdlib/console/structs.ts` uses it. A program without printed structs gives none.
+  - The assumption `keepsBuiltIns` (`object-flow/known-types.ts`): every library in the program is proven to leave the built-ins as they
+    are, so `console.log` is the library's own. The proof (`scripts/lib/library-proof.mts`) takes the view for a function that changes
+    nothing: it is the compiler's, and its code only reads.
+  - Code of the program that printing runs keeps its objects general: conversion methods, getters under `%j` or of an error, a class
+    name that the program stores. Under `%j` a `toJSON` gets the key, so everything printed stays general beside one.
 - Printed arrays: a proven array with a vector takes undefined for a hole, which Node prints differently. An array that is printed and
-  stores undefined gets the form `dense` (`proven-arrays.ts`): its vector has no holes, and whatever would leave one goes to the second
+  stores undefined gets the form `dense` (`array-forms.ts`): its vector has no holes, and whatever would leave one goes to the second
   array that the growing form has already. The view then knows both without a test on any read or write below the length.
 - Place 3, functions in constructors: a body for direct calls is a further body of the same source, so the functions in it need
   identities of their own. `isFurtherBody` on the resolver makes `allocateLoweredLiftedFunctionArtifact` derive them, as it does for other
   cloned closures. `sealed-callables.ts` (`hasOneUnit`) names the kinds that may have several: plain functions and arrows.
-- `mayHold` also leaves out a condition whose value can only be null or undefined so far, and `x !== undefined` of such a value.
 - Place 7 stays for later: the source of three.js declares its classes.
 
 ### Acceptance criteria
@@ -75,12 +74,16 @@ Each place is answered where the fact belongs, and none gets a list of names of 
 ## Result
 
 All nine classes of the scene have structs, with the source as it is. Median of the second half of 1.5 s, same result as V8, Node 25.9
-(2026-12-26):
+(2026-12-31, on main f1651b61cb):
 
-| | before | after | V8 |
+| | main | this change | V8 |
 | --- | --- | --- | --- |
-| WasmGC | 38 ms | 8.0 ms | 1.8 ms |
-| linear memory | not measured | 6.3 ms | 1.8 ms |
+| scene, WasmGC | 28.5 ms | 3.2 ms | 1.9 ms |
+| scene, linear memory | 24.1 ms | 2.2 ms | 1.9 ms |
+| matrix, WasmGC / linear memory | 0.81 / 0.98 ms | 0.82 / 0.98 ms | 0.8 ms |
+| vector, WasmGC / linear memory | 1.67 / 2.34 ms | 1.75 / 2.35 ms | 1.6 ms |
 
-A format that the program puts together from single characters and that turns out to be `%j`, for an object with `toJSON`, throws and says
-so. An object that is a key or a value of a printed `Map` stays general.
+A format that the program puts together so that no text of it shows the `%j`, for a struct with `toJSON`, throws and says so. An object that is a key or a value of a printed `Map` stays general.
+
+Each printing call has a function of its own with one arm for each class that it can print. 200 calls that print 40 classes compile in
+23 s instead of 14.5 s; calls could share the function.

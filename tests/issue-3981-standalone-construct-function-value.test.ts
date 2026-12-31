@@ -15,6 +15,7 @@
 //
 // Every case here is asserted against the SAME source evaluated by Node, so the
 // expectation is JavaScript's answer rather than a hand-written constant.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(body: string): Promise<unknown> {
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, () => unknown>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => unknown>;
   exports.__module_init?.();
   return exports.probe!();
 }

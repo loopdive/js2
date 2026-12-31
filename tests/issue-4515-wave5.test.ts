@@ -23,12 +23,7 @@
 //
 // ## Two harness facts that are load-bearing, both learned by measurement
 //
-// 1. `inferModuleStrictArguments: false`. The `export function test()` entry
-//    point makes TypeScript flag the source a MODULE, and module code is always
-//    strict — so without the flag every function in a strictness pin is strict
-//    for a reason unrelated to its directive prologue. Measured: both arms of
-//    the directive pin answered `1`, i.e. the pin could not fail for the reason
-//    it existed.
+// 1. A source with an export is a module, and module code is always strict: the directive pins are scripts.
 // 2. The eval pins keep their bindings at MODULE TOP LEVEL, which is where the
 //    test262 original-harness lane puts them. An `eval` body that reads or
 //    writes a binding of the ENCLOSING FUNCTION throws
@@ -37,7 +32,7 @@
 //    a test of that limitation instead.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
+import { printedLines } from "./helpers/both-answers.js";
 
 /**
  * Compile and run a module whose top level sets `__r4515`, mirroring the
@@ -52,95 +47,41 @@ async function runModule(topLevel: string): Promise<number> {
     fileName: "issue-4515-wave5.ts",
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
     deferTopLevelInit: true,
-    hostBridge: "always",
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance = await instantiateTest262Module(result.binary, {}, { target: "standalone", providerLabel: "#4515" });
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   const exports = instance.exports as { test(): number; __module_init?: () => void };
   exports.__module_init?.();
   return exports.test();
 }
 
 /**
- * A direct `eval` with a constant body is USUALLY spliced by the inline path
- * (`eval-inline.ts`) and never reaches the runtime-eval provider — but that is
- * NOT universal, and the original blanket claim here ("these need no tier arm")
- * was wrong. It cost two CI failures on PR #4814.
- *
- * MEASURED AXIS (2026-08-23, varying one dimension at a time — the earlier
- * reading blamed loops, which is refuted by row B):
- *
- *   A  `1; 2;`                            no var, no loop   -> spliced, passes
- *   B  `1; do { 2; break; } while(true)`  no var, WITH loop -> spliced, passes
- *   C  `var q=0; 3;`                      VAR, no loop      -> PROVIDER
- *   D  `var q=0; do { q++; } while(q<2)`  VAR, with loop    -> PROVIDER
- *
- * A `var` in the body must hoist into the ENCLOSING variable environment, which
- * the inline splice cannot do, so it declines and the call reaches the provider.
- * Under CI's changed-root `quality` lane (`JS2WASM_EVAL_ENGINE=interpreter`,
- * REFUSAL provider) that throws a raw WebAssembly.Exception out of the module.
- * So: a `var`-declaring eval body needs a tier arm; the others genuinely do not.
- * `const`/`let` are block-scoped and stay splicable (see the `const t4515` pin).
- *
  * `expected` is the REFERENCE-ENGINE answer, recorded per case with the `node`
  * expression that produced it — never a guess from the grammar.
  */
 const evalIs = (body: string, expected: string) =>
   `var v4515 = eval(${JSON.stringify(body)});\nvar __r4515 = (v4515 === ${expected}) ? 1 : 0;`;
 
-/**
- * Tier arm for the `var`-declaring eval bodies above. Same seam as
- * `tests/issue-4464.test.ts`: under the refusal provider the observable that
- * survives is that the eval REACHES the provider and its refusal escapes the
- * module, so the pin still fails if the call is silently folded away instead.
- */
-const REFUSAL_TIER = process.env.JS2WASM_EVAL_ENGINE === "interpreter";
-async function expectRefusalEscape(p: Promise<number>): Promise<void> {
-  let threw = false;
-  try {
-    await p;
-  } catch {
-    threw = true;
-  }
-  expect(threw, "refusal-tier eval should throw out of the module").toBe(true);
-}
-
 describe("#4515 wave-5 — a Use Strict Directive is matched on the RAW token (§11.2.2)", () => {
   // A directive containing a LineContinuation or an EscapeSequence is NOT a Use
   // Strict Directive, so the function stays sloppy and `f.call(undefined)`
   // substitutes the global object for `this`.
-  //
-  // Both pins call BOTH functions and combine the answers positionally
-  // (`n*10 + …`), so the expected `1` can only be produced by "sloppy answered
-  // 0, then genuinely-strict answered 1". Base arm: `11` — the cooked text
-  // matched and both were compiled strict.
   it("a line continuation inside the directive leaves the function sloppy", async () => {
     expect(
-      await runModule(`
-      function lc4515() { 'use str\\
-ict'; return (this === undefined) ? 1 : 0; }
-      function strict4515() { 'use strict'; return (this === undefined) ? 1 : 0; }
-      var __r4515 = 0;
-      for (var i4515 = 0; i4515 < 2; i4515++) {
-        var recv4515 = undefined;
-        __r4515 = __r4515 * 10 + (i4515 === 0 ? lc4515.call(recv4515) : strict4515.call(recv4515));
-      }`),
-    ).toBe(1);
+      await printedLines(`function f() { 'use str\\
+ict'; return this === undefined; }
+      function strict() { 'use strict'; return this === undefined; }
+      console.log(f.call(undefined) + " " + strict.call(undefined));`),
+    ).toEqual(["false true"]);
   });
 
   it("a unicode escape inside the directive leaves the function sloppy", async () => {
     expect(
-      await runModule(`
-      function esc4515() { 'use\\u0020strict'; return (this === undefined) ? 1 : 0; }
-      function strictB4515() { "use strict"; return (this === undefined) ? 1 : 0; }
-      var __r4515 = 0;
-      for (var j4515 = 0; j4515 < 2; j4515++) {
-        var recvB4515 = undefined;
-        __r4515 = __r4515 * 10 + (j4515 === 0 ? esc4515.call(recvB4515) : strictB4515.call(recvB4515));
-      }`),
-    ).toBe(1);
+      await printedLines(`function f() { 'use\\u0020strict'; return this === undefined; }
+      function strict() { "use strict"; return this === undefined; }
+      console.log(f.call(undefined) + " " + strict.call(undefined));`),
+    ).toEqual(["false true"]);
   });
 });
 
@@ -152,7 +93,6 @@ describe("#4515 wave-5 — §13 completion value: the forms that RESET V", () =>
     // (break, undefined) and the loop's UpdateEmpty has nothing to fill.
     // Base arm: 0 — we answered `4`, the last `c4515++` to run.
     const run = runModule(evalIs("var c4515=0; for(c4515=0;;) {if (c4515===5)break;else c4515++; }", "undefined"));
-    if (REFUSAL_TIER) return expectRefusalEscape(run);
     expect(await run).toBe(1);
   });
 
@@ -175,7 +115,6 @@ describe("#4515 wave-5 — §13 completion value: the forms that RESET V", () =>
     // The `continue` inside an `if` now carries `undefined`, and the answer is
     // still the last `o++` to execute. node: 4.
     const run = runModule(evalIs("var c=0,o=0; do { c++; if (c%2) continue; o++; } while (c<10)", "4"));
-    if (REFUSAL_TIER) return expectRefusalEscape(run);
     expect(await run).toBe(1);
   });
 });

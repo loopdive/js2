@@ -55,11 +55,17 @@ export type IrSyntheticUnitRole =
   | `stdlib-selfhost:${string}`
   | "runtime-support:number-format-radix"
   | "runtime-support:property-read-base"
+  | "runtime-support:stack-overflow"
   /** (#9504) Code of another source language that a source imports. */
   | `imported-source:${string}`
   | "ir-async-state"
   | IrLiftedBodyRole
-  | "monomorphization-clone";
+  | "loop-passes"
+  | "monomorphization-clone"
+  | "parameter-guess"
+  | "string-length"
+  | "string-tail"
+  | "fixed-extras";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;
   readonly role: IrSyntheticUnitRole;

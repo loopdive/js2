@@ -20,6 +20,7 @@ import {
   appendToFreshArray,
   denseArrayField,
   type DenseArrayTypes,
+  type InitialElements,
   type FreshArrayAppend,
   denseLocals,
   LARGEST_DENSE_LENGTH,
@@ -32,8 +33,10 @@ import { TABLE_WALK_LOCALS, tableWalkFrom } from "./global-key-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
-  eachGlobalObjectName,
+  eachGlobalObjectKey,
   eachOwnKey,
+  type NamedOwnKeyReceiver,
+  namesBesideUnstored,
   type GlobalObjectNameOperands,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
@@ -113,19 +116,38 @@ function requireArrayLength(d: RealmArrayOperands, local: number): NeutralInstr[
   ];
 }
 
-/**
- * `js.object.create-array(length) -> array`: ArrayCreate (§10.4.2.2) on %Array.prototype%, a `length` that is no array
- * length throwing the RangeError (`new Array(-1)`, `new Array(1.5)`).
- */
-export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
+type ArrayCreation = Pick<
+  RealmArrayOperands,
+  "entryTypeIdx" | "objectTypeIdx" | "mapTypeIdx" | "readPrototype" | "lengthKey" | "boxNumber"
+> & { readonly dense: DenseArrayTypes };
+
+function createArray(d: ArrayCreation, initial: InitialElements, entry: number): Definition {
   return {
     locals: [{ name: "lengthEntry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    body: newArray(
+      { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
+      { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, ...initial, entry },
+    ),
+  };
+}
+
+/** ArrayCreate (§10.4.2.2) with a runtime length, throwing RangeError for invalid lengths. */
+export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
+  const array = createArray(d, { length: 0 }, 1);
+  return { locals: array.locals, body: [...requireArrayLength(d, 0), ...array.body] };
+}
+
+/** Every element is an evaluated value, including explicit undefined. There are no holes or inherited writes. */
+export function buildArrayLiteralDefinition(d: ArrayCreation, length: number): Definition {
+  const array = createArray(d, { filled: length }, length + 1);
+  const type = d.dense.elementsTypeIdx;
+  return {
+    locals: [{ name: "elements", type: { kind: "ref_null", typeIdx: type } }, ...array.locals],
     body: [
-      ...requireArrayLength(d, 0),
-      ...newArray(
-        { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
-        { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, length: 0, entry: 1 },
-      ),
+      ...Array.from({ length }, (_, i) => get(i)),
+      { op: "sequence.new_fixed", type, length },
+      set(length),
+      ...array.body,
     ],
   };
 }
@@ -168,19 +190,32 @@ export function buildOwnKeyListDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
+    /** (#9787) Those whose names it knows beside the stored ones. */
+    readonly namedReceivers: readonly NamedOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   } & GlobalObjectNameOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
-  const append = appendToFreshArray(d.arrays, [get(array)], [get(key)]);
-  const enumerable: NeutralInstr[] = [
+  const append = () => appendToFreshArray(d.arrays, [get(array)], [get(key)]);
+  const enumerable = (): NeutralInstr[] => [
     get(word),
     i32(flags.enumerable),
     { op: "i32.and" },
-    { op: "if", blockType: empty, then: append },
+    { op: "if", blockType: empty, then: append() },
   ];
-  const globalObject = d.keys === "strings" ? d.globalObject : undefined;
+  const listed = (): NeutralInstr[] =>
+    d.keys === "all"
+      ? append()
+      : [
+          get(key),
+          { op: "value.to_object" },
+          { op: "object.is", type: d.anyStrTypeIdx },
+          ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
+          { op: "if", blockType: empty, then: enumerableOnly ? enumerable() : append() },
+        ];
+  const globalObject = d.keys === "symbols" ? undefined : d.globalObject;
+  const walked = { keys, index, key, ...(enumerableOnly ? { word } : {}) };
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -201,31 +236,18 @@ export function buildOwnKeyListDefinition(
             { op: "global.get", index: globalObject.object } as const,
             call(d.sameValue),
             ifEmpty([
-              ...eachGlobalObjectName(
+              ...eachGlobalObjectKey(
                 { ...d, globalObject },
                 [get(0)],
-                { walk: tableWalkFrom(key + 1), keys, key },
-                () => appendToFreshArray(d.arrays, [get(array)], [get(key)]),
+                { walk: tableWalkFrom(enumerableOnly ? word + 1 : word), ...walked },
+                listed,
               ),
               get(array),
               { op: "return" },
             ]),
           ]
         : []),
-      ...eachOwnKey(
-        d,
-        [get(0)],
-        { keys, index, key, ...(enumerableOnly ? { word } : {}) },
-        d.keys === "all"
-          ? append
-          : [
-              get(key),
-              { op: "value.to_object" },
-              { op: "object.is", type: d.anyStrTypeIdx },
-              ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
-              { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
-            ],
-      ),
+      ...eachOwnKey(d, [get(0)], walked, listed(), namesBesideUnstored(d, d.namedReceivers, [get(0)], walked, append)),
       get(array),
     ],
   };

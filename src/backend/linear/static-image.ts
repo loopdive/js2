@@ -18,25 +18,32 @@ import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { i32, i64 } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
-import { nonZeroSegments, withRoom } from "./memory-image.js";
+import { withRoom } from "./memory-image.js";
+import { imageInputs, ImageWord, nonZeroSegments } from "../../wasm/physical/image-inputs.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
 /** Address zero is null. The three words behind it are the block of the region of a call from the host (#8531). */
 export const CALL_REGION = 4;
+/** The bytes of a region's block. */
+export const REGION_SIZE = 12;
 
 export class StaticImage {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #functions: FunctionTable;
   #view = new DataView(new ArrayBuffer(1 << 16));
-  readonly #start: number;
+  /** The first address of the image. */
+  readonly start: number;
   #end: number;
+  #textEnd: number;
+  #texts = 0;
+  readonly #textTypes = new Set<number>();
   /** What the globals so far start with, not widened to their types: an initializer may read an earlier one. */
   readonly #globals: Constant[] = [];
 
   /** `reserved`: the first address behind the memory the program shares with its host (#8920). */
   constructor(types: DeclaredTypes, layouts: Layouts, functions: FunctionTable, reserved = FIRST_ADDRESS) {
-    this.#start = this.#end = reserved;
+    this.start = this.#end = this.#textEnd = reserved;
     this.#types = types;
     this.#layouts = layouts;
     this.#functions = functions;
@@ -46,9 +53,30 @@ export class StaticImage {
   get end(): number {
     return this.#end;
   }
+  /** The memory from its first address to the end of the image. */
+  get bytes(): Uint8Array {
+    return new Uint8Array(this.#view.buffer, 0, this.#end);
+  }
+  /** The first block after the initial strings and raw data. Small images keep the single scan. */
+  get textEnd(): number {
+    return this.#texts >= 1024 ? this.#textEnd : this.start;
+  }
+  /** Only the affected literal types decide which library writes need the helper. */
+  textAnswers(): number[] {
+    return this.textEnd === this.start ? [] : [...this.#textTypes].sort((a, b) => a - b);
+  }
+  mayWriteText(type: number): boolean {
+    if (this.textEnd === this.start) return false;
+    const { first, last } = this.#types.range(type);
+    for (const number of this.#textTypes) if (first <= number && number <= last) return true;
+    return false;
+  }
   /** The bytes that are not zero, as memory is already. */
   segments(): { offset: number; bytes: Uint8Array }[] {
-    return nonZeroSegments(new Uint8Array(this.#view.buffer, 0, this.#end), this.#start);
+    const image = this.bytes;
+    const segments = nonZeroSegments(image, this.start);
+    imageInputs?.finish(this, image, this.start, segments);
+    return segments;
   }
 
   /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */
@@ -62,6 +90,13 @@ export class StaticImage {
     const stack: Constant[] = [];
     const take = (count: number): Constant[] => stack.splice(stack.length - count, count);
     for (const instr of initializer) {
+      if (imageInputs && instr.op === "i32.const") {
+        const index = imageInputs.indices.get(instr);
+        if (index !== undefined) {
+          stack.push(new ImageWord(instr, index));
+          continue;
+        }
+      }
       switch (instr.op) {
         case "i32.const":
         case "i64.const":
@@ -123,9 +158,8 @@ export class StaticImage {
     return stack.pop()!;
   }
 
-  /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? this.#types.encoding.nil : type.kind === "i64" ? 0n : 0 };
+    return { type, value: this.#types.zero(type) };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
@@ -149,7 +183,7 @@ export class StaticImage {
     this.#store(address, HEADER_COUNT, 1);
     for (const { offset, value } of words) this.#store(address, { offset, storage: "i32" }, value);
     this.#types.record(typeIdx).fields.forEach((field, index) => {
-      this.#store(address, fields[index]!, this.#convert(values[index]!, field.type));
+      this.#field(address, fields[index]!, values[index]!, field.type);
     });
     return { type: { kind: "ref", typeIdx }, value: address };
   }
@@ -162,16 +196,49 @@ export class StaticImage {
     this.#store(address, length, values.length);
     values.forEach((value, index) => {
       const at = { ...elements, offset: elements.offset + index * elementSize };
-      this.#store(address, at, this.#convert(value, element));
+      this.#field(address, at, value, element);
     });
     return { type: { kind: "ref", typeIdx }, value: address };
   }
 
+  #field(address: number, field: FieldLayout, value: Constant, type: ValType) {
+    if (
+      imageInputs &&
+      value instanceof ImageWord &&
+      (type.kind === "i32" || type.kind === "i16" || type.kind === "i8")
+    ) {
+      const width = field.storage === "i32" ? 4 : field.storage === "i16" ? 2 : field.storage === "i8" ? 1 : 0;
+      if (width) return this.#store(address, field, imageInputs.write(this, address + field.offset, width, value));
+    }
+    this.#store(address, field, this.#convert(value, type));
+  }
+
+  /** Literal data contains no references. A flat string can gain references through its memo fields. */
+  #extendText(type: number, number: number): void {
+    const layout = this.#types.definition(type);
+    if (layout.kind === "array") {
+      if (!this.#types.isReference(layout.element)) this.#textEnd = this.#end;
+      return;
+    }
+    for (let at: number | undefined = type; at !== undefined; at = this.#types.parent(at)) {
+      const role = this.#types.role(at);
+      if (role === undefined) continue;
+      if (role !== "flat-string") return;
+      this.#textEnd = this.#end;
+      this.#texts++;
+      this.#textTypes.add(number);
+      return;
+    }
+  }
+
   #block(typeIdx: number, bytes: number): number {
-    const address = this.#end + BLOCK_HEADER.size;
+    const number = this.#types.range(typeIdx).first;
+    const block = this.#end;
+    const address = block + BLOCK_HEADER.size;
     this.#end = align(address + bytes, 8);
+    if (block === this.#textEnd) this.#extendText(typeIdx, number);
     this.#view = withRoom(this.#view, this.#end);
-    this.#store(address, HEADER_TYPE, this.#types.range(typeIdx).first);
+    this.#store(address, HEADER_TYPE, number);
     return address;
   }
 

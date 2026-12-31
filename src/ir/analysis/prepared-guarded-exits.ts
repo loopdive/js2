@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { IR_CLOSURE_RECEIVER } from "../core/closure-invocation-callables.js";
 import type {
   IrBlock,
   IrBranch,
@@ -13,6 +12,7 @@ import type {
 } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
+  preparedEntryReceiver,
   preparedNormalizedRead,
   type PreparedFieldAccess,
   type PreparedFieldRegion,
@@ -160,14 +160,7 @@ export function preparedGuardedExits(
 ): readonly PreparedGuardedExit[] {
   const entry = fn.blocks[0];
   if (!entry || fn.asyncPlan || (fn.funcKind && fn.funcKind !== "regular")) return [];
-  const receiver = entry.instrs[0];
-  const receiverRead =
-    receiver?.kind === "call" &&
-    receiver.args.length === 0 &&
-    receiver.target.binding.kind === "intrinsic" &&
-    receiver.target.binding.symbol === IR_CLOSURE_RECEIVER
-      ? receiver
-      : undefined;
+  const receiverRead = preparedEntryReceiver(entry.instrs[0]);
   const blocks = new Map(fn.blocks.map((block) => [block.id, block]));
   const sites = new Map<IrBlock["id"], Map<IrInstrCall, PreparedFieldAccess>>();
   for (const region of regions) {
@@ -199,8 +192,8 @@ export function preparedGuardedExits(
     incoming.set(block.id, prior ? null : next);
     pending.add(block.id);
   }
-  while (pending.size) {
-    const id = pending.values().next().value!;
+  // One live iterator also visits entries requeued after deletion.
+  for (const id of pending) {
     pending.delete(id);
     const block = blocks.get(id)!;
     let path = incoming.get(id) ?? null;

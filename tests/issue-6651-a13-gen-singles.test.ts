@@ -36,23 +36,13 @@
  *    object is a state struct, so it fell to the count form (ToIndex → 0).
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown; imports?: unknown[] };
-
-async function run(src: string, js = false, noImports = true): Promise<unknown> {
-  const r = (await compile(src, {
-    fileName: js ? "t.js" : "t.ts",
-    allowJs: js,
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-  })) as unknown as Compiled;
-  expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 300)}`).toBe(true);
-  if (noImports) expect(r.imports ?? []).toEqual([]);
-  const imports = noImports ? {} : { env: { __to_property_key: (k: unknown) => k } };
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  return (instance.exports as { test: () => unknown }).test();
+/** What `test` answers, which has to be what it answers in Node. */
+async function run(source: string): Promise<unknown> {
+  const { js2, node } = await bothAnswers(source, "test", [], { skipSemanticDiagnostics: true });
+  expect(js2).toBe(node);
+  return js2;
 }
 
 describe("#6651 A13 · 1 · `instanceof` a generator function", () => {
@@ -95,7 +85,7 @@ function f() { obj = { k: 1 }; }
 f();
 var r = Object.prototype.hasOwnProperty.call(obj, "k") ? 1 : 0;
 export function test() { return r; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("propertyIsEnumerable.call on a var written inside a function", async () => {
@@ -104,31 +94,25 @@ function f() { obj = { k: 1 }; }
 f();
 var r = Object.prototype.propertyIsEnumerable.call(obj, "k") ? 1 : 0;
 export function test() { return r; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
-  // Not a pure GUARD: base throws too, but through the static fold, whose
-  // `env::__to_property_key` import this module has no native twin for — so
-  // base fails the no-imports assertion. The runtime path throws host-free.
-  it("the same binding still throws while it IS null, without an import", async () => {
+  it("the same binding still throws while it IS null", async () => {
     const src = `var obj = null;
 function f() { obj = { k: 1 }; }
 var r = 0;
 try { Object.prototype.hasOwnProperty.call(obj, "k"); } catch (e) { r = e instanceof TypeError ? 1 : 2; }
 f();
 export function test() { return r; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
-  it("GUARD: an unwritten null var keeps the static TypeError", async () => {
-    // The static fold's ToPropertyKey is `env::__to_property_key` in a module
-    // that registers no native one — a pre-existing leak, identical on base, so
-    // this GUARD alone links a stand-in and skips the no-imports assertion.
+  it("GUARD: an unwritten null var throws a TypeError", async () => {
     const src = `var obj = null;
 var r = 0;
 try { Object.prototype.hasOwnProperty.call(obj, "k"); } catch (e) { r = e instanceof TypeError ? 1 : 2; }
 export function test() { return r; }`;
-    expect(await run(src, true, false)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 });
 
@@ -169,38 +153,38 @@ describe("#6651 A13 · 4 · `super` in a closed-struct object literal method", (
   it("`super.toString` in a method body", async () => {
     const src = `var obj = { m() { return super.toString; } };
 export function test() { return obj.m() === Object.prototype.toString ? 1 : 0; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("`super.toString` in a generator method's parameter default ignores an own override", async () => {
     const src = `var obj = { *foo(a = super.toString) { return a; } };
 obj.toString = null;
 export function test() { return obj.foo().next().value === Object.prototype.toString ? 1 : 0; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("`super[key]` with a computed key", async () => {
     const src = `var obj = { m() { var k = "toStr" + "ing"; return super[k]; } };
 export function test() { return obj.m() === Object.prototype.toString ? 1 : 0; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("an arrow inside the method sees the same super base", async () => {
     const src = `var obj = { m() { return (() => super.valueOf)(); } };
 export function test() { return obj.m() === Object.prototype.valueOf ? 1 : 0; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("an absent key reads undefined, not a TypeError", async () => {
     const src = `var obj = { m() { return super.nope; } };
 export function test() { return obj.m() === undefined ? 1 : 0; }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 
   it("GUARD: a `__proto__:` literal keeps its home-object read", async () => {
     const src = `var proto = { x: 1 };
 var obj = { __proto__: proto, m() { return super.x; } };
 export function test() { return obj.m(); }`;
-    expect(await run(src, true)).toBe(1);
+    expect(await run(src)).toBe(1);
   });
 });

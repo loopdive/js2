@@ -9,6 +9,8 @@
 export const IR_DYN_FOR_OF_ARRAY = "__ir_dyn_for_of_array";
 export const IR_DYN_LENGTH_OF_ARRAY_LIKE = "__ir_dyn_length_of_array_like";
 export const IR_DYN_ITERATOR_OPEN = "__ir_dyn_iterator_open";
+/** (#10084) Not the front end's: an open that need not make an array of one element (`single-value-iterations.ts`). */
+export const IR_DYN_ITERATOR_OPEN_SINGLE = "__ir_dyn_iterator_open_single";
 export const IR_DYN_ITERATOR_STEP = "__ir_dyn_iterator_step";
 export const IR_DYN_ITERATOR_VALUE = "__ir_dyn_iterator_value";
 export const IR_DYN_ITERATOR_CLOSE = "__ir_dyn_iterator_close";

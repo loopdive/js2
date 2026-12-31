@@ -4,37 +4,43 @@
  * map, (#8070) slice).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { arrayBrand, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { whereConstructor, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { constructShared, constructSpecies, liveProxyBase } from "./dynamic-proxy-invocation.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
+import { mayDefineUnder, readProxySpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
-import { crossesRealms, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { crossesRealms, objectKinds, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
+const STRING_ID = "%String%";
 
 /**
  * §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's;
  * (#8254) a revoked proxy on the way there throws.
  */
 export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);
-    const { base, instrs } = liveProxyBase(b, instr, value, "IsArray");
-    return [...instrs, ...isArrayValue(b, instr, base, r)];
-  };
-  return b.answeringProxies.kindChain(instr, value, answer, arm, b.kinds.kindsOf(value), BOOLEAN);
+  const { base, instrs } = mayBeProxy(b, value)
+    ? liveProxyBase(b, instr, value, "IsArray")
+    : { base: value, instrs: [] };
+  return [...instrs, ...arrayBrand(b, base, b.kinds.kindsOf(base))(answer)];
 }
 
+export const IS_ARRAY_HELPER = "__ir_is_array";
+
 /** (#7352) §23.1.2.2 Array.isArray: IsArray of the call's first argument. */
-export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: BuiltinCall, result: IrValueId) =>
+export const isArray = (
+  b: ObjectStaticBuilders,
+  { instr, args: [value] }: Pick<BuiltinCall, "instr" | "args">,
+  result: IrValueId,
+) =>
   boxedBoolean(
     b,
     instr,
@@ -44,8 +50,8 @@ export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: Built
 
 /**
  * `ordinary` of the constructor `ctor`, unless it is a function the realm made (no source closure's layout): the
- * TypeError where that is no constructor, else the run-time abort of `operation`, as the realm's [[Call]] of it is no
- * [[Construct]].
+ * TypeError where that is no constructor, else `construct`, or the run-time abort of `operation` where that is left out,
+ * as the realm's [[Call]] of it is no [[Construct]].
  */
 export function unlessBuiltinSpecies(
   b: ObjectStaticBuilders,
@@ -53,14 +59,11 @@ export function unlessBuiltinSpecies(
   ctor: IrValueId,
   ordinary: Arm,
   operation: string,
+  construct: Arm = (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
 ): Arm {
   const operations = b.functionOperations;
-  const builtin = whereConstructor(
-    operations,
-    instr,
-    ctor,
-    (r) => b.abort(instr, `${operation} with a built-in constructor`, r),
-    (r) => typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
+  const builtin = whereConstructor(operations, instr, ctor, construct, (r) =>
+    typeErrorAnswer(b, instr, "object.constructor[Symbol.species] is not a constructor", r),
   );
   const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
   return (r) =>
@@ -115,22 +118,34 @@ export function arraySpeciesCreate(
   const ordinary: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
   const whereArrayElse = (ctor: IrValueId, array: Arm, otherwise: Arm): Arm =>
     builtinMethodChain(b, [() => identityTest(b, instr, ARRAY_ID, ctor, array)], otherwise, CARRIER);
-  const constructed =
-    (species: IrValueId): Arm =>
+  const constructedBy =
+    (construct: typeof constructSpecies, species: IrValueId): Arm =>
     (r) => {
       const boxed = b.fresh();
-      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...constructSpecies(b, instr, species, [boxed])(r)];
+      return [b.intrinsic(instr, "js.number.box", [length], boxed), ...construct(b, instr, species, [boxed])(r)];
     };
+  const byBuiltin = (species: IrValueId): Arm => {
+    // The definition of an element does not see the characters of a String object, which refuse it.
+    const string = () =>
+      identityTest(b, instr, STRING_ID, species, (r) => b.abort(instr, "ArraySpeciesCreate with String", r));
+    const tests = b.program.objects.wrappers.has("String") ? [string] : [];
+    return builtinMethodChain(b, tests, constructedBy(constructShared, species), CARRIER);
+  };
+  const bySpeciesConstructor = (species: IrValueId): Arm =>
+    unlessBuiltinSpecies(
+      b,
+      instr,
+      species,
+      constructedBy(constructSpecies, species),
+      "ArraySpeciesCreate",
+      sharesConverting(b.program) ? byBuiltin(species) : undefined,
+    );
   const fromSpecies = (ctor: IrValueId): Arm => {
     const bySpecies = readProxySpecies(b, instr, ctor, ordinary, (species) =>
-      whereArrayElse(
-        species,
-        ordinary,
-        unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
-      ),
+      whereArrayElse(species, ordinary, bySpeciesConstructor(species)),
     );
-    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
-    const own = b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
+    // (#8108, #9842) %Array%'s getter answers %Array% unless the program, which then reaches its key, redefined it.
+    const own = mayDefineUnder(b, "species") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
     // (#8781) Step 5.c: another realm's %Array% is no species constructor.
     return crossesRealms(b.program) ? whereArrayElse(ctor, own, whereRealmArray(b, instr, ctor, ordinary, own)) : own;
   };

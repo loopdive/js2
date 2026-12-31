@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compiledExports } from "./helpers/answers-as-node.js";
 
-async function compileAndGetExports(source: string, fileName = "issue-1769.ts"): Promise<Record<string, Function>> {
-  const result = await compile(source, { fileName });
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  await expect(WebAssembly.compile(result.binary)).resolves.toBeInstanceOf(WebAssembly.Module);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, Function>;
-}
+const compileAndGetExports = (source: string, fileName = "issue-1769.ts") =>
+  compiledExports(source, { fileName, skipSemanticDiagnostics: true });
 
 describe("#1769 nullable primitive union lowering and narrowing", () => {
   it("preserves number | null sentinels and unboxes after a direct guard", async () => {
@@ -176,7 +170,7 @@ describe("#1769 nullable primitive union lowering and narrowing", () => {
           return value;
         }
       `,
-      { fileName: "issue-1769-negative.ts" },
+      { fileName: "issue-1769-negative.ts", checkTypes: true },
     );
     expect(unguarded.success).toBe(false);
     expect(unguarded.errors.map((e) => e.message).join("\n")).toMatch(/not assignable|possibly/);
@@ -192,7 +186,7 @@ describe("#1769 nullable primitive union lowering and narrowing", () => {
           return -1;
         }
       `,
-      { fileName: "issue-1769-negative.ts" },
+      { fileName: "issue-1769-negative.ts", checkTypes: true },
     );
     expect(partialGuard.success).toBe(false);
     expect(partialGuard.errors.map((e) => e.message).join("\n")).toMatch(/not assignable|possibly/);

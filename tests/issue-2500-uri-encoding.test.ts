@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2500 — Wasm-native `encodeURI` / `encodeURIComponent` (ECMAScript §19.2.6.5
@@ -180,7 +181,7 @@ describe("#2500 Wasm-native encodeURI/encodeURIComponent + decodeURI/decodeURICo
     expect(imports.filter((i) => /URI/i.test(i.name))).toEqual([]);
 
     // EMPTY import object — proves the module is fully self-contained.
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const { instance } = await instantiateOnWasi(result.binary);
     const exports = instance.exports as Record<string, () => number>;
     for (const c of [...CASES, ...DECODE_CASES]) {
       expect(exports[c.name](), `${c.name}: ${c.src}`).toBe(c.want);

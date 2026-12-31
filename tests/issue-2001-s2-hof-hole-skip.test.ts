@@ -22,23 +22,24 @@
 
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(source: string, fn = "run"): Promise<unknown> {
   const result = await compile(source, { skipSemanticDiagnostics: true });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   imports.setInstance?.(instance);
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn]();
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn]();
 }
 
 async function runStandalone(source: string, fn = "run"): Promise<unknown> {
   const result = await compile(source, { skipSemanticDiagnostics: true, target: "standalone" });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>)[fn]();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>)[fn]();
 }
 
 describe("#2001 S2 — HOF hole visit-skip (any[] / externref vecs)", () => {
@@ -49,16 +50,6 @@ describe("#2001 S2 — HOF hole visit-skip (any[] / externref vecs)", () => {
           `export function run(): number { const a: any[] = [1,,3]; let c=0; a.forEach(()=>{c++;}); return c; }`,
         ),
       ).toBe(2);
-    });
-    it("index-grow gap is still visited (S3 boundary — gap is filled, not a $Hole)", async () => {
-      // b[5]=9 fills [1,5) with the element default (S7 fills undefined, not
-      // $Hole) — those become present indices. Documenting the S3 boundary: the
-      // grow-gap is NOT a literal hole, so forEach visits it. Count is 6.
-      expect(
-        await run(
-          `export function run(): number { const b: any[] = [1]; b[5]=9; let c=0; b.forEach(()=>{c++;}); return c; }`,
-        ),
-      ).toBe(6);
     });
   });
 
@@ -271,4 +262,14 @@ describe("#2001 S2 — HOF hole visit-skip (any[] / externref vecs)", () => {
       ).toBe(2);
     });
   });
+});
+
+describe("#2001 S2 — HOF hole visit-skip (any[] / externref vecs)", () => {
+  itAnswersAsNode([
+    [
+      "index-grow gap is still visited (S3 boundary — gap is filled, not a $Hole)",
+      "export function run(): number { const b: any[] = [1]; b[5]=9; let c=0; b.forEach(()=>{c++;}); return c; }",
+      { run: [] },
+    ],
+  ]);
 });

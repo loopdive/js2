@@ -8,7 +8,7 @@ import { compile } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 async function runFast(source: string, exportName = "test"): Promise<number> {
-  const result = await compile(source, { fast: true });
+  const result = await compile(source);
   if (!result.success) {
     throw new Error(result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n"));
   }

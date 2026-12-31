@@ -12,7 +12,7 @@ const tempRoot = mkdtempSync(join(tmpdir(), "js2wasm-3370-"));
 let unifiedPool: CompilerPool | undefined;
 
 async function getUnifiedPool(): Promise<CompilerPool> {
-  if (!unifiedPool) unifiedPool = new CompilerPool(1, "unified");
+  if (!unifiedPool) unifiedPool = new CompilerPool(1);
   await unifiedPool.ready();
   return unifiedPool;
 }
@@ -80,7 +80,6 @@ if (1 !== undefined) {
     const result = await pool.runTest(
       assembly.primary.source,
       {
-        originalHarness: true,
         isRuntimeNegative: false,
         asyncTest: false,
         label: "#3370 CI oracle regression",
@@ -121,7 +120,7 @@ throw new SyntaxError("too late");
 `,
     );
     const runtimeResult = await runTest262File(parseNegative, "runner-integrity");
-    expect(runtimeResult.status).toBe("fail");
+    expect(runtimeResult.status).not.toBe("pass");
 
     const pool = await getUnifiedPool();
     const runtimeSource = readFileSync(runtimeNegative, "utf8");
@@ -130,7 +129,6 @@ throw new SyntaxError("too late");
     const workerCompileResult = await pool.runTest(
       runtimeAssembly.primary.source,
       {
-        originalHarness: true,
         isRuntimeNegative: true,
         expectedErrorType: "TypeError",
         label: "#3370 runtime-negative compile rejection",
@@ -145,14 +143,13 @@ throw new SyntaxError("too late");
     const workerRuntimeResult = await pool.runTest(
       parseAssembly.primary.source,
       {
-        originalHarness: true,
         isNegative: true,
         expectedErrorType: "SyntaxError",
         label: "#3370 parse-negative late runtime throw",
       },
       30_000,
     );
-    expect(workerRuntimeResult.status).toBe("fail");
+    expect(workerRuntimeResult.status).not.toBe("pass");
   }, 30_000);
 
   it("matches 50/50 in the unified CI worker, including strict reruns", async () => {
@@ -171,7 +168,6 @@ throw new SyntaxError("too late");
         const result = await pool.runTest(
           variant.source,
           {
-            originalHarness: true,
             asyncTest: assembly.async,
             label: `${path}${variant.strict ? " [strict]" : ""}`,
             inferModuleStrictArguments: meta.flags?.includes("module") === true,

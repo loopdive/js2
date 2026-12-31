@@ -32,6 +32,18 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     if (isInventedName(node) && !isAwaitUsedAsName(ctx, node)) ctx.addError(node, "Expression expected");
   });
 
+  // (#9378) `({ m() })` and `({ async a: 0 })`: the parser accepts both, and the checker, which a dynamic text never
+  // reaches, does not.
+  on([ts.SyntaxKind.MethodDeclaration], (ctx, node) => {
+    if (ts.isObjectLiteralExpression(node.parent) && !(node as ts.MethodDeclaration).body)
+      ctx.addError(node, "A method of an object literal needs a body");
+  });
+
+  on([ts.SyntaxKind.PropertyAssignment, ts.SyntaxKind.ShorthandPropertyAssignment], (ctx, node) => {
+    if ((node as { modifiers?: ts.NodeArray<ts.Node> }).modifiers?.length)
+      ctx.addError(node, "A property of an object literal has no modifier");
+  });
+
   // (#9032) §15.7, §12.10.1: a field needs its `;` where the next element is on its line. TypeScript's 1435 for it is tolerated.
   on([ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression], (ctx, node) => {
     const { members } = node as ts.ClassLikeDeclaration;

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
 import { isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
@@ -28,7 +28,7 @@ export function validBlockBindings(source: ts.SourceFile): boolean {
       ({ declaration }) =>
         declaration.asteriskToken ||
         ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-        evalBodyHasUseStrictDirective(declaration.body!.statements),
+        hasUseStrictPrologue(declaration.body!.statements),
     )
   )
     return false;

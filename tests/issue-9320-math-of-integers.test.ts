@@ -2,14 +2,15 @@
 /** #9320: `-x`, `Math.abs`, `Math.min` and `Math.max` of integers are computed as integers. */
 import { expect, it } from "vitest";
 import { numberChoiceOf } from "../src/ir/analysis/number-choices.js";
-import type { IrInstrSelect } from "../src/ir/core/nodes.js";
+import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
+import { definitionsIn } from "../src/ir/packed/definitions.js";
 import {
   describeIntegerLoops,
   describeNumberPrograms,
   loopOf,
   type ProgramWithFunctions,
 } from "./helpers/integer-programs.js";
-import { bin, num } from "./helpers/slot-ir.js";
+import { bin, F64, fn, num } from "./helpers/slot-ir.js";
 
 const loop = (body: string, passes = 64): string => `for (let i = 0; i < ${passes}; i++) { ${body} }`;
 const checksum = (term: string): string =>
@@ -55,14 +56,11 @@ const PROGRAMS: Record<string, string | ProgramWithFunctions> = {
 describeIntegerLoops("#9320 methods of integers", INTEGER_LOOPS);
 
 it("#9320 a choice is an extreme only where it answers what it compares", () => {
-  const defs = new Map(
-    [bin(3, "i32.lt_s", 1, 2), num(4, 0), bin(5, "i32.gt_s", 1, 4), bin(6, "i32.sub", 4, 1)].map((def) => [
-      def.result!,
-      def,
-    ]),
-  );
-  const choice = (condition: number, whenTrue: number, whenFalse: number) =>
-    numberChoiceOf({ condition, whenTrue, whenFalse } as unknown as IrInstrSelect, defs);
+  const choice = (condition: number, whenTrue: number, whenFalse: number) => {
+    const select = { kind: "select", condition, whenTrue, whenFalse, result: 8, resultType: F64 };
+    const compared = [bin(3, "i32.lt_s", 1, 2), num(4, 0), bin(5, "i32.gt_s", 1, 4), bin(6, "i32.sub", 4, 1)];
+    return numberChoiceOf(asValueId(8), definitionsIn(fn([...compared, select as unknown as IrInstr])));
+  };
   expect(choice(3, 1, 2)).toEqual({ kind: "extreme", id: "math.min" });
   expect(choice(5, 1, 6)).toEqual({ kind: "magnitude", of: 1 });
   expect([choice(3, 2, 1), choice(3, 7, 2), choice(3, 1, 7), choice(5, 1, 2), choice(5, 7, 6)]).toEqual(

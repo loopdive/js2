@@ -5,10 +5,9 @@
 // holds is compared, and its own module carries it.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
-import { dataText } from "./data-snapshot.js";
+import { dataDigest, dataText } from "./data-snapshot.js";
 import type {
   FunctionReservation,
   PhysicalModuleStorage,
@@ -44,10 +43,8 @@ const UNSUPPORTED = ["imports", "tables", "elements", "exports", "stringPool", "
 
 /** The digest of what a fill stores. Names of locals do not count: some hold a number of the program. */
 function contentDigest(content: Instr[] | { locals: readonly LocalDef[]; body: Instr[] }): string {
-  return fnv1a64(
-    Array.isArray(content)
-      ? dataText(content)
-      : dataText({ locals: content.locals.map(({ type }) => type), body: content.body }),
+  return dataDigest(
+    Array.isArray(content) ? content : { locals: content.locals.map(({ type }) => type), body: content.body },
   );
 }
 
@@ -141,12 +138,17 @@ export class HeldResources {
     if (!this.has(token)) return false;
     if (contentDigest(content) !== this.#digests.get(token))
       throw new Error(`image holds another body of ${token.key}`);
-    if (preparedValidationEnabled()) return false;
+    return this.settlesUnmade(token);
+  }
+
+  /** {@link settles} for a content that no program can change, so that nobody has to make it. The self-checks do. */
+  settlesUnmade(token: PhysicalReservation): boolean {
+    if (!this.has(token) || preparedValidationEnabled()) return false;
     this.#settled.add(token.object);
     return true;
   }
 
-  /** The records whose content {@link settles} settled. */
+  /** The records whose content {@link settles} or {@link settlesUnmade} settled. */
   settled(): ReadonlySet<unknown> {
     return this.#settled;
   }

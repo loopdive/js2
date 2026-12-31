@@ -29,8 +29,13 @@ const pair = queue([a, b]);
 const states = (table) => (commit) => table[commit] ?? "absent";
 const plan = (repo, own, table, options = {}) =>
   planStep(repo, own, { waiting: false, expired: false, freeFor: () => 0, state: states(table), ...options });
-const resume = (repo, table, deferredFor = 1) =>
-  commitToResume(repo, { state: states(table), deferredAt: () => 0, now: deferredFor });
+const resume = (repo, table, deferredFor = 1, live = []) =>
+  commitToResume(repo, {
+    state: states(table),
+    live: (commit) => live.includes(commit),
+    deferredAt: () => 0,
+    now: deferredFor,
+  });
 
 const rule = {
   type: "merge_queue",
@@ -182,7 +187,11 @@ test("the last deferred entry measures when no run covers it any more", () => {
   for (const state of ["covers", "undecided", "absent"]) assert.equal(resume(repo, { ...deferred, [d]: state }), null);
   // GitHub did not land them with a green run, or an event was lost.
   assert.equal(resume(repo, { ...deferred, [d]: "covers" }, 30 * minute), a);
-  assert.equal(resume(repo, { [a]: "covers", [b]: "deferred", [c]: "red", [d]: "red" }, 30 * minute), null);
+  // A run that is slow beside a full one still covers them (#9712).
+  for (const state of ["covers", "undecided"])
+    assert.equal(resume(repo, { ...deferred, [d]: state }, 30 * minute, [d]), null);
+  // The run of an entry ahead covers none behind it (#9712).
+  assert.equal(resume(repo, { [a]: "covers", [b]: "deferred", [c]: "deferred", [d]: "red" }, 1, [a]), c);
   assert.equal(resume(repo, { [a]: "covers" }), null);
   assert.equal(resume(queue([a, b], c), {}), null);
 });
@@ -256,6 +265,7 @@ function play(count, { depth = 4, guilty = [], broken = [], arrivals = () => 0 }
     }
     const again = commitToResume(repo, {
       state,
+      live: (oid) => ["undecided", "covers"].includes(state(oid)),
       deferredAt: (oid) => runs.get(oid).deferredAt * minute,
       now: now * minute,
     });
@@ -378,6 +388,19 @@ test("a wait polls until main moves, and gives up after 20 minutes", () => {
   }
   assert.deepEqual(waitFor(5 * minute), { outputs: ["neutral=true\n"], minutes: 5 });
   assert.deepEqual(waitFor(Infinity), { outputs: [], minutes: 20 });
+});
+
+test("a commit that the queue built twice counts by its newest run (#9662)", () => {
+  const outputs = [];
+  const cancelled = (id, head_sha) => ({ ...run, id, head_sha, status: "completed", conclusion: "cancelled" });
+  const api = github(
+    () => pair,
+    (commit) =>
+      commit === a ? [cancelled(1, a), { ...run, id: 3 }] : [cancelled(2, b), { ...run, id: 4, head_sha: b }],
+    () => [],
+  );
+  coordinate("plan", { ...env, GITHUB_RUN_ID: "3" }, api, (_, value) => outputs.push(value));
+  assert.deepEqual(outputs, ["deferred=" + b + "\n"]);
 });
 
 test("one deferral, and one retry after the shared run failed", () => {

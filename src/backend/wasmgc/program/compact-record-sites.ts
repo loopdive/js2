@@ -1,15 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
+import { withBody } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { fixedStartupLayout } from "../startup/own-data-rows.js";
 import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
+import { numericRecordLoops } from "./numeric-record-loops.js";
+import type { NativeNumberSlots } from "./number-projection.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { constructorsPassedTo } from "./shared-constructions.js";
 import { localOrigins, resolve, type LocalOrigins, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { rowsOf, seek, siteAt, type Sought } from "../../../wasm/physical/code-columns.js";
 
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -32,12 +38,17 @@ interface ConstructorPart {
 }
 
 /** How the parts of a constructor are found and what they write. */
-interface ConstructorReader {
+interface ReceiverReader {
   readonly mod: PhysicalModuleStorage<NeutralInstr>;
   readonly calls: CallOperands;
   readonly source: RecordSlots;
   readonly prologue: ReturnType<typeof receiverPrologue>;
   readonly slots: NativeReceiverSlots;
+  /** The calls that write a key on an object. */
+  readonly writes: Sought;
+}
+
+interface ConstructorReader extends ReceiverReader {
   /** The entry of the constructor that the closure of `entry` holds in a field. */
   readonly captured: (entry: number, field: number) => number | null | undefined;
 }
@@ -54,13 +65,21 @@ interface Construction {
  */
 function constructedParents({ mod, calls, slots }: ConstructorReader, entry: number) {
   const fn = mod.functions[entry]!;
-  const { origin } = localOrigins(fn, () => {});
+  const { origin } = localOrigins(fn);
   return (at: number): number | undefined => {
     const count = calls.signature(calls.target(fn.body[at]))!.params.length;
     if (count < 2) return undefined;
     const [parent, object] = [count, count - 1].map((fromEnd) => origin(fn.body, calls.operand(fn.body, at, fromEnd)));
     return parent?.op === "record.get" && calls.target(object) === slots.receiver ? parent.field : undefined;
   };
+}
+
+function receiverPart({ mod, source, prologue }: ReceiverReader, index: number): ConstructorPart | undefined {
+  const fn = mod.functions[index]!;
+  const receiver = prologue?.(fn);
+  if (!receiver) return undefined;
+  const saved = fn.body[receiver.end - 2];
+  return { index, write: source.set, isReceiver: (origin) => origin === saved };
 }
 
 /**
@@ -71,15 +90,8 @@ function constructedParents({ mod, calls, slots }: ConstructorReader, entry: num
  * and then runs the initializer. Undefined where the entry takes no object, or the parent is not known.
  */
 function constructorParts(reader: ConstructorReader, entry: number): Construction | undefined {
-  const { mod, calls, source, slots, prologue, captured } = reader;
-  const bodyAt = (index: number): ConstructorPart | undefined => {
-    const fn = mod.functions[index]!;
-    const receiver = prologue?.(fn);
-    if (!receiver) return undefined;
-    const saved = fn.body[receiver.end - 2];
-    return { index, write: source.set, isReceiver: (origin) => origin === saved };
-  };
-  const direct = bodyAt(entry);
+  const { mod, calls, source, slots, captured } = reader;
+  const direct = receiverPart(reader, entry);
   if (direct) return { parts: [direct] };
   const { define } = source;
   const { body } = mod.functions[entry]!;
@@ -91,7 +103,7 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
     if (PASSES_OPERANDS.has(body[at]!.op)) continue;
     const index = calls.target(body[at]);
     if (index === undefined || !mod.functions[index]) break;
-    const forwarded = bodyAt(index);
+    const forwarded = receiverPart(reader, index);
     if (forwarded) return { parts: [...parts, forwarded] };
     takesObject ||= index === slots.receiver;
     const held = parentAt(at);
@@ -110,20 +122,62 @@ function constructorParts(reader: ConstructorReader, entry: number): Constructio
 }
 
 /** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
-function writtenKeys({ mod, calls, slots }: ConstructorReader, part: ConstructorPart): number[] | undefined {
-  const writes: Site[] = [];
-  const { origin } = localOrigins(mod.functions[part.index]!, (ops, i, op) => {
-    if (calls.target(op) === part.write) writes.push([ops, i]);
-  });
+function writtenKeys(
+  { mod, calls, slots, writes }: ReceiverReader,
+  part: ConstructorPart,
+  minimum = 0,
+  numeric?: NativeNumberSlots,
+): number[] | undefined {
+  const fn = mod.functions[part.index]!;
+  const rows = rowsOf(fn.body, writes);
+  if (rows.length < minimum) return undefined;
+  const { origin } = localOrigins(fn);
   const keys: number[] = [];
-  for (const [ops, at] of writes) {
+  for (const row of rows) {
+    const { ops, i: at, op } = siteAt(row);
+    if (calls.target(op) !== part.write) continue;
+    if (numeric) {
+      const value = origin(ops, calls.operand(ops, at, 2));
+      if (value?.op !== "integer.box" && (numeric.boxNumber === undefined || calls.target(value) !== numeric.boxNumber))
+        continue;
+    }
     const object = calls.operand(ops, at, 4);
-    if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
+    // A compact layout must account for possible writes. A lower bound counts only proven ones.
+    if (object === undefined ? minimum > 0 : !part.isReceiver(origin(ops, object))) continue;
     const key = origin(ops, calls.operand(ops, at, 3));
     if (key?.op !== "global.get" || !literalPropertyKey(mod.globals[key.index], slots.hashedString)) return undefined;
     keys.push(key.index);
   }
   return keys;
+}
+
+/** A cost signal only. Writes on a receiver can outgrow a compact record even in a program
+ * with no large prototype. The wide writer must still check every actual layout and prototype. */
+export function hasWideReceiver(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  source: RecordSlots,
+  numeric?: { fused: number; numbers: NativeNumberSlots },
+): boolean {
+  const prologue = receiverPrologue(mod, slots);
+  if (!prologue) return false;
+  const calls = callOperands(mod);
+  const groups = numeric && numericRecordLoops(mod, calls, numeric.fused, numeric.numbers);
+  if (groups?.length === 0) return false;
+  // Either enough keys to outgrow a doubled table, or two numeric fields read together in a loop.
+  const minimum = groups ? 2 : 2 * NATIVE_OBJECT_INITIAL_CAPACITY;
+  const writes = seek([], mod, { calls: [source.set] });
+  const reader = { mod, slots, source, prologue, writes, calls };
+  for (const index of mod.functions.keys()) {
+    const part = receiverPart(reader, index);
+    if (!part) continue;
+    const keys = writtenKeys(reader, part, minimum, numeric?.numbers);
+    if (!keys || keys.length < minimum) continue;
+    if (!groups) {
+      if (new Set(keys).size >= minimum) return true;
+    } else if (groups.some((group) => new Set(keys.filter((key) => group.has(key))).size >= minimum)) return true;
+  }
+  return false;
 }
 
 /**
@@ -188,27 +242,37 @@ export function specializeRecordAllocations(
 ) {
   const calls = callOperands(mod);
   const readers = new Set<number>();
+  const seenRead = new WeakSet<NeutralInstr[]>();
   const replacements = new Set<number>();
   const constructors = new Map<number, number | null>();
+  const fixed = fixedStartupLayout(mod);
+  const registered = fixed && new Map<number, number>();
   const captures = new Map<number, (field: number) => number | undefined>();
   const candidates = new Map<number, Allocation[]>();
   /** The allocations of a function that takes their constructor as its first parameter, by function. */
   const shared = new Map<number, Allocation[]>();
+  const sought = seek(["global.set"], mod, {
+    calls: [...source.initFunctions, source.create, source.replace, fused],
+  });
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
       initializations: Site[] = [],
       allocations: Site[] = [];
-    const { definition, origin, originSite } = localOrigins(fn, (ops, i, op) => {
+    for (const row of rowsOf(fn.body, sought)) {
+      const { ops, i, op } = siteAt(row);
       if (op.op === "global.set") writes.push([ops, i]);
       const callee = target(mod, op);
       if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
       if (callee === source.create) allocations.push([ops, i]);
       if (source.replace !== undefined && callee === source.replace) replacements.add(index);
       if (op.op === "call" && op.funcIdx === fused) {
-        const previous = ops[i - 5];
-        if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
+        // Number projections and local copies can separate reads of the same record.
+        if (seenRead.has(ops)) readers.add(index);
+        else seenRead.add(ops);
       }
-    });
+    }
+    if (!writes.length && !allocations.length) continue;
+    const { definition, origin, originSite } = localOrigins(fn);
     const initialized = new Set(initializations.map(([ops, i]) => origin(ops, calls.firstOperand(ops, i))));
     for (const [ops, i] of writes) {
       const write = ops[i]!;
@@ -225,6 +289,7 @@ export function specializeRecordAllocations(
       const closure = value?.op === "record.new" && initialized.has(value) && value.sourceClosure;
       const entry = closure && !constructors.has(write.index) ? physicalFunctionIndex(mod, closure.target) : null;
       constructors.set(write.index, entry);
+      if (entry !== null) registered?.set(entry, index);
       if (entry != null) captures.set(entry, heldGlobals(calls, made!, origin));
     }
     for (const [ops, i] of allocations) {
@@ -265,6 +330,7 @@ export function specializeRecordAllocations(
   const isWorthRecords = () => mostlyRecords([...candidates.values()].flat(), sealedAllocations, entryOf);
   if (recordsOnly && sealedAllocations > 0 && !isWorthRecords()) return;
   const reader: ConstructorReader = {
+    writes: seek([], mod, { calls: [source.set, source.define] }),
     mod,
     calls,
     source,
@@ -296,6 +362,11 @@ export function specializeRecordAllocations(
       const entries = bindings.map(entryOf).filter((entry) => entry != null);
       if (entries.length < bindings.length && !slots.recordsOnly) continue;
       if (2 * entries.filter(keysOf).length < entries.length) continue;
+      // Preserve ordinary allocation at a constructor's registration site
+      // when the scanner can bind its fixed startup row. Other callers of
+      // that constructor remain eligible for compact records.
+      if (fixed && entries.length === 1 && registered!.get(entries[0]!) === index && fixed(keysOf(entries[0]!)!))
+        continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
       matched = true;
@@ -313,18 +384,15 @@ export function specializeRecordAllocations(
       return out;
     }
     const fn = functions[index]!;
-    functions[index] = { ...fn, body: redirect(fn.body) };
+    functions[index] = withBody(fn, redirect(fn.body));
     callers.add(index);
   }
   if (!callers.size) return;
+  const layouts = [...eligible.values()].filter((keys) => keys !== undefined);
+  // Unknown constructors alone can benefit. If every resolved one failed, avoid caches at every named read.
+  if (eligible.size && !layouts.length) return;
+  // Without a fresh literal initializer, single-field layouts do not pay for the record helpers.
+  if (source.fresh === undefined && !layouts.some((keys) => keys.length >= 2)) return;
   functions.push({ ...creator, name: "__create_compact_record", exported: false });
-  return {
-    readers,
-    replacements,
-    callers,
-    eligible,
-    constructorLayouts,
-    factory,
-    layouts: [...eligible.values()].filter((keys) => keys !== undefined),
-  };
+  return { readers, replacements, callers, eligible, constructorLayouts, factory, layouts };
 }

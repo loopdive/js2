@@ -58,9 +58,10 @@ export interface NativeRealmIntrinsic {
    */
   readonly fixed?: readonly string[];
   /**
-   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
-   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
-   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
+   * (#7826, #8150) The own properties the realm answers for without reading them: the RegExp VM from a RegExp's matcher
+   * (flags, `exec`, `constructor`), the string scans, (#9680) a TypedArray's `length`. A realm that holds one of them marks
+   * the object. Unlike `fixed`, a write takes effect: a write of any property, one the object lacks included, clears the
+   * mark (`BUILTIN_GUARDED_FLAG`), after which the realm reads the properties.
    */
   readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
@@ -201,3 +202,24 @@ export const symbolKeyed = (
   property: NativeRealmProperty,
   value: Extract<NativeRealmPropertyKey, { kind: "symbol" }>["value"],
 ): NativeRealmProperty => ({ ...property, key: { kind: "symbol", value } });
+
+/** Collect each reference once in catalog order. Explicit aliases precede the paths through other intrinsics. */
+export function withAliases(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
+  const aliases = new Map(rows.map((row) => [row.id, new Set(row.aliases)]));
+  aliases.get("%Object%")?.add("Object");
+  aliases.get("%Function%")?.add("Function");
+  for (const parent of rows) {
+    const owner = parent.id.slice(1, -1);
+    for (const property of parent.properties) {
+      const { kind, value } = property.key;
+      const path = owner + (kind === "string" ? "." + value : `[@@${value.slice("Symbol.".length)}]`);
+      if (property.kind === "data") {
+        if (property.value.kind === "intrinsic") aliases.get(property.value.id)?.add(path);
+      } else {
+        aliases.get(property.get)?.add(path + ".get");
+        if (property.set) aliases.get(property.set)?.add(path + ".set");
+      }
+    }
+  }
+  return rows.map((row) => ({ ...row, aliases: [...aliases.get(row.id)!] }));
+}

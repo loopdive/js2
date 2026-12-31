@@ -2,7 +2,8 @@
 import { NAME_HASH } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
-import { whileLoopInstrs } from "./emit-idioms.js";
+import { blockLoop, i32Const, whileLoopInstrs } from "./emit-idioms.js";
+import { foldWide } from "./hash-mixing.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { HASHED_STRING_HASH_FIELD, HASHED_STRING_SLOT_HINT_FIELD } from "./string-layouts.js";
 
@@ -34,78 +35,9 @@ export interface ObjectFindResources extends ObjectKeyResources {
   readonly arrays?: { readonly typeIdx: TypeHandle; readonly find: FuncHandle };
 }
 
-/** The registered prefix remains mutable until the legacy caller installs its late arm. */
-export function buildObjectPropertyKeyPrefix(resources: {
-  readonly anyStrTypeIdx: TypeHandle;
-  readonly boxNumTypeIdx: TypeHandle;
-  readonly unboxNumberIdx: FuncHandle;
-  readonly numToStringIdx: FuncHandle;
-}): NeutralInstr[] {
-  const { anyStrTypeIdx, boxNumTypeIdx, unboxNumberIdx, numToStringIdx } = resources;
-  return [
-    // any = any.convert_extern(key)
-    { op: "local.get", index: 0 },
-    { op: "value.to_object" },
-    { op: "local.tee", index: 1 },
-    // if (ref.test $AnyString any) return key unchanged
-    { op: "object.is", type: anyStrTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: 0 }, { op: "return" }],
-    },
-    // else if (boxed number) return number_toString(__unbox_number(key))
-    ...(boxNumTypeIdx >= 0
-      ? ([
-          { op: "local.get", index: 1 },
-          { op: "object.is", type: boxNumTypeIdx },
-          // (#3673) …or an i31-boxed small int (unbox helper handles both).
-          { op: "local.get", index: 1 },
-          { op: "object.is", type: SMALL_INTEGER },
-          { op: "i32.or" },
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [
-              { op: "local.get", index: 0 },
-              { op: "call", funcIdx: unboxNumberIdx },
-              { op: "call", funcIdx: numToStringIdx },
-              { op: "return" },
-            ],
-          },
-        ] satisfies NeutralInstr[])
-      : []),
-    // #2042 R2 — object-key arm. A computed access with an OBJECT key
-    // (`obj[{valueOf:()=>2}]`) reaches here as a `$Object` externref; the
-    // downstream `ref.cast $AnyString` in `__obj_find`/`__obj_hash` then traps
-    // ("illegal cast"). Run the object through `__extern_toString` (§7.1.1
-    // ToPrimitive(string) → ToString — the same canonical ToString used by
-    // `String(x)` / template literals), yielding the canonical string key.
-    // `__extern_toString` is registered LATER in this same `ensureObjectRuntime`
-    // pass, so the call is spliced in below once its funcIdx is known (the body
-    // array is held by reference in `mod.functions`). The splice goes BEFORE
-    // the unchanged-fallthrough so non-object opaque keys (Symbols) still
-    // pass through untouched.
-    // <<R2-OBJECT-ARM-SPLICE>>
-    // else return key unchanged (Symbol / opaque — preserve existing behaviour)
-    { op: "local.get", index: 0 },
-  ];
-}
-
-export function prependObjectKeyCoercion(
-  toPropertyKeyIdx: FuncHandle | undefined,
-  keyParamIdx: number,
-  body: NeutralInstr[],
-): NeutralInstr[] {
-  return toPropertyKeyIdx === undefined
-    ? body
-    : [
-        { op: "local.get", index: keyParamIdx },
-        { op: "call", funcIdx: toPropertyKeyIdx },
-        { op: "local.set", index: keyParamIdx },
-        ...body,
-      ];
-}
+/** The high bit of a cached name marks a computed hash. */
+const hashBits = (): NeutralInstr[] => [i32Const(~NAME_HASH.computed), { op: "i32.and" }];
+const mixCodeUnit = (): NeutralInstr[] => [{ op: "i32.xor" }, i32Const(NAME_HASH.prime), { op: "i32.mul" }];
 
 /** Preserve both cached-hash mutations and the native-first no-Symbol stack shape. */
 export function buildObjectHashBody(resources: ObjectHashResources): NeutralInstr[] {
@@ -121,10 +53,8 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
     strFlattenIdx,
   } = resources;
   return [
-    // (#2866) keyAny = any.convert_extern(key). A Symbol key hashes by its i32
-    // identity id (consistent with `__key_equals`'s id-compare); a string key
-    // takes the FNV-1a path below. The two hash spaces may collide — open
-    // addressing resolves any collision via `__key_equals`, so that is benign.
+    // Spread consecutive Symbol ids before taking the low bits for the
+    // table slot. Key equality still uses the original id.
     { op: "local.get", index: 0 },
     { op: "value.to_object" },
     // The standalone Symbol discriminator consumes the value left by tee.
@@ -145,8 +75,9 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
               { op: "local.get", index: 7 },
               { op: "object.as", type: symbolTypeIdx },
               { op: "record.get", type: symbolTypeIdx, field: 0 }, // $Symbol.id
-              { op: "i32.const", value: 0x7fffffff },
-              { op: "i32.and" },
+              { op: "i64.extend_i32_u" },
+              ...foldWide,
+              ...hashBits(),
               { op: "return" },
             ],
           },
@@ -187,12 +118,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
               {
                 op: "if",
                 blockType: { kind: "empty" },
-                then: [
-                  { op: "local.get", index: 6 },
-                  { op: "i32.const", value: 0x7fffffff },
-                  { op: "i32.and" },
-                  { op: "return" },
-                ],
+                then: [{ op: "local.get", index: 6 }, ...hashBits(), { op: "return" }],
               },
             ],
           },
@@ -231,11 +157,8 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
         { op: "local.get", index: 2 },
         { op: "local.get", index: 4 },
         { op: "sequence.get_unsigned", type: strDataTypeIdx },
-        { op: "i32.xor" },
-        { op: "i32.const", value: NAME_HASH.prime },
-        { op: "i32.mul" },
-        { op: "i32.const", value: 0x7fffffff },
-        { op: "i32.and" },
+        ...mixCodeUnit(),
+        ...hashBits(),
         { op: "return" },
       ],
     },
@@ -264,9 +187,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
             { op: "local.get", index: 5 },
             { op: "i32.add" },
             { op: "sequence.get_unsigned", type: strDataTypeIdx },
-            { op: "i32.xor" },
-            { op: "i32.const", value: NAME_HASH.prime },
-            { op: "i32.mul" },
+            ...mixCodeUnit(),
             { op: "local.set", index: 6 },
             // i++
             { op: "local.get", index: 5 },
@@ -293,8 +214,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
               { op: "local.get", index: 1 },
               { op: "object.as", type: hashedStrTypeIdx },
               { op: "local.get", index: 6 },
-              { op: "i32.const", value: 0x7fffffff },
-              { op: "i32.and" },
+              ...hashBits(),
               { op: "i32.const", value: NAME_HASH.computed },
               { op: "i32.or" },
               { op: "record.set", type: hashedStrTypeIdx, field: HASHED_STRING_HASH_FIELD },
@@ -304,8 +224,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): NeutralInst
       : []),
     // return h & 0x7fffffff  (non-negative; masking happens at call sites too)
     { op: "local.get", index: 6 },
-    { op: "i32.const", value: 0x7fffffff },
-    { op: "i32.and" },
+    ...hashBits(),
   ];
 }
 
@@ -484,6 +403,52 @@ export function findVacantPropertySlot(
   ]);
 }
 
+/** Where a search by identity finds its table, and what it uses. */
+export interface IdentitySearch {
+  readonly map: number;
+  readonly slot: number;
+  readonly mask: number;
+  readonly entry: number;
+  readonly entryType: TypeHandle;
+  readonly mapType: TypeHandle;
+}
+
+/**
+ * Goes through the entries from `slot` on up to a free slot. Runs `hit`, which returns or leaves (depth 3 is the block
+ * around the search), with the entry that holds the very key that `key` pushes, and `other` with each one before it.
+ */
+export function searchByIdentity(
+  { map, slot, mask, entry, entryType, mapType }: IdentitySearch,
+  key: readonly NeutralInstr[],
+  hit: readonly NeutralInstr[],
+  other: readonly NeutralInstr[] = [],
+): NeutralInstr {
+  return blockLoop<NeutralInstr>([
+    { op: "local.get", index: map },
+    { op: "local.get", index: slot },
+    { op: "sequence.get", type: mapType },
+    { op: "local.tee", index: entry },
+    { op: "object.is_null" },
+    { op: "br_if", depth: 1 },
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        { op: "local.get", index: entry },
+        { op: "record.get", type: entryType, field: PROP_ENTRY_FIELD.key },
+        ...key,
+        { op: "object.same" },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+        ...hit,
+      ],
+    },
+    ...other,
+    ...advanceObjectPropertyProbe(slot, mask),
+    { op: "br", depth: 0 },
+  ]);
+}
+
 /** Mask the index hinted by a hashed key for the receiver's current table. */
 export function buildObjectHintedIndex(
   hashedStringType: TypeHandle,
@@ -563,8 +528,7 @@ export function buildObjectFindBody(resources: ObjectFindResources): NeutralInst
         { op: "local.get", index: occupiedHash },
         { op: "local.get", index: queryHash },
         { op: "i32.xor" },
-        { op: "i32.const", value: 0x7fffffff },
-        { op: "i32.and" },
+        ...hashBits(),
         { op: "i32.const", value: 0 },
         { op: "i32.ne" },
         { op: "i32.and" },
@@ -745,40 +709,4 @@ export function buildObjectFindBody(resources: ObjectFindResources): NeutralInst
     },
     { op: "object.null", type: propEntryTypeIdx },
   ];
-}
-
-/** Caller supplies a fresh hint sequence at the original late registration point. */
-export function buildObjectPropertyKeyLateArm(resources: {
-  readonly externToStringIdx: FuncHandle;
-  readonly toPrimitiveIdx: FuncHandle;
-  readonly symbolKeysEnabled: boolean;
-  readonly symbolTypeIdx: TypeHandle;
-  readonly stringHintInstrs: readonly NeutralInstr[];
-}): NeutralInstr[] {
-  const { externToStringIdx, toPrimitiveIdx, symbolKeysEnabled, symbolTypeIdx, stringHintInstrs } = resources;
-  const toStringArm: NeutralInstr[] = [
-    { op: "local.get", index: 0 },
-    { op: "call", funcIdx: externToStringIdx },
-    { op: "return" },
-  ];
-  const nonSymbolToStringArm: NeutralInstr[] = [
-    // primitive = ToPrimitive(key, "string"); reuse parameter 0 so this
-    // splice needs no additional local in the already-expanded helper.
-    { op: "local.get", index: 0 },
-    ...stringHintInstrs,
-    { op: "call", funcIdx: toPrimitiveIdx },
-    { op: "local.set", index: 0 },
-    ...(symbolKeysEnabled
-      ? ([
-          // ToPropertyKey preserves a Symbol primitive instead of
-          // applying ToString to it.
-          { op: "local.get", index: 0 },
-          { op: "value.to_object" },
-          { op: "object.is", type: symbolTypeIdx },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "local.get", index: 0 }, { op: "return" }] },
-        ] satisfies NeutralInstr[])
-      : []),
-    ...toStringArm,
-  ];
-  return nonSymbolToStringArm;
 }

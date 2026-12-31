@@ -3,6 +3,7 @@
 // (#4677) Annex B String.prototype.trimLeft/trimRight in standalone mode.
 // The aliases must use the native trim helpers and resolve to the exact
 // canonical trimStart/trimEnd function objects.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -18,8 +19,8 @@ async function runStandalone(body: string): Promise<number> {
   }
   expect(Object.keys(result.imports)).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#4677 — standalone trimLeft/trimRight aliases", () => {

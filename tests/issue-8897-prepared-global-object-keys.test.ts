@@ -120,7 +120,6 @@ out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
 
 describe("#8897 what still aborts", () => {
   it.each([
-    ["the own keys of the object", `var out = "" + Object.keys(globalThis).length;`],
     // (#9419) Test262's `$262.createRealm` returns such a table of most built-ins, in every program.
     [
       "a table of built-ins beside a store under any key",

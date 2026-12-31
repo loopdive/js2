@@ -18,14 +18,7 @@ import {
   isPreparedAsyncHostCapabilityId,
   type PreparedAsyncHostCapabilityId,
 } from "./async-providers.js";
-import {
-  resolveRuntimeHostCapabilityFuncFamilyRecord,
-  resolveRuntimeHostCapabilityFuncRecord,
-  resolveRuntimeHostCapabilityGlobalRecord,
-  type RuntimeHostCapabilityFieldScheme,
-  type RuntimeHostCapabilityRecord,
-  type RuntimeHostCapabilityValueType,
-} from "./host-capabilities.js";
+import { resolveRuntimeHostCapabilityFuncRecord, type RuntimeHostCapabilityRecord } from "./host-capabilities.js";
 import { IR_ASYNC_CLOCK_SNAPSHOT_FN } from "../core/async-callables.js";
 import { irRuntimeCallableDeclaration } from "./callable-declarations.js";
 import { irNumberRemainderCallableDeclaration } from "./number-remainder-callables.js";
@@ -43,10 +36,9 @@ import {
   vectorCallablePolicyMismatch,
   type IrVectorCallableDemand,
 } from "./vector-callables.js";
-import type { IrStringConcatMode } from "../core/string-types.js";
 import { intrinsicEffectEvidence } from "../analysis/intrinsics.js";
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
-import type { IntrinsicSignature, IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
+import type { IntrinsicSourceLocation } from "../core/intrinsic-contracts.js";
 import {
   forEachInstrDeep,
   mapArray,
@@ -57,7 +49,6 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
-import type { IrFuncRef } from "../core/value-references.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 export { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import {
@@ -78,7 +69,6 @@ import {
   type RuntimeManifestPolicy,
   type RuntimeProviderDefinition,
   type RuntimeProviderPlan,
-  type StringConstRuntimeFeature,
 } from "./manifest.js";
 
 /** Project the semantic standalone clock intent without adding a helper call. */
@@ -164,119 +154,11 @@ function providerAttachment(
 /** The one generator-boxing feature row; named once so no caller spells it. */
 const GENERATOR_NUMBER_BOX_RUNTIME_FEATURE = GENERATOR_NUMBER_BOX_RUNTIME_FEATURES[0];
 
-/**
- * (#3526 F1-S3) The callable the frozen manifest selected for the numeric
- * `gen.setReturn` arm, as the generator seam must bind it.
- *
- * The binding kind is `runtime`, not `import`, and that is a MEASURED
- * constraint rather than a preference: `attachIrGeneratorSupport`'s providers
- * are observed through `resolveAndObserveCallableProvider`, which admits only
- * `runtime` and `intrinsic` references by design. Attaching the host arm's
- * canonical `env.__box_number` import reference instead fails every generator
- * owner with `unexpected-internal-throw` on both host lanes (measured on the
- * grounded tree before this change). So the manifest decides WHICH physical
- * symbol answers the seam — through the central capability record on the host
- * arm, through the union-native runtime symbol on the native arm — and the
- * seam binds that symbol the only way its observation path accepts. The
- * physical target is identical either way, which is why the migration is
- * byte-neutral.
- */
-export function preparedGeneratorNumberBoxProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-): IrFuncRef | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === GENERATOR_NUMBER_BOX_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable") {
-    return irRuntimeFuncRef(provider.implementation.symbol);
-  }
-  if (provider.implementation.kind === "host-callable") {
-    const record = resolveRuntimeHostCapabilityFuncRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return irRuntimeFuncRef(record.field);
-  }
-  throw new Error(`IR generator number-box provider ${provider.id} is not a callable implementation`);
-}
-
 /** The one string-compare feature row; named once so no caller spells it. */
 const STRING_COMPARE_RUNTIME_FEATURE = STRING_COMPARE_RUNTIME_FEATURES[0];
 
-/**
- * (#3526 F2-S1) Which arm of the string relational compare seam the frozen
- * manifest selected, or `undefined` when no manifest carries the row.
- *
- * This returns the CLASSIFICATION plus the exact physical spelling the selected
- * authority names — not an `IrFuncRef`. The seam's two arms are materialized by
- * different existing routines (`ctx.funcMap` lookup of the base import on the
- * host arm; `ensureNativeStringHelpers` + `nativeStrHelperHandle` on the native
- * one), so a single callable reference could not carry the decision without
- * moving a registration — and moving one would move import indices, which is
- * exactly what this slice must not do.
- */
-export function preparedStringCompareProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-): { readonly arm: "host"; readonly field: string } | { readonly arm: "native"; readonly symbol: string } | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === STRING_COMPARE_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable") {
-    return { arm: "native", symbol: provider.implementation.symbol };
-  }
-  if (provider.implementation.kind === "host-callable") {
-    const record = resolveRuntimeHostCapabilityFuncRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return { arm: "host", field: record.field };
-  }
-  throw new Error(`IR string-compare provider ${provider.id} is not a callable implementation`);
-}
-
 /** The one string-eq feature row; named once so no caller spells it. */
 const STRING_EQ_RUNTIME_FEATURE = STRING_EQ_RUNTIME_FEATURES[0];
-
-/**
- * (#3526 F2-S3) Which arm of the string equality seam the frozen manifest
- * selected, or `undefined` when no manifest carries the row.
- *
- * Like {@link preparedStringCompareProvider} this returns the CLASSIFICATION
- * plus the physical spelling, not an `IrFuncRef` — the two arms are materialized
- * by different existing routines and a single callable reference could not carry
- * the decision without moving a registration.
- *
- * It differs from the compare's twin in ONE way, and the difference is the whole
- * reason F2-S2 had to land first: the host arm returns the record's MODULE as
- * well as its field. `wasm:js-string.equals` is a builtin import, not an `env`
- * one, so `ctx.funcMap` cannot name it unambiguously (it is keyed on the bare
- * field `equals`, which a user function shadows — #1072). The consumer looks it
- * up by import-section position instead, which needs both halves of the name.
- */
-export function preparedStringEqProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-):
-  | { readonly arm: "host"; readonly module: string; readonly field: string }
-  | { readonly arm: "native"; readonly symbol: string }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === STRING_EQ_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable") {
-    return { arm: "native", symbol: provider.implementation.symbol };
-  }
-  if (provider.implementation.kind === "host-callable") {
-    const record = resolveRuntimeHostCapabilityFuncRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return { arm: "host", module: record.module, field: record.field };
-  }
-  throw new Error(`IR string-eq provider ${provider.id} is not a callable implementation`);
-}
 
 /** The one string-len feature row; named once so no caller spells it. */
 const STRING_LEN_RUNTIME_FEATURE = STRING_LEN_RUNTIME_FEATURES[0];
@@ -322,273 +204,21 @@ export function preparedStringLenProvider(
 const STRING_CONCAT_RUNTIME_FEATURE = STRING_CONCAT_RUNTIME_FEATURES[0];
 const STRING_CONCAT_OWNED_RUNTIME_FEATURE = STRING_CONCAT_RUNTIME_FEATURES[1];
 
-/** The frozen feature row a concat instruction of `mode` answers to. */
-function stringConcatFeatureFor(mode: IrStringConcatMode): string {
-  return mode === "owned-append" ? STRING_CONCAT_OWNED_RUNTIME_FEATURE : STRING_CONCAT_RUNTIME_FEATURE;
-}
-
-/**
- * (#3526 F2-S5) Which arm of the string concatenation seam the frozen manifest
- * selected for `mode`, or `undefined` when no manifest carries that row.
- *
- * The family's fourth twin, and the first that takes a second argument: the
- * policy chose the AUTHORITY, and the instruction's `concatMode` chooses which
- * of the two helpers on that authority answers. On the host lane both modes
- * resolve to the SAME `wasm:js-string.concat` record — `wasm:js-string` has no
- * owned append builtin — and the two feature rows say so explicitly rather than
- * leaving the collapse implicit at the call site.
- *
- * Like {@link preparedStringEqProvider} the host arm returns the record's
- * MODULE as well as its field: `concat` is a builtin import, so `ctx.funcMap`
- * cannot name it unambiguously (it is keyed on the bare field, which a
- * same-named user function shadows — #1072), and the consumer locates it by
- * import-section position instead.
- */
-export function preparedStringConcatProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-  mode: IrStringConcatMode,
-):
-  | { readonly arm: "host"; readonly module: string; readonly field: string }
-  | { readonly arm: "native"; readonly symbol: string }
-  | undefined {
-  const feature = stringConcatFeatureFor(mode);
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === feature,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable") {
-    return { arm: "native", symbol: provider.implementation.symbol };
-  }
-  if (provider.implementation.kind === "host-callable") {
-    const record = resolveRuntimeHostCapabilityFuncRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return { arm: "host", module: record.module, field: record.field };
-  }
-  throw new Error(`IR string-concat provider ${provider.id} is not a callable implementation`);
-}
-
 /** The one string-charCodeAt feature row; named once so no caller spells it. */
 const STRING_CHAR_CODE_AT_RUNTIME_FEATURE = STRING_CHAR_CODE_AT_RUNTIME_FEATURES[0];
-
-/**
- * (#3526 F2-S7) Which arm of the guarded `charCodeAt` seam the frozen manifest
- * selected, or `undefined` when no manifest carries the row.
- *
- * The family's fifth twin, and the first whose two arms share ONE
- * implementation kind: both rows are `runtime-callable`, so the discriminator
- * is the provider **ID**, not the kind. That is not an accident of spelling —
- * neither arm is an import. Both are DEFINED helpers minted on demand
- * (`ensureHostCharCodeAtGuarded` / `ensureNativeCharCodeAtHelper`), which is
- * why this twin returns no module: there is no import-section position to
- * locate, and the host arm's `capabilities` are what its helper needs
- * REGISTERED (`wasm:js-string.charCodeAt` and `.length`), not what it is.
- */
-export function preparedStringCharCodeAtProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-):
-  | { readonly arm: "host"; readonly symbol: string; readonly capabilities: readonly string[] }
-  | { readonly arm: "native"; readonly symbol: string }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === STRING_CHAR_CODE_AT_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind !== "runtime-callable") {
-    throw new Error(`IR string-char-code-at provider ${provider.id} is not a charCodeAt implementation`);
-  }
-  return provider.id === "host.js.string.char_code_at"
-    ? { arm: "host", symbol: provider.implementation.symbol, capabilities: provider.hostCapabilities }
-    : { arm: "native", symbol: provider.implementation.symbol };
-}
 
 /** The one batched many-arity feature row; named once so no caller spells it. */
 const STRING_CONCAT_MANY_RUNTIME_FEATURE = STRING_CONCAT_MANY_RUNTIME_FEATURES[0];
 
-/**
- * (#3526 F2-S6) Which arm of the BATCHED many-arity concat seam the frozen
- * manifest selected, at one concrete `arity`, or `undefined` when no manifest
- * carries the row.
- *
- * The family's distinguishing move: one frozen row answers every arity, and
- * the CONCRETE import or symbol is derived here rather than stored. The host
- * arm returns the derived module/field AND the derived params, because the
- * caller mints the import itself (`ensureLateImport`) and the record is the
- * only authority for its shape; the native arm returns the derived symbol,
- * range-checked against the row.
- *
- * Late minting is deliberate and is the contract, not an accident: the host
- * import's POSITION in the import section is what the emitted bytes depend on
- * (the census measured `__concat_5` landing at import index 21 of 27 on the
- * async fixture), and a freeze-time registration would move every batching
- * cell by design.
- */
-export function preparedStringConcatManyProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-  arity: number,
-):
-  | {
-      readonly arm: "host";
-      readonly module: string;
-      readonly field: string;
-      readonly params: readonly RuntimeHostCapabilityValueType[];
-      readonly results: readonly RuntimeHostCapabilityValueType[];
-    }
-  | { readonly arm: "native"; readonly symbol: string }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === STRING_CONCAT_MANY_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable-family") {
-    const { symbolPrefix, arity: range } = provider.implementation;
-    if (arity < range.min || arity > range.max) {
-      throw new Error(`IR string-concat-many provider ${provider.id} does not cover arity ${arity}`);
-    }
-    return { arm: "native", symbol: `${symbolPrefix}${arity}` };
-  }
-  if (provider.implementation.kind === "host-callable-family") {
-    const row = resolveRuntimeHostCapabilityFuncFamilyRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-      arity,
-    );
-    return { arm: "host", module: row.module, field: row.field, params: row.params, results: row.results };
-  }
-  throw new Error(`IR string-concat-many provider ${provider.id} is not a callable family implementation`);
-}
-
 /** The two string-const feature rows, one per import namespace; named once so no caller spells them. */
 const STRING_CONST_RUNTIME_FEATURE = STRING_CONST_RUNTIME_FEATURES[0];
 const STRING_CONST_UTF16_RUNTIME_FEATURE = STRING_CONST_RUNTIME_FEATURES[1];
-
-/** The frozen feature row a literal answers to, by the ONE derivation. */
-export function stringConstFeatureFor(utf16: boolean): StringConstRuntimeFeature {
-  return utf16 ? STRING_CONST_UTF16_RUNTIME_FEATURE : STRING_CONST_RUNTIME_FEATURE;
-}
-
-/**
- * (#3526 F2-S8) Which arm of the string LITERAL STORAGE seam the frozen
- * manifest selected for `feature`, or `undefined` when no manifest carries that
- * row.
- *
- * The family's last twin, and the first whose arms are not callables at all.
- * The host arm returns the import MODULE and the field SCHEME — never a field,
- * because there is one field per literal and the scheme is what derives it. The
- * native arm returns the Program-ABI global ROLE, which the consumer resolves
- * to the interned literal's global; it can never return an index, because the
- * manifest freezes before `internNativeStringLiteral` allocates one.
- *
- * `resolveRuntimeHostCapabilityGlobalRecord` is the fail-closed kind guard, the
- * mirror of the func one every sibling takes: a callable capability has no
- * global spelling, so admitting one here would build a nonsense binding.
- */
-export function preparedStringConstProvider(
-  prepared: PreparedIrRuntimeManifest | undefined,
-  feature: StringConstRuntimeFeature,
-):
-  | { readonly arm: "host"; readonly module: string; readonly scheme: RuntimeHostCapabilityFieldScheme }
-  | { readonly arm: "native"; readonly role: "native-string-literal" }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === feature,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "native-global") {
-    return { arm: "native", role: provider.implementation.role };
-  }
-  if (provider.implementation.kind === "host-global") {
-    const record = resolveRuntimeHostCapabilityGlobalRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return { arm: "host", module: record.module, scheme: record.field.scheme };
-  }
-  throw new Error(`IR string-const provider ${provider.id} is not a literal-storage implementation`);
-}
 
 /** The one host-callback-wrap feature row; named once so no caller spells it. */
 const HOST_CALLBACK_WRAP_RUNTIME_FEATURE = HOST_CALLBACK_WRAP_RUNTIME_FEATURES[0];
 
 /** The one `%Function.prototype%` call feature row; named once so no caller spells it. */
 const FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURE = FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURES[0];
-
-/**
- * (#3526 F3-S1) Which arm of the HOST CALLBACK MAKER seam the frozen manifest
- * selected, or `undefined` when no manifest carries the row.
- *
- * Family 3's first twin, and the first in the issue whose two arms are not two
- * spellings of one crossing. The host arm returns the maker's exact import
- * MODULE, FIELD and ABI, read off the reused `async.callback.wrap` record — the
- * caller binds the pre-pass's existing funcMap index by that key and registers
- * nothing. The native arm returns the dispatcher ROLE and no spelling at all,
- * because the exact standalone-DOM lane emits no maker: the row is the licence
- * for an emission that does not happen, so returning a target would be a lie
- * rather than a shortcut.
- *
- * Read post-freeze only — `preregisterDynamicSupport` and the resolve arms.
- * from-ast runs in Phase 1, before `freeze()`, and reads the STATIC catalogue
- * record instead.
- */
-export function preparedHostCallbackWrapProvider(prepared: PreparedIrRuntimeManifest | undefined):
-  | {
-      readonly arm: "host";
-      readonly module: string;
-      readonly field: string;
-      readonly params: readonly string[];
-      readonly results: readonly string[];
-    }
-  | { readonly arm: "native-dispatch"; readonly service: "standalone-dom-callback-dispatch" }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === HOST_CALLBACK_WRAP_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "native-dispatch") {
-    return { arm: "native-dispatch", service: provider.implementation.service };
-  }
-  if (provider.implementation.kind === "host-callable") {
-    const record = resolveRuntimeHostCapabilityFuncRecord(
-      prepared!.manifest.hostCapabilityRecords,
-      provider.implementation.capability,
-    );
-    return { arm: "host", module: record.module, field: record.field, params: record.params, results: record.results };
-  }
-  throw new Error(`IR host-callback-wrap provider ${provider.id} is not a callback-boundary implementation`);
-}
-
-/**
- * (#3526 F3-S3) The frozen `%Function.prototype%` call arm, or `undefined` when
- * the manifest carries no row for the feature — which is every adapter whose
- * policy resolved `unsupported`, and every program that calls no
- * `Function.prototype(...)` at all.
- *
- * The seam has ONE admitting arm, so this returns the runtime symbol and the
- * signature that names its ABI rather than a discriminated union: there is no
- * host sibling a caller could have to distinguish. A row whose implementation
- * is not `runtime-callable` is a manifest defect, not a lane this seam does not
- * serve, so it throws rather than answering `undefined`.
- *
- * Read post-freeze only — `preregisterDynamicSupport`. from-ast runs in Phase 1,
- * before `freeze()`, and projects the RESOLVED POLICY instead.
- */
-export function preparedFunctionPrototypeCallProvider(prepared: PreparedIrRuntimeManifest | undefined):
-  | {
-      readonly arm: "native";
-      readonly symbol: string;
-      readonly signature: IntrinsicSignature | undefined;
-    }
-  | undefined {
-  const provider: RuntimeProviderDefinition | undefined = prepared?.manifest.providers.find(
-    (candidate) => candidate.feature === FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURE,
-  );
-  if (!provider) return undefined;
-  if (provider.implementation.kind === "runtime-callable") {
-    return { arm: "native", symbol: provider.implementation.symbol, signature: provider.signature };
-  }
-  throw new Error(`IR function-prototype-call provider ${provider.id} is not a runtime-callable implementation`);
-}
 
 function sameProvider(left: IrIntrinsicProvider, right: IrIntrinsicProvider): boolean {
   if (left.kind !== right.kind) return false;

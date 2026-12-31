@@ -6,6 +6,9 @@
  * - A sloppy `let` that is a whole statement before a line break (`if (x) let⏎{}`). The body of an `if`, a loop, a
  *   `with` or a label is a Statement and never a LexicalDeclaration, so the `let` is a name and automatic semicolon
  *   insertion ends its statement (§12.10.1, §14.5). TypeScript parses a declaration that goes on after the break.
+ * - (#9735, #10096) A contextual keyword spelled with an escape (a sloppy `l\u0065t⏎a;`, the field `\u0067et⏎a() {}`): the
+ *   keyword has none (§5.1.5), so it is a name. TypeScript parses a declaration or a modifier.
+ * - (#9735) A Script's `await` before `in` or `instanceof`, which no operand starts with. TypeScript reads an operator.
  * - An `in` inside the brackets of an array or a pattern in the head of a `for` (`for ([x = "a" in o] of y)`): an element
  *   is an AssignmentExpression[+In] (§13.2.4, §14.3.3). TypeScript keeps the head's own ban on `in` there.
  * - (#9251) A constructed `import.meta` (`new import.meta(…)`, `new import.meta.C(…)`), a MemberExpression (§13.3).
@@ -22,13 +25,11 @@ interface StandIn {
   readonly restore: (node: ts.Node) => boolean;
 }
 
-/** A name of the length of `let`, whose letters no keyword holds. */
-const LET_NAME = "\u00aa\u00aa\u00aa";
-
-const letName = (start: number): StandIn => ({
+/** The name `name`, which the source spells as `spelling`, with letters that no keyword holds. */
+const nameAt = (start: number, name: string, spelling = name): StandIn => ({
   start,
-  text: LET_NAME,
-  restore: (node) => ts.isIdentifier(node) && Object.assign(node, { escapedText: "let" }) !== undefined,
+  text: "\u00aa".repeat(spelling.length),
+  restore: (node) => ts.isIdentifier(node) && Object.assign(node, { escapedText: name }) !== undefined,
 });
 
 /** `<=` binds as `in` does. */
@@ -72,6 +73,13 @@ const EXPECTED = 1005;
 const EXPRESSION_EXPECTED = 1109;
 /** `NodeFlags.PossiblyContainsImportMeta`, which `ts` does not declare: the checker asks it for a file that holds one. */
 const IMPORT_META_FLAG = 1 << 23;
+/** TypeScript's "Keywords cannot contain escape characters". */
+const ESCAPED_KEYWORD = 1260;
+/** A word with at least one escape, as the source spells it. */
+const ESCAPED_WORD = /^\w*(?:\\u(?:[\da-f]{4}|\{[\da-f]+\})\w*)+/i;
+/** The contextual keywords that begin a declaration or a class element and are a name elsewhere. */
+const LEADING_KEYWORDS: ReadonlySet<string> = new Set(["let", "static", "async", "get", "set", "accessor"]);
+const AWAIT_BEFORE_OPERATOR = /\bawait\s+(?=in(?:stanceof)?\b)/;
 const IMPORT_META = /^import\s*\.\s*meta\b/;
 
 /** `parseNewerLetters`, with the misread places as the language reads them. */
@@ -103,11 +111,17 @@ function misread(source: ts.SourceFile): StandIn | undefined {
   if (operator !== undefined) return inOperator(operator);
   const meta = misreadImportMeta(source);
   if (meta) return meta;
+  const escaped = misreadEscapedName(source);
+  if (escaped) return escaped;
+  // In a Module `await` is no name.
+  const awaited =
+    !ts.isExternalModule(source) && AWAIT_BEFORE_OPERATOR.test(source.text) ? misreadAwait(source, source) : undefined;
+  if (awaited) return nameAt(awaited.getStart(source), "await");
   const name = LET_BEFORE_BREAK.test(source.text) ? misreadLet(source, source) : undefined;
-  return name === undefined ? undefined : letName(name);
+  return name === undefined ? undefined : nameAt(name, "let");
 }
 
-const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
+export const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
   (source as { readonly parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
 
 /** Where the first misread `in` starts. */
@@ -127,6 +141,37 @@ function misreadImportMeta(source: ts.SourceFile): StandIn | undefined {
     if (text) return importMeta(start!, text);
   }
   return undefined;
+}
+
+/** The first contextual keyword with an escape that TypeScript reads as the keyword. */
+function misreadEscapedName(source: ts.SourceFile): StandIn | undefined {
+  for (const { code, start } of parseDiagnosticsOf(source)) {
+    const [spelling] = (code === ESCAPED_KEYWORD && ESCAPED_WORD.exec(source.text.slice(start))) || [];
+    if (!spelling) continue;
+    const name = withoutEscapes(spelling);
+    // A strict `let` is reserved. The others are names of class elements, whose code is always strict.
+    if (LEADING_KEYWORDS.has(name) && !(name === "let" && isStrictContext(tokenHolder(source, start!))))
+      return nameAt(start!, name, spelling);
+  }
+  return undefined;
+}
+
+const withoutEscapes = (spelling: string): string =>
+  spelling.replace(/\\u(?:\{([\da-f]+)\}|([\da-f]{4}))/gi, (_, braced, four) =>
+    String.fromCodePoint(Number.parseInt(braced ?? four, 16)),
+  );
+
+/** The innermost node of `node` that holds `position`. */
+const tokenHolder = (node: ts.Node, position: number): ts.Node =>
+  ts.forEachChild(node, (child) =>
+    child.pos <= position && position < child.end ? tokenHolder(child, position) : undefined,
+  ) ?? node;
+
+/** The first `await` in `node` without an operand. */
+function misreadAwait(node: ts.Node, source: ts.SourceFile): ts.AwaitExpression | undefined {
+  if (ts.isAwaitExpression(node) && ts.isIdentifier(node.expression) && node.expression.getWidth(source) === 0)
+    return node;
+  return ts.forEachChild(node, (child) => misreadAwait(child, source));
 }
 
 /** Whether an array or a pattern below `node` holds `position`, or ends right before it without its closing bracket. */

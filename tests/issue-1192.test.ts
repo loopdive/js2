@@ -18,13 +18,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(source: string, fnName: string, args: ReadonlyArray<number>): Promise<unknown> {
   // Compile as JS so empty `[]` initializers don't get inferred as `never[]`
@@ -34,10 +28,8 @@ async function compileAndRun(source: string, fnName: string, args: ReadonlyArray
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
   }
-  const imports = buildImports(r.imports, ENV_STUB, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  if (imports.setExports) imports.setExports(instance.exports);
-  const fn = instance.exports[fnName] as (...a: number[]) => unknown;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const fn = wrapCompiledExports(r, instance)[fnName] as (...a: number[]) => unknown;
   return fn(...args);
 }
 

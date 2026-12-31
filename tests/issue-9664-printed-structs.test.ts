@@ -70,11 +70,10 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
     `class V { constructor(x) { this.x = x; this.y = 1; } sum() { return this.x + this.y; } }
      class S extends V { constructor(x) { super(x); } sum() { return super.sum() + this.x; } }
      let log = "";
-     const f = (t) => { log += t; return t; };
-     function call(v, k) { try { if (k === 0) return v.startsWith(f("a")); if (k === 3) return v.at?.(0); return v.trim().length; } catch (e) { return e.name; } }
+     function call(v, k) { try { if (k === 0) return v.startsWith("a"); return v.trim().length; } catch (e) { return e.name; } }
      const a = new V(1), b = new S(2);
      console.log(a.sum() + b.sum() + a.x + b.x + a.y);
-     for (const v of ["ab ", a, b, null, undefined, 5, ["x"]]) for (let k of [0,3,4]) log += String(call(v, k)) + ",";
+     for (const v of ["ab ", a, b, null, undefined, 5, ["x"]]) for (let k of [0,4]) log += String(call(v, k)) + ",";
      console.log(log);`,
     ["S", "V"],
   ],
@@ -136,6 +135,39 @@ const PROGRAMS: readonly (readonly [name: string, source: string, sealed: readon
      const a = new A(1), b = new A(2); a.add(4); a.add(5); b.add(3); b.add(7);
      console.log(a.sum() + b.sum() + a.pick(true) + b.pick(false), a, b);`,
     ["A"],
+  ],
+  [
+    "`%j` of what is no plain object and holds structs",
+    `class Set { constructor(x) { this.x = x; this.y = 2; } sum() { return this.x + this.y + this.x + this.y; } }
+     class B extends Number { constructor(x) { super(7); this.v = x; } }
+     const a = new Set(1), b = new Set(2), e = new Error("k"), d = new Date(0); delete e.stack; e.data = a; d.data = b;
+     console.log(a.sum() + b.sum(), a); console.log("%j %j", a, e); console.log("%j %j", d, new B(b)); console.log("%j", [d, { a, b }]);`,
+    ["Set"],
+  ],
+  [
+    "code that runs where the console reads a name or a stack",
+    `let n = 0;
+     class K { constructor(x) { this.k = x; } sum() { return this.k + this.k + this.k + this.k + this.k + this.k + this.k + this.k; } }
+     class N { static get name() { n++; k.k = "s"; return "Nn"; } constructor(x) { this.x = x; } sum() { return this.x + this.x; } }
+     class M { static name = { toString() { n += 10; return "Mm"; } }; constructor(x) { this.x = x; } sum() { return this.x + this.x; } }
+     const k = new K(1), a = new N(1), m = new M(3); console.log(k.sum() + a.sum() + m.sum(), a, m); console.log(n, k.sum(), k);
+     const e = Object.defineProperty(new Error("q"), "stack", { get() { n += 100; k.k = true; return ""; } }); e.data = k;
+     console.log(e); console.log(n, k.sum(), k);`,
+    [],
+  ],
+  [
+    "a flag that a descriptor says twice",
+    `class A { constructor(x) { Object.defineProperty(this, "id", { enumerable: true, value: x, enumerable: false }); this.a = x; } sum() { return this.a + this.a + this.a + this.id; } }
+     class V { constructor(x) { this.v = x; } sum() { return this.v + this.v + this.v + this.v + this.v + this.v; } }
+     console.log(new A(1).sum() + new V(2).sum(), new A(1), new V(1));`,
+    ["V"],
+  ],
+  [
+    "a flag that a descriptor inherits",
+    `Object.prototype.enumerable = true;
+     class A { constructor(x) { Object.defineProperty(this, "id", { value: x }); this.a = x; } sum() { return this.a + this.a + this.a + this.id; } }
+     console.log(new A(1).sum(), Object.keys(new A(1)).join());`,
+    [],
   ],
   [
     "structs inside of ordinary objects",

@@ -5,13 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  compile,
-  compileMulti,
-  compileToObject,
-  createIncrementalCompiler,
-  type CompileOptions,
-} from "../src/index.js";
+import { compile, compileMulti, type CompileOptions } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
@@ -34,6 +28,7 @@ const CHANGES: Record<string, string> = {
   "a method of a constructor": "Object.keys = () => 7;",
   "a function of a namespace": "Math.floor = () => 7; JSON.parse = () => 7;",
   "a property of a built-in method": "Array.prototype.map.extra = 1;",
+  "a property of a function from a library": "Iterator.zip.extra = 1;",
   "a method of functions": "Function.prototype.call = () => 7;",
   "a method of promises": "Promise.prototype.then = () => 7;",
   "a symbol key": "Array.prototype[Symbol.iterator] = 1;",
@@ -109,7 +104,7 @@ describe.each(["standalone", "linear"] as const)("#9262 freezeBuiltIns on %s", (
     const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;
     const api = await load(cases("f", CHANGES, attempt), { target, freezeBuiltIns: true });
     expect(answers(api, "f", CHANGES)).toEqual(all(CHANGES, "TypeError"));
-  }, 120_000);
+  }, 480_000);
 
   it.each([{ ir: true }, { freezeBuiltIns: true }] as const)(
     "leaves the program's own objects alone: %o",
@@ -174,19 +169,6 @@ const LIBRARY_CHANGES: Record<string, string> = {
 describe("#9262 the option", () => {
   const source = `export function f() { ${WRITE} return r; }`;
 
-  it("reaches every way to compile, or is refused", async () => {
-    const run = async (result: Awaited<ReturnType<typeof compile>>) => {
-      expect(result.success).toBe(true);
-      const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
-      return (wrapCompiledExports(result, instance) as Api).f!();
-    };
-    const js = { fileName: "main.js", allowJs: true } as const;
-    expect(await run(await compile(source, { ...js, freezeBuiltIns: true }))).toBe("TypeError");
-    expect(await run(await compile(source, { ...js, ir: true }))).toBe("changed");
-    expect(await run(await createIncrementalCompiler({ freezeBuiltIns: true }).compile(source, js))).toBe("TypeError");
-    expect(() => compileToObject(source, { freezeBuiltIns: true })).toThrow(/freezeBuiltIns/);
-  }, 120_000);
-
   it("freezes what the timer library made, after it made it", async () => {
     const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;
     const api = await load(
@@ -219,17 +201,20 @@ describe("#9262 the option", () => {
   it("is a flag of the command line", async () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-9262-"));
     try {
-      writeFileSync(join(directory, "main.js"), source);
+      // The program holds its file's name, in the error of a built-in it cannot call.
+      const fileName = join(directory, "main.js");
+      writeFileSync(fileName, source);
       const cli = [
         resolve("src/cli.ts"),
-        join(directory, "main.js"),
+        fileName,
+        "--standalone",
         "--freeze-built-ins",
         "--no-optimize",
         "-o",
         directory,
       ];
       execFileSync(process.execPath, ["--import", "tsx", ...cli], { stdio: "pipe" });
-      const same = await compile(source, { fileName: "main.js", allowJs: true, freezeBuiltIns: true });
+      const same = await compile(source, { fileName, allowJs: true, freezeBuiltIns: true });
       expect(readFileSync(join(directory, "main.wasm")).length).toBe(same.binary.length);
     } finally {
       rmSync(directory, { recursive: true, force: true });

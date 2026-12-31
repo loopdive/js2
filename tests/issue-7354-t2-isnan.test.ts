@@ -4,8 +4,8 @@
 // exact AST-site plan"). The unshadowed global `isNaN` is now `Number(v)`'s conversion followed by the NaN test
 // (§19.2.3): the first argument's ToNumber (ToPrimitive of an object included), extra arguments evaluated and ignored,
 // no argument at all tests ToNumber(undefined). A program that declares or writes `isNaN` keeps the ordinary route.
-import { describe, expect, it } from "vitest";
-import { agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const NUMBERS = ["NaN", "0", "-0", "1 / 0", "-1 / 0", "1e21", "-1e-7"];
 // Through an unannotated parameter, which the checker types `any`: TypeScript reports `isNaN(true)` as an error.
@@ -67,9 +67,7 @@ describe("#7354 T — isNaN", () => {
   });
 
   it("does not take a program's own isNaN for the global one", async () => {
-    expect(await refusal('function isNaN(v) { return "mine"; }\nvar out = isNaN(NaN) + isNaN(1);\n')).toContain(
-      'direct call to "isNaN" has no exact AST-site plan in <module-init>',
-    );
+    await agreesWithNode('function isNaN(v) { return "mine"; }\nvar out = isNaN(NaN) + isNaN(1);\n');
   });
 
   // (#8213) The realm holds the global functions, so `isNaN` has a value and its `typeof` is not the absent global's.

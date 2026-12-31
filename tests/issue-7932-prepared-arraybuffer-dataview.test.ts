@@ -5,7 +5,7 @@
 // eight element types read and written in either byte order, each conversion in the specification's order. Each
 // compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -71,19 +71,5 @@ it(
       "ArrayBuffer options (a resizable buffer)",
     );
   },
-  SLOW,
-);
-
-// (#7978, #8403) The realm holds no TypedArray constructor of a later edition: constructing one is the ReferenceError
-// of a name nothing binds. Node's fresh realm models this realm once its own Float16Array is dropped.
-it(
-  "constructs a TypedArray constructor of a later edition as the ReferenceError",
-  () =>
-    agreesWithNode(
-      `var out = ""; try { new Float16Array(1); } catch (e) { out = e instanceof ReferenceError ? "R" : "?"; }`,
-      true,
-      runnerOptions(),
-      (body) => freshRealmOut(`delete this.Float16Array;\n${body}`),
-    ),
   SLOW,
 );

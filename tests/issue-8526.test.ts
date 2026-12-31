@@ -116,9 +116,12 @@ it("comes before every question src asks TypeScript's checker", () => {
   const sources = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts"));
   const callers = (method: string) =>
     sources.filter((path) => readFileSync(join(root, path), "utf8").includes(`.${method}(`)).sort();
-  expect(callers("getTypeChecker")).toEqual([join("checker", "program-type-checker.ts")]);
+  expect(callers("getTypeChecker")).toEqual([
+    join("checker", "program-type-checker.ts"),
+    join("checker", "source-program.ts"),
+  ]);
   expect(callers("getSemanticDiagnostics")).toEqual([
     join("checker", "index.ts"),
-    join("checker", "language-service.ts"),
+    join("checker", "source-program.ts"),
   ]);
 });

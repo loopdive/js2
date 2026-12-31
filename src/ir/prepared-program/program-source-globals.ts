@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { grouped } from "../analysis/grouped.js";
 import { ts } from "../../ts-api.js";
 import { irSourceGlobalRef } from "../abi-bindings.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -24,7 +25,6 @@ import {
 } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { type IrModuleInitPlan, runsAtStartup } from "../program/startup.js";
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrProgramSourcePreparation } from "./program-source.js";
 
 /** Where a source's variable or a function's value lives. */
@@ -104,13 +104,23 @@ export function prepareSourceGlobals(
  * the hoisted `undefined` of a `var`, a function object or a namespace object: the source's module-init, or (#9042) the
  * first one that runs where a module on an import cycle may read the source's bindings before that.
  */
-export function instantiatingUnit(
+export function instantiation(
+  sources: readonly ts.SourceFile[],
+  values: readonly DeclarationValue[],
   startup: readonly IrModuleInitPlan[],
   { moduleInitUnitIdBySourceFile }: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">,
   { mayRunBeforeItsImports }: Pick<ModuleExports, "mayRunBeforeItsImports">,
-): (source: ts.SourceFile) => IrUnitId | undefined {
+) {
   const first = startup.find(runsAtStartup)?.unitId;
-  return (source) => (first && mayRunBeforeItsImports(source) ? first : moduleInitUnitIdBySourceFile.get(source));
+  const instantiatingUnit = (source: ts.SourceFile) =>
+    first && mayRunBeforeItsImports(source) ? first : moduleInitUnitIdBySourceFile.get(source);
+  return {
+    instantiatingUnit,
+    modulesOf: grouped(sources, instantiatingUnit),
+    functionsOf: grouped(values.filter(isFunctionDeclarationValue), ({ declaration }) =>
+      instantiatingUnit(declaration.getSourceFile()),
+    ),
+  };
 }
 
 /**

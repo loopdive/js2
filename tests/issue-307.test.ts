@@ -78,7 +78,7 @@ describe("Issue #307: Promise.all and Promise.race compile errors", () => {
 
   it("Promise.all with spread argument compiles", async () => {
     const result = await compile(`
-      declare function getPromises(): Promise<number>[];
+      function getPromises(): Promise<number>[] { return [Promise.resolve(1)]; }
       export async function test(): Promise<any> {
         return await Promise.all(getPromises());
       }

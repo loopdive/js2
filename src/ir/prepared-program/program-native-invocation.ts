@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../program/native-string-value-demands.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 import type { NativeInvocationRequirements } from "../program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../program/native-realm-requirements.js";
@@ -14,6 +15,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irUnitCallableBindingId } from "../core/callable-bindings.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import {
+  nativeRefCellTypeIndices,
   nativeSourceClosureRootRef,
   reserveNativeSourceClosureTypes,
   requireCompletedNativeSourceClosureState,
@@ -33,8 +35,6 @@ import {
   bindNativeSourceClosureCallables,
   requireNativeSourceClosureCallables,
   type NativeSourceClosureCallables,
-  bindNativeRealmSourceClosureCallables,
-  requireNativeRealmSourceClosureCallables,
   type NativeRealmSourceClosureCallables,
 } from "../../backend/wasmgc/resources/native-source-closure-callables.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -43,6 +43,7 @@ import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
+import { LOOP_PASSES_ROLE } from "../analysis/loop-passes.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -145,21 +146,13 @@ export function nativeSourceClosureCallableBindings(
   return requireNativeSourceClosureCallables(tx, owner.callables, pack.types);
 }
 
-/** Bind the genuine original unit map, without fabricating selected invocation demand. */
-export function nativeRealmSourceClosureCallableBindings(
+/** (#10004) The completed type slots of the cells. */
+export function nativeSourceClosureCellTypeIndices(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureEmission,
-  realm: NativeRealmRequirements,
-): NativeRealmSourceClosureCallables {
-  const owner = requireOwner(tx, pack);
-  if (!owner.bound) fail("realm source callables have not been bound to the consumer's slots");
-  owner.realmCallables ??= bindNativeRealmSourceClosureCallables(
-    tx,
-    pack.types,
-    new Map([...owner.units].map(([id, row]) => [id, row.slot])),
-    realm,
-  );
-  return requireNativeRealmSourceClosureCallables(tx, owner.realmCallables, pack.types, realm);
+): readonly number[] {
+  requireOwner(tx, pack);
+  return nativeRefCellTypeIndices(tx, pack.types);
 }
 
 export function nativeSourceClosureValueType(
@@ -243,6 +236,8 @@ export function fillPreparedPrimaryUnit(
       })),
     ),
     body: lowered.body,
+    ofProgram: true,
+    ...(fn.role === LOOP_PASSES_ROLE && { runsLoopPasses: true }),
   });
   if (association) owner!.completed.add(fn.unitId);
 }
@@ -270,7 +265,7 @@ export function bindRealmReads(
 ): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
   const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
-    const call = realm?.access.demands.occurrences[occurrence]?.instruction;
+    const call = realm && occurrenceAt(realm.access.demands, occurrence)?.instruction;
     if (call?.kind !== "call") {
       throw new PreparedIrProgramInvariantError(
         "emission-failed",

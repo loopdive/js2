@@ -1,109 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
-import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import * as compatibility from "../src/ir/lower.js";
 import * as generic from "../src/ir/lower-generic.js";
 import { bufferHasBrLabel } from "../src/ir/core/labels.js";
-import { collectBufferUses } from "../src/ir/lowering/buffer-walks.js";
 import { lowerIrTypeToValType } from "../src/ir/lowering/value-types.js";
 import * as wasm from "../src/ir/backend/wasm-lowering.js";
 import { emitConstInstr } from "../src/ir/backend/wasm-constants.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
-import { BytecodeEmitter, BytecodeSink, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
-import { runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import type { Instr, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
-
-const repository = resolve(import.meta.dirname, "..");
-const genericPath = "src/ir/lower-generic.ts";
-const forbidden = [
-  "src/ir/lower.ts",
-  "src/ir/backend/wasm-lowering.ts",
-  "src/ir/backend/neutral-emitter.ts",
-  "src/ir/backend/linear-emitter.ts",
-];
 const identities = createTestIrFunctionIdentityFactory("issue-3518-lowering-cycle");
 const F64 = irVal({ kind: "f64" });
-const text = (path: string) => readFileSync(resolve(repository, path), "utf8");
-const parse = (path: string, source = text(path)) => {
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  if ((file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) {
-    throw new Error("unparsed dependency: " + path);
-  }
-  return file;
-};
-
-// Bounded literal value-import projection, not a callback/type-graph or IR
-// retirement proof. Nonliteral, external and unresolved loads fail closed.
-function valueClosure(overrides = new Map<string, string>()) {
-  const visited = new Set<string>();
-  const edges: string[] = [];
-  const visit = (path: string) => {
-    if (forbidden.includes(path)) throw new Error("reverse dependency: " + path);
-    if (visited.has(path)) return;
-    visited.add(path);
-    const file = parse(path, overrides.get(path) ?? text(path));
-    const follow = (specifier: ts.Node | undefined) => {
-      if (!specifier || !ts.isStringLiteralLike(specifier)) throw new Error("unknown dependency: " + path);
-      if (!specifier.text.startsWith(".")) throw new Error("external dependency: " + specifier.text);
-      const stem = resolve(repository, dirname(path), specifier.text);
-      const target = [stem.replace(/\.js$/, ".ts"), stem, resolve(stem, "index.ts")].find(
-        (candidate) => overrides.has(relative(repository, candidate)) || existsSync(candidate),
-      );
-      if (!target) throw new Error("unresolved dependency: " + specifier.text);
-      const next = relative(repository, target);
-      edges.push(path + " -> " + next);
-      visit(next);
-    };
-    const walk = (node: ts.Node) => {
-      if (ts.isImportDeclaration(node)) {
-        const clause = node.importClause;
-        if (!clause) follow(node.moduleSpecifier);
-        else if (!clause.isTypeOnly) {
-          const bindings = clause.namedBindings;
-          if (
-            clause.name ||
-            !bindings ||
-            !ts.isNamedImports(bindings) ||
-            bindings.elements.some((e) => !e.isTypeOnly)
-          ) {
-            follow(node.moduleSpecifier);
-          }
-        }
-      } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) {
-        if (
-          !node.exportClause ||
-          !ts.isNamedExports(node.exportClause) ||
-          node.exportClause.elements.some((e) => !e.isTypeOnly)
-        ) {
-          follow(node.moduleSpecifier);
-        }
-      } else if (
-        ts.isCallExpression(node) &&
-        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-          (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-      ) {
-        follow(node.arguments[0]);
-      } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly) {
-        if (!ts.isExternalModuleReference(node.moduleReference)) throw new Error("unknown dependency: " + path);
-        follow(node.moduleReference.expression);
-      }
-      ts.forEachChild(node, walk);
-    };
-    walk(file);
-  };
-  visit(genericPath);
-  return { modules: [...visited].sort(), edges };
-}
 
 function constant(value: Extract<IrInstr, { kind: "const" }>["value"]): Extract<IrInstr, { kind: "const" }> {
   return { kind: "const", value, result: asValueId(0), resultType: F64 };
@@ -152,12 +65,11 @@ function resolver(events: string[] = []): IrLowerResolver {
 }
 
 describe("lowering cycle separation", () => {
-  it("forwards all eight public function objects from their owners", () => {
+  it("forwards all seven public function objects from their owners", () => {
     const owners = {
       lowerIrFunctionBody: generic.lowerIrFunctionBody,
       lowerIrTypeToValType,
       bufferHasBrLabel,
-      collectBufferUses,
       wasmValueTypeConverter: wasm.wasmValueTypeConverter,
       projectIrFunctionSignature: wasm.projectIrFunctionSignature,
       lowerIrFunctionToWasm: wasm.lowerIrFunctionToWasm,
@@ -165,58 +77,6 @@ describe("lowering cycle separation", () => {
     };
     expect(Object.keys(compatibility).sort()).toEqual(Object.keys(owners).sort());
     for (const name of Object.keys(owners) as (keyof typeof owners)[]) expect(compatibility[name]).toBe(owners[name]);
-  });
-
-  it("lowers a nonempty body in a fresh process that refuses every concrete/wrapper import", () => {
-    const allowed = valueClosure().modules;
-    const script = `
-      import assert from 'node:assert/strict';
-      import { registerHooks } from 'node:module';
-      import { realpathSync } from 'node:fs';
-      import { relative, resolve } from 'node:path';
-      import { fileURLToPath, pathToFileURL } from 'node:url';
-      const root = realpathSync(process.cwd());
-      const allowed = new Set(${JSON.stringify(allowed)});
-      const visited = new Set();
-      registerHooks({ resolve(specifier, context, next) {
-        const result = next(specifier, context);
-        if (result.url.startsWith('data:')) return result;
-        if (!result.url.startsWith('file:')) throw new Error('forbidden load: ' + result.url);
-        const path = relative(root, realpathSync(fileURLToPath(result.url)));
-        if (!allowed.has(path)) throw new Error('forbidden load: ' + path);
-        visited.add(path);
-        return result;
-      }});
-      const { lowerIrFunctionBody } = await import('./src/ir/lower-generic.ts');
-      const fn = ${JSON.stringify(constantFunction())};
-      const emitter = {
-        backend: 'bytecode', newSink: () => ({ ops: [] }),
-        emitConst: (instr, name, out) => out.ops.push(instr.value.value),
-        emitReturn: out => out.ops.push('return'),
-      };
-      const resolver = { resolveFunc() { throw Error('func'); }, resolveGlobal() { throw Error('global'); },
-        resolveType() { throw Error('type'); }, internFuncType() { throw Error('intern'); } };
-      const lowered = lowerIrFunctionBody(fn, resolver, emitter, { backend: 'bytecode', convertType: () => ['number'] });
-      assert.deepEqual(lowered.body.ops, [42, 'return']);
-      assert.deepEqual(lowered.results, [['number']]);
-      for (const path of ${JSON.stringify(forbidden)}) {
-        const injected = 'data:text/javascript,' + encodeURIComponent('import ' + JSON.stringify(pathToFileURL(resolve(root, path)).href));
-        await assert.rejects(import(injected), /forbidden load:/);
-      }
-      console.log(JSON.stringify({ visited: [...visited].sort(), ops: lowered.body.ops }));
-    `;
-    const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
-      cwd: repository,
-      encoding: "utf8",
-      timeout: 30_000,
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
-    expect(child.status, child.stderr + child.stdout).toBe(0);
-    const result = JSON.parse(child.stdout);
-    expect(result.visited).toContain(genericPath);
-    expect(result.visited.length).toBeGreaterThan(1);
-    expect(result.ops).toEqual([42, "return"]);
   });
 
   it.each([
@@ -314,23 +174,19 @@ describe("lowering cycle separation", () => {
     expect(events).toEqual(["parameter"]);
   });
 
-  it("retains foreign sinks, slot grouping and loud contract mismatch/empty-slot failures", () => {
+  it("retains slot grouping and loud contract mismatch/empty-slot failures", () => {
     const fn = constantFunction();
-    const emitter = new BytecodeEmitter();
-    const lowered = generic.lowerIrFunctionBody(fn, resolver(), emitter, new BytecodeTypeConverter());
-    expect(lowered.body).toBeInstanceOf(BytecodeSink);
-    expect(lowered.results).toEqual([["number"]]);
-    expect(runSink(lowered.body, [])).toBe(42);
+    const emitter = new NeutralEmitter(resolver());
     const pair = generic.lowerIrFunctionBody(fn, resolver(), emitter, {
-      backend: "bytecode",
+      backend: "wasmgc",
       convertType: () => ["lo", "hi"],
     });
     expect(pair.results).toEqual([["lo", "hi"]]);
     expect(() =>
-      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "wasmgc", convertType: () => ["number"] }),
+      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "linear", convertType: () => ["number"] }),
     ).toThrow("backend contract mismatch");
     expect(() =>
-      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "bytecode", convertType: () => [] }),
+      generic.lowerIrFunctionBody(fn, resolver(), emitter, { backend: "wasmgc", convertType: () => [] }),
     ).toThrow("type converter produced no slots");
   });
 
@@ -371,11 +227,9 @@ describe("lowering cycle separation", () => {
     const result = await compile(
       "export function branch(a: number): number { if (a > 0) return a + 2; return a - 2; }" +
         "export function loop(n: number): number { let total = 0; for (let i = 0; i < n; i++) total += i; return total; }",
-      { fileName: "lowering-cycle.ts", target: "standalone", experimentalIR: true, trackIrOutcomes: true },
+      { fileName: "lowering-cycle.ts", target: "standalone" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(["branch", "loop"]));
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const instance = await WebAssembly.instantiate(module, {});

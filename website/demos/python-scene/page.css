@@ -1,0 +1,8 @@
+@import "../../public/shared/demo.css";
+@import "./scene-demo.css";
+
+header,
+main,
+footer {
+  max-width: 1600px;
+}

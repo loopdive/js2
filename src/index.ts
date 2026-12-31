@@ -28,219 +28,33 @@
  */
 
 import type { RuntimeGroupFingerprint } from "./emit/canonical-recgroup.js";
+import type { WasiVersion } from "./shared/contracts/wasi-version.js";
 
-/**
- * A single host capability an emitted module may need from its import object.
- *
- * The compiler analyzes the source and, for every JS-host operation it cannot
- * lower to pure Wasm (string ops, `console.log`, `Math.*`, boxing/unboxing,
- * `typeof`, extern property get/set, timers, Node builtins, the JSX runtime,
- * …), records an `ImportIntent`. The runtime ({@link buildImports}) reads these
- * to synthesize the matching host functions. Discriminated on the `type` field.
- */
-export type ImportIntent =
-  | { type: "string_literal"; value: string }
-  | { type: "math"; method: string }
-  | { type: "console_log"; variant: string }
-  | {
-      type: "extern_class";
-      className: string;
-      action: "new" | "method" | "get" | "set";
-      member?: string;
-      namespacePath?: string[];
-    }
-  | { type: "string_method"; method: string }
-  | { type: "builtin"; name: string }
-  | { type: "declared_function"; name: string } // (#6979) an ambient `declare function` the embedder supplies
-  // `constructible` marks the #4394 sibling bridge (`__make_callback_ctor`),
-  // built for compiled ordinary function definitions so the host object it
-  // hands out has [[Construct]] like the source callable does.
-  | { type: "callback_maker"; constructible?: boolean }
-  | { type: "getter_callback_maker" }
-  | { type: "typeof_check"; targetType: string }
-  | { type: "box"; targetType: string }
-  | { type: "unbox"; targetType: string }
-  | { type: "any_to_index" }
-  | { type: "extern_get"; rawCallable?: boolean }
-  | { type: "extern_call_raw_callable"; arity: number }
-  | { type: "extern_set" }
-  | { type: "extern_set_strict" } // (#2017) strict-mode [[Set]] — throws on getter-only / non-writable
-  | { type: "boundary_callback"; arity: number }
-  | { type: "boundary_promise"; operation: "resolve" | "reject" }
-  | { type: "caught_exception" }
-  | {
-      type: "boundary_object";
-      operation:
-        | "get"
-        | "set"
-        | "has"
-        | "delete"
-        | "keys"
-        | "call"
-        | "apply"
-        | "construct"
-        | "reflectGet"
-        | "reflectSet"
-        | "getPrototypeOf"
-        | "setPrototypeOf"
-        | "getOwnPropertyDescriptor"
-        | "definePropertyValue"
-        | "definePropertyAccessor"
-        | "getOwnPropertyNames"
-        | "getOwnPropertySymbols"
-        | "ownKeys"
-        | "isAdmitted"
-        | "callableKind"
-        | "preventExtensions"
-        | "reflectPreventExtensions"
-        | "seal"
-        | "freeze"
-        | "isExtensible"
-        | "isSealed"
-        | "isFrozen"
-        | "forInKeys";
-    }
-  | { type: "truthy_check" }
-  | { type: "date_new" }
-  | { type: "date_method"; method: string }
-  | { type: "date_now" }
-  | { type: "page_exchange" }
-  | { type: "monotonic_now" }
-  | { type: "wake_after" }
-  | { type: "declared_global"; name: string }
-  | { type: "host_eq" }
-  | { type: "host_loose_eq" }
-  | { type: "host_add" }
-  | { type: "host_bigint_binop" }
-  | { type: "host_compare" }
-  | { type: "same_value_zero" }
-  | { type: "dynamic_import" }
-  | { type: "proxy_create" }
-  | { type: "node_builtin"; moduleName: string }
-  | { type: "node_builtin_fn"; moduleName: string; name: string }
-  | { type: "web_storage"; which: "local" | "session" }
-  | { type: "timer_set"; mode: "timeout" | "interval" }
-  | { type: "timer_clear"; mode: "timeout" | "interval" }
-  | { type: "node_dirname" }
-  | { type: "node_filename" }
-  | { type: "node_import_meta_url" }
-  | {
-      // (#1540) JSX runtime binding — `_jsx`/`_jsxs`/`_Fragment`/`_jsxDEV` emitted
-      // by TypeScript when `jsx: react-jsx` is set. The host binding is a user
-      // runtime (`deps.jsxRuntime`) or a built-in React-shaped fallback building
-      // `{ $$typeof, type, props, key, ref }` for `React.isValidElement` consumers.
-      type: "jsx_runtime";
-      method: "jsx" | "jsxs" | "Fragment" | "jsxDEV";
-      specifier: string;
-    };
+/** What a module asks of its embedder: the time, an alarm clock, random bits or its page. */
+export interface ImportIntent {
+  type:
+    | "date_now"
+    | "monotonic_now"
+    | "wake_after"
+    | "random_bits"
+    | "page_exchange"
+    | "direct_dom"
+    | "direct_intl"
+    | "js_host";
+}
 
-/**
- * Describes one import the compiled module declares, so the host runtime can
- * build the matching entry in the Wasm import object.
- */
+/** One import of the compiled module that {@link buildImports} supplies. */
 export interface ImportDescriptor {
   /** Wasm import namespace the entry lives in. */
   module: string;
   /** Import field name within {@link ImportDescriptor.module}. */
   name: string;
-  /** Whether the import is a function or a global. */
-  kind: "func" | "global";
-  /** The host capability this import provides (see {@link ImportIntent}). */
+  kind: "func";
   intent: ImportIntent;
-  /**
-   * (#4150) Declared parameter count of a `func` import, read off the wasm
-   * function type. Undefined for globals.
-   *
-   * Wasm import call sites are fixed-arity, so this is the exact number of
-   * arguments the host wrapper will ever receive — which lets `buildImports`
-   * build a fixed-signature wrapper instead of one with a rest parameter that
-   * allocates an args array on every crossing. The host function's own
-   * `.length` cannot substitute: it excludes rest and defaulted parameters, so
-   * a variadic callee under-reports and a wrapper sized from it would silently
-   * drop arguments.
-   */
-  paramCount?: number;
-  /**
-   * (#7095) Set on a `declared_function` import (a user `declare function`,
-   * #6979) when its single wasm result is a reference. The compiled caller then reads a native carrier, so the runtime
-   * adapts a JS primitive the embedder returns; a numeric result is left to the
-   * JS-API's ToNumber/ToInt32. Absent everywhere else.
-   */
-  refResult?: true;
 }
 
-/** A separately compiled core-Wasm provider used by a project link plan. */
-export interface LinkedModuleArtifact {
-  /** Deterministic import namespace exported by this provider. */
-  namespace: string;
-  /** Content-addressed provider Wasm bytes. */
-  binary: Uint8Array;
-  /** Stable cache identity including source, compiler ABI, and dependencies. */
-  cacheKey: string;
-  /** Provider namespaces that must be instantiated first. */
-  dependencies: string[];
-  /** Exported boundary names and their Wasm fields. */
-  exports: string[];
-  /** Canonical declaration signatures used by the package manifest. */
-  exportSignatures?: Readonly<Record<string, string>>;
-  /**
-   * Boundary kind and Wasm field for every logical package export.  Function
-   * exports retain their logical name as the field; values/classes and
-   * namespace objects are exposed through deterministic getter functions.
-   */
-  exportBoundaries?: Readonly<Record<string, { kind: "function" | "getter" | "namespaceGetter"; field: string }>>;
-  /** Package name as resolved from node_modules, when available. */
-  packageName?: string;
-  /** True when the provider bytes came from the content-addressed cache. */
-  cacheHit?: boolean;
-  /** Provider-owned imported string globals, retained for direct instantiation. */
-  stringPool?: string[];
-  /** Serializable adapter/import metadata for an isolated provider runtime. */
-  providerMetadata?: LinkedProviderMetadata;
-  /** Deferred provider initialization export, when present. */
-  initExport?: "__module_init";
-}
-
-/** Serializable subset of a provider CompileResult used at instantiation. */
-export interface LinkedProviderMetadata {
-  imports: ImportDescriptor[];
-  stringPool: string[];
-  targetProfile?: import("./target-profile.js").CompileTargetProfile;
-  adapterManifest?: import("./adapter-manifest.js").JavaScriptAdapterManifestV1;
-  capabilityRequirements?: import("./capability-registry.js").PlatformCapabilityRequirement[];
-  capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
-  exportBoundaryPolicies?: Readonly<Record<string, import("./boundary-policy.js").ExportBoundaryPolicy>>;
-}
-
-/** Project-level decision and diagnostics for npm package module linking. */
-export interface PackageLinkPlan {
-  /** Selected package output: runtime-linked providers, one merged module, or source bundling. */
-  mode: "separate" | "merged" | "bundled";
-  /** Stable planner version, bumped when the provider ABI changes. */
-  version: 1;
-  /** Human-readable reason when the planner deliberately bundled the graph. */
-  fallbackReason?: string;
-  /** Package namespaces in provider-before-consumer order. */
-  namespaces: string[];
-  /** Number of provider source compilations performed during this call. */
-  compiledProviders: number;
-  /** Number of providers served from the binary cache during this call. */
-  cachedProviders: number;
-  /** Requested static linking fell back to separate modules for this explicit reason. */
-  mergeFallbackReason?: string;
-}
-
-export {
-  BUNDLE_MANIFEST_FORMAT_VERSION,
-  BUNDLE_MANIFEST_SECTION_NAME,
-  bundleArtifactHash,
-  decodeBundleManifest,
-} from "./bundle-manifest.js";
-export type { BundleManifestV1, BundleProviderManifest } from "./bundle-manifest.js";
-
-export type { ExportBoundaryKind, ExportSignature, TypedArrayKind } from "./ir/types.js";
-import type { ExternCImportSpec as LinearExternCImportSpec } from "./codegen-linear/c-abi.js";
-export type { LinearExternCImportSpec };
+export type { WasiVersion } from "./shared/contracts/wasi-version.js";
+export type { ExportBoundaryKind, ExportSignature } from "./ir/types.js";
 export type {
   HostImportInventoryEntry,
   HostImportInventorySummary,
@@ -264,38 +78,37 @@ export {
   formatCompileExplanation,
 } from "./compile-explain.js";
 export type { CompileExplanationInput, CompileExplanationStatus, CompileExplanationV1 } from "./compile-explain.js";
-export { validateExportBoundaryPolicies } from "./boundary-policy.js";
-export type { BoundarySlotPolicy, BoundaryValuePolicy, ExportBoundaryPolicy } from "./boundary-policy.js";
 export {
   createJavaScriptAdapterManifest,
   JAVASCRIPT_ADAPTER_MANIFEST_SCHEMA_VERSION,
   validateJavaScriptAdapterManifest,
 } from "./adapter-manifest.js";
 export type { JavaScriptAdapterManifestInput, JavaScriptAdapterManifestV1 } from "./adapter-manifest.js";
-export type {
-  IrInvariantCode,
-  IrObservedOutcome,
-  IrOutcomePolicy,
-  IrOutcomePolicyVerdict,
-  IrUnsupportedCode,
-} from "./ir/outcomes.js";
-// (#5285) The `<module-init>` row's diagnostic refusal list. Public because the
-// census and the `check:ir-only` lane read it off `CompileResult.irOutcomes`.
-export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/modules/module-bindings.js";
 // Outcome rows expose these opaque IDs; inventory/ABI construction remains an
 // internal IR seam until later R1 commits wire it into compiler ownership.
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
-import type { IrObservedOutcome } from "./ir/outcomes.js";
-import type { BuildPreference } from "./shared/contracts/build-preference.js";
+import type { BuildPreference, LaneWidth, ModuleOptimizer } from "./shared/contracts/build-preference.js";
+import type { LibraryLink, LibraryModule } from "./shared/contracts/library-link.js";
+import type { PackageLink } from "./shared/contracts/package-link.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
  * and metadata needed to instantiate, type, and debug it.
  */
 export interface CompileResult {
+  /** Optional Wasm companion. Pass it to linkRegExpModule() with the instance, before anything else runs. */
+  regExpModule?: Uint8Array;
+  /** (#9862) The library that a program compiled with `libraryLink: "dynamic"` imports, the same for many programs. */
+  libraryModule?: LibraryModule;
+  /** @internal (#10129) What `linkParts` joins, where the compile was for one part of a program. */
+  programPart?: Uint8Array;
   /** Wasm binary with GC proposal */
   binary: Uint8Array;
+  /** What the same compile with target "linear" gives, where `besideLinear` asked for it. It can fail on its own. */
+  linear?: CompileResult;
+  /** The module that a native program is made of, where `besideNative` asked for it: `buildExecutable` takes it. */
+  native?: CompileResult;
   /** WAT text representation (debug) */
   wat: string;
   /** TypeScript declaration file for exports and imports */
@@ -306,7 +119,7 @@ export interface CompileResult {
   success: boolean;
   /** Error messages with line numbers */
   errors: CompileError[];
-  /** String literal pool (values used in the source) */
+  /** Always empty: a module holds its string literals itself. */
   stringPool: string[];
   /** Source map v3 JSON string (only present when sourceMap option is enabled) */
   sourceMap?: string;
@@ -325,7 +138,7 @@ export interface CompileResult {
   targetProfile?: import("./target-profile.js").CompileTargetProfile;
   /**
    * Every emitted import classified as platform capability, boundary adapter,
-   * lifecycle support, replaceable accelerator, legacy semantics, or unknown
+   * lifecycle support or unknown
    * (#4401). Successful compiler results always populate this inventory;
    * `unknown` is actionable debt, never implicit approval.
    */
@@ -340,9 +153,11 @@ export interface CompileResult {
   explanation?: import("./compile-explain.js").CompileExplanationV1;
   /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
   performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
-  /** C header file content (only present when abi: "c") */
-  cHeader?: string;
-  /** WIT interface definition (only present when wit option is enabled) */
+  /** Encoded component when requested. `binary` remains the core module. */
+  component?: Uint8Array;
+  /** Pass directly to jco.transpile when the component targets JSPI. */
+  componentJspi?: { asyncMode: "jspi"; asyncImports: string[]; asyncExports: string[] };
+  /** Interface definition with `wit` or `component`. */
   wit?: string;
   /** Whether the source declares an exported main() function */
   hasMain: boolean;
@@ -351,27 +166,14 @@ export interface CompileResult {
   /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
   startedWhileCompiling?: boolean;
   /**
-   * Per-export boundary classifications (#1700/#4399). Surfaced so
-   * {@link wrapExports} can marshal typed arrays and native strings across the
-   * JS↔Wasm boundary. The Wasm signature alone does not retain every
-   * source-level boundary distinction, so codegen exposes it as metadata.
-   *
-   * Only present (and even then, possibly an empty object) when at least
-   * one exported function has a classified param or return. Forward the
-   * value to `wrapExports(instance, { signatures: result.exportSignatures })`.
+   * The exports that take or return a Boolean or a promise, which their Wasm types do not say. Pass it to `wrapExports`
+   * as `signatures`, or use `wrapCompiledExports`.
    */
   exportSignatures?: Record<string, ExportSignature>;
-  /** Frozen copy/live/opaque policy for every classified export value (#4399). */
-  exportBoundaryPolicies?: Readonly<Record<string, import("./boundary-policy.js").ExportBoundaryPolicy>>;
   /** Frozen v1 plan consumed by the generated JavaScript value/capability adapter (#4399). */
   adapterManifest?: import("./adapter-manifest.js").JavaScriptAdapterManifestV1;
   /**
-   * Ready-to-pass JS-host import object for default/JS-host mode (#1667).
-   *
-   * In default mode the compiled binary needs host imports (`env.*`,
-   * `wasm:js-string`, `string_constants`), so `WebAssembly.instantiate(binary,
-   * {})` throws. This getter wires the runtime helpers from {@link buildImports}
-   * into a single object the caller passes directly:
+   * The import object for {@link CompileResult.binary} (#1667). It is empty for a program that asks nothing of its host.
    *
    * ```js
    * const r = await compile(src);
@@ -379,76 +181,10 @@ export interface CompileResult {
    * r.importObject.__setInstance?.(instance);
    * ```
    *
-   * `__setInstance(instance)` is what establishes the data-struct authority the
-   * boundary needs to decode a returned object. (#6438) The legacy
-   * `__setExports(instance.exports)` wiring does not: after it, passing the raw
-   * exports record to `wrapExports` makes any struct-returning export throw
-   * rather than answer `{}`. Pass the instance to both.
-   *
-   * Standalone / `wasi` mode is the zero-import portable default and needs no
-   * import object; for those targets this is an empty object. Computed lazily —
-   * accessing it builds the runtime once and caches the result.
-   *
-   * Always present on results from the public `compile*` entry points; the
-   * low-level `compile*Source` helpers in compiler.ts do not attach it.
+   * `__setInstance(instance)` lets the host's services call the program, and prints what it has printed so far. A
+   * program that asks for the date needs {@link buildCompiledImports} with a clock instead. Made when it is first read.
    */
   readonly importObject?: WebAssembly.Imports;
-  /** Separate npm provider artifacts, when package linking was selected. */
-  linkedModules?: LinkedModuleArtifact[];
-  /** Authoritative metadata embedded in a statically merged package bundle. */
-  bundleManifest?: import("./bundle-manifest.js").BundleManifestV1;
-  /** SHA-256 identity of the finalized merged bytes, including the bundle manifest. */
-  bundleCacheKey?: string;
-  /** Explicit package-linking decision and cache telemetry. */
-  linkPlan?: PackageLinkPlan;
-  /**
-   * #2089 — silent-fallback telemetry counters captured during codegen
-   * (per class → per site → count). Only populated when the
-   * `trackSilentFallbacks` option is set (the gate
-   * `scripts/check-codegen-fallbacks.ts` sets it); `undefined` otherwise so
-   * normal compiles pay nothing.
-   */
-  fallbackCounts?: import("./codegen/fallback-telemetry.js").FallbackCounts;
-  /**
-   * #1923 — IR post-claim demotions. When the IR selector *claims* a function
-   * but it then fails during build/verify/lower/backend-legality, it demotes to
-   * the legacy path through the warning channel (`codegen/index.ts`) and is
-   * counted by no selector-level metric (`IrFallbackReason` covers only
-   * selector-level rejections). Always collected on the WasmGC path (cheap,
-   * mirrors `fallbackCounts`); empty/absent for the linear backend (no IR path).
-   * Each entry carries the `IrIntegrationError.kind` (build/verify/lower/
-   * backend-legality) and the function/message so the ratchet gate
-   * `scripts/check-ir-fallbacks.ts` can bucket by kind + normalized message
-   * class.
-   */
-  irPostClaimErrors?: { kind: string; func: string; message: string }[];
-  /**
-   * (#3000) Names of functions/class-members whose slots were actually patched
-   * with an IR-lowered body (the integration pass's `report.compiled`). A mere
-   * selector claim does NOT imply emission — a claimed class member whose class
-   * has no `IrClassShape` is skipped in Phase B and stays byte-inert on legacy.
-   * This is the durable genuine-emission (non-vacuity) signal: a member is truly
-   * IR-emitted iff it appears here. Always collected on the WasmGC path.
-   */
-  irCompiledFuncs?: readonly string[];
-  /**
-   * (#2138) IR-first compile-once inversion telemetry. Present when IR-first
-   * was active for this compile (the DEFAULT as of #3143; disable with the
-   * `JS2WASM_IR_FIRST=0` escape hatch): lists the top-level functions whose
-   * legacy body emission was skipped because the IR path owned the slot
-   * (compiled once instead of twice). `undefined` when IR-first is off —
-   * that pipeline is byte-identical to the pre-#2138 behavior and pays zero
-   * cost for this field.
-   */
-  irFirstSkipped?: readonly string[];
-  /**
-   * #3519 — typed terminal outcome for every attempted source IR unit.
-   * Present only when `trackIrOutcomes` is enabled, including on failed
-   * results once codegen has begun.
-   */
-  irOutcomes?: readonly IrObservedOutcome[];
-  /** Physical direct-AST body entries and exhaustive source-unit disposition census. */
-  irBodyRouteAudit?: import("./codegen/legacy-body-audit.js").IrBodyRouteAudit;
 }
 
 /** A single compile diagnostic (error or warning) with its source position. */
@@ -462,8 +198,7 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"host-import-leak"` / `"missing-node-module"` (the
-   *  module imports something, or a part of Node, that only a JavaScript embedder can provide). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"optimizer-warning"`. */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -475,21 +210,6 @@ export interface CompileError {
   file?: string;
 }
 
-/** Restricts DOM access of compiled code to a subtree (safe-mode containment). */
-export interface DomContainmentOptions {
-  /** Root element or shadow root that scopes all DOM access. */
-  domRoot: Element | ShadowRoot;
-}
-
-/**
- * Policy controlling which host imports a module is allowed to use
- * (see {@link checkPolicy}).
- */
-export interface ImportPolicy {
-  /** Set of import names that are disallowed. */
-  blocked: Set<string>;
-}
-
 export {
   collectPropertyReadProfile,
   type PropertyReadProfile,
@@ -499,16 +219,27 @@ import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.
 export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
 export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
 export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export { collectWideFieldProfile } from "./backend/wasmgc/program/wide-field-profile.js";
 export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
  * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
  * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
+ *
+ * `compile()` refuses `link`, `hostBridge: "always"`, `exceptionKindExport`, `hostServices`, `utf8Storage`, `safe`,
+ * `hardened`, `strictJsSyntax`, `scriptGoal`, `inferModuleStrictArguments: false`, `sharedExceptionTag` and the
+ * `standalone…` options with an error that names them: only the whole-program entry of this repository's own tools
+ * takes them. `OPTION_RULES` in `src/ir-option/options.ts` says what happens to each option.
  */
 export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
+  /**
+   * (#9529) The host of an IR command answers the calls of `navigator.gpu`, as wgpu-native does for a native program.
+   * (#9883) A Python program finds `torch.accelerator`, and asks its embedder for `webgpu-kernels` if it uses that.
+   */
+  webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -535,67 +266,52 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
-  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
-  performanceReport?: boolean;
+  /** `false` leaves out {@link CompileResult.performanceReport}; `"unknowns"` adds the causes of slow code (#9864). */
+  performanceReport?: boolean | "unknowns";
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
   sourceMapUrl?: string;
   /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
    *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC) or "linear"
-   *  (linear memory). Standalone implies `nativeStrings: true` and refuses any
-   *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
+   *  (linear memory). Standalone keeps its internal string layout even with
+   *  the optional JS boundary adapters. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
-   * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
-   * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
-   * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
-   * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
+   * (#9824) Compile for linear memory as well: {@link CompileResult.linear}. The two share all work up to the target's
+   * own steps where the program is the same for both, which it is not if it exports functions to JavaScript or if linear
+   * memory has a faster form of its loops. Only with target "standalone" or, for a command, "wasi".
+   */
+  besideLinear?: boolean;
+  /**
+   * (#9915) The same for a command as a native program, {@link CompileResult.native}: what a compile with target "linear",
+   * environment "wasi" and laneWidth "open" gives. Only with target "wasi".
+   */
+  besideNative?: boolean;
+  /**
+   * (#8980) What to do with a program that needs something js2 lacks, such as the page's `document`. Left out, that is an
+   * error that names it. With `true` the program compiles without it, with a warning, and that code throws an Error with
+   * the reason when it is reached. `false` asked for the older compiler and is an error (#8896). See docs/cli.md.
    */
   ir?: boolean;
-  /**
-   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
-   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
-   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
-   * it. With `ir: false` the option does nothing.
-   */
-  jsStringBuiltins?: boolean;
-  /**
-   * Import the canonical realm-global object for a linked standalone runtime.
-   *
-   * Standalone modules normally allocate a private native `globalThis`
-   * singleton. Embedders that instantiate several independently compiled
-   * modules in one realm can instead provide a zero-argument getter returning
-   * the shared object. The provider namespace must also be listed in `link` so
-   * the import is treated as an intentional Wasm-to-Wasm edge.
-   *
-   * An optional `call` import provides `(callable, receiver, args) -> result`
-   * for values owned by that realm. Module-local closure shapes still use the
-   * normal direct dispatcher; only its terminal miss crosses this bridge.
-   * An optional `exceptionTag` names the provider's `(externref)` exception
-   * tag export. Consumers import that same tag so exceptions thrown by linked
-   * realm callables match their native try/catch and Promise rejection handlers.
-   * Omitting it preserves the existing module-local exception tag.
-   * Optional paired `owns` and `get` imports delegate property reads to the
-   * proven owner before inspecting consumer-local property tables. The owner
-   * must distinguish its own objects from references it merely roots for
-   * another graph. Getter exceptions use the shared exceptionTag when set.
-   *
-   * This option is valid only with `target: "standalone"`. It is deliberately
-   * explicit and has no default, preserving host-free standalone output for
-   * all existing callers.
-   */
-  standaloneGlobalThisImport?: {
-    module: string;
-    name: string;
-    call?: string;
-    exceptionTag?: string;
-    /** Ownership predicate (externref) -> i32, paired with get below. */
-    owns?: string;
-    /** Owner's Get(object, key, receiver) -> externref, preserving reference identity. */
-    get?: string;
-  };
+  /** Opt into direct DOM imports for local operations on fresh elements. Requires a
+   * full document without page observers and stable standard DOM methods. The JS embedder
+   * binds individual method imports at instantiation. Leave off for dynamic overrides or scoped pages. */
+  directDom?: boolean;
+  /** Compile proven console, mounted DOM and throw operations as synchronous JS imports.
+   * Supply the page and optional print callback to buildCompiledImports. Direct DOM calls require
+   * a mount without page request observers. No effect on WASI or native builds. */
+  jsHost?: boolean;
+  /** Use host Intl for statically configured, private formatters in a JS engine.
+   * Implies JS string builtins for specialized modules. Native and WASI keep the internal library. */
+  directIntl?: boolean;
+  /** With directDom, combine consecutive operations synchronously (default true).
+   * Set false to emit one method import call per DOM operation. */
+  domBatching?: boolean;
+  /** Use byte-coded, synchronous batches for supported dynamic writes (requires directDom and domBatching).
+   * Call the import object's setInstance before running exports. */
+  domCommandBuffer?: boolean;
   /** Experimental Context-owned Script var storage. Requires standalone,
    * scriptGoal and an ownership-aware shared realm provider/exception tag.
    * Typed private slots are refused
@@ -604,33 +320,11 @@ export interface CompileOptions extends PreparedProfileOptions {
   /** Opt-in allocation provenance predicate (externref) -> i32. Adds one hidden
    * owner-token field to GC structs; all linked graph artifacts must opt in. */
   standaloneAllocationOwnerExport?: string;
-  /** Optional native-host notification `() -> void` after each Wasm-owned
-   * microtask enqueue. The host can combine notifications from multiple
-   * graphs with its native queue and call `__drain_one_microtask` in order.
-   * Requires standalone and an explicitly linked import namespace.
-   */
-  standaloneMicrotaskNotifyImport?: { module: string; name: string };
   /**
-   * Dynamic direct-eval lowering. `"legacy"` is the default and the only lowering
-   * on main; `"reified-host"` (caller locals promoted to cells handed to a JS-host
-   * evaluator) is a compile error since the JS host mode left main (#8057).
+   * (#10218) What `eval` and `Function` do with a text that only run time knows. By default QuickJS runs it, which js2 puts
+   * into the module of a program with such a call, and of no other. `false`: they throw an EvalError.
    */
-  directEval?: "legacy" | "reified-host";
-  /** Standalone only (#6676). `false`: no `js2wasm:runtime-eval` provider will be linked, so a
-   *  non-constant `Function(src)` throws EvalError in-module instead of importing the interpreter. */
   runtimeEvalProvider?: boolean;
-  /**
-   * (#743) Declaration source text for the entry module's shipped sibling
-   * `.d.ts` (e.g. acorn's `dist/acorn.d.ts` when compiling `dist/acorn.mjs`).
-   * Only consulted while `JS2WASM_DTS_ENTRYPOINT_SEEDS` is enabled (**ON by
-   * default since 2026-08-08**; `=0` disables): exported functions
-   * with implicit-`any` parameters take their declared `string`/`number`
-   * parameter types as inference SEEDS (claims joined against internal
-   * call-site evidence, guarded at the export boundary — see
-   * `src/checker/dts-entrypoint-seeds.ts`). When unset, an on-disk sibling of
-   * `fileName` is probed instead. Flag off → byte-identical output.
-   */
-  entryDeclarations?: string;
   /**
    * (#4035) Host-bridge export policy — whether the module exposes the
    * inspection/interop surface a **JavaScript** host uses to reach inside
@@ -638,27 +332,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    * `__is_*`, `__struct_field_names`, `__exn_render_*`, `__stdout_*`, and
    * the `js2_*_host_bridge` marker table/global.
    *
-   * These are two different things wearing one name:
-   *
-   * - **js-host mode — a calling convention, not debug info.**
-   *   `src/runtime.ts` materializes arrays through `__vec_len`/`__vec_get`,
-   *   serves `.push` via `__vec_push`, and reads compiled-struct fields via
-   *   `__sget_<key>` (a plain `result[field]` on a WasmGC struct yields
-   *   `undefined`). Removing them breaks interop, so the default stays on.
-   * - **standalone/WASI — inspection.** The target is a JS-free host; a
-   *   deployed module needs its own exports plus `_start`. The real
-   *   consumers are harness-side: `__exn_render_*` (#2962) so test262 can
-   *   render a natively-thrown GC payload, `__stdout_*` (#3469) for the
-   *   host-free completion marker. Every production binary was paying for
-   *   them — and because exports are GC roots, `-O3` could strip none of it.
-   *
-   * `"auto"` (default) therefore resolves per target: `"always"` for js-host,
-   * `"off"` for standalone/WASI. For standalone it also adds what
-   * `wrapExports` needs to copy strings, arrays and objects through the
-   * exports whose signatures use them (#8932); `"off"` leaves that out.
-   * A JS-side caller that DOES inspect a standalone module (the test262
-   * runner, any tooling) must ask for `"always"` explicitly. Every consumer already guards each access with a
-   * `typeof exports.__x === "function"` check, so absence is safe.
+   * A deployed module needs its own exports plus `_start`, and because exports are GC roots, `-O3` strips nothing of what
+   * hangs on them. So `"auto"` (default) adds only what `wrapExports` needs to copy strings, arrays and objects through
+   * the exports whose signatures use them (#8932); `"off"` leaves that out too. `"always"` is for the harness, which
+   * renders a thrown payload (#2962) and reads the completion marker (#3469): every consumer tests for the export first.
    */
   hostBridge?: "auto" | "always" | "off";
   /**
@@ -674,7 +351,7 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   semanticProviders?: import("./target-profile.js").SemanticProviderSelection;
   /** (#6978) Families that used the JS host's provider; a compile error since the JS host mode left main (#8110). */
-  hostAccelerators?: readonly import("./target-profile.js").HostAcceleratorFamily[];
+  hostAccelerators?: readonly ("js-string" | "regexp" | "date" | "intl")[];
   /**
    * (#86) NOT a real option — declared `never` so `compile(src, { standalone:
    * true })` is a TypeScript excess-property error. The standalone codegen
@@ -689,8 +366,6 @@ export interface CompileOptions extends PreparedProfileOptions {
    * `target: "wasi"`; a `wasi` boolean was silently ignored.
    */
   wasi?: never;
-  /** Enable fast mode — i32 default numbers, performance optimizations */
-  fast?: boolean;
   /**
    * (#2119) Whether to infer ES-module strictness (module code is always strict,
    * ECMA-262 11.2.2) from a genuine top-level `import`/`export`. Drives the
@@ -733,119 +408,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    * are SyntaxErrors in a Script — and nothing else.
    */
   scriptGoal?: boolean;
-  /**
-   * (#6474) Let the MULTI-FILE codegen path derive the entry's source goal from
-   * the entry file itself instead of forcing the module goal.
-   *
-   * `generateMultiModule` sets `ctx.sourceIsModule = true` unconditionally
-   * ("multi-file compilation is linked through import/export module records").
-   * For an ordinary package graph that is right. For the linked test262 harness
-   * lane it is not: the entry is a test262 **script**, and the module goal
-   * changes observable semantics — a top-level `var` becomes module-scoped
-   * instead of a global-object property (so a closure created before the
-   * declaration sees `undefined`, and a `with`-introduced `var` never reaches
-   * the global), top-level `this` becomes `undefined`, and an undeclared
-   * assignment stops creating a global.
-   *
-   * When `true`, `ctx.sourceIsModule` follows the entry file's own
-   * `externalModuleIndicator` — a genuine `import`/`export` in the entry still
-   * yields the module goal. Sibling files are unaffected; they keep their own
-   * per-file binding scoping.
-   *
-   * Opt-in and OFF by default, so every other `compileMulti` / `compileProject`
-   * caller is byte-identical. Today the only caller that sets it is
-   * `compileHarnessLinkedBody`.
-   */
-  entryScriptGoal?: boolean;
   /** WasmGC-native strings (array i16), the only string representation on the
    *  WasmGC backend: `false` is a compile error there (#6979, #8057) and a no-op
    *  on the linear backend. */
   nativeStrings?: boolean;
-  /**
-   * (#2141 S1) Honest generic `any` boxing — Stage-B regime flag of the tag-5
-   * ABI retirement. When true, boxing an externref-carried dynamic value into
-   * `$AnyValue` runtime-classifies it to its true `JsTag` (undefined/number/
-   * boolean/string/object) instead of the historical blanket tag-5 "string"
-   * (#1888 box-the-externref ABI). Default false (legacy, byte-identical).
-   * Standalone/wasi only — host (gc) mode dynamic values stay host-owned.
-   * Do not enable in production until slice S4 of #2141 flips the default.
-   */
-  honestAnyBoxing?: boolean;
-  /**
-   * (#745) Known-union `$AnyValue` representation — heterogeneous primitive
-   * unions (`number | string`, …) resolve to the universal `$AnyValue` tagged
-   * carrier instead of externref, so narrowed reads become tag-checked
-   * `struct.get`s with no box/unbox helper round-trip. **Default ON** on every
-   * WasmGC target, all of which run native strings since #8057 (the #745 S4.5
-   * lane default was ON for every native-string lane). Setting this option
-   * explicitly overrides the default; the env kill-switch
-   * `JS2WASM_UNION_ANYREP=0` forces the legacy externref regime for A/B control.
-   */
-  unionAnyRep?: boolean;
-  /**
-   * (#684) Usage-based `any`-local type inference. When on (default), a
-   * function-local `any`/`unknown` identifier binding whose every use is
-   * ToNumber-invariant (strictly-numeric operators) is lowered to an unboxed
-   * `f64` slot instead of the boxed carrier, eliminating the per-read
-   * `__box_number`/`__unbox_number` round-trip. Set false to force the legacy
-   * boxed representation. See `src/checker/usage-inference.ts`.
-   */
-  useUsageInfer?: boolean;
-  /**
-   * (#4218) Which backend answers `ctx.oracle` type queries. `"checker"`
-   * (default) is the TS5 `ts.TypeChecker`; `"inhouse"` is the checker-free
-   * binder + annotation-propagation backend; `"differential"` answers from the
-   * checker while recording where the in-house backend disagrees. Unset falls
-   * back to the `JS2WASM_ORACLE_BACKEND` env var, then `"checker"`.
-   */
-  oracleBackend?: import("./checker/oracle-backend.js").OracleBackend;
-  /**
-   * (#2141 S2/S3, #2626) Tag-5 boxed-VALUE equality classifier — the
-   * three-way true-class dispatch inside the both-tags-5 arm of
-   * `__any_eq`/`__any_strict_eq`: Number×Number → `f64.eq` (#2040),
-   * String×String → content eq (landed #1888), Object×Object → `ref.eq`
-   * identity (#2585), else legacy `0`. Default TRUE since the #2040 A1 flip
-   * (2026-07-16): the #3032 lazy-generator waves (W3/#3302/W4) removed the
-   * eager-buffer vacuity that previously made the classifier's honest
-   * answers unmask latent dstr failures (the −162 merge_group eject). The
-   * emit site remains standalone/wasi-gated — host mode is unaffected. Set
-   * `JS2WASM_TAG5_CLASSIFIER=0` (or pass `false` here) to force the legacy
-   * always-`0` non-string tag-5 arm, which is also fake-NaN self-unequal —
-   * the comparator vacuity described in #2141 S2.
-   */
-  tag5ValueEqClassifier?: boolean;
-  /**
-   * (#4173) Fast tag-pair dispatch in the standalone dynamic-eq helpers.
-   * When true, `__extern_strict_eq`'s identity-miss path classifies both
-   * operands by ref.test (number/i31, string, boolean, bigint, `$AnyValue`)
-   * and answers directly — `f64.eq` / `__str_equals` / normalized bool eq /
-   * `i64.eq`, or fast-false for identity-only pairs — instead of allocating
-   * two `$AnyValue` boxes via `__any_from_extern` and calling
-   * `__any_strict_eq`. `$AnyValue`-carrying operands keep the full legacy
-   * path (cross-representation identity, #2175). Also dedupes the second
-   * `any.convert_extern` in `__is_truthy`. Standalone/WASI only; host lane
-   * byte-identical. Default TRUE (A/B-validated, #4173 Results). Set
-   * `JS2WASM_FAST_STRICT_EQ=0` (or pass `false`) to force the legacy bodies.
-   */
-  fastStrictEq?: boolean;
-  /**
-   * (#2106 S1) Standalone `$undefined` tag-1 singleton regime. When true (and
-   * targeting standalone/nativeStrings), `undefined` is represented by the
-   * S1.0 immutable tag-1 `$AnyValue` global (extern-wrapped at the externref
-   * plane), DISTINCT from `null` (`ref.null.extern`): `null !== undefined`,
-   * `typeof null === "object"`, ToNumber(null)=0 vs ToNumber(undefined)=NaN.
-   * All undefined producers (emitUndefined, `__extern_get`/`__extern_get_idx`
-   * miss, literal stores, boxToAny) and undefined-specific consumers
-   * (`__extern_is_undefined`, typeof cluster, strict-eq) flip in lockstep
-   * under this flag; nullish-intent consumers widen to `is_null ∨
-   * is-singleton`. Default TRUE (#2106 default-flip): the singleton is the
-   * standalone/nativeStrings `undefined` representation. Host (gc) mode is
-   * unaffected — it has a real host `undefined` via `__get_undefined`, and
-   * `undefinedSingletonActive` also gates on standalone||nativeStrings. Set
-   * `JS2WASM_UNDEF_SINGLETON=0` to force the legacy (undefined ≡ null ≡
-   * ref.null.extern, byte-identical) regime for A/B control / rollback.
-   */
-  undefinedSingleton?: boolean;
   /** #1588 PR-B: dual i8/i16 string storage. When true, string allocation
    *  sites the encoding analysis proves `ascii`/`utf8-guaranteed` are stored
    *  as i8-backed `Utf8String`; all others stay i16. Default false →
@@ -865,13 +431,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
    *  added. IR path only. Default false. */
   freezeBuiltIns?: boolean;
-  /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
-   *  exports so test code can pass JS strings to/from native-string params (#1187).
-   *  Has no effect unless `nativeStrings` is also true. Production builds should
-   *  leave this unset — when off, the helpers are absent from the module entirely. */
-  testRuntime?: boolean;
-  /** Enable SIMD-accelerated string/array helpers (requires engine SIMD support) */
-  simd?: boolean;
+  /** (#10162) The decorators of the TypeScript files are TypeScript's older ones, as with the setting of this name in a
+   *  `tsconfig.json`: they get the prototype or the class, the key and the property descriptor, and parameters can have
+   *  some. Default false: decorators are the ones of the ECMAScript proposal. IR path only. */
+  experimentalDecorators?: boolean;
   /** Enable safe mode — reject unsafe TypeScript patterns at compile time */
   safe?: boolean;
   /** Globals allowed in safe mode (e.g. ["document"]) */
@@ -919,27 +482,27 @@ export interface CompileOptions extends PreparedProfileOptions {
   };
   /** Packages to keep as host imports (not resolved/bundled) */
   externals?: string[];
-  // NOTE: there is no `treeshake` compile option. The standalone `treeshake()`
-  // helper (exported below) is used directly by callers/tests; no compile path
-  // ever read a `CompileOptions.treeshake` flag, so the dead option was removed
-  // (#1931) rather than left as documented-but-inert API surface.
-  /** ABI for exported functions: "default" (normal) or "c" (C-compatible calling conventions).
-   *  C ABI is only supported with target: "linear". Strings/arrays become (ptr, len) pairs. */
-  abi?: "default" | "c";
   /** Enable hardened mode: reject eval, Function constructor, with, __proto__ at compile time */
   hardened?: boolean;
+  /**
+   * (#9870) Report the type errors of TypeScript files, as `tsc` does; one that the compiler grades as an error stops the
+   * compile. Without it a type is a hint, and a wrong one behaves as in JavaScript. It needs the package
+   * `typescript` in version 5.9, which nothing else does (#10033).
+   */
+  checkTypes?: boolean;
   /** Skip semantic diagnostics for faster compilation (checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /**
-   * #4452 — how `compileFiles` picks the TypeScript `compilerOptions` it
-   * type-checks the project under. Unset (default) searches upward from the
-   * entry file for the nearest `tsconfig.json` and uses its options, so
-   * js2wasm agrees with `tsc` about the project it is compiling; a string
-   * names a specific config file; `false` forces the legacy hardcoded option
-   * set. Only the on-disk `compileFiles` path reads this — the in-memory
-   * `compileMulti`/`compile` paths have no project on disk.
-   */
-  tsconfig?: string | false;
+  /** WASI command format. 0.1 emits a core module. 0.2, 0.3 and latest also return a component and WIT. */
+  wasiVersion?: WasiVersion;
+  /** Build a standalone library or a WASI command component (default 0.2) with @bytecodealliance/jco. */
+  component?:
+    | boolean
+    | {
+        /** Closed provider components by WIT import name. */
+        link?: Readonly<Record<string, Uint8Array>>;
+        /** Use UTF-8 and synchronous WIT signatures for hosts suspending through JSPI. */
+        jspi?: boolean;
+      };
   /** Generate a WIT (WebAssembly Interface Types) file from exported functions.
    *  When set, the result will include a `wit` field with the WIT interface definition.
    *  Value can be true (derive package name from fileName/moduleName) or an object with
@@ -956,72 +519,42 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   prefer?: BuildPreference;
   /**
-   * Experimental: route a narrow set of functions through the middle-end IR
-   * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
-   * `experimentalIR !== false`); pass `false` to force the legacy
-   * direct-emission path (bit-by-bit divergence tests or emergency revert).
+   * (#10170) What optimizes the finished module before `wasm-opt` does (default: nothing). `"llvm"` gives its functions to
+   * the `clang` of this machine, 18 or newer: often a faster and a larger program, for a longer build. Only for linear
+   * memory; the compile fails where no such clang is found. It turns `optimize` on and fails where that is `false`.
    */
-  experimentalIR?: boolean;
+  optimizer?: ModuleOptimizer;
   /**
-   * #3519 — collect the typed per-unit IR terminal ledger. This does not
-   * change hybrid routing or enable IR-only compilation.
+   * (#9862) How the program gets js2's own libraries, such as `console` and `URL` (default: `"whole-program"`, compiled
+   * and optimized with it). `"static"` puts a library that was compiled before into the module, which builds faster and
+   * gives a larger, slower program. `"dynamic"` leaves it beside the program, as {@link CompileResult.libraryModule}: one
+   * file for all programs. A program that needs no such library, or more than one has, is compiled whole.
    */
-  trackIrOutcomes?: boolean;
+  libraryLink?: LibraryLink;
   /**
-   * (#2973) Opt this compile out of the `JS2WASM_IR_FIRST` compile-once
-   * inversion, regardless of the ambient env flag. Semantics-critical
-   * in-process sub-compiles — the `eval` / `new Function` host shims — MUST
-   * set this: they are a proven fast path, not an IR-first *measurement*
-   * target, and an IR-first post-claim hard error there is swallowed by the
-   * shim's fallback `catch` arms and silently degraded to `undefined` (a wrong
-   * answer, not a fail-loud error). Only the fail-loud skip-body inversion is
-   * disabled; the ordinary IR overlay (`experimentalIR`) is untouched.
-   * Default: false.
+   * (#10129) How the program gets its npm packages (default: `"whole-program"`, compiled and optimized with it).
+   * `"static"` compiles each by itself on js2's compiled libraries and joins the finished parts, so a build after an edit
+   * compiles only the part that changed. Calls between the parts are not inlined. A program that cannot be cut at its
+   * packages is compiled whole, with a warning that says why.
    */
-  disableIrFirst?: boolean;
+  packageLink?: PackageLink;
+  /**
+   * (#8495) How wide the vectors are in which independent iterations of a loop run side by side (default: 128 bits, as
+   * Wasm has them, where the target is linear memory). `"open"` leaves the loops as they are for a compiler behind this
+   * one, whose vectors may be wider; `js2 --native` chooses it. Neither changes a result.
+   */
+  laneWidth?: LaneWidth;
+  /**
+   * (#9566) With target `linear`: let several threads run the iterations of long loops that are independent
+   * (default: false). They help once the host has lent them, with `startHelpers` from `@loopdive/js2/threads`; without
+   * them the program runs alone. The module then has a shared memory, which its engine has to support. No result changes.
+   */
+  threads?: boolean;
   /** Compile-time constant definitions. Substitutes identifiers/dotted paths with literal values
    *  before TypeScript parsing. Example: `{ "process.env.NODE_ENV": '"production"' }`.
    *  Values must be valid JS expression literals (strings need inner quotes).
    *  Also supports shorthand: `"production"` mode sets process.env.NODE_ENV and typeof guards. */
   define?: Record<string, string>;
-  /** (#1491) Allowed `node:fs` (`readFileSync`, `writeFileSync`) as JS host imports. `true`
-   *  is a compile error since the JS host mode left main (#8110); WASI builds reach the
-   *  file system through `--target wasi`. */
-  allowFs?: boolean;
-  /**
-   * (#4238 slice 1) INTERNAL provider-build option. When true, a `declare
-   * function` extern's parameter and return types are resolved through the
-   * native-type annotations (`type i32 = number`, `nativeTypeFromTypeNode`)
-   * BEFORE falling back to the default `mapTsTypeToWasm` mapping — so
-   * `declare function qjs_eval(ctx: i32, src: i32, len: i32): i32` emits a real
-   * `(i32,i32,i32) -> i32` import that binds DIRECTLY to a peer wasm module's
-   * export with no JS wrapper closure in between.
-   *
-   * Default off, and deliberately not a CLI flag: user externs must keep the
-   * historical f64 mapping (`number` → f64) or every existing host binding
-   * would change signature. Only `QUICKJS_ADAPTER_COMPILE_OPTIONS` in
-   * `scripts/quickjs-eval-provider.mjs` sets it.
-   */
-  externNativeTypes?: boolean;
-  /**
-   * (#4238 slice 1) INTERNAL provider-build option. Import module for
-   * `declare function` externs, instead of the default `"env"` JS-host module.
-   * Used by the QuickJS eval adapter so its `qjs_*` externs are declared in the
-   * `js2wasm:qjs` namespace (a wasm-to-wasm provider namespace, satisfied by
-   * `libquickjs.wasm`'s exports — not a JS host surface). Default `undefined`
-   * → `"env"`, byte-identical.
-   */
-  externImportModule?: string;
-  /**
-   * (#4238 slice 1) INTERNAL provider-build option. Import the module's linear
-   * memory from `{ module }.memory` instead of defining one, mirroring the
-   * proven `--link node:fs` topology (`src/codegen/wasi.ts`): the PEER module
-   * owns and exports the memory, this module imports it at memory index 0, so
-   * the `wasm:memory` accessors (`store8`/`load8`/`store32`/`load32`) address
-   * the peer's heap directly. A memory import does not perturb the function
-   * index space. Default `undefined` → unchanged.
-   */
-  importMemory?: { module: string; min?: number };
   /**
    * (#2796) Run top-level code from an exported `__module_init` instead of the
    * Wasm `start` section, so the host calls it after instantiation, once the
@@ -1063,9 +596,6 @@ export interface CompileOptions extends PreparedProfileOptions {
    * `readSync`/`writeSync` + its linear memory from `node:fs` and carries no
    * `wasi_snapshot_preview1` import for stream IO; console.log /
    * process.std*.write lower to `writeSync(1|2, …)`, stdin is `readSync(0, …)`).
-   * The compiler-owned `js2wasm:runtime` namespace leaves native-string
-   * number-format helpers as imports, satisfied by
-   * `scripts/build-runtime-provider.mjs`.
    *
    * Target-neutral: any target may retain a declared provider namespace as an
    * explicit link-time import. The special `node:fs` std-IO rewrite remains
@@ -1073,41 +603,8 @@ export interface CompileOptions extends PreparedProfileOptions {
    * standalone / inline-lowered path. CLI: `--link <ns>` (repeatable).
    */
   link?: string[];
-  /**
-   * Compile bare npm package edges as cached core-Wasm providers when using
-   * {@link compileProject}. `true` automatically attempts independent provider
-   * modules while retaining the compatibility fallback to a monolithic source
-   * compile. `"separate"` also instantiates providers independently, but treats
-   * a linked consumer compiler failure as authoritative instead of recompiling
-   * cached provider sources. `"merge"` asks Binaryen to statically combine safe
-   * direct-function providers and embeds `js2wasm.bundle.v1`. `false` retains
-   * monolithic source compilation. Unsupported package boundaries report their
-   * explicit fallback through {@link CompileResult.linkPlan}. Defaults to
-   * `true` for project compiles.
-   */
-  packageLinking?: boolean | "separate" | "merge";
-  /** Directory for content-addressed npm provider binaries; default: `node_modules/.cache/js2wasm` (#6794). */
-  packageCacheDir?: string;
-  /** Internal package-link import map populated by compileProject's planner. */
-  linkedPackageBindings?: ReadonlyMap<string, { module: string; field: string }>;
-  /**
-   * Internal provider-build switch for the shared `js2wasm:runtime` artifact
-   * (#2527). Not needed for application compilation; the runtime build script
-   * uses it to publish compiler-owned formatter exports.
-   */
-  runtimeProvider?: boolean;
-  /** Internal package-linker switch for the frozen cross-module runtime type group. */
-  canonicalRuntimeTypes?: boolean;
   /** Internal package-linker switch (#5226): one imported `env.__exn` tag for the whole linked graph. */
   sharedExceptionTag?: boolean;
-  /**
-   * Internal package-linker switch (#5247): this module's exports are called by
-   * ANOTHER WASM MODULE, not the JS host, so the export-boundary throw
-   * unwrapping stays off — unwrapping a provider's throw into a JS one would
-   * stop the consumer's `catch $__exn` matching it, undoing #5226. Provider
-   * builds only; the consumer half is host-facing and stays wrapped.
-   */
-  exportsConsumedByWasm?: boolean;
   /**
    * Node API emulation (#2603). Opt-in via `--emulate node`. When set, the
    * checker is given an ambient `process` declaration so Node globals js2wasm
@@ -1137,9 +634,9 @@ export interface CompileOptions extends PreparedProfileOptions {
    *                       #2698 slice; here `deno` routes through the same
    *                       node-emulation/no-DOM ambient surface as `node`.)
    *
-   * `undefined` (unset) preserves today's behaviour exactly: the DOM ambient
-   * surface is loaded and `emulateNode` is driven solely by its own option /
-   * `node:`-import auto-detection. Type-level only; does not change emitted wasm.
+   * `undefined` (unset): the DOM ambient surface is loaded and `emulateNode` is driven by its own option / `node:`-import
+   * auto-detection. Type-level only, but `"node"` on the IR path brings Node's `Buffer` and `process` (#9816), also by
+   * itself where a program needs nothing else that is missing (#10057).
    *
    * Precedence vs the backend `target` (e.g. `--target wasi`): the host surface
    * and the backend are independent. When this is unset, a `wasi`/`standalone`
@@ -1148,113 +645,20 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   platform?: "web" | "node" | "deno";
   /**
-   * Enforce dual-mode discipline (#1524): when true, codegen rejects any
-   * JS-host `env` import that is not on
-   * `src/codegen/host-import-allowlist.ts`. Auto-enabled under
-   * `target: "wasi"` unless this option is explicitly set to `false`
-   * (the `--allow-host-imports` CLI escape hatch).
-   *
-   * Compile errors raised by the gate name the offending import and the
-   * tracking issue that owns its Wasm-native replacement.
+   * Provide node:fs and node:fs/promises in memory, local to each standalone instance.
+   * Pass true for empty storage, or a map of absolute guest paths to UTF-8 text.
+   * Project modules have virtual file URLs. No host files are mounted.
+   * Incompatible with a WASI command.
    */
+  privateFs?: boolean | Readonly<Record<string, string>>;
+  /** No effect: what a module imports, such as the time for `Date.now()`, follows from its program alone. */
   strictNoHostImports?: boolean;
-  /**
-   * Linear backend (`target: "linear"`) allocator behaviour (#1856).
-   *
-   * The linear backend always uses a **bump/arena** allocator — each
-   * allocation advances a single heap pointer and nothing is freed until
-   * the Wasm instance is dropped (the "allocate-and-exit" model that suits
-   * most standalone/WASI short-lived programs; see R10 in
-   * `docs/architecture/compiler-design-lessons.md` and ADR-0017). There is
-   * deliberately no pluggable GC abstraction.
-   *
-   * - `"bump"` (default): the plain allocate-and-exit arena, smallest binary.
-   * - `"arena-reset"`: same allocator, plus safe between-call reclamation and
-   *   the `__arena_reset()` / `__arena_used()` management exports. When every
-   *   exported parameter/result and module global is primitive, the compiler
-   *   inserts a host-boundary wrapper that rewinds immediately before the next
-   *   call. Aggregate boundaries or heap-backed globals conservatively keep
-   *   the monotonic arena so returned/escaped pointers remain live; the host
-   *   may still use the explicit reset once it knows those lifetimes ended.
-   * - `"analysis-stack"`: for single-source functions accepted by the optional
-   *   IR path, promote fixed-size owned/non-escaping allocations into a
-   *   function-scoped stack region. Direct-backend, multi-module, unsupported,
-   *   and escaping allocations keep the ordinary arena fallback.
-   *
-   * Ignored for non-`linear` targets — the WasmGC backends delegate object
-   * lifetime to the host GC and have no linear allocator.
-   */
-  allocator?: "bump" | "arena-reset" | "analysis-stack";
-  /**
-   * External C functions the emitted linear module imports (#4539).
-   *
-   * Linking against a C library — e.g. the pinned engine artifact of ADR-0020
-   * — requires the module to declare the functions it calls. Declared before
-   * any defined function so indices stay stable; omitting this leaves the
-   * emitted binary byte-identical.
-   *
-   * `linear` target only.
-   */
-  linearExternImports?: readonly LinearExternCImportSpec[];
-  /**
-   * Import linear memory from another module instead of defining one (#4539).
-   *
-   * Required when linking against an artifact that EXPORTS memory: both sides
-   * must address one memory and only one may own it. `linear` target only.
-   */
-  linearImportMemory?: {
-    module: string;
-    name: string;
-    min: number;
-    max?: number;
-    /**
-     * memory64 index type (#4554). The field exists so a 64-bit caller has
-     * somewhere to say so; `"i64"` is currently **refused** rather than
-     * accepted and ignored, which would emit 32-bit limits for a 64-bit
-     * memory.
-     */
-    indexType?: "i32" | "i64";
-  };
-  /**
-   * Linked-mode heap (#4540) — REQUIRED alongside {@link linearImportMemory}.
-   *
-   * When the memory belongs to another module, the arena must be carved from
-   * that module's allocator instead of owning a fixed address range. Names the
-   * `linearExternImports` entry providing `malloc(size: i32) -> ptr: i32`.
-   *
-   * Compilation is refused if only one of the two is given: a memory-importing
-   * module with the standalone arena starts allocating at 1024, which is inside
-   * the pinned engine artifact's shadow stack.
-   */
-  linearLinkedHeap?: {
-    mallocImport: string;
-    chunkBytes?: number;
-  };
-  /**
-   * Which allocator backs the linear heap (#4557).
-   *
-   * `"malloc-v1"` emits a real allocator (free lists, coalescing, in-place
-   * `realloc`) and exports the five entry points the QuickJS artifact imports
-   * for `JS_NewRuntime2`, so the engine allocates through us instead of its own
-   * dlmalloc. Defaults to `"bump"` — ADR-0017's monotonic arena, and #4540's
-   * shipped fallback.
-   */
-  linearHeapAllocator?: "bump" | "malloc-v1";
 }
 
-import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
-import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
-import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
-import { failResult } from "./compiler/output.js";
-import { type ResolvedProject, resolveProject } from "./project-resolution.js";
-import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
+import { buildProgram, buildProject } from "./ir-option/project-build.js";
+import { buildCompiledImports } from "./runtime.js";
 import { printConsoleOutput } from "./runtime/console-output.js";
-import type { IrPathProgram } from "./ir-option/compile.js";
-import { refusedOnDirectPath } from "./compiler/python-modules.js";
-import { guardOf, usesIrPath } from "./ir-option/default-path.js";
-import { compileLinkedProject } from "./package-linker.js";
-import { mergePackageProviders } from "./package-bundler.js";
-import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
+import { linkLibrary } from "./runtime/library-link.js";
 
 /**
  * Compile TypeScript source to Wasm GC binary.
@@ -1274,66 +678,27 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
   const entry = options?.fileName ?? "input.ts";
-  return onChosenPath({ files: { [entry]: source }, entry }, options, () => compileSource(source, options));
+  return withImports(await buildProgram({ files: { [entry]: source }, entry }, options));
 }
 
-/** (#9177) The IR path, or `direct` where the caller chose it. */
-async function onChosenPath(
-  program: IrPathProgram,
-  options: CompileOptions | undefined,
-  direct: () => CompileResult | Promise<CompileResult>,
-): Promise<CompileResult> {
-  if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
-  const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
-  return withImportObject(await compileOnIrPath(program, options ?? {}));
-}
+const withImports = (result: CompileResult): CompileResult => {
+  if (result.linear) withImportObject(result.linear);
+  return withImportObject(result);
+};
 
 /**
- * Attach a lazily-computed `importObject` getter (#1667) to a compile result.
- *
- * Building the host runtime via {@link buildImports} is deferred until the
- * caller actually reads `result.importObject`, so standalone / `wasi` outputs
- * (which need no host imports) pay nothing, and the result stays cheap to
- * produce. The built object is cached on first access.
- *
- * The returned object is a valid `WebAssembly.Imports`: `{ env, "wasm:js-string",
- * string_constants }`. It targets the polyfill instantiation path
- * (`WebAssembly.instantiate(binary, importObject)` with no extra options),
- * which is what the issue's example uses.
+ * The import object of a compile result (#1667), for `WebAssembly.instantiate(binary, importObject)`: with the services
+ * of the embedder that the program asks for, or empty. {@link CompileResult.importObject} says what its hook is for.
  */
 function buildHostImportObject(result: CompileResult): WebAssembly.Imports {
-  // Failed compile or genuinely import-free (standalone / wasi) output needs
-  // no host runtime — return an empty, harmless import object.
-  //
-  // (#4029) `result.imports` counts FUNCTION imports only. A module with no
-  // host function imports can still declare imported string-constant GLOBALS,
-  // built from `result.stringPool`; linked projects additionally need their
-  // provider namespaces even when the root has no host function imports.
-  if (
-    !result.success ||
-    (result.imports.length === 0 && result.stringPool.length === 0 && (result.linkedModules?.length ?? 0) === 0)
-  ) {
-    const imports: WebAssembly.Imports = {};
-    defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => printConsoleOutput(instance.exports));
-    return imports;
-  }
-  const built = buildCompiledImportsRuntime(result);
-  const imports = {
-    env: built.env,
-    "wasm:js-string": built["wasm:js-string"],
-    string_constants: built.string_constants,
-    string_constants16: built.string_constants16,
-  } as unknown as WebAssembly.Imports;
-  // (#1712) Without the exports hooks the host runtime's callback state is never wired on this convenience path.
-  if (built.setExports) defineHook(imports, "__setExports", built.setExports);
+  const isClosed = !result.success || result.imports.length === 0;
+  const built = isClosed ? undefined : buildCompiledImports(result);
+  const imports: WebAssembly.Imports = built ? { env: built.env } : {};
   defineHook(imports, "__setInstance", (instance: WebAssembly.Instance) => {
-    built.setInstance?.(instance);
+    built?.setInstance(instance);
     printConsoleOutput(instance.exports);
   });
-  if (built.startImportCounting && built.takeImportCounts) {
-    defineHook(imports, "__startImportCounting", built.startImportCounting);
-    defineHook(imports, "__takeImportCounts", built.takeImportCounts);
-  }
+  if (built) defineHook(imports, "__setExports", built.setExports);
   return imports;
 }
 
@@ -1348,37 +713,14 @@ function withImportObject(result: CompileResult): CompileResult {
     enumerable: true,
     configurable: true,
     get() {
-      if (cached) return cached;
+      // A library that a program shares only as code (#9862) keeps the program's changes to built-ins: a new one each time.
+      if (cached && !result.libraryModule) return cached;
       cached = buildHostImportObject(result);
-      // Package providers are real Wasm modules, not source-cache aliases.
-      // Populate their namespaces before returning the object so legacy
-      // `WebAssembly.instantiate(result.binary, result.importObject)` callers
-      // remain valid for linked projects. `instantiateLinkedProject` below
-      // creates fresh provider instances when lifecycle isolation is desired.
-      if (result.linkedModules && result.linkedModules.length > 0) {
-        instantiateLinkedProviders(result.linkedModules, cached);
-      }
+      if (result.libraryModule) linkLibrary(result.libraryModule, cached, result.imports);
       return cached;
     },
   });
   return result;
-}
-
-/** Instantiate a linked project with fresh provider and consumer instances. */
-export async function instantiateLinkedProject(
-  result: CompileResult,
-  imports?: WebAssembly.Imports,
-): Promise<{ instance: WebAssembly.Instance; providers: ReadonlyMap<string, WebAssembly.Exports> }> {
-  if (!result.success)
-    throw new Error(`Cannot instantiate a failed compile: ${result.errors.map((e) => e.message).join("; ")}`);
-  const rootImports: WebAssembly.Imports = imports ? { ...imports } : buildHostImportObject(result);
-  const providerExports = instantiateLinkedProviders(result.linkedModules ?? [], rootImports);
-  const instance = new WebAssembly.Instance(
-    new WebAssembly.Module(result.binary as unknown as BufferSource),
-    rootImports,
-  );
-  wireCompiledInstance(rootImports, instance, providerExports.size > 0);
-  return { instance, providers: providerExports };
 }
 
 /**
@@ -1390,7 +732,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  return onChosenPath({ files, entry: entryFile }, options, () => compileMultiSource(files, entryFile, options));
+  return withImports(await buildProgram({ files, entry: entryFile }, options));
 }
 
 /**
@@ -1411,25 +753,13 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
-  if (usesIrPath(options)) return compileProject(entryPath, options);
-  return withImportObject(await compileFilesSource(entryPath, options));
+  return compileProject(entryPath, options);
 }
 
 /** Only WAT text (debug) */
 export async function compileToWat(source: string): Promise<string> {
-  const result = await compileSource(source, { emitWat: true });
+  const result = await compile(source, { emitWat: true });
   return result.wat;
-}
-
-/**
- * Compile TypeScript source to a relocatable Wasm object file (.o).
- * The output contains LLVM-style linking and relocation metadata
- * suitable for use with a Wasm linker.
- */
-export function compileToObject(source: string, options?: CompileOptions) {
-  const guard = guardOf(options);
-  if (guard) throw new Error(`compileToObject does not support the option '${guard}'`);
-  return compileToObjectSource(source, options);
 }
 
 /**
@@ -1441,86 +771,19 @@ export function compileToObject(source: string, options?: CompileOptions) {
  * @param options - Compile options including resolve and externals settings
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
-  const project = resolveProject(entryFile, options);
-  if (project.failures.length > 0)
-    return withImportObject(failResult(project.failures.map((failure) => ({ ...failure }))));
-  return onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
-}
-
-/** The direct path's project compile: packages as modules of their own where that works, else one module. */
-async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
-  const { fileKeys, resolvedEntry, rootDir, options } = project;
-  const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
-  const linkedAttempt = await compileLinkedProject({
-    allFiles: new Map([...fileKeys].map(([filePath, key]) => [filePath, files[key]!])),
-    fileKeys,
-    entryKey,
-    resolvedEntry,
-    rootDir,
-    projectResolutions,
-    options: withIrCompileRoute(options, "compileProject"),
-  });
-  if (linkedAttempt.kind === "separate") {
-    // A strict separate-module attempt can return the consumer's authoritative
-    // compiler diagnostic. Keep its plan visible, but do not attach or
-    // instantiate provider artifacts when there is no consumer binary.
-    if (!linkedAttempt.result.success) {
-      linkedAttempt.result.linkPlan = linkedAttempt.plan;
-      return linkedAttempt.result;
-    }
-    if (options?.packageLinking === "merge") {
-      const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
-        optimize: options.optimize,
-        prefer: options.prefer,
-      });
-      if (merged.kind === "merged") {
-        linkedAttempt.result.binary = merged.bundle.binary;
-        linkedAttempt.result.wat = merged.bundle.wat;
-        linkedAttempt.result.bundleManifest = merged.bundle.manifest;
-        linkedAttempt.result.bundleCacheKey = merged.bundle.cacheKey;
-        linkedAttempt.result.stringPool = merged.bundle.manifest.hostMetadata.stringPool;
-        linkedAttempt.result.runtimeRecGroupFingerprint = undefined;
-        linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mode: "merged" };
-        return linkedAttempt.result;
-      }
-      linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
-      linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mergeFallbackReason: merged.reason };
-      return linkedAttempt.result;
-    }
-    linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
-    linkedAttempt.result.linkPlan = linkedAttempt.plan;
-    return linkedAttempt.result;
-  }
-  const bundled = await compileMultiSource(
-    files,
-    entryKey,
-    withIrCompileRoute(options, "compileProject"),
-    undefined,
-    projectResolutions,
-  );
-  if (linkedAttempt.kind === "fallback") bundled.linkPlan = linkedAttempt.plan;
-  return bundled;
+  return withImports(await buildProject(entryFile, options));
 }
 
 /**
- * Create an incremental compiler that reuses a persistent, versioned TypeScript Language Service.
- * Unchanged sources retain their Program, checker, and diagnostic caches; edited sources use
- * incremental snapshots so TypeScript reparses and rechecks only invalidated state. Lib files
- * are parsed once and retained across compilations.
- *
- * Ideal for worker pools or batch compilation scenarios where many source files
- * are compiled sequentially in the same process.
+ * A compiler for many programs in a row, with options they share. Each program is compiled as `compile` does; the
+ * standard library's declarations and the compiled runtime libraries are kept between them.
  *
  * @example
  * ```ts
- * const compiler = createIncrementalCompiler();
- * const result1 = await compiler.compile("export function a(): number { return 1; }");
- * const result2 = await compiler.compile("export function b(): number { return 2; }"); // faster
- * const project = await compiler.compileMulti(
- *   { "dep.ts": "export const n = 2", "main.ts": "import { n } from './dep'; export const value = n" },
- *   "main.ts",
- * );
- * compiler.dispose(); // free resources when done
+ * const compiler = createIncrementalCompiler({ optimize: true });
+ * const first = await compiler.compile("export function a(): number { return 1; }");
+ * const second = await compiler.compile("export function b(): number { return 2; }");
+ * compiler.dispose();
  * ```
  */
 export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
@@ -1528,51 +791,25 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
   compileMulti: (files: Record<string, string>, entryFile: string, options?: CompileOptions) => Promise<CompileResult>;
   dispose: () => void;
 } {
-  const service = new IncrementalLanguageService();
-  let projectService: IncrementalProjectLanguageService | undefined;
-  const isGuarded = (options?: CompileOptions) => guardOf({ ...defaultOptions, ...options }) !== undefined;
   return {
-    compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-      if (isGuarded(options)) return compile(source, { ...defaultOptions, ...options });
-      return compileSource(
-        source,
-        withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compile"),
-        service,
-      );
-    },
-    async compileMulti(
-      files: Record<string, string>,
-      entryFile: string,
-      options?: CompileOptions,
-    ): Promise<CompileResult> {
-      if (isGuarded(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
-      projectService ??= new IncrementalProjectLanguageService();
-      return withImportObject(
-        await compileMultiSource(
-          files,
-          entryFile,
-          withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compileMulti"),
-          projectService,
-        ),
-      );
-    },
-    dispose() {
-      service.dispose();
-      projectService?.dispose();
-    },
+    compile: (source, options) => compile(source, { ...defaultOptions, ...options }),
+    compileMulti: (files, entryFile, options) => compileMulti(files, entryFile, { ...defaultOptions, ...options }),
+    dispose() {},
   };
 }
 
 export { entryHasRelativeImports } from "./compiler.js";
 export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
-export { preloadLibFiles } from "./checker/index.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
+export { bindComponentJspi } from "./runtime/component-jspi.js";
 export { generateWit } from "./wit-generator.js";
 export type { WitGeneratorOptions } from "./wit-generator.js";
 // (#4420) The single engine-validation primitive. Exported so scoreboards
 // (dogfood harnesses, npm-compat, self-host probes) can ask "is this a module
 // the engine accepts?" without growing another private copy of the idiom.
 export { validateEmittedBinary } from "./optimize.js";
+export { type PackageReach, packageReach, type UnknownReach } from "./reach/package-reach.js";
+export { type ReachGrowth, reachGrowth } from "./reach/reach-growth.js";
 export type { EmittedBinaryValidation } from "./optimize.js";
 
 // #2527 / #2514 — canonical runtime-type rec-group identity primitive for
@@ -1596,13 +833,10 @@ export {
   buildCompiledAdapterImports,
   buildCompiledImports,
   buildImports,
-  buildStringConstants,
   buildWasiPolyfill,
-  checkPolicy,
   compileAndInstantiate,
   instantiateWasm,
   instantiateWasmStreaming,
-  jsString,
   wrapCompiledExports,
   wrapExports,
 } from "./runtime.js";

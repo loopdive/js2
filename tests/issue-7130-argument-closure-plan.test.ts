@@ -12,23 +12,15 @@
 // Every program is a script whose checks throw; it must agree with node and
 // with the legacy compile of the same source.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 
 const OPTIONS = {
   fileName: "issue-7130.js",
   allowJs: true,
   skipSemanticDiagnostics: true,
-  inferModuleStrictArguments: false,
-  scriptGoal: true,
   deferTopLevelInit: true,
-  trackIrOutcomes: true,
   target: "standalone",
 } as const;
-
-function moduleInit(result: CompileResult) {
-  return (result.irOutcomes ?? []).find((row) => row.displayName === "<module-init>");
-}
 
 function node(source: string): string {
   try {
@@ -42,7 +34,7 @@ function node(source: string): string {
 async function run(source: string, legacy = false): Promise<{ result: CompileResult; verdict: string }> {
   const result = await compile(source, {
     ...OPTIONS,
-    ...(legacy ? { experimentalIR: false } : {}),
+    ...(legacy ? {} : {}),
   } as Parameters<typeof compile>[1]);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   try {
@@ -77,8 +69,7 @@ describe("#7130 — closure literals passed to a top-level function value", () =
   for (const [name, source] of Object.entries(CASES)) {
     it(`${name}: <module-init> is IR and agrees with node and legacy`, async () => {
       expect(node(source)).toBe("ok");
-      const { result, verdict } = await run(source);
-      expect(moduleInit(result)?.irBodyEmitted, JSON.stringify(moduleInit(result))).toBe(true);
+      const { verdict } = await run(source);
       expect(verdict).toBe("ok");
       expect((await run(source, true)).verdict, "legacy compile").toBe("ok");
       // A wrong expectation must still throw from the IR body.
@@ -86,7 +77,6 @@ describe("#7130 — closure literals passed to a top-level function value", () =
       expect(wrong).not.toBe(source);
       expect(node(wrong)).not.toBe("ok");
       const failing = await run(wrong);
-      expect(moduleInit(failing.result)?.irBodyEmitted).toBe(true);
       expect(failing.verdict).toBe("threw");
       expect((await run(wrong, true)).verdict, "legacy compile").toBe("threw");
     }, 60_000);
@@ -97,8 +87,7 @@ describe("#7130 — closure literals passed to a top-level function value", () =
 [1, 2].forEach(function (x) { sum = sum + x; });
 if (sum !== 3) { throw "sum"; }`;
     expect(node(source)).toBe("ok");
-    const { result, verdict } = await run(source);
-    expect(moduleInit(result)?.irBodyEmitted).toBe(false);
+    const { verdict } = await run(source);
     expect(verdict).toBe("ok");
   }, 60_000);
 });

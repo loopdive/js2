@@ -22,8 +22,11 @@
 // `ReferenceError: require is not defined`, surfaced by the npm-compat harness
 // as "uncaught Wasm-GC exception (non-stringifiable payload)" (react).
 //
-// This pass resolves such an `if` statically, using exactly the value the
-// standalone program would observe (or an explicit `define` entry), and keeps
+// A program that has a `process` (a WASI command, or one made for Node) keeps
+// its reads of all names but NODE_ENV (#9816).
+//
+// This pass resolves such an `if` statically, using the value the standalone
+// program would observe (or an explicit `define` entry), and keeps
 // only the taken arm. The taken arm's `module.exports = require(...)` is then an
 // ordinary top-level statement the existing CJS rewrite links statically.
 //
@@ -41,13 +44,27 @@
 //   - the kept block is unwrapped only when it declares no lexical binding.
 
 import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
-import { isStoreTarget, stripParens } from "./shared/binding-writes.js";
+import { isMemberName } from "./node-library/module-names.js";
+import { isDeleteOperand, isStoreTarget, stripParens } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 
 const PROCESS_ENV_RE = /\bprocess\s*\.\s*env\b/;
 
+/**
+ * What is known of the names that no `define` gives: that they have no value, or nothing, where the environment comes
+ * from outside or the program changes it.
+ */
+export type OtherNames = "absent" | "unknown";
+
 /** `undefined` = the read is not provable; otherwise the observed value. */
 type EnvValue = { value: string | undefined } | null;
+
+/**
+ * The name by which packages choose between their builds. Without a `define` it is absent in every file, also where others
+ * are unknown: which builds a program holds is settled when it is compiled, as a bundler does it, and a build that reads
+ * the name again must see what its selector saw.
+ */
+const BUILD_NAME = "NODE_ENV";
 
 type Defines = Readonly<Record<string, string>>;
 
@@ -55,13 +72,51 @@ type Defines = Readonly<Record<string, string>>;
  * What a `process.env.NAME` read gives; `null` for any other expression, for a `process` the file binds itself and for
  * a `define` that is no string.
  */
-function envValue(expr: ts.Expression, define: Defines | undefined): EnvValue {
+function envValue(expr: ts.Expression, define: Defines | undefined, others: OtherNames): EnvValue {
   const read = processEnvRead(expr);
   if (read === undefined || resolvesToSourceBinding(read.process)) return null;
   const defined = define?.[`process.env.${read.name}`];
-  if (defined === undefined) return { value: undefined };
+  if (defined === undefined) return others === "absent" || read.name === BUILD_NAME ? { value: undefined } : null;
   const literal = parseStringLiteral(defined);
   return literal === null ? null : { value: literal };
+}
+
+/** Whether a condition of `process.env` reads and strings holds, where `envOf` gives the value of each read. */
+function evaluate(expr: ts.Expression, envOf: (read: ts.Expression) => EnvValue): boolean | undefined {
+  const operand = (side: ts.Expression): EnvValue => {
+    const inner = stripParens(side);
+    if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return { value: inner.text };
+    return envOf(inner);
+  };
+  const e = stripParens(expr);
+  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = evaluate(e.operand, envOf);
+    return inner === undefined ? undefined : !inner;
+  }
+  if (!ts.isBinaryExpression(e)) return undefined;
+  const op = e.operatorToken.kind;
+  if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+    const left = evaluate(e.left, envOf);
+    const right = evaluate(e.right, envOf);
+    if (left === undefined || right === undefined) return undefined;
+    return op === ts.SyntaxKind.AmpersandAmpersandToken ? left && right : left || right;
+  }
+  const equal =
+    op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken
+      ? true
+      : op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken
+        ? false
+        : undefined;
+  if (equal === undefined) return undefined;
+  // At least one side must be an env read; `"a" === "b"` is not ours to fold.
+  if (processEnvRead(stripParens(e.left)) === undefined && processEnvRead(stripParens(e.right)) === undefined) {
+    return undefined;
+  }
+  const left = operand(e.left);
+  const right = operand(e.right);
+  if (left === null || right === null) return undefined;
+  // Both operands are string-or-undefined, so `==` and `===` agree.
+  return (left.value === right.value) === equal;
 }
 
 /**
@@ -72,50 +127,17 @@ function envValue(expr: ts.Expression, define: Defines | undefined): EnvValue {
  * @param define - the compile's `define` map; a `process.env.NAME` key with a
  *   string-literal value overrides the standalone `undefined`
  */
-export function foldStandaloneProcessEnvBranches(source: string, define?: Defines): string {
+export function foldStandaloneProcessEnvBranches(
+  source: string,
+  define?: Defines,
+  others: OtherNames = "absent",
+): string {
   if (!PROCESS_ENV_RE.test(source)) return source;
   const sf = ts.createSourceFile("__standalone_env_fold__.ts", source, ts.ScriptTarget.Latest, true);
 
   const blanks: Array<[number, number]> = [];
-  const operand = (expr: ts.Expression): EnvValue => {
-    const inner = stripParens(expr);
-    if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return { value: inner.text };
-    return envValue(inner, define);
-  };
-  const evaluate = (expr: ts.Expression): boolean | undefined => {
-    const e = stripParens(expr);
-    if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
-      const inner = evaluate(e.operand);
-      return inner === undefined ? undefined : !inner;
-    }
-    if (!ts.isBinaryExpression(e)) return undefined;
-    const op = e.operatorToken.kind;
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
-      const left = evaluate(e.left);
-      const right = evaluate(e.right);
-      if (left === undefined || right === undefined) return undefined;
-      return op === ts.SyntaxKind.AmpersandAmpersandToken ? left && right : left || right;
-    }
-    const equal =
-      op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken
-        ? true
-        : op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken
-          ? false
-          : undefined;
-    if (equal === undefined) return undefined;
-    // At least one side must be an env read; `"a" === "b"` is not ours to fold.
-    if (processEnvRead(stripParens(e.left)) === undefined && processEnvRead(stripParens(e.right)) === undefined) {
-      return undefined;
-    }
-    const left = operand(e.left);
-    const right = operand(e.right);
-    if (left === null || right === null) return undefined;
-    // Both operands are string-or-undefined, so `==` and `===` agree.
-    return (left.value === right.value) === equal;
-  };
-
   const foldIf = (stmt: ts.IfStatement): void => {
-    const taken = evaluate(stmt.expression);
+    const taken = evaluate(stmt.expression, (read) => envValue(read, define, others));
     if (taken === undefined) return;
     const kept = taken ? stmt.thenStatement : stmt.elseStatement;
     const dropped = taken ? stmt.elseStatement : stmt.thenStatement;
@@ -152,20 +174,20 @@ export function foldStandaloneProcessEnvBranches(source: string, define?: Define
 }
 
 /**
- * {@link foldStandaloneProcessEnvBranches}, and every other `process.env.NAME` read replaced by its value: the Prepared
- * path has no `process` object, so such a read would throw. A file that stores into the environment keeps its reads:
- * they throw as the store does, where a folded one would not see it.
+ * {@link foldStandaloneProcessEnvBranches}, and every other `process.env.NAME` read of a known value replaced by it: most
+ * programs of the Prepared path have no `process`, so such a read would throw. A file that stores into the environment
+ * keeps its reads: a folded one would not see the store, and where there is no `process` they throw as the store does.
  */
-export function foldStandaloneProcessEnv(source: string, define?: Defines): string {
+export function foldStandaloneProcessEnv(source: string, define: Defines | undefined, others: OtherNames): string {
   if (!PROCESS_ENV_RE.test(source)) return source;
   const parse = (text: string) =>
     ts.createSourceFile("__standalone_env_reads__.js", text, ts.ScriptTarget.Latest, true);
   if (storesIntoEnv(parse(source))) return source;
-  const folded = foldStandaloneProcessEnvBranches(source, define);
+  const folded = foldStandaloneProcessEnvBranches(source, define, others);
   let result = "";
   let position = 0;
   const visit = (node: ts.Node): void => {
-    const known = ts.isExpression(node) ? envValue(node, define) : null;
+    const known = ts.isExpression(node) ? envValue(node, define, others) : null;
     if (!known) {
       ts.forEachChild(node, visit);
       return;
@@ -177,9 +199,41 @@ export function foldStandaloneProcessEnv(source: string, define?: Defines): stri
   return result + folded.slice(position);
 }
 
+/**
+ * Whether the file does more with the environment than read names of it, so that a name can have a value in every file:
+ * it stores into it, hands it or the `process` on, or has the `process` in another way than by its name.
+ */
+export function mayChangeEnvironment(source: string): boolean {
+  if (!/\bprocess\b/.test(source)) return false;
+  const changes = (node: ts.Node): boolean => {
+    // `import process from "node:process"`, `require("process")`
+    if (ts.isStringLiteralLike(node)) return /^(node:)?process$/.test(node.text);
+    if (!ts.isIdentifier(node) || node.text !== "process") return false;
+    if (isMemberName(node)) return isMemberOfGlobal(node);
+    return !resolvesToSourceBinding(node) && !onlyReads(node);
+  };
+  const visit = (node: ts.Node): boolean => changes(node) || ts.forEachChild(node, visit) === true;
+  return visit(ts.createSourceFile("__environment__.js", source, ts.ScriptTarget.Latest, true));
+}
+
+/** `globalThis.process`, `global.process` */
+const isMemberOfGlobal = ({ parent }: ts.Identifier): boolean =>
+  ts.isPropertyAccessExpression(parent) && /^global(This)?$/.test(parent.expression.getText());
+
+/** Whether the program's `process` is only asked for a name of its environment, or for something else. */
+function onlyReads(process: ts.Identifier): boolean {
+  const { parent } = process;
+  if (ts.isTypeOfExpression(parent)) return true;
+  if (!ts.isPropertyAccessExpression(parent)) return false;
+  if (parent.name.text !== "env") return true;
+  const read = parent.parent;
+  return ts.isExpression(read) && processEnvRead(read) !== undefined && !changesEnv(read);
+}
+
+const changesEnv = (read: ts.Expression): boolean => isStoreTarget(read) || isDeleteOperand(read);
+
 function storesIntoEnv(node: ts.Node): boolean {
-  if (ts.isExpression(node) && processEnvRead(node) && (isStoreTarget(node) || ts.isDeleteExpression(node.parent)))
-    return true;
+  if (ts.isExpression(node) && processEnvRead(node) && changesEnv(node)) return true;
   return ts.forEachChild(node, storesIntoEnv) === true;
 }
 

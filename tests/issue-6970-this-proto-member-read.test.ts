@@ -10,23 +10,10 @@
  * idiom. Expected values are node's.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { bothAnswers, printedLines } from "./helpers/both-answers.js";
 
-async function runStandalone(source: string, octane: boolean): Promise<number> {
-  const result = await compile(source, {
-    fileName: "issue-6970.js",
-    target: "standalone",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    // Octane harness options: Script goal, no runtime-eval provider.
-    ...(octane ? { inferModuleStrictArguments: false, runtimeEvalProvider: false } : {}),
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const module = await WebAssembly.compile(result.binary);
-  expect(WebAssembly.Module.imports(module), "standalone Wasm imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  return (instance.exports as { main: () => number }).main();
-}
+const inScript = (source: string) =>
+  printedLines(`${source.replace("export function main", "function main")}\nconsole.log(main());`);
 
 const CASES: { name: string; expected: number; source: string }[] = [
   {
@@ -130,22 +117,11 @@ const NESTED_CASES: { name: string; expected: number; source: string }[] = [
   },
 ];
 
-describe("#6970 nested fnctor reads its own boxed name in the synthesized ctor", () => {
-  for (const octane of [false, true]) {
-    for (const testCase of NESTED_CASES) {
-      it(`${octane ? "octane options" : "module"}: ${testCase.name}`, async () => {
-        expect(await runStandalone(testCase.source, octane)).toBe(testCase.expected);
-      });
-    }
-  }
-});
-
-describe("#6970 this.<m> read of a prototype member inside a fnctor ctor", () => {
-  for (const octane of [false, true]) {
-    for (const testCase of CASES) {
-      it(`${octane ? "octane options" : "module"}: ${testCase.name}`, async () => {
-        expect(await runStandalone(testCase.source, octane)).toBe(testCase.expected);
-      });
-    }
-  }
+describe("#6970 this.<m> read of a prototype member inside a constructor function", () => {
+  it.each([...CASES, ...NESTED_CASES])("$name", async ({ expected, source }) => {
+    const { js2, node } = await bothAnswers(source, "main", [], { skipSemanticDiagnostics: true });
+    expect(js2).toBe(expected);
+    expect(node).toBe(expected);
+    expect(await inScript(source)).toEqual([String(expected)]);
+  });
 });

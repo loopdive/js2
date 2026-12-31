@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
+import { compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
   it("(a) new Map().size === 0", async () => {
@@ -23,10 +23,8 @@ describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
         return m.size;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(0);
-    expect(legacyResult).toBe(0);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(0);
   });
 
   it("(b) Map set + has + size", async () => {
@@ -38,10 +36,8 @@ describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
         return m.size;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(2);
-    expect(legacyResult).toBe(2);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(2);
   });
 
   it("(c) Map has(k) returns 1 if present, 0 if not", async () => {
@@ -55,10 +51,8 @@ describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
         return 0;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(42);
-    expect(legacyResult).toBe(42);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(42);
   });
 
   it("(d) new Set().size === 0", async () => {
@@ -68,10 +62,8 @@ describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
         return s.size;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(0);
-    expect(legacyResult).toBe(0);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(0);
   });
 
   it("(e) Set add + size + has", async () => {
@@ -87,9 +79,7 @@ describe("IR slice 10 — Map/Set through IR (#1169l, step D)", () => {
         return 0;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(2);
-    expect(legacyResult).toBe(2);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(2);
   });
 });

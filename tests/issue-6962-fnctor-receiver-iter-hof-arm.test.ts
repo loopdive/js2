@@ -9,22 +9,13 @@
 // so a duplicate key got inserted and TearDown threw "Splay tree has wrong
 // size" from rep 110 on.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
-async function runStandalone(src: string): Promise<unknown> {
-  const r = await compile(src, {
-    fileName: "probe.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    inferModuleStrictArguments: false,
-    runtimeEvalProvider: false,
-  } as never);
-  expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-  const mod = new WebAssembly.Module(r.binary);
-  expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = new WebAssembly.Instance(mod, {});
-  return (exports as { main: () => unknown }).main();
+/** What `main` answers, which has to be what it answers in Node. */
+async function run(source: string): Promise<unknown> {
+  const { js2, node } = await bothAnswers(source, "main", [], { skipSemanticDiagnostics: true });
+  expect(js2).toBe(node);
+  return js2;
 }
 
 describe("#6962 fnctor-instance receiver vs Iterator-helper arms (standalone)", () => {
@@ -42,7 +33,7 @@ describe("#6962 fnctor-instance receiver vs Iterator-helper arms (standalone)", 
           + (tree.find(0.25) == null ? 100 : 0);
       }
       export function main() { Setup(); return Probe(); }`;
-    expect(await runStandalone(src)).toBe(111);
+    expect(await run(src)).toBe(111);
   });
 
   it("every eager and lazy Iterator-helper name dispatches to the user method", async () => {
@@ -70,7 +61,7 @@ describe("#6962 fnctor-instance receiver vs Iterator-helper arms (standalone)", 
         for (var i = 0; i < got.length; i++) if (got[i] === i + 1) ok++;
         return ok;
       }`;
-    expect(await runStandalone(src)).toBe(11);
+    expect(await run(src)).toBe(11);
   });
 
   it("negative control: a generator receiver still takes the Iterator-helper arms", async () => {
@@ -86,7 +77,7 @@ describe("#6962 fnctor-instance receiver vs Iterator-helper arms (standalone)", 
         var found = it2.find(function (x) { return x > 1; });
         return a.length * 1000 + a[2] * 100 + found * 10 + (bag.map(null) === -1 ? 1 : 0);
       }`;
-    expect(await runStandalone(src)).toBe(3000 + 600 + 20 + 1);
+    expect(await run(src)).toBe(3000 + 600 + 20 + 1);
   });
 
   it("negative control: a plain object literal receiver keeps its own method", async () => {
@@ -94,6 +85,6 @@ describe("#6962 fnctor-instance receiver vs Iterator-helper arms (standalone)", 
       var o = null;
       function setup() { o = { find: function (k) { return k + 1; } }; }
       export function main() { setup(); return o.find(41); }`;
-    expect(await runStandalone(src)).toBe(42);
+    expect(await run(src)).toBe(42);
   });
 });

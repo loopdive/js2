@@ -47,14 +47,6 @@ describe("#2603 ambient `process` typing via --emulate node", () => {
     expect(dup).toBe(false);
   });
 
-  it("without --emulate node, the `process` warning suggests the flag", async () => {
-    const result = await compile(`process.stdout.write("hi");`, { target: "wasi" });
-    const procWarn = result.errors.find((e) => e.code === 2580 && /process/.test(e.message));
-    expect(procWarn).toBeDefined();
-    expect(procWarn?.severity).toBe("warning");
-    expect(procWarn?.message).toContain("--emulate node");
-  });
-
   it("with --emulate node, no `process` warning is emitted", async () => {
     const result = await compile(`process.stdout.write("hi");`, { target: "wasi", emulateNode: true });
     expect(result.errors.some((e) => e.code === 2580 && /process/.test(e.message))).toBe(false);

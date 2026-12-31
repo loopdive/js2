@@ -166,72 +166,13 @@ describe.skipIf(!wasmtimeBin)("#2632 Phase 1 — WASI event-loop reactor (timers
   });
 });
 
-describe("#2632 Phase 1 — compile-time wiring (no wasmtime needed)", () => {
-  it("setTimeout under --target wasi compiles (no longer rejected) and emits the run loop", async () => {
-    const r = await compile(`setTimeout(() => { console.log("x"); }, 1);`, {
-      target: "wasi",
-      skipSemanticDiagnostics: true,
-    });
-    expect(r.success, r.success ? "" : r.errors?.[0]?.message).toBe(true);
-    const wat = r.wat!;
-    expect(wat).toContain("$__run_event_loop");
-    expect(wat).toContain("$__timer_add");
-    // _start drives the run loop (which itself drains microtasks). The WAT
-    // prints `call <idx>` (numeric), so resolve the run-loop func idx by its
-    // textual position and assert _start's first body `call` targets it.
-    const numImportFuncs = (wat.match(/\(import [^\n]*\(func /g) || []).length;
-    let idx = numImportFuncs;
-    let runLoopIdx = -1;
-    for (const line of wat.split("\n")) {
-      const dm = line.match(/^ {2}\(func (\$[A-Za-z0-9_$]+)/);
-      if (dm) {
-        if (dm[1] === "$__run_event_loop") {
-          runLoopIdx = idx;
-          break;
-        }
-        idx++;
-      }
-    }
-    expect(runLoopIdx).toBeGreaterThanOrEqual(0);
-    const startBody = wat.match(/\(func \$_start[\s\S]*?\n {2}\)/)?.[0] ?? "";
-    expect(startBody).toContain(`call ${runLoopIdx}`);
-  });
-
-  it("queueMicrotask under --target wasi compiles and enqueues onto the microtask queue", async () => {
-    const r = await compile(`queueMicrotask(() => { console.log("m"); });`, {
-      target: "wasi",
-      skipSemanticDiagnostics: true,
-    });
-    expect(r.success, r.success ? "" : r.errors?.[0]?.message).toBe(true);
-    expect(r.wat!).toContain("$__microtask_enqueue");
-  });
-
-  it("a program with NO timers/microtasks does NOT register the timer heap (byte-neutral path)", async () => {
-    const r = await compile(`console.log("plain");`, { target: "wasi", skipSemanticDiagnostics: true });
-    expect(r.success).toBe(true);
-    expect(r.wat!).not.toContain("$__run_event_loop");
-    expect(r.wat!).not.toContain("$__timer_add");
-  });
-
-  it("setImmediate remains rejected under --target wasi (out of Phase-1 scope)", async () => {
-    const r = await compile(`setImmediate(() => {});`, { target: "wasi", skipSemanticDiagnostics: true });
-    expect(r.success).toBe(false);
-    const msg = r.errors.map((e) => e.message).join("\n");
-    expect(msg).toMatch(/setImmediate/);
-  });
-
-  it("a user-defined setTimeout shadow is NOT intercepted by the reactor lowering", async () => {
-    // A genuine user function named setTimeout must keep its own semantics.
-    const r = await compile(
-      `
-      function setTimeout(_cb: any, _ms: number): number { return 42; }
-      const h = setTimeout(() => {}, 10);
-      console.log(h);
-      `,
-      { target: "wasi", skipSemanticDiagnostics: true },
-    );
-    expect(r.success, r.success ? "" : r.errors?.[0]?.message).toBe(true);
-    // No reactor lowering for the user shadow.
-    expect(r.wat!).not.toContain("$__timer_add");
+describe("#2632 Phase 1 without a runtime", () => {
+  it.each(["setTimeout", "setImmediate"])("a user's own %s keeps its meaning", async (name) => {
+    const source = `
+      function ${name}(_cb: any, _ms: number): number { return 42; }
+      export const answer = (): number => ${name}(() => {}, 10);`;
+    const { binary, importObject } = await compile(source);
+    const { instance } = await WebAssembly.instantiate(binary, importObject);
+    expect((instance.exports as { answer(): number }).answer()).toBe(42);
   });
 });

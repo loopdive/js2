@@ -9,9 +9,18 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { test262CompilerBundleHash } from "./test262-harness-cache.mjs";
 
-const DEFAULT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", ".test262-cache", "realm-library");
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_ROOT = join(SCRIPTS_DIR, "..", ".test262-cache", "realm-library");
+
+/** The compiler bundle's identity: `TEST262_BUNDLE_HASH` if the caller names one, else the hash of the file. */
+function compilerBundleHash(env, scriptsDir) {
+  if (env.TEST262_BUNDLE_HASH) return env.TEST262_BUNDLE_HASH;
+  const bundle = join(scriptsDir, "compiler-bundle.mjs");
+  if (!existsSync(bundle))
+    throw new Error(`a realm library belongs to a compiler bundle, and there is none: ${bundle}`);
+  return createHash("sha256").update(readFileSync(bundle)).digest("hex").slice(0, 16);
+}
 
 /**
  * The file of the library `name` compiled from `text` by this compiler. Another compiler or text is another path, so an
@@ -21,11 +30,13 @@ const DEFAULT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", ".test2
  * @param {string} text
  * @param {{ root?: string, env?: Record<string, string | undefined>, scriptsDir?: string }} [place]
  */
-export function realmLibraryPath(name, text, { root = DEFAULT_ROOT, env, scriptsDir } = {}) {
-  const compiler = test262CompilerBundleHash({ env, scriptsDir });
-  if (compiler === "no-bundle") throw new Error("a realm library belongs to a compiler bundle, and there is none");
+export function realmLibraryPath(
+  name,
+  text,
+  { root = DEFAULT_ROOT, env = process.env, scriptsDir = SCRIPTS_DIR } = {},
+) {
   const key = createHash("sha256").update(text).digest("hex").slice(0, 16);
-  return join(root, `bundle-${compiler}`, `${name}-${key}.wasm`);
+  return join(root, `bundle-${compilerBundleHash(env, scriptsDir)}`, `${name}-${key}.wasm`);
 }
 
 /** Whether the run takes the compiled libraries (`TEST262_REALM_LIBRARY`). */
@@ -38,7 +49,7 @@ export function takesCompiledLibraries(raw) {
 /**
  * `supplies` with each library as the pre-warm step compiled it. A worker reads the file for the first test that names
  * the library. A missing or damaged file fails that test and every later one by name: the text in its place would take
- * the time the runner allows for a whole test. (#9509) A program that needs another library too, such as Intl's, cannot
+ * the time the runner allows for a whole test. (#9509) A program that needs another library too, such as the timers, cannot
  * be put on a compiled one: it takes both as text.
  *
  * @param {{ library: object, text: string }[]} supplies
@@ -50,7 +61,7 @@ export const compiledSupplies = (supplies, decode, place) =>
     const path = realmLibraryPath(library.name, text, place);
     let loaded;
     const load = () => (loaded ??= decode(readFileSync(path)));
-    return { library, kind: "compiled", load, text };
+    return { library, kind: "compiled", load };
   });
 
 function removeDamaged(path, check) {

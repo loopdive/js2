@@ -16,7 +16,8 @@ const TIMEOUT_MS = 60_000;
 export const COLD_ROUNDS = 9;
 
 /**
- * @typedef {{ kind: "wasm" | "js", file: string }} ColdLane one build of the program, on disk
+ * @typedef {{ kind: "wasm" | "js" | "native", file: string, textFile?: string }} ColdLane one build of the program, on disk
+ * @typedef {Uint8Array | { native: string, textFile?: string }} ColdBuild a module, or the file of a program of `buildNativeBenchmark`
  * @typedef {{ entry: string, args?: number[], input?: string, page?: string }} ColdCall the first call; `input` names
  *   a text file that the program gets before it (`loadRuntimeInput`), `page` a module like `benchmarks/page.ts`
  */
@@ -38,9 +39,13 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
   let expected;
   for (let round = 0; round < rounds; round++) {
     for (const [index, lane] of lanes.entries()) {
-      const job = JSON.stringify({ ...lane, entry, args, input, page });
-      const { stdout } = await run(process.execPath, [CHILD, job], { timeout: TIMEOUT_MS });
-      const { us, result } = JSON.parse(stdout.trim().split("\n").at(-1));
+      const command =
+        lane.kind === "native"
+          ? [lane.file, lane.textFile ? [String(args[0] ?? 0), lane.textFile] : args.map(String)]
+          : [process.execPath, [CHILD, JSON.stringify({ ...lane, entry, args, input, page })]];
+      const { stdout } = await run(...command, { timeout: TIMEOUT_MS });
+      const { us, result: told } = JSON.parse(stdout.trim().split("\n").at(-1));
+      const result = String(Number(told));
       expected ??= result;
       if (result !== expected) throw new Error(`cold runs disagree: ${lane.kind} returned ${result}, not ${expected}`);
       samples[index].push(us);
@@ -50,13 +55,13 @@ export async function measureColdFiles(lanes, { entry, args = [], input, page },
 }
 
 /**
- * Cold times of a program as JavaScript and as each of `binaries`.
+ * Cold times of a program as JavaScript and as each of `builds`.
  * @param {Parameters<typeof programScript>[0]} program the source graph the compiler got
- * @param {Uint8Array[]} binaries
+ * @param {ColdBuild[]} builds
  * @param {{ entry: string, args?: number[], input?: string, usesPage?: boolean }} call `input` is the text itself here
  * @returns {Promise<{ jsUs: number, wasmUs: number[] }>}
  */
-export async function measureCold(program, binaries, { input, usesPage, ...call }, rounds) {
+export async function measureCold(program, builds, { input, usesPage, ...call }, rounds) {
   mkdirSync(join(ROOT, ".tmp"), { recursive: true });
   const dir = mkdtempSync(join(ROOT, ".tmp", "cold-"));
   const store = (name, content) => {
@@ -66,7 +71,11 @@ export async function measureCold(program, binaries, { input, usesPage, ...call 
   try {
     const lanes = [
       { kind: "js", file: store("program.js", await programScript(program)) },
-      ...binaries.map((binary, index) => ({ kind: "wasm", file: store(`program-${index}.wasm`, binary) })),
+      ...builds.map((build, index) =>
+        build.native
+          ? { kind: "native", file: build.native, textFile: build.textFile }
+          : { kind: "wasm", file: store(`program-${index}.wasm`, build) },
+      ),
     ];
     const inputFile = input && store("input.txt", input);
     const page = usesPage && store("page.mjs", await pageModule());

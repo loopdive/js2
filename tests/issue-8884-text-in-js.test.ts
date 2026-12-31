@@ -98,7 +98,6 @@ it("computes a sum and a product of int32 numbers in i32", () => {
   expect(operations((b, x, y) => b.emitBinary("f64.add", b.emitBinary("f64.sub", x, y, F64), y, F64))).toEqual([
     "i32.sub",
     "i32.add",
-    "js.bitor",
   ]);
 });
 

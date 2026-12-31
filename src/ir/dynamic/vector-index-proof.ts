@@ -12,11 +12,12 @@ import { forEachChild, ts } from "../../ts-api.js";
 import type { Change } from "../analysis/index-bounds/changes.js";
 import { GREATEST_LENGTH, type Length, type Quantity, ZERO } from "../analysis/index-bounds/claims.js";
 import { type IndexProof, indexProof } from "../analysis/index-bounds/proof.js";
+import type { IntegerRange } from "../analysis/integer-range.js";
 import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
 import { stepOf } from "../analysis/update-step.js";
-import { isFilledArray } from "../../shared/filled-arrays.js";
+import { isSizedArray } from "../../shared/sized-arrays.js";
 import { sameVector, vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
@@ -26,11 +27,14 @@ export type VectorOrigin = Length["declaration"];
 
 export interface VectorIndexProgram {
   readonly oracle: Pick<TypeOracle, "valueDeclarationOf" | "variableDeclarationOf">;
+  readonly ranges: StaticIntegerRangeContext;
   /** The declaration that the vector comes from, if there is one. */
   readonly allocationOf: (vector: ts.Expression) => VectorOrigin | undefined;
   /** (#9302) Another function, or another name in this one, may lengthen the vector. None shortens it. */
   readonly isShared: (vector: ts.Expression) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
+  /** (#9562) The range of an integer that is an element of a vector. */
+  readonly elementRange: (read: ts.Expression) => IntegerRange | undefined;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
   /** The functions all of whose calls the source spells. */
@@ -40,12 +44,25 @@ export interface VectorIndexProgram {
 export interface VectorIndexProof {
   /** The index of `access` is an integer, not negative and at most the vector's length and `slack` more. */
   readonly isWithin: (access: ts.ElementAccessExpression, slack: number) => boolean;
+  /** (#9562) The value, computed where `vector` is in scope, is an integer and not negative. */
+  readonly isNatural: (value: ts.Expression, vector: ts.Expression) => boolean;
   /** It is an integer from 0 to `most`. */
   readonly isUpTo: (access: ts.ElementAccessExpression, most: number) => boolean;
+  /**
+   * (#9393) Whenever `code` has completed normally, the vector that `allocation` declares has at most `slack` elements
+   * more than the number in `counter`, or than none.
+   */
+  readonly isShortAfter: (
+    code: ts.Node,
+    allocation: ts.VariableDeclaration,
+    counter: ts.VariableDeclaration | undefined,
+    slack: number,
+  ) => boolean;
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
-  const { oracle, allocationOf, isShared, isNumber, otherWrites, isPristineGlobal, calls } = program;
+  const { oracle, ranges, allocationOf, isShared, isNumber, otherWrites, isPristineGlobal, calls, elementRange } =
+    program;
   const variables = new Map<ts.Declaration, Quantity>();
   const lengths = new Map<ts.Declaration, Length>();
   const changes = new Map<Quantity, readonly Change[] | undefined>();
@@ -96,13 +113,13 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
 
   const leastGrowth = (loop: ts.IterationStatement, { declaration: allocation }: Length): number => {
     const isReceiver = (vector: ts.Expression): boolean => allocationOf(vector) === allocation;
-    return leastPushes({ oracle }, { isReceiver }, [loop]);
+    return leastPushes(ranges, { isReceiver }, [loop]);
   };
 
   const proof: IndexProof = indexProof({
     leastGrowth,
     quantityOf: (expression) => quantityOf(skipOuterExpressions(expression)),
-    rangeOf: (expression) => staticIntegerRange({ oracle }, expression),
+    rangeOf: (expression) => staticIntegerRange(ranges, expression) ?? elementRange(expression),
     mathMethodOf: ({ expression }) => {
       if (!ts.isPropertyAccessExpression(expression) || !ts.isIdentifier(expression.expression)) return undefined;
       return expression.expression.text === "Math" && isPristineGlobal(expression.expression)
@@ -122,9 +139,12 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     },
   });
   const lengthOf = (array: ts.Expression): Length | undefined => {
-    const declaration = allocationOf(array);
-    if (declaration && !lengths.has(declaration)) lengths.set(declaration, { kind: "length", declaration });
-    return declaration && lengths.get(declaration);
+    const allocation = allocationOf(array);
+    return allocation && lengthBehind(allocation);
+  };
+  const lengthBehind = (declaration: Length["declaration"]): Length => {
+    if (!lengths.has(declaration)) lengths.set(declaration, { kind: "length", declaration });
+    return lengths.get(declaration)!;
   };
   return {
     isWithin: (access, slack) => {
@@ -135,6 +155,12 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
       const length = lengthOf(access.expression);
       return length !== undefined && proof.isWithin(access, length, ZERO, most);
     },
+    isNatural: (value, vector) => {
+      const length = lengthOf(vector);
+      return length !== undefined && proof.isNatural(value, length);
+    },
+    isShortAfter: (code, allocation, counter, slack) =>
+      proof.isShortAfter(code, lengthBehind(allocation), counter ? variable(counter) : ZERO, slack),
   };
 }
 
@@ -155,7 +181,7 @@ function sizeOf(
   | Pick<Change & { kind: "allocates" }, "kind" | "least" | "most">
   | Pick<Change & { kind: "measures" }, "kind" | "size"> {
   const node = sameVector(value);
-  if (isFilledArray(node)) return { kind: "measures", size: node.arguments![0]! };
+  if (isSizedArray(node)) return { kind: "measures", size: node.arguments![0]! };
   const count = ts.isArrayLiteralExpression(node) ? node.elements.length : undefined;
   return { kind: "allocates", least: count ?? 0, most: count ?? GREATEST_LENGTH };
 }

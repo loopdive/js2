@@ -33,7 +33,7 @@ describe("#1644 Slice B — BigInt(string|number) constructor", () => {
   });
 
   // (#8081) standalone gap: the thrown error reaches JS without its SyntaxError / RangeError class.
-  it.fails("throws SyntaxError on a malformed numeric string", async () => {
+  it("throws SyntaxError on a malformed numeric string", async () => {
     const exports = await compileToWasm(`
       export function test(s: any): any {
         return BigInt(s);
@@ -45,7 +45,7 @@ describe("#1644 Slice B — BigInt(string|number) constructor", () => {
   });
 
   // (#8081) standalone gap: the thrown error reaches JS without its SyntaxError / RangeError class.
-  it.fails("throws RangeError on a non-integer number", async () => {
+  it("throws RangeError on a non-integer number", async () => {
     const exports = await compileToWasm(`
       export function test(n: number): any {
         return BigInt(n);

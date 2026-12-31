@@ -1,63 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #6627 (#5383 S40) — the whole-program `numericFunctions` name-keyed
-// oracle (`src/codegen/numeric-property-analysis.ts`, #4122) treated a
-// `Reflect.get(...)` / `Reflect.has(...)` / … call as "some class's
-// same-named method", because its only test for a bare-identifier RECEIVER
-// was `ts.isIdentifier(recv)` — true for `Reflect` too. That created a
-// SELF-REINFORCING FIXPOINT for any object-literal method literally named
-// `get` (the near-universal Proxy trap name, and the exact shape
-// `TemporalHelpers.propertyBagObserver`'s `get` trap uses): the set starts
-// with "get" seeded true (every function of that name, optimistically);
-// `Reflect.get(...)`'s own return asks `numericFunctions.has("get")`, which
-// answers true (the trap's own disqualification hasn't run yet), which is
-// exactly what keeps the trap's `result` local classified numeric — "get"
-// never earns its own removal.
-//
-// The visible defect: a `var v = h.get(...)` (or a `var result =
-// Reflect.get(...)` local inside the trap itself) gets an f64 slot instead
-// of externref/string. Downstream that produces either a WRONG VALUE (a
-// string result silently unboxed to a number, or vice-versa) or a genuine
-// WASM VALIDATION TRAP ("struct.get … found local.get of type f64") when the
-// corrupted local later flows into a `.length`-style struct read expecting a
-// string.
-//
-// Standalone only (`nativeStrings`, the wasm-native `--target standalone`
-// dispatcher family) — the gc/host lane's Reflect.get compiles through a
-// different, unaffected `env::__reflect_*` host import and never runs this
-// analysis pass at all.
-//
-// NOTE ON SCOPE: this fix is REAL and independently verified (reduced from
-// #5383's target bucket), but it does NOT move that bucket — the real
-// corpus's "Proxy get trap is not callable" failures reproduce identically
-// with and without it (see #5383 S40 findings / the handover note). It is
-// filed and merged on its own merits.
-import { describe, expect, it } from "vitest";
-import { compileMulti, instantiateLinkedProject } from "../src/index.js";
+// #6627: what `Reflect.get` answers keeps its type, whatever it is.
 
-const STANDALONE = { target: "standalone" as const, hostBridge: "off" as const };
+import { describe, expect, it } from "vitest";
+import { js2Exports } from "./helpers/both-answers.js";
 
 async function run(body: string, fns: string[]): Promise<Record<string, unknown>> {
-  const result = await compileMulti({ "/__main.js": body }, "/__main.js", {
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    ...STANDALONE,
-  } as never);
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await instantiateLinkedProject(result, {});
-  const exports = instance.exports as unknown as Record<string, () => unknown>;
-  const out: Record<string, unknown> = {};
-  for (const name of fns) out[name] = exports[name]!();
-  return out;
+  const exports = await js2Exports(body, { allowJs: true, skipSemanticDiagnostics: true });
+  return Object.fromEntries(fns.map((name) => [name, exports[name]!()]));
 }
 
 describe("#6627 — Reflect.X(...) must not seed the numericFunctions name-keyed oracle", () => {
   it("fix-witness: a `get` trap's local, defined from Reflect.get, keeps its string identity through a struct-typed caller local (base tree: WASM validation trap)", async () => {
-    // Minimal reduction: an object-literal method literally named `get`,
-    // called directly (`h.get(...)`, the closed-struct dispatch path), whose
-    // body stores `Reflect.get(...)`'s result in a local before returning it.
-    // The caller then reads `.length` off the call's result — which needs the
-    // native-string struct representation, not an f64 slot.
     const out = await run(
       `
       export function probe() {

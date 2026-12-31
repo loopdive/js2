@@ -35,6 +35,12 @@ export interface CutLibrary {
   readonly bindings: readonly OwnText[];
 }
 
+// runtime/loader.js calls these exports only when the corresponding module loads.
+const LOADER_INITIALIZERS = new Map([
+  ["internal/util/debuglog", "initializeDebugEnv"],
+  ["internal/url", "installObjectURLMethods"],
+]);
+
 class Cutter {
   private readonly outlines = new Map<string, FileOutline>();
   private readonly entered = new Set<string>();
@@ -98,8 +104,9 @@ class Cutter {
     const outline = this.outlines.get(id);
     if (!outline) return;
     this.enter(id, outline);
+    const takesAll = members === "all" || [...outline.itself].some((name) => members.has(name));
     for (const [name, units] of outline.exports)
-      if (members === "all" || members.has(name)) for (const unit of units) this.take(id, unit);
+      if (takesAll || members.has(name)) for (const unit of units) this.take(id, unit);
   }
 
   private enter(id: string, outline: FileOutline): void {
@@ -107,6 +114,8 @@ class Cutter {
     this.entered.add(id);
     this.kept.set(id, new Set());
     for (const unit of outline.effects) this.take(id, unit);
+    const initializer = LOADER_INITIALIZERS.get(id);
+    if (initializer) for (const unit of outline.exports.get(initializer) ?? []) this.take(id, unit);
     for (const [word, units] of outline.byWord) if (this.words.has(word)) for (const unit of units) this.take(id, unit);
   }
 

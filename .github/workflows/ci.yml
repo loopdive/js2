@@ -3,6 +3,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -33,12 +34,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # (#7558) The merge queue is the only authoritative gate: on `pull_request`
-  # this workflow runs NOTHING. `changes` and `quality-lane` are its two root
-  # jobs besides the push-only cache job, and carry the same one condition,
-  # `github.event_name != 'pull_request'`;
-  # every other job needs one of them, so it is skipped by the `needs` cascade
-  # (`quality` repeats the condition next to its always()).
+  # (#7558) The merge queue is the only authoritative gate. On `pull_request`
+  # this workflow runs only the changed root test files (`quality-lane`, #9619).
+  # `changes` is skipped there, and with it every job that needs it; `quality`
+  # repeats the condition next to its always().
   # A job skipped by its `if:` or by a skipped need still publishes a
   # `skipped` check run, and a
   # skipped required check (`quality`, `equivalence-gate`) satisfies the
@@ -130,25 +129,26 @@ jobs:
   # classifier and the Node setup are shared. The lanes are balanced on the
   # merge_group medians measured in plan/issues/7563-*.md (~2 min each); the
   # changed root test files are split over three shards because one PR can
-  # change several slow ones. `speed` (#9322) takes ~4 min and only runs for a
-  # changed compiler; the test262 run beside it takes longer.
+  # change several slow ones. The lanes that name what else they `measures`,
+  # `speed` (#9322, ~4 min), `npm` (#9679, ~6 min), `library` and
+  # `library-tests` (#9796, ~5 min each), only run for a changed compiler; the
+  # test262 run beside them takes longer.
+  #
+  # (#9619) A pull request that is not a draft runs the root-tests shards, on its merge with main: three of four red
+  # queue entries failed there, and each cost the entries behind it a round. The sweep waits for them.
   quality-lane:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     strategy:
       # A failed queue lane already prevents the group from landing.
       # Keep full diagnostics on main and on manual runs.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        include:
-          - lane: lint
-          - lane: ir
-          - lane: guards
-          - lane: ratchets
-          - { lane: root-tests, shard: 1/3 }
-          - { lane: root-tests, shard: 2/3 }
-          - { lane: root-tests, shard: 3/3 }
-          - lane: speed
+        # A pull request runs only the root-tests shards.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' &&
+          '[{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]' ||
+          '[{"lane":"lint"},{"lane":"ir"},{"lane":"guards"},{"lane":"ratchets"},{"lane":"speed","measures":"benchmarks/speed-guard"},{"lane":"npm","measures":"scripts/npm-corpus scripts/ir-census"},{"lane":"library","measures":"scripts/library-guard scripts/test262-worker.mjs scripts/compiler-pool.ts tests/test262-shared.ts"},{"lane":"library-tests","measures":"scripts/library-guard"},{"lane":"root-tests","shard":"1/3"},{"lane":"root-tests","shard":"2/3"},{"lane":"root-tests","shard":"3/3"}]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -180,26 +180,14 @@ jobs:
           echo "✓ ${{ github.event_name }} ref already includes base by construction"
 
       - name: Fetch main history without blobs (#7563)
-        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && (github.event_name == 'merge_group' || inputs.queue_check)))
-        # The root-test selector diffs against the merge-base with a FRESH
-        # origin/main, so every queue run covers everything between main and
-        # its own commit — including the PRs ahead of it in the same group,
-        # whose own runs are cancelled when the group merges first. The
-        # change-scoped ratchets diff against HEAD^1 of the synthetic merge and
-        # use this history only for their merge-base fallback; the issue gates
-        # read origin/main. All of them need commits and trees, never old
-        # blobs: fetching blobs too cost ~160 s of every queue run, and leaving
-        # them out cut the same two fetches from 126 s to 30 s when measured
-        # locally (#7563). Fails closed: a selection computed without history
-        # would pass having run nothing.
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --filter=blob:none --depth=200 origin +refs/heads/main:refs/remotes/origin/main
-          git fetch --no-tags --filter=blob:none --deepen=200 origin "$GITHUB_SHA"
+        if: steps.npm_compat.outputs.only != 'true' && (matrix.lane == 'ratchets' || (matrix.lane == 'root-tests' && github.event_name != 'push'))
+        # Root tests cover every PR ahead of this one since the merge base with fresh main.
+        # The issue checks and ratchets also need the history.
+        run: scripts/fetch-main-history.sh "$GITHUB_SHA"
 
       - name: Select changed root test files (#3008/#7558)
         id: root_tests
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && (github.event_name == 'merge_group' || inputs.queue_check)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && github.event_name != 'push'
         # A failed merge-base or diff fails this step (fail closed). Each shard
         # selects the same list and runs every third file of it (#7563).
         # (#7707) `--list` runs node (scripts/lib/prepared-agreement-pins.mjs)
@@ -218,36 +206,60 @@ jobs:
           echo "Shard $SHARD runs:"
           cat "$RUNNER_TEMP/changed-root-tests.txt"
 
-      - name: Does the compiler differ from the base? (#9322)
-        id: speed
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && github.event_name != 'push'
+      - name: Does the compiler, or what measures it, differ from the base? (#9322)
+        id: compiler
+        if: steps.npm_compat.outputs.only != 'true' && matrix.measures && github.event_name != 'push'
         # Main is the commit the queue has already measured.
+        env:
+          MEASURES: ${{ matrix.measures }}
         run: |
           rc=0
-          git diff --quiet HEAD^1 HEAD -- src benchmarks/speed-guard || rc=$?
+          # shellcheck disable=SC2086 # a list of paths
+          git diff --quiet HEAD^1 HEAD -- src $MEASURES || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           echo "run=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node and pnpm (cached)
-        if: steps.npm_compat.outputs.only != 'true' && (!contains(fromJSON('["root-tests", "speed"]'), matrix.lane) || steps.root_tests.outputs.run == 'true' || steps.speed.outputs.run == 'true')
+        if: steps.npm_compat.outputs.only != 'true' && (!(matrix.shard || matrix.measures) || steps.root_tests.outputs.run == 'true' || steps.compiler.outputs.run == 'true')
         uses: ./.github/actions/setup-node-pnpm
 
-      - if: steps.npm_compat.outputs.only != 'true' && (!contains(fromJSON('["root-tests", "speed"]'), matrix.lane) || steps.root_tests.outputs.run == 'true' || steps.speed.outputs.run == 'true')
+      - if: steps.npm_compat.outputs.only != 'true' && (!(matrix.shard || matrix.measures) || steps.root_tests.outputs.run == 'true' || steps.compiler.outputs.run == 'true')
         run: pnpm install --frozen-lockfile
 
       - name: Restore the Octane sources (#9404)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.compiler.outputs.run == 'true'
         uses: actions/cache/restore@v5
         with:
           path: .octane-cache
           key: octane-${{ hashFiles('benchmarks/octane/manifest.json') }}
 
       - name: Octane and Acorn are not much slower than on the base (#9322)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.compiler.outputs.run == 'true'
         # Compiles eight programs with the compiler of the base commit and with this one, and times both on this
         # runner. Every queue entry has its own base (the entry before it), so a red lane names the PR that caused it.
         # An intended loss goes under `speed-regression-allow:` in the PR's own issue file.
         run: pnpm run check:speed --base HEAD^1
+
+      - name: npm packages compile as before, and their calls give what Node gives (#9679)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'npm' && steps.compiler.outputs.run == 'true'
+        # The expected rows are committed, so a PR that changes them on purpose says so in its diff.
+        run: |
+          node scripts/npm-corpus/install.mjs
+          pnpm run check:npm
+          pnpm run check:npm-command
+
+      - name: Temporal, Intl and linear memory pass their fixed test262 files (#9796)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library' && steps.compiler.outputs.run == 'true'
+        # The queue's test262 run ends at ES2015 and WasmGC, so these otherwise break unseen until a full run of main.
+        run: |
+          git submodule update --init --checkout --depth 1 test262
+          pnpm run check:library
+
+      - name: Programs on a compiled library pass their fixed test files (#9796)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'library-tests' && steps.compiler.outputs.run == 'true'
+        env:
+          JS2WASM_EVAL_ENGINE: interpreter
+        run: sh scripts/hooks/changed-root-tests.sh --run-list scripts/library-guard/root-tests.txt
 
       - name: Compile and run the playground default example
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'lint'
@@ -328,35 +340,24 @@ jobs:
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
         run: pnpm run check:jstag-seam
 
-      - name: IR->codegen layering ratchet (#3113)
+      - name: IR layering ratchet (#3113)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # The intended layering is emit <- ir <- codegen. It regrew ~4x (25 ->
-        # 96 import lines) in the six weeks after #3113 slice 1 because nothing
-        # enforced it. Since #8178 the bridge lives in src/legacy/ir-bridge and
-        # the count is 0; imports of src/legacy/ are counted too.
+        # Compare direct backend dependencies against the first parent, also on a direct push.
+        env:
+          LOC_GATE_BASE: HEAD^1
         run: pnpm run check:ir-layering
 
       - name: Prepared-path closure gate (#8176)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # The Prepared whole-program path loads no module under src/codegen/
-        # (value imports from its entry modules, type-only edges excluded).
-        # Not a ratchet and without a grant: a helper both sides need moves
-        # below both (src/shared/, src/ir/).
+        # The modules that the compile path loads (value imports from its entry
+        # modules, type-only edges excluded). Not a ratchet and without a grant.
         run: pnpm run check:prepared-closure
-
-      - name: Experimental-folder isolation gate (#8180)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Nothing under src/ outside src/experimental/ imports it, type-only
-        # imports included: side backends kept there are not product code.
-        run: pnpm run check:experimental-isolation
 
       - name: Import-cycle ratchet (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
-        # codegen, ir and frontend form one ~700-file strongly-connected
-        # component of the value-import graph, so the layers cannot be
-        # retired one at a time. CHANGE-SCOPED like check:loc-budget: fails when
-        # the largest SCC, the number of multi-file SCCs, or any two-way
-        # directory edge count (e.g. ir->codegen) is higher at HEAD than at this
+        # CHANGE-SCOPED like check:loc-budget: fails when the largest SCC of the
+        # value-import graph, the number of multi-file SCCs, or any two-way
+        # directory edge count (e.g. ir->frontend) is higher at HEAD than at this
         # change-set's own base (HEAD^1 of the synthetic merge). Intended growth
         # is granted by an `import-cycles-allow:` frontmatter entry in the PR's
         # own plan/issues/*.md (`- largestSccSize: 699 # <date> (#N): <why>`);
@@ -364,42 +365,17 @@ jobs:
         # post-merge low-water mark and the no-git fallback only.
         run: pnpm run check:import-cycles
 
-      - name: src/codegen flat-directory budget (#6797)
+      - name: Flat-directory budget (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
-        # Fails when this change-set adds top-level .ts files to src/codegen/
-        # (824 when #6797 was filed) beyond those it lists under
-        # `flat-dir-budget-allow:` in its own plan/issues/*.md. New files go
-        # into the existing sub-directories. Same change-scoping as above.
+        # Fails when this change-set adds top-level .ts files to a budgeted
+        # directory beyond those it lists under `flat-dir-budget-allow:` in its
+        # own plan/issues/*.md. New files go into the existing sub-directories.
+        # Same change-scoping as above.
         run: pnpm run check:flat-dir-budget
-
-      - name: IR fallback gate (#1376)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        run: pnpm run check:ir-fallbacks
-
-      - name: IR-only readiness instrumentation (#3519)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Hybrid policy is the bounded migration ratchet: Unsupported rows are
-        # measured, while any invariant, missing unit, or compile failure is
-        # fatal. R9 promotes the strict IR-only policy once blockers reach zero.
-        run: pnpm run check:ir-only -- --policy=hybrid
-
-      - name: Standalone IR cutover corpus gate (#4583/#4588)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # The package command first pins the exact manifest/digest, then checks
-        # the raw generator stream at 5 successful sources / 47 units while
-        # requiring every physical route to be IR-owned.
-        run: pnpm run check:standalone-ir-cutover-corpus
 
       - name: Dead-export gate (#3090 Phase 2)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Fails when a NEW unreferenced top-level function appears in
-        # src/codegen/ vs scripts/dead-export-baseline.json (call-graph
-        # reachability; disappearing entries are deletion progress). Refresh
-        # with `node scripts/audit-legacy-reachability.mjs --update`. If a
-        # flagged function is referenced only from tests/ or class-method
-        # bodies (audit blind spots), verify with grep and bank it via
-        # --update with a PR note. Delete-list + method:
-        # plan/log/3090-phase0-legacy-delete-list.md.
+        # Fails when a file under src/ exports a name that nothing uses.
         run: pnpm run check:dead-exports
 
       - name: Orphaned-script ratchet (#6799)
@@ -422,15 +398,13 @@ jobs:
         # CHANGE-SCOPED (#3273, same rework as check:loc-budget /
         # check:coercion-sites): fails only when THIS change-set grows its NET
         # (per-field, summed over the changed files) direct-checker count under
-        # src/codegen/ — new code must query ctx.oracle (src/checker/oracle.ts).
+        # src/ — new code must query ctx.oracle (src/checker/oracle.ts).
         # A god-file split that relocates existing sites into a new module is
         # net-neutral and passes; scoping to the change-set's own base (HEAD^1
         # of the synthetic merge commit — see the checkout's fetch-depth
         # comment) keeps an unrelated main advance from re-flagging a sibling
-        # split module the PR never touched (the #3069/#3067/#3066 wedge). The
-        # committed baseline (scripts/oracle-ratchet-baseline.json) is NOT read
-        # on this path and PRs must NOT commit changes to it. Intentional net
-        # growth is granted via an `oracle-ratchet-allow:` frontmatter list in
+        # split module the PR never touched (the #3069/#3067/#3066 wedge). Intentional
+        # net growth is granted via an `oracle-ratchet-allow:` frontmatter list in
         # the PR's own plan/issues/*.md file.
         run: pnpm run check:oracle-ratchet
 
@@ -507,41 +481,6 @@ jobs:
         # with `pnpm run survey:dogfood-validation`.
         run: pnpm run check:dogfood-validation
 
-      - name: IR adoption table freshness (#2145)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Fails when plan/log/ir-adoption.md drifts from its generator data or
-        # from the IrFallbackReason union in src/legacy/ir-bridge/selection/select.ts. Regenerate with
-        # `pnpm run gen:ir-adoption`.
-        run: pnpm run check:ir-adoption
-
-      - name: Stack-balance fixup ratchet (#1918)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Each stack-balance fixup repairs an emitter bug. Fails when any fixup
-        # bucket grows vs. scripts/stack-balance-baseline.json — a new fixup
-        # means new wrong codegen reached the safety net (some arms are lossy:
-        # a missing/wrong-typed branch value patched with a const default ships
-        # a silently-wrong runtime value). Shrink the producing codegen, not
-        # the gate. See plan/issues/1918-stack-balance-strict-mode-fixup-ratchet.md.
-        run: pnpm run check:stack-balance
-
-      - name: Codegen silent-fallback gate (#2089)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        run: pnpm run check:codegen-fallbacks
-
-      - name: AnyValue box-site gate (#2104)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        run: pnpm run check:any-box-sites
-
-      - name: Speculative-rollback gate (#1919)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
-        # Fails when a raw `fctx.body.length = <savedLen>` rollback appears under
-        # src/codegen/ outside the transactional helper
-        # (src/codegen/context/speculative.ts). A bare body truncation restores
-        # only the body and leaks the locals / late imports / errors the probe
-        # allocated (the #1919 / #1916 phantom-import heisenbug). Route the probe
-        # through snapshotSpeculative/rollbackSpeculative instead.
-        run: pnpm run check:speculative-rollback
-
       - name: Coercion-site drift gate (#2108/#3131/#3279)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
         # Fails when the JS-semantic coercion vocabulary (ToString/ToNumber/
@@ -558,15 +497,6 @@ jobs:
         # post-merge refreshes on main). Intentional migration-step growth:
         # `coercion-sites-allow:` frontmatter in the PR's own issue file.
         run: pnpm run check:coercion-sites
-
-      - name: Standalone-arm ratchet (#7143 A1)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
-        # CHANGE-SCOPED + NET-PER-TOKEN like check:coercion-sites: fails only when
-        # THIS change-set adds net `ctx.standalone` / `!ctx.standalone` /
-        # `noJsHost(` / `ctx.wasi` lines under src/. Track A (#6979 S7-c) is
-        # collapsing these arms; relocation is net-neutral. Reviewed one-offs:
-        # `standalone-arms-allow:` frontmatter in the PR's own issue file.
-        run: pnpm run check:standalone-arms
 
       - name: Issue integrity + link gate (#1616)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
@@ -621,46 +551,13 @@ jobs:
 
       - name: Verdict-logic must bump oracle_version (#3003)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
-        # A test262 VERDICT-LOGIC change (how a per-test result is SCORED:
-        # test262-worker.mjs / test262-shared.ts / negative-verdict.mjs / the
-        # runners) diffs new-policy-vs-old-policy as a mass pass→fail cluster.
-        # If it does NOT bump ORACLE_VERSION (#2096) the #1668 catastrophic guard
-        # fails the push-to-main run, promote-baseline never runs, and the merge
-        # queue WEDGES against the un-promotable old-policy baseline — this
-        # happened TWICE in 2026-07 (the −439 strict-negative-verdict change and
-        # PR #2463's vacuity scorer; see #3003). This gate fails a verdict-signal
+        # A test262 VERDICT-LOGIC change (how a per-test result is SCORED) compares
+        # new policy against old policy, which looks like a mass pass→fail cluster
+        # in the queue. This gate fails a verdict-signal
         # change that neither bumps the oracle nor carries an in-diff
         # `oracle-version-exempt:` override. Runs on the same origin/main diff
         # base as the issue-ID gates; skips cleanly when no base resolves.
         run: VERDICT_ORACLE_BASE=origin/main pnpm run check:verdict-oracle
-
-      - name: Host-import allowlist + strict-mode gate (#1524)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'guards'
-        env:
-          # PRs that intentionally grow the allowlist must include
-          # `[allowlist-grow]` in the PR description. We forward the flag to
-          # the budget test so the ratchet check accepts the growth.
-          ALLOWLIST_GROW: ${{ contains(github.event.pull_request.body, '[allowlist-grow]') && '1' || '' }}
-        run: |
-          # `pnpm test --` doesn't forward args correctly — pnpm consumes the
-          # trailing test filenames and vitest ends up running the entire suite
-          # (OOMs after ~9 min). Invoke vitest directly to scope it to the 2 gate
-          # files. See PR #432 investigation 2026-05-23.
-          pnpm exec vitest run tests/host-import-allowlist-budget.test.ts tests/host-import-allowlist-gate.test.ts
-
-      - name: test262 regression-gate excusal tests (#3004, #3303)
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'guards'
-        # The diff-test262 regression-gate logic (net/ratio/bucket + the #2879
-        # leaky and #2940 vacuity excusals) is load-bearing for the merge queue
-        # but sat outside CI — exactly the "gate logic runs nowhere" gap called
-        # out below (#1974 class). Run the excusal tests directly so a break of
-        # the vacuity excusal (or its TEMPORARY removal in #3001) is caught here.
-        # issue-3303 pins the PR-scoped regressions-allow ceiling (rebase-mode
-        # only, ceiling-exact, trap-ratchet-immune) AND executes the #1668/#1897
-        # guard bash from test262-sharded.yml against canned diff outputs, so a
-        # workflow edit that breaks the exit-code-authoritative contract fails
-        # here instead of silently re-wedging the queue.
-        run: pnpm exec vitest run tests/issue-3004.test.ts tests/issue-3303.test.ts
 
       - name: IR alloc-provenance checker (#1586)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'guards'
@@ -690,12 +587,7 @@ jobs:
           # update=none setting for this explicit CI consumer.
           git submodule update --init --checkout test262
           git submodule update --init --checkout test262-fyi/data
-          pnpm run build:compiler-bundle
-          pnpm exec esbuild scripts/runtime-bundle-entry.ts --bundle --platform=node --format=esm --outfile=scripts/runtime-bundle.mjs --external:typescript --external:binaryen
-          # Changed root tests that run eval-mentioning test262 files need the
-          # runtime-eval REFUSAL provider linked, or instantiate fails with
-          # 'Import "js2wasm:runtime-eval": module is not an object' (#4234).
-          node scripts/build-runtime-eval-provider.mjs --refusal-only
+          bash scripts/build-test262-bundles.sh
 
       - name: Changed root test files must pass (#3008)
         # Per-merge half of the #3008 wiring (the post-merge half is
@@ -703,7 +595,7 @@ jobs:
         # queued PR ADDS or MODIFIES must pass, so a per-issue regression test cannot be
         # born broken (and touching a rotted one means fixing it — the
         # fix-on-touch ratchet). Root files only; tests/equivalence/ has its
-        # own gate (#1659) and linear-*/c-abi/simd* run in `linear-tests`.
+        # own gate (#1659) and linear-*/simd-wat run in `linear-tests`.
         # Mass edits (>20 files per shard, e.g. a repo-wide reformat) run the
         # shard's first 20 and list the rest as not run (#6783 — they used to
         # skip outright); the Prepared-agreement pins run on top and never
@@ -714,22 +606,7 @@ jobs:
         # it (forks). It runs exactly the list the selection step wrote, so
         # the two cannot disagree.
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && steps.root_tests.outputs.run == 'true'
-        env:
-          # Keep this broad, toolchain-light gate on the native engine. The
-          # dedicated QuickJS artifact workflow exercises the default engine;
-          # the selector tests below still delete this env to prove the default.
-          JS2WASM_EVAL_ENGINE: interpreter
         run: sh scripts/hooks/changed-root-tests.sh --run-list "$RUNNER_TEMP/changed-root-tests.txt"
-
-      - name: Archive Linear append parent evidence (quality)
-        if: always() && steps.npm_compat.outputs.only != 'true' && matrix.lane == 'root-tests' && hashFiles('.tmp/6915-ci/run-*/**') != ''
-        uses: actions/upload-artifact@v6
-        with:
-          name: linear-append-quality-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .tmp/6915-ci/run-*/
-          include-hidden-files: true
-          if-no-files-found: error
-          overwrite: false
 
       - name: Required guard suite (#3552)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'guards'
@@ -755,38 +632,8 @@ jobs:
         # Landing-page feature badges (#2665) must match the committed
         # website/public/feature-examples.json per-feature pass rates. The bake
         # and this check read the SAME committed file, so they are consistent by
-        # construction; re-derived + staged atomically by promote-baseline
-        # post-merge (test262-sharded.yml), so this never wedges in-flight PRs.
+        # construction.
         run: pnpm run generate:feature-badges:check
-
-      - name: Fetch runs/index.json from baselines repo
-        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets' && github.event_name == 'push'
-        continue-on-error: true
-        run: |
-          # runs/index.json moved from LFS to js2wasm-baselines to avoid bandwidth exhaustion
-          # Sparse + blob-filtered clone (#3028): a plain --depth=1 clone pulls
-          # every tip blob incl. the ~500 MB runs/ tree — minutes for one file.
-          { git clone --depth=1 --filter=blob:none --no-checkout https://github.com/loopdive/js2wasm-baselines.git /tmp/js2wasm-baselines \
-            && git -C /tmp/js2wasm-baselines sparse-checkout set --no-cone /runs/index.json /runs/editions-index.json /runs/standalone-index.json /runs/standalone-editions-index.json \
-            && git -C /tmp/js2wasm-baselines checkout main; } 2>/dev/null || true
-          if [ -f /tmp/js2wasm-baselines/runs/index.json ]; then
-            mkdir -p benchmarks/results/runs
-            cp /tmp/js2wasm-baselines/runs/index.json benchmarks/results/runs/index.json
-          fi
-          [ -f /tmp/js2wasm-baselines/runs/editions-index.json ] && \
-            mkdir -p benchmarks/results/runs && \
-            cp /tmp/js2wasm-baselines/runs/editions-index.json benchmarks/results/runs/editions-index.json
-          [ -f /tmp/js2wasm-baselines/runs/standalone-index.json ] && \
-            mkdir -p benchmarks/results/runs && \
-            cp /tmp/js2wasm-baselines/runs/standalone-index.json benchmarks/results/runs/standalone-index.json
-          # (#4362) Per-edition STANDALONE trend series — the host-free twin of
-          # editions-index.json. The landing-page conformance chart plots both
-          # lanes at once, so a missing file here silently drops the standalone
-          # curve from every per-edition view.
-          [ -f /tmp/js2wasm-baselines/runs/standalone-editions-index.json ] && \
-            mkdir -p benchmarks/results/runs && \
-            cp /tmp/js2wasm-baselines/runs/standalone-editions-index.json \
-               benchmarks/results/runs/standalone-editions-index.json
 
       - name: Regenerate planning artifacts
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets' && github.event_name == 'push'
@@ -906,16 +753,6 @@ jobs:
   # file can be BORN red (#4430's was) or go red later (`6203320a` silently
   # reddened 3 tests for two days) with every gate green.
   #
-  # #3521 R2-T1 added `tests/ir/` for the same reason: `cb733cde37` reddened
-  # `tests/ir/fnctor-producer.test.ts` and `0f42c1fde4` reddened
-  # `tests/ir/counted-string-append-provenance.test.ts`, both invisibly. Both
-  # are src-only commits, so it is the PIN that catches that shape, not the
-  # advisory directory match (which selects on changed TEST paths). Six
-  # R2-named tests/ir files are pinned (44.8 s together); the other 13 green
-  # ones are advisory-on-touch only — pinning all 19 costs ~96 s more per PR
-  # and makes an unrelated red fatal for every PR — so a src-only PR that
-  # reddens one of those 13 is still invisible.
-  #
   # Deliberately NOT a required check, NOT the whole suite, and split in two:
   #
   #   * PINNED files are verified green on main, so a failure is a genuine
@@ -930,24 +767,19 @@ jobs:
   #
   # Grow the pinned list as files are verified green; promote the whole job to
   # required once the suite is clean.
-  # Measured 2026-08-15 on the 4-core dev box: ~45 s of vitest for the first
-  # pinned file; #3521's six tests/ir pins add 44.8 s (measured 2026-09-02,
-  # same flags). Full native resource suites now also exercise source preparation,
-  # so each changed-file job budget includes setup and that file.
   # Each changed file gets its own checkout and 120-minute job budget. Source
   # proof tests can mutate files temporarily, so separate runners are required.
   issue-tests-pinned:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # Keep the pinned population, heap, worker flags and fatal policy unchanged.
     timeout-minutes: 40
     env:
       # The pinned suite's single fork peaks above vitest.config.ts's 512 MB
       # default heap on main itself (OOM ~20 s in, before any assertion),
       # which marks unrelated PRs unstable and keeps them out of the queue.
       # 1 GB matches the single-fork peak noted below and the other CI
-      # vitest jobs (test262-sharded.yml, refresh-baseline.yml).
+      # vitest jobs (test262-sharded.yml).
       VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
     steps:
       - uses: actions/checkout@v5
@@ -965,8 +797,8 @@ jobs:
             exit 1
           }
           if [ ! -s /tmp/issue-tests-pinned.txt ]; then
-            echo "No pinned issue test files."
-            exit 0
+            echo "::error::No pinned issue test files."
+            exit 1
           fi
           cat /tmp/issue-tests-pinned.txt
           mapfile -t FILES < /tmp/issue-tests-pinned.txt
@@ -1081,23 +913,9 @@ jobs:
           ISSUE_TEST_FILE: ${{ matrix.file }}
         run: |
           # One selected file per isolated runner; preserve the worker flags.
-          if [ "$ISSUE_TEST_FILE" = "tests/issue-6915-linear-owned-ascii-append-copy-kernel.test.ts" ]; then
-            node scripts/hooks/run-linear-append-provenance.mjs
-          else
-            pnpm exec vitest run "$ISSUE_TEST_FILE" \
-              --pool=forks --poolOptions.forks.singleFork=false \
-              --poolOptions.forks.maxForks=1 --no-file-parallelism
-          fi
-
-      - name: Archive Linear append parent evidence (advisory)
-        if: always() && matrix.file == 'tests/issue-6915-linear-owned-ascii-append-copy-kernel.test.ts' && hashFiles('.tmp/6915-ci/run-*/**') != ''
-        uses: actions/upload-artifact@v6
-        with:
-          name: linear-append-advisory-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.ordinal }}
-          path: .tmp/6915-ci/run-*/
-          include-hidden-files: true
-          if-no-files-found: error
-          overwrite: false
+          pnpm exec vitest run "$ISSUE_TEST_FILE" \
+            --pool=forks --poolOptions.forks.singleFork=false \
+            --poolOptions.forks.maxForks=1 --no-file-parallelism
 
       - name: Report changed issue-test outcome
         if: always() && !cancelled()
@@ -1168,15 +986,8 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/root-suite.yml
 
-  # #2139 — Execute the linear-backend (linear-memory lowering), C-ABI, and
-  # SIMD test suites in CI. These 20 files (tests/linear-*.test.ts,
-  # tests/c-abi.test.ts, tests/simd*.test.ts) sat at tests/ root with NO CI
-  # job running them: the equivalence shards only run tests/equivalence/ and
-  # the `quality` job only runs lint/typecheck/gates plus a few named files.
-  # That gap is why #1974/#1975/#1976/#1977 (linear-backend bugs) shipped
-  # silently — nothing executed linear output after merge. All 20 files pass
-  # on main, so this runs them directly (no baseline-gate needed); any failure
-  # is a genuine regression and blocks the PR. Single-fork keeps peak RAM low.
+  # #2139 — the linear backend's tests at tests/ root, which the equivalence
+  # shards do not run. A failure blocks the PR. Single-fork keeps peak RAM low.
   linear-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -1186,14 +997,14 @@ jobs:
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Run linear-backend, C-ABI, and SIMD tests
+      - name: Run linear-backend and SIMD tests
         run: |
           # Invoke vitest directly (not `pnpm test --`) so the trailing file
           # globs are scoped to vitest and not consumed by pnpm. Single-fork +
           # no file-parallelism keeps peak RAM ~1 GB (same pattern as the
           # equivalence shards). See #2139.
           pnpm exec vitest run \
-            tests/linear-*.test.ts tests/c-abi.test.ts tests/simd.test.ts tests/simd-wat.test.ts \
+            tests/linear-*.test.ts tests/simd-wat.test.ts \
             --pool=forks --poolOptions.forks.singleFork=true --no-file-parallelism
 
   # #1659 — Run tests/equivalence/ in CI. Previously skipped because the full

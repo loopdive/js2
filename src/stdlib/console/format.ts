@@ -2,9 +2,10 @@
 /** (#7172) The line node's console prints for its arguments (`util.format`). `%o` prints as `%O`. */
 import { enumerableKeys } from "./built-ins.js";
 import { inspect, inspectValue } from "./inspect.js";
+import { jsonText } from "./json.js";
 import { numberText, primitiveText } from "./primitive.js";
 import { newPrinter } from "./printer.js";
-import { forJson, viewed, withoutStructs } from "./structs.js";
+import { viewed, withoutStructs } from "./structs.js";
 import { writesItself } from "./writes-itself.js";
 
 /** What `%d` writes. */
@@ -27,9 +28,9 @@ function floatDirective(value: unknown): string {
 /** What `%j` writes. */
 function jsonDirective(value: unknown): string {
   try {
-    return String(JSON.stringify(forJson(value)));
+    return String(jsonText(value));
   } catch (error) {
-    if (isCircular(withoutStructs(value), [])) return "[Circular]";
+    if (isCircular(value, [])) return "[Circular]";
     throw error;
   }
 }
@@ -38,7 +39,8 @@ function jsonDirective(value: unknown): string {
 function isCircular(value: unknown, around: readonly unknown[]): boolean {
   if (typeof value !== "object" || value === null) return false;
   if (around.includes(value)) return true;
-  return enumerableKeys(value).some((key) => isCircular((value as Record<string, unknown>)[key], [...around, value]));
+  const shown = viewed(value) as Record<string, unknown>;
+  return enumerableKeys(shown).some((key) => isCircular(shown[key], [...around, value]));
 }
 
 function textDirective(value: unknown): string {

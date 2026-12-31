@@ -1,16 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 census arm 4 — the real test262 harness's `assert` and `compareArray`
-// ship IR bodies. Their member calls on the unannotated top-level `assert`
-// (`assert._toString(mustBeTrue)`, `assert._isSameValue(b[i], a[i])`) lower
-// through the boxed receiver plan (Get, then Call with `this` = `assert`), and
-// `assert`'s lattice-boolean `mustBeTrue` reaches the call boxed as a Boolean.
-// The honest original-harness assembly runs a body whose observable log is
-// computed by node first, so every message and comparison is checked against
-// the reference engine on the host-free and the host lane.
+// #7106 — the real test262 harness's `assert` and `compareArray`, whose member
+// calls go to the unannotated top-level `assert`. Node computes the log that
+// the assembled program has to produce.
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
 import { parseMeta } from "./test262-runner.js";
@@ -38,24 +32,17 @@ function nodeLog(): string {
   return (context as { __log: string }).__log;
 }
 
-async function compileHarness(source: string, target: "standalone" | undefined) {
+async function compileHarness(source: string) {
   return compile(assemble(source), {
     fileName: "test.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
-    ...(target ? { target } : {}),
-    inferModuleStrictArguments: false,
-    scriptGoal: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
-    trackIrOutcomes: true,
   } as Parameters<typeof compile>[1]);
 }
 
-async function runHarness(result: Awaited<ReturnType<typeof compile>>, target: "standalone" | undefined) {
-  const imports = (target === "standalone" ? {} : result.importObject) as WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (result.importObject as { setInstance?: (i: WebAssembly.Instance) => void } | undefined)?.setInstance?.(instance);
+async function runHarness(result: Awaited<ReturnType<typeof compile>>) {
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
   const exports = instance.exports as Record<string, (() => void) | undefined>;
   exports.__module_init?.();
   exports.test?.();
@@ -70,24 +57,15 @@ describe("#7106 census arm 4 — harness assert / compareArray member calls", ()
     );
   });
 
-  for (const target of ["standalone", undefined] as const) {
-    const lane = target ?? "host";
+  it(`assert and compareArray match node`, async () => {
+    const result = await compileHarness(BODY.replace("EXPECTED", JSON.stringify(expected)));
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    await expect(runHarness(result)).resolves.toBeUndefined();
+  });
 
-    it(`assert and compareArray ship IR bodies and match node (${lane})`, async () => {
-      const result = await compileHarness(BODY.replace("EXPECTED", JSON.stringify(expected)), target);
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      for (const unit of ["assert", "compareArray"]) {
-        const row = (result.irOutcomes ?? []).find((outcome) => outcome.displayName === unit);
-        expect(row?.irBodyEmitted, `${unit} on ${lane}: ${JSON.stringify(row)}`).toBe(true);
-      }
-      await expect(runHarness(result, target)).resolves.toBeUndefined();
-    });
-
-    it(`a wrong expectation still throws, so the run is observed (${lane})`, async () => {
-      const result = await compileHarness(BODY.replace("EXPECTED", JSON.stringify(`${expected}X`)), target);
-      expect(result.success).toBe(true);
-      await expect(runHarness(result, target)).rejects.toBeDefined();
-    });
-  }
+  it(`a wrong expectation still throws, so the run is observed`, async () => {
+    const result = await compileHarness(BODY.replace("EXPECTED", JSON.stringify(`${expected}X`)));
+    expect(result.success).toBe(true);
+    await expect(runHarness(result)).rejects.toBeDefined();
+  });
 });

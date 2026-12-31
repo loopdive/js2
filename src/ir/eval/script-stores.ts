@@ -4,7 +4,7 @@ import { isAssignmentOperator, storesRightOperand } from "../../shared/binding-w
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { applyEdits, insertion, type TextEdit } from "../../shared/written-over-source.js";
+import { applyEdits, insertion, ownTextMark, type TextEdit } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -17,21 +17,29 @@ const TAIL = "\n})";
 
 /**
  * `body` with each plain or compound store into a `var` of the script as a call of a function that the script's start
- * gets: the program knows every store of its own code into those. A function of the text keeps its stores, for its
- * `toString` would show the calls.
+ * gets: the program knows every store of its own code into those. A function of the text answers the text it had
+ * (`ownTextMark`); one that has no place for it keeps its stores, and so does a class, whose code is strict.
  */
 export function storedByScript(script: ts.SourceFile, atScript: string[], body: string): string {
   const declared = new Set(scriptGlobalDeclarations(script).names);
   const file = ts.createSourceFile("body.js", HEAD + body + TAIL, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits: TextEdit[] = [];
-  const visit = (node: ts.Node, inFunction: boolean): void => {
+  const visit = (node: ts.Node): void => {
     if (isScriptStore(node, declared)) edits.push(...storeEdits(node, atScript));
     ts.forEachChild(node, (child) => {
-      const isFunction = ts.isFunctionLike(child) || ts.isClassLike(child);
-      if (!isFunction || !inFunction) visit(child, inFunction || isFunction);
+      if (ts.isFunctionLike(child)) visitFunction(child);
+      else if (!ts.isClassLike(child)) visit(child);
     });
   };
-  visit(file, false);
+  const visitFunction = (fn: ts.SignatureDeclaration): void => {
+    const mark = ownTextMark(fn);
+    if (!mark) return;
+    const before = edits.length;
+    ts.forEachChild(fn, visit);
+    if (edits.length > before) edits.push(mark);
+  };
+  const statement = file.statements[0] as ts.ExpressionStatement;
+  visit(((statement.expression as ts.ParenthesizedExpression).expression as ts.FunctionExpression).body);
   return applyEdits(file.text, edits).slice(HEAD.length, -TAIL.length);
 }
 

@@ -11,34 +11,17 @@
  * are found when its turn comes, and dropped after it.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
-import {
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBufferGet,
-  type IrInstrGlobalGet,
-  type IrType,
-  type IrValueId,
-} from "../core/nodes.js";
+import { IR_CLOSURE_ARGUMENTS_LENGTH } from "../core/closure-invocation-callables.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import { type IrFunction, type IrType, type IrValueId } from "../core/nodes.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
 import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
-import { functionsWithKnownCallers } from "./known-callers.js";
-import {
-  globalsReadOnceWritten,
-  parameterPlace,
-  placeReadBy,
-  placesReturnedTo,
-  placesWrittenBy,
-  resultPlace,
-  type KnownFunctions,
-  type PlaceKey,
-  type PlaceWrite,
-} from "./number-places.js";
+import { numberPlaces, parameterPlace, placeReadBy, resultPlace, type PlaceKey } from "./number-places.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
-import { ProgramZeros } from "./zero-signs.js";
+import { type NumberAccesses, ProgramZeros } from "./zero-signs.js";
 
 interface Place {
   readonly join: RangeJoin;
@@ -61,25 +44,31 @@ interface CallRanges {
 const MAX_HANDOVERS = 6;
 
 export class ProgramRanges {
-  private readonly known: KnownFunctions;
+  // Keep the call signatures available after a pass replaces the original bodies.
+  private readonly known = new Map<IrUnitId, Pick<IrFunction, "unitId" | "params">>();
   /** A parameter or a result has one if it is an f64. */
   private readonly places = new Map<PlaceKey, Place>();
-  private readonly startsUnseen: ReadonlySet<PlaceKey>;
   private readonly zeros: ProgramZeros;
-  private readonly functions = new Map<IrFunction, IntegerRanges>();
+  private readonly functions = new WeakMap<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
-  constructor(functions: readonly IrFunction[]) {
-    this.known = functionsWithKnownCallers(functions);
-    for (const { unitId, params, resultTypes } of this.known.values()) {
+  /** The host reads and writes the `exported` globals too, so nothing is known of what they hold. */
+  constructor(functions: readonly IrFunction[], exported: ReadonlySet<string> = new Set()) {
+    const { known, storage, startsUnseen, ofHost } = numberPlaces(functions, exported);
+    for (const { unitId, params, resultTypes } of known.values()) {
+      this.known.set(unitId, { unitId, params });
       for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
       this.addNumber(resultPlace(unitId), resultTypes);
     }
-    this.startsUnseen = globalsReadOnceWritten(functions);
-    this.zeros = new ProgramZeros(functions, this.known);
-    for (const fn of functions) forEachBodyInstruction(fn, (instr) => this.addStorage(instr));
-    for (const fn of functions) this.addSharing(fn);
-    const waiting = new Set(this.functions.values());
+    const accesses: NumberAccesses[] = [];
+    this.zeros = new ProgramZeros(functions, this.known, ofHost, accesses);
+    for (const [key, buffer] of storage) {
+      if (ofHost.has(key) || this.places.has(key)) continue;
+      this.places.set(key, newPlace(startsUnseen.has(key) ? undefined : initialRange(buffer), buffer));
+    }
+    for (const access of accesses) this.addSharing(access);
+    accesses.length = 0;
+    const waiting = new Set(this.written.keys());
     for (const ranges of waiting) {
       waiting.delete(ranges);
       ranges.grow();
@@ -88,10 +77,17 @@ export class ProgramRanges {
     }
     // First the counters and what is computed from them, then the places that hold it, then their readers.
     const places = [...new Set([...this.written.values()].flatMap((written) => [...written]))];
-    for (const ranges of this.functions.values()) ranges.narrow();
+    for (const ranges of this.written.keys()) ranges.narrow();
     for (let handovers = 0; handovers < MAX_HANDOVERS; handovers++) {
       const readers = new Set(places.filter(takesOver).flatMap((place) => [...place.readers]));
+      if (!readers.size) break;
       for (const ranges of readers) ranges.narrow();
+    }
+    // Only the fixpoint needs the edges. Even places without writers may still have readers.
+    this.written.clear();
+    for (const place of this.places.values()) {
+      place.readers.clear();
+      place.writes.clear();
     }
   }
 
@@ -142,28 +138,25 @@ export class ProgramRanges {
     return {
       stored: (read) => heldBy(placeReadBy(read, this.known)),
       parameter: (index) => heldBy(parameterPlace(fn.unitId, index)),
-      result: (call) => heldBy(placeReadBy(call, this.known)),
+      // buildArgumentsCountBody widens the signed i32 sum of argc and extras to f64.
+      result: (call) =>
+        calledIntrinsic(call) === IR_CLOSURE_ARGUMENTS_LENGTH ? INT32 : heldBy(placeReadBy(call, this.known)),
       areZerosAlike: this.zeros.of(fn),
     };
   }
 
-  private addSharing(fn: IrFunction): void {
-    const { known, places } = this;
+  private addSharing({ fn, reads, writes }: NumberAccesses): void {
     const read = new Set<Place>();
     const written = new Map<Place, IrValueId[]>();
-    const addRead = (key: PlaceKey | undefined): void => {
-      const place = key === undefined ? undefined : places.get(key);
+    const addRead = (key: PlaceKey) => {
+      const place = this.places.get(key);
       if (place) read.add(place);
     };
-    const addWrite = ([key, value]: PlaceWrite): void => {
-      const place = places.get(key);
-      if (place) written.set(place, [...(written.get(place) ?? []), value]);
-    };
-    forEachBodyInstruction(fn, (instr) => {
-      addRead(placeReadBy(instr, known));
-      placesWrittenBy(instr, fn.unitId, known).forEach(addWrite);
-    });
-    placesReturnedTo(fn, known).forEach(addWrite);
+    reads.forEach(addRead);
+    for (const [key, values] of writes) {
+      const place = this.places.get(key);
+      if (place) written.set(place, values);
+    }
     for (const index of fn.params.keys()) addRead(parameterPlace(fn.unitId, index));
     if (read.size === 0 && written.size === 0) return;
     const ranges = new IntegerRanges(fn, this.placesOf(fn));
@@ -176,24 +169,6 @@ export class ProgramRanges {
   private addNumber(key: PlaceKey, types: readonly IrType[]): void {
     if (types.length === 1 && asVal(types[0]!)?.kind === "f64") this.places.set(key, newPlace());
   }
-
-  /**
-   * A global or a buffer, which holds something before the first write. What is never read as a number is no place: nothing
-   * rests on it.
-   */
-  private addStorage(instr: IrInstr): void {
-    const key = isNumberRead(instr) ? placeReadBy(instr, this.known) : undefined;
-    if (key === undefined || this.places.has(key)) return;
-    const buffer = "buffer" in instr ? instr.buffer : undefined;
-    const start = initialRange(buffer);
-    this.places.set(key, newPlace(this.startsUnseen.has(key) ? undefined : start, buffer));
-  }
-}
-
-function isNumberRead(instr: IrInstr): instr is IrInstrGlobalGet | IrInstrBufferGet {
-  if (instr.kind === "buffer.get") return true;
-  const type = instr.kind === "global.get" && instr.resultType && asVal(instr.resultType);
-  return !!type && (type.kind === "f64" || type.kind === "i32");
 }
 
 function newPlace(initial?: Found, buffer?: IrNumberBuffer): Place {

@@ -5,7 +5,7 @@
  * them (`dynamic-value-chains.ts` re-exports the carrier, its coercion and the Boolean).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { irBoolean, irString, type IrType } from "../core/types.js";
 
 export { statementIf } from "../core/statements.js";
 
@@ -14,6 +14,14 @@ export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({
 
 /** An unbranded i32: a selector, a flag or a sign. */
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
+
+/** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
+export const i32Const = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "i32", value },
+  result,
+  resultType: I32,
+});
 
 /** The JS Number, unboxed. */
 export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
@@ -35,10 +43,10 @@ export const nullConst = (result: IrValueId): IrInstr => ({
 });
 
 /** The native string. */
-export const STRING: IrType = Object.freeze({ kind: "string" });
+export const STRING = irString;
 
 /** The Boolean the realm's tests and `delete` answer (the chains' `TEST_RESULT` is unbranded). */
-export const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+export const BOOLEAN = irBoolean;
 
 /** The constant Boolean `value` into `result`. */
 export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
@@ -50,10 +58,10 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
 
 /**
  * (#7732) A Boolean of two f64s (`f64.eq`, `f64.ne`, `f64.ge`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`)
- * or (#8109) two i32 codes (`i32.eq`) into `result`.
+ * or (#8109) two i32s (`i32.eq`, `i32.ge_s`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
+  op: "f64.eq" | "f64.ne" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq" | "i32.ge_s",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,
@@ -82,3 +90,18 @@ export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   result,
   resultType: CARRIER,
 });
+
+/** `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result. */
+export const withSense = (
+  fresh: () => IrValueId,
+  instr: IrInstr,
+  negate: boolean,
+  positive: (result: IrValueId) => IrInstr[],
+): IrInstr[] => {
+  if (!negate) return positive(instr.result!);
+  const value = fresh();
+  return [
+    ...positive(value),
+    { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
+  ];
+};

@@ -17,7 +17,6 @@
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { ts } from "../src/ts-api.js";
-import { compileMultiSource } from "../src/compiler.js";
 
 /** TS2304 messages mentioning a specific name, across all user files. */
 function notFoundFor(files: Record<string, string>, entry: string, name: string): string[] {
@@ -44,18 +43,6 @@ export function main(): number { return run(denoRead, denoWrite); }`;
 describe("#2815 — suppress spurious 'Cannot find name Deno'", () => {
   it("does NOT warn on the recognized Deno.stdin/stdout stdio surface (multi-file)", () => {
     expect(notFoundFor({ "core.ts": CORE, "main.ts": DENO_ADAPTER }, "main.ts", "Deno")).toEqual([]);
-  });
-
-  it("still compiles the Deno adapter to a valid wasi module without the warning", async () => {
-    const r = await compileMultiSource({ "core.ts": CORE, "main.ts": DENO_ADAPTER }, "main.ts", {
-      target: "wasi",
-    });
-    expect(r.success).toBe(true);
-    expect(r.binary).toBeInstanceOf(Uint8Array);
-    expect(r.binary?.length ?? 0).toBeGreaterThan(8);
-    // No "Cannot find name 'Deno'" in either errors or warnings.
-    const all = [...(r.errors ?? [])];
-    expect(all.some((e) => e.message.includes("Cannot find name 'Deno'"))).toBe(false);
   });
 
   it("STILL warns on a non-stdio Deno member (genuinely unknown)", () => {

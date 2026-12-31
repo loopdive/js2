@@ -1,31 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #6642 (#5383 S61) — native StringToBigInt for `--target standalone`.
-//
-// WHAT THIS WITNESSES. `__bigint_ctor`'s standalone body (registry/imports.ts)
-// ended in `throw SyntaxError "Cannot convert string to a BigInt in standalone
-// mode"` for every string operand, so `BigInt(<string variable>)` was a hard
-// throw — the literal spellings that appeared to work are compile-time folds in
-// `call-identifier.ts`, not the runtime helper (measured S60, re-measured S61).
-// The scan is now real: §7.1.14 StringToBigInt / StringIntegerLiteral, spliced
-// inline into `__bigint_ctor` and accumulating straight into the i64 the
-// `$BigInt` carrier holds.
-//
-// PRECISION IS THE POINT, which is why the headline case is an 18-digit
-// nanosecond epoch: routing through `__str_to_number` + `i64.trunc_sat_f64_s`
-// would answer `217175010123456792`. An f64 carries ~15.95 significant decimal
-// digits; this value has 18.
-//
-// Revert-and-measure against `10873df1e0` (the S59+S60 head this branch starts
-// from) is recorded in `plan/issues/6642-link-bigint-value-survival.md`'s S61
-// section: every TEETH case below throws SyntaxError on that tree.
-//
-// NOT witnessed here, deliberately: `globalThis.BigInt` (the realm-level
-// constructor) is still absent under standalone. Its two links were built and
-// measured in S61 and then held back — alone they turn the target ZonedDateTime
-// rows from a wrong value into a thrown TypeError, because a FIFTH link
-// (`<any>.toString(radix)` on a number/bigint receiver) is missing. See the
-// issue's S61 section for the measurements and the exact next step.
+// #6642: `BigInt(text)`.
+
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 

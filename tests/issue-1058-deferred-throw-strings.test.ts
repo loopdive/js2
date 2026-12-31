@@ -25,9 +25,9 @@ describe("#1058 deferred throw-message string constants", () => {
       }
       export function ok(): number { return g1 + g3.length; }
     `)) as { run(n: number): string; ok(): number };
-    expect(ex.run(0)).toBe("TypeError: Cannot access property on null or undefined at 4:58|x5late");
-    expect(ex.run(1)).toBe("TypeError: Cannot access property on null or undefined at 5:58|x5late");
-    expect(ex.run(2)).toBe("TypeError: Cannot access property on null or undefined at 7:58|x5late");
+    expect(ex.run(0)).toBe("TypeError: Cannot read properties of null (reading 'p1')|x5late");
+    expect(ex.run(1)).toBe("TypeError: Cannot read properties of null (reading 'p2')|x5late");
+    expect(ex.run(2)).toBe("TypeError: Cannot read properties of null (reading 'p3')|x5late");
     expect(ex.ok()).toBe(9);
   });
 });

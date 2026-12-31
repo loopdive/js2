@@ -45,7 +45,7 @@ export class PrivateNames {
 
   readonly isFixed = (name: ts.PrivateIdentifier): boolean => {
     const element = elementOf(name);
-    return element !== undefined && !this.#released.has(element);
+    return element !== undefined && !this.#released.has(element) && this.known.covers(element);
   };
 
   /**

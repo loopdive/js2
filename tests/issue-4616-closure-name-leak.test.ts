@@ -17,7 +17,6 @@ import { wrapExports } from "../src/runtime.js";
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4616-leak.ts",
     skipSemanticDiagnostics: true,
   });

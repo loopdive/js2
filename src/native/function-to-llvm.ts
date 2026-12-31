@@ -6,7 +6,8 @@
 // An exception is a value in the global `thrown`. A call that may throw is followed by a test that jumps to the
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
-import { OP, SIMD } from "../emit/opcodes.js";
+import type { BranchHint } from "../emit/branch-hint-section.js";
+import { GC, OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -17,17 +18,18 @@ import {
   type ValueType,
   valueType,
 } from "./decode-module.js";
-import { EXPLICIT_MEMORY } from "../link/instructions.js";
+import { ATOMIC_FENCE, EXPLICIT_MEMORY } from "../link/instructions.js";
 import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
-import { number, zero } from "./llvm-constants.js";
-import { RARELY, type Trap, trap, VECTOR } from "./llvm-library.js";
-import {
-  LLVM_NUMBERS,
-  MEMORY_OPERATIONS,
-  type MemoryOperation,
-  NUMERIC_OPERATIONS,
-  type Operation,
-} from "./numeric-operations.js";
+import { ATOMIC_OPERATIONS, atomicAccess } from "./atomic-operations.js";
+import { LLVM_TYPES, number, zero } from "./llvm-constants.js";
+import type { LlvmFunction } from "./llvm-definitions.js";
+import type { Cell, Lines, Machine } from "./machine.js";
+import { checkedCallee, tableEntry } from "./native-machine.js";
+import { RARELY, type Trap, trap, USUALLY, VECTOR } from "./llvm-library.js";
+import { MEMORY_OPERATIONS, type MemoryOperation, NUMERIC_OPERATIONS, type Operation } from "./numeric-operations.js";
+import { given, received } from "./handed-arguments.js";
+import { resultType } from "./signature-text.js";
+import type { StableGlobalNames } from "./stable-names.js";
 import {
   LANE_OPERATIONS,
   LANES_IN_MEMORY,
@@ -36,20 +38,16 @@ import {
   VECTOR_OPERATIONS,
 } from "./vector-operations.js";
 
-export const LLVM_TYPES: Readonly<Record<ValueType, string>> = {
-  ...LLVM_NUMBERS,
-  funcref: "%function_ref",
-  externref: "i64",
-  exnref: "%exception",
-};
-
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
   readonly module: NativeModule;
+  readonly inlineSites: ReadonlySet<number> | undefined;
+  readonly machine: Machine;
   /** How functions with this signature are called. */
   readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
+  readonly globals: Pick<StableGlobalNames, "of" | "usedBy">;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
   readonly signatureId: (type: number) => number;
   /** The value of a global that never changes. */
@@ -60,12 +58,16 @@ export interface ModuleNames {
   readonly aliases: (memory: number) => string;
 }
 
+type Place = { memory: number; offset: number };
+
 /** An operand: an LLVM value or constant, or an `i1` that stands for the `i32` 0 or 1. */
 interface Operand {
   readonly type: ValueType;
   readonly value: string;
   readonly test?: true;
 }
+/** What a condition usually is, where that is known. */
+type Usually = BranchHint["usually"] | undefined;
 interface Incoming {
   readonly from: string;
   readonly values: readonly string[];
@@ -82,29 +84,29 @@ interface Label {
   readonly handler?: string;
   /** Of a loop: the values at its start, and the line in front of which they are defined. */
   readonly start?: { readonly names: readonly string[]; readonly line: number };
-  otherwise?: true;
+  /** An if goes straight to its end on false unless we encounter an else. */
+  fork?: { readonly line: number; readonly from: string; readonly condition: string; readonly usually: Usually };
 }
 
-export function resultType({ results }: Signature): string {
-  if (results.length === 0) return "void";
-  return results.length === 1 ? LLVM_TYPES[results[0]!] : `{ ${results.map((type) => LLVM_TYPES[type]).join(", ")} }`;
-}
-
-export function parameters({ params }: Signature): string {
-  return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
-}
-
-export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
-  return new FunctionTranslation(names, index, fn).text();
+export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): LlvmFunction {
+  return new FunctionTranslation(names, index, fn).translate();
 }
 
 class FunctionTranslation {
   readonly #names: ModuleNames;
+  readonly #machine: Machine;
+  readonly #writer: Lines = {
+    emit: (line) => this.#emit(line),
+    define: (text) => this.#define(text),
+    trapIf: (condition, reason) => this.#trapIf(condition, reason),
+    memory: (index) => this.#memory(index),
+  };
   readonly #index: number;
   readonly #type: number;
   readonly #signature: Signature;
   readonly #localTypes: readonly ValueType[];
   readonly #code: CodeReader;
+  readonly #usually: DecodedFunction["usually"];
   readonly #lines: string[] = [];
   readonly #handlers: string[] = [];
   readonly #memories = new Set<number>();
@@ -112,6 +114,9 @@ class FunctionTranslation {
   readonly #labels: Label[] = [];
   /** What the locals hold here, as far as this stretch of code has read or written them. */
   readonly #held = new Map<number, Operand>();
+  // Only a read after a join needs storage. Keep the positions of earlier writes until we know.
+  readonly #slots = new Set<number>();
+  readonly #writes: { local: number; line: number; value: string }[] = [];
   #stack: Operand[] = [];
   #next = 0;
   #block = "entry";
@@ -119,14 +124,16 @@ class FunctionTranslation {
 
   constructor(names: ModuleNames, index: number, fn: DecodedFunction) {
     this.#names = names;
+    this.#machine = names.machine;
     this.#index = index;
     this.#type = fn.type;
     this.#signature = names.module.types[fn.type]!;
     this.#localTypes = [...this.#signature.params, ...fn.locals];
     this.#code = new CodeReader(names.module.bytes, fn.start);
+    this.#usually = fn.usually;
   }
 
-  text(): string {
+  translate(): LlvmFunction {
     const { params, results } = this.#signature;
     this.#labels.push({
       kind: "function",
@@ -137,11 +144,18 @@ class FunctionTranslation {
       params: [],
       height: 0,
     });
+    const initial = (i: number) => (i < params.length ? `%p${i}` : zero(this.#localTypes[i]!));
+    this.#localTypes.forEach((type, i) => this.#held.set(i, { type, value: initial(i) }));
     while (this.#labels.length) this.#instruction(this.#code.byte());
-    const locals = this.#localTypes.flatMap((type, i) => [
-      `  %v${i} = alloca ${LLVM_TYPES[type]}`,
-      `  store ${LLVM_TYPES[type]} ${i < params.length ? `%p${i}` : zero(type)}, ptr %v${i}`,
-    ]);
+    for (const { local, line, value } of this.#writes) {
+      if (this.#slots.has(local))
+        this.#lines[line] = `  store ${LLVM_TYPES[this.#localTypes[local]!]} ${value}, ptr %v${local}`;
+    }
+    const parameters = received(this.#signature, this.#machine.handed);
+    const locals = [...this.#slots].flatMap((i) => {
+      const type = LLVM_TYPES[this.#localTypes[i]!];
+      return [`  %v${i} = alloca ${type}`, `  store ${type} ${initial(i)}, ptr %v${i}`];
+    });
     // A memory never moves, so its start is read once.
     const memories = [...this.#memories].map(
       (memory) => `  %m${memory} = load ptr, ptr @memory${memory}, !invariant.load !1`,
@@ -152,10 +166,15 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)}) nounwind {`;
-    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
-      "\n",
-    );
+    const body = [...parameters.lines, ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops];
+    return {
+      head: `${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters.text})`,
+      body: ["entry:", ...body].join("\n"),
+    };
+  }
+
+  #global(index: number): Cell {
+    return { global: this.#names.globals.usedBy(this.#index, index) };
   }
 
   // Values
@@ -202,6 +221,7 @@ class FunctionTranslation {
     let held = this.#held.get(local);
     if (!held) {
       const type = this.#localTypes[local]!;
+      this.#slots.add(local);
       held = { type, value: this.#define(`load ${LLVM_TYPES[type]}, ptr %v${local}`) };
       this.#held.set(local, held);
     }
@@ -209,7 +229,8 @@ class FunctionTranslation {
   }
   #write(local: number, value: string): void {
     const type = this.#localTypes[local]!;
-    this.#emit(`store ${LLVM_TYPES[type]} ${value}, ptr %v${local}`);
+    this.#writes.push({ local, value, line: this.#lines.length });
+    this.#lines.push("");
     this.#held.set(local, { type, value });
   }
   #memory(index: number): string {
@@ -231,18 +252,27 @@ class FunctionTranslation {
   #fresh(): string {
     return `n${this.#next++}`;
   }
+  /** What the module says about the condition of the instruction whose first byte was read last. */
+  #hint(): Usually {
+    return this.#usually.get(this.#code.pos - 1);
+  }
+  #fork(condition: string, holds: string, fails: string, usually: Usually): string {
+    const weights = usually === undefined ? "" : `, ${usually ? USUALLY : RARELY}`;
+    return `  br i1 ${condition}, label %${holds}, label %${fails}${weights}`;
+  }
   /** Leaves for `target` when the `i1` holds, and carries on here otherwise. */
-  #leaveIf(condition: string, target: string, rare = false): void {
+  #leaveIf(condition: string, target: string, usually: Usually): void {
     const next = this.#fresh();
-    this.#emit(`br i1 ${condition}, label %${target}, label %${next}${rare ? `, ${RARELY}` : ""}`);
+    this.#lines.push(this.#fork(condition, target, next, usually));
     this.#start(next, false);
   }
   #trapIf(condition: string, reason: Trap): void {
     this.#traps.add(reason);
-    this.#leaveIf(condition, trapLabel(reason), true);
+    this.#leaveIf(condition, trapLabel(reason), 0);
   }
   #arrive(target: Label, values: readonly string[], from = this.#block): void {
-    if (target.carried.length) target.incoming.push({ from, values });
+    // For a void block we only need to know whether any branch targets its end.
+    if (target.carried.length || !target.incoming.length) target.incoming.push({ from, values });
   }
   #branch(target: Label, values: readonly string[]): void {
     this.#arrive(target, values);
@@ -303,14 +333,21 @@ class FunctionTranslation {
       label.results.forEach((type) => this.#push(type, zero(type)));
       return;
     }
-    if (reached) this.#branch(label, this.#popMany(label.results.length));
-    if (label.kind === "if" && !label.otherwise) {
-      this.#start(`E${label.name}`, true);
-      this.#branch(
+    if (label.fork) {
+      const { from, line, condition, usually } = label.fork;
+      this.#lines[line] = this.#fork(condition, `T${label.name}`, label.name, usually);
+      this.#arrive(
         label,
         label.params.map(({ value }) => value),
+        from,
       );
     }
+    // A block without other predecessors just continues here, keeping the stack and known locals.
+    if (reached && !label.incoming.length) {
+      if (label.kind === "function") this.#return();
+      return;
+    }
+    if (reached) this.#branch(label, this.#popMany(label.results.length));
     this.#start(label.name, true);
     this.#stack.length = label.height;
     label.results.forEach((type, i) =>
@@ -355,7 +392,9 @@ class FunctionTranslation {
   #otherwise(reached: boolean): void {
     const label = this.#labels.at(-1)!;
     if (reached) this.#branch(label, this.#popMany(label.results.length));
-    label.otherwise = true;
+    const { line, condition, usually } = label.fork!;
+    this.#lines[line] = this.#fork(condition, `T${label.name}`, `E${label.name}`, usually);
+    label.fork = undefined;
     this.#start(`E${label.name}`, true);
     this.#stack.length = label.height;
     this.#stack.push(...label.params);
@@ -368,7 +407,7 @@ class FunctionTranslation {
     const lines = this.#handlers;
     let block = handler;
     let open = true;
-    lines.push(`${handler}:`, `  %${handler}_tag = load i32, ptr @thrown`);
+    lines.push(`${handler}:`, `  %${handler}_tag = ${this.#machine.read("thrown tag", "i32")}`);
     this.#code.repeat(() => {
       const { depth, tag, withReference } = catchClause(this.#code);
       if (!open) return;
@@ -384,11 +423,12 @@ class FunctionTranslation {
       }
       const values = tag === undefined ? [] : this.#payload(tag, block);
       if (withReference) {
+        this.#refuse(OP.throw_ref);
         values.push(`%${block}_whole`);
         lines.push(`  %${block}_whole = load %exception, ptr @thrown`);
       }
       this.#arrive(target, values, block);
-      lines.push("  store i32 0, ptr @thrown", `  br label %${target.name}`);
+      lines.push(`  ${this.#machine.write("thrown tag", "i32", "0")}`, `  br label %${target.name}`);
       if (tag === undefined) open = false;
       else {
         block = `${block}_not`;
@@ -403,7 +443,7 @@ class FunctionTranslation {
     const { params } = this.#names.module.types[this.#names.module.tags[tag]!]!;
     return params.map((type, i) => {
       const name = `%${block}_value${i}`;
-      this.#handlers.push(`  ${name} = load ${carriedType(type)}, ptr ${payloadSlot(i)}`);
+      this.#handlers.push(`  ${name} = ${this.#machine.read({ payload: i }, carried(type))}`);
       return name;
     });
   }
@@ -413,14 +453,14 @@ class FunctionTranslation {
   #call(called: number, callee: string, throws: boolean, tail: boolean): void {
     const signature = this.#names.module.types[called]!;
     const { params, results } = signature;
-    const values = this.#popMany(params.length);
-    const operands = values.map((value, i) => `${LLVM_TYPES[params[i]!]} ${value}`).join(", ");
+    const operands = this.#popMany(params.length);
     const type = resultType(signature);
-    const call = `call ${this.#names.convention(called)} ${type} ${callee}(${operands})`;
+    const convention = this.#names.convention(called);
     if (tail) {
       // More than fit in registers everywhere: LLVM cannot leave them where the caller's caller expects them.
       if (results.length > 3) throw new NativeUnsupportedError("a tail call with more than three results");
-      const text = `musttail ${call}`;
+      const call = { caller: this.#signature, called: signature, convention, callee, operands };
+      const text = this.#machine.tailCall(this.#writer, call);
       if (results.length) this.#emit(`ret ${type} ${this.#define(text)}`);
       else {
         this.#emit(text);
@@ -429,12 +469,16 @@ class FunctionTranslation {
       this.#unreachable();
       return;
     }
+    const own = given(signature, operands, this.#machine.handed);
+    own.lines.forEach((line) => this.#emit(line));
+    const inline = this.#names.inlineSites?.has(this.#code.pos) ? " alwaysinline" : "";
+    const call = `call ${convention} ${type} ${callee}(${own.text})${inline}`;
     let result = "";
     if (results.length) result = this.#define(call);
     else this.#emit(call);
     if (throws) {
-      const tag = this.#define("load i32, ptr @thrown");
-      this.#leaveIf(this.#define(`icmp ne i32 ${tag}, 0`), this.#unwind(), true);
+      const tag = this.#define(this.#machine.read("thrown tag", "i32"));
+      this.#leaveIf(this.#define(`icmp ne i32 ${tag}, 0`), this.#unwind(), 0);
     }
     if (results.length === 1) {
       this.#push(results[0]!, result);
@@ -451,34 +495,29 @@ class FunctionTranslation {
       tail,
     );
   }
-  #checked(type: number, code: string, signature: string, tail: boolean): void {
-    const other = this.#define(`icmp ne i32 ${signature}, ${this.#names.signatureId(type)}`);
-    this.#trapIf(other, "call of a null function or of one with another signature");
-    this.#call(type, code, this.#names.signatureMayThrow(type), tail);
-  }
   #indirect(tail: boolean): void {
     const type = this.#code.u32();
-    const entry = this.#entry(this.#code.u32(), this.#pop());
-    const signature = this.#define(`load i32, ptr ${this.#define(`getelementptr inbounds i8, ptr ${entry}, i64 8`)}`);
-    this.#checked(type, this.#define(`load ptr, ptr ${entry}`), signature, tail);
+    const callee = this.#machine.callee(this.#writer, this.#code.u32(), this.#pop(), type);
+    this.#call(type, callee, this.#names.signatureMayThrow(type), tail);
   }
   #throughReference(type: number, tail: boolean): void {
-    const reference = this.#pop();
-    const signature = this.#define(`extractvalue %function_ref ${reference}, 1`);
-    this.#checked(type, this.#define(`extractvalue %function_ref ${reference}, 0`), signature, tail);
+    const callee = checkedCallee(this.#writer, this.#pop(), this.#names.signatureId(type));
+    this.#call(type, callee, this.#names.signatureMayThrow(type), tail);
   }
-  /** The address of a table's entry. */
-  #entry(table: number, index: string): string {
-    const { min } = this.#names.module.tables[table]!;
-    this.#trapIf(this.#define(`icmp uge i32 ${index}, ${min}`), "table access out of bounds");
-    const wide = this.#define(`zext i32 ${index} to i64`);
-    return this.#define(`getelementptr inbounds %function_ref, ptr @table${table}, i64 ${wide}`);
+
+  #entry(index: string): string {
+    return tableEntry(this.#writer, this.#names.module, this.#code.u32(), index);
   }
 
   // Instructions
 
+  #refuse(op: number): void {
+    const what = this.#machine.refused.get(op);
+    if (what !== undefined) throw new NativeUnsupportedError(what);
+  }
   #instruction(op: number): void {
-    const numeric = NUMERIC_OPERATIONS.get(op);
+    this.#refuse(op);
+    const numeric = this.#numeric(op);
     if (numeric) {
       // A test of a test: `!(a < b)`.
       if (op === OP.i32_eqz && this.#stack.at(-1)!.test) {
@@ -509,11 +548,13 @@ class FunctionTranslation {
         this.#enter("loop", blockType(this.#code, module.types));
         return;
       case OP.if: {
+        const usually = this.#hint();
         const type = blockType(this.#code, module.types);
         const condition = this.#condition();
-        const { name } = this.#enter("if", type);
-        this.#emit(`br i1 ${condition}, label %T${name}, label %E${name}`);
-        this.#start(`T${name}`, false);
+        const label = this.#enter("if", type);
+        label.fork = { from: this.#block, line: this.#lines.length, condition, usually };
+        this.#lines.push("");
+        this.#start(`T${label.name}`, false);
         return;
       }
       case OP.else:
@@ -523,15 +564,14 @@ class FunctionTranslation {
         const tag = this.#code.u32();
         const { params } = module.types[module.tags[tag]!]!;
         this.#popMany(params.length).forEach((value, i) =>
-          this.#emit(`store ${carriedType(params[i]!)} ${value}, ptr ${payloadSlot(i)}`),
+          this.#emit(this.#machine.write({ payload: i }, carried(params[i]!), value)),
         );
-        this.#emit(`store i32 ${tag + 1}, ptr @thrown`);
+        this.#emit(this.#machine.write("thrown tag", "i32", String(tag + 1)));
         this.#emit(`br label %${this.#unwind()}`);
         this.#unreachable();
         return;
       }
-      case 0x0a: {
-        // throw_ref
+      case OP.throw_ref: {
         const value = this.#pop();
         const tag = this.#define(`extractvalue %exception ${value}, 0`);
         this.#trapIf(this.#define(`icmp eq i32 ${tag}, 0`), "null reference");
@@ -550,13 +590,14 @@ class FunctionTranslation {
         return;
       }
       case OP.br_if: {
+        const usually = this.#hint();
         const target = this.#label(this.#code.u32());
         const condition = this.#condition();
         // They stay on the stack for the case that the branch is not taken.
         const kept = this.#popMany(target.carried.length);
         kept.forEach((value, i) => this.#push(target.carried[i]!, value));
         this.#arrive(target, kept);
-        this.#leaveIf(condition, target.name);
+        this.#leaveIf(condition, target.name, usually);
         return;
       }
       case OP.br_table: {
@@ -625,28 +666,28 @@ class FunctionTranslation {
           this.#push(type, constant);
           return;
         }
-        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
+        this.#pushNew(type, this.#machine.read(this.#global(index), type));
         return;
       }
       case OP.global_set: {
         const index = this.#code.u32();
-        this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
+        this.#emit(this.#machine.write(this.#global(index), module.globals[index]!.type, this.#pop()));
         return;
       }
       case OP.table_get:
-        this.#pushNew("funcref", `load %function_ref, ptr ${this.#entry(this.#code.u32(), this.#pop())}`);
+        this.#pushNew("funcref", `load %function_ref, ptr ${this.#entry(this.#pop())}`);
         return;
       case OP.table_set: {
         const [index, value] = this.#popMany(2);
-        this.#emit(`store %function_ref ${value}, ptr ${this.#entry(this.#code.u32(), index!)}`);
+        this.#emit(`store %function_ref ${value}, ptr ${this.#entry(index!)}`);
         return;
       }
       case OP.memory_size:
-        this.#pushNew("i32", `load i32, ptr ${pagesOf(this.#code.u32())}`);
+        this.#pushNew("i32", this.#machine.pages(this.#code.u32()));
         return;
       case OP.memory_grow: {
         const more = this.#pop();
-        this.#pushNew("i32", `call i32 @js2_memory_grow(ptr @memory${this.#code.u32()}, i32 ${more})`);
+        this.#pushNew("i32", this.#machine.grow(this.#code.u32(), more));
         return;
       }
       case OP.i32_const:
@@ -677,14 +718,38 @@ class FunctionTranslation {
       case OP.ref_as_non_null:
         this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
         return;
+      case GC.prefix:
+        this.#referenceTest(this.#code.u32());
+        return;
       case OP.misc_prefix:
         this.#bulk(this.#code.u32());
         return;
       case OP.simd_prefix:
         this.#vector(this.#code.u32());
         return;
+      case OP.atomic_prefix:
+        this.#atomic(this.#code.u32());
+        return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
+  }
+  /** CPython tests a C function pointer before choosing which indirect call to make. */
+  #referenceTest(op: number): void {
+    if (op !== GC.ref_test && op !== GC.ref_test_null)
+      throw new NativeUnsupportedError(`the GC instruction 0x${op.toString(16)}`);
+    const type = Number(this.#code.signed());
+    if (type < 0) throw new NativeUnsupportedError("ref.test of an abstract heap type");
+    // All indexed types the decoder admits are final function types. Zero is reserved for null.
+    const signature = this.#identity(this.#operand());
+    let value = this.#define(`icmp eq ${signature}, ${this.#names.signatureId(type)}`);
+    if (op === GC.ref_test_null) {
+      const empty = this.#define(`icmp eq ${signature}, 0`);
+      value = this.#define(`or i1 ${value}, ${empty}`);
+    }
+    this.#stack.push({ type: "i32", value, test: true });
+  }
+  #numeric(op: number): Operation | undefined {
+    return this.#machine.numbers.get(op) ?? NUMERIC_OPERATIONS.get(op);
   }
   #stop(reason: Trap): void {
     this.#traps.add(reason);
@@ -704,32 +769,26 @@ class FunctionTranslation {
     this.#pushNew(type, `select i1 ${condition}, ${llvm} ${whenTrue}, ${llvm} ${whenFalse}`);
   }
   /** The memory and the constant offset behind a memory instruction. */
-  #place(): { memory: number; offset: number } {
+  #place(): Place {
     const flags = this.#code.u32();
     const memory = flags & EXPLICIT_MEMORY ? this.#code.u32() : 0;
     return { memory, offset: this.#code.u32() };
   }
-  /** `inbounds` holds for every address: a memory reserves whatever 32 bits and an offset can reach. */
-  #address({ memory, offset }: { memory: number; offset: number }, address: string): string {
-    const base = this.#memory(memory);
-    if (!address.startsWith("%")) {
-      const at = BigInt.asUintN(32, BigInt(address)) + BigInt(offset);
-      return this.#define(`getelementptr inbounds i8, ptr ${base}, i64 ${at}`);
-    }
-    const wide = this.#define(`zext i32 ${address} to i64`);
-    const at = this.#define(`getelementptr inbounds i8, ptr ${base}, i64 ${wide}`);
-    return offset ? this.#define(`getelementptr inbounds i8, ptr ${at}, i64 ${offset}`) : at;
+  #address({ memory, offset }: Place, address: string): string {
+    return this.#machine.address(this.#writer, memory, offset, address);
   }
-  /** LLVM leaves a load out whose value nobody uses, and with it the trap of a bad address. */
-  #load(type: string, place: { memory: number; offset: number }, address: string): string {
-    return this.#define(
-      `load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  /** A shared load can be a polling loop (e.g. wasi-libc's allocator). Preserve each access
+   * even when it is unaligned and the Wasm instruction does not request atomic ordering. */
+  #memoryOperand(place: Place, address: string, value: string): string {
+    const qualifier = this.#names.module.memories[place.memory]!.shared ? "volatile " : "";
+    const at = this.#address(place, address);
+    return `${qualifier}${value}, ptr ${at}, align 1${this.#names.aliases(place.memory)}`;
   }
-  #store(type: string, value: string, place: { memory: number; offset: number }, address: string): void {
-    this.#emit(
-      `store ${type} ${value}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
-    );
+  #load(type: string, place: Place, address: string): string {
+    return this.#define(`load ${this.#memoryOperand(place, address, type)}`);
+  }
+  #store(type: string, value: string, place: Place, address: string): void {
+    this.#emit(`store ${this.#memoryOperand(place, address, `${type} ${value}`)}`);
   }
   #access({ type, stored, extend, store }: MemoryOperation): void {
     const place = this.#place();
@@ -744,56 +803,25 @@ class FunctionTranslation {
     this.#store(stored ?? whole, part, place, address!);
   }
 
-  /** The address `length` bytes from `at`, after a test that all of them lie in the memory. */
   #range(memory: number, at: string, length: string): string {
-    const first = this.#define(`zext i32 ${at} to i64`);
-    const wide = this.#define(`zext i32 ${length} to i64`);
-    const end = this.#define(`add i64 ${first}, ${wide}`);
-    const pages = this.#define(`zext i32 ${this.#define(`load i32, ptr ${pagesOf(memory)}`)} to i64`);
-    const size = this.#define(`shl i64 ${pages}, 16`);
-    this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "memory access out of bounds");
-    return this.#define(`getelementptr inbounds i8, ptr ${this.#memory(memory)}, i64 ${first}`);
+    return this.#machine.range(this.#writer, memory, at, length);
   }
   #bulk(op: number): void {
-    const saturating = op < 8 && NUMERIC_OPERATIONS.get(0xfc00 + op);
+    this.#refuse(0xfc00 + op);
+    const saturating = op < 8 && this.#numeric(0xfc00 + op);
     if (saturating) {
       this.#operate(saturating);
       return;
     }
     switch (op) {
-      case 8: {
-        const segment = this.#code.u32();
-        const memory = this.#code.u32();
-        const [target, source, length] = this.#popMany(3) as [string, string, string];
-        const from = this.#define(`zext i32 ${source} to i64`);
-        const end = this.#define(`add i64 ${from}, ${this.#define(`zext i32 ${length} to i64`)}`);
-        const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
-        this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
-        const to = this.#range(memory, target, length);
-        const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
-        this.#emit(`call void @llvm.memcpy.p0.p0.i32(ptr ${to}, ptr ${at}, i32 ${length}, i1 false)`);
+      case 8:
+      case 10:
+      case 11:
+        this.#bulkMemory(op);
         return;
-      }
       case 9:
         this.#emit(`store i32 0, ptr @data${this.#code.u32()}_size`);
         return;
-      case 10: {
-        const target = this.#code.u32();
-        const source = this.#code.u32();
-        const [to, from, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(target, to, length);
-        const second = this.#range(source, from, length);
-        this.#emit(`call void @llvm.memmove.p0.p0.i32(ptr ${first}, ptr ${second}, i32 ${length}, i1 false)`);
-        return;
-      }
-      case 11: {
-        const memory = this.#code.u32();
-        const [at, value, length] = this.#popMany(3) as [string, string, string];
-        const first = this.#range(memory, at, length);
-        const byte = this.#define(`trunc i32 ${value} to i8`);
-        this.#emit(`call void @llvm.memset.p0.i32(ptr ${first}, i8 ${byte}, i32 ${length}, i1 false)`);
-        return;
-      }
       case 16:
         this.#push("i32", String(this.#names.module.tables[this.#code.u32()]!.min));
         return;
@@ -801,8 +829,58 @@ class FunctionTranslation {
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
   }
 
+  #bulkMemory(op: 8 | 10 | 11): void {
+    const [target, source, length] = this.#popMany(3) as [string, string, string];
+    const type = this.#machine.byteCountType;
+    // On ARM64 an i32 intrinsic can pass the high word of a packed load to a 64-bit libc call.
+    const count = type === "i64" ? this.#define(`zext i32 ${length} to i64`) : length;
+    if (op === 8) {
+      // Only native programs support passive data segments.
+      const segment = this.#code.u32();
+      const memory = this.#code.u32();
+      const from = this.#define(`zext i32 ${source} to i64`);
+      const end = this.#define(`add i64 ${from}, ${count}`);
+      const size = this.#define(`zext i32 ${this.#define(`load i32, ptr @data${segment}_size`)} to i64`);
+      this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
+      const to = this.#range(memory, target, count);
+      const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
+      this.#emit(`call void @llvm.memcpy.p0.p0.i64(ptr ${to}, ptr ${at}, i64 ${count}, i1 false)`);
+      return;
+    }
+    const to = this.#range(this.#code.u32(), target, count);
+    if (op === 10) {
+      const from = this.#range(this.#code.u32(), source, count);
+      this.#emit(`call void @llvm.memmove.p0.p0.${type}(ptr ${to}, ptr ${from}, ${type} ${count}, i1 false)`);
+    } else {
+      const byte = this.#define(`trunc i32 ${source} to i8`);
+      this.#emit(`call void @llvm.memset.p0.${type}(ptr ${to}, i8 ${byte}, ${type} ${count}, i1 false)`);
+    }
+  }
+
+  /** An atomic instruction: LLVM's own in the one order of all threads, the waiting ones from the C beside the module. */
+  #atomic(op: number): void {
+    if (op === ATOMIC_FENCE) {
+      if (this.#code.byte() !== 0) throw new NativeUnsupportedError("nonzero atomic.fence flags");
+      this.#emit("fence seq_cst");
+      return;
+    }
+    const operation = ATOMIC_OPERATIONS.get(op);
+    if (!operation) throw new NativeUnsupportedError(`the instruction 0xfe ${op}`);
+    const place = this.#place();
+    // memory.atomic.wait32 traps on a private memory even when the expected value differs.
+    if (op === 0x01 && !this.#names.module.memories[place.memory]!.shared) {
+      this.#stop("atomic wait on unshared memory");
+      this.#unreachable();
+      return;
+    }
+    const [address, ...values] = this.#popMany(1 + operation.inputs);
+    const result = atomicAccess(this.#writer, operation, this.#address(place, address!), values);
+    if (operation.type) this.#push(operation.type, result);
+    else this.#emit(result);
+  }
+
   #vector(op: number): void {
-    const operation = VECTOR_OPERATIONS.get(op);
+    const operation = this.#machine.vectors.get(op) ?? VECTOR_OPERATIONS.get(op);
     if (operation) {
       this.#operate(operation);
       return;
@@ -871,17 +949,15 @@ function phi({ carried, incoming }: Label, index: number): string {
   return `phi ${LLVM_TYPES[carried[index]!]} ${ways}`;
 }
 const trapLabel = (reason: Trap): string => reason.replace(/ /g, "_");
-const pagesOf = (memory: number): string => `getelementptr inbounds (i8, ptr @memory${memory}, i64 8)`;
 
 export function functionReference(names: ModuleNames, index: number): string {
   const id = names.signatureId(names.module.functionTypes[index]!);
   return `{ ptr ${names.functionName(index)}, i32 ${id} }`;
 }
 
-/** The type an exception's value has in its slot of 64 bits. */
-function carriedType(type: ValueType): string {
+/** An exception's value lies in a slot of 64 bits. */
+function carried(type: ValueType): ValueType {
   if (type === "v128" || type === "funcref" || type === "exnref")
     throw new NativeUnsupportedError(`an exception that carries a ${type}`);
-  return LLVM_TYPES[type];
+  return type;
 }
-const payloadSlot = (slot: number): string => `getelementptr inbounds (i8, ptr @thrown, i64 ${8 + 8 * slot})`;

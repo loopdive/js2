@@ -60,7 +60,7 @@ async function runModule(moduleSource: string): Promise<unknown> {
 
 describe("own property shadowing a prototype method", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("calls the own property, not the prototype method", async () => {
+  it("calls the own property, not the prototype method", async () => {
     expect(
       await runModule(`class H { pre(x) { return x; } }
 export function run() {
@@ -72,7 +72,7 @@ export function run() {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("calls the own property installed through a computed key", async () => {
+  it("calls the own property installed through a computed key", async () => {
     expect(
       await runModule(`class H { pre(x) { return x; } }
 export function run() {
@@ -85,7 +85,7 @@ export function run() {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("lets the shadow observe the argument (marked's hook shape)", async () => {
+  it("lets the shadow observe the argument (marked's hook shape)", async () => {
     // An identity shadow is indistinguishable from no shadow; only a hook that
     // records what it saw proves it was actually invoked.
     expect(
@@ -111,7 +111,7 @@ export function run() {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps a shadow on one instance off another instance", async () => {
+  it("keeps a shadow on one instance off another instance", async () => {
     expect(
       await runModule(`class H { pre(x) { return "P" + x; } }
 export function run() {
@@ -169,7 +169,7 @@ export function run() {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("reads the shadow through a local, which already worked", async () => {
+  it("reads the shadow through a local, which already worked", async () => {
     expect(
       await runModule(`class H { pre(x) { return x; } }
 export function run() {

@@ -13,7 +13,7 @@ import { definitionParts, isInitializerElement } from "../../shared/class-syntax
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
 import { hasCountedArguments } from "../functions/counted-arguments.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
@@ -37,6 +37,7 @@ import { newTargetContract } from "../functions/this-binding.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 export function sourceCallSignature(
+  checker: ts.TypeChecker,
   declaration: ts.FunctionDeclaration,
   params: readonly IrType[],
   bodyResult: IrType | null,
@@ -49,7 +50,10 @@ export function sourceCallSignature(
       ? irDynamic()
       : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
   const lane = onPreparedDynamicLane(resolver);
-  const leading = { ...newTargetContract(declaration, lane), ...(lane && functionObjectContract(declaration)) };
+  const leading = {
+    ...newTargetContract(declaration, lane),
+    ...(lane && functionObjectContract(declaration, checker)),
+  };
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -93,7 +97,6 @@ export function prepareSourceDirectCalls(
     return (
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
-      declaration.name !== undefined &&
       (callReadsBinding(checker, declaration) ||
         contracts.declaresGlobalProperty(declaration) ||
         (declarationValues.has(declaration) &&

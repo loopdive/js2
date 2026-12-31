@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
+import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
+import { sourcePacket } from "./helpers/typed-program-fixtures.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
@@ -10,7 +13,6 @@ import {
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   freezePreparedIrValue,
-  preparedIrDataMismatch,
   preparedIrReadonlyMap,
   type PreparedIrProgram,
 } from "../src/ir/prepared-program/program.js";
@@ -41,12 +43,38 @@ function intrinsic(program: PreparedIrProgram, projection?: number): Extract<IrI
 }
 
 describe("one semantic program with complete runtime projections", () => {
+  it("attaches the square root backend instruction before whole-program simplification", () => {
+    const { packet } = sourcePacket({
+      "./entry.ts": "export function root(value: number): number { return Math.sqrt(value); }",
+    });
+    for (const policy of [HOST, LINEAR]) {
+      const prepared = prepareIrRuntimeManifest({
+        functions: packet.ir.functions,
+        sourceFile: "./entry.ts",
+        policy,
+        includeEmpty: true,
+      });
+      expect(prepared.functions[0]!.blocks[0]!.instrs).toContainEqual(
+        expect.objectContaining({
+          kind: "intrinsic",
+          id: "math.sqrt",
+          provider: { kind: "backend-op", opcode: "f64.sqrt" },
+        }),
+      );
+    }
+  });
+
   it("prepares once for both backends and independently validates actual provider attachments", () => {
     const observations: PreparedIrProgramObservation[] = [];
     const unsubscribe = subscribePreparedIrProgram((event) => observations.push(event));
     let result: ReturnType<typeof prepare>;
     try {
-      result = prepare("export function root(value: number): number { return Math.sqrt(value); }", [HOST, LINEAR]);
+      // The optimizer rewrites sqrt to a unary operation. Keep a callable
+      // intrinsic in the same body to exercise provider attachment and replay.
+      result = prepare("export function root(value: number): number { return Math.cos(Math.sqrt(value)); }", [
+        HOST,
+        LINEAR,
+      ]);
     } finally {
       unsubscribe();
     }
@@ -56,9 +84,18 @@ describe("one semantic program with complete runtime projections", () => {
     expect(program.runtime.map((item) => `${item.backend}:${item.target}`)).toEqual(["wasmgc:host", "linear:host"]);
     expect(observations.map((event) => event.phase)).toEqual(["prepared"]);
     expect(observations[0]!.program).toBe(program);
+    for (const view of [program.ir, ...program.runtime.map((projection) => projection.prepared)]) {
+      expect(view.functions[0]!.blocks[0]!.instrs).toContainEqual(
+        expect.objectContaining({ kind: "unary", op: "f64.sqrt" }),
+      );
+    }
+    expect(intrinsic(program).id).toBe("math.cos");
     expect(intrinsic(program).provider).toBeUndefined();
     for (const index of [0, 1]) {
-      expect(intrinsic(program, index).provider).toEqual({ kind: "backend-op", opcode: "f64.sqrt" });
+      expect(intrinsic(program, index).provider).toEqual({
+        kind: "callable",
+        target: irIntrinsicFuncRef("math.cos", "Math_cos"),
+      });
       expect(program.runtime[index]!.prepared.functions[0]!.blocks).not.toBe(program.ir.functions[0]!.blocks);
     }
     expect(() => assertPreparedIrProgram(program)).not.toThrow();
@@ -101,24 +138,6 @@ describe("one semantic program with complete runtime projections", () => {
     expect(() => assertPreparedIrProgram({ ...program, runtime: [program.runtime[0]!, wrongProviders] })).toThrow(
       "providers",
     );
-  });
-
-  it("requires independently authenticated async joins after a lossless data reconstruction", () => {
-    const result = prepare(
-      "export async function chain(value: number): Promise<number> { const first = await value; const second = await first; return second; }",
-      [HOST],
-    );
-    if (result.kind !== "prepared") throw new Error(result.detail);
-    const { program } = result;
-    const semantic = program.ir.functions.find((fn) => fn.asyncPlan)!;
-    const runtime = program.runtime[0]!.prepared.functions.find((fn) => fn.unitId === semantic.unitId)!;
-    expect(semantic.asyncRuntime).toBeUndefined();
-    expect(runtime.asyncPlan).not.toBe(semantic.asyncPlan);
-    expect(preparedIrDataMismatch(runtime.asyncPlan, semantic.asyncPlan)).toBeUndefined();
-    expect(() => assertPreparedIrProgram(program)).not.toThrow();
-    const copied = freezePreparedIrValue(rebuiltPreparedData(program.runtime)) as PreparedIrProgram["runtime"];
-    expect(preparedIrDataMismatch(program.runtime, copied)).toBeUndefined();
-    expect(() => assertPreparedIrProgram({ ...program, runtime: copied })).toThrow("exact semantic plan owner");
   });
 
   it("rejects ambiguous backend/target pairs even when their nested policies differ", () => {

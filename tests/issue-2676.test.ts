@@ -1,6 +1,6 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
-import { buildImports } from "../src/runtime.ts";
 
 // #2676 — ≤ES3 mapped `arguments`: a strict-mode **aliased** `delete args[i]`
 // on a non-configurable index must throw TypeError (residual of #2667).
@@ -35,9 +35,8 @@ import { buildImports } from "../src/runtime.ts";
 async function run(code: string): Promise<unknown> {
   const result = await compile(code, { fileName: "test.ts" });
   if (!result.success) throw new Error(`CE: ${result.errors[0]?.message}`);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return (instance.exports as { main(): unknown }).main();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { main(): unknown }).main();
 }
 
 describe("#2676 — mapped arguments: strict aliased delete of a non-configurable index throws", () => {

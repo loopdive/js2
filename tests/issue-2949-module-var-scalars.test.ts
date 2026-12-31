@@ -4,7 +4,6 @@
 // Their IR readers must share the exact legacy module-global slots.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 describe("#2949 — Acorn module var scalars", () => {
@@ -29,18 +28,13 @@ describe("#2949 — Acorn module var scalars", () => {
       `,
       {
         allowJs: true,
-        experimentalIR: true,
         fileName: "issue-2949-module-var-scalars.ts",
         skipSemanticDiagnostics: true,
         target: "standalone",
-        trackIrOutcomes: true,
       },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("functionFlags");
-    expect(result.irCompiledFuncs ?? []).not.toContain("callFlags");
     expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
 
     const { instance } = await WebAssembly.instantiate(result.binary, {});
@@ -59,17 +53,13 @@ describe("#2949 — Acorn module var scalars", () => {
       `,
       {
         allowJs: true,
-        experimentalIR: true,
         fileName: "issue-2949-module-var-repeated.ts",
         skipSemanticDiagnostics: true,
         target: "standalone",
-        trackIrOutcomes: true,
       },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("readFlag");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 
   it("keeps ordinary numeric var storage on the direct path in fast mode", async () => {
@@ -78,18 +68,9 @@ describe("#2949 — Acorn module var scalars", () => {
         var FLAG = 2;
         export function readFlag(): number { return FLAG; }
       `,
-      {
-        allowJs: true,
-        experimentalIR: true,
-        fast: true,
-        fileName: "issue-2949-module-var-fast.ts",
-        skipSemanticDiagnostics: true,
-        trackIrOutcomes: true,
-      },
+      { allowJs: true, fileName: "issue-2949-module-var-fast.ts", skipSemanticDiagnostics: true },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("readFlag");
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
   });
 });

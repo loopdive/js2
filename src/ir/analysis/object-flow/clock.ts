@@ -23,8 +23,11 @@ export class Clock {
   readonly #starts = new Map<ts.SourceFile, number>();
   readonly #storing = new Map<number, ts.Statement>();
 
-  /** `sources` run in this order, and count as one file. */
-  constructor(sources: Iterable<ts.SourceFile>) {
+  /** `sources` run in this order, and count as one file. (#9859) With `isUnordered`, any code can run at any moment. */
+  constructor(
+    sources: Iterable<ts.SourceFile>,
+    private readonly isUnordered = false,
+  ) {
     let start = 0;
     for (const source of sources) {
       this.#starts.set(source, start);
@@ -65,6 +68,7 @@ export class Clock {
 
   /** `statement` at the top of the file runs, or a function that it calls. */
   during<T>(statement: ts.Node, run: () => T): T {
+    if (this.isUnordered) return this.at(AFTER_THE_FILE, run);
     const start = this.#startOf(statement);
     return this.at(start, run, start + LAST);
   }
@@ -84,6 +88,7 @@ export class Clock {
 
   /** Whether the code at `read` can run before `declaration`, part of a statement at the top of the file, has stored its value. */
   isBefore(declaration: ts.Declaration, read: ts.Node): boolean {
+    if (this.isUnordered) return true;
     const statement = topStatementOf(declaration);
     const [now, start] = [Math.floor(this.#now), this.#startOf(statement)];
     if (now !== start) return now < start;

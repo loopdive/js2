@@ -155,9 +155,7 @@ const FS_WRITE_SYNC_DECLS = `  export function writeSync(
   ): number;`;
 
 /**
- * The anchor `node:fs` members. `readSync` / `writeSync` are fd-based and
- * linkable per the Phase-0 ABI (`docs/architecture/node-fs-abi.md`): under
- * `--target wasi` they lower to fd_read / fd_write through the `node:fs` shim,
+ * The anchor `node:fs` members. `readSync` / `writeSync` are fd-based: under `--target wasi` they lower to fd_read / fd_write,
  * and under a JS host the real `node:fs` provides them. The path-based family
  * (`readFileSync`, `openSync`, …) needs a real filesystem — satisfiable only
  * with `--allow-fs` (JS host) or a WASI filesystem, and a deliberate compile
@@ -201,12 +199,6 @@ export const FS_PATH_BASED_MEMBERS = [
   "stat",
   "existsSync",
 ] as const;
-
-// detectNodeFsImports records this impossible-as-an-Identifier marker when a
-// node:fs named import uses `as`. WASI lowering currently keys direct calls by
-// their local identifier, so aliases must fail closed instead of confusing an
-// unsupported export for a supported spelling (#4565).
-export const WASI_NODE_FS_ALIAS_SENTINEL = "\0node:fs:aliased-binding";
 
 function buildFsCapability(): NodeModuleCapability {
   const members = new Map<string, NodeMemberCapability>();
@@ -274,23 +266,6 @@ const NODE_CAPABILITY_MAP = new Map<string, NodeModuleCapability>([
   ["node:fs", buildFsCapability()],
   ["node:process", buildProcessCapability()],
 ]);
-
-/** Is `member` a known (mapped) member of `module`? */
-export function isKnownMember(module: string, member: string): boolean {
-  return NODE_CAPABILITY_MAP.get(module)?.members.has(member) ?? false;
-}
-
-/**
- * Is `member` of `module` satisfiable under `target`? `false` for a member that
- * is typed in `@types/node` but has no provider under the active target (the
- * deliberate-error case). Returns `undefined` for an unknown member (caller
- * decides — usually permissive).
- */
-export function isMemberSatisfiable(module: string, member: string, target: CapabilityTarget): boolean | undefined {
-  const cap = NODE_CAPABILITY_MAP.get(module)?.members.get(member);
-  if (!cap) return undefined;
-  return cap.providersFor(target).length > 0;
-}
 
 /**
  * Build the `.d.ts` body lines for a `node:<mod>` module, scoped to the

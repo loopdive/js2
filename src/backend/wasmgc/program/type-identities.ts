@@ -1,21 +1,34 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import { valuesIn } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import type { PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import type { TypedStorage } from "./closed-projection.js";
+
+/** What the code of a module takes as values, as written. */
+export const functionValues = (mod: PhysicalModuleStorage<NeutralInstr>): number[] =>
+  [...mod.functions.map(({ body }) => body), ...mod.globals.map(({ init }) => init)].flatMap(valuesIn);
+
+/** The same of a module in columns. */
+export function packedFunctionValues({ code, functions, globals }: PackedStorage): Set<number> {
+  const values = new Set<number>();
+  for (const { list } of functions)
+    code.walk(list, (row) => {
+      if (code.name(row) === "function.value") values.add(code.word(row, 0));
+    });
+  for (const { init } of globals) for (const op of init) if (op.op === "function.value") values.add(op.function);
+  return values;
+}
 
 /** The signatures of the functions that are also values, and the signatures those extend. */
-function referencedSignatures(mod: PhysicalModuleStorage<NeutralInstr>): Set<number> {
+function referencedSignatures(mod: TypedStorage, values: Iterable<number>): Set<number> {
   const referenced = new Set<number>();
   const add = (index: number) => referenced.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  const visited = new WeakSet<readonly NeutralInstr[]>();
-  const visit = (ops: NeutralInstr[]) =>
-    walkInstructionDag(ops, (op) => op.op === "function.value" && add(op.function), visited);
-  for (const fn of mod.functions) visit(fn.body);
-  for (const global of mod.globals) visit(global.init);
+  for (const value of values) add(value);
   for (const element of mod.elements) element.funcIndices.forEach(add);
   const entries = indexPhysicalTypes(mod.types).entries;
   for (const i of referenced) {
@@ -31,7 +44,8 @@ function referencedSignatures(mod: PhysicalModuleStorage<NeutralInstr>): Set<num
  * coalesce: no reference of either can reach such a test.
  */
 export function keepsTypeIdentities(
-  mod: PhysicalModuleStorage<NeutralInstr>,
+  mod: TypedStorage,
+  values: Iterable<number>,
   types: TypeDef[],
   unchanged: Iterable<number> = [],
 ): boolean {
@@ -41,7 +55,7 @@ export function keepsTypeIdentities(
     after = canonicalTypes(types, groups, next);
   if ([...unchanged].some((i) => before[i] !== after[i])) return false;
   const entries = indexPhysicalTypes(mod.types).entries;
-  const referenced = referencedSignatures(mod);
+  const referenced = referencedSignatures(mod, values);
   const observable = new Set<number>();
   const original = new Map<number, number>();
   const collisions = new Set<number>();

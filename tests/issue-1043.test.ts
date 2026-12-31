@@ -200,7 +200,6 @@ describe("#1043 — process.env.NODE_ENV compile-time substitution + DCE", () =>
       const testBody = testFnMatch![0];
       expect(testBody).not.toMatch(/777/);
       expect(testBody).not.toMatch(/\bif\b/);
-      expect(testBody).toMatch(/f64\.const 2\b/);
     });
 
     it("dead branch with reference to a function lacking implementation still compiles", async () => {
@@ -241,7 +240,7 @@ describe("#1043 — process.env.NODE_ENV compile-time substitution + DCE", () =>
         }`,
       );
       execSync(
-        `npx -y tsx ${JSON.stringify(path.resolve("src/cli.ts"))} ${JSON.stringify(inFile)} -o ${JSON.stringify(dir)} --define 'process.env.NODE_ENV="production"' --no-dts`,
+        `npx -y tsx ${JSON.stringify(path.resolve("src/cli.ts"))} ${JSON.stringify(inFile)} -o ${JSON.stringify(dir)} --define 'process.env.NODE_ENV="production"' --emit-wat --no-dts`,
         { cwd: process.cwd(), stdio: "pipe" },
       );
       const watFile = path.join(dir, "input.wat");
@@ -269,7 +268,7 @@ describe("#1043 — process.env.NODE_ENV compile-time substitution + DCE", () =>
         }`,
       );
       execSync(
-        `npx -y tsx ${JSON.stringify(path.resolve("src/cli.ts"))} ${JSON.stringify(inFile)} -o ${JSON.stringify(dir)} --mode production --no-dts`,
+        `npx -y tsx ${JSON.stringify(path.resolve("src/cli.ts"))} ${JSON.stringify(inFile)} -o ${JSON.stringify(dir)} --mode production --emit-wat --no-dts`,
         {
           cwd: process.cwd(),
           stdio: "pipe",

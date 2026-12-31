@@ -62,16 +62,6 @@ function frame(body: Uint8Array): Uint8Array {
   return out;
 }
 
-/** The (module) name of every import in a compiled WAT. */
-function importModules(wat: string): Set<string> {
-  const mods = new Set<string>();
-  for (const line of wat.split("\n")) {
-    const m = line.match(/\(import\s+"([^"]+)"/);
-    if (m) mods.add(m[1]!);
-  }
-  return mods;
-}
-
 async function compileWasi(src: string, name: string): Promise<Awaited<ReturnType<typeof compile>>> {
   return compile(src, { fileName: `${name}.ts`, target: "wasi", skipSemanticDiagnostics: true });
 }
@@ -143,21 +133,7 @@ describe("#2735 — stdin reactor non-EOF termination", () => {
 
   const requestBody = new TextEncoder().encode('["hello",null,42]');
   const requestFrame = frame(requestBody);
-  const shutdownFrame = frame(new Uint8Array(0)); // zero-length = in-band clean shutdown
-
-  // ── Compile-only invariants (always run, no runtime needed) ──────────────
-
-  it("nm_js2wasm_node_process.ts still lowers to a standalone module importing only wasi_snapshot_preview1", async () => {
-    // The destroy() → __wasiStdinStop() lowering must NOT leak an `env.*` host
-    // import (a regression of the #2696 zero-env-leak guarantee).
-    const src = readFileSync(join(NM_DIR, "nm_js2wasm_node_process.ts"), "utf-8");
-    const r = await compileWasi(src, "nm_js2wasm_node_process_imports");
-    expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
-    expect(WebAssembly.validate(r.binary!)).toBe(true);
-    expect([...importModules(r.wat!)]).toEqual(["wasi_snapshot_preview1"]);
-    // The reactor IS wired (it uses process.stdin) ...
-    expect(r.wat!.includes("__run_event_loop")).toBe(true);
-  });
+  const shutdownFrame = frame(new Uint8Array(0));
 
   it("a process.exit-only program does NOT force the stdin reactor", async () => {
     // __wasiStdinStop must only be emitted before proc_exit when the reactor is

@@ -15,9 +15,7 @@
 //      ir-frontend-widening, but also exercised here directly).
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../../src/index.js";
-import { ALLOC_NAMESPACES, AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
 import { asAsyncStateId, canonicalPromiseAbi, type IrAsyncPlan } from "../../src/ir/async-plan.js";
 import { irIntrinsicFuncRef } from "../../src/ir/callable-bindings.js";
 import {
@@ -25,19 +23,18 @@ import {
   asBlockId,
   asValueId,
   irVal,
-  verifyIrFunction,
   type IrBinop,
   type IrConst,
   type IrFunction,
   type IrType,
   type IrValueId,
-} from "../../src/ir/index.js";
+} from "../../src/ir/nodes.js";
+import { verifyIrFunction } from "../../src/ir/verify.js";
 import { constantFold } from "../../src/ir/passes/constant-fold.js";
 import { batchStringConcat } from "../../src/ir/passes/batch-string-concat.js";
 import { deadCode } from "../../src/ir/passes/dead-code.js";
 import { simplifyCFG } from "../../src/ir/passes/simplify-cfg.js";
 import { parseIrStringConcatManyArity } from "../../src/ir/string-runtime.js";
-import { assertAllocProvenance } from "../../src/ir/verify-alloc.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
 const irIdentities = createTestIrFunctionIdentityFactory("ir/passes");
@@ -732,49 +729,6 @@ describe("#3523 — batchStringConcat", () => {
       rhs: id(1),
     });
   });
-
-  it("keeps literal allocation aliases and refreshed encoding metadata through DCE", () => {
-    const registry = new AllocSiteRegistry();
-    const first = registry.fresh("string", STRING);
-    const second = registry.fresh("string", STRING);
-    const inner = registry.fresh("string", STRING);
-    const root = registry.fresh("string", STRING);
-    registry.annotate(first, ALLOC_NAMESPACES.encoding, "ascii");
-    registry.annotate(second, ALLOC_NAMESPACES.encoding, "utf8-guaranteed");
-    const fn: IrFunction = {
-      ...irIdentities.next("literalAllocFusion"),
-      params: [{ value: id(0), type: STRING, name: "dynamic" }],
-      resultTypes: [STRING],
-      blocks: [
-        {
-          id: asBlockId(0),
-          blockArgs: [],
-          blockArgTypes: [],
-          instrs: [
-            { kind: "string.const", value: "A", result: id(1), resultType: STRING, alloc: first },
-            { kind: "string.const", value: "é", result: id(2), resultType: STRING, alloc: second },
-            { kind: "string.concat", lhs: id(0), rhs: id(1), result: id(3), resultType: STRING, alloc: inner },
-            { kind: "string.concat", lhs: id(3), rhs: id(2), result: id(4), resultType: STRING, alloc: root },
-          ],
-          terminator: { kind: "return", values: [id(4)] },
-        },
-      ],
-      exported: false,
-      valueCount: 5,
-    };
-
-    const batched = batchStringConcat(fn, registry);
-    const removedLiteral = batched.blocks[0]!.instrs.find((instr) => instr.result === id(2));
-    expect(removedLiteral).not.toHaveProperty("alloc");
-    expect(registry.resolve(second)?.id).toBe(first);
-    expect(registry.read(first, ALLOC_NAMESPACES.encoding)).toBe("utf8-guaranteed");
-
-    const cleaned = deadCode(batched, registry);
-    expect(registry.resolve(second)?.id).toBe(first);
-    expect(registry.resolve(inner)).toBeNull();
-    assertAllocProvenance(cleaned, registry);
-    expect(verifyIrFunction(cleaned)).toEqual([]);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1178,7 +1132,7 @@ describe("#1167a — end-to-end (CF → DCE → simplifyCFG)", () => {
         return n;
       }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true });
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {
       env: {
@@ -1195,7 +1149,7 @@ describe("#1167a — end-to-end (CF → DCE → simplifyCFG)", () => {
 
   it("still compiles a straight `return <literal>` (no passes fire)", async () => {
     const source = `export function f(): number { return 42; }`;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true });
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {
       env: {
@@ -1215,7 +1169,7 @@ describe("#1167a — end-to-end (CF → DCE → simplifyCFG)", () => {
         return 0;
       }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true });
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {
       env: {
@@ -1237,7 +1191,7 @@ describe("#1167a — end-to-end (CF → DCE → simplifyCFG)", () => {
         return x + n;
       }
     `;
-    const result = await compile(source, { experimentalIR: true, nativeStrings: true });
+    const result = await compile(source, { nativeStrings: true });
     expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {
       env: {

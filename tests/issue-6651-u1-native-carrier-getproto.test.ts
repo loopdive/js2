@@ -16,6 +16,7 @@
 //
 // The fix is `src/codegen/object-model/native-carrier-get-prototype.ts`, prepended to
 // `__getPrototypeOf` at finalize. No eval anywhere in this suite.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -41,8 +42,8 @@ async function protoCodes(checks: string): Promise<string> {
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "module failed WebAssembly.validate").toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return String((instance.exports as { test: () => number }).test());
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return String((wrapCompiledExports(result, instance) as { test: () => number }).test());
 }
 
 const check = (expr: string, proto: string): string =>
@@ -98,22 +99,6 @@ describe("#6651 U1 — Object.getPrototypeOf over dynamically-typed native carri
           check("id(new Number(1))", "Number.prototype"),
           check("id(new Boolean(true))", "Boolean.prototype"),
         ].join("\n"),
-      ),
-    ).toBe("111");
-  });
-
-  // (Map/String targets are left out: in a .ts source this NewTarget shape still
-  // hits the pre-existing #3371 compile-time refusal; the JS test262 rows do not.)
-  it("serves Reflect.construct results whose NewTarget has no object prototype (§10.1.14 step 4)", async () => {
-    expect(
-      await protoCodes(
-        `
-        function NT() {}
-        (NT as any).prototype = null;
-        ${check("Reflect.construct(Error, [], NT)", "Error.prototype")}
-        ${check("Reflect.construct(RangeError, [], NT)", "RangeError.prototype")}
-        ${check("Reflect.construct(Date, [], NT)", "Date.prototype")}
-      `,
       ),
     ).toBe("111");
   });

@@ -3,10 +3,13 @@
  * (#9316) Runs a JavaScript file as an engine's command line does: compile it on the IR path, run it, print what it
  * printed, and report an uncaught exception or a syntax error on stderr with exit code 1.
  */
+import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
+import { threadedProgram, withPrograms } from "../compiler/worker-programs.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
+import { THROWN_VALUE_EXPORTS, wasmExceptions } from "../shared/contracts/thrown-value-abi.js";
 import {
   compile,
   compileMulti,
@@ -15,7 +18,8 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
-import { type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { missingModule, type ProgramFiles, readProgramFiles } from "./program-files.js";
+import { threadsOf } from "./thread-cluster.js";
 
 /** What to build, as plain data. */
 export interface BuildRequest {
@@ -25,9 +29,15 @@ export interface BuildRequest {
   readonly prefer?: BuildPreference;
 }
 
-export interface RunRequest extends BuildRequest {
+/** What was compiled before the program, for its builds to use. */
+export interface BuildSupplies {
   /** Globals written in JavaScript that a program gets when it names them, such as `Temporal`. */
   readonly libraries: readonly RealmLibrarySupply[];
+  /** (#9482) What a quick build puts a program on. Its code would run slower there, so no other build does. */
+  readonly images?: readonly LibraryImage[];
+}
+
+export interface RunRequest extends BuildRequest, BuildSupplies {
   /** (#9354) Ends with a line on stderr that says how long compiling and running took. */
   readonly times?: boolean;
 }
@@ -56,7 +66,8 @@ const UNSUPPORTED = "js2: not supported yet: ";
 /** Compiles the program. Every later compile in this process starts with what this one read and built. */
 export function compileProgram(
   files: ProgramFiles,
-  { module, libraries, prefer }: Omit<RunRequest, "file">,
+  { module, libraries, images, prefer }: Omit<RunRequest, "file">,
+  { asksHost = false, isThread = false } = {},
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -67,12 +78,14 @@ export function compileProgram(
     enforceJsEarlyErrors: true,
     deferTopLevelInit: true,
     exceptionKindExport: true,
+    ...(isThread ? { environment: "wasi", isThread } : { hostServices: asksHost }),
     emitWat: false,
     moduleGoal: module,
     inferModuleStrictArguments: module,
     scriptGoal: !module,
     importableModules: files.importable,
     realmLibraries: libraries,
+    libraryImages: prefer === "quick-build" && !isThread ? images : undefined,
     prefer,
   };
   return files.linksModules
@@ -90,6 +103,11 @@ function compileFailure(result: CompileResult): string | undefined {
   return `${prefix}${first.message} (${first.file ?? "program"}:${first.line}:${first.column})`;
 }
 
+const failsToParse = (result: CompileResult): boolean => {
+  const failure = requiredPreparedFrontendFailure(result);
+  return failure !== undefined && failure.phase !== "resolution";
+};
+
 /** The code that ended the program because it could not be compiled; undefined: it ended for another reason. */
 function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports): string | undefined {
   if (!(error instanceof WebAssembly.RuntimeError)) return undefined;
@@ -103,8 +121,8 @@ function unsupportedCode(error: unknown, program: BuiltProgram, exports: Exports
 function uncaught(error: unknown, program: BuiltProgram, exports: Exports): string {
   const unsupported = unsupportedCode(error, program, exports);
   if (unsupported !== undefined) return `${UNSUPPORTED}${unsupported}`;
-  const tag = (exports.__exn_tag ?? exports.__tag) as WebAssembly.Tag | undefined;
-  if (!(error instanceof WebAssembly.Exception)) return `Uncaught ${String(error)}`;
+  const tag = (exports[THROWN_VALUE_EXPORTS.tag] ?? exports.__tag) as object | undefined;
+  if (!(error instanceof wasmExceptions().Exception)) return `Uncaught ${String(error)}`;
   if (!tag || !error.is(tag)) return "Uncaught exception";
   const payload = error.getArg(tag, 0);
   if (payload === null || (typeof payload !== "object" && typeof payload !== "function"))
@@ -115,22 +133,59 @@ function uncaught(error: unknown, program: BuiltProgram, exports: Exports): stri
   return text.includes(kind) ? `Uncaught ${text}` : `Uncaught ${kind}: ${text}`;
 }
 
-export async function buildProgram(request: RunRequest): Promise<Build> {
-  const result = await compileProgram(readProgramFiles(request.file), request);
+export const buildProgram = (request: RunRequest): Promise<Build> =>
+  buildFiles(readProgramFiles(request.file, request.module), request);
+
+/** Builds the program of `files` with those that it starts on other threads, which are commands. */
+async function buildFiles(files: ProgramFiles, request: RunRequest, within: readonly string[] = []): Promise<Build> {
+  const threaded = await threadedProgram(files.linked, within, (text, inner) =>
+    buildFiles(loneScript(text), { ...request, module: false }, inner),
+  );
+  const result = await compileProgram(
+    { ...files, linked: threaded?.files ?? files.linked },
+    { ...request, libraries: [...request.libraries, ...(threaded ? [threaded.library] : [])] },
+    { asksHost: threaded !== undefined, isThread: within.length > 0 },
+  );
   const failure = compileFailure(result);
+  // A module links after it was parsed, and all it requests was loaded.
+  if (files.missing !== undefined && !failsToParse(result)) throw missingModule(files.missing);
   if (failure !== undefined) return { failure };
+  const programs = threaded?.programs.map(({ binary }) => binary);
   return {
-    binary: result.binary,
+    binary: programs ? withPrograms(result.binary, programs) : result.binary,
     abortSites: (requiredPreparedAbortSites(result) ?? []).map(({ detail }) => ({ detail })),
     abortBodies: (requiredPreparedAbortBodies(result) ?? []).map(({ name, detail }) => ({ name, detail })),
   };
 }
 
-/** Runs the program and answers the exit code. `build` may leave the compiling to another process. */
+const loneScript = (text: string): ProgramFiles => ({
+  entry: "./worker.js",
+  linked: { "./worker.js": text },
+  importable: {},
+  linksModules: false,
+});
+
+export interface LoadedProgram {
+  readonly module: WebAssembly.Module;
+  /** Called after the run. */
+  readonly finished?: () => void;
+}
+
+export interface RunSteps {
+  /** May leave the compiling to another process. */
+  readonly build?: (request: RunRequest) => Promise<Build>;
+  readonly load?: (binary: Uint8Array) => Promise<LoadedProgram>;
+}
+
+const loadProgram = async (binary: Uint8Array): Promise<LoadedProgram> => ({
+  module: new WebAssembly.Module(binary as BufferSource),
+});
+
+/** Runs the program and answers the exit code. */
 export async function runProgram(
   request: RunRequest,
   { out, err }: RunOutput,
-  build: (request: RunRequest) => Promise<Build> = buildProgram,
+  { build = buildProgram, load = loadProgram }: RunSteps = {},
 ): Promise<number> {
   const start = performance.now();
   const program = await build(request);
@@ -138,9 +193,10 @@ export async function runProgram(
     err(`${program.failure}\n`);
     return 1;
   }
-  const module = new WebAssembly.Module(program.binary as BufferSource);
+  const { module, finished } = await load(program.binary);
   const compiled = performance.now();
-  const { exports } = new WebAssembly.Instance(module, {});
+  const threads = threadsOf(module);
+  const { exports } = new WebAssembly.Instance(module, threads?.imports ?? {});
   let exitCode = 0;
   const step = (name: string): void => {
     try {
@@ -153,9 +209,11 @@ export async function runProgram(
   step("__module_init");
   step("__drain_microtasks");
   out(printedText(exports));
+  threads?.end({ exitCode });
   if (request.times) {
     const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
     err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);
   }
+  finished?.();
   return exitCode;
 }

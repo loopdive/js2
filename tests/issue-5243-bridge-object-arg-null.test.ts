@@ -118,8 +118,6 @@ describe("#5243 — an object argument through the dynamic method bridge", () =>
       skipSemanticDiagnostics: true,
     });
     expect(result.success).toBe(true);
-    // No package edge — this is single-module lowering, not a provider seam.
-    expect(result.linkedModules ?? []).toHaveLength(0);
 
     const imports = result.importObject as WebAssembly.Imports & {
       __setInstance?: (i: WebAssembly.Instance) => void;

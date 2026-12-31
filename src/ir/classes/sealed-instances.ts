@@ -4,7 +4,7 @@
  * F's struct, and a member access of an instance reads or writes its slot (`sealed-members.ts`). Outside these modules
  * an instance is a dynamic value and a field a number, a Boolean, a string or a dynamic value (`sealed-values.ts`).
  */
-import ts from "typescript";
+import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
@@ -15,8 +15,14 @@ import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
+import { joinArrays, joinsLists } from "./proven-array-copies.js";
+import { iteratedArray, provenElements } from "./proven-array-iteration.js";
 import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
-import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
+import { lowerArrayTest } from "./proven-array-tests.js";
+import { lowerArrayCall, ProvenArrayMember, readStringChoice } from "./proven-array-sites.js";
+import { type TypedArrayStructs, typedArrayStructs } from "./proven-typed-arrays.js";
+import type { ElementsByIndex } from "../arrays/place-loops.js";
+import { IndexedInstance } from "./indexed-instances.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import {
   passedStorage,
@@ -31,16 +37,23 @@ import { lowerStructView } from "./sealed-printing.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import {
-  type BoundMethod,
   kept,
   type MemberSite,
   MissingMember,
   namedKey,
+  prototypeSlot,
   type SealedHomes,
   SealedMember,
 } from "./sealed-members.js";
 import { isPrivateAccess } from "../../shared/private-names.js";
-import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
+import {
+  BOOLEAN,
+  slotOf,
+  type SealedShape,
+  type SealedShapes,
+  type SealedSlot,
+  type SlotStorage,
+} from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
 /** What a slot holds before the constructor's body runs. Only a slot that can be read before its store has a say. */
@@ -149,15 +162,17 @@ export interface SealedSites {
   readonly call: SealedCallLowering;
   readonly addend: SealedAddendLowering;
   member(access: ts.Node): MemberSite | undefined;
-  /** (#9664) The method that a call of `access` finds, where the receiver can be a struct but no struct has the method. */
-  missingMethod(access: ts.Node, builder: IrFunctionBuilder, receiver: IrValueId): BoundMethod | undefined;
+  /** (#10199) Whether `receiver` is a struct, where the call also reaches values with a built-in method. */
+  isStructInCall(call: ts.CallExpression, builder: IrFunctionBuilder, receiver: IrValueId): IrValueId | undefined;
   /** (#9664) The `this` of a call of the console that prints structs. */
   structView(
     call: ts.CallExpression,
     host: LiftedFunctionHost & { readonly builder: IrFunctionBuilder },
   ): IrValueId | undefined;
-  /** (#9115) The array that `expr` makes, where it is a proven one. */
+  /** (#9115) A proven array or an immediate selection from its literal elements. */
   array(expr: ts.Expression, builder: IrFunctionBuilder, source: ArraySource): IrValueId | undefined;
+  /** (#9848) The elements that the loop reads of `iterated`, where that is a proven array. */
+  elementsInTurn(loop: ts.ForOfStatement, builder: IrFunctionBuilder, iterated: IrValueId): ElementsByIndex | undefined;
   /** (#9433) The object that the literal makes, where it is a struct. `lower` gives the value of a property. */
   literal(
     expr: ts.ObjectLiteralExpression,
@@ -192,6 +207,8 @@ export interface SealedSites {
   /** The constructor's shape where `expr` makes an instance of a sealed constructor. */
   construction(expr: ts.NewExpression): SealedConstructionSite | undefined;
   readonly instanceTest: SealedInstanceTestLowering;
+  /** (#10028) */
+  readonly typedArrays: TypedArrayStructs;
 }
 
 type Primitive = "number" | "boolean" | "string";
@@ -218,27 +235,36 @@ export function sealedSites(
     if (access) return new SealedMember(access, shapes, homes, bodies);
     if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
     const array = arrays.accesses.get(node);
-    return array && new ProvenArrayMember(node, array, shapes);
+    if (array) return new ProvenArrayMember(node, array, shapes);
+    return facts.indexed.has(node) ? new IndexedInstance(shapes.header) : undefined;
   };
   return {
     call: (call, builder, source) =>
       lowerDefinitions(facts.definitions.get(call), builder, shapes, member, source) ??
       lowerCall(call, builder, source) ??
-      lowerArrayCall(call, builder, arrays, shapes, source),
+      lowerArrayCall(call, builder, arrays, shapes, source) ??
+      lowerArrayTest(call, builder, arrays, source),
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     instanceTest: sealedInstanceTestLowering(facts.instanceTests, shapes),
+    typedArrays: typedArrayStructs(shapes),
     member,
-    missingMethod(node, builder, receiver) {
-      const access = accesses.get(node);
-      return access && new SealedMember(access, shapes, homes, bodies).missingMethod(builder, receiver);
-    },
+    isStructInCall: (call, builder, receiver) =>
+      facts.mixedCalls.has(call) ? isInstance(builder, receiver, shapes.header) : undefined,
     structView(call, host) {
       const print = showsStructs ? facts.prints.get(call) : undefined;
       return print && lowerStructView(print, host, shapes);
     },
     array(expr, builder, source) {
+      if (ts.isElementAccessExpression(expr)) return readStringChoice(expr, builder, facts, source);
       const array = arrays.madeAt(expr);
-      return array && makeProvenArray(builder, expr, array, shapes, source);
+      if (!array) return undefined;
+      return joinsLists(expr)
+        ? joinArrays(builder, expr, array, arrays, shapes, source)
+        : makeProvenArray(builder, expr, array, shapes, source);
+    },
+    elementsInTurn(loop, builder, iterated) {
+      const array = arrays.iterated(loop.expression);
+      return array && provenElements(builder, iteratedArray(builder, iterated, array, shapes));
     },
     literal(expr, builder, lower) {
       const maker = facts.literals.get(expr);

@@ -1,0 +1,15 @@
+[package]
+name = "words"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = "0.30"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

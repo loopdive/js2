@@ -12,11 +12,11 @@
  *   A.2  `b[i]` / `b[i] = v` lowered to a raw `i32.load8_u`/`i32.store8` at
  *        `ptr + trunc(i)` with NO bounds check, so an OOB index silently
  *        read/wrote arbitrary linear memory (iovec scratch, string data, a
- *        caller's buffer under Slice C). The GC array path traps; the linear
- *        path now traps too (`idx (u32) >= len → unreachable`).
+ *        caller's buffer under Slice C).
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 const STDIN_DECL = `declare const process: {
   stdin: { read(b: Uint8Array, off?: number): number };
@@ -57,53 +57,54 @@ async function runWasiMain(binary: Uint8Array): Promise<number[]> {
       throw new Error("__proc_exit");
     },
   };
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   const exports = instance.exports as Record<string, unknown>;
   memRef.value = exports.memory as WebAssembly.Memory;
-  const entry = (exports.main ?? exports._start) as undefined | (() => void);
+  const entry = (exports._start ?? exports.main) as undefined | (() => void);
   if (!entry) throw new Error("no main/_start export");
   entry();
   return out;
 }
 
 describe("#2045 linear Uint8Array soundness", () => {
-  // A.2 — out-of-bounds read traps instead of returning arbitrary memory.
-  it("A.2: OOB read traps like the GC path", async () => {
+  // A.2 — an out-of-bounds read does what JavaScript says, instead of returning arbitrary memory.
+  it("A.2: an OOB read is undefined, 0 in a byte", async () => {
     const src = `${STDIN_DECL}
       export function main(): void {
         const buf = new Uint8Array(4);
-        const x = buf[100];   // OOB — must trap
+        const x = buf[100];
         const out = new Uint8Array(1);
         out[0] = x;
         process.stdout.write(out);
       }`;
     const bin = await compileWasi(src);
-    await expect(runWasiMain(bin)).rejects.toThrow();
+    expect(await runWasiMain(bin)).toEqual([0]);
   });
 
-  // A.2 — out-of-bounds write traps instead of scribbling into linear memory.
-  it("A.2: OOB write traps like the GC path", async () => {
+  // A.2 — an out-of-bounds write does what JavaScript says, instead of scribbling into linear memory.
+  it("A.2: an OOB write does nothing", async () => {
     const src = `${STDIN_DECL}
       export function main(): void {
         const buf = new Uint8Array(4);
-        buf[100] = 7;         // OOB — must trap
+        buf[100] = 7;
         process.stdout.write(buf);
       }`;
     const bin = await compileWasi(src);
-    await expect(runWasiMain(bin)).rejects.toThrow();
+    expect(await runWasiMain(bin)).toEqual([0, 0, 0, 0]);
   });
 
-  // A.2 — a negative index is a huge u32 and must trap too.
-  it("A.2: negative index traps", async () => {
+  it("A.2: a write under a negative index does nothing", async () => {
     const src = `${STDIN_DECL}
       export function main(): void {
         const buf = new Uint8Array(4);
         const i = -1;
-        buf[i] = 9;           // negative → huge u32 — must trap
+        buf[i] = 9;
         process.stdout.write(buf);
       }`;
     const bin = await compileWasi(src);
-    await expect(runWasiMain(bin)).rejects.toThrow();
+    expect(await runWasiMain(bin)).toEqual([0, 0, 0, 0]);
   });
 
   // A.2 — the in-bounds happy path is unaffected (read-back through the bounds

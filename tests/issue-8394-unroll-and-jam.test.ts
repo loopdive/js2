@@ -10,18 +10,23 @@ import { affineForms } from "../src/ir/analysis/affine-index.js";
 import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { jammableNest } from "../src/ir/analysis/loop-dependence.js";
 import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
-import { IrFunctionBuilder, irVal } from "../src/ir/index.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { irVal } from "../src/ir/nodes.js";
 import type { IrInstrForLoop, IrType, IrValueId } from "../src/ir/nodes.js";
+import { unrollAndJam } from "../src/ir/passes/unroll-and-jam.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { expectSameAsRead } from "./helpers/packed-columns.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watFunction } from "./helpers/wat-functions.js";
 
-async function build(body: string) {
+async function build(body: string, prefer?: "compact") {
   await yieldToRpc();
   const source = `export function run() { ${body} }`;
   const result = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), {
     target: "standalone",
+    prefer,
   });
   if (!result.ok) throw new Error(result.error);
   const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {}).exports as Record<
@@ -161,6 +166,16 @@ describe("#8394 unroll-and-jam", () => {
     expect(jammed).toBe(1);
   });
 
+  // An allocation has loops of its own. A compact build jams nothing and has the same loops otherwise.
+  it("jams a nest over typed arrays whose length only the run knows", async () => {
+    const nest = program(
+      `const n = a[5] < 9 ? 11 : 13; const e = new Float64Array(n); const f = new Float64Array(40); for (let i = 0; i < 40; i++) f[i] = a[i]; ${sum("s += f[k] * i;", "e[i] = s;", "let i = 0; i < e.length; i++")} c[0] = e[10];`,
+    );
+    const [fast, compact] = [await build(nest), await build(nest, "compact")];
+    expect(fast.value).toBe(new Function(nest)());
+    expect(fast.jammed! - compact.jammed!).toBe(1);
+  });
+
   it.each(Object.entries(LEFT_ALONE))("leaves %s alone", async (_, nest) => {
     const { value, jammed } = await build(program(nest));
     expect(value).toBe(new Function(program(nest))());
@@ -245,7 +260,7 @@ function handBuilt({ from = "own array", innerEnd, next, inInner, update, after,
   b.terminate({ kind: "return", values: [b.emitConst({ kind: "f64", value: 0 }, F64)] });
   const fn = b.finish();
   const nest = fn.blocks[0]!.instrs.find((instr): instr is IrInstrForLoop => instr.kind === "for.loop")!;
-  return { nest, facts: { defs: definitionsOf(fn), ssa: slotSsaOf(fn)! } };
+  return { fn, nest, facts: { defs: definitionsOf(fn), ssa: slotSsaOf(fn)! } };
 }
 
 const isJammable = (parts: Parts): boolean => {
@@ -259,6 +274,20 @@ describe("#8394 the nest of hand-built IR", () => {
   it("is jammable as it is, and not when it loads from an array that may be the stored one", () => {
     expect(isJammable({})).toBe(true);
     expect(isJammable({ from: "any array" })).toBe(false);
+  });
+
+  it("puts the loop over groups in front of the old one, in the columns of the function", () => {
+    const { fn, nest } = handBuilt({});
+    const jammed = unrollAndJam(fn);
+    expect(verifyIrFunction(jammed)).toEqual([]);
+    expectSameAsRead(jammed);
+    const loops = jammed.blocks[0]!.instrs.filter(({ kind }) => kind === "for.loop");
+    expect(loops).toHaveLength(2);
+    expect(loops[1]).toBe(nest);
+    // Three of the four copies have a sum of their own.
+    expect(jammed.slots).toHaveLength(fn.slots!.length + 3);
+    const alone = handBuilt({ from: "any array" }).fn;
+    expect(unrollAndJam(alone)).toBe(alone);
   });
 
   it("is not jammable when the update stores an element: it runs once for a whole group", () => {

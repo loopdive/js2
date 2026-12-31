@@ -18,7 +18,6 @@
  *   npx tsx benchmarks/perf-suite.ts --filter fibonacci
  */
 
-import "../scripts/lib/direct-path.mjs";
 import { compile, buildImports, instantiateWasm } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
@@ -348,7 +347,7 @@ function fmtSpeedup(ratio: number): string {
 async function compileWorkload(source: string): Promise<{ run: () => number; binarySize: number; compileMs: number }> {
   const t0 = performance.now();
   // #6776: `validate: false` keeps compileMs comparable with pre-validation runs.
-  const result = await compile(source, { fast: false, validate: false });
+  const result = await compile(source, { validate: false });
   const compileMs = performance.now() - t0;
 
   if (!result.success) {
@@ -358,7 +357,7 @@ async function compileWorkload(source: string): Promise<{ run: () => number; bin
   }
 
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await instantiateWasm(result.binary, imports.env);
   imports.setInstance?.(instance);
 
   const run = (instance.exports as Record<string, Function>).run;

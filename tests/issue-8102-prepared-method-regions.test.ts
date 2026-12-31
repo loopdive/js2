@@ -4,13 +4,14 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { deadScratch } from "../src/backend/wasmgc/program/method-region.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -57,6 +58,7 @@ const cases = [
   ["ok", "Object.defineProperty(scan,'skip',{get:function(){throw 71;}});"],
   ["ok", "var original = methods.skip; delete methods.skip; methods.skip = original;"],
   ["ok", "scan.context.preserve = true; Object.defineProperty(scan,'skip',{get:function(){throw 89;}});"],
+  ["relink", "Object.setPrototypeOf(methods.current, null);"],
 ] as const;
 const subject =
   prefix +
@@ -112,7 +114,7 @@ async function compileScanner(program = subject) {
     const mod = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     for (const [i] of cases.entries()) run(mod, i);
-    return structuredClone(spy.mock.calls.at(-1)![0]);
+    return structuredClone(lastEmitted(spy)!);
   } finally {
     spy.mockRestore();
   }
@@ -223,15 +225,19 @@ function observe(mod: WasmModule, forceMiss = false) {
     if (
       fast?.op !== "block" ||
       fast.body.at(-1)?.op !== "br" ||
-      (op.body[1]?.op !== "local.get" && op.body[1]?.op !== "global.get") ||
-      !op.body.some(
-        (o) =>
-          o.op === "call" &&
-          mod.functions[absoluteFuncIndex(mod, o.funcIdx)]?.name?.startsWith("__resume_method_region_"),
-      )
+      (op.body[1]?.op !== "local.get" && op.body[1]?.op !== "global.get")
     )
       return;
-    if (fast.body.filter((o) => o.op === "ref.test").length === 1) {
+    // Each method has one resume call. The number of type checks depends on
+    // whether the program can replace a closure's bag after initialization.
+    const members = op.body.filter(
+      (o) =>
+        o.op === "call" &&
+        mod.functions[absoluteFuncIndex(mod, o.funcIdx)]?.name?.startsWith("__resume_method_region_"),
+    ).length;
+    if (!members) return;
+    expect(fast.body.filter((o) => o.op === "ref.test").length).toBeGreaterThanOrEqual(members);
+    if (members === 1) {
       fast.body.splice(-1, 0, ...late);
       op.body.splice(1, 0, ...lateMiss);
       return;
@@ -294,7 +300,8 @@ it("recovers after deletion, shadowing, reinsertion and accessor conversion", as
         }
         if (i === 0) baselineMiss = count("lateMiss");
         if (i >= 14 && i <= 18) expect(count("lateMiss"), cases[i]![1]).toBeGreaterThan(baselineMiss);
-        if ([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13].includes(i)) expect(count("slowPair")).toBeGreaterThan(1);
+        if (cases[i]![0] === "relink" || [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13].includes(i))
+          expect(count("slowPair")).toBeGreaterThan(1);
       }
     }
   }
@@ -359,3 +366,38 @@ it("keeps method scratch live across shared arms and back edges", () => {
   expect(deadScratch([arm, write, read], site, 1, 1)).toBe(true);
   expect(deadScratch([{ op: "loop", blockType, body: site }], site, 1, 1)).toBe(false);
 });
+
+it("reuses authenticated methods only until a receiver or prototype mutation", async () => {
+  const options = Array.from(
+    { length: 10 },
+    (_, i) => `
+methods.check${i} = function(x){
+  this.trace += this.options.version + this.options.version;
+  if (this.options.locations) this.trace++;
+  if (this.options.extra) this.trace++;
+  return x;
+};`,
+  ).join("\n");
+  // Only a method that something calls gets code.
+  const calls = Array.from({ length: 10 }, (_, i) => `scan.check${i}(${i});`).join(" ");
+  const program = subject
+    .replace("function witness", options + "\nfunction witness")
+    .replace("locations: false", "locations: false, extra: false")
+    .replace(
+      'scan.input = "   a";',
+      `scan.input = "   a"; ${calls} scan.trace = 0; for(var i=0;i<3;i++){scan.next();scan.pos=0;scan.trace=0;}`,
+    );
+  const mod = await compileScanner(program);
+  const bits = mod.globals.findIndex((g) => g.name === "checkedMethods");
+  expect(bits).toBeGreaterThanOrEqual(0);
+
+  const reuse = counter(mod, "reuse");
+  for (const fn of mod.functions)
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op !== "if" || !op.else) return;
+      if (op.else.some((item) => item.op === "if" && item.then.some((w) => w.op === "global.set" && w.index === bits)))
+        op.then.unshift(...reuse);
+    });
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
+  for (const [i] of cases.entries()) expect(run(wasm, i)("reuse"), cases[i]![1]).toBeGreaterThan(0);
+}, 90000);

@@ -9,6 +9,7 @@ import type { StartOrder } from "./constructor-fields.js";
 import { isPrimitive, type Known, objectsOf, UNDEFINED } from "./known.js";
 import type { Machine } from "./machine.js";
 import type { AbstractObject } from "./objects.js";
+import { onlyBuiltIn } from "./only-built-in.js";
 import { fieldNames, isPlainLiteral } from "./sealed-layouts.js";
 
 type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExpression };
@@ -16,15 +17,17 @@ type PrintCall = ts.CallExpression & { readonly expression: ts.PropertyAccessExp
 /** `console.error(…)`, whose callee is no other function than that of the language. */
 export function isPrintCall(
   call: ts.Node,
-  { valueAt, outside }: Pick<Machine, "valueAt"> & { readonly outside: Pick<Machine["outside"], "mayHaveStored"> },
+  {
+    valueAt,
+    outside,
+  }: Pick<Machine, "valueAt"> & { readonly outside: Pick<Machine["outside"], "keepsBuiltIns" | "leaves"> },
 ): call is PrintCall {
   if (!api.isCallExpression(call) || !api.isPropertyAccessExpression(call.expression)) return false;
   const { expression: callee } = call;
   const { text: method } = callee.name;
   if (call.questionDotToken || callee.questionDotToken || !CONSOLE_METHOD_NAMES.has(method)) return false;
-  const { types, open } = valueAt(callee);
-  const isBuiltIn = [...types].every((type) => typeof type !== "string" && type.origin.at === `console.${method}`);
-  return isBuiltIn && types.size > 0 && !open && !outside.mayHaveStored(method);
+  if (!outside.keepsBuiltIns || onlyBuiltIn(valueAt(callee)) !== `console.${method}`) return false;
+  return objectsOf(valueAt(callee.expression)).every((console) => outside.leaves(console, method));
 }
 
 /** What the console finds in the values that it prints, and these. */
@@ -44,7 +47,8 @@ export interface PrintedFields {
 /** What the console prints of the object, where every struct of its kind tells that. */
 export function printedFields(object: AbstractObject): PrintedFields | undefined {
   const start = startOrderOf(object);
-  const names = fieldNames(object)?.filter((name) => !name.startsWith("#"));
+  // Elements stand before the fields.
+  const names = object.names() && fieldNames(object)?.filter((name) => !name.startsWith("#"));
   if (!start || !names) return undefined;
   const [late, ...others] = names.filter((name) => !start.order.includes(name));
   if (others.length > 0 || (late !== undefined && !isSeenOnceStored(object, late))) return undefined;
@@ -77,9 +81,3 @@ function startOrderOf(object: AbstractObject): StartOrder | undefined {
 
 const isSameOrder = (one: StartOrder, other: StartOrder): boolean =>
   one.order.join() === other.order.join() && [...one.hidden].join() === [...other.hidden].join();
-
-/** Whether a hole of the array is a missing element, and never undefined that was stored. */
-export function keepsHolesApart(array: AbstractObject): boolean {
-  const { types, open } = array.storedElements();
-  return !open && !types.has("undefined");
-}

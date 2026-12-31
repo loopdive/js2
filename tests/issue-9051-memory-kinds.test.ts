@@ -13,7 +13,7 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../src/ir/nodes.js";
-import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/effects.js";
+import { effectsConflict, effectsOf, ownEffectsOf, writesMemory } from "../src/ir/analysis/effects.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
 import { itAnswersLikeJavaScript } from "./helpers/program-answers.js";
 import { f64, identityFunction } from "./helpers/typed-middleend-fixtures.js";

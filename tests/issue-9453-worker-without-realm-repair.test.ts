@@ -7,13 +7,13 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CompilerPool, type TestResult } from "../scripts/compiler-pool.js";
 import { assembleOriginalHarness } from "./test262-original-harness.js";
-import { parseMeta } from "./test262-runner.js";
+import { parseMeta, test262RowJob } from "./test262-runner.js";
 
 const TEST262_ROOT = join(import.meta.dirname, "..", "test262", "test");
 let pool: CompilerPool;
 
 beforeAll(async () => {
-  pool = new CompilerPool(1, "unified");
+  pool = new CompilerPool(1);
   await pool.ready();
 }, 30_000);
 
@@ -22,10 +22,11 @@ afterAll(() => pool?.shutdown());
 /** The row's variants (sloppy and strict where it has both), one after the other on the one worker. */
 async function runVariants(source: string, label: string): Promise<TestResult[]> {
   const meta = parseMeta(source);
-  const { primary, strictRerun, async: asyncTest } = assembleOriginalHarness(source, meta);
+  const { primary, strictRerun } = assembleOriginalHarness(source, meta);
+  const row = test262RowJob(source, meta, "language", label);
   const results: TestResult[] = [];
   for (const variant of strictRerun ? [primary, strictRerun] : [primary]) {
-    results.push(await pool.runTest(variant.source, { originalHarness: true, asyncTest, label }, 30_000));
+    results.push(await pool.runTest(variant.source, { ...row, label }, 30_000));
   }
   return results;
 }
@@ -61,13 +62,4 @@ describe("#9453 a worker needs no repair after a program without host imports", 
     );
     for (const result of results) expect(result.status, JSON.stringify(result)).toBe("pass");
   }, 70_000);
-
-  it("replaces the worker after a program with host imports", async () => {
-    const result = await pool.runTest(
-      "declare function host(): void; export function test(): number { host(); return 1; }",
-      { label: "host imports" },
-      30_000,
-    );
-    expect(result).toMatchObject({ recycle: true, recycleReason: "the program had host imports" });
-  }, 40_000);
 });

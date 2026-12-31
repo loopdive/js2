@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9313: which conversions only make an index, and which variables get an i64 beside their f64. */
 import { expect, it } from "vitest";
-import { usesOf } from "../src/ir/analysis/function-uses.js";
-import { indexConversionsOf, indexVariablesOf } from "../src/ir/analysis/index-variables.js";
-import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
+import { testedConversionsOf, indexVariablesOf } from "../src/ir/analysis/index-variables.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { asLabelId, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { definitionsIn } from "../src/ir/packed/definitions.js";
 import { convertIndexes } from "../src/ir/passes/convert-indexes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -36,13 +35,14 @@ function functionOf(build: Build): IrFunction {
 }
 
 function found(fn: IrFunction) {
-  const defs = definitionsOf(fn);
-  const uses = usesOf(fn);
-  const conversions = indexConversionsOf(fn, defs, uses);
+  const defs = definitionsIn(fn);
+  const conversions = testedConversionsOf(fn, defs);
+  const variables = indexVariablesOf(fn, defs, conversions);
+  const count = conversions.filter((isIndex) => isIndex).length;
   const after = convertIndexes(fn);
   expect([...verifyIrFunction(fn), ...verifyIrFunction(after)]).toEqual([]);
-  expect(after === fn).toBe(conversions.size === 0);
-  return { conversions: conversions.size, variables: [...indexVariablesOf(fn, defs, uses, conversions)] };
+  expect(after === fn).toBe(count === 0);
+  return { conversions: count, variables };
 }
 
 it.each<[string, number, Build]>([

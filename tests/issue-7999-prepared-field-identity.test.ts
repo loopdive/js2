@@ -4,13 +4,14 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { expect, it, vi } from "vitest";
 import { receiverPaths } from "../src/backend/wasmgc/program/receiver-paths.js";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const script = `
   "use strict";
@@ -115,7 +116,7 @@ it("guards direct and saved property comparisons without replaying getters or co
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     observe(structuredClone(captured));
   } finally {

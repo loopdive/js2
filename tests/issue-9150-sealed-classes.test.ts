@@ -120,6 +120,14 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       [],
     ],
     [
+      "constructors that may end without `super`",
+      `class A { constructor(a) { this.a = a; } } class B extends A { constructor() {} } class C extends B { constructor() { super(); this.c = 1; } }
+       class D extends A { constructor(a) { if (a) super(a); } } class E extends A { constructor() { return undefined; } }
+       function made(maker) { return caught(function () { return maker().a; }); }`,
+      "[made(() => new B()), made(() => new C()), made(() => new D(0)), new D(1).a, made(() => new E()), new A(2).a]",
+      ["A"],
+    ],
+    [
       "a parent with a result",
       `var o = { x: 1 }; class A { constructor() { return o; } } class B extends A { constructor() { super(); this.y = 2; } }`,
       "[new B().x, o.y]",

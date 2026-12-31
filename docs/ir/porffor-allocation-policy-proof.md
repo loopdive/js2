@@ -1,5 +1,8 @@
 # Shared linear-memory allocation-policy proof (#3300)
 
+> The commands and tests named here left the repository with the older compiler (2026-12-26, #8896). The text stays as
+> the record of the measurement.
+
 > **Scope:** #3300 is a hand-built-IR allocation-policy proof. Its Porffor and
 > linear-Wasm lanes do not start from the same source path, and it does not
 > include source compilation time. It must not be cited as a direct compiler

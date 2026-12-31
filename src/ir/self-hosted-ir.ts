@@ -304,8 +304,6 @@ export function mathLibrarySource({ name, source, arity, callees }: MathSourceFu
   return { ...signature({ name, arity }), source, callees: callees.map(signature) };
 }
 
-export const mathLibraryDef = (fn: MathSourceFunction): SelfHostedFuncDef => libraryDef(mathLibrarySource(fn));
-
 /** Process-lifetime cache of {@link providerAttachedIr} for the defs `irCache` holds, by target and memoKey. */
 const attachedCache = new Map<string, IrFunction>();
 

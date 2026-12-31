@@ -23,7 +23,8 @@ import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
-import { localExportSpecifiers } from "../modules/module-init-plan.js";
+import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import { localExportSpecifiers } from "../modules/module-declares.js";
 
 /**
  * The reads of the binding `name` declares, under `root` in document order. A read bears the binding's own name (an alias
@@ -51,6 +52,16 @@ export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclar
 /** The reads of a class's name inside the class. */
 export const innerNameReads = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Identifier[] =>
   node.name ? bindingReadsUnder(checker, node.name, node) : [];
+
+/**
+ * (#9735) Whether the name inside the class (§15.7.14 step 3), which keeps the class, needs a binding of its own: the
+ * class reads it, and the program writes the declaration's.
+ */
+export const keepsInnerName = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
+  ts.isClassDeclaration(node) &&
+  node.name !== undefined &&
+  innerNameReads(checker, node).length > 0 &&
+  preparedBindingRewritten(checker, node.name);
 
 /**
  * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs

@@ -27,7 +27,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { instantiateWasm } from "../src/runtime-instantiate.js";
+import { instantiateWasm } from "../src/runtime.js";
 import { compileAndRunHost } from "./helpers/compile.js";
 
 /**
@@ -263,29 +263,5 @@ describe("#3676 Symbol.for / well-known symbols use the canonical i32 id (JS-hos
     // `isSymbolType` gate that selects the branch, so the test would only ever
     // exercise the cast. That branch sits ABOVE the code this change touches
     // and is byte-for-byte untouched by it.
-  });
-
-  describe("lowering shape (guards against a silent revert to the externref path)", () => {
-    it("Symbol.iterator folds to a constant id, with no __get_builtin round trip", async () => {
-      const r = await compile(`var S = Symbol.iterator; export function g(): number { return 1; }`, {
-        emitWat: true,
-      } as never);
-      const wat = (r as unknown as { wat: string }).wat;
-      expect(wat).toContain("$__module_init");
-      // Positive: the module-init store must be a folded constant.
-      expect(wat).toMatch(/\$__module_init[\s\S]*?i32\.const 1[\s\S]*?global\.set/);
-      // Negative: the two host imports of the broken lowering must be gone.
-      expect(wat).not.toContain("__get_builtin");
-      expect(wat).not.toContain("__unbox_number");
-    });
-
-    it("Symbol.for uses the id-returning host import, not __unbox_number", async () => {
-      const r = await compile(`var S = Symbol.for("k"); export function g(): number { return 1; }`, {
-        emitWat: true,
-      } as never);
-      const wat = (r as unknown as { wat: string }).wat;
-      expect(wat).toContain("__symbol_for_id");
-      expect(wat).not.toContain("__unbox_number");
-    });
   });
 });

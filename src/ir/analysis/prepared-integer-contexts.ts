@@ -129,7 +129,7 @@ function truth(always: boolean, never: boolean) {
 }
 
 interface State {
-  values: Map<IrValueId, Range>;
+  values: Readonly<Record<IrValueId, Range>>;
   constants: Set<IrValueId>;
   result: Range;
 }
@@ -165,8 +165,9 @@ function solve(
   args: readonly Range[],
   invoke: Invoke,
 ): State {
-  const values = new Map<IrValueId, Range>(),
-    constants = new Set<IrValueId>();
+  // A missing ID is bottom. An own property holding undefined is top. Keep sparse IDs independent of prototypes.
+  const values: Record<IrValueId, Range> = Object.create(null);
+  const constants = new Set<IrValueId>();
   const pending = new Set<IrValueId>(),
     changes = new Map<IrValueId, number>();
   const listeners = new Map<IrValueId, Set<() => void>>();
@@ -177,8 +178,8 @@ function solve(
     if (!scalar(type) && storage(type) !== "externref") next = undefined;
     const wide = isI32(type) ? signed : undefined;
     if (!next || (wide && (next.min < signed.min || next.max > signed.max))) next = wide;
-    if (values.has(id)) {
-      const old = values.get(id);
+    if (Object.hasOwn(values, id)) {
+      const old = values[id];
       if (!old || (next && old.min <= next.min && old.max >= next.max)) return;
       const count = (changes.get(id) ?? 0) + 1;
       changes.set(id, count);
@@ -187,12 +188,12 @@ function solve(
       if (count >= 4) next = wide;
       else if (next) next = { min: Math.min(old.min, next.min), max: Math.max(old.max, next.max) };
     }
-    values.set(id, next);
+    values[id] = next;
     pending.add(id);
   }
   function bind(id: IrValueId, sources: readonly IrValueId[], compute: (args: Range[]) => Range) {
     const update = () => {
-      if (sources.every((v) => values.has(v))) offer(id, compute(sources.map((v) => values.get(v))));
+      if (sources.every((v) => Object.hasOwn(values, v))) offer(id, compute(sources.map((v) => values[v])));
     };
     if (!sources.length) update();
     for (const source of sources) {
@@ -268,17 +269,17 @@ function solve(
       // A join or identity alias may transport a boxed Number proof only
       // along another externref edge. Never reinterpret raw bits as a box.
       for (const to of body.users.get(id) ?? [])
-        offer(to, storage(typeAt(id)) === storage(typeAt(to)) ? values.get(id) : undefined);
+        offer(to, storage(typeAt(id)) === storage(typeAt(to)) ? values[id] : undefined);
       for (const update of listeners.get(id) ?? []) update();
     }
   }
   drain();
   // Never publish a partial join if one predecessor lacked a source.
   for (const ids of [body.users.keys(), listeners.keys()])
-    for (const id of ids) if (!values.has(id)) offer(id, undefined);
+    for (const id of ids) if (!Object.hasOwn(values, id)) offer(id, undefined);
   drain();
-  for (const id of pure) if (singleton(values.get(id))) constants.add(id);
-  return { values, constants, result: fn.resultTypes.length === 1 ? values.get(body.out) : undefined };
+  for (const id of pure) if (singleton(values[id])) constants.add(id);
+  return { values, constants, result: fn.resultTypes.length === 1 ? values[body.out] : undefined };
 }
 
 export function preparedIntegerContexts(
@@ -323,7 +324,7 @@ export function preparedIntegerContexts(
     if (!caller) return;
     const args = site.target.params.map((_, k) => {
       const source = site.args[k];
-      return source === undefined || (site.kind === "guarded" && k === 0) ? undefined : caller.values.get(source);
+      return source === undefined || (site.kind === "guarded" && k === 0) ? undefined : caller.values[source];
     });
     const base = context(site.target);
     const hit = context(site.target, args);
@@ -346,14 +347,14 @@ export function preparedIntegerContexts(
     if (!parent) return;
     const hit = context(
       callee,
-      call.args.map((arg) => parent.values.get(arg)),
+      call.args.map((arg) => parent.values[arg]),
     );
     if (!hit?.constants.size) return;
     // The body has the callee's own IDs, and fresh ones for what it took in from its callees and for the joins of CFG
     // synthesis. They are renamed for the caller later.
     return (op) => {
       if (op.result === null || !op.resultType || !hit.constants.has(op.result) || !isIntegerPredicate(op)) return op;
-      const result = hit.values.get(op.result);
+      const result = hit.values[op.result];
       if (!singleton(result) || (result.min !== 0 && result.min !== 1)) return op;
       return {
         kind: "const",

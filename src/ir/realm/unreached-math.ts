@@ -21,6 +21,8 @@ import { globalFunctionThisBinder } from "./global-object-escape.js";
 
 const OWN_KEYS: ReadonlySet<string> = new Set(initialObjectStringKeys(MATH_ID));
 
+export const isOwnMathKey = (name: string): boolean => OWN_KEYS.has(name);
+
 export const isMathUnreached = (sourceFiles: readonly ts.SourceFile[], storedGlobals: ReadonlySet<string>): boolean =>
   !storedGlobals.has("Math") && !sourceFiles.some(reachesMath);
 
@@ -39,5 +41,5 @@ const mayBeGlobalObject = (node: ts.Node): boolean =>
 
 function readsOwnMember(math: ts.Identifier): boolean {
   const member = outermostParenthesized(math).parent;
-  return ts.isPropertyAccessExpression(member) && OWN_KEYS.has(member.name.text) && !occurrenceIsWriteTarget(member);
+  return ts.isPropertyAccessExpression(member) && isOwnMathKey(member.name.text) && !occurrenceIsWriteTarget(member);
 }

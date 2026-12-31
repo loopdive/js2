@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The passes of a loop that counts from one known number to another. */
-import { type Constant, constantOf, type NamedConstants } from "./constants.js";
+import { type Constant, constantOf, type NamedConstants, nonzero } from "./constants.js";
 import type { Expression, Statement, Variable } from "./syntax.js";
 import { changedLocal, deepMap, nodesOf, type SyntaxMap, type SyntaxNode } from "./syntax-walk.js";
 import { INT } from "./types.js";
@@ -35,7 +35,7 @@ export function passesOf(loop: Loop, most: number, constants: NamedConstants): r
     const known = withNumber(local!, number);
     const goesOn = constantOf(known.expression(condition), constants);
     if (!goesOn) return undefined;
-    if (!goesOn.value) return passes;
+    if (!nonzero(goesOn.value)) return passes;
     if (passes.push(known.statement(body)) > most) return undefined;
     number = numberOf(known.expression(resultOf(step!)));
   }

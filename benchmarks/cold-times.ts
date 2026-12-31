@@ -1,25 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9435) The cold times of the suite's rows: see benchmarks/cold/measure.mjs for what cold means. */
-import type { PreparedBenchmarkBuild, PreparedBenchmarkProgram } from "../src/benchmarks/prepared-compile.js";
-import { measureCold } from "./cold/measure.mjs";
+import type { PreparedBenchmarkProgram } from "../src/benchmarks/prepared-compile.js";
+import { type ColdBuild, measureCold } from "./cold/measure.mjs";
 import type { BenchmarkResult } from "./harness.js";
 
 /**
- * Add `coldMs` to the measured rows of one benchmark. `measured` pairs each Wasm row with its build; the `js` row gets
+ * Add `coldMs` to the measured rows of one benchmark. `measured` pairs each compiled row with its build; the `js` row gets
  * the time of the same program as JavaScript. A benchmark whose cold runs fail keeps its warm figures.
  */
 export async function addColdTimes(
   program: PreparedBenchmarkProgram,
   usesPage: boolean | undefined,
   js: BenchmarkResult | undefined,
-  measured: readonly { row: BenchmarkResult; build: PreparedBenchmarkBuild }[],
+  measured: readonly { row: BenchmarkResult; build: ColdBuild | undefined }[],
 ): Promise<void> {
-  const lanes = measured.flatMap(({ row, build }) => (build.ok ? [{ row, binary: build.binary }] : []));
+  const lanes = measured.flatMap(({ row, build }) => (build ? [{ row, build }] : []));
   if (!js || lanes.length === 0) return;
   try {
     const cold = await measureCold(
       program,
-      lanes.map(({ binary }) => binary),
+      lanes.map(({ build }) => build),
       { entry: "run", usesPage },
     );
     js.coldMs = cold.jsUs / 1000;

@@ -2,12 +2,13 @@
 //
 // (#9115) Runs a program and compares its arrays with what `proven-arrays.ts` states: an expression that is said to
 // give such an array gives one, no other expression does, an array of numbers holds nothing else, and none is shorter
-// than stated. (#9480) One that is said to be fixed has at the end what it had at first, and one of int32 has that and
-// no hole.
+// than stated. (#9480) One that is said to be fixed has at the end what it had at first, and one of int32 has that and no
+// hole.
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { type ArrayKind, isSameArrayKind, provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import { type ArrayKind, isSameArrayKind } from "../../src/ir/analysis/object-flow/array-forms.ts";
+import { provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 
@@ -49,7 +50,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
     allowJs: true,
   });
   const known = knownTypes(entryFile, checker, { isCompiled: true, isScript: true });
-  const arrays = provenArrays(known);
+  const arrays = provenArrays(known, () => false);
   const wrong = new Set<string>();
   const makers: string[] = [];
   const ofNumbers: string[] = [];
@@ -66,9 +67,9 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
   const mark = (node: ts.Expression, method: string): void => {
     marks.push({ from: node.getStart(), to: node.end, open: `__check.${method}(${nodes.length},(`, close: "))" });
     const value = known.expression(node);
-    const kind = arrays.kindOf(value);
     // Only a place that no access asks can hold arrays of several kinds.
     const kinds = [...value.types].flatMap((type) => arrays.kindOf({ types: new Set([type]) }) ?? []);
+    const kind = arrays.kindOf(value);
     nodes.push({ node, kind, kinds, leastLength: kind ? arrays.leastLength(value) : 0 });
   };
   const visit = (node: ts.Node): void => {
@@ -99,7 +100,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
     made(index: number, value: unknown): unknown {
       const { kind } = nodes[index]!;
       made.set(value, kind);
-      if (kind?.form === "fixed") contents.set(value as unknown[], [...(value as unknown[])]);
+      if (kind?.form === "fixed") contents.set(value as unknown[], Array.prototype.slice.call(value));
       return value;
     },
     used(index: number, value: unknown): unknown {

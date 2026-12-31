@@ -1,74 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// #1169b — IR Phase 4 Slice 2: object literals + property access.
-//
-// Each case compiles the same source twice — once with the legacy path
-// (experimentalIR off) and once through the IR (experimentalIR on) — and
-// asserts the exported function returns the same value for the same inputs.
-// The native-strings backend (`nativeStrings: true`) is exercised for
-// cases whose result is JS-representable.
-//
-// The test suite is the gate for #1169b: if any case here fails with
-// experimentalIR on, the slice 2 widening is wrong.
+// #1169b: object literals and property reads answer what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile, type CompileResult } from "../src/index.js";
-import { irFallbacks } from "./helpers/ir-fallbacks.js";
-import { buildImports } from "../src/runtime.js";
-
-const ENV_STUB = {
-  env: {
-    console_log_number: () => {},
-    console_log_string: () => {},
-    console_log_bool: () => {},
-  },
-};
-
-type Outcome =
-  | { kind: "ok"; value: unknown }
-  | { kind: "compile_fail"; firstMessage: string }
-  | { kind: "instantiate_fail" }
-  | { kind: "invoke_fail" };
-
-async function runOnce(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
-  nativeStrings: boolean,
-): Promise<Outcome> {
-  const r = await compile(source, { nativeStrings, experimentalIR });
-  if (!r.success) {
-    return { kind: "compile_fail", firstMessage: r.errors[0]?.message ?? "" };
-  }
-  let instance: WebAssembly.Instance;
-  try {
-    const imports = buildImports(r.imports, ENV_STUB.env, r.stringPool);
-    ({ instance } = await WebAssembly.instantiate(r.binary, imports));
-  } catch {
-    return { kind: "instantiate_fail" };
-  }
-  try {
-    const fn = instance.exports[fnName] as (...a: unknown[]) => unknown;
-    return { kind: "ok", value: fn(...args) };
-  } catch {
-    return { kind: "invoke_fail" };
-  }
-}
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  options: { nativeStrings: boolean },
-): Promise<{ legacy: Outcome; ir: Outcome }> {
-  const [legacy, ir] = await Promise.all([
-    runOnce(source, fnName, args, false, options.nativeStrings),
-    runOnce(source, fnName, args, true, options.nativeStrings),
-  ]);
-  return { legacy, ir };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 interface Case {
   name: string;
@@ -168,44 +102,11 @@ const CASES: Case[] = [
   },
 ];
 
-// (#6979) host-strings variant removed with the host-assisted profile.
-
-// Native-strings mode: skip string-returning cases (they return opaque
-// (ref $NativeString) values that vitest's toStrictEqual chokes on).
-const NATIVE_STRING_RETURNING = new Set(["object string field concat"]);
-
-describe("#1169b — IR slice 2 (native strings, legacy-parity)", () => {
+describe("#1169b: object literals and property reads", () => {
   for (const c of CASES) {
-    if (NATIVE_STRING_RETURNING.has(c.name)) continue;
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args, { nativeStrings: true });
-      expect(ir).toStrictEqual(legacy);
-    });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Coverage / no-fallback assertions.
-//
-// Every slice-2 source compiles cleanly with `experimentalIR: true` AND
-// emits no "IR path failed" / "IR path: could not resolve" warnings.
-// ---------------------------------------------------------------------------
-
-const COVERAGE_SOURCES = [
-  `export function f(): number { const o = { x: 42 }; return o.x; }`,
-  `export function f(): number { const o = { a: 1, b: 2 }; return o.a + o.b; }`,
-  `export function f(x: number): number { const o = { x }; return o.x; }`,
-  `export function f(): number { const o = { a: { b: 7 } }; return o.a.b; }`,
-  `export function f(): number { const o = { x: 99 }; return o["x"]; }`,
-];
-
-describe("#1169b — slice 2 functions reach the IR path without errors", () => {
-  for (const src of COVERAGE_SOURCES) {
-    const label = src.slice(0, 60);
-    it(`native: ${label}`, async () => {
-      const r = await compile(src, { experimentalIR: true, nativeStrings: true });
-      expect(r.success).toBe(true);
-      expect(irFallbacks(r)).toEqual([]);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
 });

@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type {
+  CopyingConcatSlots,
+  LiteralStringEqualitySlots,
+  ProgramTextSlots,
+  TypeDef,
+} from "../../../wasm/model/module-records.js";
 import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -9,6 +14,7 @@ import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identit
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
 import { declareNativeDecimalResources } from "../resources/native-decimal-binary64.js";
 import { preparedStringLenProvider } from "../../../ir/runtime/intrinsic-preparation.js";
+import { invocationFailureMessage } from "../resources/native-invocation.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
 import {
@@ -21,6 +27,9 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import {
+  occurrenceAt,
+  isProjected,
+  occurrenceBuffer,
   collectNativeStringValueDemands,
   type NativeStringValueDemands,
   type NativeStringValueLiteralDemand,
@@ -55,6 +64,7 @@ import {
   fillNativeStringLiteralResources,
   requireCompletedNativeStringLiterals,
   nativeStringLiteralReservationInventory,
+  oversizedNativeTexts,
   type NativeStringLiteralRequirements,
   type NativeStringLiteralReservations,
   type NativeStringLiteralTypeReservations,
@@ -100,7 +110,7 @@ import {
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
 import { GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
-import { isProjected, selectNativeValueResources } from "./native-value-selection.js";
+import { selectNativeValueResources } from "./native-value-selection.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
@@ -120,6 +130,7 @@ import { planNativeStringOutputResources, type NativeStringOutputPhysicalPlan } 
 import {
   reserveNativeStringOutputResources,
   nativeStringOutputReservationInventory,
+  copyingConcatSlots,
   fillNativeStringOutputResources,
   requireCompletedNativeStringOutput,
   publishNativeStringOutput,
@@ -199,8 +210,7 @@ function same(a: unknown, b: unknown, detail: string) {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
 }
 function located(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
-  const use = demands.occurrences[occurrence];
-  const id = use && demands.buffers[use.bufferIndex]?.ownerUnitId;
+  const id = occurrenceBuffer(demands, occurrence).ownerUnitId;
   const program = demands.program;
   const derived = program.derivedUnits.find((row) => row.id === id);
   const sourceUnit = program.inventory.allUnits.find((row) => row.id === id);
@@ -236,7 +246,7 @@ function tuple(
 function demandTuple(demands: NativeStringValueDemands, index: number) {
   const demand = demands.literals[index]!;
   if (demand.kind !== "string.const") fail("regex is not a literal binding");
-  const occurrence = demands.occurrences[demand.occurrence]!;
+  const occurrence = occurrenceAt(demands, demand.occurrence)!;
   const owner = demands.buffers[occurrence.bufferIndex]!.ownerUnitId;
   const i = demand.instruction;
   return tuple(owner, i.value, i.alloc, i.storage, i.materializer);
@@ -389,7 +399,7 @@ export function planNativeStringValuePhysical(
     : undefined;
   // Flattening needs the canonical empty literal.
   if (numbers || realmLiterals || output || equality) literals.push({ value: "", encoding: "wtf16" });
-  if (calls) literals.push({ value: "TypeError" }, { value: "Value is not callable" });
+  if (calls) literals.push({ value: "TypeError" }, { value: invocationFailureMessage(invocationRequirements) });
   if (generatorFrames) literals.push({ value: GENERATOR_RUNNING_MESSAGE });
   if (outputRequirements.batchArities.length) literals.push({ value: "undefined" });
   if (realmLiterals) literals.push(...realmLiterals.literals);
@@ -727,10 +737,17 @@ export function fillNativeStringValueResources(
         readonly closures: { readonly root: TypeReservation };
         readonly ordinaryObject: TypeReservation;
         readonly bigints: NativeBigIntReservations;
+        readonly sourceObjects: readonly { readonly feature: string; readonly token: FunctionReservation }[];
+        readonly errorMakers: readonly FunctionReservation[];
       }
     | undefined,
-  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
-  options?: { readonly mapTruthinessSites?: boolean; readonly backend?: string },
+  module?: {
+    types: TypeDef[];
+    literalStringEquality?: LiteralStringEqualitySlots;
+    copyingConcat?: CopyingConcatSlots;
+    programTexts?: ProgramTextSlots;
+  },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -754,8 +771,15 @@ export function fillNativeStringValueResources(
       );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
-  if (pack.output) fillNativeStringOutputResources(tx, pack.output, options?.backend !== "linear");
+  if (pack.output) fillNativeStringOutputResources(tx, pack.output);
   if (module) {
+    const keeper = realm?.sourceObjects.find(({ feature }) => feature === "js.object.init-source-function");
+    module.programTexts = {
+      oversized: oversizedNativeTexts(tx, pack.strings),
+      keepSourceText: keeper?.token.handle,
+      makeError: realm?.errorMakers.map(({ handle }) => handle) ?? [],
+    };
+    if (pack.output) module.copyingConcat = copyingConcatSlots(tx, pack.output);
     const strictEq = pack.number?.dynamicValues?.strictEq;
     if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
       module.literalStringEquality = {
@@ -769,7 +793,8 @@ export function fillNativeStringValueResources(
       recordTruthinessCarrier(module.types, {
         check: pack.number.dynamicValues.toBoolean.handle,
         boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
-        ordinaryObject: realm?.ordinaryObject.typeIndex,
+        anyValue: pack.number.values.types.anyValue.typeIndex,
+        ordinaryObject: pack.number.dynamicValues.emulatesUndefined ? undefined : realm?.ordinaryObject.typeIndex,
       });
   }
   owner.filled = true;

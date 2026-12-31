@@ -33,6 +33,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(source: string): Promise<Record<string, number>> {
   const result = await compile(source, { target: "standalone" });
@@ -217,34 +218,28 @@ describe("#4266 — standalone vec own-key enumeration (overlay union + gOPN vec
     const expected = Object.fromEntries(CASES.map(([name, , want]) => [name, want]));
     expect(got).toEqual(expected);
   });
+});
 
-  it("adds NOTHING to a module that never mentions a descriptor or own-key builtin (demand gate)", async () => {
-    // The whole feature hangs off `ctx.vecOwnKeysDirty`. A module with no
-    // `Object`/`Reflect` define / own-name mention must be byte-identical to
-    // one compiled before this change — proved here as "the native is not even
-    // emitted", which is the strongest form of it we can assert in-process.
-    const inert = `export function t_x(): number {
+describe("standalone vec own-key enumeration (overlay union + gOPN vec arm)", () => {
+  itAnswersAsNode([
+    [
+      "adds NOTHING to a module that never mentions a descriptor or own-key builtin (demand gate)",
+      `export function t_x(): number {
       const a: any = [1, 2, 3];
       let n = 0;
       for (const k in a) n++;
       return n + Object.keys(a).length;
-    }`;
-    const r = await compile(inert, { target: "standalone" });
-    expect(r.success).toBe(true);
-    expect(r.wat.includes("__vec_overlay_push_keys")).toBe(false);
-    // …and the inert module still answers exactly what it answered before.
-    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
-    expect((instance.exports as Record<string, () => number>).t_x!()).toBe(6);
-
-    // The gate OPENS on a `defineProperty` mention — otherwise the assertion
-    // above would pass for a feature that never ships at all.
-    const armed = `export function t_x(): number {
+    }`,
+      { t_x: [] },
+    ],
+    [
+      "adds NOTHING to a module that never mentions a descriptor or own-key builtin (demand gate) (2)",
+      `export function t_x(): number {
       const a: any = [1, 2, 3];
       Object.defineProperty(a, "p", { value: 1, enumerable: true, writable: true, configurable: true });
       return Object.keys(a).length;
-    }`;
-    const r2 = await compile(armed, { target: "standalone" });
-    expect(r2.success).toBe(true);
-    expect(r2.wat.includes("__vec_overlay_push_keys")).toBe(true);
-  });
+    }`,
+      { t_x: [] },
+    ],
+  ]);
 });

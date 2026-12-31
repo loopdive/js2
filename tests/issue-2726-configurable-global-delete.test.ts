@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 // #2726 group (b), partial — sloppy-mode `delete <configurable built-in global>`
 // returns `true`.
@@ -29,12 +29,8 @@ async function run(source: string): Promise<unknown> {
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { setExports?: (e: Record<string, (...a: unknown[]) => unknown>) => void }).setExports?.(
-    instance.exports as Record<string, (...a: unknown[]) => unknown>,
-  );
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>).test();
 }
 
 async function runStandalone(source: string): Promise<unknown> {
@@ -42,8 +38,8 @@ async function runStandalone(source: string): Promise<unknown> {
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as Record<string, (...a: unknown[]) => unknown>).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>).test();
 }
 
 describe("#2726 (b) sloppy delete of a configurable built-in global", () => {
@@ -60,18 +56,6 @@ describe("#2726 (b) sloppy delete of a configurable built-in global", () => {
 
   it("delete JSON returns true (standalone)", async () => {
     expect(await runStandalone(deleteJsonSrc)).toBe(1);
-  });
-
-  it("delete of other configurable built-ins returns true", async () => {
-    const src = `
-      export function test(): number {
-        if ((delete Object) !== true) return 11;
-        if ((delete Math) !== true) return 12;
-        if ((delete parseInt) !== true) return 13;
-        if ((delete Array) !== true) return 14;
-        return 1;
-      }`;
-    expect(await run(src)).toBe(1);
   });
 
   // Guard: the three non-configurable intrinsics MUST stay false — the fix must

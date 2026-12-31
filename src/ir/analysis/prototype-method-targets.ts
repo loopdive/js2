@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { joinMethodCandidates } from "../../shared/contracts/method-candidates.js";
+import { joinMethodCandidates, methodIds } from "../../shared/contracts/method-candidates.js";
 import { ts } from "../../ts-api.js";
 
 /** A call tests its candidates one after the other. With more of them the dispatcher is as good. */
 const MOST_CANDIDATES = 5;
 
 interface Method {
+  /** The function whose prototype has the method. */
   readonly owner: string;
   readonly id: string;
 }
@@ -25,40 +26,31 @@ export function prototypeMethodCandidate(node: ts.Node): string | undefined {
   return selected.get(node);
 }
 
+/** The names of a list that hold the prototype of a function, by its owner name. */
+type Aliases = ReadonlyMap<string, string>;
+
 function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
-  const aliases = new Map<string, string>();
   const expressions = new Map<ts.FunctionExpression, Method>();
   const byKey = new Map<string, Method[]>();
   const result = new WeakMap<ts.Node, string>();
-  function prototype(expr: ts.Expression): string | undefined {
-    if (ts.isPropertyAccessExpression(expr) && expr.name.text === "prototype" && ts.isIdentifier(expr.expression))
-      return expr.expression.text;
-    return ts.isIdentifier(expr) ? aliases.get(expr.text) : undefined;
-  }
-  for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement)) {
-      for (const d of statement.declarationList.declarations) {
-        const owner = d.initializer && prototype(d.initializer);
-        if (owner && ts.isIdentifier(d.name)) aliases.set(d.name.text, owner);
-      }
+  const idOf = methodIds(source.fileName);
+  const aliasesOf = new Map<StatementList, Aliases>();
+  const ownerName = ownerNames();
+  for (const list of statementLists(source)) {
+    const ownerOf = (name: string): string => ownerName(name, list);
+    const aliases = new Map(list.outer && aliasesOf.get(list.outer));
+    aliasesOf.set(list, aliases);
+    for (const statement of list.statements) {
+      collectAliases(statement, ownerOf, aliases);
+      const set = prototypeStore(statement, ownerOf, aliases);
+      if (!set) continue;
+      const { owner, key, fn } = set;
+      const method = { owner, id: idOf(`${owner}.${key}`) };
+      expressions.set(fn, method);
+      const methods = byKey.get(key) ?? [];
+      methods.push(method);
+      byKey.set(key, methods);
     }
-    if (!ts.isExpressionStatement(statement)) continue;
-    const set = statement.expression;
-    if (
-      !ts.isBinaryExpression(set) ||
-      set.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-      !ts.isPropertyAccessExpression(set.left) ||
-      !ts.isFunctionExpression(set.right)
-    )
-      continue;
-    const owner = prototype(set.left.expression);
-    if (!owner) continue;
-    const key = set.left.name.text;
-    const method = { owner, id: source.fileName + ":" + set.right.getStart(source) };
-    expressions.set(set.right, method);
-    const list = byKey.get(key) ?? [];
-    list.push(method);
-    byKey.set(key, list);
   }
   if (!expressions.size) return result;
   const used = new Set<Method>();
@@ -85,4 +77,75 @@ function collect(source: ts.SourceFile): WeakMap<ts.Node, string> {
   visit(source);
   for (const [fn, row] of expressions) if (used.has(row)) result.set(fn, row.id);
   return result;
+}
+
+/** (#9895) A minifier gives many functions one name, so the second list that uses a name has a number behind it. */
+function ownerNames(): (name: string, list: StatementList) => string {
+  const listsUsing = new Map<string, StatementList[]>();
+  return (name, list) => {
+    const lists = listsUsing.get(name) ?? [];
+    if (!lists.includes(list)) listsUsing.set(name, lists.concat(list));
+    const earlier = lists.includes(list) ? lists.indexOf(list) : lists.length;
+    return earlier ? `${name}~${earlier}` : name;
+  };
+}
+
+type OwnerOf = (name: string) => string;
+
+/** The owner whose prototype an expression is. */
+function prototype(expr: ts.Expression, ownerOf: OwnerOf, aliases: Aliases): string | undefined {
+  if (ts.isPropertyAccessExpression(expr) && expr.name.text === "prototype" && ts.isIdentifier(expr.expression))
+    return ownerOf(expr.expression.text);
+  return ts.isIdentifier(expr) ? aliases.get(expr.text) : undefined;
+}
+
+/** `var pp = Parser.prototype`. */
+function collectAliases(statement: ts.Statement, ownerOf: OwnerOf, aliases: Map<string, string>): void {
+  if (!ts.isVariableStatement(statement)) return;
+  for (const d of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(d.name)) continue;
+    const owner = d.initializer && prototype(d.initializer, ownerOf, aliases);
+    if (owner) aliases.set(d.name.text, owner);
+    else aliases.delete(d.name.text);
+  }
+}
+
+/** `Parser.prototype.next = function () {}`, or through an alias. */
+function prototypeStore(statement: ts.Statement, ownerOf: OwnerOf, aliases: Aliases) {
+  if (!ts.isExpressionStatement(statement)) return;
+  const set = statement.expression;
+  if (
+    !ts.isBinaryExpression(set) ||
+    set.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(set.left) ||
+    !ts.isFunctionExpression(set.right)
+  )
+    return;
+  const owner = prototype(set.left.expression, ownerOf, aliases);
+  return owner && { owner, key: set.left.name.text, fn: set.right };
+}
+
+/** The statements of a file or of a function's body. */
+interface StatementList {
+  readonly statements: readonly ts.Statement[];
+  /** The list around the function. */
+  readonly outer: StatementList | undefined;
+}
+
+/**
+ * The statements of `source` and of every function in it, outer ones first. A bundler or a module wrapper puts a whole
+ * program into a function, so what looks for the program's definitions looks in all of them.
+ */
+function statementLists(source: ts.SourceFile): readonly StatementList[] {
+  const lists: StatementList[] = [];
+  const visit = (node: ts.Node, outer: StatementList | undefined): void => {
+    let list = outer;
+    if (ts.isSourceFile(node) || (ts.isBlock(node) && ts.isFunctionLike(node.parent))) {
+      list = { statements: node.statements, outer };
+      lists.push(list);
+    }
+    ts.forEachChild(node, (child) => visit(child, list));
+  };
+  visit(source, undefined);
+  return lists;
 }

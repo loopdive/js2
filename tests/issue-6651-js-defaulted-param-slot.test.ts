@@ -24,7 +24,7 @@
 //      alone just moves the coercion one instruction later.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function runJsStandalone(source: string): Promise<number> {
   const result = await compile(source, {
@@ -34,8 +34,8 @@ async function runJsStandalone(source: string): Promise<number> {
   });
   expect((result.errors ?? []).filter((e) => e.severity !== "warning")).toEqual([]);
   expect(result.imports ?? []).toEqual([]);
-  const instance = await WebAssembly.instantiate(result.binary!, {});
-  const exports = instance.instance.exports as { test?: () => number };
+  const instance = await WebAssembly.instantiate(result.binary!, result.importObject);
+  const exports = wrapCompiledExports(result, instance.instance) as { test?: () => number };
   expect(typeof exports.test).toBe("function");
   return exports.test!();
 }
@@ -43,9 +43,8 @@ async function runJsStandalone(source: string): Promise<number> {
 async function runJsHost(source: string): Promise<number> {
   const result = await compile(source, { fileName: "probe.js", skipSemanticDiagnostics: true });
   expect((result.errors ?? []).filter((e) => e.severity !== "warning")).toEqual([]);
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as unknown as WebAssembly.Imports);
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test: () => number }).test();
 }
 
 // The test262 `*/dflt-params-arg-val-not-undefined.js` body, scored as a bit
@@ -228,8 +227,8 @@ export function test() { return score; }`;
       { target: "standalone", fileName: "probe.ts" },
     );
     expect((tsResult.errors ?? []).filter((e) => e.severity !== "warning")).toEqual([]);
-    const tsInstance = await WebAssembly.instantiate(tsResult.binary!, {});
-    expect((tsInstance.instance.exports as { test: () => number }).test()).toBe(1);
+    const tsInstance = await WebAssembly.instantiate(tsResult.binary!, tsResult.importObject);
+    expect((wrapCompiledExports(tsResult, tsInstance.instance) as { test: () => number }).test()).toBe(1);
   });
 
   it("a block-nested function declaration never writes a same-named parameter", async () => {
@@ -265,18 +264,5 @@ if (a2 === 123) score += 8;
 export function test() { return score; }`;
     expect(await runJsStandalone(source)).toBe(15);
     expect(await runJsHost(source)).toBe(15);
-  });
-
-  it("a TypeScript source keeps its numeric slot — the gate is the FILE", async () => {
-    // Green on both sides, and the reason the rule is keyed on the file rather
-    // than on the shape of the initializer: in a `.ts` file the inferred
-    // `number` IS a declaration the checker enforces at every call site, so the
-    // scalar ABI is chosen, not guessed.
-    const result = await compile(`export function f(a = 1): number { return a + 1; }`, {
-      target: "standalone",
-      fileName: "probe.ts",
-    });
-    expect(result.success).toBe(true);
-    expect(result.wat).toMatch(/\(func \$f \(param f64\)/);
   });
 });

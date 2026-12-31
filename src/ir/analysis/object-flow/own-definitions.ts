@@ -5,11 +5,23 @@
 // field: no code sees that a store would fail.
 import type { ts } from "../../../ts-api.js";
 import { ts as api } from "../../../ts-api.js";
+import { isNothing, objectsOf } from "./known.js";
 import type { Machine } from "./machine.js";
-import { canNameSlot } from "./slot-names.js";
+import type { AbstractObject } from "./objects.js";
+import { onlyBuiltIn } from "./only-built-in.js";
+import { canNameSlot } from "./property-values.js";
 
-/** The `value: …` of a descriptor. */
-export type OwnDefinition = ts.PropertyAssignment & { readonly parent: ts.ObjectLiteralExpression };
+/** What a descriptor says that is spelled out. */
+interface Descriptor {
+  /** Its `value: …`. */
+  readonly value: ts.PropertyAssignment;
+  readonly isEnumerable: boolean;
+}
+
+export interface OwnDefinition extends Descriptor {
+  /** The key of the property. */
+  readonly name: string;
+}
 
 type Define = "defineProperty" | "defineProperties";
 
@@ -24,7 +36,7 @@ export interface OwnDefinitions {
 /** The definitions of the call where they have this form, and its callee is no other function than that of the language. */
 export function ownDefinitions(
   call: ts.Node,
-  { valueAt, outside }: Pick<Machine, "valueAt"> & { readonly outside: Pick<Machine["outside"], "mayHaveStored"> },
+  { valueAt, outside }: Pick<Machine, "valueAt"> & { readonly outside: Pick<Machine["outside"], "leaves"> },
 ): OwnDefinitions | undefined {
   if (!api.isCallExpression(call) || !isInConstructor(call) || !api.isPropertyAccessExpression(call.expression))
     return undefined;
@@ -33,28 +45,20 @@ export function ownDefinitions(
   if ((method !== "defineProperty" && method !== "defineProperties") || self?.kind !== api.SyntaxKind.ThisKeyword)
     return undefined;
   const each = method === "defineProperty" ? ofOne(args) : ofAll(args);
-  if (!each || new Set(each.map(definedName)).size < each.length) return undefined;
-  const { types, open } = valueAt(call.expression);
-  const isBuiltIn = [...types].every(
-    (type) => typeof type !== "string" && type.isBuiltIn && type.origin.at === `Object.${method}`,
+  if (!each || new Set(each.map(({ name }) => name)).size < each.length) return undefined;
+  const callee = valueAt(call.expression);
+  // Nothing is known of it before the analysis has walked it.
+  const isBuiltIn = isNothing(callee) || onlyBuiltIn(callee) === `Object.${method}`;
+  const isLeft = objectsOf(valueAt(call.expression.expression)).every((holder) => outside.leaves(holder, method));
+  const inheritsNothing = each.every(({ value }) =>
+    objectsOf(valueAt(value.parent as ts.ObjectLiteralExpression)).every(hasOnlyOwnParts),
   );
-  return isBuiltIn && !open && !outside.mayHaveStored(method) ? { method, self, args, each } : undefined;
+  return isBuiltIn && isLeft && inheritsNothing ? { method, self, args, each } : undefined;
 }
 
-/** The key of the property that the descriptor around `definition` is for. */
-export function definedName({ parent: { parent } }: OwnDefinition): string {
-  const key = api.isCallExpression(parent) ? parent.arguments[1]! : (parent as ts.PropertyAssignment).name;
-  return (key as ts.StringLiteralLike | ts.Identifier).text;
-}
-
-/** Whether the descriptor says so, which has no other flags than those that are spelled out. */
-export const isEnumerable = ({ parent }: OwnDefinition): boolean =>
-  parent.properties.some(
-    (property) =>
-      api.isPropertyAssignment(property) &&
-      (property.name as ts.Identifier).text === "enumerable" &&
-      property.initializer.kind === api.SyntaxKind.TrueKeyword,
-  );
+/** The language also takes a part of a descriptor that `Object.prototype` has. */
+const hasOnlyOwnParts = (descriptor: AbstractObject): boolean =>
+  [...descriptor.chain()].every((each) => each === descriptor || !PARTS.some((part) => each.stores(part)));
 
 /** Whether it is a statement of a constructor's own body, whose every run is that of another object. */
 const isInConstructor = ({ parent }: ts.CallExpression): boolean =>
@@ -62,34 +66,39 @@ const isInConstructor = ({ parent }: ts.CallExpression): boolean =>
 
 function ofOne([key, descriptor, ...others]: readonly ts.Expression[]): readonly OwnDefinition[] | undefined {
   if (!key || !api.isStringLiteralLike(key) || !canNameSlot(key.text) || others.length > 0) return undefined;
-  const value = valueIn(descriptor);
-  return value && [value];
+  const said = spelledDescriptor(descriptor);
+  return said && [{ ...said, name: key.text }];
 }
 
 function ofAll([descriptors, ...others]: readonly ts.Expression[]): readonly OwnDefinition[] | undefined {
   if (!descriptors || !api.isObjectLiteralExpression(descriptors) || others.length > 0) return undefined;
-  const values = descriptors.properties.map((property) =>
-    api.isPropertyAssignment(property) && isSpelled(property.name) && canNameSlot(property.name.text)
-      ? valueIn(property.initializer)
-      : undefined,
-  );
-  return values.every((value) => value !== undefined) ? values : undefined;
+  const each = descriptors.properties.map((property) => {
+    if (!api.isPropertyAssignment(property) || !isSpelled(property.name) || !canNameSlot(property.name.text))
+      return undefined;
+    const said = spelledDescriptor(property.initializer);
+    return said && { ...said, name: property.name.text };
+  });
+  return each.every((definition) => definition !== undefined) ? each : undefined;
 }
 
-/** The value in a descriptor that has one, and flags that are spelled out. */
-function valueIn(descriptor: ts.Expression | undefined): OwnDefinition | undefined {
+/** What a descriptor says that has a value and flags that are spelled out, each once. */
+function spelledDescriptor(descriptor: ts.Expression | undefined): Descriptor | undefined {
   if (!descriptor || !api.isObjectLiteralExpression(descriptor)) return undefined;
-  let value: OwnDefinition | undefined;
+  const parts = new Map<string, ts.PropertyAssignment>();
   for (const property of descriptor.properties) {
     if (!api.isPropertyAssignment(property) || !isSpelled(property.name)) return undefined;
-    if (property.name.text === "value" && !value && !makesFunction(property.initializer))
-      value = property as OwnDefinition;
-    else if (!FLAGS.has(property.name.text) || !isBoolean(property.initializer)) return undefined;
+    const { text: part } = property.name;
+    const isPart =
+      part === "value" ? !makesFunction(property) : FLAGS.includes(part) && isBoolean(property.initializer);
+    if (!isPart || parts.has(part)) return undefined;
+    parts.set(part, property);
   }
-  return value;
+  const value = parts.get("value");
+  return value && { value, isEnumerable: parts.get("enumerable")?.initializer.kind === api.SyntaxKind.TrueKeyword };
 }
 
-const FLAGS: ReadonlySet<string> = new Set(["configurable", "enumerable", "writable"]);
+const FLAGS = ["configurable", "enumerable", "writable"];
+const PARTS = [...FLAGS, "get", "set"];
 
 const isSpelled = (name: ts.PropertyName): name is ts.Identifier | ts.StringLiteral =>
   api.isIdentifier(name) || api.isStringLiteral(name);

@@ -1,19 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7470 — a top-level binding of one module must not share its Wasm global with a same-named binding of another.
-//
-// `ctx.moduleGlobals` is keyed by bare name, and registration used to reuse the first module's `__mod_<name>` for
-// every later module that declared the name, so a write in one module was read back by the other (and a number in
-// one with a string in the other trapped `illegal cast`). Each row compiles a small graph with `compileMulti` and
-// compares `main()` with node's answer for the same sources (recorded from node 22 on 2026-11-26), on gc and
-// standalone, with the IR path on and off. Every row failed before the fix except two. "Third file never written"
-// held by accident (the shared global happened to hold the right value) and broke under a partial fix. "Re-export
-// with rename to k" pins that a renamed name keeps working.
+// #7470 — two modules may use the same name for bindings of their own. Each row says what `main()` answers in Node.
 
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 const c3 = `let g = 3; export function h(): number { return g; }`;
 const depLive = `export let g = 1; export function bump(): void { g = 2; }`;
@@ -288,30 +280,15 @@ const ROWS: [name: string, node: number, files: Record<string, string>][] = [
   ],
 ];
 
-async function runMain(
-  files: Record<string, string>,
-  target: "standalone" | "standalone",
-  experimentalIR: boolean,
-): Promise<number> {
-  const result = await compileMulti(files, "entry.ts", { target, experimentalIR });
+async function runMain(files: Record<string, string>): Promise<number> {
+  const result = await compileMulti(files, "entry.ts");
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
-  const host = buildImports(result.imports, {}, result.stringPool);
-  const imports = target === "standalone" ? {} : { env: host.env, string_constants: host.string_constants };
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  return (instance.exports.main as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).main as () => number)();
 }
 
-// With the IR path off, a namespace import (`import * as d`) throws on `d.bump()` even in a graph with no
-// same-named binding, before and after this fix: a separate defect, so those rows run with the IR path on only.
-const rowsFor = (experimentalIR: boolean) =>
-  experimentalIR ? ROWS : ROWS.filter(([name]) => !name.startsWith("namespace import"));
-
-for (const target of ["standalone"] as const) {
-  for (const experimentalIR of [true, false]) {
-    describe(`#7470 same-named module bindings (${target}, IR ${experimentalIR ? "on" : "off"})`, () => {
-      it.each(rowsFor(experimentalIR))("%s", async (_name, node, files) => {
-        expect(await runMain(files, target, experimentalIR)).toBe(node);
-      });
-    });
-  }
-}
+describe("#7470 same-named bindings of different modules", () => {
+  it.each(ROWS)("%s", async (_name, node, files) => {
+    expect(await runMain(files)).toBe(node);
+  });
+});

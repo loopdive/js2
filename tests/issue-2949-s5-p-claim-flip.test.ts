@@ -4,8 +4,8 @@
 // arithmetic producers and keep the selector's parameter ABI aligned with the
 // direct callable.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 const DYNAMIC_HELPERS = `
@@ -33,14 +33,11 @@ export function truth(ch: any): number {
 async function compileStandalone(source: string) {
   const result = await compile(source, {
     allowJs: true,
-    experimentalIR: true,
     fileName: "issue-2949-s5-p.ts",
     skipSemanticDiagnostics: true,
     target: "standalone",
-    trackIrOutcomes: true,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   try {
     new WebAssembly.Module(result.binary);
   } catch (error) {
@@ -54,19 +51,16 @@ async function compileStandalone(source: string) {
 describe("#2949 S5.P dynamic-operator claim flip", () => {
   it("emits and runs the Acorn-style dynamic helper family in standalone", async () => {
     const result = await compileStandalone(DYNAMIC_HELPERS);
-    expect(result.irCompiledFuncs, JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining(["isModifier", "isLooseDigit", "isDigit", "dec", "truth"]),
-    );
 
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.isModifier as (value: unknown) => number)(105)).toBe(1);
-    expect((instance.exports.isModifier as (value: unknown) => number)(53)).toBe(0);
-    expect((instance.exports.isLooseDigit as (value: unknown) => number)(53)).toBe(1);
-    expect((instance.exports.isLooseDigit as (value: unknown) => number)(54)).toBe(0);
-    expect((instance.exports.isDigit as (value: unknown) => number)(53)).toBe(1);
-    expect((instance.exports.dec as (value: unknown) => number)(53)).toBe(52);
-    expect((instance.exports.truth as (value: unknown) => number)(0)).toBe(0);
-    expect((instance.exports.truth as (value: unknown) => number)(53)).toBe(1);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).isModifier as (value: unknown) => boolean)(105)).toBe(true);
+    expect((wrapCompiledExports(result, instance).isModifier as (value: unknown) => boolean)(53)).toBe(false);
+    expect((wrapCompiledExports(result, instance).isLooseDigit as (value: unknown) => boolean)(53)).toBe(true);
+    expect((wrapCompiledExports(result, instance).isLooseDigit as (value: unknown) => boolean)(54)).toBe(false);
+    expect((wrapCompiledExports(result, instance).isDigit as (value: unknown) => boolean)(53)).toBe(true);
+    expect((wrapCompiledExports(result, instance).dec as (value: unknown) => number)(53)).toBe(52);
+    expect((wrapCompiledExports(result, instance).truth as (value: unknown) => number)(0)).toBe(0);
+    expect((wrapCompiledExports(result, instance).truth as (value: unknown) => number)(53)).toBe(1);
   });
 
   it("projects a concrete implicit parameter ABI before claim and emits without parity withdrawal", async () => {
@@ -82,11 +76,8 @@ describe("#2949 S5.P dynamic-operator claim flip", () => {
       }
     `);
 
-    expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(["hexToInt", "parseHex"]));
-    expect(result.irOutcomes?.some((outcome) => outcome.code === "abi-signature-parity")).toBe(false);
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.parseHex as () => number)()).toBe(1114);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).parseHex as () => number)()).toBe(1114);
   });
 
   it("boxes a concrete numeric result at an explicit-any direct-call boundary", async () => {
@@ -100,9 +91,7 @@ describe("#2949 S5.P dynamic-operator claim flip", () => {
       }
     `);
 
-    expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(["sameValue", "checkPow"]));
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.checkPow as () => number)()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance).checkPow as () => number)()).toBe(1);
   });
 });

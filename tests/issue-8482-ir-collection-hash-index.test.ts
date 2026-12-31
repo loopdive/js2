@@ -5,12 +5,13 @@
 import { expect, it, vi } from "vitest";
 import * as binaryEmitter from "../src/emit/binary.js";
 import { OBJECT_FIELD_COUNT, OPTIONAL_OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import type { WasmFunction, WasmModule } from "../src/wasm/model/module-records.js";
+import type { WasmFunction } from "../src/wasm/model/module-records.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const SLOW = 600_000;
 
@@ -284,13 +285,13 @@ print(m.size + "" + m.has([]));`,
 ])("%s, on both backends", (_, body) => printsAsNode(body, ["wasmgc", "linear"]), SLOW);
 
 /** The module `source` compiles to, before it is encoded. */
-async function emittedModule(source: string): Promise<WasmModule> {
+async function emittedModule(source: string): Promise<any> {
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileAfterRpc(source, runnerOptions());
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    return emission.mock.calls.at(-1)![0];
+    return lastEmitted(emission)!;
   } finally {
     emission.mockRestore();
   }

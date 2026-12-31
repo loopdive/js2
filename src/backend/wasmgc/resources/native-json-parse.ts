@@ -17,7 +17,7 @@ import {
   nullableRef,
   objectNull,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { buildJsonParseKey, createJsonNamesType } from "../../../runtime/wasmgc/values/json-parse-key.js";
+import { buildJsonParseKey, createJsonNamesType, programNames } from "../../../runtime/wasmgc/values/json-parse-key.js";
 import {
   asOrdinaryObject,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -48,7 +48,7 @@ export function reserveJsonParser(
   const fn = (name: string, params: ValType[], results: ValType[]) =>
     tx.reserveFunction(key + name, key + name, { params, results });
   const shape = createJsonParseCursorType(strings.nativeStrDataTypeIdx);
-  const names = tx.reserveType(key + "names", createJsonNamesType(strings.hashedStrTypeIdx));
+  const names = tx.reserveType(key + "names", createJsonNamesType(strings.nativeStrTypeIdx));
   const fields: StructTypeDef["fields"] = [...shape.fields, { name: "capture", type: i32, mutable: false }];
   const namesField = fields.push({ name: "names", type: nullableRef(names.typeIndex), mutable: true }) - 1;
   const cursor = tx.reserveType(key + "cursor", { ...shape, fields });
@@ -65,7 +65,8 @@ export function reserveJsonParser(
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  return { types: [names, cursor, record], cursor, names, namesField, f, record };
+  const known = tx.reserveGlobal(key + "program-names", key + "program-names", nullableRef(names.typeIndex), true);
+  return { types: [names, cursor, record], known, cursor, names, namesField, f, record };
 }
 
 export function fillJsonParser(
@@ -75,7 +76,7 @@ export function fillJsonParser(
 ) {
   const { kernel, values, flatten, arrays } = deps;
   const k = nativeBuiltinFunctionOperands(tx, kernel);
-  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+  const { literals, layout: strings } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
   const throwSyntaxError = realmErrorThrow("SyntaxError")(k, kernel);
@@ -105,12 +106,24 @@ export function fillJsonParser(
     throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
   });
   for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
+  tx.fillProgramGlobal(
+    p.known,
+    programNames(
+      strings,
+      p.names.typeIndex,
+      // With UTF-8 storage a literal can be a string of another type.
+      literals.flatMap((row) =>
+        row.kind === "global" && strings.utf8StrTypeIdx < 0 ? [[row.text, tx.physicalIndex(row.global)] as const] : [],
+      ),
+    ),
+  );
   tx.fillFunction(
     f.name,
     buildJsonParseKey({
       cursor: p.cursor.typeIndex,
       namesField: p.namesField,
       names: p.names.typeIndex,
+      programNames: tx.physicalIndex(p.known),
       strings,
       string: f.string.handle,
     }),

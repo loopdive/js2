@@ -9,7 +9,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { type FunctionPlace, type FunctionPlaces, functionPlaces } from "../functions/function-places.js";
-import type { VectorGroup } from "./number-vector-elements.js";
+import type { VectorGroup } from "./vector-uses.js";
 
 export interface VectorPlaces extends Pick<FunctionPlaces, "calleeOf" | "placeOf"> {
   /** What the place gets, if it gets anything (a function may always throw) and each of it may be an array. */

@@ -15,6 +15,7 @@
  * harness always declares it, and the ctor-carrying lowering exists to
  * reconcile that rather than to decline it.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
@@ -28,8 +29,8 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
   return readStandaloneStdout(instance);
 }
 
@@ -49,21 +50,14 @@ var intrinsicTypeError = TypeError;
     expect(logged).toContain("intrinsic: false");
   });
 
-  it("does NOT yet honour a TOP-LEVEL shadow (known limitation)", async () => {
-    // Pinned as a limitation, not a success. `errorCtorNameIsUserShadowed`
-    // reports this correctly, but a top-level `function RangeError() {…}` is
-    // claimed by a different `new` path before the guarded arm is consulted, so
-    // the user's body never runs. The harness cases that matter
-    // (assert-throws-custom-typeerror) all shadow inside an IIFE, which the
-    // arm above does fix. Recorded so a later repair has a failing-to-passing
-    // signal to aim at instead of a silent behaviour change.
+  it("honours a TOP-LEVEL shadow", async () => {
     const logged = await runJs(`
 var calls = 0;
 function RangeError() { calls++; }
 var e = new RangeError();
 console.log("calls: " + calls);
 `);
-    expect(logged).toContain("calls: 0");
+    expect(logged).toContain("calls: 1");
   });
 
   it("honours a shadowing parameter", async () => {

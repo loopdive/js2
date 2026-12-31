@@ -17,6 +17,7 @@
  * `assert.throws` is built on `thrown.constructor !== expectedErrorConstructor`
  * and then reads `expectedErrorConstructor.name` off the null.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
@@ -30,8 +31,8 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  (instance.exports.__module_init as (() => void) | undefined)?.();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
   return readStandaloneStdout(instance);
 }
 
@@ -53,9 +54,7 @@ describe("#4394 — bare ambient builtin constructor value reads", () => {
   ];
 
   for (const name of NAMES) {
-    // standalone gap #8075: bare `AggregateError` is not `globalThis.AggregateError`
-    const run = name === "AggregateError" ? it.fails : it;
-    run(`resolves bare \`${name}\` to the host global`, async () => {
+    it(`resolves bare \`${name}\` to the host global`, async () => {
       const logged = await runJs(`console.log("same: " + (${name} === globalThis.${name}));`);
       expect(logged).toContain("same: true");
     });

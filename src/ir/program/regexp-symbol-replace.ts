@@ -12,7 +12,8 @@ import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-lo
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, operand } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { operand } from "./dynamic-realm-calls.js";
 import { regexpExecution, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -188,7 +189,7 @@ function readMatch(
     b.fresh,
   );
   const read = (name: string, result: IrValueId): IrInstr[] => {
-    const named = getNamed(b, answer, name, result);
+    const named = getNamedOf(b, answer, name, result);
     return [...named.instrs, named.get];
   };
   const collected = b.slot("replace capture count", INDEX);

@@ -14,12 +14,12 @@ import {
   asBlockId,
   asValueId,
   forEachInstrDeep,
-  verifyIrFunction,
   type IrBinop,
   type IrFunction,
   type IrInstr,
   type IrLabelId,
-} from "../src/ir/index.js";
+} from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
@@ -35,7 +35,7 @@ import {
   jump,
   whileLoop,
   forLoop,
-  inTry,
+  inForOf,
   switchOn,
   fn,
 } from "./helpers/slot-ir.js";
@@ -111,8 +111,7 @@ describe("#7683 SSA view over slots", () => {
   });
 
   it("a slot written inside an unmodelled instruction reads as unknown, inside and after", () => {
-    const tryInstr = { kind: "try", body: [num(1, 5), write(1), read(2)], result: null, resultType: null } as IrInstr;
-    const f = fn([tryInstr, read(3)]);
+    const f = fn([...inForOf([num(1, 5), write(1), read(2)]), read(3)], 4);
     expect(reaching(f, 2)).toEqual({ kind: "unknown" });
     expect(reaching(f, 3)).toEqual({ kind: "unknown" });
   });
@@ -144,7 +143,7 @@ describe("#7683 SSA view over slots", () => {
   });
 
   it("a jump out of an unmodelled instruction carries unknown for what that instruction writes", () => {
-    const f = fn([whileLoop([], 90, inTry([num(1, 5), write(1), jump("break")])), read(2)]);
+    const f = fn([whileLoop([], 90, inForOf([num(1, 5), write(1), jump("break")])), read(2)], 4);
     expect(leaves(reaching(f, 2))).toContain("unknown");
   });
 
@@ -198,17 +197,20 @@ function counted(shape: LoopShape): IrFunction {
   const deltaId = delta === "param" ? 90 : 6;
   const compare = shape.boundFirst ? bin(4, relation, boundId, 2) : bin(4, relation, 2, boundId);
   const stepInstrs = [read(5), ...(delta === "param" ? [] : [num(6, delta)]), bin(7, step, 5, deltaId), write(7)];
-  return fn([
-    num(1, init),
-    write(1),
-    whileLoop(
-      [read(2), ...(bound === "param" ? [] : [num(3, bound)]), compare],
-      4,
-      shape.wrapStep ? shape.wrapStep(stepInstrs) : stepInstrs,
-      postCond,
-    ),
-    ...(shape.after ?? []),
-  ]);
+  return fn(
+    [
+      num(1, init),
+      write(1),
+      whileLoop(
+        [read(2), ...(bound === "param" ? [] : [num(3, bound)]), compare],
+        4,
+        shape.wrapStep ? shape.wrapStep(stepInstrs) : stepInstrs,
+        postCond,
+      ),
+      ...(shape.after ?? []),
+    ],
+    4,
+  );
 }
 
 /** `counted`, with the loop's bound replaced by a string length. */
@@ -263,7 +265,7 @@ describe("#7683 counter proof", () => {
     ["a lower bound the step can cross", { init: 0, relation: "f64.ge", bound: -2147483648, step: "f64.sub" }],
     ["a step away from the bound", { relation: "f64.lt", step: "f64.sub" }],
     ["a condition that is not an ordering", { relation: "f64.ne" }],
-    ["a step inside an instruction the view does not model", { wrapStep: inTry }],
+    ["a step inside an instruction the view does not model", { wrapStep: inForOf }],
     ["a sum that is neither an int32 nor a uint32", { init: -5, bound: 6, step: "f64.sub", delta: -2147483653 }],
     ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
     ["another write that is not a constant", { after: [write(90), read(20), bin(21, "f64.lt", 20, 20)] }],
@@ -334,7 +336,7 @@ describe("#7683 narrowing pass on IR", () => {
   });
 });
 
-async function runPrepared(source: string): Promise<{ result: unknown; wat: string }> {
+async function runPrepared(source: string) {
   const compiled = await compile(source, {
     target: "standalone",
     fileName: "counter.ts",
@@ -343,7 +345,7 @@ async function runPrepared(source: string): Promise<{ result: unknown; wat: stri
   });
   if (!compiled.success) throw new Error(compiled.errors.map((error) => error.message).join("\n"));
   const { instance } = await WebAssembly.instantiate(compiled.binary, {});
-  return { result: (instance.exports.run as () => unknown)(), wat: compiled.wat };
+  return { run: instance.exports.run as (...args: number[]) => unknown, wat: compiled.wat };
 }
 
 describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
@@ -382,16 +384,26 @@ describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
       10,
     ],
   ])("%s computes what JavaScript computes, with an i32 counter", async (_name, body, expected) => {
-    const { result, wat } = await runPrepared(`export function run(): number { ${body} }`);
-    expect(result).toBe(expected);
+    const { run, wat } = await runPrepared(`export function run(): number { ${body} }`);
+    expect(run()).toBe(expected);
     expect(wat).toMatch(/\(local \$\$loop_i i32\)/);
   });
 
-  it("leaves a counter with an unproven bound in f64", async () => {
-    const { result, wat } = await runPrepared(`
-      function count(n: number): number { let c = 0; for (let i = 0; i < n; i = i + 1) { c = c + 1; } return c; }
-      export function run(): number { return count(7.5); }`);
-    expect(result).toBe(8);
+  it("uses a wide counter for a strict upper bound supplied at runtime", async () => {
+    const { run, wat } = await runPrepared(`
+      export function run(n: number): number { let c = 0; for (let i = 0; i < n; i = i + 1) { c = c + 1; } return c; }`);
+    expect(run(7.5)).toBe(8);
+    expect(run(7)).toBe(7);
+    expect(run(NaN)).toBe(0);
+    expect(run(-0.2)).toBe(0);
+    expect(run(Number.MIN_VALUE)).toBe(1);
+    expect(wat).toMatch(/f64\.ceil.*i64\.trunc_sat_f64_s.*\(loop.*i64\.lt_s/s);
+  });
+
+  it("leaves a counter with an unproven inclusive bound in f64", async () => {
+    const { run, wat } = await runPrepared(`
+      export function run(n: number): number { let c = 0; for (let i = 0; i <= n; i = i + 1) { c = c + 1; } return c; }`);
+    expect(run(7)).toBe(8);
     expect(wat).toMatch(/\(local \$\$loop_i f64\)/);
   });
 });

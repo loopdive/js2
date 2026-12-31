@@ -6,6 +6,7 @@
  * (`NativeBuiltinFunctionDependencies.algorithms`); and the storage contracts' rows of the source objects
  * ({@link COLLECTION_STORAGE_ROWS}).
  */
+import { OBJECT_FIELD_COUNT } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildKeyHashDefinition, type KeyHashOperands } from "../../../runtime/wasmgc/values/key-hash-body.js";
@@ -63,10 +64,16 @@ export function reserveNativeRealmCollections(
     element: I32,
     mutable: true,
   });
+  // Of the optional fields following the ordinary prefix only the private list is a typed
+  // reference. An identity hash alone is an eqref. The loader needs the slot, not a debug name.
+  const list =
+    object.object.kind === "struct" && object.object.fields[OBJECT_FIELD_COUNT]?.type.kind === "ref_null"
+      ? OBJECT_FIELD_COUNT
+      : undefined;
   const carrier = reserveSlotCarrier(tx, key, "$RealmCollection", object, [
     { name: "[[Keys]]", type: entries, mutable: false },
     { name: "[[Values]]", type: entries, mutable: false },
-    { name: "[[Size]]", type: I32, mutable: true },
+    { name: "[[Size]]", type: I32, mutable: true, ...(list !== undefined && { weakCollectionList: list }) },
     { name: "first", type: I32, mutable: true },
     { name: "index", type: { kind: "ref_null", typeIdx: index.typeIndex }, mutable: true },
     { name: "filled", type: I32, mutable: true },
@@ -126,6 +133,20 @@ export function reserveNativeRealmCollections(
   });
 }
 export type NativeRealmCollections = ReturnType<typeof reserveNativeRealmCollections>;
+
+/** Pair each reserved size reader with the getter object from this realm. */
+export function collectionSizeSlots(
+  tx: PhysicalModuleReservations,
+  kernel: NativeBuiltinFunctionReservations,
+  collections: NativeRealmCollections,
+) {
+  return Object.entries(collections.algorithms).flatMap(([id, reader]) => {
+    const entry = kernel.entries.find((item) => item.id === id);
+    return entry
+      ? [{ type: entry.type.typeIndex, singleton: tx.physicalIndex(entry.singleton), read: tx.physicalIndex(reader) }]
+      : [];
+  });
+}
 
 /** What the storage rows read of the source objects' dependencies. */
 export interface CollectionStorageDependencies {

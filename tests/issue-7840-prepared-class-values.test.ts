@@ -9,7 +9,14 @@
 // tests/issue-8167-ir-class-extends.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as directCalls from "../src/ir/prepared-program/program-source-direct-calls.js";
-import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  refusal,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -122,7 +129,8 @@ if (helper(1) !== 2) throw 2;
   ])(
     "throws a TypeError for %s of a class without `new`, as node does",
     async (_label, setup, call) => {
-      await agreesWithNode(callWithoutNew(setup, call), false, options());
+      // A row that adds to Object.prototype must not change this worker's own, which the compiler reads.
+      await agreesWithNode(callWithoutNew(setup, call), false, options(), freshRealmOut);
     },
     SLOW,
   );
@@ -186,16 +194,15 @@ if (r === 7) throw 1;
     SLOW,
   );
 
-  it.each([
-    [
-      "a dynamic-code heritage (#8167, #8441)",
-      "class C extends Function { m() {} }\nnew C();",
-      "extends the realm global `Function`",
-    ],
-  ])(
-    "keeps refusing %s",
-    async (_label, source, detail) => {
-      expect(await refusal(source, { ...preparedOptions(), fileName: "test.mjs" })).toContain(detail);
+  it(
+    "defines a class of a module that extends Function, and ends at its `super(…)` (#9599)",
+    async () => {
+      const defined = `class C extends Function { m() {} static s = 1; }
+var out = [C.s, C.name, Object.getPrototypeOf(C) === Function, C.prototype instanceof Function].join();
+if (out !== "1,C,true,true") throw out;`;
+      const module = { ...preparedOptions(), fileName: "test.mjs" };
+      expect(await runPrepared(defined, module)).toBe("returned");
+      await abortsAtRunTime(`${defined}\nnew C();`, module);
     },
     SLOW,
   );

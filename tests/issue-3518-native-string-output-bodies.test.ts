@@ -30,8 +30,6 @@ import {
   buildStdoutCharDefinition,
 } from "../src/runtime/wasmgc/values/stdout-bodies.js";
 import { STRING_CONCAT_MANY_NATIVE_ARITY } from "../src/ir/runtime/contracts/manifest.js";
-import { ensureNativeBatchedConcat } from "../src/codegen/native-batched-concat.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
 
 type Leaf = { text: string; encoding: "wtf16" | "utf8-guaranteed"; backing?: string; offset?: number };
 type Operand = Leaf | { text: string; rope: readonly [Leaf, Leaf] };
@@ -479,23 +477,5 @@ describe("builder detachment and legacy bounded registration", () => {
       expect(Object.hasOwn(deps.undefinedLiterals, 1)).toBe(false);
     }
     expect(() => buildStringBatchedConcatDefinition(layout, 3, deps)).toThrow();
-  });
-  it("retains out-of-range refusal before touching the legacy context", () => {
-    const ctx = new Proxy({} as CodegenContext, {
-      get() {
-        throw Error("out-of-range helper touched context");
-      },
-    });
-    for (const arity of [0, 1, 2, 9, 16]) expect(ensureNativeBatchedConcat(ctx, arity)).toBeUndefined();
-  });
-  it("retains each already registered arity without allocating or reading layouts", () => {
-    const helpers = new Map(arities.map((arity) => ["__str_concat_" + arity, 100 + arity]));
-    const ctx = new Proxy({} as CodegenContext, {
-      get(_target, key) {
-        if (key === "nativeStrHelpers") return helpers;
-        throw Error("cached helper touched " + String(key));
-      },
-    });
-    for (const arity of arities) expect(ensureNativeBatchedConcat(ctx, arity)).toBe(100 + arity);
   });
 });

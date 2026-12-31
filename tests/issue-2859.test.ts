@@ -27,23 +27,7 @@ import { describe, it, expect } from "vitest";
 import ts from "typescript";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { buildTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { irClosureSignatureFromFunctionTypeNode } from "../src/ir/functions/closure-signature-from-type-node.js";
-
-function selectorReasons(src: string): Map<string, string> {
-  const sf = ts.createSourceFile("t.ts", src, ts.ScriptTarget.ES2022, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true, trackFallbacks: true }, buildTypeMap(sf));
-  const out = new Map<string, string>();
-  for (const fb of sel.fallbacks ?? []) out.set(fb.name, fb.reason);
-  return out;
-}
-
-function selectorClaims(src: string): Set<string> {
-  const sf = ts.createSourceFile("t.ts", src, ts.ScriptTarget.ES2022, true);
-  const sel = planIrCompilation(sf, { experimentalIR: true, trackFallbacks: true }, buildTypeMap(sf));
-  return sel.funcs;
-}
 
 async function run(src: string): Promise<{ value: unknown; irWarnings: string[] }> {
   const r = await compile(src, { fileName: "t.ts" });
@@ -71,12 +55,6 @@ export function test(): number {
 `;
 
 describe("#2859 — function-typed params resolve through the IR (param-type-not-resolvable → 0)", () => {
-  it("selector claims functions with expressible function-typed params", () => {
-    const claims = selectorClaims(CALLBACK_PROG);
-    expect([...claims].sort()).toEqual(["apply", "applyWith", "test"]);
-    expect(selectorReasons(CALLBACK_PROG).size).toBe(0);
-  });
-
   it("calls through the closure param execute correctly (zero-arg and one-arg)", async () => {
     const { value } = await run(CALLBACK_PROG);
     // apply(g)=42, applyWith(10,h)=(10+3)*2=26 → 68
@@ -112,49 +90,6 @@ export function test(): number {
 }
 `);
     expect(value).toBe(41);
-  });
-
-  it("the helpers.ts addBenchCard SHAPE no longer rejects with param-type-not-resolvable", () => {
-    // Mirrors the corpus function that owned the bucket's single instance:
-    // a `fn: () => number` param alongside non-closure params. The body here
-    // is Phase-1-claimable (unlike the real addBenchCard, whose DOM body is
-    // #2856's body-shape scope) — proving the PARAM gate specifically.
-    const reasons = selectorReasons(`
-function addBenchCard(title: string, desc: string, fn: () => number): number {
-  const v = fn();
-  return v;
-}
-export function test(): number {
-  const f = (): number => 9;
-  return addBenchCard("t", "d", f);
-}
-`);
-    expect(reasons.get("addBenchCard")).toBeUndefined();
-    expect([...reasons.values()]).not.toContain("param-type-not-resolvable");
-  });
-
-  it("inexpressible function types keep the honest rejection", () => {
-    // Non-primitive param type inside the signature → not expressible with
-    // the slice-3 closure surface → the enclosing function stays rejected
-    // with param-type-not-resolvable (NOT claimed, NOT crashed).
-    const reasons = selectorReasons(`
-function takesComplex(fn: (xs: number[]) => number): number {
-  return fn([1]);
-}
-export function test(): number { return takesComplex((xs: number[]): number => xs[0]); }
-`);
-    expect(reasons.get("takesComplex")).toBe("param-type-not-resolvable");
-  });
-
-  it("keeps a void-returning callback call rejected after its signature becomes expressible", () => {
-    const reasons = selectorReasons(`
-function each(fn: (a: number) => void): number {
-  fn(1);
-  return 0;
-}
-export function test(): number { return each((a: number): void => {}); }
-`);
-    expect(reasons.get("each")).toBe("call-graph-closure");
   });
 
   it("signature helper: expressible and inexpressible shapes", () => {

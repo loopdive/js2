@@ -25,8 +25,6 @@
 //                     digest check is then narrowed to its field by the per-field checks of its one statement
 // The exit code is 1 unless the program compiles without abort bodies and its run completes.
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
@@ -37,7 +35,7 @@ import {
   requiredPreparedAbortSites,
   requiredPreparedFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
-import { CORPUS_DIR, sourceTypeFor } from "./acorn-corpus.mjs";
+import { loadFeatureInputs } from "./acorn-corpus.mjs";
 import { generateDriver, locateFailingCheck, pinnedAcorn } from "./acorn-prepared-driver.mjs";
 
 /** The one option set every acorn compile on the Prepared path uses. */
@@ -57,14 +55,7 @@ export const BASE_INPUTS = Object.freeze([
 
 /** The corpus files, with the options `acorn-corpus.mjs` gives the oracle for each. */
 export function corpusInputs() {
-  return readdirSync(CORPUS_DIR)
-    .filter((file) => file.endsWith(".js"))
-    .sort()
-    .map((file) => ({
-      name: `corpus/${file}`,
-      source: readFileSync(join(CORPUS_DIR, file), "utf8"),
-      options: { ecmaVersion: 2025, sourceType: sourceTypeFor(file) },
-    }));
+  return loadFeatureInputs().map(({ name, src, opts }) => ({ name, source: src, options: opts }));
 }
 
 /** acorn's own dist file as an input: the self-parse, the acceptance input of #7684 M1. */

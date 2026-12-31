@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
+import { asBlockId, asValueId, type IrClosureSignature, type IrFuncRef, type IrFunction } from "../src/ir/nodes.js";
+import { createIrBindingId, type IrUnitId } from "../src/ir/identity.js";
 import {
-  asBlockId,
-  asValueId,
-  createIrBindingId,
   irCallableBindingKey,
   irImportFuncRef,
   irIntrinsicFuncRef,
@@ -14,13 +12,8 @@ import {
   irUnitCallableBindingId,
   irUnitFuncRef,
   sameIrCallableBinding,
-  verifyIrFunction,
-  type IrClosureSignature,
-  type IrFuncRef,
-  type IrFunction,
-  type IrUnitId,
-} from "../src/ir/index.js";
-import { IR_FORMAT_VERSION } from "../src/ir/contract.js";
+} from "../src/ir/callable-bindings.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3520-callable-binding");
@@ -139,9 +132,5 @@ describe("#3520 structural callable bindings", () => {
         "closure.new liftedFunc is missing required callable binding; legacy name-only refs are not valid IR",
       ]),
     );
-  });
-
-  it("retains callable bindings in the class-identity interchange revision", () => {
-    expect(IR_FORMAT_VERSION).toBe("5.6");
   });
 });

@@ -32,13 +32,13 @@ import {
   type IterationKind,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
-import { byIndexedFamily, lengthOfArrayLike, type IndexedFamily } from "./dynamic-array-like.js";
+import { byIndexedFamily, lengthOfArrayLike, objectFirst, type IndexedFamily } from "./dynamic-array-like.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { createStringIterator } from "./dynamic-string-iterators.js";
 import { branded, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { iteratorFromMethod, recordOf, selfIterator, type RecordRead } from "./dynamic-iterator-protocol.js";
 import { wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { keyPathReaches, unmodelledKeyPath } from "./unmodelled-keys.js";
+import { keyPathReaches } from "./unmodelled-keys.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -105,7 +105,7 @@ export function byIterableKind(
       ? iterate(kind)(r)
       : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => objectFirst(b, instr, value, r, arm, b.kinds.kindsOf(value));
 }
 
 /**
@@ -248,7 +248,10 @@ export const iteratorMethodOf = (
   arrayLike: Arm,
 ): Arm => {
   const iterate = (method: IrValueId): Arm => iterationByMethod(b, instr, object, kind, what, iterated, method);
-  return symbolMethodOf(b, instr, object, kind, what, "iterator", iterate, arrayLike);
+  const byMethod = symbolMethodOf(b, instr, object, kind, what, "iterator", iterate, arrayLike);
+  return isOrdinaryObject(kind) && b.program.arrayIterationIsRealms && holdsFamily(b.program, "array")
+    ? branded(b, object, REALM_BRAND.array, iterated("array"), byMethod)
+    : byMethod;
 };
 
 /** The generator families, whose objects walk through an identity-only object: the prototype the walk must reach, and the
@@ -299,12 +302,8 @@ export function symbolMethodOf(
         b.branch(none, absent, present(value), r, CARRIER),
       ];
     };
-  const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, name, key, value));
-  const modelled: Arm = (r) => {
-    const path = unmodelledKeyPath(b, instr, object, key, false);
-    const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@${name} the realm does not know`, s);
-    return [...path.instrs, b.branch(path.unmodelled, unknown, method, r, CARRIER)];
-  };
+  const unknown = `${what}: an object whose @@${name} the realm does not know`;
+  const modelled = byValue(wellKnownSymbolGet(b.memberAccess, instr, object, name, key, unknown));
   const inherited = (id: string) =>
     byValue((value) => {
       const prototype = b.fresh();

@@ -1,21 +1,21 @@
 # Octane harness (#874)
 
 Runs a DOM-free subset of [Octane v9](https://github.com/chromium/octane)
-on node (V8, the 1× reference) and on js2wasm's lanes, with Octane's own
+on node (V8, the 1× reference) and on js2 (lanes `ir`, `ir-linear` and `native`), with Octane's own
 reference constants and validation checks, so a js2 Richards score is directly
 comparable to published Octane numbers (e.g. NightMonkey, VMIL 2026: Richards
 AOT ~16.4k vs native JIT ~28k; Porffor passes only richards at 1470).
 
 ```bash
 pnpm run benchmark:octane:fetch        # pinned sources → .octane-cache/<commit>/, SHA256-verified
-pnpm run benchmark:octane              # all benches × node, gc, standalone, ir, linear, porffor
-pnpm run benchmark:octane -- --only richards,deltablue --lanes node,gc --timeout 300
+pnpm run benchmark:octane              # all benches × node, ir, ir-linear, native, porffor
+pnpm run benchmark:octane -- --only richards,deltablue --lanes node,ir --timeout 300
 pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report wrong-result
 ```
 
 Output: `benchmarks/results/octane-latest.json` + `octane-<timestamp>.json`
-(both gitignored). `pnpm run refresh:benchmarks:octane` runs the lanes `node`
-and `ir` and writes `benchmarks/results/octane.json`, the file the website shows;
+(both gitignored). `pnpm run refresh:benchmarks:octane` runs every lane but
+`porffor` and writes `benchmarks/results/octane.json`, the file the website shows;
 `benchmark-refresh.yml` does this on main (#9435), so do not commit it by hand.
 The merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
 
@@ -44,18 +44,17 @@ replaces (mandreel has 12). The last one counts in a script, but the driver is
 a module, where the second one is a SyntaxError.
 
 `run.mjs` spawns **one child process per (bench, lane)** with two wall-clock
-budgets: `--timeout` (compile + instantiate, default 900 s — box2d's standalone
-compile takes ~4.5 min on a loaded 4-vCPU box) and `--run-timeout` (the
+budgets: `--timeout` (compile + instantiate, default 900 s — mandreel
+compiles for minutes) and `--run-timeout` (the
 measured run after the worker reports it is ready, default 180 s). A killed
 worker becomes a `skipped` row whose `reason` names the phase:
 
 | lane | worker | how |
 | --- | --- | --- |
 | `node` | `worker-node.mjs` | driver as a plain script in a fresh node process; calibrates `reps` so one call ≥ 50 ms |
-| `gc` | `worker-js2.mjs` | `compile(src, { allowJs, skipSemanticDiagnostics, validate: false })` + `buildImports` |
-| `standalone` | `worker-js2.mjs` | `+ target: "standalone"`; a leaked host import is an `instantiate-error` |
-| `ir` | `worker-js2.mjs` | `target: "standalone"` through the Prepared whole-program front door (`src/test262/test262-prepared-entry.ts`, `wholeProgram: { kind: "prepared-program-required" }`) — the IR-only path test262's `TEST262_COMPILER_PATH=ir` measures. The driver is written as TypeScript with number signatures on its two exports, because only a typed export is host-callable on this path. The row records `irEmitted` (proof the binary is the Prepared emission) and `irAbortBodies` / `irAbortSample` (functions compiled to the run-time abort, with the refusal reason). Plain `compile()` from `src/index.ts` ignores `wholeProgram`, so this lane must not use it. |
-| `linear` | `worker-js2.mjs` | `+ target: "linear"` |
+| `ir` | `worker-js2.mjs` | `target: "standalone"` through the Prepared whole-program front door (`src/test262/test262-prepared-entry.ts`, `wholeProgram: { kind: "prepared-program-required" }`) — the IR-only path test262's `TEST262_COMPILER_PATH=ir` measures. The driver is written as TypeScript with number signatures on its two exports, because only a typed export is host-callable on this path. The row records `irEmitted` (proof the binary is the Prepared emission) and `irAbortBodies` / `irAbortSample` (functions compiled to the run-time abort, with the refusal reason). |
+| `ir-linear` | `worker-js2.mjs` | the same with `target: "linear"` |
+| `native` | `worker-native.mjs` | the module of `ir-linear` as an executable, as `js2 --native` builds it; needs `ir-linear` in the same run and clang. The program times itself |
 | `porffor` | `worker-porffor.mjs` | `$PORFFOR_DIR/porf` (default `/home/user/porffor`); `skipped` when absent |
 
 The node row's `reps` is passed to every other lane (identical work). Each row
@@ -76,7 +75,7 @@ for reproduction.
   JSON `methodology` field (fixed reps instead of a 1 s window, N=5, splay
   latency not measured, arithmetic mean over the two parts of crypto /
   earley-boyer).
-- **Cold** (`coldUs`, lane `ir` and its node reference): a fresh process per
+- **Cold** (`coldUs`, the js2 lanes and their node reference): a fresh process per
   sample, from the program in memory to the end of its first run
   (`benchmarks/cold/`). `minUsPerRun` is the warm time.
 - **Absolute numbers are instance-specific.** The JSON records `uptime` and
@@ -85,6 +84,35 @@ for reproduction.
   runs. Compare lanes within one run only.
 - A geomean is printed only over benches that pass on every lane that passes
   anything.
+
+## One-line changes through the ordinary CLI
+
+After `pnpm build` and `pnpm run benchmark:octane:fetch`, run
+`node benchmarks/octane/cli-pairs.mjs` to compare each control with a
+single edit. Add `--beside-linear` to build both memory models in one
+invocation. The command writes JSON to stdout and a summary to stderr.
+Use the same Node release for the compiler and for running the programs.
+Node 24.24.0 supports the required Wasm exception instructions by default.
+
+The runner removes only the suite registration from each pinned script.
+It calls DeltaBlue 2,000 times and runs NavierStokes for 100 frames,
+including its checksum at frame 15. One script publishes a function as
+`globalThis.program`. The other changes only the checksum call to
+`checkResult.call({}, solver.getDens())`. Both variants retain the
+original checks. The JavaScript reference runs as a classic script so
+the unbound call keeps its original receiver.
+
+The CLI receives `--target wasi -O` with mutable built-ins. Each build
+records elapsed time including CLI startup, the proof counts in the
+compiler report, and byte lengths and hashes. With `--beside-linear`,
+the build time covers both outputs. The proof counts describe the IR.
+Each pair runs six times per engine, reversing order on alternate rounds
+and starting a new process for each sample. `runMs` measures the whole
+script or WASI command after module compilation and initialization.
+`wallMs` includes the Node process. `slowdown` is the median of the six
+ratios of changed to control execution time. A failed check, missing
+output or failed process stops the run. These figures are separate from
+the website's calibrated Octane scores.
 
 ## Latest committed results
 

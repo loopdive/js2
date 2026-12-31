@@ -22,9 +22,7 @@
 //    pins the ANALYSIS that selects the representation, plus a compile smoke
 //    test, and leaves the end-to-end proof to the test262 lane.
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
 import { compile } from "../src/index.js";
-import { collectEvalMutableNames } from "../src/codegen/declarations/eval-reachable-object-shape.js";
 
 async function runStandalone(src: string): Promise<number> {
   const r = await compile(src, { target: "standalone" });
@@ -35,11 +33,6 @@ async function runStandalone(src: string): Promise<number> {
   // array with no host `toPrimitive`, so returning `o.p1` itself would throw
   // "Cannot convert object to primitive value" in the test, not in the module.
   return (instance.exports as { f: () => number }).f();
-}
-
-function namesIn(source: string): string[] {
-  const file = ts.createSourceFile("t.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  return [...collectEvalMutableNames(file as unknown as Parameters<typeof collectEvalMutableNames>[0])].sort();
 }
 
 describe("#4206 Tier-2 `with` binds the LIVE target, never a copy", () => {
@@ -85,34 +78,6 @@ describe("#4206 Tier-2 `with` binds the LIVE target, never a copy", () => {
 });
 
 describe("#4206 direct-eval mutable-name analysis", () => {
-  it("names a variable a literal-source eval can mutate", () => {
-    expect(namesIn(`var myObj = { p1: 'a' }; eval("with(myObj){p1='b'}");`)).toContain("myObj");
-  });
-
-  it("names a variable a literal-source eval can `delete` from", () => {
-    expect(namesIn(`var myObj = { p1: 'a' }; eval("with(myObj){del = delete p1}");`)).toContain("myObj");
-  });
-
-  it("does NOT name anything for a read-only eval source", () => {
-    // Nothing in the source can mutate, so the closed-struct fast path stays.
-    expect(namesIn(`var myObj = { p1: 'a' }; eval("myObj.p1 + 1");`)).toEqual([]);
-  });
-
-  it("does NOT name a variable that only appears inside a nested string", () => {
-    // The scanner tokenizes, so `"myObj"` is a string literal, not an identifier.
-    expect(namesIn(`var myObj = { p1: 'a' }; eval("var s = 'myObj'; s = 1;");`)).not.toContain("myObj");
-  });
-
-  it("declines a computed eval source rather than opening every literal", () => {
-    // Documented residual: an unknown source says nothing about which names it
-    // touches, so nothing is promoted.
-    expect(namesIn(`var myObj = { p1: 'a' }; var src = "with(myObj){p1=1}"; eval(src);`)).toEqual([]);
-  });
-
-  it("ignores a call to something merely NAMED like eval", () => {
-    expect(namesIn(`var myObj = {}; obj.eval("myObj = 1");`)).toEqual([]);
-  });
-
   it("still compiles a module whose literal is opened by an eval source", async () => {
     const r = await compile(
       `export function f(): any {

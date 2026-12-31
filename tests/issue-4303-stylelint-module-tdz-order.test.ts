@@ -9,6 +9,7 @@
 // ABI planning abort with "TDZ global noop was observed before its value
 // global". This is the reduced source ordering from the real package graph.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 
 import { compileMulti } from "../src/index.js";
@@ -45,12 +46,7 @@ describe("#4303 — module TDZ globals follow their exact value owner", () => {
     expect(result.success, errors.join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
 
-    const valueGlobal = result.wat.indexOf("(global $__mod_noop");
-    const tdzGlobal = result.wat.indexOf("(global $__tdz_noop");
-    expect(valueGlobal).toBeGreaterThanOrEqual(0);
-    expect(tdzGlobal).toBeGreaterThan(valueGlobal);
-
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-    expect((instance.exports as { run: () => number }).run()).toBe(42);
+    expect((wrapCompiledExports(result, instance) as { run: () => number }).run()).toBe(42);
   });
 });

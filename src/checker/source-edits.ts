@@ -44,12 +44,17 @@ export class SourceEdits {
     else this.byNode.set(keyOf(node), [edit]);
   }
 
+  /** The edits of `node`, in the order they apply. */
+  of(node: ts.Node): readonly Edit[] {
+    return this.byNode.get(keyOf(node)) ?? [];
+  }
+
   /** Edits `file`, a fresh parse of the text these edits were decided on. */
   apply(file: ts.SourceFile): void {
     const visit = (node: ts.Node): void => {
       forEachChild(node, visit);
       let current: ts.Node = node;
-      for (const edit of this.byNode.get(keyOf(node)) ?? []) {
+      for (const edit of this.of(node)) {
         current = applyEdit(current, edit);
         if (edit.kind === "type") this.types.add(current);
       }

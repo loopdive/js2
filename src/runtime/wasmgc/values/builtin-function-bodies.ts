@@ -8,11 +8,7 @@ import {
   CLOSURE_BAG_FIELD_IDX,
   CLOSURE_FUNC_FIELD_IDX,
 } from "./closure-layouts.js";
-import {
-  BUILTIN_FUNCTION_REALM_FIELD,
-  BUILTIN_FUNCTION_PROTOTYPE_FIELD,
-  BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
-} from "./builtin-function-layouts.js";
+import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_FUNCTION_INITIAL_NAME_FIELD } from "./builtin-function-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
@@ -23,7 +19,7 @@ import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND, realmMethodId } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 import { TABLE_WALK_LOCALS, tableWalkFrom, type GlobalObjectOperands } from "./global-key-bodies.js";
-import { localGet as get, globalGet } from "./emit-idioms.js";
+import { localGet as get, localSet as set, globalGet } from "./emit-idioms.js";
 
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
@@ -34,7 +30,8 @@ export interface BuiltinFunctionEntryOperands {
    */
   readonly metadataTypeIdx: number;
   readonly metadataId: number;
-  readonly liftedTypeIdx: number;
+  /** When realms are copied, the callee holds its own realm's wrapper. */
+  readonly homeCallType?: number;
   readonly singleton: number;
   readonly lifted: FuncHandle;
   readonly algorithm: FuncHandle;
@@ -79,6 +76,11 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly vectorArrayTypeIdx: number;
   /** (#8718) Where the realm holds the global object. */
   readonly globalObject?: GlobalObjectOperands;
+  /**
+   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
+   * of its stored keys.
+   */
+  readonly storedOwnKeys?: FuncHandle;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
@@ -96,6 +98,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly defineAccessorBody: FuncHandle;
   readonly defineAttributes: FuncHandle;
   readonly typeError: FuncHandle;
+  /** The runtime's own record of an error, which a realm without the Error family throws. */
+  readonly errorTypeIdx: number;
   readonly exceptionTag: number;
   readonly lengthKey: readonly NeutralInstr[];
   readonly nameKey: readonly NeutralInstr[];
@@ -269,45 +273,50 @@ export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): 
   },
 ];
 /** `then`, which takes an i32, after the test of the closure in `candidate` for each builtin metadata layout. */
+const metadataTypes = (d: Pick<BuiltinFunctionBodyOperands, "entries">) =>
+  new Set(d.entries.map((entry) => entry.metadataTypeIdx));
+
 const testBuiltinMetadata = (
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
   then: readonly NeutralInstr[],
 ): NeutralInstr[] =>
-  [...new Set(d.entries.map((entry) => entry.metadataTypeIdx))].flatMap((typeIdx): NeutralInstr[] => [
+  [...metadataTypes(d)].flatMap((typeIdx): NeutralInstr[] => [
     get(candidate),
     { op: "object.is", type: typeIdx },
     ...structuredClone(then),
   ]);
-/** After a closure-root proof, leave the current block for any builtin metadata layout,
- * including unauthenticated carriers. Only the fallthrough is a source closure. */
-export function branchOnBuiltinMetadata(
+/** After a closure-root proof, leave the current block where `then`, which runs for a builtin carrier, answers 1. */
+export function branchOnBuiltinWhere(
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
-): NeutralInstr[] {
-  return testBuiltinMetadata(d, candidate, [{ op: "br_if", depth: 0 }]);
-}
-/** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
-export function branchOnForgedBuiltin(
-  d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
-  candidate: number,
+  then: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return testBuiltinMetadata(d, candidate, [
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [get(candidate), { op: "value.from_object" }, call(d.match), { op: "i32.eqz" }, { op: "br_if", depth: 1 }],
-    },
+    { op: "if", blockType: { kind: "empty" }, then: [...then, { op: "br_if", depth: 1 }] },
   ]);
 }
-/** The immutable metadata id selects a bucket, never an ordinal. Keep the
- * complete identity check and original order even for colliding ids. Limit
- * branch depth independently of catalog size and the range of sparse ids. */
+/** Whether the builtin carrier in `candidate` is not an entry's own singleton. */
+export const isForgedBuiltin = (d: Pick<BuiltinFunctionBodyOperands, "match">, candidate: number): NeutralInstr[] => [
+  get(candidate),
+  { op: "value.from_object" },
+  call(d.match),
+  { op: "i32.eqz" },
+];
+/** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
+export const branchOnForgedBuiltin = (
+  d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
+  candidate: number,
+): NeutralInstr[] => branchOnBuiltinWhere(d, candidate, isForgedBuiltin(d, candidate));
+/** The immutable metadata id selects a bucket, never an ordinal: only the
+ * entry's own singleton has it, which proves the type, the id, the realm and
+ * the code at once, as none of them changes. Limit branch depth independently
+ * of catalog size and the range of sparse ids. */
 function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] {
   const size = 2 ** Math.min(6, Math.ceil(Math.log2(Math.max(1, d.entries.length))));
   const buckets = Array.from({ length: size }, (): NeutralInstr[] => []);
   const select: NeutralInstr[] = [];
-  for (const typeIdx of new Set(d.entries.map((entry) => entry.metadataTypeIdx))) {
+  for (const typeIdx of metadataTypes(d)) {
     select.push(
       get(1),
       { op: "object.is", type: typeIdx },
@@ -332,39 +341,12 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
     { op: "br_table", targets: buckets.map((_, i) => i), defaultDepth: size },
   ];
   for (const [index, entry] of d.entries.entries()) {
-    const checks: NeutralInstr[] = [
-      get(1),
-      { op: "object.is", type: entry.typeIdx },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          get(1),
-          { op: "object.as", type: entry.typeIdx },
-          { op: "record.get", type: entry.typeIdx, field: BFN_ID_FIELD_IDX },
-          { op: "i32.const", value: entry.metadataId },
-          { op: "i32.eq" },
-          get(1),
-          { op: "object.as", type: entry.typeIdx },
-          { op: "record.get", type: entry.typeIdx, field: BUILTIN_FUNCTION_REALM_FIELD },
-          globalGet(d.realm),
-          { op: "object.same" },
-          { op: "i32.and" },
-          get(1),
-          { op: "object.as", type: entry.typeIdx },
-          globalGet(entry.singleton),
-          { op: "object.same" },
-          { op: "i32.and" },
-          get(1),
-          { op: "object.as", type: entry.typeIdx },
-          { op: "record.get", type: entry.typeIdx, field: CLOSURE_FUNC_FIELD_IDX },
-          { op: "object.is", type: entry.liftedTypeIdx },
-          { op: "i32.and" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: index + 1 }, { op: "return" }] },
-        ],
-      },
-    ];
-    buckets[entry.metadataId & (size - 1)]!.push(...checks);
+    buckets[entry.metadataId & (size - 1)]!.push(
+      get(2),
+      globalGet(entry.singleton),
+      { op: "object.same" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: index + 1 }, { op: "return" }] },
+    );
   }
   for (const bucket of buckets) {
     code = [
@@ -376,6 +358,34 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
   }
   return [{ op: "block", blockType: { kind: "empty" }, body: code }];
 }
+const candidateLocal = (): LocalDef => ({ name: "candidate", type: { kind: "anyref" } });
+const returnZero = (): NeutralInstr[] => [{ op: "i32.const", value: 0 }, { op: "return" }];
+
+/** The common input of the ordinal and source-layout tests, saved in the first local after parameter zero. */
+function requireClosure(d: BuiltinFunctionBodyOperands, miss: NeutralInstr[]): NeutralInstr[] {
+  return [
+    ...ensureBuiltinRealm(d),
+    get(0),
+    { op: "value.to_object" },
+    { op: "local.tee", index: 1 },
+    { op: "object.is", type: d.rootTypeIdx },
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: miss },
+  ];
+}
+
+/** All metadata layouts fail the source test, regardless of which realm owns the singleton. */
+export function buildSourceClosureLayoutDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
+  return {
+    locals: [candidateLocal()],
+    body: [
+      ...requireClosure(d, returnZero()),
+      ...testBuiltinMetadata(d, 1, [{ op: "if", blockType: { kind: "empty" }, then: returnZero() }]),
+      { op: "i32.const", value: 1 },
+    ],
+  };
+}
+
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
@@ -384,15 +394,12 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] 
  */
 export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
   return {
-    locals: [{ name: "candidate", type: { kind: "anyref" } }],
+    locals: [candidateLocal(), { name: "closure", type: { kind: "ref_null", typeIdx: d.rootTypeIdx } }],
     body: [
-      ...ensureBuiltinRealm(d),
-      get(0),
-      { op: "value.to_object" },
-      { op: "local.tee", index: 1 },
-      { op: "object.is", type: d.rootTypeIdx },
-      { op: "i32.eqz" },
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ...requireClosure(d, returnZero()),
+      get(1),
+      { op: "object.as", type: d.rootTypeIdx },
+      set(2),
       ...dispatchBuiltinOrdinal(d),
       { op: "i32.const", value: 0 },
     ],
@@ -644,6 +651,7 @@ export function buildBuiltinFunctionAlgorithmDefinition(
             : [{ op: "unreachable" }];
   return { locals: [], body };
 }
+/** An ordinal selects an algorithm, but only the function object selects its home realm (#8781). */
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
   return {
     locals: [{ name: "ordinal", type: { kind: "i32" } }],
@@ -658,16 +666,19 @@ export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperand
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [
-            ...builtinRoot(d),
-            get(1),
-            get(2),
-            ...builtinRoot(d),
-            { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
-            { op: "object.as", type: entry.liftedTypeIdx },
-            { op: "function.call", type: entry.liftedTypeIdx },
-            { op: "return" },
-          ],
+          then:
+            entry.homeCallType === undefined
+              ? [get(1), get(2), call(entry.algorithm), { op: "return" }]
+              : [
+                  ...builtinRoot(d),
+                  get(1),
+                  get(2),
+                  ...builtinRoot(d),
+                  { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
+                  { op: "object.as", type: entry.homeCallType },
+                  { op: "function.call", type: entry.homeCallType },
+                  { op: "return" },
+                ],
         },
       ]),
       ...builtinFailure(d),
@@ -760,19 +771,71 @@ export function buildBuiltinFunctionSlotDefinition(
           { op: "if", blockType: { kind: "empty" }, then: [...ensureBuiltinRealm(d), get(0), { op: "return" }] },
         ]
       : [];
-  const body: NeutralInstr[] = [
-    ...ordinaryBag,
-    get(0),
-    call(d.match),
-    { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: builtinFailure(d) },
-  ];
-  body.push(...builtinRoot(d), {
-    op: "record.get",
-    type: d.rootTypeIdx,
-    field: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
-  });
-  return { locals: [], body };
+  // The root test proves a source closure unless the value carries builtin metadata.
+  // A metadata carrier still needs the realm's exact singleton check.
+  return {
+    locals: [candidateLocal()],
+    body: [
+      ...ordinaryBag,
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...requireClosure(d, [{ op: "br", depth: 1 }]),
+          ...branchOnForgedBuiltin(d, 1),
+          get(1),
+          { op: "object.as", type: d.rootTypeIdx },
+          {
+            op: "record.get",
+            type: d.rootTypeIdx,
+            field: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
+          },
+          { op: "return" },
+        ],
+      },
+      ...builtinFailure(d),
+    ],
+  };
+}
+
+/** The ids of the accessors `RegExp["$&"]`, `$+`, `` $` `` and `$'`, whose names a NativeFunction text cannot spell. */
+const PUNCTUATED_ACCESSOR = /\$[&+`']%$/;
+
+/**
+ * `js.object.built-in-name(value)`: the `initialName` of a built-in function, null for any other value and for a
+ * {@link PUNCTUATED_ACCESSOR}.
+ */
+export function buildBuiltInNameDefinition(
+  d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">,
+  initialName: FuncHandle,
+): BuiltinFunctionDefinition {
+  const ordinal = 1;
+  const without = d.entries.flatMap(({ id }, index) => (PUNCTUATED_ACCESSOR.test(id) ? [index + 1] : []));
+  return {
+    locals: [{ name: "ordinal", type: { kind: "i32" } }],
+    body: [
+      get(0),
+      call(d.match),
+      { op: "local.tee", index: ordinal },
+      // A built-in's ordinal is from 1 to the last before a source closure's; 0 is no function.
+      { op: "i32.const", value: 1 },
+      { op: "i32.sub" },
+      { op: "i32.const", value: sourceClosureOrdinal(d) - 1 },
+      { op: "i32.lt_u" },
+      ...without.flatMap((value): NeutralInstr[] => [
+        get(ordinal),
+        { op: "i32.const", value },
+        { op: "i32.ne" },
+        { op: "i32.and" },
+      ]),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "externref" } },
+        then: [get(0), call(initialName)],
+        else: [{ op: "value.null" }],
+      },
+    ],
+  };
 }
 
 /** match authenticates the receiver and returns its entry ordinal, then one branch selects its layout. */

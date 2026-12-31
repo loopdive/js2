@@ -21,7 +21,7 @@ import {
   NATIVE_STR_FIELD_LEN,
   type NativeStringLayout,
 } from "./string-layouts.js";
-import { copyFlat } from "./string-unit-copy.js";
+import { copyFlat, flatOr } from "./string-unit-copy.js";
 
 function flattenConsBody(
   layout: NativeStringLayout,
@@ -248,10 +248,10 @@ export function buildStringCopyTreeDefinition(
     ],
   };
 }
-/** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
-export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): NeutralInstr[] {
+/** The flat string of param `index`, a primitive string carried as `externref`: what a realm string adapter reads. */
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle, index = 0): NeutralInstr[] {
   return [
-    { op: "local.get", index: 0 },
+    { op: "local.get", index },
     { op: "value.to_object" },
     { op: "object.as", type: anyStrTypeIdx },
     { op: "call", funcIdx: flatten },
@@ -289,27 +289,11 @@ function returnKeptUnits({ consStrTypeIdx, nativeStrTypeIdx, anyStrTypeIdx }: Na
 }
 
 /** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
-function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): NeutralInstr[] {
-  const typeIdx = layout.nativeStrTypeIdx;
-  return [
-    { op: "local.get", index: 0 },
-    { op: "object.is", type: typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref", typeIdx } },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "object.as", type: typeIdx },
-      ],
-      else: [...returnKeptUnits(layout), ...nonFlat],
-    },
-  ];
-}
-
 export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): NeutralFunction {
   return {
     locals: [],
-    body: flattenEntryBody(layout, [
+    body: flatOr(0, layout.nativeStrTypeIdx, [
+      ...returnKeptUnits(layout),
       { op: "local.get", index: 0 },
       { op: "call", funcIdx: nonFlat, keptByArgument: true },
     ]),
@@ -355,13 +339,4 @@ export function buildStringFlattenNonFlatDefinition(
     ],
     body,
   };
-}
-
-/** The direct backend uses the original single-function definition. */
-export function buildStringFlattenDefinition(
-  layout: NativeStringLayout,
-  resources: StringFlattenResources,
-): NeutralFunction {
-  const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
-  return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
 }

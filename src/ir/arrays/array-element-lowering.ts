@@ -10,12 +10,8 @@ import { MAX_ARRAY_INDEX_EXCLUSIVE } from "../../shared/array-index-key.js";
 import { incrementedByOne } from "../../shared/binding-writes.js";
 import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 
-import { isCanonI32Lowerable, makePlannedI32Probe, planI32Slots, type IsPromotedI32 } from "../analysis/i32-slots.js";
-import {
-  EmptyArrayElementInference,
-  inferEmptyArrayElementTypes,
-  type ExactInt32Proof,
-} from "./array-element-inference.js";
+import { isCanonI32Lowerable, makePlannedI32Probe, type IsPromotedI32 } from "../analysis/i32-slots.js";
+import { EmptyArrayElementInference, type ExactInt32Proof } from "./array-element-inference.js";
 import { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
@@ -287,23 +283,6 @@ export function plannedExactInt32Proof(
   if (slots === undefined) return undefined;
   const promoted = makePlannedI32Probe(slots);
   return (expression: ts.Expression): boolean => isCanonI32Lowerable(expression, promoted);
-}
-
-/** Plan i32 slots and array element inference from the same exact-int32 facts. */
-export function planI32ArrayElements(
-  fn: Parameters<typeof planI32Slots>[0],
-  mutatedLets: ReadonlySet<string>,
-  isGenerator: boolean,
-  oracle?: Parameters<typeof inferEmptyArrayElementTypes>[1],
-): {
-  readonly i32Slots: ReadonlySet<ts.VariableDeclaration> | undefined;
-  readonly emptyArrayInference: EmptyArrayElementInference;
-} {
-  const i32Slots = isGenerator ? undefined : planI32Slots(fn, mutatedLets);
-  return {
-    i32Slots,
-    emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
-  };
 }
 
 /**

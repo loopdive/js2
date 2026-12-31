@@ -12,19 +12,23 @@
 //
 // Behind a branch, its condition bounds the slots that it compared.
 
-import {
-  forEachNestedBuffer,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrInstrBufferGet,
-  type IrInstrCall,
-  type IrInstrGlobalGet,
-  type IrInstrIf,
-  type IrInstrSelect,
-  type IrValueId,
+import { IR_CLOSURE_ARGUMENTS_LENGTH } from "../core/closure-invocation-callables.js";
+import { observedBound } from "./observed-bound.js";
+import { INSTRUCTION_KINDS } from "../core/instruction-fields.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import type {
+  IrFunction,
+  IrInstr,
+  IrInstrBinary,
+  IrInstrBufferGet,
+  IrInstrCall,
+  IrInstrGlobalGet,
+  IrInstrIntrinsic,
+  IrInstrUnary,
+  IrValueId,
 } from "../core/nodes.js";
-import { asVal } from "../core/types.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { CheckedMagnitudes } from "./checked-magnitudes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import {
   int32Range,
@@ -36,33 +40,58 @@ import {
   type IntegerRange,
   type NumberRange,
 } from "./integer-range.js";
-import { binaryRange, HOLDS, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
+import { rememberedByFunction } from "./function-answers.js";
+import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
 import { numberChoiceOf } from "./number-choices.js";
-import { quotientOf, roundedQuotientOf, signedRemainderOf, type RoundedQuotient } from "./integer-divisions.js";
-import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { isQuotient, roundedQuotientOf, signedRemainderOf } from "./integer-divisions.js";
+import { computeSlotSsa, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
+import { ByValue } from "./by-value.js";
+import { Held, Kind, Op } from "../packed/codes.js";
+import { NONE } from "../packed/packed-function.js";
+import { definitionsIn, type Definitions } from "../packed/definitions.js";
 import type { SlotTest } from "./slot-tests.js";
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
 /** The instruction defining each value of a function, in the order in which they get their values. */
-export function definitionsOf(fn: IrFunction): IrDefinitions {
-  const defs = new Map<IrValueId, IrInstr>();
-  const walk = (buffer: readonly IrInstr[]): void => {
-    for (const instr of buffer) {
-      forEachNestedBuffer(instr, walk);
-      if (instr.result !== null) defs.set(instr.result, instr);
-    }
-  };
-  for (const { instrs } of fn.blocks) walk(instrs);
+export const definitionsOf = rememberedByFunction((fn): IrDefinitions => {
+  const definitions = definitionsIn(fn);
+  const defs = new ByValue<IrInstr>(definitions.range);
+  for (const value of definitions.order as Iterable<IrValueId>) defs.set(value, definitions.get(value)!);
   return defs;
-}
+});
+
+const testedSlotSsaOf = rememberedByFunction((fn) => computeSlotSsa(fn, definitionsIn(fn)));
 
 /** Where a slot gets a range of its own. */
 type SlotPlace = SlotMerge | SlotGuard;
 
-const isPlace = (def: SlotDef | IrInstr): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
+const isPlace = (def: SlotDef): def is SlotPlace => def.kind === "merge" || def.kind === "guarded";
+
+/** 1 for a kind whose range rests on others, on a slot, or on what the program holds. */
+const RESTS_ON_OTHERS = new Uint8Array(INSTRUCTION_KINDS.length);
+for (const kind of [
+  "buffer.get",
+  "global.get",
+  "call",
+  "unary",
+  "binary",
+  "intrinsic",
+  "if",
+  "select",
+  "slot.read",
+] as const)
+  RESTS_ON_OTHERS[Kind[kind]] = 1;
+
+/** The constants that have a range. */
+const NUMBERS: ReadonlySet<number> = new Set([Held.i32, Held.i64, Held.f64]);
+
+type Rounding = "f64.floor" | "f64.trunc";
+
+const isLoopMerge = (place: SlotPlace): place is SlotMerge & { readonly loop: IrLoop } =>
+  place.kind === "merge" && place.loop !== undefined;
 
 /** A variable that another one is added to needs the bound of that one first, which may take a round of its own. */
 const NARROWING_ROUNDS = 4;
@@ -78,40 +107,55 @@ export interface ProgramPlaces {
 
 /** The ranges of the values of one function. */
 export class IntegerRanges {
-  readonly defs: IrDefinitions;
+  readonly defs: Definitions;
   private readonly parameters: ReadonlyMap<IrValueId, number>;
   private readonly reaching: SlotSsa["reaching"];
+  private readonly checked: CheckedMagnitudes;
   /** A value that is not in it has not been reached: it never runs, or its round is still to come. */
-  private readonly values = new Map<IrValueId, Found>();
+  private readonly values: (Found | undefined)[];
   private readonly places = new Map<SlotPlace, RangeJoin>();
-  /** What a round goes through: each value and each place behind what flows to it, but for the way back of a loop. */
-  private readonly steps: (IrInstr | SlotPlace)[] = [];
+  /** The same places, in the order in which they were added. */
+  private readonly placeList: SlotPlace[] = [];
+  /**
+   * What a round goes through: each value and each place behind what flows to it, but for the way back of a loop. A place
+   * is `~index` in `placeList`.
+   */
+  private readonly steps: number[] = [];
+  /** The first step that a way back flows to. Those in front of it have their ranges after one round. */
+  private readonly firstOfLoops: number;
 
   constructor(
     fn: IrFunction,
     private readonly program: ProgramPlaces,
   ) {
-    this.defs = definitionsOf(fn);
+    this.defs = definitionsIn(fn);
     this.parameters = new Map(fn.params.map(({ value }, index) => [value, index]));
-    this.reaching = slotSsaOf(fn, this.defs)?.reaching ?? new Map();
-    for (const [value, def] of this.defs) {
-      this.addPlaces(this.reaching.get(value));
-      this.steps.push(def);
+    this.reaching = testedSlotSsaOf(fn)?.reaching ?? new Map();
+    this.values = new Array<Found | undefined>(this.defs.range).fill(undefined);
+    for (const value of this.defs.order as Iterable<IrValueId>) {
+      const kind = this.defs.kindOf(value);
+      if (kind === Kind["slot.read"]) this.addPlaces(this.reaching.get(value));
+      if (RESTS_ON_OTHERS[kind]) this.steps.push(value);
+      else this.values[value] = this.rangeByItself(value, kind);
     }
-    // The map grows while it is walked.
-    for (const place of this.places.keys()) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
+    this.checked = new CheckedMagnitudes(fn, this.defs, this.reaching, (value) => this.rangeOf(value));
+    // The list grows while it is walked.
+    for (const place of this.placeList) if (place.kind === "merge") place.inputs.forEach(this.addPlaces, this);
+    const ofLoop = this.steps.findIndex((step) => step < 0 && isLoopMerge(this.placeList[~step]!));
+    this.firstOfLoops = ofLoop < 0 ? this.steps.length : ofLoop;
   }
 
   /** Adds what the ranges found so far let through, until nothing new comes. */
   grow(): void {
-    while (this.runRound());
+    for (let from = 0; this.runRound(from); from = this.firstOfLoops);
+    if (preparedValidationEnabled() && this.runRound(0)) throw new Error("value ranges: a step reads a later one");
   }
 
   /** Takes back some of what the widening of a merge added too much, once nothing grows any more. */
   narrow(): void {
     const headers = new Map<IrLoop, SlotMerge[]>();
-    for (const place of this.places.keys()) {
-      if (place.kind !== "merge" || !place.loop) continue;
+    for (const place of this.placeList) {
+      if (!isLoopMerge(place)) continue;
       const ofLoop = headers.get(place.loop);
       if (ofLoop) ofLoop.push(place);
       else headers.set(place.loop, [place]);
@@ -124,12 +168,19 @@ export class IntegerRanges {
       rangeOfDef: (def) => withoutNaN(this.arriving(def)),
       answersOf: (branch) => this.answersOf(branch),
     };
-    for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
+    let from = 0;
+    for (let round = 0; round < NARROWING_ROUNDS && this.runRound(from, new LoopGrowth(known)); round++)
+      from = this.firstOfLoops;
   }
 
   /** The integers `value` can be, or `undefined` when it may be anything else. */
   rangeOf(value: IrValueId): IntegerRange | undefined {
     return withoutNaN(this.found(value));
+  }
+
+  /** Whether nothing tells `-0` from 0 in `value`, so that a range with 0 may stand for both. */
+  areZerosAlike(value: IrValueId): boolean {
+    return this.program.areZerosAlike(value);
   }
 
   /** The integers `value` can be beside NaN, or `undefined` when it may be anything else. */
@@ -144,8 +195,9 @@ export class IntegerRanges {
   }
 
   /** The values that a branch can answer. */
-  private answersOf({ cond, thenValue, elseValue }: IrInstrIf): readonly IrValueId[] {
-    const taken = [elseValue, thenValue][this.constantOf(cond) ?? -1];
+  private answersOf(branch: IrValueId): readonly IrValueId[] {
+    const [thenValue, elseValue] = [this.defs.operandOf(branch, 1), this.defs.operandOf(branch, 2)];
+    const taken = [elseValue, thenValue][this.constantOf(this.defs.operandOf(branch, 0)) ?? -1];
     return taken === undefined ? [thenValue, elseValue] : [taken];
   }
 
@@ -161,21 +213,26 @@ export class IntegerRanges {
       waiting.pop();
       if (!isNew(next)) continue;
       this.places.set(next, new RangeJoin());
-      this.steps.push(next);
+      this.steps.push(~this.placeList.length);
+      this.placeList.push(next);
     }
   }
 
-  /** One that narrows is told what the loops can add up to. Answers whether a range changed. */
-  private runRound(growth?: LoopGrowth): boolean {
+  /**
+   * Goes through the steps from the one at `from` on. One that narrows is told what the loops can add up to. Answers whether
+   * a range changed.
+   */
+  private runRound(from: number, growth?: LoopGrowth): boolean {
     let changed = false;
-    for (const step of this.steps) {
-      if (isPlace(step)) {
-        if (this.updatePlace(step, growth)) changed = true;
+    for (let index = from; index < this.steps.length; index++) {
+      const step = this.steps[index]!;
+      if (step < 0) {
+        if (this.updatePlace(this.placeList[~step]!, growth)) changed = true;
         continue;
       }
-      const next = this.rangeOfDefinition(step);
-      if (next === undefined || isSameRange(this.values.get(step.result!), next)) continue;
-      this.values.set(step.result!, next);
+      const next = this.rangeOfDefinition(step as IrValueId);
+      if (next === undefined || isSameRange(this.values[step], next)) continue;
+      this.values[step] = next;
       changed = true;
     }
     return changed;
@@ -202,114 +259,149 @@ export class IntegerRanges {
 
   /** What `value` can be, or `undefined` as long as it has not been reached. */
   found(value: IrValueId): Found | undefined {
-    if (this.defs.has(value)) return this.values.get(value);
+    if (this.defs.kindOf(value) !== NONE) return this.values[value];
     const parameter = this.parameters.get(value);
     return parameter === undefined ? null : this.program.parameter(parameter);
   }
 
-  private rangeOfDefinition(def: IrInstr): Found | undefined {
-    const { areZerosAlike } = this.program;
-    switch (def.kind) {
-      case "const": {
-        if (def.value.kind !== "i32" && def.value.kind !== "f64" && def.value.kind !== "i64") return null;
-        const value = Number(def.value.value);
-        if (Number.isNaN(value)) return ONLY_NAN;
-        const isNegativeZero = Object.is(value, -0) && !areZerosAlike(def.result!);
-        return Number.isInteger(value) && !isNegativeZero ? rangeBetween(value, value) : null;
-      }
-      case "vec.len":
-      case "string.len":
-        return { min: 0, max: I32_MAX };
-      case "buffer.get":
-      case "global.get":
-        return this.program.stored(def);
-      case "call":
-        return this.program.result(def);
-      case "unary": {
-        const quotient = roundedQuotientOf(def, this.defs);
-        if (quotient) return this.rangeOfQuotient(quotient, areZerosAlike(def.result!));
-        const operand = this.found(def.rand);
-        if (operand === undefined) return undefined;
-        return unaryRange(def.op, operand ?? undefined, areZerosAlike(def.result!)) ?? null;
-      }
-      case "binary": {
-        const left = this.found(def.lhs);
-        const right = this.found(def.rhs);
-        if (left === undefined || right === undefined) return undefined;
-        if (this.isExactTest(def, withoutNaN(right))) return HOLDS;
-        const zerosAreAlike = areZerosAlike(def.result!);
-        // The remainder has the sign of its dividend, but for its zeros.
-        if (zerosAreAlike && signedRemainderOf(def, this.defs)) return left;
-        const cutQuotient = this.rangeOfCutQuotient(def);
-        if (cutQuotient) return cutQuotient;
-        const [lhs, rhs] = [left ?? this.addendOf(def, "lhs"), right ?? this.addendOf(def, "rhs")];
-        return binaryRange(def, lhs, rhs, zerosAreAlike) ?? null;
-      }
-      case "intrinsic": {
-        const operands = def.args.map((arg) => this.found(arg));
-        if (operands.includes(undefined)) return undefined;
-        return intrinsicRange(def.id, operands.map(withoutNaN)) ?? null;
-      }
-      case "if":
-        // Which arm runs is not known yet, and one that never does would stay in the range.
-        if (this.found(def.cond) === undefined) return undefined;
-        return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
-      case "select":
-        return this.rangeOfSelect(def);
-      case "slot.read":
-        return this.rangeOfRead(def.result!);
-      default:
-        return null;
+  /** The range of a value that rests on no other. */
+  private rangeByItself(value: IrValueId, kind: number): Found {
+    if (kind === Kind["vec.len"] || kind === Kind["string.len"]) return { min: 0, max: I32_MAX };
+    if (!NUMBERS.has(this.defs.constantIn(value))) return null;
+    if (observedBound) {
+      const instr = this.defs.get(value);
+      if (instr?.kind === "const" && instr.value === observedBound.literal) return observedBound.range;
     }
+    const number = this.defs.constantOf(value);
+    if (Number.isNaN(number)) return ONLY_NAN;
+    const isNegativeZero = Object.is(number, -0) && !this.areZerosAlike(value);
+    return Number.isInteger(number) && !isNegativeZero ? rangeBetween(number, number) : null;
+  }
+
+  private rangeOfDefinition(value: IrValueId): Found | undefined {
+    const { defs, program } = this;
+    switch (defs.kindOf(value)) {
+      case Kind["buffer.get"]:
+      case Kind["global.get"]:
+        return program.stored(defs.get(value) as IrInstrBufferGet | IrInstrGlobalGet);
+      case Kind.call: {
+        const call = defs.get(value) as IrInstrCall;
+        // The frame publishes an i32 count, widened to f64 on entry. A loop
+        // over it needs no second copy to check whether the bound is finite.
+        return calledIntrinsic(call) === IR_CLOSURE_ARGUMENTS_LENGTH ? INT32 : program.result(call);
+      }
+      case Kind.unary:
+        return this.rangeOfUnary(value);
+      case Kind.binary:
+        return this.rangeOfBinary(value);
+      case Kind.intrinsic: {
+        const { id, args } = defs.get(value) as IrInstrIntrinsic;
+        const operands = args.map((arg) => this.found(arg));
+        if (operands.includes(undefined)) return undefined;
+        return intrinsicRange(id, operands.map(withoutNaN)) ?? null;
+      }
+      case Kind.if:
+        // Which arm runs is not known yet, and one that never does would stay in the range.
+        if (this.found(defs.operandOf(value, 0)) === undefined) return undefined;
+        return unionOfFound(this.answersOf(value).map((answer) => this.found(answer)));
+      case Kind.select:
+        return this.rangeOfSelect(value);
+      default:
+        return this.rangeOfRead(value);
+    }
+  }
+
+  private rangeOfUnary(value: IrValueId): Found | undefined {
+    const { defs } = this;
+    const areZerosAlike = this.areZerosAlike(value);
+    const { op, rand } = defs.get(value) as IrInstrUnary;
+    const quotient = roundedQuotientOf(value, defs);
+    if (quotient !== undefined) return this.rangeOfQuotient(op as Rounding, quotient, areZerosAlike);
+    const operand = this.found(rand);
+    if (operand === undefined) return undefined;
+    return unaryRange(op, operand ?? undefined, areZerosAlike) ?? null;
+  }
+
+  private rangeOfBinary(value: IrValueId): Found | undefined {
+    const { defs } = this;
+    const [lhs, rhs] = [defs.operandOf(value, 0), defs.operandOf(value, 1)];
+    const [left, right] = [this.found(lhs), this.found(rhs)];
+    if (left === undefined || right === undefined) return undefined;
+    if (this.isExactTest(value, lhs, rhs)) return HOLDS;
+    const zerosAreAlike = this.areZerosAlike(value);
+    // The remainder has the sign of its dividend, but for its zeros.
+    if (zerosAreAlike && signedRemainderOf(value, defs) !== undefined) return left;
+    const cutQuotient = this.rangeOfCutQuotient(value);
+    if (cutQuotient) return cutQuotient;
+    return (
+      binaryRange(
+        defs.get(value) as IrInstrBinary,
+        left ?? this.addendOf(value, 0),
+        right ?? this.addendOf(value, 1),
+        zerosAreAlike,
+      ) ?? null
+    );
   }
 
   /**
    * (#9479) The integers that an operand adds which may be `-0`, a constant or a product with a zero: `-0` adds nothing. A
    * sum with an integer is `-0` in no case, and neither is a difference from one.
    */
-  private addendOf(user: IrInstrBinary, side: "lhs" | "rhs"): IntegerRange | undefined {
-    const isAddend = user.op === "f64.add" || (user.op === "f64.sub" && side === "rhs");
-    if (!isAddend || !this.rangeOf(side === "lhs" ? user.rhs : user.lhs)) return undefined;
-    const def = this.defs.get(user[side]);
-    if (def?.kind === "const" && def.value.kind === "f64" && Object.is(def.value.value, -0)) return { min: 0, max: 0 };
-    if (def?.kind !== "binary" || def.op !== "f64.mul") return undefined;
-    const [left, right] = [this.rangeOf(def.lhs), this.rangeOf(def.rhs)];
+  private addendOf(user: IrValueId, side: 0 | 1): IntegerRange | undefined {
+    const { defs } = this;
+    const operator = defs.operationOf(user);
+    const isAddend = operator === Op["f64.add"] || (operator === Op["f64.sub"] && side === 1);
+    if (!isAddend || !this.rangeOf(defs.operandOf(user, 1 - side))) return undefined;
+    const addend = defs.operandOf(user, side);
+    if (defs.constantIn(addend) === Held.f64 && Object.is(defs.constantOf(addend), -0)) return { min: 0, max: 0 };
+    if (defs.operationOf(addend) !== Op["f64.mul"]) return undefined;
+    const [left, right] = [this.rangeOf(defs.operandOf(addend, 0)), this.rangeOf(defs.operandOf(addend, 1))];
     return left && right && multiplyRanges(left, right);
   }
 
   /** A choice that a magnitude or an extreme became has the range of that one. An i32 one past int32 wraps. */
-  private rangeOfSelect(select: IrInstrSelect): Found | undefined {
-    const [whenTrue, whenFalse] = [this.found(select.whenTrue), this.found(select.whenFalse)];
+  private rangeOfSelect(select: IrValueId): Found | undefined {
+    const { defs } = this;
+    const [whenTrue, whenFalse] = [this.found(defs.operandOf(select, 1)), this.found(defs.operandOf(select, 2))];
     const either = unionOfFound([whenTrue, whenFalse]);
-    const choice = numberChoiceOf(select, this.defs);
+    const choice = numberChoiceOf(select, defs);
     if (!choice || whenTrue === undefined || whenFalse === undefined) return either;
     const range =
       choice.kind === "extreme"
         ? intrinsicRange(choice.id, [whenTrue, whenFalse].map(withoutNaN))
         : unaryRange("f64.abs", whenTrue ?? undefined, true);
-    return (asVal(select.resultType!)?.kind === "i32" ? int32Range(withoutNaN(range)) : range) ?? either;
+    const held = defs.heldIn(select);
+    const isWord = held === Held.i32 || held === Held.truth;
+    return (isWord ? int32Range(withoutNaN(range)) : range) ?? either;
   }
 
-  private rangeOfQuotient({ rounding, lhs, rhs }: RoundedQuotient, areZerosAlike: boolean): Found | undefined {
-    const [left, right] = [this.found(lhs), this.found(rhs)];
+  /** `quotient`, a division, as `rounding` leaves it. */
+  private rangeOfQuotient(rounding: Rounding, quotient: IrValueId, areZerosAlike: boolean): Found | undefined {
+    const { defs } = this;
+    const [left, right] = [this.found(defs.operandOf(quotient, 0)), this.found(defs.operandOf(quotient, 1))];
     if (left === undefined || right === undefined) return undefined;
     return quotientRange(rounding, withoutNaN(left), withoutNaN(right), areZerosAlike) ?? null;
   }
 
   /** `a / b | 0` cuts off the fraction too, as long as the quotient is an int32. */
-  private rangeOfCutQuotient({ op, lhs, rhs }: IrInstrBinary): IntegerRange | undefined {
-    const quotient = op === "js.bitor" && this.constantOf(rhs) === 0 ? quotientOf(lhs, this.defs) : undefined;
-    return quotient && int32Range(withoutNaN(this.rangeOfQuotient({ ...quotient, rounding: "f64.trunc" }, true)));
+  private rangeOfCutQuotient(value: IrValueId): IntegerRange | undefined {
+    const { defs } = this;
+    if (defs.operationOf(value) !== Op["js.bitor"] || this.constantOf(defs.operandOf(value, 1)) !== 0) return undefined;
+    const quotient = defs.operandOf(value, 0);
+    return !isQuotient(quotient, defs)
+      ? undefined
+      : int32Range(withoutNaN(this.rangeOfQuotient("f64.trunc", quotient, true)));
   }
 
   /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */
-  private isExactTest({ op, lhs, rhs }: IrInstrBinary, tested: IntegerRange | undefined): boolean {
-    const whole = this.defs.get(lhs);
-    if (!tested || op !== "f64.eq" || whole?.kind !== "unary") return false;
-    if (whole.op === "f64.trunc") return whole.rand === rhs;
-    if (whole.op !== "f64.convert_i32_s" || !int32Range(tested)) return false;
-    const converted = this.defs.get(whole.rand);
-    return converted?.kind === "unary" && converted.op === "i32.trunc_sat_f64_s" && converted.rand === rhs;
+  private isExactTest(value: IrValueId, whole: IrValueId, tested: IrValueId): boolean {
+    const { defs } = this;
+    if (defs.operationOf(value) !== Op["f64.eq"]) return false;
+    const range = this.rangeOf(tested);
+    if (!range) return false;
+    if (defs.operandUnder(Op["f64.trunc"], whole) === tested) return true;
+    const word = int32Range(range) && defs.operandUnder(Op["f64.convert_i32_s"], whole);
+    return word !== undefined && defs.operandUnder(Op["i32.trunc_sat_f64_s"], word) === tested;
   }
 
   private rangeOfRead(read: IrValueId): Found | undefined {
@@ -338,15 +430,22 @@ export class IntegerRanges {
     return passing.min <= passing.max ? rangeBetween(passing.min, passing.max) : undefined;
   }
 
-  /** The farthest the bound of a test can be on the way `direction`. A constant one may be a fraction. */
-  private limitOf({ bound, power, excludesNaN }: SlotTest, direction: 1 | -1): number | undefined {
+  /**
+   * The farthest the bound of a test can be on the way `direction`. It may be a fraction where the bound is a constant,
+   * or where a branch in front of the test has checked it.
+   */
+  private limitOf({ comparison, bound, power, excludesNaN }: SlotTest, direction: 1 | -1): number | undefined {
     const found = this.numbersOf(bound);
     const range = found && excludesNaN ? integersOf(found) : withoutNaN(found);
     // A square that is bounded from above bounds the slot on both ways.
-    if (range) return direction > 0 || power === 2 ? range.max : range.min;
-    const def = this.defs.get(bound);
-    if (def?.kind !== "const" || def.value.kind !== "f64" || !Number.isFinite(def.value.value)) return undefined;
-    return def.value.value;
+    const isUpper = direction > 0 || power === 2;
+    if (range) return isUpper ? range.max : range.min;
+    if (this.defs.kindOf(bound) === Kind.const) {
+      const constant = this.defs.constantIn(bound) === Held.f64 ? this.defs.constantOf(bound) : NaN;
+      return Number.isFinite(constant) ? constant : undefined;
+    }
+    const magnitude = this.checked.at(comparison, bound);
+    return magnitude === undefined || isUpper ? magnitude : -magnitude;
   }
 }
 

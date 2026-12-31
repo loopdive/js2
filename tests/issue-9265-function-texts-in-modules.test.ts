@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9265) A literal `Function(…)` in programs whose sources are all Modules by their goal, against Node.
-import { describe, expect, it } from "vitest";
-import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { describe, it } from "vitest";
+import { modulesAgreeWithNode } from "./helpers/prepared-module-agreement.js";
 
 const GLOBAL = `const root = Function("return this;")();`;
 
@@ -31,6 +31,9 @@ const PROGRAMS: Record<string, { "entry.mjs": string; [module: string]: string }
     "entry.mjs": `${GLOBAL} root.key = 1; var out = String(delete root.key) + typeof key;
       globalThis.Function = () => () => "mine"; out += Function("return 1")();`,
   },
+  "a direct eval, whose text is strict code of the module": {
+    "entry.mjs": `const seen = 1; var out = String(eval("seen + 1")) + eval("(function () { return this === undefined; })()");`,
+  },
   "a declaration of the module is no name of the text": {
     "entry.mjs": `const hidden = 1; var out = Function("return typeof hidden")() + Function("a", "return a + 1")(2);`,
   },
@@ -38,8 +41,4 @@ const PROGRAMS: Record<string, { "entry.mjs": string; [module: string]: string }
 
 describe("#9265 Function texts in modules", () => {
   it.each(Object.entries(PROGRAMS))("%s", async (_what, files) => modulesAgreeWithNode(files));
-
-  it("keeps the refusal of a direct eval, whose text would be strict code of the module", async () => {
-    expect(await modulesRefusal({ "entry.mjs": `eval("1");` })).toContain("eval statement has no eval provider");
-  });
 });

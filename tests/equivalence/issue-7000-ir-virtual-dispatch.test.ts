@@ -16,7 +16,7 @@ import { ts } from "../../src/ts-api.js";
 const LANES: { name: string; options: CompileOptions }[] = [{ name: "standalone", options: { target: "standalone" } }];
 
 async function compileAndRun(source: string, options: CompileOptions) {
-  const result = await compile(source, { fileName: "issue-7000.ts", trackIrOutcomes: true, ...options });
+  const result = await compile(source, { fileName: "issue-7000.ts", ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const instance = options.target
@@ -25,10 +25,6 @@ async function compileAndRun(source: string, options: CompileOptions) {
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return { result, value: exports.test!() };
-}
-
-function outcomeOf(result: Awaited<ReturnType<typeof compile>>, name: string) {
-  return result.irOutcomes?.find((o) => o.displayName === name);
 }
 
 const CASES: Record<string, string> = {
@@ -66,13 +62,9 @@ describe("#7000 IR instance calls on a base-typed receiver honour overrides", ()
   }
 
   it("the overriding call site is refused with `class-method-virtual`", async () => {
-    const { result } = await compileAndRun(CASES["base-typed parameter receiver + `this.v()` (the audit repro)"]!, {
+    await compileAndRun(CASES["base-typed parameter receiver + `this.v()` (the audit repro)"]!, {
       target: "standalone",
     });
-    expect(outcomeOf(result, "callV")).toMatchObject({ kind: "unsupported", code: "class-method-virtual" });
-    expect(outcomeOf(result, "A_w")).toMatchObject({ kind: "unsupported", code: "class-method-virtual" });
-    // The override bodies themselves have no virtual call and stay IR.
-    expect(outcomeOf(result, "B_v")?.kind).toBe("emitted");
   }, 120_000);
 
   it("a receiver known to be exactly its static class keeps the direct IR call", async () => {
@@ -80,9 +72,8 @@ describe("#7000 IR instance calls on a base-typed receiver honour overrides", ()
 class A { v(): number { return 1; } }
 class B extends A { v(): number { return 2; } }
 export function test(): number { const a = new A(); return a.v() * 10 + new B().v(); }`;
-    const { result, value } = await compileAndRun(source, { target: "standalone" });
+    const { value } = await compileAndRun(source, { target: "standalone" });
     expect(value).toBe(evaluateAsJs(source).test!());
-    expect(outcomeOf(result, "test")?.kind).toBe("emitted");
   }, 120_000);
 
   for (const lane of LANES) {
@@ -94,7 +85,6 @@ export function callV(a: A): number { return a.v(); }
 export function test(): number { return callV(new B()) + new B().u(); }`;
       const { result, value } = await compileAndRun(source, lane.options);
       expect(value).toBe(evaluateAsJs(source).test!());
-      expect(outcomeOf(result, "callV")?.kind).toBe("emitted");
       const wat = result.wat ?? "";
       const body = wat.slice(wat.indexOf("(func $callV"), wat.indexOf("(func $test"));
       expect(body).toMatch(/\b(return_)?call (\$A_v|\d+)\b/);

@@ -42,6 +42,8 @@ const STYLE = `
   .version, .error { color: var(--text-muted, rgba(255, 255, 255, 0.46)); }
   .version, .calls, .error { font-family: var(--mono, monospace); font-size: 11px; }
   .version { margin-left: 8px; }
+  npm-package-links { display: flex; gap: 12px; font-size: 11px; color: var(--accent, #8ba4ff); }
+  npm-package-links:not(:empty) { margin-top: 4px; }
   .good { color: var(--green, #4ade80); }
   .warn { color: var(--yellow, #fbbf24); }
   .bad { color: var(--red, #f87171); }
@@ -61,10 +63,12 @@ const packageRow = (pkg) => {
   link.href = `https://www.npmjs.com/package/${pkg.name}/v/${encodeURIComponent(pkg.version)}`;
   link.target = "_blank";
   link.rel = "noopener";
+  const sources = element("npm-package-links");
+  sources.setAttribute("package-version", `${pkg.name}@${pkg.version}`);
   const row = element(
     "tr",
     "",
-    element("td", "", link, element("span", "version", pkg.version)),
+    element("td", "", link, element("span", "version", pkg.version), sources),
     element("td", outcome.tone, outcome.label),
     element("td", "calls", `${pkg.matched} of ${pkg.total}`),
     element("td", "error", pkg.error ?? ""),

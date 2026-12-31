@@ -94,7 +94,8 @@ describe("#9140 which patterns may need the linear search", () => {
       skipSemanticDiagnostics: true,
     });
     expect(errors.filter(({ severity }) => severity === "error")).toEqual([]);
-    expect(wat).toContain("$__regex_run");
+    expect(wat).toContain("$__regex_search_0");
+    expect(wat!.includes("$__regex_run")).toBe(false);
     expect(wat!.includes("$__regex_search_linear")).toBe(held);
   });
 });

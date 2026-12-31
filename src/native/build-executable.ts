@@ -2,90 +2,483 @@
 //
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { moduleToLlvm } from "./module-to-llvm.js";
-import { MAIN_C, RUNTIME_C } from "./runtime-c.js";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { SHARED_BYTES } from "../shared/contracts/shared-bytes.js";
+import {
+  type LlvmObjects,
+  NativeBuildError,
+  isClangDriver,
+  madeFor,
+  PROGRAM_SUFFIX,
+  run,
+  selectClang,
+} from "./clang.js";
+
+import {
+  type NativeProfile,
+  type Train,
+  linkWithProfile,
+  profileConflict,
+  trainingStages,
+} from "./execution-profile.js";
+import { programFiles } from "./program-units.js";
+import { compileRuntime } from "./compile-runtime.js";
+import { type NativeObjectStore, llvmObjectStore } from "./llvm-objects.js";
+import { type NativeEntries, moduleToLlvm, translateModule } from "./module-to-llvm.js";
+import { MAIN_C, RUNTIME_C, THREADED_RUNTIME_C } from "./runtime-c.js";
+import { ATOMIC_WAIT_C, SHARED_BYTES_C, SHARED_BYTES_PREFIX } from "./shared-bytes-c.js";
+import { sharedBytesModule } from "./shared-bytes-module.js";
+import { threadWaitC } from "./thread-wait-c.js";
+import { compileTasks, profileLinker, type ProfileObjects } from "./compile-tasks.js";
+import { type DriverAnswer, machineFlags, nativeLevel, objectFlags, nativeToolchain } from "./clang.js";
+import type { BodyTranslation } from "./command-bodies.js";
+import type { NativeCallWeight } from "./trained-imports.js";
+import { nativeObjects } from "./object-store.js";
+import { HAS_THREADS_C, nativeThreads } from "./threads-c.js";
 import { WASI_RUNTIME_C } from "./wasi-c.js";
+import { WASI_THREADS_C } from "./wasi-threads-c.js";
+import { WEBGPU_RUNTIME_C } from "./webgpu-c.js";
 
-/** The first release that reads LLVM text with pointers that have no type of their own. */
-const OLDEST_CLANG = 15;
-const NAMES = ["clang", "cc", ...Array.from({ length: 10 }, (_, i) => `clang-${OLDEST_CLANG + 9 - i}`)];
+const WINDOWS_LIBRARIES = ["-lbcrypt", "-lshell32"];
+/** As much stack as Linux and macOS give, where Windows has 1 MB. */
+const WINDOWS_STACK = 8 * 1024 * 1024;
 
-/** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
-const FLAGS = ["-O3", "-w", "-ffp-contract=off"];
-/** Names the processor whose instructions a program may use. */
-const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
+/** What the linker needs behind the files on the system that clang names. No program keeps the names of functions. */
+export function linkFlags(system: string): string[] {
+  // The mathematics library is part of the C library on Windows and of the system on macOS.
+  if (system.includes("windows-msvc")) return [...WINDOWS_LIBRARIES, `-Wl,/STACK:${WINDOWS_STACK}`];
+  if (system.includes("windows")) return [...WINDOWS_LIBRARIES, `-Wl,--stack,${WINDOWS_STACK}`, "-static", "-s"];
+  if (system.includes("apple")) return ["-lm"];
+  // Only where the program calls it, 0.3 MB of memory otherwise.
+  return ["-Wl,--as-needed", "-lm", "-s"];
+}
 
-/** Leaves the names of functions out; Apple's linker has no such option. */
-const STRIP = process.platform === "darwin" ? [] : ["-s"];
-
-export class NativeBuildError extends Error {
-  override readonly name = "NativeBuildError";
+interface NativeResult {
+  readonly compiler: string;
+  readonly warnings?: string;
 }
 
 export interface NativeOptions {
+  /** Native code defaults to clang -O3. Development builds skip the optimizer. */
+  readonly optimize?: boolean;
+  /** The CLI can keep the objects of the LLVM translation units. C headers and link inputs stay live. */
+  readonly objects?: NativeObjectStore;
+  /** Run an instrumented executable on representative inputs. Return raw LLVM profiles in the temporary folder. */
+  readonly train?: Train;
+  /** Collect counters at run time or use a previously merged profile. */
+  readonly profile?: NativeProfile;
+  /** Opt-in limit on LLVM body text for automatic training. Larger bodies compile once at -O0. */
+  readonly maxTrainingBodyBytes?: number;
+  /** Earlier LLVM call-graph weights. Only automatic training with a body budget can use these. */
+  readonly callWeights?: readonly NativeCallWeight[];
   /** clang's name of the processor. Without it the program is made for the one it is built on. */
   readonly cpu?: string;
   readonly compiler?: string;
+  /** The folder of a release of wgpu-native, with `include` and `lib`, for a program that uses WebGPU. */
+  readonly webgpu?: string;
+  readonly library?: NativeLibrary;
 }
 
-/** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
+/** Functions that a program imports and this machine's code answers. */
+export interface NativeLibrary {
+  /** The module that they are imported from: `js2_<module>_<name>` is the function in C, which gets the memory first. */
+  readonly module: string;
+  /** Files and options for clang. */
+  readonly link: readonly string[];
+}
+
+/** The part in C that starts the module, and the exports it calls. */
+export interface ProgramMain {
+  readonly text: string;
+  readonly entries: NativeEntries;
+}
+
+const COMMAND: ProgramMain = { text: MAIN_C, entries: { names: ["_start"] } };
+
+/** What clang needs to join the graphics library. The program looks for it beside itself, then where it was built. */
+function webgpuFlags(folder: string, system: string): string[] {
+  if (system.includes("windows"))
+    throw new NativeBuildError("native programs with WebGPU can be built on Linux and macOS, not on Windows yet");
+  const isApple = system.includes("apple");
+  const library = `libwgpu_native.${isApple ? "dylib" : "so"}`;
+  const [include, lib] = [resolve(folder, "include"), resolve(folder, "lib")];
+  if (!existsSync(join(lib, library)) || !existsSync(include))
+    throw new NativeBuildError(
+      `${folder} does not hold include and lib/${library}: name the unpacked release of wgpu-native for this machine`,
+    );
+  const beside = isApple ? "@executable_path" : "$ORIGIN";
+  return [`-I${include}`, `-L${lib}`, "-lwgpu_native", ...[beside, lib].map((path) => `-Wl,-rpath,${path}`)];
+}
+
+/** The module behind the shared buffers of a program, with functions that the program and C can call. */
+const sharedBytesToLlvm = (system: string): string =>
+  moduleToLlvm(sharedBytesModule(), { names: Object.keys(SHARED_BYTES), prefix: SHARED_BYTES_PREFIX }, system);
+
+/** The files that make up the program for the system that clang names, by their names. */
+export const nativeSources = (...args: Parameters<typeof programParts>): Record<string, string> =>
+  programParts(...args).sources;
+
+function programParts(
+  binary: Uint8Array,
+  system: string,
+  main: ProgramMain = COMMAND,
+  {
+    webgpu,
+    library,
+    train,
+    profile,
+    maxTrainingBodyBytes,
+    callWeights,
+  }: Pick<NativeOptions, "webgpu" | "library" | "train" | "profile" | "maxTrainingBodyBytes" | "callWeights"> = {},
+  translate?: BodyTranslation,
+) {
+  const module = translateModule(binary, main.entries, system, library?.module, translate);
+  // Training bypasses the object cache. Let the optimizer see callers and callees
+  // together in both passes, subject to the same module size limit.
+  const layout =
+    train || profile || system.includes("windows") || webgpu || library || main !== COMMAND || module.workers
+      ? "whole"
+      : "incremental";
+  const modules = programFiles(module, layout, maxTrainingBodyBytes, train ? callWeights : undefined);
+  const uses = (symbol: string) => Object.values(modules).some((llvm) => llvm.includes(symbol));
+  const threaded = !!module.workers;
+  const forks = uses("@js2_ask_threads(");
+  if (threaded && forks) throw new NativeBuildError("cannot fork process workers in a program with WASI threads");
+  const threads = forks ? nativeThreads(binary, system) : undefined;
+  Object.assign(modules, threads?.modules);
+  const shares = threads !== undefined || uses(`@${SHARED_BYTES_PREFIX}`);
+  const direct = uses("declare i32 @js2_atomic_");
+  const waits = shares || direct;
+  if ((waits || threaded) && system.includes("windows"))
+    throw new NativeBuildError(
+      "native programs that share memory between threads can be built on Linux and macOS, not on Windows yet",
+    );
+  if (webgpu === undefined && uses("@js2_webgpu("))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
+  const sources: Record<string, string> = {
+    ...modules,
+    ...(module.workers === "guest" ? { "wasi-threads.c": WASI_THREADS_C } : {}),
+    ...(shares ? { "shared-bytes.ll": sharedBytesToLlvm(system) } : {}),
+    "runtime.c": [
+      ...(threads ? [HAS_THREADS_C] : []),
+      threaded ? THREADED_RUNTIME_C : RUNTIME_C,
+      WASI_RUNTIME_C,
+      ...(shares ? [SHARED_BYTES_C] : []),
+      ...(direct ? [threadWaitC(shares)] : []),
+      ...(waits ? [ATOMIC_WAIT_C] : []),
+      ...(threads ? [threads.host] : []),
+      ...(webgpu ? [WEBGPU_RUNTIME_C] : []),
+      main.text,
+    ].join("\n"),
+  };
+  return { sources, threaded };
+}
+
+/**
+ * Writes `binary`, which keeps its objects in linear memory, as a program for this machine. It is a WASI command unless
+ * `main` starts it in another way.
+ */
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  { cpu = "native", compiler: wanted = process.env.CC?.trim() }: NativeOptions = {},
-): { compiler: string } {
-  if (process.platform === "win32")
-    throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
-  if (existsSync(output) && statSync(output).isDirectory())
+  options: NativeOptions = {},
+  main = COMMAND,
+): NativeResult {
+  if (main !== COMMAND || !independent(binary, options)) return standardBuild(binary, output, options, main);
+  const build = executable(binary, output, options, main);
+  try {
+    const plan = build.objects();
+    if (plan) {
+      for (const task of plan.pending) {
+        run(build.compiler, task.args);
+        task.save();
+      }
+    }
+    return build.link(plan?.inputs(plan.runtime()));
+  } finally {
+    build.dispose();
+  }
+}
+
+/** Build the independent LLVM parts beside the runtime. Never link or remove the folder while clang is writing. */
+export async function buildCommand(
+  binary: Uint8Array,
+  output: string,
+  options: NativeOptions,
+  answer?: DriverAnswer,
+): Promise<NativeResult> {
+  // Reserve a processor for the runtime and the driver. On larger hosts
+  // schedule up to two waves of three inputs together, independent of how
+  // the command was partitioned or which of its objects were restored.
+  const available = availableParallelism();
+  const limit = Math.min(available - 1, 6, Math.max(3, Math.floor(available / 2)));
+  if (!independent(binary, options)) {
+    const build = prepare(binary, output, options, COMMAND);
+    try {
+      if (options.train || options.profile || !options.objects || options.library || !isClangDriver(build.compiler))
+        return build.link(build.inputs());
+      const runtime = build.runtime();
+      let files: string[];
+      try {
+        files = build.inputs(true);
+      } finally {
+        await runtime;
+      }
+      return build.link(files);
+    } finally {
+      build.clean();
+    }
+  }
+  if (!options.objects || limit < 1) return buildExecutable(binary, output, options);
+  const build = executable(binary, output, options, COMMAND, answer);
+  try {
+    const plan = build.objects();
+    if (!plan) return build.link();
+    const [runtime, compiled] = await Promise.allSettled([
+      Promise.resolve().then(plan.runtime),
+      compileTasks(build.compiler, plan.pending, limit),
+    ]);
+    if (compiled.status === "rejected") throw compiled.reason;
+    if (runtime.status === "rejected") throw runtime.reason;
+    return build.link(plan.inputs(runtime.value));
+  } finally {
+    build.dispose();
+  }
+}
+
+interface TrainingOptions extends Pick<NativeOptions, "cpu" | "compiler" | "callWeights"> {
+  readonly train: Train;
+  readonly maxTrainingBodyBytes: number;
+  readonly jobs: number;
+  /** Optional plain executable beside the trained result, built from exactly the same inputs. */
+  readonly control?: string;
+  /** Final profile-optimized LLVM objects in link order. Paths live until the callback settles. */
+  readonly onProfileObjects?: ProfileObjects;
+}
+
+/** Compile independent units concurrently in each pass of automatic training. */
+export async function buildTrainedExecutable(
+  binary: Uint8Array,
+  output: string,
+  options: TrainingOptions,
+  main: ProgramMain = COMMAND,
+) {
+  const { jobs, train, control } = options;
+  if (typeof train !== "function" || options.maxTrainingBodyBytes === undefined)
+    throw new NativeBuildError("parallel training requires a training callback and compiler budget");
+  if (!Number.isSafeInteger(jobs) || jobs < 1) throw new NativeBuildError("expected a positive clang job count");
+  if (control !== undefined) {
+    checkOutput(control);
+    if (
+      dirname(resolve(control)) !== dirname(resolve(output)) ||
+      basename(control).normalize().toLowerCase() === basename(output).normalize().toLowerCase()
+    )
+      throw new NativeBuildError("choose a separate control file beside the trained executable");
+  }
+  const build = prepare(binary, output, options, main);
+  const { compiler, chosen, folder, unfinished } = build;
+  const plain = unfinished + ".plain";
+  try {
+    if (!isClangDriver(compiler)) throw new NativeBuildError("parallel training requires a plain clang driver");
+    const link = profileLinker(
+      compiler,
+      build.flags,
+      build.inputs(),
+      build.linkFiles,
+      Math.min(jobs, availableParallelism()),
+    );
+    const stage = trainingStages(chosen, folder, train);
+    await link(stage.program, stage.generate);
+    const use = stage.collect();
+    let controlMs: number | undefined;
+    if (control !== undefined) {
+      const start = performance.now();
+      await link(plain, ["-w"]);
+      controlMs = performance.now() - start;
+    }
+    await link(unfinished, use, options.onProfileObjects);
+    if (control !== undefined) renameSync(plain, control);
+    renameSync(unfinished, output);
+    return { compiler, controlMs };
+  } finally {
+    build.clean();
+    rmSync(plain, { force: true });
+  }
+}
+
+// WASI workers need separate C sources and thread flags. An incidental match just uses the full driver.
+function independent(binary: Uint8Array, options: NativeOptions) {
+  return (
+    !options.train &&
+    !options.profile &&
+    options.maxTrainingBodyBytes === undefined &&
+    options.optimize !== false &&
+    !options.library &&
+    !options.webgpu &&
+    !Buffer.from(binary.buffer, binary.byteOffset, binary.length).includes("thread-spawn")
+  );
+}
+
+function standardBuild(binary: Uint8Array, output: string, options: NativeOptions = {}, main: ProgramMain = COMMAND) {
+  const build = prepare(binary, output, options, main);
+  try {
+    return build.link(build.inputs());
+  } finally {
+    build.clean();
+  }
+}
+
+function checkOutput(output: string) {
+  if (statSync(output, { throwIfNoEntry: false })?.isDirectory())
     throw new NativeBuildError(
       `the program cannot be written: ${output} is a directory. Choose another one with --out`,
     );
-  const compiler = findClang(wanted);
-  const text = moduleToLlvm(binary);
-  // Beside the result, so that it appears there finished or not at all.
+}
+
+function prepare(binary: Uint8Array, output: string, options: NativeOptions, main: ProgramMain) {
+  const {
+    cpu = "native",
+    compiler: wanted = process.env.CC?.trim(),
+    webgpu,
+    library,
+    objects,
+    train,
+    profile,
+    maxTrainingBodyBytes: budget,
+    optimize = true,
+  } = options;
+
+  if (profile && train) throw new NativeBuildError("choose either automatic training or a manual profile");
+  const conflict = profileConflict(profile, [output], optimize);
+  if (conflict) throw new NativeBuildError(conflict);
+  if (budget !== undefined && (!train || !optimize || !Number.isSafeInteger(budget) || budget <= 0))
+    throw new NativeBuildError("a positive compiler budget requires automatic training and optimization");
+  checkOutput(output);
+  const chosen = selectClang(wanted);
+  const { compiler } = chosen;
+  const system = madeFor(compiler);
+  const { sources: parts, threaded } = programParts(binary, system, main, options);
+  const flags = [
+    ...machineFlags(cpu, !train && profile?.kind !== "use"),
+    optimize ? "-O3" : "-O0",
+    ...(threaded ? ["-pthread"] : []),
+    ...(webgpu ? webgpuFlags(webgpu, system) : []),
+  ];
+  const tool = { ...chosen, flags: [...flags, "-c"] };
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
-  const unfinished = join(dirname(output), `.${process.pid}.js2-native`);
-  try {
-    const program = join(folder, "program.ll");
-    const runtime = join(folder, "runtime.c");
-    writeFileSync(program, text);
-    writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
-    const flags = [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
-    const [command, ...own] = compiler.split(/\s+/);
-    const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, "-lm", ...STRIP], {
-      encoding: "utf8",
-    });
-    if (run.error) throw new NativeBuildError(`cannot run ${compiler}: ${run.error.message}`);
-    if (run.status !== 0) throw new NativeBuildError(`${compiler} failed:\n${run.stderr.slice(0, 4000)}`);
-    renameSync(unfinished, output);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(unfinished, { force: true });
+  // Beside the result, so that it appears there finished or not at all.
+  const unfinished = join(dirname(output), "." + basename(folder));
+  const runtime = join(folder, "runtime.c");
+  function linkFiles(files: string[], path: string, extra: string[], log?: string) {
+    const args = [...flags, ...extra, ...files, ...(library?.link ?? []), "-o", path, ...linkFlags(system)];
+    return log ? run(compiler, args, log) : run(compiler, args);
   }
-  return { compiler };
+  return {
+    compiler,
+    chosen,
+    flags,
+    folder,
+    linkFiles,
+    unfinished,
+    runtime() {
+      return compileRuntime(tool, runtime, parts["runtime.c"]);
+    },
+    inputs(parallel = false) {
+      // Training and profile use both require the original LLVM and C sources.
+      const cache = !train && !profile && objects ? llvmObjectStore(objects, tool) : undefined;
+      return Object.entries(parts).map(([name, text]) => {
+        const source = join(folder, name);
+        if (parallel && source === runtime) return runtime + ".o";
+        if (budget !== undefined && name.startsWith("quick-")) {
+          // Link the identical object into the instrumented and the final program.
+          writeFileSync(source, text);
+          const object = source + ".o";
+          run(compiler, [...flags, "-O0", "-c", source, "-o", object]);
+          return object;
+        }
+        return nativeInput(source, name, text, cache);
+      });
+    },
+    link(files: string[]) {
+      const warnings = linkWithProfile(chosen, folder, unfinished, train, profile, (path, extra, log) =>
+        linkFiles(files, path, extra, log),
+      );
+      renameSync(unfinished, output);
+      return warnings ? { compiler, warnings } : { compiler };
+    },
+    clean() {
+      rmSync(folder, { recursive: true, force: true });
+      rmSync(unfinished, { force: true });
+    },
+  };
 }
 
-/** The major version of a clang; undefined for anything else, such as gcc. Apple's 14.0.3 is LLVM 15. */
-function clangVersion(compiler: string): number | undefined {
-  const [command, ...own] = compiler.split(/\s+/);
-  const { stdout } = spawnSync(command!, [...own, "--version"], { encoding: "utf8" });
-  const found = /(Apple )?clang version (\d+)\.(\d+)\.(\d+)/.exec(stdout ?? "");
-  if (!found) return undefined;
-  const [major, minor, patch] = found.slice(2).map(Number) as [number, number, number];
-  if (!found[1] || major > 14) return major;
-  return major === 14 && (minor > 0 || patch >= 3) ? 15 : major - 1;
+/** The runtime depends on system headers. Only LLVM files are self-contained. */
+function nativeInput(source: string, name: string, text: string, cache?: LlvmObjects): string {
+  if (!cache || !name.endsWith(".ll")) {
+    writeFileSync(source, text);
+    return source;
+  }
+  const object = source + ".o";
+  const kept = cache.read(text, name);
+  if (kept) writeFileSync(object, kept);
+  else {
+    writeFileSync(source, text);
+    run(cache.tool.compiler, [...cache.tool.flags, source, "-o", object]);
+    cache.write(text, name, readFileSync(object));
+  }
+  return object;
 }
-
-function findClang(wanted: string | undefined): string {
-  const fits = (compiler: string): boolean => (clangVersion(compiler) ?? 0) >= OLDEST_CLANG;
-  // CC often names gcc for other tools, which cannot read LLVM text.
-  const chosen = [...(wanted ? [wanted] : []), ...NAMES].find(fits);
-  if (chosen) return chosen;
-  throw new NativeBuildError(
-    `native programs need clang ${OLDEST_CLANG} or newer, and none was found. Install it (on Debian and Ubuntu: apt install clang, on macOS: xcode-select --install), or name one in the variable CC`,
+function executable(
+  binary: Uint8Array,
+  output: string,
+  { cpu = "native", compiler: wanted = process.env.CC?.trim(), webgpu, library, objects }: NativeOptions = {},
+  main: ProgramMain = COMMAND,
+  answer?: DriverAnswer,
+) {
+  checkOutput(output);
+  const { compiler, system, invocation } = nativeToolchain(
+    wanted,
+    cpu,
+    !!objects && main === COMMAND && !webgpu && !library,
+    answer,
   );
+  const sources = (translate?: BodyTranslation) => nativeSources(binary, system, main, { webgpu, library }, translate);
+  // Beside the result, so that it appears there finished or not at all.
+  // The macOS linker signs the file under its temporary name. Keep the process id out of the signature.
+  const folder = mkdtempSync(join(dirname(resolve(output)), ".js2-native-"));
+  const unfinished = join(folder, "program");
+  return {
+    compiler,
+    objects: () =>
+      objects && invocation
+        ? nativeObjects(
+            { compiler, invocation, flags: objectFlags(cpu), folder, store: objects, output },
+            binary,
+            sources,
+          )
+        : undefined,
+    link(compiled?: string[]) {
+      const flags = [nativeLevel, ...(webgpu ? webgpuFlags(webgpu, system) : [])];
+      const inputs =
+        compiled ??
+        Object.entries(sources()).map(([name, part]) => {
+          const path = join(folder, name);
+          writeFileSync(path, part);
+          return path;
+        });
+      inputs.push(...(library?.link ?? []));
+      runClang(compiler, [...flags, ...inputs, "-o", unfinished, ...linkFlags(system)], cpu);
+      renameSync(unfinished, output);
+      return { compiler };
+    },
+    dispose: () => rmSync(folder, { recursive: true, force: true }),
+  };
+}
+
+/** Runs `compiler` for the processor `cpu` with the flags that give the numbers of JavaScript. */
+export function runClang(compiler: string, args: readonly string[], cpu = "native"): void {
+  run(compiler, [...machineFlags(cpu), ...args]);
 }

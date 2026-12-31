@@ -7,6 +7,22 @@ import type { ShortCircuitOperator } from "../../control-flow/logical-select.js"
 import { ts as api } from "../../../ts-api.js";
 import type { AbstractObject } from "./objects.js";
 
+/** (#9864) The reasons of an open value that a report explains to the author of the program. */
+export const Reason = {
+  json: "what a JSON text holds",
+  unseenCaller: "value from outside the file",
+  unspelledKey: "built-in property under a key that is not spelled",
+  codeOfText: "what a text gives as code",
+  awaited: "awaited value",
+  caught: "error from outside the file",
+  caughtProperty: "property of an error that the engine throws",
+  made: "object that a function outside the file makes",
+  name: "global or imported name",
+  answer: "result of a function that the file does not create",
+  /** Some code may store in it; in honest code it holds the built-in all the same. */
+  writtenGlobal: "global name that the file writes",
+} as const;
+
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {
   readonly reason: string;
@@ -56,6 +72,8 @@ export const OBJECT = "Record<string, any>";
 export const ARRAY = "any[]";
 
 export const NONE: Known = { types: new Set() };
+/** No value can be there. */
+export const isNothing = ({ types, open }: Known): boolean => types.size === 0 && !open;
 export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
 /** A number that is certainly an int32 and not -0; it can stand next to "number", which covers it. */
@@ -173,3 +191,9 @@ export const PROTOTYPE_OWNERS: Readonly<Record<string, string>> = {
   bigint: "BigInt",
   symbol: "Symbol",
 };
+
+/** `value`, with what `initializer` gives in place of undefined. */
+export function orDefault(value: Known, initializer: () => Known): Known {
+  const given = keep(value, (type) => type !== "undefined");
+  return value.types.has("undefined") || value.open ? join(given, initializer()) : given;
+}

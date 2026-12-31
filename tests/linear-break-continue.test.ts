@@ -325,37 +325,36 @@ describe("linear ToBoolean(NaN) is false (#1937)", () => {
   });
 });
 
-describe("linear fail-loud on unsupported constructs (#1937)", () => {
-  // Each snippet exercises a construct the linear backend cannot lower. The
-  // contract: success:false with at least one located (line > 0) diagnostic —
-  // NOT a silently-invalid binary.
-  const unsupported: ReadonlyArray<readonly [string, string]> = [
-    ["throw", `export function f(): number { throw 1; }`],
-    ["dynamic typeof", `export function f(x: any): number { const t = typeof x; return 0; }`],
+describe("linear: throw, typeof, await and labels", () => {
+  const programs: ReadonlyArray<readonly [name: string, expected: number, source: string]> = [
+    [
+      "throw",
+      5,
+      `function f(): number { throw 1; }
+       export function test(): number { try { return f(); } catch (e) { return 5; } }`,
+    ],
+    [
+      "typeof of an any",
+      10,
+      `function f(x: any): number { return typeof x === "number" ? 1 : 0; }
+       export function test(): number { return f(1) * 10 + f("a"); }`,
+    ],
     [
       "await",
-      `export async function f(): Promise<number> { return await g(); }
-       async function g(): Promise<number> { return 1; }`,
+      1,
+      `let settled = 0;
+       async function g(): Promise<number> { return 1; }
+       async function f(): Promise<number> { return await g(); }
+       f().then((v) => { settled = v; });
+       export function test(): number { return settled; }`,
     ],
   ];
 
-  for (const [name, src] of unsupported) {
-    it(`fails loud: ${name}`, async () => {
-      const result = await compile(src, { target: "linear" });
-      expect(result.success, `expected ${name} to fail compilation`).toBe(false);
-      expect(result.errors.length).toBeGreaterThan(0);
-      // At least one diagnostic must carry a real source position (line > 0),
-      // proving we threaded getLineAndCharacterOfPosition rather than 0,0.
-      expect(
-        result.errors.some((e) => e.line > 0),
-        `expected a located diagnostic, got: ${result.errors.map((e) => `L${e.line}:${e.column}`).join(", ")}`,
-      ).toBe(true);
-    });
-  }
+  it.each(programs)("%s", async (_name, expected, source) => {
+    const e = await compileLinear(source);
+    expect(e.test()).toBe(expected);
+  });
 
-  // #2952 slice 3 — labeled break/continue moved OUT of the fail-loud list:
-  // the IR path now claims labeled loops and lowers `br.label` to core-Wasm
-  // `br` (backend-identical), so the linear target compiles AND runs them.
   it("labeled break now compiles and runs on linear (#2952 slice 3)", async () => {
     const e = await compileLinear(`export function f(): number { L: for (let i=0;i<2;i+=1) { break L; } return 1; }`);
     expect(e.f()).toBe(1);

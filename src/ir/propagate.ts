@@ -84,17 +84,12 @@
 import type { DtsEntrypointSeeds } from "../checker/dts-entrypoint-seeds.js";
 import { fnctorCtorParamTypesFlagEnabled } from "../derivation-flags.js";
 import { ts, forEachChild } from "../ts-api.js";
-import { buildIrUnitInventory, type IrSourceId, type IrUnitId } from "./identity.js";
-import {
-  buildIrLegacyUnitProjection,
-  buildIrPlanningIdentityContext,
-  type IrLegacyUnitProjection,
-  IrPlanningIdentityInvariantError,
-  type IrPlanningIdentityContext,
-} from "./planning-identity.js";
+import { type IrSourceId, type IrUnitId } from "./identity.js";
+import { IrPlanningIdentityInvariantError, type IrPlanningIdentityContext } from "./planning-identity.js";
 import { readEnv } from "../env.js";
 import { phase1PropertyName } from "../shared/property-key-fold.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./functions/function-body-shape.js";
+import { everyReturn, statementsThroughReturn } from "../shared/function-returns.js";
 import { parameterIsWritten } from "./numeric/lattice-param-facts.js";
 
 // ---------------------------------------------------------------------------
@@ -188,13 +183,6 @@ export interface TypeMapEntry {
 export type IrUnitTypeMap = ReadonlyMap<IrUnitId, TypeMapEntry>;
 
 /**
- * Temporary Commit-2 compatibility projection for still-name-keyed selector
- * and from-AST APIs. Semantic propagation is performed by
- * `buildIrUnitTypeMap`; this map is only a validated one-to-one view.
- */
-export type TypeMap = ReadonlyMap<string, TypeMapEntry>;
-
-/**
  * The narrow constructor evidence that may cross the propagation/selector
  * boundary for a function-style constructor.
  *
@@ -244,9 +232,6 @@ export type IrFnctorPropagationAdmissionResolver = (
   sourceId: IrSourceId,
   scope: ReadonlyMap<string, LatticeType>,
 ) => IrFnctorAdmission | undefined;
-
-/** Resolver used by selector shape checks. The closure owns source identity. */
-export type IrFnctorSelectionAdmissionResolver = (site: ts.NewExpression) => IrFnctorAdmission | undefined;
 
 /** Optional, opt-in propagation precision. No resolver means no fnctor facts. */
 export interface IrPropagationOptions {
@@ -438,7 +423,7 @@ export function buildIrUnitTypeMap(
           fnctorExtension,
         );
         // (#7106 S1c) An unannotated value-returning body that can FALL OUT
-        // (a tail `switch` without `default`, a guard `if`) also returns
+        // (a tail `switch` without `default`, a guard `if`, a bare `return`) also returns
         // `undefined`. The checker's seed hides that outside strictNullChecks
         // (`string | undefined` collapses to `string`), so the lattice said
         // `string` for assert.js's `formatIdentityFreeValue` while legacy
@@ -450,7 +435,7 @@ export function buildIrUnitTypeMap(
           ts.isFunctionDeclaration(fn) &&
           fn.type === undefined &&
           irFunctionBodyReturnsValue(fn.body) &&
-          !functionBodyAlwaysTerminates(fn.body)
+          !(functionBodyAlwaysTerminates(fn.body) && everyReturn(fn.body, (value) => value !== undefined))
         ) {
           newReturn = DYNAMIC;
         }
@@ -471,115 +456,6 @@ export function buildIrUnitTypeMap(
     out.set(unitId, { params: e.params, returnType: e.returnType });
   }
   return out;
-}
-
-/**
- * Explicit compatibility adapter for the current name-keyed selector seam.
- * Colliding labels are omitted rather than selecting a first/last entry.
- */
-export function buildLegacyProjectedTypeMap(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker | undefined,
-  identityContext: IrPlanningIdentityContext,
-): TypeMap {
-  const sourceFiles = [sourceFile];
-  return projectIrUnitTypeMapToLegacy(
-    sourceFiles,
-    buildIrUnitTypeMap(sourceFiles, checker, identityContext),
-    identityContext,
-  );
-}
-
-/**
- * @deprecated Local single-source compatibility overload. Production
- * multi-source planning must pass its authoritative context or call
- * `buildIrUnitTypeMap` directly.
- */
-export function buildTypeMap(sourceFile: ts.SourceFile, checker?: ts.TypeChecker): TypeMap;
-export function buildTypeMap(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker | undefined,
-  identityContext: IrPlanningIdentityContext,
-): TypeMap;
-export function buildTypeMap(
-  sourceFile: ts.SourceFile,
-  checker?: ts.TypeChecker,
-  identityContext?: IrPlanningIdentityContext,
-): TypeMap {
-  return buildLegacyProjectedTypeMap(
-    sourceFile,
-    checker,
-    identityContext ?? buildLocalIrPlanningIdentityContext(sourceFile, checker),
-  );
-}
-
-function buildLocalIrPlanningIdentityContext(
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker | undefined,
-): IrPlanningIdentityContext {
-  const inventory = buildIrUnitInventory(
-    [sourceFile],
-    checker ? { entrySource: sourceFile, checker } : { entrySource: sourceFile },
-  );
-  return buildIrPlanningIdentityContext(inventory);
-}
-
-export function projectIrUnitTypeMapToLegacy(
-  sourceFiles: readonly ts.SourceFile[],
-  structural: IrUnitTypeMap,
-  identityContext: IrPlanningIdentityContext,
-): TypeMap {
-  const functions = collectIndexedFunctionDeclarations(sourceFiles, identityContext);
-  const projection = buildPropagationLegacyProjection(functions);
-
-  const projected = new Map<string, TypeMapEntry>();
-  for (const info of functions) {
-    const pair = projection.getByUnitId(info.unitId);
-    if (!pair) continue;
-    const entry = structural.get(info.unitId);
-    if (entry) projected.set(pair.legacyName, entry);
-  }
-  return projected;
-}
-
-/**
- * Conservative partial inverse for the legacy evidence seam. Unknown names
- * and labels omitted by duplicate-name demotion do not create structural rows.
- */
-export function projectLegacyTypeMapToIrUnitsConservatively(
-  sourceFiles: readonly ts.SourceFile[],
-  projected: TypeMap,
-  identityContext: IrPlanningIdentityContext,
-): IrUnitTypeMap {
-  const functions = collectIndexedFunctionDeclarations(sourceFiles, identityContext);
-  const projection = buildPropagationLegacyProjection(functions);
-
-  const structural = new Map<IrUnitId, TypeMapEntry>();
-  for (const info of functions) {
-    const pair = projection.getByUnitId(info.unitId);
-    if (!pair) continue;
-    const entry = projected.get(pair.legacyName);
-    if (entry) structural.set(info.unitId, entry);
-  }
-  return structural;
-}
-
-function buildPropagationLegacyProjection(functions: readonly PropagationFunction[]): IrLegacyUnitProjection {
-  const counts = new Map<string, number>();
-  for (const info of functions) counts.set(info.displayName, (counts.get(info.displayName) ?? 0) + 1);
-  return buildIrLegacyUnitProjection(
-    functions
-      .filter((info) => counts.get(info.displayName) === 1)
-      .map((info) => ({ unitId: info.unitId, legacyName: info.displayName })),
-  );
-}
-
-/** Build the unique-label subset that the temporary name-keyed seam can represent. */
-export function buildConservativePropagationLegacyProjection(
-  sourceFiles: readonly ts.SourceFile[],
-  identityContext: IrPlanningIdentityContext,
-): IrLegacyUnitProjection {
-  return buildPropagationLegacyProjection(collectIndexedFunctionDeclarations(sourceFiles, identityContext));
 }
 
 // ---------------------------------------------------------------------------
@@ -1410,14 +1286,14 @@ function collectIndexedFunctionDeclarations(
     if (
       !declaration ||
       !ts.isFunctionDeclaration(declaration) ||
-      !declaration.name ||
       !declaration.body ||
       !ts.isSourceFile(declaration.parent) ||
       !selectedSources.has(declaration.parent)
     ) {
       continue;
     }
-    functions.push({ unitId: unit.id, displayName: declaration.name.text, declaration });
+    // The one without a name is a module's `export default function () {}`.
+    functions.push({ unitId: unit.id, displayName: declaration.name?.text ?? "default", declaration });
   }
   return functions;
 }
@@ -1523,7 +1399,7 @@ function walkBodyForReturns(
 
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
       const childScope = new Map(scope);
-      for (const s of node.statements) walk(s, childScope);
+      for (const s of statementsThroughReturn(node.statements)) walk(s, childScope);
       return;
     }
 
@@ -1560,10 +1436,7 @@ function walkBodyForReturns(
     forEachChild(node, (child) => walk(child, scope));
   };
 
-  const rootScope = new Map<string, LatticeType>(paramScope);
-  // Body of a FunctionDeclaration is a Block. Walk its statements in
-  // the root scope so param types are visible.
-  forEachChild(body, (child) => walk(child, rootScope));
+  walk(body, new Map(paramScope));
 }
 
 // ---------------------------------------------------------------------------
@@ -1642,61 +1515,3 @@ export function lowerTypeToIrType(t: LatticeType): import("./nodes.js").IrType |
       return null;
   }
 }
-
-/** Explicit name-keyed adapter retained only for the existing lattice-rule unit tests. */
-function inferLegacyExpressionForTests(
-  expr: ts.Expression,
-  scope: ReadonlyMap<string, LatticeType>,
-  entries: ReadonlyMap<string, { params: LatticeType[]; returnType: LatticeType }>,
-): LatticeType {
-  const structuralEntries = new Map<IrUnitId, { params: LatticeType[]; returnType: LatticeType }>();
-  for (const [legacyName, entry] of entries) structuralEntries.set(legacyName as IrUnitId, entry);
-  return inferExpr(expr, scope, structuralEntries, (identifier) => {
-    const legacyName = identifier.text as IrUnitId;
-    return structuralEntries.has(legacyName) ? legacyName : undefined;
-  });
-}
-
-// (#743) Shared propagation core for the flag-gated fnctor method-edge
-// satellite (src/legacy/ir-bridge/fnctor-method-edges.ts). The satellite runs a SECOND,
-// self-contained fixpoint over prototype/static methods and function-expression
-// constructors — a population this module's `collectIndexedFunctionDeclarations`
-// deliberately excludes — and reuses the exact lattice rules so the two
-// fixpoints cannot drift on operator/join semantics. Deliberately NOT widened
-// into `buildIrUnitTypeMap` itself: the main map feeds IR selection and the
-// legacy-parity seams, so any change to its entries shifts IR claims; the
-// satellite's facts feed only the fnctor field-slot consumer
-// (src/codegen/fnctor-ctor-param-types.ts) and therefore cannot cause
-// typeIdx-parity demotions. Rationale + measurements: plan/issues/743.
-export const _propagationCore = {
-  inferExpr,
-  walkBodyForReturns,
-  seedParamType,
-  seedReturnType,
-  join,
-  paramsEqual,
-  typesEqual,
-  UNKNOWN,
-  DYNAMIC,
-} as const;
-
-// Exported for tests — let them poke at the lattice without rebuilding
-// everything from scratch.
-export const _internals = {
-  join,
-  inferExpr: inferLegacyExpressionForTests,
-  tsTypeToLattice,
-  typeNodeToLattice,
-  makeUnion,
-  // #1126 Stage 1 — lattice atom constants for unit tests.
-  F64,
-  I32,
-  U32,
-  BOOL,
-  STRING,
-  UNKNOWN,
-  DYNAMIC,
-  // #1126 Stage 2 — flag accessor for tests so the per-rule producers
-  // can be exercised deterministically without touching `process.env`.
-  i32DomainEnabled,
-};

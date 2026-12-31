@@ -1,0 +1,21 @@
+# CPython's objects as a library
+
+`build.sh <work folder>` compiles the parts of CPython 3.14.6 that make and use objects to `third_party/cpython/objects.wasm`, and
+the integers alone to `integers.wasm`. It
+downloads CPython's source and the wasi-sdk into the work folder, needs `python3.14` on the PATH, and takes about a minute with 4 cores (2 seconds the second
+time). Why and what for: [ADR-0025](../../docs/adr/0025-cpython-objects-for-untyped-python.md).
+
+| File | |
+| --- | --- |
+| `sre.c` | source bridge for the staged regular expression matcher, built separately with [build-sre.mjs](build-sre.mjs) |
+| `objects.c` | the start of the library, and what compiled programs call beside CPython's own API |
+| `integers.c` | CPython's `longobject.c`, and the calculations with integers of any length that compiled programs call |
+| `alone.c` | what `integers.c` needs of CPython in `integers.wasm`: memory, exceptions and the text of digits |
+| `functions.c` | the built-in functions, without those that need the interpreter |
+| `replacements.c` | functions that take the place of CPython's, because theirs would bring in the interpreter, files or threads |
+| `exports.txt` | the functions that a program can call |
+| `undefined.txt` | what `longobject.c` mentions and no integer comes to: they are not in `integers.wasm` |
+| `absent.txt` | parts that no program needs: a reference to them is null |
+
+The file keeps its symbols and relocations, so that the compiler can take only what a program uses (`src/link/library.ts`).
+A function that is new in `exports.txt` can be called from `src/frontend/python/objects/` at once.

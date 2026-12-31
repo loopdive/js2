@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * #4439 — reflective `String.prototype.match` / `search` in `--target
- * standalone`, plus the dynamic-pattern refusal's move from CONSTRUCTION to
- * first USE.
+ * standalone`, plus what a dynamic pattern outside the engine does.
  *
  * Three defects, three groups below:
  *
@@ -18,11 +17,8 @@
  *     not in the String lane at all: the `any`-receiver extern-class
  *     first-match loop bound `o.match(v)` to `env::Cache_match` (the DOM
  *     `Cache` interface declares `match`), unsatisfiable host-free.
- *  3. **An out-of-subset dynamic pattern constructs.** `new RegExp(objWith-
- *     ToString("[0-9]"), "gim")` is a valid pattern this runtime grammar
- *     cannot compile; §22.2.3.1 does not fail for it, so construction must
- *     succeed and expose the flags/source. The refusal fires — still a
- *     catchable TypeError, never a Wasm trap — only when the value is used.
+ *  3. **A pattern outside the engine** ends its construction with an error that
+ *     names it, never with a Wasm trap.
  *
  * Two harness constraints, both learned by getting them wrong first:
  *
@@ -50,7 +46,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // The whole point of the standalone lane — and the `Cache_match` guard.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 
@@ -117,35 +113,20 @@ describe("#4439 — borrowed String.prototype.match", () => {
   });
 });
 
-describe("#4439 — an out-of-subset dynamic pattern constructs, then refuses on use", () => {
-  // A DYNAMIC pattern is required: `new RegExp("[0-9]", "g")` with both
-  // operands static is compiled by the STATIC path, which supports classes.
-  // Since #6677 the runtime compiles `[0-9]` too, and since #9492 it folds every
-  // character, so the refused shape is a backreference under `i` and `u`.
-  const DYNAMIC = `new RegExp({ toString: function () { return "(\\u00e9)\\\\1"; } }, (function () { return "gimu"; })())`;
-
-  it.each([
-    ["global flag", `re.global === true`],
-    ["ignoreCase flag", `re.ignoreCase === true`],
-    ["multiline flag", `re.multiline === true`],
-    ["lastIndex", `re.lastIndex === 0`],
-    ["source is defined", `typeof re.source !== "undefined"`],
-  ])("exposes the %s of a pattern the runtime grammar cannot compile", async (_label, test) => {
-    expect(await runStandalone(`export function f() { var re = ${DYNAMIC}; return (${test}) ? 1 : 0; }`)).toBe(1);
-  });
-
-  it("raises a CATCHABLE TypeError on first use, never a trap", async () => {
+describe("#4439 — a dynamic pattern that the engine cannot compile", () => {
+  it("ends its construction with an error that names it", async () => {
+    // Since #6677 the runtime compiles `[0-9]` too, and since #9492 it folds every character, so the refused shape is
+    // a backreference under `i` and `u`.
     const src = `export function f() {
-      var re = ${DYNAMIC};
-      try { re.test("a\\u00e9b"); return 0; }
-      catch (e) { return (e instanceof TypeError) ? 1 : 2; }
+      try {
+        var re = new RegExp({ toString: function () { return "(\\u00e9)\\\\1"; } }, (function () { return "gimu"; })());
+        return re.global ? 2 : 3;
+      } catch (e) { return e.message.includes("RegExp pattern outside the run-time compiler") ? 1 : 4; }
     }`;
     expect(await runStandalone(src)).toBe(1);
   });
 
   it("still throws SyntaxError at construction for genuinely invalid syntax", async () => {
-    // The lone-`[` shape keeps the spec error FAMILY — only the
-    // valid-but-uncompilable patterns were deferred.
     const src = `export function f() {
       try { var bad = new RegExp((function () { return "["; })(), ""); return bad ? 0 : 0; }
       catch (e) { return (e instanceof SyntaxError) ? 1 : 2; }

@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements. */
-import { refuse } from "./diagnostics.js";
-import { ExpressionParser } from "./expressions.js";
+import { checkDirectives } from "./declarations.js";
+import { FEATURES } from "./future.js";
+import { expressionsIn } from "./names.js";
+import { KEYWORDS, type AstPositions } from "./expressions.js";
+import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
+import { checkAssignments } from "./named-expressions.js";
+import { PatternParser } from "./patterns.js";
 import type {
   Annotation,
   ArithmeticOperator,
@@ -9,50 +14,75 @@ import type {
   Declaration,
   Expression,
   FunctionDefinition,
+  Handler,
   Node,
   Parameter,
+  TypeParameter,
   Statement,
 } from "./syntax.js";
-import { tokenize } from "./tokens.js";
+import { deferred } from "./annotation-expressions.js";
+import { behind, tokenize } from "./tokens.js";
 
-const AUGMENTED = /^(?:[-+*/%]|\*\*|\/\/)=$/;
+const AUGMENTED = /^(?:[-+*/%@|&^]|\*\*|\/\/|<<|>>)=$/;
 
-class StatementParser extends ExpressionParser {
+/** The classes of `typing` and `collections.abc` for what a generator returns. */
+export const ITERATORS: ReadonlySet<string> = new Set(["Iterator", "Iterable", "Generator"]);
+
+class StatementParser extends PatternParser {
+  private inLoop = false;
+  private inStar = false;
+  private suiteDepth = 0;
+  private readonly declarationEnds = new Map<Node, Node["position"]>();
+  private futureAllowed = true;
+  private returnWithValue?: Node;
+
   /** What a statement that starts with this keyword goes on with. The other statements start with an expression. */
   private readonly keywords: Readonly<Record<string, (at: Node) => Statement>> = {
     def: (at) => this.definition(at),
+    async: (at) => {
+      if (this.accept("def")) return this.definition(at, undefined, true);
+      if (!this.inAsync) invalid("'async' outside async function", at);
+      if (this.accept("with")) return this.context(at, true);
+      this.expect("for");
+      return this.forStatement(at, true);
+    },
     class: (at) => this.classDefinition(at),
     if: (at) => this.conditional(at),
     while: (at) => ({
       kind: "while",
-      condition: this.expression(),
-      body: this.loopBody(),
+      condition: this.named(),
+      body: this.statements(true),
+      otherwise: this.otherwise(),
       ...at,
     }),
-    for: (at) => {
-      const target = this.name();
-      this.expect("in");
-      return {
-        kind: "for",
-        target,
-        iterable: this.expression(),
-        body: this.loopBody(),
-        ...at,
-      };
+    for: (at) => this.forStatement(at),
+    return: (at) => {
+      const value = this.endsLine() ? undefined : this.values();
+      if (value) this.returnWithValue ??= at;
+      return this.simple({ kind: "return", value, ...at });
     },
-    return: (at) =>
-      this.simple({
-        kind: "return",
-        value: this.endsLine() ? undefined : this.expression(),
-        ...at,
-      }),
-    raise: (at) => this.simple({ kind: "raise", error: this.expression(), ...at }),
-    global: (at) => {
-      const names = [this.name()];
-      while (this.accept(",")) names.push(this.name());
-      return this.simple({ kind: "global", names, ...at });
+    raise: (at) => {
+      const error = this.endsLine() ? undefined : this.expression();
+      const cause = error && this.accept("from") ? this.expression() : undefined;
+      return this.simple({ kind: "raise", error, ...(cause && { cause }), ...at });
     },
-    import: (at) => this.simple({ kind: "import", module: this.name(), ...at }),
+    try: (at) => this.guarded(at),
+    global: (at) => this.outerNames("global", at),
+    nonlocal: (at) => this.outerNames("nonlocal", at),
+    assert: (at) => {
+      const condition = this.expression();
+      return this.simple({
+        kind: "assert",
+        condition,
+        message: this.accept(",") ? this.expression() : undefined,
+        ...at,
+      });
+    },
+    with: (at) => this.context(at),
+    del: (at) => {
+      const targets = this.values();
+      return this.simple({ kind: "delete", targets: targets.kind === "tuple" ? targets.elements : [targets], ...at });
+    },
     from: (at) => this.simple(this.importedNames(at)),
     break: (at) => this.simple({ kind: "break", ...at }),
     continue: (at) => this.simple({ kind: "continue", ...at }),
@@ -61,46 +91,180 @@ class StatementParser extends ExpressionParser {
 
   program(): readonly Statement[] {
     const statements: Statement[] = [];
-    while (!this.atA("end")) statements.push(this.statement());
-    const start = isDocstring(statements[0]) ? 1 : 0;
-    const late = statements.find(({ kind }, index) => kind === "future" && index !== start);
-    if (late) refuse("this import has to be the first statement of the file", late);
+    while (!this.atA("end")) {
+      this.appendStatement(statements);
+      if (statements.at(-1)?.kind !== "future" && !(statements.length === 1 && isDocstring(statements[0])))
+        this.futureAllowed = false;
+    }
+    if (this.hasDirectives && !this.ends) checkDirectives(statements, this.declarationEnds);
     return statements;
   }
 
+  private hasDirectives = false;
   private statement(): Statement {
     const { token } = this;
+    if (
+      this.at("type") &&
+      this.following.kind === "name" &&
+      !["is", "in", "not", "and", "or", "if", "for"].includes(this.following.text)
+    ) {
+      this.take();
+      const binding = this.genericName();
+      this.expect("=");
+      return this.simple({ kind: "typeAlias", ...binding, value: this.typeExpression(), position: token.position });
+    }
+    if (this.at("@")) return this.decorated();
+    if (this.at("match")) {
+      const statement = this.matchStatement(() => this.statements());
+      if (statement) return statement;
+    }
     const read = token.kind === "name" && Object.hasOwn(this.keywords, token.text) && this.keywords[token.text];
-    if (!read) return this.simple(this.assignment());
+    if (!read) {
+      const stmt = this.assignment();
+      if ("annotation" in stmt && stmt.annotation)
+        this.declarationEnds.set(stmt, behind(this.last.position, this.last.text));
+      return this.simple(stmt);
+    }
+    if (this.inStar && (token.text === "return" || (!this.inLoop && ["break", "continue"].includes(token.text))))
+      invalid("'break', 'continue' and 'return' cannot appear in an except* block", token);
+    if (!this.inLoop && token.text === "break") refuse("'break' outside loop", token);
+    if (!this.inLoop && token.text === "continue") refuse("'continue' not properly in loop", token);
     this.take();
     return read({ position: token.position });
   }
 
-  private moduleName(): string {
-    let dots = "";
-    while (this.at(".") || this.at("...")) dots += this.take().text;
-    if (dots && this.at("import")) return dots;
+  private outerNames(kind: "global" | "nonlocal", at: Node): Statement {
     const names = [this.name()];
-    while (this.accept(".")) names.push(this.name());
-    return dots + names.join(".");
+    while (this.accept(",")) names.push(this.name());
+    const node = { kind, names, ...at };
+    this.hasDirectives = true;
+    this.declarationEnds.set(node, behind(this.last.position, this.last.text));
+    return this.simple(node);
+  }
+
+  private decorated(): Statement {
+    const { position } = this.token;
+    const decorators: Expression[] = [];
+    while (this.accept("@")) decorators.push(this.simple(this.expression()));
+    if (this.accept("class")) return { ...this.classDefinition({ position }), decorators };
+    const asyncDef = this.accept("async");
+    this.expect("def");
+    return { ...this.definition({ position }, undefined, asyncDef), decorators };
+  }
+
+  private forStatement(at: Node, isAsync = false): Statement {
+    const target = this.targets();
+    this.expect("in");
+    return {
+      kind: "for",
+      target,
+      iterable: this.values(),
+      body: this.statements(true),
+      otherwise: this.otherwise(),
+      ...(isAsync && { isAsync }),
+      ...at,
+    };
+  }
+
+  private context(at: Node, isAsync = false): Statement {
+    const item = () => {
+      const context = this.expression();
+      const target = this.accept("as") ? this.arithmetic(0) : undefined;
+      if (target) this.checkTarget(target);
+      return { context, target };
+    };
+    const plain = () => {
+      const items = [item()];
+      while (this.accept(",")) items.push(item());
+      return items;
+    };
+    const items = this.at("(")
+      ? this.either(() => {
+          this.expect("(");
+          const enclosed = this.listUntil(")", item);
+          if (!enclosed.length || !this.at(":")) refuse("expected a with item", this.token);
+          return enclosed;
+        }, plain)
+      : plain();
+    return { kind: "with", items, body: this.statements(), ...(isAsync && { isAsync }), ...at };
+  }
+
+  /** Each clause of an import loads a module and binds its name before the next clause runs. */
+  private appendStatement(items: Statement[], className?: string): void {
+    const { token } = this;
+    if (
+      token.kind === "name" &&
+      KEYWORDS.has(token.text) &&
+      this.following.kind === "operator" &&
+      this.following.text === "="
+    ) {
+      if (["None", "False", "True"].includes(token.text)) invalid("cannot assign to " + token.text, token);
+      invalid("invalid syntax", token);
+    }
+    let { position } = token;
+    if (this.accept("import")) {
+      for (;;) {
+        const module = this.dottedName();
+        const first = module.split(".")[0]!;
+        const root = this.mangle(first);
+        const binding = this.accept("as")
+          ? { local: this.name() }
+          : root === first
+            ? {}
+            : { local: root, bindRoot: true };
+        items.push({ kind: "import", module, ...binding, position });
+        if (!this.accept(",")) break;
+        position = this.token.position;
+      }
+      this.simple(undefined);
+    } else if (className && this.accept("def")) items.push(this.definition({ position }, className));
+    else items.push(this.statement());
+  }
+
+  private dottedName(): string {
+    const names = [this.identifier()];
+    while (this.accept(".")) names.push(this.identifier());
+    return this.mangle(names.join("."));
   }
 
   private importedNames(at: Node): Statement {
-    const module = this.moduleName();
+    let dots = "";
+    while (this.at(".") || this.at("...")) dots += this.take().text;
+    const module = dots && this.at("import") ? dots : dots + this.dottedName();
     this.expect("import");
-    if (this.at("*")) refuse("'import *' is not supported", at);
+    if (this.accept("*")) {
+      if (module === "__future__")
+        invalidDeclaration("future feature * is not defined", this.last, behind(this.last.position, "*"));
+      return { kind: "from", module, names: [{ name: "*", local: "*", ...at }], ...at };
+    }
     const imported = () => {
       const { position } = this.token;
       const name = this.name();
-      return { name, local: this.accept("as") ? this.name() : name, position };
+      const local = this.accept("as") ? this.name() : name;
+      return {
+        name,
+        local,
+        position,
+        ...(module === "__future__" && { end: behind(this.last.position, this.last.text) }),
+      };
     };
     const isEnclosed = this.accept("(");
     const names = isEnclosed ? this.listUntil(")", imported) : [imported()];
     while (!isEnclosed && this.accept(",")) names.push(imported());
     if (module !== "__future__") return { kind: "from", module, names, ...at };
-    if (names.length !== 1 || names[0]!.name !== "annotations")
-      refuse("of __future__ only the annotations are supported", at);
-    return { kind: "future", ...at };
+    if (this.suiteDepth || !this.futureAllowed)
+      invalidDeclaration(
+        "from __future__ imports must occur at the beginning of the file",
+        at,
+        behind(this.last.position, this.last.text),
+      );
+    for (const entry of names) {
+      if (entry.name === "braces") invalidDeclaration("not a chance", entry, entry.end!);
+      const flag = FEATURES.get(entry.name);
+      if (flag === undefined) invalidDeclaration(`future feature ${entry.name} is not defined`, entry, entry.end!);
+      this.futureFlags |= flag;
+    }
+    return { kind: "future", names, ...at };
   }
 
   private endsLine(): boolean {
@@ -113,147 +277,270 @@ class StatementParser extends ExpressionParser {
     if (this.accept(";")) {
       if (this.atA("newline")) this.take();
     } else if (token.kind === "newline") this.take();
+    else if (this.at(":=")) invalid("invalid syntax", token);
     else refuse(`'${token.text}' is not supported here`, token);
     return statement;
   }
 
   private assignment(): Statement {
-    const target = this.expression();
+    const target = this.values();
     const { position } = target;
     const annotation = this.accept(":") ? this.annotation() : undefined;
     const { token } = this;
     if (this.accept("=")) {
-      const value = this.expression();
-      if (this.at("=")) refuse("an assignment to several targets is not supported", this.token);
-      return { kind: "assign", target, annotation, value, position };
+      this.checkTarget(target);
+      const values = [this.values()];
+      while (this.accept("=")) {
+        this.checkTarget(values.at(-1)!);
+        values.push(this.values());
+      }
+      if (values.at(-1)!.kind === "starred") invalid("can't use starred expression here", values.at(-1)!);
+      return {
+        kind: "assign",
+        target,
+        annotation,
+        value: values.pop()!,
+        position,
+        ...(values.length && { also: values }),
+      };
     }
-    if (annotation) refuse("a declaration without a value is not supported", target);
-    if (token.kind !== "operator" || !AUGMENTED.test(token.text))
-      return { kind: "expression", value: target, position };
+    if (target.kind === "starred") invalid("can't use starred expression here", target);
+    if (annotation) return { kind: "declaration", target, annotation, position };
+    if (token.kind !== "operator" || !AUGMENTED.test(token.text)) return evaluated(target);
     this.take();
+    if (target.kind !== "name" && target.kind !== "attribute" && target.kind !== "index")
+      invalid("'" + target.kind + "' is an illegal expression for augmented assignment", target);
+    this.checkTarget(target);
     const operator = token.text.slice(0, -1) as ArithmeticOperator;
     return {
       kind: "augmented",
       target,
       operator,
-      value: this.expression(),
+      value: this.values(),
       position,
     };
   }
 
-  /** The block behind a colon; `item` reads one of its statements. */
-  private block<T>(item: () => T): readonly T[] {
+  /**
+   * A suite after a colon. Direct definitions in the class `className` are methods. The else suite of a loop inherits
+   * the enclosing context, as do the arms of an if.
+   */
+  private statements(inLoop = this.inLoop, className?: string, inStar = this.inStar): readonly Statement[] {
     this.expect(":");
-    const items: T[] = [];
+    const outer = this.inLoop;
+    const outerStar = this.inStar;
+    this.inStar = inStar;
+    this.suiteDepth++;
+    this.inLoop = inLoop;
+    const items: Statement[] = [];
     if (!this.atA("newline")) {
       // The statements on the line of the colon, which can go on behind a line break.
-      do items.push(item());
+      do this.appendStatement(items, className);
       while (this.last.kind !== "newline");
-      return items;
+    } else {
+      this.take();
+      const start = this.take();
+      if (start.kind !== "indent") refuse("expected an indented block", start);
+      while (!this.atA("dedent")) this.appendStatement(items, className);
+      this.take();
     }
-    this.take();
-    const start = this.take();
-    if (start.kind !== "indent") refuse("expected an indented block", start);
-    while (!this.atA("dedent")) items.push(item());
-    this.take();
+    this.inLoop = outer;
+    this.inStar = outerStar;
+    this.suiteDepth--;
     return items;
   }
 
-  private statements(): readonly Statement[] {
-    return this.block(() => this.statement());
-  }
-
-  private loopBody(): readonly Statement[] {
-    const body = this.statements();
-    if (this.at("else")) refuse("'else' behind a loop is not supported", this.token);
-    return body;
+  private otherwise(): readonly Statement[] {
+    return this.accept("else") ? this.statements() : [];
   }
 
   private conditional(at: Node): Statement {
-    const condition = this.expression();
+    const condition = this.named();
     const then = this.statements();
     const { position } = this.token;
-    const otherwise = this.accept("elif")
-      ? [this.conditional({ position })]
-      : this.accept("else")
-        ? this.statements()
-        : [];
+    const otherwise = this.accept("elif") ? [this.conditional({ position })] : this.otherwise();
     return { kind: "if", condition, then, otherwise, ...at };
   }
 
-  /** `className`: the class whose method this is. */
-  private definition(at: Node, className?: string): FunctionDefinition {
-    const name = this.name();
+  private guarded(at: Node): Statement {
+    const body = this.statements();
+    const handlers: Handler[] = [];
+    for (let { position } = this.token; this.accept("except"); { position } = this.token) {
+      const star = this.accept("*");
+      if (handlers.length && star !== !!handlers[0]!.star)
+        invalid("cannot have both 'except' and 'except*' on the same 'try'", { position });
+      if (star && this.at(":")) invalid("expected one or more exception types", this.token);
+      let type = this.at(":") ? undefined : this.expression();
+      if (type && this.accept(",")) {
+        const elements = [type];
+        do elements.push(this.expression());
+        while (this.accept(","));
+        if (this.at("as")) invalid("multiple exception types must be parenthesized when using 'as'", type);
+        type = { kind: "tuple", elements, position: type.position };
+      }
+      const name = this.accept("as") ? this.name() : undefined;
+      const body = star ? this.statements(false, undefined, true) : this.statements();
+      handlers.push({ type, name, body, position, ...(star && { star }) });
+    }
+    const unnamed = handlers.find(({ type }, index) => !type && index + 1 < handlers.length);
+    if (unnamed) refuse("default 'except:' must be last", unnamed);
+    const otherwise = handlers.length ? this.otherwise() : [];
+    const last = this.accept("finally") ? this.statements() : [];
+    if (!handlers.length && !last.length) refuse("expected 'except' or 'finally' block", this.token);
+    return { kind: "try", body, handlers, otherwise, last, ...at };
+  }
+
+  /** A private definition keeps its own __name__ even when its binding changes. */
+  private definitionName() {
+    const declaredName = this.identifier();
+    const name = this.mangle(declaredName);
+    return { name, ...(name !== declaredName && { declaredName }) };
+  }
+
+  private typeExpression(star = false) {
+    if (!star && this.at("*")) invalid("invalid syntax", this.token);
+    const expr = star ? this.element() : this.expression();
+    for (const kind of ["yield", "await", "named"] as const) {
+      const [bad] = expressionsIn(expr, kind);
+      if (bad) invalid((kind === "named" ? "named expression" : kind) + " cannot be used within an annotation", bad);
+    }
+    return expr;
+  }
+
+  private genericName(): { name: string; declaredName?: string; typeParameters?: readonly TypeParameter[] } {
+    const binding = this.definitionName();
+    if (!this.accept("[")) return binding;
+    const seen = new Set<string>();
+    let hasDefault = false;
+    const typeParameters = this.listUntil("]", (): TypeParameter => {
+      const { position } = this.token;
+      const flavor = this.accept("**") ? "ParamSpec" : this.accept("*") ? "TypeVarTuple" : "TypeVar";
+      const { name, declaredName } = this.definitionName();
+      if (seen.has(name)) invalid("duplicate type parameter '" + name + "'", { position });
+      seen.add(name);
+      const bound = this.accept(":") ? this.typeExpression() : undefined;
+      if (bound && flavor !== "TypeVar")
+        invalid("cannot use " + (bound.kind === "tuple" ? "constraints" : "bound") + " with " + flavor, { position });
+      const defaultType = this.accept("=") ? this.typeExpression(flavor === "TypeVarTuple") : undefined;
+      if (hasDefault && !defaultType)
+        invalid("non-default type parameter '" + name + "' follows default type parameter", { position });
+      hasDefault ||= !!defaultType;
+      return { name, declaredName, flavor, position, bound, defaultType };
+    });
+    if (!typeParameters.length) invalid("Type parameter list cannot be empty", this.last);
+    return { ...binding, typeParameters };
+  }
+
+  private definition(at: Node, className?: string, isAsync = false): FunctionDefinition {
+    const binding = this.genericName();
     this.expect("(");
-    if (className !== undefined && !this.atA("name"))
-      refuse(`the method '${name}' needs a parameter for the instance`, at);
-    let instance = className;
-    const parameters = this.listUntil(")", () => {
-      const parameter = this.parameter(instance);
+    let instance = this.atA("name") ? className : undefined;
+    const parameters = this.parameters(")", () => {
+      const parameter = instance === undefined ? this.parameter(true) : this.instance(instance);
       instance = undefined;
       return parameter;
     });
-    const repeated = parameters.find((one, index) => parameters.findIndex((other) => other.name === one.name) < index);
-    if (repeated) refuse(`duplicate argument '${repeated.name}' in function definition`, repeated);
-    const required = parameters.find(({ standard }, index) => !standard && parameters[index - 1]?.standard);
-    if (required) refuse("a parameter without a default follows one with a default", required);
     const returns = this.accept("->") ? this.annotation() : undefined;
+    const wasAsync = this.inAsync;
+    this.inAsync = isAsync;
+    const outside = this.yields;
+    const outerReturn = this.returnWithValue;
+    this.returnWithValue = undefined;
+    this.yields = 0;
+    const body = this.statements(false, undefined, false);
+    const isGenerator = this.yields > 0;
+    if (isAsync && isGenerator && this.returnWithValue)
+      invalid("'return' with value in async generator", this.returnWithValue);
+    this.returnWithValue = outerReturn;
+    this.yields = outside;
+    this.inAsync = wasAsync;
     return {
       kind: "function",
-      name,
+      ...binding,
       parameters,
       returns,
-      body: this.statements(),
+      body,
+      ...(isGenerator && { isGenerator }),
+      ...(isAsync && { isAsync }),
       ...at,
     };
   }
 
-  /** `instance`: the class of a method's first parameter, which has no annotation. */
-  private parameter(instance: string | undefined): Parameter {
-    const { position } = this.token;
-    const name = this.name();
-    if (instance !== undefined) {
-      const type: Annotation = { kind: "name", name: instance, position };
-      if (!this.at(",") && !this.at(")")) refuse(`the parameter '${name}' stands for the instance alone`, { position });
-      return { name, annotation: { kind: "quoted", type, position }, standard: undefined, position };
-    }
-    if (!this.accept(":")) refuse(`the parameter '${name}' needs a type`, { position });
-    const annotation = this.annotation();
-    const standard = this.accept("=") ? this.expression() : undefined;
-    if (standard && !isConstant(standard))
-      refuse("a default has to be a number, a string, a truth value or None", standard);
-    return { name, annotation, standard, position };
+  /** A method's first parameter, which mostly has no annotation. */
+  private instance(className: string): Parameter {
+    const first = this.parameter(true);
+    if (first.annotation || first.standard) return first;
+    const { position } = first;
+    const type: Annotation = { kind: "name", name: className, position };
+    return { ...first, annotation: { kind: "quoted", type, position } };
   }
 
   private classDefinition(at: Node): ClassDefinition {
-    const name = this.name();
-    if (this.accept("(") && !this.accept(")")) refuse("a class that extends another one is not supported", this.token);
-    const fields: Declaration[] = [];
-    const methods: FunctionDefinition[] = [];
-    this.block(() => {
-      const { position } = this.token;
-      if (this.accept("def")) methods.push(this.definition({ position }, name));
-      else if (this.accept("pass")) this.simple(undefined);
-      else if (this.atA("str")) {
-        if (this.simple(this.expression()).kind !== "str") refuse("code in a class is not supported", { position });
-      } else {
-        const field = this.name();
-        const annotation = this.accept(":") ? this.annotation() : undefined;
-        if (!annotation || this.at("=")) return refuse("a value of the class itself is not supported", { position });
-        fields.push(this.simple({ name: field, annotation, position }));
-      }
-    });
-    return { kind: "class", name, fields, methods, ...at };
+    const binding = this.genericName();
+    const { args: bases, keywords: classKeywords } = this.accept("(")
+      ? this.argumentList()
+      : { args: [], keywords: [] };
+    // Bases and decorators belong to the outer scope. Nested functions in the suite inherit its class.
+    const outer = this.privateClass;
+    this.privateClass = binding.declaredName ?? binding.name;
+    const outerAsync = this.inAsync;
+    this.inAsync = false;
+    const body = this.statements(false, binding.name, false);
+    this.inAsync = outerAsync;
+    this.privateClass = outer;
+    const fields = body.flatMap((statement): Declaration[] =>
+      statement.kind === "declaration" && statement.target.kind === "name"
+        ? [{ name: statement.target.name, annotation: statement.annotation, position: statement.position }]
+        : [],
+    );
+    const methods = body.filter((statement): statement is FunctionDefinition => statement.kind === "function");
+    return {
+      kind: "class",
+      ...binding,
+      bases,
+      ...(classKeywords.length && { classKeywords }),
+      fields,
+      methods,
+      body,
+      ...at,
+    };
   }
 
-  private annotation(): Annotation {
+  protected override annotation(): Annotation {
     const { position } = this.token;
-    const type = this.annotatedType();
-    if (!this.accept("|")) return type;
-    const other = this.annotatedType();
-    if (this.at("|") || (type.kind === "none") === (other.kind === "none"))
-      refuse("of the unions of types only 'X | None' is supported", { position });
-    return { kind: "optional", type: type.kind === "none" ? other : type, position };
+    if (this.ends) {
+      const node: Annotation = { kind: "other", detail: "unevaluated annotation", position };
+      this.ends.annotations.set(node, this.expression());
+      return node;
+    }
+    let load = this.deferredExpression();
+    const annotation = this.either<Annotation>(
+      () => {
+        const type = this.typedAnnotation();
+        if (![",", ")", "=", ":"].some((end) => this.at(end)) && !this.endsLine())
+          refuse("this type is not supported", { position });
+        return type;
+      },
+      (detail) => {
+        const expr = this.expression();
+        load = () => expr;
+        return { kind: "other", detail, position };
+      },
+    );
+    deferred.set(annotation, load);
+    return annotation;
+  }
+
+  /** One that the typed translation takes. */
+  private typedAnnotation(): Annotation {
+    const { position } = this.token;
+    const all = [this.annotatedType()];
+    while (this.accept("|")) all.push(this.annotatedType());
+    if (all.length === 1) return all[0]!;
+    const types = all.filter(({ kind }) => kind !== "none");
+    if (!types.length) refuse("None is no type of a value", { position });
+    const type: Annotation = types.length === 1 ? types[0]! : { kind: "union", types, position };
+    return types.length === all.length ? type : { kind: "optional", type, position };
   }
 
   private annotatedType(): Annotation {
@@ -262,14 +549,36 @@ class StatementParser extends ExpressionParser {
     if (token.kind === "str") {
       this.take();
       const inside = tokenize(token.value.trim()).map((part) => ({ ...part, position }));
-      return { kind: "quoted", type: new StatementParser(inside).wholeAnnotation(), position };
+      return {
+        kind: "quoted",
+        type: new StatementParser(inside, undefined, false, undefined, this.futureFlags).wholeAnnotation(),
+        position,
+      };
     }
     if (this.accept("None")) return { kind: "none", position };
     const name = this.name();
     if (!this.accept("[")) return { kind: "name", name, position };
-    const element = this.annotation();
-    if (name !== "list" || !this.accept("]")) refuse(`the type '${name}[...]' is not supported`, { position });
-    return { kind: "list", element, position };
+    if (name === "tuple")
+      return { kind: "tuple", elements: this.listUntil("]", () => this.typedAnnotation()), position };
+    const element = this.typedAnnotation();
+    if (name === "dict") {
+      this.expect(",");
+      const value = this.typedAnnotation();
+      this.expect("]");
+      return { kind: "dict", key: element, value, position };
+    }
+    if (ITERATORS.has(name)) {
+      if (name === "Generator")
+        for (const _ of ["sent", "returned"]) {
+          this.expect(",");
+          this.expect("None");
+        }
+      this.expect("]");
+      return { kind: "iterator", name, element, position };
+    }
+    if ((name !== "list" && name !== "set" && name !== "frozenset") || !this.accept("]"))
+      return refuse(`the type '${name}[...]' is not supported`, { position });
+    return name === "list" ? { kind: "list", element, position } : { kind: "set", name, element, position };
   }
 
   private wholeAnnotation(): Annotation {
@@ -277,12 +586,29 @@ class StatementParser extends ExpressionParser {
   }
 }
 
+/** `value` as a statement. */
+function evaluated(value: Expression): Statement {
+  const { position } = value;
+  if (value.kind !== "yield" || !value.isFrom || !value.value) return { kind: "expression", value, position };
+  // The typed iterator consumes a for loop. Resumable code also forwards send and throw.
+  const each: Expression = { kind: "name", name: `$each ${position.line}:${position.column}`, position };
+  const given: Expression = { kind: "yield", value: each, isFrom: false, position };
+  return {
+    kind: "for",
+    target: each,
+    delegates: true,
+    iterable: value.value,
+    otherwise: [],
+    body: [{ kind: "expression", value: given, position }],
+    position,
+  };
+}
+
 const isDocstring = (statement: Statement | undefined): boolean =>
   statement?.kind === "expression" && statement.value.kind === "str";
 
-function isConstant(value: Expression): boolean {
-  if (value.kind === "negate") return value.operand.kind === "int" || value.operand.kind === "float";
-  return ["int", "float", "bool", "str", "none"].includes(value.kind);
+export function parsePython(source: string, ends?: AstPositions, flags = 0): readonly Statement[] {
+  const body = new StatementParser(tokenize(source), undefined, false, ends, flags).program();
+  if (source.includes(":=")) checkAssignments(body);
+  return body;
 }
-
-export const parsePython = (source: string): readonly Statement[] => new StatementParser(tokenize(source)).program();

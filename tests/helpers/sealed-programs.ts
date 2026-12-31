@@ -23,15 +23,16 @@ const structs = {
   /** (#9433) The texts of the object literals that make structs. */
   literals: [] as string[],
   calls: [] as string[],
+  named: [] as string[],
   makers: [] as string[],
   /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
 };
 const { sealedFacts } = facts;
-vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
-  const real = sealedFacts(known);
-  if (structs.claims === "none") return { ...real, constructors: [] };
+vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody) => {
+  const real = sealedFacts(known, isVector, replacesBody);
+  if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
   // A program that would get few structs gets none (`sealed-program.ts`).
   const makers = real.areWorthStructs ? real.constructors : [];
   const [literals, functions] = [true, false].map((ofLiterals) =>
@@ -48,7 +49,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
       ...ofClasses!,
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
-    // `+` on a struct, accessors and `new` of a class have no other way than their direct calls.
+    // `+` on a struct, `new` of a class and accessors have no other way than their direct calls.
     const running = [...real.accesses.values()].flatMap(({ getters, setters }) => [
       ...getters.values(),
       ...setters.values(),
@@ -63,7 +64,11 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   }
   const views = [real, ...real.bodies.values()];
   const calls = views.flatMap((view) => [...view.calls.keys()]);
-  structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  const [named, others] = [true, false].map((ofNames) =>
+    calls.flatMap(({ expression }) => (ts.isIdentifier(expression) === ofNames ? [expression.getText()] : [])),
+  );
+  structs.calls = [...new Set(others)].sort();
+  structs.named = [...new Set(named)].sort();
   const tests = new Map<string, Set<string>>();
   for (const { instanceTests } of views)
     for (const [node, { passing, others }] of instanceTests) {
@@ -106,6 +111,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.named = [];
   structs.tests = {};
   structs.hasArrays = false;
   const result = await compiling();
@@ -119,8 +125,10 @@ export const compiled = (source: string, claims: Claims, options: object = {}): 
 export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
   (await compiled(source, claims, options)).binary;
 
+/** (#9609) Where direct calls run the function, the body that they run. */
 function functionIn(wat: string, name: string): string {
-  const start = wat.indexOf(`(func $${name} `);
+  const body = wat.indexOf(`(func $${name}__body_0 `);
+  const start = body < 0 ? wat.indexOf(`(func $${name} `) : body;
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
@@ -148,8 +156,10 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 
 /** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
 export const hadArrays = (): boolean => structs.hasArrays;
-/** (#9395) The callees of the last program's direct calls, in order and each once. */
+/** (#9395) The callees of the last program's direct calls that are no names, in order and each once. */
 export const directCalls = (): readonly string[] => structs.calls;
+/** (#9609) The functions that the last program calls directly by their names. */
+export const namedCalls = (): readonly string[] => structs.named;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(
@@ -165,6 +175,16 @@ export const engineAnswerOf = (source: string): string => String(runInContext(`$
 /** The program answers as in the JS engine, with the instances of `sealed` as structs. */
 export async function check(source: string, sealed: readonly string[]): Promise<void> {
   expect(await run(source)).toEqual({ answer: engineAnswerOf(source), sealed });
+}
+
+/** (#10133) The same for a program without `export`, in which functions are sloppy: it throws a wrong answer itself. */
+export async function checkScript(source: string, sealed: readonly string[]): Promise<void> {
+  const answer = JSON.stringify(engineAnswerOf(source));
+  const script = `${source}\nvar answer = test();\nif (answer !== ${answer}) throw new Error(answer);`;
+  const { binary } = await compiledWith("real", () => compile(script, { ...OPTIONS, fileName: "sealed.js" } as never));
+  const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
+  (exports.__module_init as (() => void) | undefined)?.();
+  expect(structs.names).toEqual(sealed);
 }
 
 /** The program answers as in the JS engine, with the objects of exactly these `literals` as structs. */

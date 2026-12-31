@@ -5,8 +5,7 @@
 // the new value, postfix ToNumeric of the old one, `op=` the operator's result; the receiver and the key are evaluated
 // once and before the RHS, with one `[[Get]]` and one `[[Set]]`. Every program asserts node's answer (must return) and a
 // wrong one (must throw). The ordinary pipeline claims none of it.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { compile as compileOrdinary } from "../src/index.js";
+import { afterEach, describe, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -81,18 +80,4 @@ var out = a + "," + b + "," + d + "," + c.recv + "," + c.key + "," + c.gets + ",
 describe("#7690 — a member update or compound assignment as a value", () => {
   // The runner's options: a test262 script writes values its lib types do not admit (`o.n += "z"` on a number).
   it.each(PROGRAMS)("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
-
-  // No new JS-host work: the ordinary pipeline does not claim a member update as a value, on either target.
-  it.each([undefined, "standalone" as const])(
-    "the ordinary pipeline (target %s) compiles a member update as a value with no post-claim error",
-    async (target) => {
-      const result = await compileOrdinary("export function f(o: any): number { return o.x++ + (o.y += 2); }", {
-        ...(target ? { target } : {}),
-        trackFallbacks: true,
-      });
-      expect(result.success).toBe(true);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-    },
-    SLOW,
-  );
 });

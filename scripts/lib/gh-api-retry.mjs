@@ -22,7 +22,7 @@ export function isTransientGhFailure(error) {
   return SERVER_FAILURE.test(text) || NETWORK_FAILURE.test(text);
 }
 
-function sleepSeconds(seconds) {
+export function sleepSeconds(seconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
 }
 

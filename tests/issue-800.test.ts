@@ -1,22 +1,13 @@
 import { describe, test, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 async function compileAndRun(code: string): Promise<number> {
   const result = await compile(code);
   expect(result.success).toBe(true);
   const wasmModule = new WebAssembly.Module(result.binary);
-  const imports = buildImports(
-    WebAssembly.Module.imports(wasmModule).map((i) => ({
-      module: i.module,
-      name: i.name,
-      kind: i.kind as any,
-    })),
-    undefined,
-    result.stringPool,
-  );
-  const instance = new WebAssembly.Instance(wasmModule, imports);
-  return (instance.exports as any).test();
+  const instance = new WebAssembly.Instance(wasmModule, result.importObject);
+  return (wrapCompiledExports(result, instance) as any).test();
 }
 
 describe("Static TDZ optimization (#800)", () => {
@@ -106,15 +97,14 @@ describe("Static TDZ optimization (#800)", () => {
     expect(tdzCheckPattern.test(wat)).toBe(false);
   });
 
-  test("module-level let accessed in function keeps TDZ check", { timeout: 15000 }, async () => {
-    // Module-level let accessed from a function must keep TDZ check
-    // because the function could be called before the let runs
-    const result = await compile(`
-      export function test(): number { return x; }
+  test("a function that reads a module-level let before its declaration ran throws", { timeout: 15000 }, async () => {
+    const val = await compileAndRun(`
+      let early = "";
+      try { read(); } catch (error: any) { early = error.name; }
       let x: number = 1;
+      function read(): number { return x; }
+      export function test(): number { return early === "ReferenceError" ? read() : -1; }
     `);
-    expect(result.success).toBe(true);
-    // Should still have TDZ flag for x
-    expect(result.wat).toContain("__tdz_x");
+    expect(val).toBe(1);
   });
 });

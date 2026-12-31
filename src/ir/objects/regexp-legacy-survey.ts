@@ -44,20 +44,21 @@ const spellsRegExpLegacyName = (node: ts.Identifier | ts.StringLiteralLike): boo
     (ts.isPropertyAccessExpression(node.parent) ? node.parent.name === node : takenKey(node.parent) === node.text));
 
 /**
- * (#9545) Whether a key the program computes may name a member of `node`: `node[key]` and
- * `Object.getOwnPropertyDescriptor(node, key)`.
+ * (#9545) Whether a key the program computes may name a member of `node`: `node[key]`, (#9735) `Reflect.get(node, key)`
+ * and `Object.getOwnPropertyDescriptor(node, key)`.
  */
 const mayComputeMemberOf = (node: ts.Node): boolean => {
   const user = node.parent;
   const key = ts.isElementAccessExpression(user)
     ? user.argumentExpression
-    : ts.isCallExpression(user) && user.arguments[0] === node && isDescriptorCall(user)
+    : ts.isCallExpression(user) && user.arguments[0] === node && isKeyedCall(user)
       ? user.arguments[1]
       : undefined;
   return key !== undefined && key !== node && !ts.isStringLiteralLike(key);
 };
-const isDescriptorCall = ({ expression }: ts.CallExpression): boolean =>
-  ts.isPropertyAccessExpression(expression) && expression.name.text === "getOwnPropertyDescriptor";
+/** A call of `Object` or `Reflect` that answers the member its second argument names. */
+const isKeyedCall = ({ expression }: ts.CallExpression): boolean =>
+  ts.isPropertyAccessExpression(expression) && ["getOwnPropertyDescriptor", "get"].includes(expression.name.text);
 
 const isMemberOfThis = ({ parent }: ts.Node): boolean =>
   (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
@@ -72,7 +73,7 @@ const mayReachRegExp = (node: ts.Identifier | ts.StringLiteralLike): boolean => 
     return (
       ts.isIdentifier(node) ||
       ts.isElementAccessExpression(node.parent) ||
-      (ts.isCallExpression(node.parent) && isDescriptorCall(node.parent))
+      (ts.isCallExpression(node.parent) && isKeyedCall(node.parent))
     );
   if (node.text !== "RegExp" || ts.isTypeReferenceNode(node.parent)) return false;
   const constructs =

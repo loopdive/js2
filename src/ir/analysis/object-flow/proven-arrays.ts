@@ -1,32 +1,42 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9115) Which arrays are only used as such: made by a literal or by `Array`, read and written under a number, asked
-// for or given their `length`, changed by the methods below, and otherwise handed from one place of the file to another.
-// Nothing can tell such an array from its elements and its length. It may have holes: a read then finds undefined,
-// because no index is found on its prototypes. (#9151) The elements are numbers, or any values whose types are known.
+// (#9115) Which arrays are only used as such: made by the code of `array-makers.ts` or by a
+// method of another (`array-methods.ts`), read and written under a number, asked for or given their `length`, changed by the methods below, and
+// otherwise handed from one place of the file to another. Nothing can tell such an array from its elements and its
+// length. It may have holes: a read then finds undefined, because no index is found on its prototypes. (#9151) The
+// elements are numbers, or any values whose types are known. (#10028) A typed array is one of these if it is only memory of
+// numbers (`number-memory-uses.ts`).
 import type ts from "typescript";
 import { ts as api } from "../../../ts-api.js";
-import { type ArrayMethod, ArrayUses, isNumberOrHole, methodOf, onlyBuiltIn } from "./array-uses.js";
+import { isArrayMaker } from "./array-makers.js";
+import { inheritsIndexes, iteratesByIndex, copiesToArrays } from "./array-prototypes.js";
+import { needsProvenCopy, withHoles } from "./array-copies.js";
+import { type ArrayMethod, isCopying } from "./array-methods.js";
+import { methodOf } from "./array-calls.js";
+import { ArrayUses, isNumberOrHole } from "./array-uses.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, join, type Known, objectsOf, UNDEFINED } from "./known.js";
-import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
-import { keepsHolesApart } from "./printing.js";
-
-/** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
-export type ElementKind = "int32" | "number" | "value";
-
-/**
- * (#9480) `fixed`: a literal without holes makes the array, and nothing changes it after that. (#9664) `dense`: the
- * console prints it, which tells undefined from a hole, and undefined is stored in it.
- */
-export type ArrayKind =
-  | { readonly form: "fixed"; readonly elements: ElementKind }
-  | { readonly form: "growing" | "dense"; readonly elements: Exclude<ElementKind, "int32"> };
+import { NumberMemoryUses } from "./number-memory-uses.js";
+import {
+  type ArrayKind,
+  type ElementKind,
+  hasOmission,
+  hasStart,
+  isNew,
+  isPacked,
+  isPlainLiteral,
+  isSameArrayKind,
+  kindOfAll,
+} from "./array-forms.js";
 
 export interface ProvenArrays {
   /** Whether the file makes such an array. */
   readonly exist: boolean;
+  /** Whether any typed array remains proven after all uses agree. */
+  readonly hasTypedMemory: boolean;
+  /** Fixed arrays have their own carriers instead of the common struct header. */
+  fixedElements(): ReadonlySet<ElementKind>;
   /** What the arrays hold, where every value besides null and undefined is such an array of one kind, and there is one. */
   kindOf(value: Known): ArrayKind | undefined;
   /** What a read under some index can give. */
@@ -38,34 +48,51 @@ export interface ProvenArrays {
   methodAt(call: ts.CallExpression): ArrayMethod | undefined;
 }
 
-export function provenArrays(known: KnownTypes): ProvenArrays {
+const NO_ARRAYS: ReadonlySet<AbstractObject> = new Set();
+
+/** `isVector`: (#10028) the typed array that the expression makes has a form already (`dynamic/typed-array-vectors.ts`). */
+export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExpression) => boolean): ProvenArrays {
   const { flow } = known;
-  /** The arrays that a literal or `Array` makes. The other methods of the language make arrays at a call too. */
-  const isMaker = (node: ts.Node | string): node is ts.Expression => {
-    if (typeof node === "string") return false;
-    if (api.isArrayLiteralExpression(node)) return !node.elements.some(api.isSpreadElement);
-    if (!api.isNewExpression(node) && !api.isCallExpression(node)) return false;
-    // One argument is the length, or the element undefined; several are the elements.
-    const args = node.arguments ?? [];
-    return args.length <= 1 && args.every(isLength) && onlyBuiltIn(known.expression(node.expression)) === "Array";
+  const isOrdinary = iteratesByIndex(flow);
+  const makesArrays = copiesToArrays(flow);
+  const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => {
+    const method = methodOf(call, known);
+    // `iteratesByIndex` knows that no symbol, such as `Symbol.isConcatSpreadable`, changes what `concat` takes.
+    if ((isCopying(method) && !makesArrays) || (method === "concat" && !isOrdinary)) return undefined;
+    return method;
   };
-  function isLength(argument: ts.Expression): boolean {
-    const { types, open } = known.expression(argument);
-    return !open && !api.isSpreadElement(argument) && [...types].every(isNumberOrHole);
-  }
-  const madeAt = new Map<ts.Node, AbstractObject[]>();
+  const copierAt = (node: ts.Node) => (api.isCallExpression(node) ? methodAt(node) : undefined);
+  /** Whether it is a literal, an `Array` or a call that makes an array that one of these can stand for. */
+  const isMaker = (at: ts.Node | string): at is ts.Expression =>
+    isArrayMaker(at, known, isOrdinary) ||
+    (typeof at !== "string" && api.isCallExpression(at) && isCopying(methodAt(at)));
+  const makerOf = ({ isIterable, isBuiltIn, isTypedArray, origin }: AbstractObject): ts.Expression | undefined => {
+    const { at } = origin;
+    if (!isIterable || isBuiltIn) return undefined;
+    if (isTypedArray) return isNew(at) ? at : undefined;
+    return isMaker(at) ? at : undefined;
+  };
+  const madeAt = new Map<ts.Expression, AbstractObject[]>();
   const accepted = new Map<AbstractObject, ArrayKind>();
+  const typedArrays = new NumberMemoryUses(known, isVector);
   const printed = flow.conversions.printed();
-  const showsUndefined = (array: AbstractObject): boolean => printed.has(array) && !keepsHolesApart(array);
+  const kindAtFirst = (array: AbstractObject, at: ts.Expression): ArrayKind | undefined => {
+    if (array.isHandedOut || array.enumerated || (printed.has(array) && !hasStart(array))) return undefined;
+    if (isNew(at) && array.isTypedArray) {
+      const elements = printed.has(array) ? undefined : typedArrays.madeAt(at, isOrdinary);
+      return elements && { elements, form: "typed" };
+    }
+    const elements = kindHeldBy(array);
+    return elements && { elements, form: "growing" };
+  };
   for (const object of flow.objects()) {
-    const { at } = object.origin;
-    if (!object.isIterable || object.isBuiltIn || !isMaker(at) || !isOnly(known.expression(at), object)) continue;
+    const at = makerOf(object);
+    if (!at || !isOnly(known.expression(at), object)) continue;
     madeAt.set(at, [...(madeAt.get(at) ?? []), object]);
-    const elements = kindHeldBy(object);
-    if (elements) accepted.set(object, { elements, form: "growing" });
+    const kind = kindAtFirst(object, at);
+    if (kind) accepted.set(object, kind);
   }
-  const uses = new ArrayUses(known);
-  const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
+  const uses = new ArrayUses(known, isOrdinary, methodAt, typedArrays);
   if (accepted.size > 0) {
     for (const source of known.sources) uses.visit(source);
     uses.ofObjects(accepted);
@@ -74,36 +101,35 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   const refuse = (array: AbstractObject): void => {
     if (accepted.delete(array)) objectsOf(array.held()).forEach(refuse);
   };
-  if (uses.areAll || inheritsIndexes()) accepted.clear();
+  if (uses.areAll || inheritsIndexes(flow)) accepted.clear();
   uses.others.forEach(refuse);
-  /** What can stand for all of the `arrays`. */
-  const commonKind = (arrays: readonly AbstractObject[]): ArrayKind | undefined => {
-    const kinds = arrays.map((array) => accepted.get(array)!);
-    const elements = commonElements(kinds);
-    if (!elements) return undefined;
-    if (kinds.every(({ form }) => form === "fixed")) return { elements, form: "fixed" };
-    const isDense = kinds.some(({ form }) => form === "dense") || arrays.some(showsUndefined);
-    if (isDense && arrays.some(hasOmission)) return undefined;
-    return { elements: elements === "int32" ? "number" : elements, form: isDense ? "dense" : "growing" };
-  };
-  const unite = (arrays: readonly AbstractObject[], canUnite = true): void => {
-    const kind = canUnite ? commonKind(arrays) : undefined;
+  for (const [array, kind] of accepted) if (kind.form === "typed" && typedArrays.needsProperties(array)) refuse(array);
+  // These methods pass a hole over, and nothing tells one from undefined here.
+  const mayLack = (array: AbstractObject): boolean =>
+    uses.shortened.has(array) || array.indexed().types.has("undefined");
+  const lacking = withHoles([...accepted.keys()].filter(mayLack), uses.copies, madeAt);
+  const isLacking = (value: Known): boolean => objectsOf(value).some((array) => lacking.has(array));
+  for (const on of uses.skipped) if (isLacking(on)) objectsOf(on).forEach(refuse);
+  const setAll = (arrays: readonly AbstractObject[], kind: ArrayKind | undefined): void => {
     for (const array of arrays) {
       if (kind) accepted.set(array, kind);
       else refuse(array);
     }
   };
-  for (const [array, { elements }] of accepted) {
-    const isUnchanged = api.isArrayLiteralExpression(array.origin.at as ts.Node) && !uses.changed.has(array);
+  for (const [array, { form, elements }] of accepted) {
+    if (form !== "growing") continue;
+    const isUnchanged = isPlainLiteral(array.origin.at) && !uses.changed.has(array);
     if (isUnchanged && !(printed.has(array) && hasOmission(array)))
       accepted.set(array, { elements: isPacked(array) ? "int32" : elements, form: "fixed" });
-    else unite([array]);
+    else setAll([array], kindOfAll([array], accepted, NO_ARRAYS, printed));
   }
   const kindOf = ({ types, open }: Known): ArrayKind | undefined => {
     const present = [...types].filter((type) => !isNullish(type));
     const [kind, ...others] = present.map((type) => (typeof type === "string" ? undefined : accepted.get(type)));
     return !open && others.every((other) => other && kind && isSameArrayKind(kind, other)) ? kind : undefined;
   };
+  /** (#9872) Arrays that never get an element. The first others that they meet say what kind they are of. */
+  const undecided = new Set([...accepted.keys()].filter((array) => array.indexed().types.size === 0));
   // The code of one place makes one kind of array, and an access finds one kind.
   for (let isSettled = false; !isSettled; ) {
     isSettled = true;
@@ -113,18 +139,35 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
       isSettled = false;
       const isOnlyArrays =
         !value.open && [...value.types].every((type) => isNullish(type) || arrays.includes(type as AbstractObject));
-      unite(arrays, isOnlyArrays);
+      const kind = isOnlyArrays ? kindOfAll(arrays, accepted, undecided, printed) : undefined;
+      if (arrays.some((array) => !undecided.has(array))) arrays.forEach((array) => undecided.delete(array));
+      setAll(arrays, kind);
     };
     for (const objects of madeAt.values()) agree({ types: new Set(objects) });
     uses.receivers.forEach(agree);
+    if (!isSettled) continue;
+    const { size } = accepted;
+    for (const { node, taken } of uses.copies) if (!kindOf(taken)) madeAt.get(node)?.forEach(refuse);
+    // The other way round, because one refused copy refuses those before it.
+    for (const { node, taken } of [...uses.copies].reverse())
+      if (!kindOf(known.expression(node)) && needsProvenCopy(node, copierAt(node), isLacking(taken)))
+        objectsOf(taken).forEach(refuse);
+    for (const pair of typedArrays.copies)
+      if (!pair.every((array) => kindOf(array)?.form === "typed")) pair.flatMap(objectsOf).forEach(refuse);
+    isSettled = accepted.size === size;
   }
   const leastLengthOf = (array: AbstractObject): number => {
     const { at } = array.origin;
-    const isLiteral = typeof at !== "string" && api.isArrayLiteralExpression(at);
-    return isLiteral && !uses.shortened.has(array) ? at.elements.length : 0;
+    return isPlainLiteral(at) && !uses.shortened.has(array) ? at.elements.length : 0;
   };
   return {
     exist: accepted.size > 0,
+    fixedElements() {
+      const fixed = new Set<ElementKind>();
+      for (const kind of accepted.values()) if (kind.form === "fixed") fixed.add(kind.elements);
+      return fixed;
+    },
+    hasTypedMemory: [...accepted.values()].some((kind) => kind.form === "typed"),
     kindOf,
     elementOf: (value) => join(UNDEFINED, ...objectsOf(value).map((array) => array.indexed())),
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),
@@ -137,39 +180,8 @@ export function provenArrays(known: KnownTypes): ProvenArrays {
   }
 
   function kindHeldBy(array: AbstractObject): "number" | "value" | undefined {
-    if (array.isHandedOut || array.enumerated) return undefined;
     const { types, open } = array.indexed();
     if (open) return undefined;
     return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
   }
-
-  function inheritsIndexes(): boolean {
-    return objectsOf(flow.builtIns.prototype("Array")).some((above) =>
-      [...above.chain()].some((each) => {
-        const { types, open } = each.indexed();
-        const isKey = (name: string): boolean =>
-          String(Number(name)) === name || name === "undefined" || name === "null";
-        return (
-          types.size > 0 || open !== undefined || each.isFixed("0") || !each.names()?.every((name) => !isKey(name))
-        );
-      }),
-    );
-  }
 }
-
-export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
-  one.elements === other.elements && one.form === other.form;
-
-/** What the elements of all the kinds have in common. */
-function commonElements(kinds: readonly ArrayKind[]): ElementKind | undefined {
-  const [first, ...others] = new Set(kinds.map(({ elements }) => elements));
-  if (others.length === 0) return first;
-  return first === "value" || others.includes("value") ? undefined : "number";
-}
-
-/** Whether a literal with a hole, as `[1, , 3]`, makes the array. */
-const hasOmission = ({ origin: { at } }: AbstractObject): boolean =>
-  typeof at !== "string" && api.isArrayLiteralExpression(at) && at.elements.some(api.isOmittedExpression);
-
-/** Whether every element of the literal's array is there, and an int32. */
-const isPacked = (array: AbstractObject): boolean => !hasOmission(array) && isOnlyInt32(array.indexed());

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -105,7 +106,7 @@ describe("#2717 — native recursive flat/flatMap in standalone", () => {
       expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
       expect(r.imports.map((i) => `${i.module}::${i.name}`)).toEqual([]);
       const { instance } = await WebAssembly.instantiate(r.binary, (r.importObject ?? {}) as WebAssembly.Imports);
-      expect((instance.exports as { test: () => number }).test()).toBe(want);
+      expect((wrapCompiledExports(r, instance) as { test: () => number }).test()).toBe(want);
     });
   }
 });

@@ -15,7 +15,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-sibling-class.ts",
     skipSemanticDiagnostics: true,
   });
@@ -26,7 +25,7 @@ async function run(source: string) {
 
 describe("#4618 sibling class captured by a hoisted fn-decl in a closure body", () => {
   // standalone gap #8074: an async export's result does not cross the standalone boundary as a Promise
-  it.fails("dynamically-dispatched sync and async closures construct the class", async () => {
+  it("dynamically-dispatched sync and async closures construct the class", async () => {
     const exp = await run(`
       const register: any[] = [];
       function it(name: string, fn: any) { register.push(fn); }

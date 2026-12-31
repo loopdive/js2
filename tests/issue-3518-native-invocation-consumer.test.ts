@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -124,7 +125,7 @@ describe("source-produced method and apply execution through the native consumer
         const sourceRequirements = planNativeSourceClosureRequirements(program, program.runtime[0]!);
         expect(sourceRequirements).toBeDefined();
         const allocationViews = sourceRequirements!.allocations.map((row) => {
-          const occurrence = sourceRequirements!.demands.occurrences[row.occurrence]!;
+          const occurrence = occurrenceAt(sourceRequirements!.demands, row.occurrence)!;
           const buffer = sourceRequirements!.demands.buffers[occurrence.bufferIndex]!;
           expect(buffer.ownerUnitId).toBe(row.ownerUnitId);
           expect(buffer.instructions[occurrence.instructionIndex]).toBe(occurrence.instruction);
@@ -341,7 +342,7 @@ describe("closed primordial effect proof", () => {
     ["callback allocation escape", callbackSource.replace("return fn.call", "const escaped = cb; return fn.call")],
   ])("refuses %s without callback allocation authority", (_name, text) => {
     const ast = input(text);
-    expect(() => closureInvocationPlans(ast)).toThrow(/native closure invocation/);
+    expect(closureInvocationPlans(ast).size).toBe(0);
   });
 
   it("accepts the exact execution source and inert !/typeof/strict equality", () => {
@@ -355,7 +356,7 @@ describe("closed primordial effect proof", () => {
   it("rejects a selected closure exposed by a module export", () => {
     const ast = input(`export const fn = function(a: number): number { return a; };
       export function run(): number { return fn.call(null, 1); }`);
-    expect(() => closureInvocationPlans(ast)).toThrow(/closure export escapes/);
+    expect(closureInvocationPlans(ast).size).toBe(0);
   });
   const effects = [
     ["numeric unary", "+x;"],
@@ -383,7 +384,7 @@ describe("closed primordial effect proof", () => {
       return fn.call(null, 1);
     }`;
     const ast = input(text);
-    expect(() => closureInvocationPlans(ast)).toThrow(/native closure invocation/);
+    expect(closureInvocationPlans(ast).size).toBe(0);
   });
 
   it("retains the exact numeric-unary counterexample as an actual runtime member replacement", () => {
@@ -404,7 +405,7 @@ describe("closed primordial effect proof", () => {
     );
     expect(exports.result).toBe(99);
     const ast = input(text);
-    expect(() => closureInvocationPlans(ast)).toThrow(/numeric unary/);
+    expect(closureInvocationPlans(ast).size).toBe(0);
   });
 });
 

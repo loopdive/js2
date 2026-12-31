@@ -18,7 +18,11 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
-import { isBigIntCarryingOperator } from "../analysis/operand-admissibility.js";
+import {
+  isBigIntCarryingOperator,
+  isToNumericBinary,
+  isToNumericPrefixOperator,
+} from "../analysis/operand-admissibility.js";
 import {
   NUMERIC_OPERATORS,
   RELATIONAL_OPERATORS,
@@ -66,6 +70,25 @@ const mayBeBigInt = (cx: BigIntRouteContext, operand: ts.Expression): boolean =>
   cx.resolver?.mayBeBigInt?.(operand) === true;
 const mayAnswerBigInt = (cx: BigIntRouteContext, left: ts.Expression, right: ts.Expression): boolean =>
   cx.resolver?.mayAnswerBigInt?.(left, right) === true;
+
+/**
+ * (#8896) Whether `node` is a numeric operator over operands that cannot make it a BigInt. The checker types `x * x`
+ * of an untyped `x` as `any`, but it is a Number, and its lowering answers one.
+ */
+export function operatorAnswersNumber(cx: BigIntRouteContext, node: ts.Expression): boolean {
+  const isBigIntOperand = cx.resolver?.isBigIntOperand;
+  if (ts.isPrefixUnaryExpression(node))
+    return (
+      isToNumericPrefixOperator(node.operator) &&
+      !mayBeBigInt(cx, node.operand) &&
+      !someBigIntOperand(isBigIntOperand, node.operand)
+    );
+  return (
+    isToNumericBinary(node) &&
+    !mayAnswerBigInt(cx, node.left, node.right) &&
+    !someBigIntOperand(isBigIntOperand, node.left, node.right)
+  );
+}
 
 /**
  * (#8378) ToNumber of `operand` (unary `+`): on the Prepared lane a BigInt's is the legalization's TypeError; any

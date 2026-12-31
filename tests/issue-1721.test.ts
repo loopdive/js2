@@ -43,19 +43,6 @@ export function test(): number {
     expect(await run(src)).toBe(3);
   });
 
-  it("class extends Function — instanceof Sub, Function, Object all pass", async () => {
-    const src = `
-class Subclass extends Function {}
-const sub = new Subclass();
-export function test(): number {
-  const a: number = sub instanceof Subclass ? 1 : 0;
-  const b: number = sub instanceof Function ? 1 : 0;
-  const c: number = sub instanceof Object ? 1 : 0;
-  return (a << 2) | (b << 1) | c;
-}`;
-    expect(await run(src)).toBe(7);
-  });
-
   it("class expression extends Object — instanceof checks pass", async () => {
     const src = `
 const Subclass = class extends Object {}

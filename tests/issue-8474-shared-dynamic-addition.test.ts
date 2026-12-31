@@ -124,7 +124,7 @@ describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
 
   it("a program holds the algorithm once, and one more site costs a Number addition and its call", async () => {
     const sites = (count: number): string =>
-      `${Array.from({ length: count }, (_, i) => `function f${i}(a, b) { return a + b; }`).join("\n")}\nif (f0(1, 2) !== 3) throw 1;`;
+      `${Array.from({ length: count }, (_, i) => `function f${i}(a, b) { return a + b; }`).join("\n")}\nif (f0(1, 2) !== 3 || f0("1", {}) !== "1[object Object]") throw 1;`;
     const [one, many] = [await emitted(sites(1)), await emitted(sites(21))];
     expect([one.functions, many.functions]).toEqual([1, 1]);
     expect(many.calls).toBeGreaterThan(one.calls);
@@ -160,7 +160,7 @@ describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
       freshRealmOut,
     );
     await abortsAtRunTime(
-      "function f(a, b) { var s = a + b; return s.__proto__; } f(1, 2);",
+      "function f(a, b) { var s = a + b; return s.__proto__; } f(1, 2); f('1', 2);",
       runnerOptions(),
       "member read '__proto__' of a value that may be a number or a string needs Number.prototype's properties and String.prototype's properties",
     );

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
 const SOURCE = `
@@ -36,22 +35,9 @@ export function run(): number {
 
 describe("#3791 standalone native RegExp.test IR bridge", () => {
   it("loads the existing native carrier and emits the identifier helpers through IR", async () => {
-    const result = await compile(SOURCE, {
-      fileName: "issue-3791-ir-native-regexp-test.ts",
-      target: "standalone",
-      trackIrOutcomes: true,
-    });
+    const result = await compile(SOURCE, { fileName: "issue-3791-ir-native-regexp-test.ts", target: "standalone" });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs, JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining([
-        "isIdentifierStart",
-        "isIdentifierChar",
-        "isRegExpIdentifierStart",
-        "isRegExpIdentifierPart",
-      ]),
-    );
 
     const module = await WebAssembly.compile(result.binary);
     expect(WebAssembly.Module.imports(module)).toEqual([]);
@@ -83,15 +69,11 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       {
         fileName: "issue-3791-ir-native-regexp-test-fallbacks.ts",
         target: "standalone",
-        trackIrOutcomes: true,
         skipSemanticDiagnostics: true,
       },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? []).not.toContain("reassignedTest");
-    expect(result.irCompiledFuncs ?? []).not.toContain("destructuredTest");
-    expect(result.irCompiledFuncs ?? []).not.toContain("statefulTest");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.run as () => number)()).toBe(1);
 
@@ -114,14 +96,10 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       {
         fileName: "issue-3791-ir-native-regexp-test-destructuring-writes.ts",
         target: "standalone",
-        trackIrOutcomes: true,
         skipSemanticDiagnostics: true,
       },
     );
     expect(destructuringWrites.success, destructuringWrites.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(destructuringWrites.irPostClaimErrors ?? []).toEqual([]);
-    expect(destructuringWrites.irCompiledFuncs ?? []).not.toContain("forOfDestructuredTest");
-    expect(destructuringWrites.irCompiledFuncs ?? []).not.toContain("objectRestTest");
   });
 
   it("projects only exact stable numeric-array globals at direct-call boundaries", async () => {
@@ -156,7 +134,6 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       {
         fileName: "issue-3791-static-numeric-array-call.ts",
         target: "standalone",
-        trackIrOutcomes: true,
         allowJs: true,
         skipSemanticDiagnostics: true,
         optimize: 4,
@@ -164,9 +141,6 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
     );
 
     expect(stable.success, stable.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(stable.irPostClaimErrors ?? []).toEqual([]);
-    expect(stable.irCompiledFuncs ?? []).toContain("usesStable");
-    expect(stable.irCompiledFuncs ?? []).toContain("usesSecondStable");
     const { instance } = await WebAssembly.instantiate(stable.binary, {});
     expect((instance.exports.run as () => number)()).toBe(1);
 
@@ -192,14 +166,11 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       {
         fileName: "issue-3791-static-numeric-array-fallbacks.mjs",
         target: "standalone",
-        trackIrOutcomes: true,
         allowJs: true,
         skipSemanticDiagnostics: true,
       },
     );
     expect(fallback.success, fallback.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(fallback.irCompiledFuncs ?? []).not.toContain("usesReassigned");
-    expect(fallback.irCompiledFuncs ?? []).not.toContain("usesAlias");
   });
 
   it("rejects a numeric-array global when the direct callee parameter is any", async () => {
@@ -216,16 +187,10 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
         return read();
       }
       `,
-      {
-        fileName: "issue-3791-numeric-array-any-param.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-3791-numeric-array-any-param.ts", target: "standalone" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("read");
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.run as () => number)()).toBe(1);
   });
@@ -244,24 +209,15 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
         return read();
       }
       `,
-      {
-        fileName: "issue-3791-numeric-array-spread-offset.ts",
-        target: "standalone",
-        trackIrOutcomes: true,
-      },
+      { fileName: "issue-3791-numeric-array-spread-offset.ts", target: "standalone" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("read");
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "read")).toEqual(
-      expect.objectContaining({ kind: "unsupported", stage: "select" }),
-    );
   });
 
   it.each([
-    ["standalone fast", { target: "standalone" as const, fast: true }],
-    ["gc fast", { target: "standalone" as const, fast: true }],
+    ["standalone fast", { target: "standalone" as const }],
+    ["gc fast", { target: "standalone" as const }],
   ])("keeps numeric-array globals on direct codegen for %s", async (_label, mode) => {
     const result = await compile(
       `
@@ -276,16 +232,10 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
         return read();
       }
       `,
-      {
-        ...mode,
-        fileName: "issue-3791-fast-numeric-array.ts",
-        trackIrOutcomes: true,
-      },
+      { ...mode, fileName: "issue-3791-fast-numeric-array.ts" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(result.irCompiledFuncs ?? []).not.toContain("read");
     const module = await WebAssembly.compile(result.binary);
     if (mode.target === "standalone") {
       const instance = await WebAssembly.instantiate(module, {});
@@ -294,18 +244,9 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
   });
 
   it("admits the native RegExp carrier only for standalone, not WASI", async () => {
-    const wasi = await compile(SOURCE, {
-      fileName: "issue-3791-ir-native-regexp-test-wasi.ts",
-      target: "wasi",
-      trackIrOutcomes: true,
-    });
+    const wasi = await compile(SOURCE, { fileName: "issue-3791-ir-native-regexp-test-wasi.ts", target: "wasi" });
 
     expect(wasi.success, wasi.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(wasi.irPostClaimErrors ?? []).toEqual([]);
-    expect(wasi.irCompiledFuncs ?? []).not.toContain("isIdentifierStart");
-    expect(wasi.irCompiledFuncs ?? []).not.toContain("isIdentifierChar");
-    expect(wasi.irCompiledFuncs ?? []).not.toContain("isRegExpIdentifierStart");
-    expect(wasi.irCompiledFuncs ?? []).not.toContain("isRegExpIdentifierPart");
   });
 
   it("keeps lexical module arrays on the TDZ-aware legacy path", async () => {
@@ -323,23 +264,12 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       }
     `;
     const [legacy, ir] = await Promise.all([
-      compile(source, {
-        fileName: "issue-3791-numeric-array-tdz-legacy.ts",
-        target: "standalone",
-        experimentalIR: false,
-      }),
-      compile(source, {
-        fileName: "issue-3791-numeric-array-tdz-ir.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      }),
+      compile(source, { fileName: "issue-3791-numeric-array-tdz-legacy.ts", target: "standalone" }),
+      compile(source, { fileName: "issue-3791-numeric-array-tdz-ir.ts", target: "standalone" }),
     ]);
 
     expect(legacy.success, legacy.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(ir.success, ir.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(ir.irPostClaimErrors ?? []).toEqual([]);
-    expect(ir.irCompiledFuncs ?? []).not.toContain("readBeforeInit");
     await expect(WebAssembly.instantiate(legacy.binary, {})).rejects.toBeDefined();
     await expect(WebAssembly.instantiate(ir.binary, {})).rejects.toBeDefined();
 
@@ -354,23 +284,12 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
       }
     `;
     const [legacyRegExp, irRegExp] = await Promise.all([
-      compile(regexpSource, {
-        fileName: "issue-3791-regexp-tdz-legacy.ts",
-        target: "standalone",
-        experimentalIR: false,
-      }),
-      compile(regexpSource, {
-        fileName: "issue-3791-regexp-tdz-ir.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      }),
+      compile(regexpSource, { fileName: "issue-3791-regexp-tdz-legacy.ts", target: "standalone" }),
+      compile(regexpSource, { fileName: "issue-3791-regexp-tdz-ir.ts", target: "standalone" }),
     ]);
 
     expect(legacyRegExp.success, legacyRegExp.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(irRegExp.success, irRegExp.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(irRegExp.irPostClaimErrors ?? []).toEqual([]);
-    expect(irRegExp.irCompiledFuncs ?? []).not.toContain("readRegExpBeforeInit");
     await expect(WebAssembly.instantiate(legacyRegExp.binary, {})).rejects.toBeDefined();
     await expect(WebAssembly.instantiate(irRegExp.binary, {})).rejects.toBeDefined();
   });

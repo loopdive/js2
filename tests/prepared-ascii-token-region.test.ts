@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
@@ -13,10 +14,11 @@ import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralModule } from "./helpers/neutral-programs.js";
+import { ASCII_WORD_ENTRY_METHOD_PROOF } from "../src/shared/contracts/ascii-word-entry.js";
 import { ASCII_TOKEN_REGION_PUNCTUATION } from "../src/shared/contracts/ascii-token-region.js";
 import { asciiDispatchParent } from "../src/backend/wasmgc/program/ascii-dispatch-parent.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
-import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 
 const skipScanner = scanner
@@ -267,6 +269,7 @@ it("keeps the original getter property access and its exact Prepared intent", ()
     needsDynamicCarrier: () => false,
     realmOwnsLiterals: true,
     isStruct: () => false,
+    isNumberVector: () => false,
   });
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",
@@ -309,14 +312,34 @@ it("retains observable property and method effects in the token suffix", async (
   }
 }, 60_000);
 
+const previewScanner =
+  skipScanner.replace("case 33:", "case 36: return this.symbol(); case 33:") +
+  String.raw`
+methods.symbol = function() {
+  var c = this.input.charCodeAt(this.pos + 1);
+  if (c >= 50 && c <= 59) { this.result = 23; return; }
+  var t = this.input.charCodeAt(this.pos + 3);
+  if (this.options.version >= 4 && c === 126 && t === 58) { this.result = 24; }
+  else { ++this.pos; return this.finish(kinds.comma); }
+};
+`;
+
 it("takes the guarded punctuation exit and misses a replaced dispatcher", async () => {
   const [region] = regionPlans(
-    ts.createSourceFile("scanner.mjs", skipScanner + "\nexport {};", ts.ScriptTarget.Latest, true),
+    ts.createSourceFile("scanner.mjs", previewScanner + "\nexport {};", ts.ScriptTarget.Latest, true),
   );
   expect(region?.skip).toBeDefined();
+  expect(region?.punctuation?.preview?.code).toBe(36);
   const subject =
-    skipScanner +
+    previewScanner +
     String.raw`
+export function preview() {
+  var scan = new Scanner();
+  scan.input = "  $x";
+  Object.keys(scan);
+  scan.next();
+  return +scan.result;
+}
 export function hit() {
   var scan = new Scanner();
   scan.input = "  (";
@@ -334,7 +357,8 @@ export function miss() {
 }
 `;
   const driver = String.raw`
-import { hit, miss } from "./scanner.mjs";
+import { hit, miss, preview } from "./scanner.mjs";
+export function previewWasm(): number { return +preview(); }
 export function hitWasm(): number { return +hit(); }
 export function missWasm(): number { return +miss(); }
 `;
@@ -372,6 +396,7 @@ export function missWasm(): number { return +miss(); }
       (exports.__module_init as () => void)();
       return exports;
     };
+    expect(instantiate().previewWasm).toThrow(WebAssembly.RuntimeError);
     expect(instantiate().hitWasm).toThrow(WebAssembly.RuntimeError);
     expect((instantiate().missWasm as () => number)()).toBe(2240);
   } finally {
@@ -379,11 +404,11 @@ export function missWasm(): number { return +miss(); }
   }
 }, 60_000);
 
-it("rejects a shared parent proof after alias effects or reassignment", () => {
+function parentAudit() {
   const mod = neutralModule();
   mod.types.push(
-    { kind: "struct", fields: [] },
-    { kind: "sub", final: true, superType: 0, type: { kind: "struct", fields: [] } },
+    { kind: "struct", name: "root", fields: [] },
+    { kind: "sub", name: "childSub", final: true, superType: 0, type: { kind: "struct", name: "child", fields: [] } },
     { kind: "func", params: [], results: [] },
   );
   const slots = { state: 0, initialize: 1, object: 0 };
@@ -424,12 +449,69 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
     { name: "lookup", typeIdx: 2, exported: false, locals: [], body: [{ op: "call", funcIdx: 1 }] },
   );
   const audit = () => asciiDispatchParent(mod, slots, 0, 1, [0, 1, 2]);
+  return { mod, entry, slots, audit };
+}
+
+it("separates entry invalidation and global stores from the parent proof", () => {
+  const { mod, slots } = parentAudit();
+  const proof = () => asciiDispatchParent(mod, { ...slots, propEntry: 3 }, 0, 1, [0, 1, 2])?.effects;
+  const callee = mod.functions[2]!.body;
+  callee.push({ op: "record.set", type: 3, field: PROP_ENTRY_FIELD.value }, { op: "global.set", index: 4 });
+  expect(proof()).toEqual({ stableDescriptors: true, globals: new Set([4]) });
+  callee.push({ op: "record.set", type: 3, field: PROP_ENTRY_FIELD.flags });
+  expect(proof()?.stableDescriptors).toBe(false);
+  callee.push({ op: "function.call", type: 2 });
+  expect(proof()).toBeUndefined();
+});
+
+it("keeps the parent proof only across calls whose effects cannot reach the continuation", () => {
+  const { mod, entry, audit } = parentAudit();
+  const lookup = mod.functions[2]!.body;
+  mod.functions.push({
+    name: "construct",
+    typeIdx: 2,
+    exported: false,
+    locals: [],
+    body: [{ op: "record.set", type: 1, field: OBJECT_FIELD.flags }],
+  });
+  const create = { op: "call", funcIdx: 3 } as const;
+  const fail = [create, { op: "throw", tagIdx: 0 }] satisfies NeutralInstr[];
+  const blockType = { kind: "empty" } as const;
+  lookup.push({ op: "if", blockType, then: fail });
+  expect(audit()).toEqual({ owner: 1, parent: 2 });
+
+  // One shared instruction, but only the first occurrence exits.
+  lookup.push({ op: "if", blockType, then: [create] });
+  expect(audit()).toBeUndefined();
+  lookup.pop();
+
+  // A catch in the caller can resume after the lookup.
+  const call = entry.pop()!;
+  const caught = (body: NeutralInstr[]): NeutralInstr => ({
+    op: "try_table",
+    blockType,
+    body,
+    catches: [{ kind: "catch_all", depth: 0 }],
+  });
+  entry.push(caught([call]));
+  expect(audit()).toBeUndefined();
+  entry.pop();
+  entry.push(call);
+
+  // Discover a handler after visiting the exit, in another branch.
+  lookup.push({ op: "if", blockType, then: [caught(fail)] });
+  expect(audit()).toBeUndefined();
+});
+
+it("rejects a shared parent proof after alias effects or reassignment", () => {
+  const { mod, entry, slots, audit } = parentAudit();
   expect(audit()).toEqual({ owner: 1, parent: 2 });
   for (const effect of [
     { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
     { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
     { op: "global.set", index: slots.state },
     { op: "function.call", type: 2 },
+    { op: "return_call_indirect", typeIdx: 2, tableIdx: 0 },
   ] satisfies NeutralInstr[]) {
     mod.functions[2]!.body.push(effect);
     expect(audit()).toBeUndefined();
@@ -447,7 +529,7 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
 
 it("keeps the optional scanner routes independent after warming the receiver", async () => {
   const subject =
-    skipScanner +
+    previewScanner +
     String.raw`
 function exercise(row) {
   var scan = new Scanner();
@@ -473,6 +555,33 @@ function exercise(row) {
   }});
   if (row === 6) scan.context.preserve = true;
   if (row === 7) Object.defineProperty(methods, "other", {get: function() { throw 37; }});
+  if (row >= 8) scan.input = "  $x";
+  if (row === 9) scan.input = "  $";
+  if (row === 10) scan.input = "  $2";
+  if (row === 11) scan.input = "  $~a:";
+  if (row === 12) scan.input = "  $π";
+  if (row === 13) scan.symbol = function(){ this.result = 71; };
+  if (row === 14) Object.defineProperty(scan, "symbol", {get: function(){
+    this.trace++; this.input = "  $2"; return methods.symbol;
+  }});
+  if (row === 15) Object.defineProperty(methods, "symbol", {get: function(){
+    this.trace++; throw 31 + this.trace + this.pos;
+  }});
+  if (row === 16) Object.defineProperty(scan.options, "version", {get: function(){
+    scan.trace++; return 4;
+  }});
+  if (row === 17) Object.defineProperty(scan, "finish", {get: function(){
+    this.trace++; kinds.comma = this.pos; return methods.finish;
+  }});
+  if (row === 18) Object.defineProperty(kinds, "comma", {get: function(){
+    scan.trace++; return scan.pos;
+  }});
+  if (row === 19) {
+    var original = String.prototype.charCodeAt;
+    String.prototype.charCodeAt = function(i){
+      scan.trace++; return original.call(this, i);
+    };
+  }
   try { scan.next(); }
   catch (error) { return +error; }
   return scan.result + 1000 * scan.pos + 10000 * scan.start + 100000 * scan.trace;
@@ -486,7 +595,7 @@ export { exercise };
   expect(result.errors).toEqual([]);
   expect(requiredPreparedAbortBodies(result)).toEqual([]);
   const module = new WebAssembly.Module(result.binary as BufferSource);
-  for (let row = 0; row < 8; row++) {
+  for (let row = 0; row < 20; row++) {
     const expected = runInNewContext(subject.replace("export { exercise };", `exercise(${row});`));
     const { exports } = new WebAssembly.Instance(module);
     (exports.__module_init as () => void)();
@@ -525,8 +634,21 @@ it("forwards the word-edge proof only across live method data reads", async () =
     };`,
     ) +
     `
+    // Keep the fused reader reachable and use a large enough prototype
+    // for the two guarded word calls to receive the same receiver view.
+    methods.checkMethods = function() {
+      return this.current && this.unit && this.dispatch && this.skip && this.other && this.input && this.options && this.context && this.next && this.finish && this.word && this.wordCore;
+    };
+    function read(value) { return value.tag; }
+    read(new Number(1)); read(new Boolean(false)); read(new String("s"));
+    ${Array.from({ length: 130 }, (_, i) => `methods.slot${i} = ${i};`).join("\n")}
+    methods.through = function() { var input = this.input; return this.next(); };
     function exercise(row) {
       var scan = new Scanner();
+      if (!scan.checkMethods()) throw 77;
+      for (var warm = 0; warm < 2; warm++) {
+        scan.through(); scan.pos = 0; scan.start = -1; scan.trace = 0; scan.result = 0;
+      }
       scan.escaped = true;
       if (row === 1 || row === 2) {
         var key = row === 1 ? "word" : "wordCore";
@@ -588,25 +710,61 @@ it("forwards the word-edge proof only across live method data reads", async () =
           return method;
         }});
       }
-      scan.next();
+      if (row === 22) scan.input = "a";
+      if (row === 23) scan.input = "\\\\u";
+      if (row === 24) scan.input = "aπ";
+      scan.through();
       return scan.result + 1000 * scan.trace + (scan.escaped ? 10000 : 0);
     }
     export function checked(row) { return +exercise(row); }
   `;
   const driver =
     'import { checked } from "./scanner.mjs"; export function probe(row: number): number { return +checked(row); }';
-  const result = await compileFixture(subject, driver);
-  if (!result.success) throw new Error(JSON.stringify(result.errors));
-  expect(requiredPreparedAbortBodies(result)).toEqual([]);
-  expect(result.wat?.includes("source-objects:js.object.try-ascii-word-entry")).toBe(true);
-  const withoutExport = subject.replace("export function checked", "function checked");
-  const wasm = new WebAssembly.Module(result.binary as BufferSource);
-  for (let row = 0; row < 22; row++) {
-    const { exports } = new WebAssembly.Instance(wasm);
-    (exports.__module_init as () => void)();
-    expect((exports.probe as (row: number) => number)(row)).toBe(
-      runInNewContext(withoutExport + "\nchecked(" + row + ")"),
-    );
+  const emit = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compileFixture(subject, driver);
+    if (!result.success) throw new Error(JSON.stringify(result.errors));
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    expect(result.wat?.includes("source-objects:js.object.try-ascii-word-entry")).toBe(true);
+    const mod = structuredClone(lastEmitted(emit));
+    if (!mod) throw new Error("Missing compiled module");
+    const leaf = mod.functions.find(({ name }) => name.endsWith("try-ascii-word-entry__views"));
+    const body = leaf?.body[0];
+    if (body?.op !== "block") throw new Error("Missing word entry");
+    const proof = body.body.find((op, at, ops) => {
+      const read = ops[at - 1];
+      return op.op === "if" && read?.op === "local.get" && read.index === ASCII_WORD_ENTRY_METHOD_PROOF;
+    });
+    const hit = proof?.op === "if" && proof.then.find((op) => op.op === "if");
+    if (!hit || hit.op !== "if" || !hit.else?.some((op) => op.op === "i32.add"))
+      throw new Error("Missing forwarded cursor increment");
+    hit.else.unshift(...counter(mod, "accepted"));
+    const withoutExport = subject.replace("export function checked", "function checked");
+    const wasm = new WebAssembly.Module(result.binary as BufferSource);
+    const counted = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
+    const run = (binary: WebAssembly.Module, row: number) => {
+      const { exports } = new WebAssembly.Instance(binary);
+      (exports.__module_init as () => void)();
+      const actual = (exports.probe as (row: number) => number)(row);
+      return { actual, exports };
+    };
+    let liveHits = 0;
+    for (let row = 0; row < 25; row++) {
+      const expected = runInNewContext(withoutExport + "\nchecked(" + row + ")");
+      expect(run(wasm, row).actual, "variant " + row).toBe(expected);
+      const { actual, exports } = run(counted, row);
+      expect(actual, "counted variant " + row).toBe(expected);
+      // Each instance ran the same warmup. Only the last scan differs.
+      const hits = (exports.accepted as WebAssembly.Global).value;
+      if (row === 0) liveHits = hits;
+      if (row === 22 || row === 24) expect(hits).toBe(liveHits);
+      if (row === 9 || row === 10 || row === 23) expect(hits).toBe(liveHits - 1);
+      // The second getter returned the original method once (trace 3).
+      // Only the fresh input and position yield "yz" with a final cursor of 3.
+      if (row === 10) expect(actual).toBe(3203);
+    }
+  } finally {
+    emit.mockRestore();
   }
 }, 60_000);
 
@@ -640,7 +798,7 @@ it("uses the native string offset for flat inputs and materializes only non-flat
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = structuredClone(emit.mock.calls.at(-1)?.[0]);
+    const mod = structuredClone(lastEmitted(emit));
     if (!mod) throw new Error("Missing compiled module");
     const flatten = mod.functions.findIndex(({ name }) => name === "__str_flatten");
     const dispatch = mod.functions.find(({ name }) => name.includes("source-objects:js.object.try-ascii-token-region"));

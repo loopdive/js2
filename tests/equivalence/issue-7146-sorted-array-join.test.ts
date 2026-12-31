@@ -5,29 +5,13 @@
 // externref elements, but the native join skips its receiver probe for a
 // `.sort()` receiver and took the checker's `string[]` vec type instead. Each
 // row is diffed against native JS on the standalone lane.
-import { describe, expect, it } from "vitest";
-import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { describe } from "vitest";
+import { programsAgreeWithNode } from "../helpers/rows-in-one-module.js";
 
 // Keys are enumerated already in order: the comparator-less `sort()` of an
 // externref-element vec is still a no-op on these lanes (#2502 fallback), a
 // separate gap this file does not pin. The comparator row uses real reordering.
 const FILL = `const keys = [];\nfor (const k in { a: 1, b: 2, c: 3 }) keys.push(k);\n`;
-
-// Standalone returns a native string struct, so every row returns a numeric
-// digest of the joined string and both lanes compare numbers.
-const ENC = `function enc(s) { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
-
-async function expectSameOnBothLanes(prelude: string, expr: string): Promise<void> {
-  const src = `${ENC}${prelude}export function test() { return enc(String(${expr})); }`;
-  const expected = evaluateAsJs(src).test!();
-  for (const target of ["standalone"] as const) {
-    const lane = target;
-    const result = await compile(src, { fileName: "probe.js", ...(target ? { target } : {}) });
-    expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
-    const instance = await instantiateWithRuntime(result);
-    expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
-  }
-}
 
 describe("#7146 native join of a sorted array reads the storage vec", () => {
   const rows: [string, string, string][] = [
@@ -59,5 +43,8 @@ describe("#7146 native join of a sorted array reads the storage vec", () => {
       `keys.filter((x) => x !== "b").join(",")`,
     ].map((e): [string, string, string] => [`top-level ${e}`, `${FILL}const s = ${e};\n`, `s`]),
   ];
-  for (const [name, prelude, expr] of rows) it(name, () => expectSameOnBothLanes(prelude, expr));
+  programsAgreeWithNode(
+    rows.map(([name, prelude, expr]) => [name, `${prelude}export function test() { return String(${expr}); }`]),
+    { extension: "js" },
+  );
 });

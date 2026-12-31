@@ -99,7 +99,7 @@ delete Array.prototype[4]; delete Object.prototype[7];`,
 
   it("asks for an ordinary object and calls the shared access for the rest", async () => {
     const source = `function sum(a, n) { var s = 0; while (n > 0) s += a[n -= 1]; return s; }
-var out = String(sum([1, 2], 2)) + sum({ 0: 1 }, 1);`;
+var out = String(sum([1, 2], 2)) + sum({ 0: 1 }, "1");`;
     const { success, wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
     expect(success).toBe(true);
     const calls = watCallTargets(wat!, watFunction(wat!, "sum"));

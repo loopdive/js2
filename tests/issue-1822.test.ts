@@ -14,7 +14,7 @@ async function runStr(expr: string): Promise<string> {
     export function len(): number { return (${expr}).length; }
     export function code(i: number): number { return (${expr}).charCodeAt(i); }
   `;
-  const result = await compile(src, { fast: true });
+  const result = await compile(src);
   if (!result.success) {
     throw new Error(result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n"));
   }

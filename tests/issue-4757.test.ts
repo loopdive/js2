@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 const regressionSource = `
 function parsePseudoBigInt(stringValue: string): string {
@@ -280,10 +280,9 @@ async function instantiateRegression(): Promise<Record<string, (...args: number[
     throw new Error(result.errors.map((error) => error.message).join("\n"));
   }
   const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
-  return instance.exports as unknown as Record<string, (...args: number[]) => number>;
+  return wrapCompiledExports(result, instance) as unknown as Record<string, (...args: number[]) => number>;
 }
 
 describe("#4757 — f64-backed integer TypedArray element conversion", () => {
@@ -323,13 +322,13 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = target === undefined ? buildCompiledImports(result) : {};
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     if (target === undefined) {
       const hostImports = imports as ReturnType<typeof buildCompiledImports>;
       hostImports.setInstance?.(instance);
       hostImports.__setInstance?.(instance);
     }
-    const exports = instance.exports as unknown as Record<string, () => number>;
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => number>;
     expect(exports.uint16Result()).toBe(1.5);
     expect(exports.uint16Stored()).toBe(1);
     expect(exports.clampedResult()).toBe(1.5);
@@ -347,8 +346,8 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as unknown as Record<string, () => number | bigint>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => number | bigint>;
     expect(exports.addResult()).toBe(9007199254740995n);
     expect(exports.addStored()).toBe(9007199254740995n);
     expect(exports.bitwiseResult()).toBe(9007199254740997n);
@@ -360,10 +359,10 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
     imports.__setInstance?.(instance);
-    const exports = instance.exports as unknown as Record<string, () => bigint>;
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => bigint>;
     expect(() => exports.negativeExponent()).toThrow();
   });
 
@@ -378,13 +377,13 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = target === undefined ? buildCompiledImports(result) : {};
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     if (target === undefined) {
       const hostImports = imports as ReturnType<typeof buildCompiledImports>;
       hostImports.setInstance?.(instance);
       hostImports.__setInstance?.(instance);
     }
-    const exports = instance.exports as unknown as Record<string, () => bigint>;
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => bigint>;
     expect(() => exports.numericDirectStore()).toThrow();
     expect(() => exports.numericCompoundStore()).toThrow();
   });
@@ -400,13 +399,13 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = target === undefined ? buildCompiledImports(result) : {};
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     if (target === undefined) {
       const hostImports = imports as ReturnType<typeof buildCompiledImports>;
       hostImports.setInstance?.(instance);
       hostImports.__setInstance?.(instance);
     }
-    const exports = instance.exports as unknown as Record<string, () => number | bigint>;
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => number | bigint>;
     expect(() => exports.unsignedShift()).toThrow();
     expect(exports.rhsWasEvaluated()).toBe(1);
   });
@@ -416,10 +415,10 @@ describe("#4757 — f64-backed integer TypedArray element conversion", () => {
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
     const imports = buildCompiledImports(result);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     imports.setInstance?.(instance);
     imports.__setInstance?.(instance);
-    const exports = instance.exports as unknown as Record<string, () => number | bigint>;
+    const exports = wrapCompiledExports(result, instance) as unknown as Record<string, () => number | bigint>;
     expect(exports.directStringStored()).toBe(9007199254740993n);
     expect(exports.directStringResult()).toBe(1);
   });

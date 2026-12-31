@@ -35,7 +35,7 @@ import {
   IR_CLOSURE_EXTRAS_VECTOR,
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { throwRealmError } from "../functions/function-object-lowering.js";
+import { throwRealmError } from "../realm/realm-intrinsics.js";
 import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
@@ -225,13 +225,8 @@ export function derivedConstruction(
   if (frame < FRAME.length) return call([source, object, newTarget]);
   const record = emitRecord(builder);
   const result = call([source, object, newTarget, record]);
-  const checked = builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result], DYNAMIC)!;
-  return builder.emitIfElseValue(
-    builder.emitTagTest(checked, JS_TAG_IDS.Undefined),
-    () => derivedThisRead(builder, record),
-    () => checked,
-    DYNAMIC,
-  );
+  const bound = recordSlot(builder, record, THIS_SLOT);
+  return builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result, bound, record], DYNAMIC)!;
 }
 
 /** The trampoline's [[Construct]] of a derived class without a `constructor`: `super(...args)` over every argument. */

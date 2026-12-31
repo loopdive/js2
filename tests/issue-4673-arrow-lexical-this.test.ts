@@ -6,9 +6,7 @@ import { compile } from "../src/index.js";
 
 const OPTIONS = {
   allowJs: true,
-  deferTopLevelInit: true,
   fileName: "issue-4673.ts",
-  hostBridge: "always",
   skipSemanticDiagnostics: true,
   target: "standalone",
 } as const;

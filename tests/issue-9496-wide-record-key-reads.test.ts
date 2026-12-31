@@ -3,6 +3,8 @@
 // #9496 — a read of a literal key in a wide record remembers the slot of the key. Every row reads one key at one
 // place from objects that hold it in different slots, or that stop being records, and is checked against node.
 import { describe, expect, it } from "vitest";
+import { laneOptions } from "./helpers/backend-parity.js";
+import { BACKENDS } from "./helpers/neutral-programs.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watFunctionNames } from "./helpers/wat-functions.js";
@@ -12,7 +14,7 @@ const SLOW = 300_000;
 // 128 written names give a strict program receiver layouts, and constructors chosen at run time make wide records.
 const names = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
 const PROGRAM = `"use strict";
-(function (o) { ${names} })({});
+(function (o) { ${names} delete o.wide0; })({});
 var out = "";
 function put(v) { out += String(v) + ";"; }
 function held(f) { return f; }
@@ -72,6 +74,35 @@ for (var i = 0; i < 6; i++) put(pick(make(i % 3)) + "," + pick(make(i % 3), "b")
 ];
 
 describe("#9496 reads of literal keys by shape", () => {
+  it.each(BACKENDS)(
+    "keeps the matched row in range across growth, fills and materialization on %s",
+    async (backend) => {
+      // More fields than fixed slots, in opposite orders and with shorter intervening shapes.
+      const fields = Array.from({ length: 37 }, (_, i) => `p${i}`);
+      const assign = (keys: string[]) => keys.map((k, i) => `this.${k} = ${i};`).join(" ");
+      const visit = fields.map((k) => `put(o.${k}); o.${k} = i; put(o.${k});`).join(" ");
+      const source =
+        PROGRAM +
+        `
+      function Long() { ${assign(fields)} }
+      function Reverse() { ${assign([...fields].reverse())} }
+      function Short() { ${assign(fields.slice(0, 5))} }
+      makers = [Long,Short,Reverse];
+      function visit(o,i){ ${visit} }
+      for (var i=0;i<15;i++) {
+        var o=make(i%3);
+        visit(o,i);
+        if (i%2) {
+          delete o.p28;
+          Object.defineProperty(o,"p29",{get:function(){return this.p30;},set:function(v){this.p30=v+9;}});
+          visit(o,i+1);
+        }
+      }`;
+      await agreesWithNode(source, false, { ...runnerOptions(), ...laneOptions(backend) }, freshRealmOut);
+    },
+    SLOW,
+  );
+
   it.each(ROWS)(
     "%s",
     async (_, source) => agreesWithNode(PROGRAM + source, false, runnerOptions(), freshRealmOut),

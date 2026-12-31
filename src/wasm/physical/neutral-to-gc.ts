@@ -3,49 +3,106 @@
 // (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place. A scan is its
 // definition: no GC instruction reads several elements of an array.
 
-import { atPosition, type Instr, SOURCE_POS } from "../model/instructions.js";
+import { atPosition, type FieldOf, type Instr, type InstrOf, type RareArm, SOURCE_POS } from "../model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
   type LoweredInstr,
-  type NeutralInstr,
-  type SequenceScan,
+  type ObjectOperation,
 } from "../model/neutral-instructions.js";
+import { keptList, nests, rewriteChildren } from "../model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import type { WithBodies } from "./neutral-program.js";
 import { rareArmApart } from "./rare-arms.js";
 
-/** What one conversion has written. A list or an instruction that a body uses twice stays one object in its GC form. */
+/** Object operations whose GC form depends on their fields, or that have none. */
+type VariedOp =
+  | "sequence.scan"
+  | "sequence.matches"
+  | "sequence.get_lanes"
+  | "sequence.set_lanes"
+  | "object.null"
+  | "object.is"
+  | "object.as";
+type FormedOp = Exclude<ObjectOperation["op"], VariedOp>;
+/** A GC operation, and which field of the object operation each of its fields is. */
+type GcForm<Op extends FormedOp> = {
+  [Gc in Instr["op"]]: {
+    readonly op: Gc;
+    readonly fields: { readonly [Name in FieldOf<Gc>]: FieldOf<Op, InstrOf<Op, ObjectOperation>> };
+  };
+}[Instr["op"]];
+
+const OF_TYPE = { typeIdx: "type" } as const;
+const OF_FIELD = { typeIdx: "type", fieldIdx: "field" } as const;
+
+const FORMS = {
+  "record.new": { op: "struct.new", fields: OF_TYPE },
+  "record.get": { op: "struct.get", fields: OF_FIELD },
+  "record.set": { op: "struct.set", fields: OF_FIELD },
+  "sequence.new": { op: "array.new", fields: OF_TYPE },
+  "sequence.new_default": { op: "array.new_default", fields: OF_TYPE },
+  "sequence.new_fixed": { op: "array.new_fixed", fields: { typeIdx: "type", length: "length" } },
+  "sequence.get": { op: "array.get", fields: OF_TYPE },
+  "sequence.get_unsigned": { op: "array.get_u", fields: OF_TYPE },
+  "sequence.set": { op: "array.set", fields: OF_TYPE },
+  "sequence.length": { op: "array.len", fields: {} },
+  "sequence.copy": { op: "array.copy", fields: { dstTypeIdx: "to", srcTypeIdx: "from" } },
+  "sequence.fill": { op: "array.fill", fields: OF_TYPE },
+  "object.is_null": { op: "ref.is_null", fields: {} },
+  "object.non_null": { op: "ref.as_non_null", fields: {} },
+  // The marker consumes a reference. The engine already owns the object lifetime.
+  "object.temporary": { op: "drop", fields: {} },
+  "object.same": { op: "ref.eq", fields: {} },
+  "value.null": { op: "ref.null.extern", fields: {} },
+  "value.to_object": { op: "any.convert_extern", fields: {} },
+  "value.from_object": { op: "extern.convert_any", fields: {} },
+  "integer.box": { op: "ref.i31", fields: {} },
+  "integer.unbox": { op: "i31.get_s", fields: {} },
+  "function.null": { op: "ref.null.func", fields: {} },
+  "function.value": { op: "ref.func", fields: { funcIdx: "function" } },
+  "function.call": { op: "call_ref", fields: OF_TYPE },
+  "function.tail_call": { op: "return_call_ref", fields: OF_TYPE },
+} satisfies { readonly [Op in FormedOp]: GcForm<Op> };
+/** The object operations that are one GC operation each, whatever they name. */
+export const GC_FORMS: ReadonlyMap<string, { readonly op: string; readonly fields: Readonly<Record<string, string>> }> =
+  new Map(Object.entries(FORMS));
+
+/** What one conversion has written. A list or an instruction that a body uses twice stays one object. */
 interface Written {
-  readonly lists: Map<readonly LoweredInstr[], Instr[]>;
-  readonly instructions: Map<LoweredInstr, Instr>;
+  readonly lists: Map<readonly LoweredInstr[], LoweredInstr[]>;
+  readonly instructions: Map<LoweredInstr, LoweredInstr>;
 }
+const nothingWritten = (): Written => ({ lists: new Map(), instructions: new Map() });
 
 /** A body without neutral operations is returned as it is, not copied. */
-export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] =>
-  list(body, { lists: new Map(), instructions: new Map() });
+export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] => inGcForm(withoutScans(body), nothingWritten());
 
-/** (#8446) The WasmGC form of a program: what the program passes return goes through here once. */
-export const gcProgram = <M extends PhysicalModuleStorage<NeutralInstr>>(program: M): WithBodies<M, Instr> => ({
+/** `body` with its scans and rare arms written out for WasmGC. */
+export const withoutScans = (body: readonly LoweredInstr[]): LoweredInstr[] => writtenOut(body, nothingWritten());
+
+/** A program without scans and rare arms in GC instructions alone, for what reads or renumbers those. */
+export const gcProgram = <M extends PhysicalModuleStorage<LoweredInstr>>(program: M): WithBodies<M, Instr> => ({
   ...program,
-  functions: program.functions.map((fn) => ({ ...fn, body: neutralToGc(fn.body) })),
-  globals: program.globals.map((global) => ({ ...global, init: neutralToGc(global.init) })),
-  elements: program.elements.map((element) => ({ ...element, offset: neutralToGc(element.offset) })),
+  functions: program.functions.map((fn) => ({ ...fn, body: inGcForm(fn.body, nothingWritten()) })),
+  globals: program.globals.map((global) => ({ ...global, init: inGcForm(global.init, nothingWritten()) })),
+  elements: program.elements.map((element) => ({ ...element, offset: inGcForm(element.offset, nothingWritten()) })),
 });
 
-/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
-export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
-
-const isWrittenBack = (read: Instr | undefined, write: Instr | undefined): boolean =>
+const isWrittenBack = (read: LoweredInstr | undefined, write: LoweredInstr | undefined): boolean =>
   read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;
 
-function list(body: readonly LoweredInstr[], written: Written): Instr[] {
+function writtenOut(body: readonly LoweredInstr[], written: Written): LoweredInstr[] {
   const known = written.lists.get(body);
   if (known) return known;
-  const instructions: Instr[] = [];
+  const instructions: LoweredInstr[] = [];
   for (const instr of body) {
+    if (!nests(instr)) {
+      instructions.push(instr);
+      continue;
+    }
     if (instr.op === "sequence.scan") {
-      const definition = list(instr.body, written);
+      const definition = writtenOut(instr.body, written);
       let kept = 0;
       // An operand may come from the variable the definition keeps it in.
       while (isWrittenBack(instructions.at(-1), definition[kept])) {
@@ -55,93 +112,70 @@ function list(body: readonly LoweredInstr[], written: Written): Instr[] {
       instructions.push(...definition.slice(kept).map((step) => atPosition(step, instr[SOURCE_POS])));
       continue;
     }
-    const gc = written.instructions.get(instr) ?? atPosition(instruction(instr, written), instr[SOURCE_POS]);
-    written.instructions.set(instr, gc);
-    instructions.push(gc);
+    const next = written.instructions.get(instr) ?? withArmsApart(instr, written);
+    if (next !== instr) written.instructions.set(instr, next);
+    instructions.push(next);
   }
-  const result = instructions.every((instr, index) => instr === body[index]) ? (body as Instr[]) : instructions;
+  const result = keptList(body as LoweredInstr[], instructions);
   written.lists.set(body, result);
   return result;
 }
 
-function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Written): Instr {
+/** An `if` that {@link withArmsApart} rewrites where it ends a block. */
+export const hasRareArm = (
+  instr: LoweredInstr | undefined,
+): instr is Extract<LoweredInstr, { op: "if" }> & { rare: RareArm } => instr?.op === "if" && instr.rare !== undefined;
+
+function withArmsApart(instr: LoweredInstr, written: Written): LoweredInstr {
+  const next = rewriteChildren(instr, (body) => writtenOut(body, written));
+  if (next.op !== "block") return next;
+  const last = next.body.at(-1);
+  return hasRareArm(last) ? { ...next, body: rareArmApart(next.body.slice(0, -1), last) } : next;
+}
+
+function inGcForm(body: readonly LoweredInstr[], written: Written): Instr[] {
+  const known = written.lists.get(body);
+  if (known) return known as Instr[];
+  const instructions = body.map((instr) => {
+    const next =
+      written.instructions.get(instr) ??
+      atPosition(
+        rewriteChildren(gcInstruction(instr), (nested) => inGcForm(nested, written)),
+        instr[SOURCE_POS],
+      );
+    if (next !== instr) written.instructions.set(instr, next);
+    return next;
+  });
+  const result = keptList(body as LoweredInstr[], instructions);
+  written.lists.set(body, result);
+  return result as Instr[];
+}
+
+/** The GC form of an object operation. Any other instruction is returned as it is, with the lists nested in it. */
+export function gcInstruction(instr: LoweredInstr): LoweredInstr {
   switch (instr.op) {
-    case "block":
-    case "loop":
-    case "try_table": {
-      const body = list(instr.body, written);
-      const last = body.at(-1);
-      if (instr.op === "block" && last?.op === "if" && last.rare)
-        return { ...instr, body: rareArmApart(body.slice(0, -1), last) };
-      return body === instr.body ? (instr as Instr) : { ...instr, body };
-    }
-    case "if": {
-      const { then, else: otherwise, ...rest } = instr;
-      const arms = { then: list(then, written), ...(otherwise && { else: list(otherwise, written) }) };
-      return arms.then === then && arms.else === otherwise ? (instr as Instr) : { ...rest, ...arms };
-    }
-    case "record.new":
-      return {
-        op: "struct.new",
-        typeIdx: instr.type,
-        ...(instr.sourceClosure && { sourceClosure: instr.sourceClosure }),
-      };
-    case "record.get":
-      return { op: "struct.get", typeIdx: instr.type, fieldIdx: instr.field };
-    case "record.set":
-      return { op: "struct.set", typeIdx: instr.type, fieldIdx: instr.field };
-    case "sequence.new":
-      return { op: "array.new", typeIdx: instr.type };
-    case "sequence.new_default":
-      return { op: "array.new_default", typeIdx: instr.type };
-    case "sequence.new_fixed":
-      return { op: "array.new_fixed", typeIdx: instr.type, length: instr.length };
-    case "sequence.get":
-      return { op: "array.get", typeIdx: instr.type };
-    case "sequence.get_unsigned":
-      return { op: "array.get_u", typeIdx: instr.type };
-    case "sequence.set":
-      return { op: "array.set", typeIdx: instr.type };
-    case "sequence.length":
-      return { op: "array.len" };
-    case "sequence.matches":
-      throw new Error("wasmgc backend: no vector holds elements of an array");
-    case "sequence.copy":
-      return { op: "array.copy", dstTypeIdx: instr.to, srcTypeIdx: instr.from };
-    case "sequence.fill":
-      return { op: "array.fill", typeIdx: instr.type };
     case "object.null":
       if (instr.type === COMPARABLE_OBJECT) return { op: "ref.null.eq" };
       return { op: "ref.null", typeIdx: instr.type ?? ANY_OBJECT };
-    case "object.is_null":
-      return { op: "ref.is_null" };
-    case "object.non_null":
-      return { op: "ref.as_non_null" };
-    case "object.same":
-      return { op: "ref.eq" };
     case "object.is":
       return instr.nullable ? { op: "ref.test_null.eq" } : { op: "ref.test", typeIdx: instr.type };
     case "object.as":
       return { op: instr.nullable ? "ref.cast_null" : "ref.cast", typeIdx: instr.type };
-    case "value.null":
-      return { op: "ref.null.extern" };
-    case "value.to_object":
-      return { op: "any.convert_extern" };
-    case "value.from_object":
-      return { op: "extern.convert_any" };
-    case "integer.box":
-      return { op: "ref.i31" };
-    case "integer.unbox":
-      return { op: "i31.get_s" };
-    case "function.null":
-      return { op: "ref.null.func" };
-    case "function.value":
-      return { op: "ref.func", funcIdx: instr.function };
-    case "function.call":
-      return { op: "call_ref", typeIdx: instr.type };
-    case "function.tail_call":
-      return { op: "return_call_ref", typeIdx: instr.type };
-    default:
-      return instr;
+    case "sequence.get_lanes":
+    case "sequence.set_lanes":
+      throw new Error(`WasmGC has no ${instr.op}`);
+    case "sequence.scan":
+      throw new Error("wasmgc backend: a scan has no GC form before it is written out");
+    case "sequence.matches":
+      throw new Error("wasmgc backend: no vector holds elements of an array");
+    default: {
+      const form = GC_FORMS.get(instr.op);
+      if (!form) return instr;
+      const from = instr as unknown as Readonly<Record<string, unknown>>;
+      const gc: Record<string, unknown> = { op: form.op };
+      for (const name in form.fields) gc[name] = from[form.fields[name]!];
+      if (instr.op === "record.new" && instr.sourceClosure) gc.sourceClosure = instr.sourceClosure;
+      return gc as unknown as Instr;
+    }
   }
 }

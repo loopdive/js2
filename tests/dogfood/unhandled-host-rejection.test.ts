@@ -148,7 +148,7 @@ describe("unhandled host rejections (#5369)", () => {
       selectedFiles: ["suite.ts"],
       runs: [{ file: "suite.ts", result }],
     });
-    expect(report.summary.headline).toBe("2/3 admitted original tests pass in Wasm");
+    expect(report.summary.headline).toBe("2/3 admitted original tests pass in standalone Wasm");
     expect(report.results.tests[0].status).toBe("failed");
     expect(report.results.tests[0].wasmError).toContain(REASON);
   }, 180_000);
@@ -175,6 +175,6 @@ describe("unhandled host rejections (#5369)", () => {
     });
     expect(report.compile.details[0].runtimeError).toContain("unhandled rejection");
     expect(report.compile.details[0].runtimeError).toContain(REASON);
-    expect(report.summary.headline).toBe("3/3 admitted original tests pass in Wasm");
+    expect(report.summary.headline).toBe("3/3 admitted original tests pass in standalone Wasm");
   }, 180_000);
 });

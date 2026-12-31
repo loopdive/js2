@@ -12,16 +12,16 @@
 // the JavaScript producer is entitled to name JavaScript partitions). It
 // forbids the count going UP, and banks it whenever it goes down.
 //
-// Shape deliberately mirrors `check:ir-fallbacks` / `check:oracle-ratchet`:
+// Shape deliberately mirrors `check:oracle-ratchet`:
 // a committed per-file baseline, growth fails, `--update-on-decrease` banks
 // improvements from the post-merge job.
 //
 // COUNTED, per file under src/ (excluding *.d.ts and the exempt leaves below):
 //   valueImports — import statements that bind `JsTag` as a VALUE, from ANY
 //                  module. Counting by specifier NAME rather than by source
-//                  path is load-bearing: `codegen/value-tags.ts` and
-//                  `codegen/js-tag.ts` both RE-EXPORT the enum, so a path-based
-//                  scan would miss every consumer that imports it from there.
+//                  path is load-bearing: a module can RE-EXPORT the enum, so a
+//                  path-based scan would miss every consumer that imports it
+//                  from there.
 //                  `import type { JsTag }` and `import { type JsTag }` are NOT
 //                  counted — a type-only reference cannot read an enum value
 //                  and is exactly what the seam permits.
@@ -88,10 +88,8 @@ function walk(dir, out = []) {
  * text before it has balanced quotes, so a `//` inside a string literal (a URL,
  * a path) never truncates a real code line.
  *
- * This matters concretely: `codegen/standalone-wrapper-instanceof.ts` emits
- * `{ op: "i32.const", value: 6 }, // JsTag.Object` — the code contains the
- * literal 6, not the enum, and counting that comment would have put a file with
- * zero real usage into the baseline.
+ * This matters concretely for `{ op: "i32.const", value: 6 }, // JsTag.Object`:
+ * the code contains the literal 6, not the enum.
  */
 function stripComments(src) {
   const noBlocks = src.replace(/\/\*[\s\S]*?\*\//g, "");

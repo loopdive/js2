@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrand } from "./builtin-method-algorithms.js";
+import { brandedRecord } from "./dynamic-builtin-methods.js";
 import { tagOr } from "./dynamic-object-tag.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyGet } from "./dynamic-proxy.js";
@@ -17,23 +19,20 @@ import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId): IrInstr[] {
   const { base, instrs } = liveProxyBase(b, instr, proxy, "IsArray");
   const [builtin, tag] = [b.fresh(), b.fresh()];
-  const named = (name: string, r: IrValueId): IrInstr[] => {
-    const text = b.fresh();
-    return [b.text(`[object ${name}]`, text), carried(text, r)];
-  };
+  const named =
+    (name: string): Arm =>
+    (r) => {
+      const text = b.fresh();
+      return [b.text(`[object ${name}]`, text), carried(text, r)];
+    };
+  // (#9795) An arguments object whose prototype became a proxy is of the proxy kind and still an arguments object.
+  const unlessArray = b.program.objects.argumentsObjects
+    ? brandedRecord(b, proxy, REALM_BRAND.arguments, named("Arguments"), named("Object"))
+    : named("Object");
   const builtinTag = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "function") return named("Function", r);
+    if (kind === "function") return named("Function")(r);
     const array = b.fresh();
-    return [
-      ...arrayBrandOfKind(b, base, kind)(array),
-      b.branch(
-        array,
-        (s) => named("Array", s),
-        (s) => named("Object", s),
-        r,
-        CARRIER,
-      ),
-    ];
+    return [...arrayBrand(b, base, [kind])(array), b.branch(array, named("Array"), unlessArray, r, CARRIER)];
   };
   const ordinaryGet =
     (key: IrValueId) =>

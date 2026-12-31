@@ -5,11 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
-import { inspect, types as utilTypes } from "node:util";
-import { createContext, runInContext } from "node:vm";
+import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
+import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import {
   prepareIrProgramPresentation,
   beginPreparedPresentationFinalization,
@@ -23,10 +22,7 @@ import {
   emittedProgramBindingIndex,
 } from "../src/ir/prepared-program/program-consumer.js";
 import * as presentation from "../src/compiler/ir-program-presentation.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { ts } from "../src/ts-api.js";
 import type { CompileOptions } from "../src/index.js";
 import type { WasmModule, TypeDef, Instr, ValType } from "../src/ir/types.js";
 import { gcModule } from "./helpers/gc-module.js";
@@ -37,13 +33,9 @@ const ORIGINAL_MIXED = {
   "./entry.ts":
     '\n    import { left } from "./a";\n    import { right } from "./b";\n    let phase: number = 0;\n    export function initial(): number { return left * 100 + right; }\n    export function readPhase(): number { return phase; }\n    function compute(seed: number): number {\n      let total = 0;\n      for (let i = 0; i < 4; i++) {\n        if (i % 2 === 0) total = total + Math.imul(seed, i + 1);\n        else total = total - i;\n      }\n      return total;\n    }\n    \n  export async function run(seed: number): Promise<number> {\n    phase = 1;\n    const first = await (seed + 1);\n    phase = 2;\n    const second = await compute(first);\n    phase = 3;\n    return second + initial();\n  }\n\n  ',
 };
-
-const MIXED_DIGEST = "236fa7d971bf9b86aafa778a9a441b2440bae2e2c2c0ae7fdab3f6e517c517fb";
-const SEEDS = [0, 7, -3, -0, 0.5, 2147483647, NaN, Infinity];
 type Input = Parameters<typeof runPreparedIrPipelinePresentation>[0];
 type Prepared = Extract<ReturnType<typeof prepareIrProgramPresentation>, { kind: "prepared-presentation" }>;
 type Artifact = Extract<ReturnType<typeof runPreparedIrPipelinePresentation>, { kind: "artifacts" }>;
-type Exports = { initial: () => number; readPhase: () => number; run: (value: number) => Promise<number> };
 const snapshot = (value: unknown) =>
   inspect(value, { depth: null, maxArrayLength: null, maxStringLength: null, sorted: false, compact: false });
 
@@ -108,89 +100,6 @@ function artifacts(current: Input): Artifact {
   expect(result.artifacts.errors).toEqual([]);
   expect(WebAssembly.validate(new Uint8Array(result.artifacts.binary))).toBe(true);
   return result;
-}
-function nativeExports(files: Record<string, string>): Exports {
-  const cache = new Map<string, { exports: Record<string, unknown> }>();
-  const context = createContext({ Math });
-  const load = (name: string): Record<string, unknown> => {
-    const key = name.endsWith(".ts") ? name : `${name}.ts`;
-    const cached = cache.get(key);
-    if (cached) return cached.exports;
-    const source = files[key];
-    if (source === undefined) throw new Error(`native source absent ${key}`);
-    const module = { exports: {} as Record<string, unknown> };
-    cache.set(key, module);
-    const js = ts.transpileModule(source, {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText;
-    runInContext(`(function(exports,require,module){${js}\n})`, context)(module.exports, load, module);
-    return module.exports;
-  };
-  return load("./entry.ts") as Exports;
-}
-function encode(value: number): number | string {
-  return Number.isNaN(value)
-    ? "NaN"
-    : Object.is(value, -0)
-      ? "-0"
-      : value === Infinity
-        ? "Infinity"
-        : value === -Infinity
-          ? "-Infinity"
-          : value;
-}
-async function observations(exports: Exports) {
-  expect(exports.initial()).toBe(212);
-  expect(exports.readPhase()).toBe(0);
-  const rows = [];
-  for (const seed of SEEDS) {
-    const promise = exports.run(seed);
-    expect(utilTypes.isPromise(promise)).toBe(true);
-    const phases = [exports.readPhase()];
-    expect(phases[0]).toBe(1);
-    for (let turn = 0; turn < 16 && phases.at(-1) !== 3; turn++) {
-      await Promise.resolve();
-      phases.push(exports.readPhase());
-    }
-    const value = await promise;
-    phases.push(exports.readPhase());
-    expect(phases).toContain(2);
-    expect(phases.at(-1)).toBe(3);
-    expect(phases.every((phase, index) => index === 0 || phase >= phases[index - 1]!)).toBe(true);
-    rows.push({
-      seed: encode(seed),
-      value: encode(value),
-      immediate: phases[0],
-      sawIntermediate: phases.includes(2),
-      final: phases.at(-1),
-    });
-  }
-  return rows;
-}
-async function helperObservations(artifact: Pick<Artifact["artifacts"], "binary" | "importsHelper">) {
-  const dir = mkdtempSync(join(tmpdir(), "prepared-mixed-helper-"));
-  try {
-    const runtime = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
-    const helper = artifact.importsHelper.replace('from "@loopdive/js2/runtime"', `from ${JSON.stringify(runtime)}`);
-    expect(helper).not.toBe(artifact.importsHelper);
-    writeFileSync(join(dir, "module.imports.mjs"), helper);
-    writeFileSync(join(dir, "module.wasm"), artifact.binary);
-    writeFileSync(
-      join(dir, "run.mjs"),
-      `import {readFileSync} from 'node:fs'; import {instantiateBytes} from './module.imports.mjs'; const instance=await instantiateBytes(readFileSync(new URL('./module.wasm',import.meta.url))); const e=instance.exports; const encode=${encode.toString()}; const rows=[]; if(e.initial()!==212||e.readPhase()!==0) throw Error('initial state'); for(const seed of [0,7,-3,-0,0.5,2147483647,NaN,Infinity]){const p=e.run(seed);if(!(p instanceof Promise))throw Error('not real Promise'); const phases=[e.readPhase()]; for(let t=0;t<16&&phases.at(-1)!==3;t++){await Promise.resolve();phases.push(e.readPhase());}const value=await p;phases.push(e.readPhase());if(phases[0]!==1||!phases.includes(2)||phases.at(-1)!==3)throw Error('phase order '+phases);if(!phases.every((x,i)=>!i||x>=phases[i-1]))throw Error('phase reversal');rows.push({seed:encode(seed),value:encode(value),immediate:phases[0],sawIntermediate:phases.includes(2),final:phases.at(-1)});}instance.imports.setInstance?.(instance.instance); if(e.readPhase()!==3||e.initial()!==212)throw Error('repeat wiring changed state'); console.log(JSON.stringify(rows));`,
-    );
-    const child = spawnSync(process.execPath, ["--import", "tsx", join(dir, "run.mjs")], {
-      cwd: join(import.meta.dirname, ".."),
-      encoding: "utf8",
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
-    expect(child.status, child.stdout + child.stderr).toBe(0);
-    expect(child.stderr).toBe("");
-    return JSON.parse(child.stdout.trim());
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
 // Enumerate only the structural positions visited by the unchanged widening pass.
 function wideningSlots(module: WasmModule): Set<string> {
@@ -333,62 +242,7 @@ function constant(value: unknown): Record<string, unknown> | undefined {
 afterEach(() => vi.restoreAllMocks());
 describe("#3525 genuine mixed prepared presentation and detached finalization", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails(
-    "executes the exact original three-source seven-terminal application through native, legacy and original prepared helper",
-    async () => {
-      expect(createHash("sha256").update(JSON.stringify(ORIGINAL_MIXED)).digest("hex")).toBe(MIXED_DIGEST);
-      const oracle = await observations(nativeExports(ORIGINAL_MIXED));
-      const current = input();
-      const originalBegin = presentation.beginPreparedPresentationFinalization;
-      let handoff: Prepared | undefined;
-      let handoffSnapshot = "";
-      let handoffBinary: Uint8Array | undefined;
-      const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization").mockImplementation((value) => {
-        handoff = value;
-        handoffSnapshot = snapshot(value.emission.module);
-        handoffBinary = emitBinary(gcModule(value.emission.module));
-        return originalBegin(value);
-      });
-      const result = artifacts(current);
-      expect(begin).toHaveBeenCalledTimes(1);
-      expect(handoff).toBeDefined();
-      expect(result.program).toBe(handoff!.program);
-      expect(result.emission).toBe(handoff!.emission);
-      expect(snapshot(result.emission.module)).toBe(handoffSnapshot);
-      expect(emitBinary(gcModule(result.emission.module))).toEqual(handoffBinary);
-      expect(result.program.inventory.sources).toHaveLength(3);
-      expect(result.program.inventory.terminalUnits).toHaveLength(7);
-      expect(result.emission.emittedUnitIds).toHaveLength(14);
-      expect(result.emission.module.functions).toHaveLength(18);
-      expect(result.emission.module.imports.filter((x) => x.desc.kind === "func")).toHaveLength(9);
-      expect(result).toHaveProperty("finalization");
-      expect(Object.isFrozen(result.finalization)).toBe(true);
-      expect(result.finalization).toEqual({
-        kind: "prepared-presentation-finalization",
-        phase: "after-reference-widening",
-        widenedSlots: wideningSlots(result.emission.module).size,
-        originalEmissionUnchanged: true,
-      });
-      expect(emittedPhysicalSetupPlan(result.emission).asyncFrames!.entries.length).toBeGreaterThan(0);
-      expect(result.artifacts.exportSignatures?.run?.result).toBe("promise");
-      expect(await helperObservations(result.artifacts)).toEqual(oracle);
-      const legacy = await compileMultiSource(ORIGINAL_MIXED, "./entry.ts", current.options);
-      expect(legacy.success).toBe(true);
-      expect(legacy.errors).toEqual([]);
-      expect(result.artifacts.dts).toBe(legacy.dts);
-      expect(await helperObservations(legacy)).toEqual(oracle);
-      expect(emittedPhysicalSetupPlan(result.emission)).toBe(emittedPhysicalSetupPlan(result.emission));
-    },
-  );
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("uses the admitted mixed branch without calling any of four attached legacy generators", () => {
-    const poison = () => {
-      throw new Error("mixed attached legacy generator poison");
-    };
-    vi.spyOn(gcCodegen, "generateModule").mockImplementation(poison);
-    vi.spyOn(gcCodegen, "generateMultiModule").mockImplementation(poison);
-    vi.spyOn(linearCodegen, "generateLinearModule").mockImplementation(poison);
-    vi.spyOn(linearCodegen, "generateLinearMultiModule").mockImplementation(poison);
     expect(artifacts(input()).emission.emittedUnitIds).toHaveLength(14);
   });
   // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.

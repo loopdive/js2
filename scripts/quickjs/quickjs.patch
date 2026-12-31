@@ -1,0 +1,238 @@
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -545,6 +545,9 @@
+ /* the following functions are used to select the intrinsic object to
+    save memory */
+ JS_EXTERN JSContext *JS_NewContextRaw(JSRuntime *rt);
++/* js2: see quickjs.c */
++JS_EXTERN void JS_SetOuterGlobal(JSContext *ctx, JSValueConst obj);
++JS_EXTERN void JS_MarkScope(JSValueConst obj);
+ JS_EXTERN int JS_AddIntrinsicBaseObjects(JSContext *ctx);
+ JS_EXTERN int JS_AddIntrinsicDate(JSContext *ctx);
+ JS_EXTERN int JS_AddIntrinsicEval(JSContext *ctx);
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -598,6 +598,7 @@
+ 
+     JSValue global_obj; /* global object */
+     JSValue global_var_obj; /* contains the global let/const definitions */
++    JSValue outer_global; /* js2: the global object of the program, undefined before JS_SetOuterGlobal */
+ 
+     double time_origin;
+ 
+@@ -1135,6 +1136,7 @@
+     uint8_t is_uncatchable_error : 1; /* if true, error is not catchable */
+     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
+     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
++    uint8_t is_scope : 1; /* js2: a `with` object that stands for the variables of a function */
+     uint16_t class_id; /* see JS_CLASS_x */
+     /* byte offsets: 16/24 */
+     JSShape *shape; /* prototype and property names + flag */
+@@ -2997,6 +2999,7 @@
+ 
+     JS_MarkValue(rt, ctx->global_obj, mark_func);
+     JS_MarkValue(rt, ctx->global_var_obj, mark_func);
++    JS_MarkValue(rt, ctx->outer_global, mark_func);
+ 
+     JS_MarkValue(rt, ctx->throw_type_error, mark_func);
+     JS_MarkValue(rt, ctx->eval_obj, mark_func);
+@@ -3079,6 +3082,7 @@
+ 
+     JS_FreeValue(ctx, ctx->global_obj);
+     JS_FreeValue(ctx, ctx->global_var_obj);
++    JS_FreeValue(ctx, ctx->outer_global);
+ 
+     JS_FreeValue(ctx, ctx->throw_type_error);
+     JS_FreeValue(ctx, ctx->eval_obj);
+@@ -3122,15 +3126,11 @@
+ 
+ static void update_stack_limit(JSRuntime *rt)
+ {
+-#if defined(__wasi__)
+-    rt->stack_limit = 0; /* no limit */
+-#else
+     if (rt->stack_size == 0) {
+         rt->stack_limit = 0; /* no limit */
+     } else {
+         rt->stack_limit = rt->stack_top - rt->stack_size;
+     }
+-#endif
+ }
+ 
+ void JS_SetMaxStackSize(JSRuntime *rt, size_t stack_size)
+@@ -6144,6 +6144,7 @@
+     p->is_uncatchable_error = 0;
+     p->tmp_mark = 0;
+     p->is_HTMLDDA = 0;
++    p->is_scope = 0;
+     p->is_prototype = 0;
+     p->first_weak_ref = NULL;
+     p->u.opaque = NULL;
+@@ -11693,6 +11694,34 @@
+ 
+ /* flags is 0, DEFINE_GLOBAL_LEX_VAR or DEFINE_GLOBAL_FUNC_VAR */
+ /* XXX: could support exotic global object. */
++/* js2: the program's global object. The one of the context has the built-ins only, whose names are found faster there.
++   What the code declares or stores goes to the program's, and a built-in of that name gives way. */
++void JS_SetOuterGlobal(JSContext *ctx, JSValueConst obj)
++{
++    JS_FreeValue(ctx, ctx->outer_global);
++    ctx->outer_global = js_dup(obj);
++}
++
++void JS_MarkScope(JSValueConst obj)
++{
++    JS_VALUE_GET_OBJ(obj)->is_scope = true;
++}
++
++static JSValueConst js_global_object(JSContext *ctx)
++{
++    return JS_IsUndefined(ctx->outer_global) ? ctx->global_obj : ctx->outer_global;
++}
++
++/* js2: the object for a store to the global `prop`. */
++static JSValueConst js_stored_global(JSContext *ctx, JSAtom prop)
++{
++    if (JS_IsUndefined(ctx->outer_global))
++        return ctx->global_obj;
++    if (find_own_property1(JS_VALUE_GET_OBJ(ctx->global_obj), prop))
++        JS_DeleteProperty(ctx, ctx->global_obj, prop, 0);
++    return ctx->outer_global;
++}
++
+ static int JS_CheckDefineGlobalVar(JSContext *ctx, JSAtom prop, int flags)
+ {
+     JSObject *p;
+@@ -11753,6 +11782,13 @@
+         flags = JS_PROP_ENUMERABLE | JS_PROP_WRITABLE |
+             (def_flags & JS_PROP_CONFIGURABLE);
+         val = JS_UNDEFINED;
++        if (!JS_IsUndefined(ctx->outer_global)) {
++            JSValueConst outer = js_stored_global(ctx, prop);
++            int has = JS_GetOwnPropertyInternal(ctx, NULL, JS_VALUE_GET_OBJ(outer), prop);
++            if (has)
++                return has < 0 ? -1 : 0;
++            return JS_DefinePropertyValue(ctx, outer, prop, val, flags | JS_PROP_THROW) < 0 ? -1 : 0;
++        }
+     }
+     prs = find_own_property1(p, prop);
+     if (prs)
+@@ -11783,7 +11819,7 @@
+         flags |= JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | def_flags |
+             JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE;
+     }
+-    if (JS_DefineProperty(ctx, ctx->global_obj, prop, func,
++    if (JS_DefineProperty(ctx, js_stored_global(ctx, prop), prop, func,
+                           JS_UNDEFINED, JS_UNDEFINED, flags) < 0)
+         return -1;
+     return 0;
+@@ -11812,6 +11848,12 @@
+     if (prs) {
+         if (likely((prs->flags & JS_PROP_TMASK) == 0))
+             return js_dup(pr->u.value);
++    } else if (!JS_IsUndefined(ctx->outer_global)) {
++        int has = JS_HasProperty(ctx, ctx->outer_global, prop);
++        if (has < 0)
++            return JS_EXCEPTION;
++        if (has)
++            return JS_GetProperty(ctx, ctx->outer_global, prop);
+     }
+     return JS_GetPropertyInternal(ctx, ctx->global_obj, prop,
+                                  ctx->global_obj, throw_ref_error);
+@@ -11841,11 +11883,14 @@
+         sp[0] = js_dup(ctx->global_var_obj);
+     } else {
+         int ret;
+-        ret = JS_HasProperty(ctx, ctx->global_obj, prop);
++        JSValueConst obj = ctx->global_obj;
++        if (!find_own_property1(JS_VALUE_GET_OBJ(obj), prop))
++            obj = js_global_object(ctx);
++        ret = JS_HasProperty(ctx, obj, prop);
+         if (ret < 0)
+             return -1;
+         if (ret) {
+-            sp[0] = js_dup(ctx->global_obj);
++            sp[0] = js_dup(obj);
+         } else {
+             sp[0] = JS_UNDEFINED;
+         }
+@@ -11885,6 +11930,18 @@
+         return 0;
+     }
+ 
++    if (!JS_IsUndefined(ctx->outer_global)) {
++        ret = find_own_property1(JS_VALUE_GET_OBJ(ctx->global_obj), prop) ? 1
++            : JS_HasProperty(ctx, ctx->outer_global, prop);
++        if (ret == 0 && is_strict_mode(ctx))
++            JS_ThrowReferenceErrorNotDefined(ctx, prop);
++        if (ret < 0 || (ret == 0 && is_strict_mode(ctx))) {
++            JS_FreeValue(ctx, val);
++            return -1;
++        }
++        return JS_SetPropertyInternal(ctx, js_stored_global(ctx, prop), prop, val,
++                                      JS_PROP_THROW_STRICT);
++    }
+     p = JS_VALUE_GET_OBJ(ctx->global_obj);
+     prs = find_own_property(&pr, p, prop);
+     if (prs) {
+@@ -11923,11 +11980,12 @@
+     prs = find_own_property(&pr, p, prop);
+     if (prs)
+         return false; /* lexical variables cannot be deleted */
+-    ret = JS_HasProperty(ctx, ctx->global_obj, prop);
++    JSValueConst obj = js_stored_global(ctx, prop);
++    ret = JS_HasProperty(ctx, obj, prop);
+     if (ret < 0)
+         return -1;
+     if (ret) {
+-        return JS_DeleteProperty(ctx, ctx->global_obj, prop, 0);
++        return JS_DeleteProperty(ctx, obj, prop, 0);
+     } else {
+         return true;
+     }
+@@ -18301,7 +18359,7 @@
+                     if (likely(tag == JS_TAG_OBJECT))
+                         goto normal_this;
+                     if (tag == JS_TAG_NULL || tag == JS_TAG_UNDEFINED) {
+-                        val = js_dup(ctx->global_obj);
++                        val = js_dup(js_global_object(ctx));
+                     } else {
+                         val = JS_ToObject(ctx, this_obj);
+                         if (JS_IsException(val))
+@@ -20043,7 +20101,7 @@
+                         }
+                         goto exception;
+                     } else {
+-                        sp[-3] = js_dup(ctx->global_obj);
++                        sp[-3] = js_dup(js_global_object(ctx));
+                     }
+                 } else {
+                     if (is_strict_mode(ctx))
+@@ -20826,6 +20884,10 @@
+                         val = JS_GetProperty(ctx, obj, atom);
+                         if (unlikely(JS_IsException(val)))
+                             goto exception;
++                        if (JS_VALUE_GET_OBJ(sp[-1])->is_scope) {
++                            JS_FreeValue(ctx, sp[-1]);
++                            sp[-1] = JS_UNDEFINED;
++                        }
+                         *sp++ = val;
+                         break;
+                     case OP_with_get_ref_undef:
+@@ -41013,7 +41075,7 @@
+ static JSValue js_global_eval(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
+ {
+-    return JS_EvalObject(ctx, ctx->global_obj, argv[0], JS_EVAL_TYPE_INDIRECT, -1);
++    return JS_EvalObject(ctx, js_global_object(ctx), argv[0], JS_EVAL_TYPE_INDIRECT, -1);
+ }
+ 
+ static JSValue js_global_isNaN(JSContext *ctx, JSValueConst this_val,
+@@ -58661,6 +58723,7 @@
+                                                   JS_CLASS_OBJECT, 64);
+     if (JS_IsException(ctx->global_obj))
+         return -1;
++    ctx->outer_global = JS_UNDEFINED;
+     ctx->global_var_obj = JS_NewObjectProtoClassAlloc(ctx, JS_NULL,
+                                                       JS_CLASS_OBJECT, 16);
+     if (JS_IsException(ctx->global_var_obj))

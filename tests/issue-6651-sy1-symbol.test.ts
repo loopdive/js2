@@ -28,6 +28,7 @@
 //   same control on the HOST lane:               138 -> 138 pass, +0, -0
 // The gate is `ctx.standalone`-guarded, so host is untouched by construction —
 // and the host control run above is the measurement of that, not an assumption.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -56,8 +57,8 @@ async function runTest262Shaped(body: string): Promise<number> {
   const leaked = r.imports.filter((i) => i.module === "env").map((i) => i.name);
   expect(leaked, `--target standalone leaked env imports: ${leaked.join(", ")}`).toEqual([]);
   expect(WebAssembly.validate(r.binary), "module must be valid Wasm").toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   ex.__module_init?.();
   return ex.run!();
 }

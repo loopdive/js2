@@ -5,20 +5,13 @@
 // legacy's `String(any)` arm) instead of demoting the function.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, target: "standalone" } as const;
 
 async function compileStandalone(source: string, fileName: string) {
   const result = await compile(source, { ...OPTIONS, fileName });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
   return result;
 }
 
@@ -46,8 +39,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1-partitions.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("s");
-    expect(result.irCompiledFuncs ?? []).toContain("ok");
     expect(await call(result.binary, "ok")).toBe(415);
   });
 
@@ -65,8 +56,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1-inline.ts",
     );
-    expect(result.irCompiledFuncs ?? []).toContain("num");
-    expect(result.irCompiledFuncs ?? []).toContain("flag");
     expect(await call(result.binary, "ok")).toBe(3);
   });
 
@@ -94,7 +83,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1-switch.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("fmt");
     expect(await call(result.binary, "ok")).toBe(7);
   });
 
@@ -128,8 +116,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1b-formatter.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("fmt");
-    expect(result.irCompiledFuncs ?? []).toContain("isNegativeZero");
     expect(await call(result.binary, "ok")).toBe(63);
   });
 
@@ -167,9 +153,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1b-verbatim.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain(
-      "formatIdentityFreeValue",
-    );
     expect(await call(result.binary, "ok")).toBe(7);
   });
 
@@ -205,11 +188,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       { ...OPTIONS, allowJs: true, fileName: "issue-7106-s1b-nomatch.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    const irBodies = (result.irOutcomes ?? [])
-      .filter((o) => o.kind === "emitted" && o.irBodyEmitted)
-      .map((o) => o.displayName);
-    expect(irBodies, JSON.stringify(result.irOutcomes, null, 2)).toContain("formatIdentityFreeValue");
     expect(await call(result.binary, "ok")).toBe(7);
   });
 
@@ -227,7 +205,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1c-object-tag.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("tag");
     expect(await call(result.binary, "ok")).toBe(7);
   });
 
@@ -239,7 +216,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1c-try.ts",
     );
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("safe");
     expect(await call(result.binary, "ok")).toBe(1);
   });
 
@@ -252,7 +228,6 @@ describe("#7106 S1 — String(<dynamic>) through dyn.to_string", () => {
       `,
       "issue-7106-s1b-shadow.ts",
     );
-    expect(result.irCompiledFuncs ?? []).toContain("j");
     expect(await call(result.binary, "ok")).toBe(1);
   });
 

@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9664) `Object.defineProperty(this, …)` in a constructor (`analysis/object-flow/own-definitions.ts`), whose fields have slots. */
+/**
+ * (#9664) `Object.defineProperty(this, …)` in a constructor (`analysis/object-flow/own-definitions.ts`), whose fields have
+ * slots.
+ */
 import type { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
@@ -24,8 +27,8 @@ export function lowerDefinitions(
   const self = value(known.self);
   const store = (): IrValueId => {
     // Each value is there before the first define.
-    const values = each.map(({ initializer }) => value(initializer));
-    each.forEach((definition, index) => member(definition)!.write(builder, self, values[index]!, false));
+    const values = each.map((definition) => value(definition.value.initializer));
+    each.forEach((definition, index) => member(definition.value)!.write(builder, self, values[index]!, false));
     return self;
   };
   if (!hasOtherReceivers) return store();

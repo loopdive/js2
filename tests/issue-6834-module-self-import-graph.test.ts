@@ -183,30 +183,25 @@ describe("#6834 execution", () => {
      if (alias !== 1 || initCount !== 1) throw new Error("entry initialized twice");`,
   ];
 
-  it.each(["gc", "standalone"] as const)(
-    "executes non-generator FYI controls in %s",
-    { timeout: 60_000 },
-    async (target) => {
-      for (const contents of CONTROLS) {
-        expect(await runTest(record(contents), target)).toMatchObject({
-          pass: true,
-          phase: "runtime",
-          reachedTest: true,
-        });
-      }
-    },
-  );
+  it.each(["standalone"] as const)("executes non-generator FYI controls in %s", { timeout: 60_000 }, async (target) => {
+    for (const contents of CONTROLS) {
+      expect(await runTest(record(contents), target)).toMatchObject({
+        pass: true,
+        phase: "runtime",
+        reachedTest: true,
+      });
+    }
+  });
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "forwards the explicit unified-pool flag in %s",
     { timeout: 60_000 },
     async (target) => {
-      const pool = new CompilerPool(1, "unified");
+      const pool = new CompilerPool(1);
       try {
         for (const contents of CONTROLS) {
           expect(
             await pool.runTest(contents, {
-              originalHarness: true,
               fixtureFiles: {},
               entryFile: ENTRY,
               requiresEntrySelfImportGraph: true,
@@ -221,34 +216,20 @@ describe("#6834 execution", () => {
     },
   );
 
-  it("does not activate omitted, false, malformed, or forged requests", { timeout: 60_000 }, async () => {
-    const pool = new CompilerPool(1, "unified");
+  it("refuses a forged self-import and an entry that is its own fixture", { timeout: 60_000 }, async () => {
+    const pool = new CompilerPool(1);
     try {
       const opts = {
-        originalHarness: true,
         fixtureFiles: {},
         entryFile: ENTRY,
         target: "standalone" as const,
         inferModuleStrictArguments: true,
       };
-      for (const change of [
-        {},
-        { requiresEntrySelfImportGraph: false },
-        { requiresEntrySelfImportGraph: true, fixtureFiles: undefined },
-        { requiresEntrySelfImportGraph: true, fixtureFiles: [] },
-        { requiresEntrySelfImportGraph: true, originalHarness: false },
-        { requiresEntrySelfImportGraph: true, entryFile: "./language/module-code/./issue-6834-entry.js" },
-      ]) {
-        const result = await pool.runTest(DEFAULT_SOURCE, { ...opts, ...change } as never);
-        expect(result.status).toBe("compile_error");
-        expect(result.error).toContain("env::answer");
-      }
       const forged = await pool.runTest(DEFAULT_SOURCE.replace("./issue-6834-entry.js", "./other.js"), {
         ...opts,
         requiresEntrySelfImportGraph: true,
       });
       expect(forged.status).toBe("compile_error");
-      expect(forged.error).toContain("env::answer");
       const collision = await pool.runTest(DEFAULT_SOURCE, {
         ...opts,
         requiresEntrySelfImportGraph: true,
@@ -259,15 +240,6 @@ describe("#6834 execution", () => {
     } finally {
       pool.shutdown();
     }
-  });
-
-  it("declines a missing FYI flag rather than inferring a graph from its empty map", { timeout: 60_000 }, async () => {
-    const test = record();
-    expect(await runTest({ ...test, requiresEntrySelfImportGraph: false }, "standalone")).toMatchObject({
-      pass: false,
-      phase: "compile",
-      detail: expect.stringContaining("env::answer"),
-    });
   });
 
   it(
@@ -302,7 +274,6 @@ describe("#6834 execution", () => {
       skipSemanticDiagnostics: true,
       validate: false,
       target: "standalone",
-      inferModuleStrictArguments: true,
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

@@ -16,13 +16,14 @@ import {
   TYPED_ARRAY_ELEMENTS,
   realmArrayElements,
   type BigIntElement,
-  type TypedArrayElement,
+  type ViewElement,
   MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
   allocate,
   byteBufferOf,
+  byteLengthOf,
   byElement,
   bySelector,
   carrierLocal,
@@ -34,20 +35,24 @@ import {
   setSlot,
   slotOf,
   isBranded,
+  LITTLE_ENDIAN,
   rangeErrorWhere,
   readBits,
   detached,
   resizable,
   viewOutOfBounds,
+  viewLength,
   viewedBuffer,
   writeBits,
   type CarrierOperands,
   type Definition,
   type ElementLayout,
   type RealmBufferOperands,
+  type SomeElements,
 } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 
-type HeldElement = TypedArrayElement | BigIntElement;
+type HeldElement = ViewElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
   /** The global holding each held TypedArray constructor's prototype once the realm is initialized, by selector. */
   readonly typedArrayPrototypes: ReadonlyMap<HeldElement, number>;
@@ -92,7 +97,6 @@ export function realmTypedArrayLiterals(bigints: boolean, integrity: boolean): r
 const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I32: ValType = { kind: "i32" };
-const LITTLE_ENDIAN = [i32(1)];
 
 /** The externref `arm` pushes for the held element type whose selector `selector` pushes. */
 const ofHeldElement = (
@@ -215,8 +219,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       ...carrierOf(d, 0),
       set(view),
       ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
-      ...viewedBuffer(d, carrierOf(d, 0)),
-      slotOf(d, "byteLength"),
+      ...byteLengthOf(d, viewedBuffer(d, carrierOf(d, 0))),
       set(bufferLength),
       get(view),
       slotOf(d, "byteOffset"),
@@ -262,83 +265,143 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
  * number -1 is past every array, and so is what an index beyond the i32 range saturates to: the realm's buffers are
  * shorter than 2^30.
  */
-export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
+export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] =>
+  isValidPlace(d, view, [get(index), { op: "i32.trunc_sat_f64_s" }]);
+/** {@link isValidIndex} of the i32 that `place` pushes. */
+const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
-  get(index),
-  { op: "i32.trunc_sat_f64_s" },
+  ...isInWindow(d, view, place),
+  { op: "i32.and" },
+];
+/** {@link isValidPlace} on a TypedArray that is not out of bounds. */
+export const isInWindow = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
+  ...place,
   ...elementCount(d, view),
   { op: "i32.lt_u" },
-  { op: "i32.and" },
 ];
 
 /**
- * The parameters an element access `(typedArray, index, …)` reads (§10.4.5.15-16), and its first two locals, `view`
- * and `start`, from the local index `first`.
+ * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the i32 `place` of the
+ * TypedArray carrier `view` pushes.
  */
-const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
-  typedArray: 0,
-  index: 1,
-  view: first,
-  start: first + 1,
-  locals: [carrierLocal(d, "view"), { name: "start", type: I32 }] satisfies LocalDef[],
-});
-
-/**
- * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 `index`, a valid
- * integer index of the TypedArray carrier `view` pushes.
- */
+export const elementStartAt = (
+  d: CarrierOperands,
+  view: NeutralInstr[],
+  place: NeutralInstr[],
+  size: NeutralInstr,
+): NeutralInstr[] => [...view, slotOf(d, "byteOffset"), ...place, size, { op: "i32.mul" }, { op: "i32.add" }];
+/** {@link elementStartAt} the f64 `index`, a valid integer index. */
 export const elementStart = (
   d: CarrierOperands,
   view: NeutralInstr[],
   index: NeutralInstr[],
   size: NeutralInstr,
+): NeutralInstr[] => elementStartAt(d, view, [...index, { op: "i32.trunc_sat_f64_u" }], size);
+
+/** The locals of an access of one element: the TypedArray's carrier, the element's index and its first byte's position. */
+export interface ElementLocals {
+  readonly view: number;
+  readonly place: number;
+  readonly start: number;
+}
+
+/** Compute the byte position for each layout. If only the byte bound is known,
+ * the arm must check the element index before accessing memory at `start`. */
+const elementArms = (
+  d: RealmTypedArrayOperands,
+  { view, place, start }: ElementLocals,
+  blockType: BlockType,
+  arm: (layout: ElementLayout) => NeutralInstr[],
+  some?: SomeElements,
+): NeutralInstr[] =>
+  byElement(
+    [get(view), slotOf(d, "element")],
+    blockType,
+    TYPED_ARRAY_ELEMENTS,
+    some,
+  )((layout) => [...elementStartAt(d, [get(view)], [get(place)], i32(layout.size)), set(start), ...arm(layout)]);
+
+/** Fail the numeric probe for an invalid view or an unsigned index outside the given limit. */
+const missPast = (place: number, limit: NeutralInstr[], invalid?: NeutralInstr[]): NeutralInstr[] => [
+  ...(invalid ?? []),
+  get(place),
+  ...limit,
+  { op: "i32.ge_u" },
+  ...(invalid ? [{ op: "i32.or" } as const] : []),
+  { op: "if", blockType: empty, then: [f64(NaN), { op: "return" }] },
+];
+
+/** The full reader receives a valid index. At a numeric site the view's byte bound
+ * already covers one-byte elements. Wider elements need the tighter bound before the load. */
+export const readElement = (
+  d: RealmTypedArrayOperands,
+  at: ElementLocals,
+  site?: SomeElements & { byteLength: number },
+): NeutralInstr[] =>
+  elementArms(
+    d,
+    at,
+    value({ kind: "f64" }),
+    ({ size, decode }) => [
+      ...(site && size > 1
+        ? missPast(at.place, [get(site.byteLength), i32(Math.log2(size)), { op: "i32.shr_u" }])
+        : []),
+      ...decode(readBits(d, at.view, at.start, size, LITTLE_ENDIAN)),
+    ],
+    site,
+  );
+
+const PLACE: LocalDef = { name: "place", type: I32 };
+export const START: LocalDef = { name: "start", type: I32 };
+export const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
+
+/** Leaves with `answer` where the TypedArray carrier in the local `view` holds BigInts, in a realm that has such. */
+export const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
+  d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
+    ? [...holdsBigInts(d, [get(view)]), { op: "if", blockType: empty, then: [answer, { op: "return" }] }]
+    : [];
+
+/**
+ * `(view, place) -> number`: the element of the TypedArray carrier `view` at the valid index `place` (an i32), NaN where
+ * it is a BigInt.
+ */
+export const buildElementReadDefinition = (d: RealmTypedArrayOperands): Definition => {
+  const at: ElementLocals = { view: 0, place: 1, start: 2 };
+  return { locals: [START], body: [...unlessNumbers(d, at.view, f64(NaN)), ...readElement(d, at)] };
+};
+
+/** Leaves with `invalid` where the i32 `place` is no valid index of the TypedArray carrier in the local `view`. */
+export const unlessValidPlace = (
+  d: RealmTypedArrayOperands,
+  { view, place }: Pick<ElementLocals, "view" | "place">,
+  invalid: NeutralInstr[],
+  isValid = isValidPlace,
 ): NeutralInstr[] => [
-  ...view,
-  slotOf(d, "byteOffset"),
-  ...index,
-  { op: "i32.trunc_sat_f64_u" },
-  size,
-  { op: "i32.mul" },
-  { op: "i32.add" },
+  ...isValid(d, [get(view)], [get(place)]),
+  { op: "i32.eqz" },
+  { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
 ];
 
 /**
- * The Number element of the TypedArray parameter at the f64 parameter `index` (an integer, or -1 for a key past the
- * elements): `invalid` where IsValidIntegerIndex fails, else `arm` of its layout once the first byte's position in
- * the byte array is in the local `start`.
- */
-function atElement(
-  d: RealmTypedArrayOperands,
-  { typedArray, index, view, start }: ReturnType<typeof elementAccess>,
-  blockType: BlockType,
-  invalid: NeutralInstr[],
-  arm: (layout: ElementLayout) => NeutralInstr[],
-): NeutralInstr[] {
-  return [
-    ...carrierOf(d, typedArray),
-    set(view),
-    ...isValidIndex(d, [get(view)], index),
-    { op: "i32.eqz" },
-    { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
-    ...byElement(
-      [get(view), slotOf(d, "element")],
-      blockType,
-      TYPED_ARRAY_ELEMENTS,
-    )((layout) => [...elementStart(d, [get(view)], [get(index)], i32(layout.size)), set(start), ...arm(layout)]),
-  ];
-}
-
-/**
  * `(typedArray, index) -> value`: TypedArrayGetElement (§10.4.5.15) of the realm TypedArray `typedArray` at the f64
- * `index`: the boxed Number of its element, `undefined` where the index is invalid.
+ * `index` (an integer, or -1 for a key past the elements): the boxed Number of its element, `undefined` where the
+ * index is invalid.
  */
-export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Definition {
-  const access = elementAccess(d, 2);
+export function buildTypedArrayGetDefinition(d: NumberElementOperands): Definition {
+  const [index, view, place] = [1, 2, 3];
   return {
-    locals: access.locals,
+    locals: [carrierLocal(d, "view"), PLACE],
     body: [
-      ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, readElement(d, access)),
+      ...carrierOf(d, 0),
+      set(view),
+      get(index),
+      { op: "i32.trunc_sat_f64_s" },
+      set(place),
+      ...unlessValidPlace(d, { view, place }, d.undefinedValue),
+      get(view),
+      get(place),
+      { op: "call", funcIdx: d.readElement },
       { op: "call", funcIdx: d.boxNumber },
     ],
   };
@@ -348,33 +411,10 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
  * `js.object.typed-array-set(typedArray, index, number)`: TypedArraySetElement (§10.4.5.16) of a Number already
  * converted: the element's bytes where the f64 `index` is a valid integer index, else nothing.
  */
-export function buildTypedArraySetDefinition(d: RealmTypedArrayOperands): Definition {
-  const access = elementWrite(d);
-  return {
-    locals: access.locals,
-    body: atElement(d, access, empty, [], writeElement(d, access)),
-  };
-}
-
-/** The Number that the element at `start` holds. */
-const readElement =
-  (d: RealmTypedArrayOperands, { view, start }: ReturnType<typeof elementAccess>) =>
-  ({ size, decode }: ElementLayout): NeutralInstr[] => [...decode(readBits(d, view, start, size, LITTLE_ENDIAN))];
-
-/** The access of a write, which takes the Number behind the index and holds its bits in one more local. */
-const elementWrite = (d: RealmTypedArrayOperands) => {
-  const access = elementAccess(d, 3);
-  return { ...access, locals: [...access.locals, { name: "bits", type: { kind: "i64" } }] satisfies LocalDef[] };
-};
-
-/** Writes the parameter 2, a Number, to the element at `start`. The local behind that is {@link elementWrite}'s. */
-const writeElement =
-  (d: RealmTypedArrayOperands, { view, start }: ReturnType<typeof elementAccess>) =>
-  ({ size, encode }: ElementLayout): NeutralInstr[] => [
-    ...encode(2),
-    set(start + 1),
-    ...writeBits(d, view, start, size, start + 1, LITTLE_ENDIAN),
-  ];
+export const buildTypedArraySetDefinition = (d: NumberElementOperands): Definition => ({
+  locals: [],
+  body: [get(0), get(1), get(2), { op: "call", funcIdx: d.writeNumber }, { op: "drop" }],
+});
 
 /** Whether (an i32) the [[ContentType]] of the TypedArray carrier `view` pushes is BigInt. */
 export const holdsBigInts = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
@@ -384,103 +424,129 @@ export const holdsBigInts = (d: CarrierOperands, view: NeutralInstr[]): NeutralI
   { op: "i32.ge_u" },
 ];
 
-/** `answer` where the parameter is no TypedArray of Numbers or the f64 `index` no integer of the i32 range. */
-const unlessNumbersAt = (
-  d: RealmTypedArrayOperands,
-  { typedArray, index }: ReturnType<typeof elementAccess>,
-  answer: NeutralInstr,
+/** What the functions that read or write one Number element ask and call. */
+export interface NumberElementOperands extends RealmTypedArrayOperands {
+  /** {@link buildElementReadDefinition}. */
+  readonly readElement: FuncHandle;
+  /** {@link buildWriteNumberDefinition}. */
+  readonly writeNumber: FuncHandle;
+  /** The realm's ordinary array, where it holds one. */
+  readonly denseArrayTypeIdx?: number;
+}
+
+/**
+ * The element types that the read at a site finds without a call: those that programs index one by one most. With an arm
+ * for every type an engine would not inline the contract.
+ */
+const DIRECT_READS = ["Uint8", "Int32", "Uint32", "Float64"] as const;
+
+/**
+ * Checks the brand and integer conversion. Each caller checks its own bound on `place`.
+ */
+const integerIndexOr = (
+  d: NumberElementOperands,
+  { view, place }: Pick<ElementLocals, "view" | "place">,
+  none: NeutralInstr,
 ): NeutralInstr[] => {
-  const leave: NeutralInstr = { op: "if", blockType: empty, then: [answer, { op: "return" }] };
+  const [object, index] = [0, 1];
+  const leave: NeutralInstr = { op: "if", blockType: empty, then: [none, { op: "return" }] };
   return [
-    ...isBranded(d, typedArray, REALM_BRAND.typedArray),
+    ...isBranded(d, object, REALM_BRAND.typedArray),
     { op: "i32.eqz" },
     leave,
     get(index),
     { op: "i32.trunc_sat_f64_s" },
+    { op: "local.tee", index: place },
     { op: "f64.convert_i32_s" },
     get(index),
     { op: "f64.ne" },
     leave,
-    ...(d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
-      ? [...holdsBigInts(d, carrierOf(d, typedArray)), leave]
-      : []),
+    ...carrierOf(d, object),
+    set(view),
   ];
 };
 
 /**
- * (#9058) `(object, index) -> number`: the Number element of `object`, where it is a
+ * `js.object.typed-array-read-number(object, index) -> number` (#9058): the Number element of `object`, where it is a
  * TypedArray that has one at the f64 `index`, else NaN. An element that is NaN looks like none: the caller then takes
  * the general way.
  */
-export function buildTypedArrayReadNumberDefinition(d: RealmTypedArrayOperands): Definition {
-  const access = elementAccess(d, 2);
-  const none = f64(NaN);
+export function buildReadNumberContract(d: NumberElementOperands): Definition {
+  const at: ElementLocals = { view: 2, place: 3, start: 4 };
+  const { view, place } = at;
+  const byteLength = 5;
+  const bytes = [get(byteLength)];
   return {
-    locals: access.locals,
+    locals: [carrierLocal(d, "view"), PLACE, START, { name: "byteLength", type: I32 }],
     body: [
-      ...unlessNumbersAt(d, access, none),
-      ...atElement(d, access, value({ kind: "f64" }), [none], readElement(d, access)),
+      ...integerIndexOr(d, at, f64(NaN)),
+      ...viewLength(d, [get(view)]),
+      set(byteLength),
+      ...missPast(place, bytes, viewOutOfBounds(d, [get(view)], bytes)),
+      ...readElement(d, at, {
+        byteLength,
+        elements: DIRECT_READS,
+        otherwise: [
+          ...missPast(place, elementCount(d, [get(view)], bytes)),
+          get(view),
+          get(place),
+          { op: "call", funcIdx: d.readElement },
+        ],
+      }),
     ],
   };
 }
 
 /**
- * (#9058) `(object, index, number) -> written`: the write of the Number to the
- * element of `object`, where it is a TypedArray that has one at the f64 `index`.
+ * (#9058) `(object, index, number) -> written`: the write of the Number to the element of `object`, where it is a
+ * TypedArray that has one at the f64 `index`.
  */
-export function buildTypedArrayWriteNumberDefinition(d: RealmTypedArrayOperands): Definition {
-  const access = elementWrite(d);
+export function buildWriteNumberDefinition(d: NumberElementOperands): Definition {
+  const at = { number: 2, view: 3, place: 4, start: 5, bits: 6 };
+  const { view } = at;
   return {
-    locals: access.locals,
+    locals: [carrierLocal(d, "view"), PLACE, START, BITS],
     body: [
-      ...unlessNumbersAt(d, access, i32(0)),
-      ...atElement(d, access, empty, [i32(0)], writeElement(d, access)),
+      ...integerIndexOr(d, at, i32(0)),
+      ...unlessValidPlace(d, at, [i32(0)]),
+      ...unlessNumbers(d, view, i32(0)),
+      ...whereViewsImmutable(d, [get(view)], [i32(0), { op: "return" }]),
+      ...writeElement(d, at),
       i32(1),
     ],
   };
 }
 
-/** What a contract that reads or writes a Number element asks and calls. */
-export interface NumberElementOperands {
-  /** The realm's ordinary array, where it holds one. */
-  readonly denseArrayTypeIdx?: number;
-  readonly numberElements: { readonly read: FuncHandle; readonly write: FuncHandle };
-}
+/** Writes the Number in the local `number` to the element at the valid index `place`. */
+export const writeElement = (
+  d: RealmTypedArrayOperands,
+  at: ElementLocals & { readonly number: number; readonly bits: number },
+): NeutralInstr[] =>
+  elementArms(d, at, empty, ({ size, encode }) => [
+    ...encode(at.number),
+    set(at.bits),
+    ...writeBits(d, at.view, at.start, size, at.bits, LITTLE_ENDIAN),
+  ]);
 
 /**
- * (#9058) `access`, a function of the contract's `params` parameters, or `none` at once for an ordinary array. The
- * contract is short enough for an engine to inline it, so an access of an ordinary array makes no call for it.
+ * `js.object.typed-array-write-number`: {@link buildWriteNumberDefinition}, or 0 at once for an ordinary array. The
+ * contract is short enough for an engine to inline it, so a write to an ordinary array makes no call for it.
  */
-const unlessDenseArray = (
-  { denseArrayTypeIdx }: NumberElementOperands,
-  access: FuncHandle,
-  params: number,
-  type: ValType,
-  none: NeutralInstr,
-): Definition => {
-  const call: NeutralInstr[] = [
-    ...Array.from({ length: params }, (_, param) => get(param)),
-    { op: "call", funcIdx: access },
-  ];
-  const body: NeutralInstr[] =
-    denseArrayTypeIdx === undefined
-      ? call
-      : [
-          get(0),
-          { op: "value.to_object" },
-          { op: "object.is", type: denseArrayTypeIdx },
-          { op: "if", blockType: value(type), then: [none], else: call },
-        ];
-  return { locals: [], body };
+export const buildWriteNumberContract = (d: NumberElementOperands): Definition => {
+  const write: NeutralInstr[] = [get(0), get(1), get(2), { op: "call", funcIdx: d.writeNumber }];
+  return {
+    locals: [],
+    body:
+      d.denseArrayTypeIdx === undefined
+        ? write
+        : [
+            get(0),
+            { op: "value.to_object" },
+            { op: "object.is", type: d.denseArrayTypeIdx },
+            { op: "if", blockType: value(I32), then: [i32(0)], else: write },
+          ],
+  };
 };
-
-/** `js.object.typed-array-read-number`: {@link buildTypedArrayReadNumberDefinition}. */
-export const buildReadNumberContract = (d: NumberElementOperands): Definition =>
-  unlessDenseArray(d, d.numberElements.read, 2, { kind: "f64" }, f64(NaN));
-
-/** `js.object.typed-array-write-number`: {@link buildTypedArrayWriteNumberDefinition}. */
-export const buildWriteNumberContract = (d: NumberElementOperands): Definition =>
-  unlessDenseArray(d, d.numberElements.write, 3, { kind: "i32" }, i32(0));
 
 /** %TypedArray%.prototype [ @@toStringTag ] reads the internal name even after detachment. */
 export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definition {

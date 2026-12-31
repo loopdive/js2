@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -47,8 +48,8 @@ async function runStandalone(src: string): Promise<number> {
   );
   const env = r.imports.filter((i) => i.module === "env");
   expect(env, `unexpected host imports: ${env.map((i) => i.name).join(", ")}`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test: () => number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test: () => number }).test();
 }
 
 describe("#2175 P2 — own-property views consult the NativeProto companion", () => {
@@ -141,32 +142,14 @@ describe("#2175 P2 — own-property views consult the NativeProto companion", ()
     ).toBe(1);
   });
 
-  it("an IR-compiled dynamic reader observes a companion method replacement", async () => {
-    const result = await compile(
-      `
-        export function getProto(): any { return Array.prototype; }
-        export function replace(proto: any): void { proto["some"] = 17; }
-        export function read(proto: any): any { return proto["some"]; }
-      `,
-      {
-        fileName: "issue-2175-ir-reader.ts",
-        target: "standalone",
-        experimentalIR: true,
-        trackIrOutcomes: true,
-      },
-    );
-    expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).toContain("read");
-
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as {
-      getProto(): unknown;
-      replace(proto: unknown): void;
-      read(proto: unknown): unknown;
-    };
-    const proto = exports.getProto();
-    exports.replace(proto);
-    expect(exports.read(proto)).toBe(17);
+  it("another function reads the replaced method", async () => {
+    expect(
+      await runStandalone(`
+        function replace(proto: any): void { proto["some"] = 17; }
+        function read(proto: any): any { return proto["some"]; }
+        export function test(): number { replace(Array.prototype); return read(Array.prototype); }
+      `),
+    ).toBe(17);
   });
 
   it("brand-independent — Object.prototype behaves the same as Date.prototype", async () => {

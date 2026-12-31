@@ -33,7 +33,7 @@ import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding
 import { isHoistedVar } from "../functions/function-hoisting.js";
 import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
-import { someReturnedValue } from "../functions/function-returns.js";
+import { someReturnedValue } from "../../shared/function-returns.js";
 import {
   callReadsBinding,
   isInitializedInModule,
@@ -45,7 +45,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
-import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
+import { isToNumericBinary, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { SealedFacts } from "../classes/sealed-facts.js";
@@ -60,8 +60,20 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
-import { createdWith, isUnannotated, type LocalDeclaration, sourceDynamicLocals } from "./source-dynamic-locals.js";
-import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import {
+  createdWith,
+  isUnannotated,
+  type LocalDeclaration,
+  type SourceDynamicLocals,
+  sourceDynamicLocals,
+} from "./source-dynamic-locals.js";
+import { loweringTrace } from "../lowering/lowering-trace.js";
+import {
+  arrayIterationIsRealms,
+  memberIsRealms,
+  type OwnCode,
+  stringMethodRoutes,
+} from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -84,24 +96,37 @@ type Carries = (expression: ts.Expression) => boolean;
  */
 type Question = "may-carry" | "in-function";
 
-/** (#8624) What the sources leave of the realm's string methods. */
-interface StringMethodFacts {
+/** (#8624) What the sources leave of the realm's string methods, and (#9598) of its iteration of arrays. */
+interface PristineRealm {
+  /** No code of the program changes how an array is iterated. */
+  readonly arrayIterationIsRealms: boolean;
   /** No code of the program changes `String.prototype`. */
-  readonly stringMethodsArePristine: () => boolean;
+  readonly stringMethodsArePristine: boolean;
   /** No object of the program has a member of this name but the ones the realm made. */
   readonly memberIsRealms: (name: string) => boolean;
 }
 
-const stringMethodFacts = (
+function pristineRealm(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
-): StringMethodFacts => ({
-  stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isNumber),
-  memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
-});
+  own: OwnCode,
+): PristineRealm {
+  const stringMethodsArePristine = (): boolean => {
+    const routes = stringMethodRoutes(sourceFiles, isNumber, own);
+    loweringTrace.changesStringMethods(routes);
+    return routes.length === 0;
+  };
+  return {
+    // One array can have an iterator of its own, also beside a frozen prototype.
+    arrayIterationIsRealms: dynamicCarrier && arrayIterationIsRealms(sourceFiles, isNumber),
+    stringMethodsArePristine: dynamicCarrier && stringMethodsArePristine(),
+    memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
+  };
+}
 
-export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMethodFacts {
+export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
+  readonly pristineRealm: () => PristineRealm;
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">> &
     Pick<IrModuleBindingResolverOptions, "repeatedGlobals">;
@@ -115,6 +140,10 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: LocalDeclaration) => boolean;
+  /** (#9382) The resolver's `localStoresOther`. */
+  readonly localStoresOther: SourceDynamicLocals["storesOther"];
+  /** (#10144) The resolver's `localHoldsLateNumbers`. */
+  readonly localHoldsLateNumbers: SourceDynamicLocals["holdsLateNumbers"];
   /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
@@ -141,17 +170,23 @@ type RealmCalls = RealmGlobals & {
   readonly preparedTypedConversionCall: (call: ts.CallExpression) => boolean;
 };
 
-interface ProgramKnowledge {
+interface ProgramKnowledge extends OwnCode {
   readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
-  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals">;
+  readonly sealedFacts?: Pick<SealedFacts, "holdsScalar" | "literals" | "arrays">;
+  readonly tableMemory?: SealedFacts["tableMemory"];
+  /** The native async family resumes each frame with the value's own type. */
+  readonly awaitsTyped?: boolean;
 }
 
 type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
 
+const isString = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
+  (checker.getTypeAtLocation(expression).flags & ts.TypeFlags.StringLike) !== 0;
+
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle, sealedFacts }: ProgramKnowledge,
+  { checker, oracle, sealedFacts, tableMemory, awaitsTyped, ...own }: ProgramKnowledge,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -219,19 +254,20 @@ function provenanceWith(
     solved,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
-    (initializer, write) => storeRetypes(oracle ?? checker, initializer, write),
+    (first, write) => storeRetypes(oracle ?? checker, first, write),
   );
   /**
    * What a declaration holds, or a function answers, may be the dynamic value. from-ast is the authority on a local's
    * first value: an unannotated local it does not widen holds the dynamic value exactly when that value may be it; one
-   * without an initializer (a catch binding too) starts as `undefined`.
+   * without an initializer (a catch binding too) starts as `undefined`, (#10144) which a read may find or not.
    */
   const mayCarry = solved((declaration: IrModuleBindingDeclaration | ts.FunctionDeclaration): boolean => {
     if (ts.isFunctionDeclaration(declaration)) return resultIsDynamic(declaration, carries);
     if (!isLocal(declaration)) return classify(declaration) === "dynamic";
     if (!isUnannotated(declaration)) return false;
     const initializer = createdWith(declaration);
-    return initializer === undefined || locals.widened(declaration) || walk(initializer, "may-carry");
+    if (initializer === undefined) return !locals.holdsLateNumbers(declaration);
+    return locals.widened(declaration) || walk(initializer, "may-carry");
   });
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   // The resolver's question, never asked inside the fixpoint: every answer it rests on is settled.
@@ -274,19 +310,21 @@ function provenanceWith(
     return isTopLevelFunction(closure) || closureIsDynamic(closure);
   };
   // (#8049) What the dispatcher answers: a member of a receiver that may be the dynamic value, (#8856) what `new` makes,
-  // and the result of a call that from-ast does not lower to a call of typed code.
+  // a tagged template, and the result of a call that from-ast does not lower to a call of typed code.
   const dispatcherResult = (node: ts.Expression): boolean => {
-    if (ts.isNewExpression(node)) return true;
+    if (ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
     if (ts.isCallExpression(node)) return callsDispatcher(node);
     return isMember(node) && walk(node.expression, "in-function");
   };
-  // Of the calls `resultCarries` does not answer: any method call but an annotated receiver's, which a built-in method
-  // answers through the dispatcher whatever the checker types it (`s.substring(…)` on an inferred string,
-  // `Object.keys(o)`), (#8532) one with a spread argument, and (#8856) any other call.
+  // Of the calls `resultCarries` does not answer: a call of a built-in method, which the dispatcher answers whatever
+  // the checker types it (`Object.keys(o)`, `s.indexOf(…)` on a string, annotated or not), so any method call but one
+  // on an annotated receiver that is no string, (#8532) one with a spread argument, and (#8856) any other call.
   const callsDispatcher = (call: ts.CallExpression): boolean => {
     if (hasSpreadArgument(call)) return true;
     const callee = skipOuterExpressions(call.expression);
-    return !isMember(callee) || !isAnnotatedBinding(skipOuterExpressions(callee.expression));
+    if (!isMember(callee)) return true;
+    const receiver = skipOuterExpressions(callee.expression);
+    return isString(checker, receiver) || !isAnnotatedBinding(receiver);
   };
   const isAnnotatedBinding = (receiver: ts.Expression): boolean => {
     if (!ts.isIdentifier(receiver) || pristine(receiver)) return false;
@@ -314,8 +352,7 @@ function provenanceWith(
     const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
     return result?.kind !== "val" || result.val.kind !== "f64";
   });
-  const isTypedString = (receiver: ts.Expression): boolean =>
-    (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
+  const isTypedString = (node: ts.Expression): boolean => isString(checker, node) && !walk(node, "may-carry");
   // (#8378) Whether an operand may be a BigInt: the dynamic value may, whatever number the checker infers (`a * b` of
   // untyped operands is one to it), unless a library declares it a number or (#9179) the program shows that it is none.
   const keepsMethods = holdsBigInts && !sourceFiles.some(mayReplaceMethod);
@@ -356,10 +393,11 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
+    // (#8492) An object literal is the dynamic value, (#9109) `this` is, and what a coroutine is resumed with.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
+        (!awaitsTyped && (ts.isAwaitExpression(node) || ts.isYieldExpression(node))) ||
         isRealmValue(node) ||
         node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||
@@ -383,9 +421,7 @@ function provenanceWith(
   // (#8378) A numeric operator answers a BigInt where its operands may be one; any other operator's answer is what the
   // checker types it.
   const operatorCarries = (node: ts.BinaryExpression): boolean =>
-    isToNumericOperator(appliedOperator(node.operatorToken.kind))
-      ? mayAnswerBigInt(node.left, node.right)
-      : typedDynamic(node);
+    isToNumericBinary(node) ? mayAnswerBigInt(node.left, node.right) : typedDynamic(node);
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
@@ -402,9 +438,10 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
-            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),
+            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker, moduleExports),
             isPristineGlobal: pristine,
             convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
@@ -439,8 +476,10 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
+    pristineRealm: () => pristineRealm(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier, own),
     localNeedsDynamicCarrier,
+    localStoresOther: locals.storesOther,
+    localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
     ...objectAccess,
   };
 }
@@ -549,3 +588,20 @@ function isRealmValue(node: ts.Expression): boolean {
     ts.isClassExpression(node)
   );
 }
+
+/** The resolver's questions about what a value may be, which the provenance answers. */
+export const valueFacts = ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  localHoldsLateNumbers,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+}: SourceDynamicProvenance) => ({
+  localNeedsDynamicCarrier,
+  localStoresOther,
+  localHoldsLateNumbers,
+  vectorNumberStaysDynamic,
+  mayBeBigInt,
+  mayAnswerBigInt,
+});

@@ -5,6 +5,8 @@ import {
   ASCII_TOKEN_REGION_CONSUME,
   ASCII_TOKEN_REGION_EXIT,
   ASCII_TOKEN_REGION_SKIP,
+  ASCII_TOKEN_REGION_PREVIEW,
+  ASCII_TOKEN_REGION_PREVIEW_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
   ASCII_TOKEN_REGION_PUNCTUATION,
   ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
@@ -34,7 +36,6 @@ import {
   type NativeStringLayout,
 } from "./string-layouts.js";
 import {
-  localGet,
   localGet as get,
   localSet as set,
   localTee as tee,
@@ -66,7 +67,12 @@ import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.j
 export type CursorMode =
   | { kind: "radix"; undefinedGlobal: number }
   | { kind: "methods"; methodBag: number }
-  | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly NeutralInstr[] }
+  | {
+      kind: "word";
+      methodBag: number;
+      slice: FuncHandle;
+      sliceKey: readonly NeutralInstr[];
+    }
   | {
       kind: "word-entry";
       methodBag: number;
@@ -364,13 +370,23 @@ function cursorLocals(d: CursorOperands, mode: CursorMode) {
 }
 type CursorFrame = ReturnType<typeof cursorLocals>;
 
-function readCodeUnit(data: number, offset: number, cursor: number, nativeStrDataTypeIdx: number): NeutralInstr[] {
+function readCodeUnit(
+  data: number,
+  offset: number,
+  cursor: number,
+  nativeStrDataTypeIdx: number,
+  checked = false,
+): NeutralInstr[] {
   return [
     get(data),
     get(offset),
     get(cursor),
     { op: "i32.add" },
-    { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
+    {
+      op: "sequence.get_unsigned",
+      type: nativeStrDataTypeIdx,
+      ...(checked ? { inBounds: true } : {}),
+    },
   ];
 }
 
@@ -843,7 +859,8 @@ function finishWord(
       ? [get(wordFlag), ...mode.falseValue, recordSet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value)]
       : []),
     ...publish,
-    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [localGet(data)]),
+    // Give the slice room for a later computed-key hash without copying its text.
+    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [get(data)], d.strings.hashedStrTypeIdx),
     { op: "value.from_object" },
   ];
 }
@@ -852,7 +869,15 @@ function finishWord(
 function cursorAnswer(d: CursorOperands, mode: CursorMode, frame: CursorFrame, checks: CursorChecks): NeutralInstr[] {
   const { raw, position, data, cursor, offset, context } = frame;
   const entry = d.kernel.entryTypeIdx;
-  const charAtCursor = readCodeUnit(data, offset, cursor, d.strings.nativeStrDataTypeIdx);
+  // Dispatch checks its first index at entry. Both scans check every next index against the
+  // same string's length. Flattening preserves that length and supplies the view's offset.
+  const charAtCursor = readCodeUnit(
+    data,
+    offset,
+    cursor,
+    d.strings.nativeStrDataTypeIdx,
+    mode.kind === "dispatch" || mode.kind === "word-entry",
+  );
   const publish = writePosition(entry, position, cursor);
   if (mode.kind === "radix") return buildAsciiRadixReduction(frame, charAtCursor, publish, mode.undefinedGlobal);
   if (mode.kind === "dispatch") {
@@ -867,7 +892,47 @@ function cursorAnswer(d: CursorOperands, mode: CursorMode, frame: CursorFrame, c
         ...checkFalsy(mode, raw, checks, context, operand("preserve")),
         ...method(operand("skip"), operand("skipSource")),
       ],
-      method(operand("other"), operand("otherSource")),
+      [
+        ...method(operand("other"), operand("otherSource")),
+        // No cursor has been committed. A failed lookahead leaves the
+        // punctuation block and uses the existing general character route.
+        get(frame.character),
+        get(ASCII_TOKEN_REGION_PREVIEW),
+        { op: "i32.eq" },
+        {
+          op: "if",
+          blockType: empty,
+          then: [
+            // Match the native method proof used by the skip reader. Its
+            // misses leave the local block, success leaves the enclosing
+            // if. Only the miss edge exits punctuation before publication.
+            {
+              op: "block",
+              blockType: empty,
+              body: [
+                ...method(operand("preview"), operand("previewSource")),
+                get(cursor),
+                n(1),
+                { op: "i32.add" },
+                tee(frame.consumed),
+                get(frame.length),
+                { op: "i32.ge_u" },
+                miss(),
+                ...readCodeUnit(data, offset, frame.consumed, d.strings.nativeStrDataTypeIdx, true),
+                tee(frame.consumed),
+                n(128),
+                { op: "i32.ge_u" },
+                miss(),
+                ...matchBitmap(frame.consumed, ASCII_TOKEN_REGION_PREVIEW_BITMAP),
+                { op: "i32.eqz" },
+                miss(),
+                { op: "br", depth: 1 },
+              ],
+            },
+            { op: "br", depth: 1 },
+          ],
+        },
+      ],
     );
   }
   const word = mode.kind === "word" || mode.kind === "word-entry" ? finishWord(d, mode, frame, checks, publish) : [];

@@ -17,7 +17,7 @@ import { runBody, type SealedBodies } from "./sealed-calls.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShape, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -82,19 +82,13 @@ interface Alternative {
   readonly read: () => IrValueId;
 }
 
-/** The operations at an access whose receiver has a struct. An element access gives the dynamic value of its `key`. */
+/** The operations at an access whose receiver has a struct. An element access always gives the dynamic value of its `key`. */
 export interface MemberSite {
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
   readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
   /** The [[Set]] of `value`, which was evaluated after the receiver and the key. */
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void;
-}
-
-/** A method that was looked up, with its `this`. */
-export interface BoundMethod {
-  readonly receiver: IrValueId;
-  readonly callee: IrValueId;
 }
 
 /** (#9530) A private name that nothing but null and undefined reaches, on which every access throws. */
@@ -185,16 +179,19 @@ export class SealedMember implements MemberSite {
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key, setters } = this.access;
-    const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
+    const set = (target: IrValueId) =>
+      builder.emitDynMemberSet(target, namedKey(builder, key), boxed(builder, value), sloppy);
     if (this.seesNullish(builder, receiver)) {
-      this.present().write(builder, throwIfNullish(builder, receiver, set), value, sloppy);
+      const present = throwIfNullish(builder, receiver, () => set(receiver));
+      this.present().write(builder, present, value, sloppy);
       return;
     }
     const { places, count } = this.placesOf(setters);
     const from = (index: number): void => {
       const place = places[index];
       if (!place) {
-        set();
+        // (#9589) An instance without a place has a getter alone, which lets nothing be stored.
+        set(this.prototypeOf(builder, receiver));
         return;
       }
       const isLast = this.isLast(index, count);
@@ -228,32 +225,33 @@ export class SealedMember implements MemberSite {
     return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes, this.bodies);
   }
 
-  /**
-   * (#9664) For the call of a method that no struct has, as `x.startsWith(…)` where `x` can be a struct: its receiver is
-   * another value as it is, and for a struct the prototype, where the call finds as little.
-   */
-  missingMethod(builder: IrFunctionBuilder, value: IrValueId): BoundMethod | undefined {
-    const { isMissing, hasOtherReceivers, key } = this.access;
-    if (!isMissing || !hasOtherReceivers) return undefined;
-    const receiver = builder.made(this.prototypeOf(builder, value));
-    return { receiver, callee: builder.emitDynMemberGet(receiver, namedKey(builder, key)) };
-  }
-
   /** The receivers that have the key as a field or among the `accessors`. */
   private placesOf(accessors: Running): Places {
     const { receivers, key, hasOtherReceivers } = this.access;
-    const placeIn = ({ shape, slots }: SealedShape, maker: SealedConstructor): Place[] => {
-      const [slot, accessor] = [slots.get(key), accessors.get(maker)];
-      if (slot) return [{ shape, storage: slot.storage }];
-      return accessor ? [{ shape, accessor }] : [];
-    };
+    // Keep the closest proven receiver. A wider cast here loses the concrete class
+    // of an inlined getter when the loop checks its receiver (#10010).
     const common = this.shapes.commonOf(receivers);
-    // The class above all of them can be that of every struct, so it tells no other receiver apart.
-    const isOneAccessor = !hasOtherReceivers && new Set(receivers.map((maker) => accessors.get(maker))).size === 1;
-    if (common.slots.has(key) || (accessors.size > 0 && isOneAccessor))
-      return { places: placeIn(common, receivers[0]!), count: 1 };
-    const places = receivers.flatMap((maker) => placeIn(this.shapes.of.get(maker)!, maker));
-    return { places, count: receivers.length };
+    const shared = common.slots.get(key);
+    if (shared) return { places: [{ shape: common.shape, storage: shared.storage }], count: 1 };
+    const first = accessors.get(receivers[0]!);
+    if (first && !hasOtherReceivers && receivers.every((maker) => accessors.get(maker) === first))
+      return { places: [{ shape: common.shape, accessor: first }], count: 1 };
+
+    // Merge only the field alternatives in a split dispatch. Count misses
+    // so the last test can still fall through to the prototype.
+    const distinct = new Map<IrClassShape, Place>();
+    let missing = 0;
+    for (const maker of receivers) {
+      const receiver = this.shapes.of.get(maker)!;
+      const slot = receiver.slots.get(key);
+      const shape = slot?.declaredBy ?? receiver.shape;
+      if (distinct.has(shape)) continue;
+      const accessor = accessors.get(maker);
+      if (slot) distinct.set(shape, { shape, storage: slot.storage });
+      else if (accessor) distinct.set(shape, { shape, accessor });
+      else missing++;
+    }
+    return { places: [...distinct.values()], count: distinct.size + missing };
   }
 
   /** The receiver as an instance of an alternative, which a test has shown unless it is the last one. */
@@ -270,10 +268,9 @@ export class SealedMember implements MemberSite {
   /** Where the lookup of a key that no instance has as its own starts: at the prototype. */
   private prototypeOf(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { header } = this.shapes;
-    if (!this.access.hasOtherReceivers && !this.access.mayBeNullish)
-      return prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
-    const own = () => prototypeSlot(builder, receiver, header);
-    return builder.emitIfElseValue(builder.emitClassInstanceOf(receiver, header), own, () => receiver, irDynamic());
+    return this.access.hasOtherReceivers || this.access.mayBeNullish
+      ? prototypeOr(builder, receiver, header)
+      : prototypeOfInstance(builder, provenInstance(builder, receiver, header), header);
   }
 }
 
@@ -282,3 +279,12 @@ const prototypeOfInstance = (builder: IrFunctionBuilder, instance: IrValueId, he
 
 export const prototypeSlot = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
   prototypeOfInstance(builder, instanceOf(builder, value, header), header);
+
+/** The prototype of an instance, and any other value itself: what the lookup of a key finds that no instance has. */
+export const prototypeOr = (builder: IrFunctionBuilder, value: IrValueId, header: IrClassShape): IrValueId =>
+  builder.emitIfElseValue(
+    builder.emitClassInstanceOf(value, header),
+    () => prototypeSlot(builder, value, header),
+    () => value,
+    irDynamic(),
+  );

@@ -15,8 +15,10 @@ const OWN = From.given | From.made;
 
 const pathOf = ({ origin: { at } }: AbstractObject): string => at as string;
 
+const isShared = ({ isBuiltIn, isByMistake }: AbstractObject): boolean => isBuiltIn && !isByMistake;
+
 export function sharedIn(value: Known): Shared | undefined {
-  const builtIns = objectsOf(value).filter(({ isBuiltIn }) => isBuiltIn);
+  const builtIns = objectsOf(value).filter(isShared);
   const bits = (value.open?.from ?? 0) & ~OWN;
   if (builtIns.length === 0 && bits === 0) return undefined;
   const from = (Object.keys(From) as (keyof typeof From)[]).filter((name) => bits & From[name]);
@@ -26,7 +28,7 @@ export function sharedIn(value: Known): Shared | undefined {
 /** The objects of the language, and unknown ones that come from one of the places `from`. */
 export function sharedPart(value: Known, from: number = From.reached | From.code): Known {
   const bits = (value.open?.from ?? 0) & from;
-  const { types } = keep(value, (type) => (typeof type === "string" ? !isPrimitive(type) : type.isBuiltIn));
+  const { types } = keep(value, (type) => (typeof type === "string" ? !isPrimitive(type) : isShared(type)));
   if (types.size === 0 && bits === 0) return NONE;
   return { types, open: bits ? { ...value.open!, from: bits } : undefined };
 }

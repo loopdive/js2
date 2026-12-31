@@ -2,7 +2,6 @@
 // (#8584) A key of the physical ledger says what the resource is: programs compiled apart agree on it, whatever their
 // file is called and in whatever order they use things.
 import { afterEach, describe, expect, it, vi } from "vitest";
-
 import { CLOSURE_ROOT_KEY, declareNativeClosureResources } from "../src/backend/wasmgc/resources/native-closures.js";
 import type { NativeDeclaredValType } from "../src/runtime/wasmgc/values/native-resource-declaration-types.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
@@ -56,7 +55,6 @@ async function ledger(fileName: string, source: string) {
     scriptGoal: true,
     sourceMap: false,
     emitWat: false,
-    hostBridge: "always",
     exceptionKindExport: true,
     skipSemanticDiagnostics: true,
   });

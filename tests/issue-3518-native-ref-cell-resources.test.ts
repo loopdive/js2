@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
 import { declaredTypesKey } from "../src/backend/wasmgc/resources/native-resource-declarations.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
@@ -16,10 +17,6 @@ import {
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
-import type { ValType } from "../src/wasm/model/instructions.js";
-import type { CodegenContext } from "../src/codegen/context/types.js";
-import { getOrRegisterRefCellType } from "../src/codegen/registry/types.js";
-import * as bodies from "../src/runtime/wasmgc/values/ref-cell-layouts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
@@ -44,7 +41,6 @@ beforeAll(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  await new Promise<void>((resolve) => setImmediate(resolve));
 });
 function requirements(program = original) {
   const plan = planNativeSourceClosureRequirements(program, program.runtime[0]!);
@@ -84,39 +80,6 @@ function noAllocation(f: ReturnType<typeof fixture>, action: () => unknown, mess
   [f.module.types, f.module.globals, f.module.functions].forEach((array, index) => expect(array).toBe(arrays[index]));
 }
 
-describe("canonical legacy mutable-cell layout delegation", () => {
-  it.each([
-    [{ kind: "f64" }, "f64"],
-    [{ kind: "i64" }, "i64"],
-    [{ kind: "externref" }, "externref"],
-    [{ kind: "ref", typeIdx: 7 }, "ref_7"],
-    [{ kind: "ref_null", typeIdx: 7 }, "ref_null_7"],
-  ] as const)("retains actual key, field identity and cache ordering for %j", (input, key) => {
-    const value: ValType = { ...input };
-    const keySpy = vi.spyOn(bodies, "refCellTypeKey"),
-      bodySpy = vi.spyOn(bodies, "createRefCellType");
-    const module = createEmptyModule();
-    module.types.push({ kind: "struct", name: "prefix", fields: [] });
-    const map = new Map<string, number>();
-    const ctx = { mod: module, refCellTypeMap: map } as unknown as CodegenContext;
-    expect(getOrRegisterRefCellType(ctx, value)).toBe(1);
-    expect(map.get(key)).toBe(1);
-    expect(module.types[1]).toStrictEqual({
-      kind: "struct",
-      name: `__ref_cell_${key}`,
-      fields: [{ name: "value", type: value, mutable: true }],
-    });
-    const type = module.types[1]!;
-    if (type.kind !== "struct") throw new Error("cell is not a struct");
-    expect(type.fields[0]!.type).toBe(value);
-    expect(getOrRegisterRefCellType(ctx, { ...value })).toBe(1);
-    expect(module.types).toHaveLength(2);
-    expect(keySpy).toHaveBeenCalledTimes(2);
-    expect(bodySpy).toHaveBeenCalledTimes(1);
-    expect(bodySpy).toHaveBeenCalledWith(key, value);
-  });
-});
-
 describe("issued scalar mutable-cell ownership", () => {
   it.each([false, true])("retains every actual allocation and boxed capture, decoded=%s", (decoded) => {
     const program = decoded ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
@@ -127,7 +90,7 @@ describe("issued scalar mutable-cell ownership", () => {
     expect(plan.gaps).toEqual([]);
     expect(plan.refCellAllocations).toHaveLength(expected.length);
     plan.refCellAllocations.forEach((row, index) => {
-      const occurrence = plan.demands.occurrences[row.occurrence]!,
+      const occurrence = occurrenceAt(plan.demands, row.occurrence)!,
         region = plan.demands.buffers[occurrence.bufferIndex]!;
       expect(occurrence.instruction).toBe(expected[index]!.instruction);
       expect(region.view).toBe(expected[index]!.view);

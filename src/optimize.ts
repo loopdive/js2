@@ -15,13 +15,10 @@
  * @module
  */
 
+import { FLATTEN_OMITTED } from "./shared/contracts/optimizer-warning.js";
 import { inlineHintArgs } from "./inline-hints.js";
-import { buildLimits, type BuildPreference } from "./shared/contracts/build-preference.js";
-import {
-  BINARYEN_BASE_FEATURE_FLAGS,
-  BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
-  BINARYEN_PORTABLE_FEATURE_FLAGS,
-} from "./binaryen-features.js";
+import { buildLimits, type BuildPreference, type ModuleOptimizer } from "./shared/contracts/build-preference.js";
+import { BINARYEN_BASE_FEATURE_FLAGS, BINARYEN_PORTABLE_FEATURE_FLAGS } from "./binaryen-features.js";
 import {
   generateSourceMap,
   shiftSourceMap,
@@ -30,11 +27,13 @@ import {
   type SourceMapV3,
 } from "./emit/sourcemap.js";
 import { withFullInliningBudget } from "./emit/inlining-budget.js";
+import { readCustomSections, withReplacedSection } from "./emit/wasm-sections.js";
+import { HELPERS_SECTION } from "./shared/contracts/loop-helpers-abi.js";
 import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 import { getSyncNodeLoader } from "./env.js";
-import { resolveWasmOptPath } from "./wasm-opt-path.js";
+import { resolveWasmOptPath, wasmOptSupportsCompactImports } from "./wasm-opt-path.js";
 
 export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
@@ -50,8 +49,6 @@ interface NodeImports {
   tmpdir: typeof import("node:os").tmpdir;
 }
 let _nodeImports: NodeImports | null = null;
-
-const _wasmOptCompactImportsSupport = new Map<string, boolean>();
 
 /** The Node modules this file needs, or null in a browser. Never a static import: the playground bundles this file. */
 function getNodeImportsSync() {
@@ -78,27 +75,6 @@ function getNodeImportsSync() {
   }
 }
 
-function wasmOptSupportsCompactImports(n: NodeImports, wasmOptPath: string): boolean {
-  const cached = _wasmOptCompactImportsSupport.get(wasmOptPath);
-  if (cached !== undefined) return cached;
-
-  let supported = false;
-  try {
-    const help = n.execFileSync(wasmOptPath, ["--help"], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5_000,
-    });
-    supported = help.includes(BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG);
-  } catch {
-    // Older Binaryen versions do not advertise compact imports and must not
-    // receive a flag they cannot parse. The real optimization call below
-    // remains responsible for surfacing an unusable executable.
-  }
-  _wasmOptCompactImportsSupport.set(wasmOptPath, supported);
-  return supported;
-}
-
 /** Settings for {@link optimizeBinaryAsync} (Binaryen wasm-opt configuration). */
 export interface OptimizeOptions {
   /** Optimization level: 1 (-O1), 2 (-O2), 3 (-O3), 4 (-O4). Default: 3 */
@@ -121,8 +97,15 @@ export interface OptimizeOptions {
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
   /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
-   * them out. Only linear memory gains from them. */
-  staticBranchHints?: boolean;
+   * them out. Use true for the linear rules and "wasmgc" for reference checks. */
+  staticBranchHints?: boolean | "wasmgc";
+  /** (#9938) For Wasmtime, to which a WASI command goes: ask for the exact type of an object before the general one. */
+  exactTypeTests?: boolean;
+  /**
+   * (#10178) No other js2 module gets objects of this one or gives it some, so its types may change: a field that nothing
+   * reads goes, and a type without objects too. A host only holds the references, which stay the same to it.
+   */
+  isWholeProgram?: boolean;
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -142,18 +125,26 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
  */
 const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
-/** What the compile options ask of Binaryen: nothing without a level or a preference, or for a quick build. */
+/** What the compile options ask of the optimizers: nothing without a level or another wish, or for a quick build. */
 export function requestedOptimization({
   prefer,
-  optimize = prefer !== undefined,
+  optimizer,
+  optimize = prefer !== undefined || optimizer !== undefined,
   target,
 }: {
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
+  readonly optimizer?: ModuleOptimizer;
   readonly target?: string;
-}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
-  return optimize && buildLimits(prefer).optimizes
-    ? { level: optimize === true ? 3 : optimize, prefer, staticBranchHints: target === "linear" }
+}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints" | "exactTypeTests"> | undefined {
+  const { optimizes, shrinks } = buildLimits(prefer);
+  return optimize && optimizes
+    ? {
+        level: optimize === true ? 3 : optimize,
+        prefer,
+        staticBranchHints: target === "standalone" ? "wasmgc" : target === "linear",
+        exactTypeTests: target === "wasi" && !shrinks,
+      }
     : undefined;
 }
 
@@ -165,13 +156,14 @@ interface OptimizerRun {
   readonly shrinkLevel: number;
   /** {@link BuildLimits.copiedCallee}. */
   readonly copiedCallee: number;
+  readonly isWholeProgram: boolean;
 }
 
-function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
+function optimizerRun({ level = 3, prefer, isWholeProgram = false }: OptimizeOptions): OptimizerRun {
   const { shrinks, copiedCallee } = buildLimits(prefer);
   return shrinks
-    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee }
-    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee };
+    ? { option: "-Oz", optimizeLevel: 2, shrinkLevel: 2, copiedCallee, isWholeProgram }
+    : { option: `-O${level}`, optimizeLevel: level, shrinkLevel: 0, copiedCallee, isWholeProgram };
 }
 
 /**
@@ -179,11 +171,11 @@ function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
  * and `JS2WASM_INLINE_HINTS` may hold a limit already.
  */
 export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
-  const { option, copiedCallee } = optimizerRun(options);
+  const { option, copiedCallee, isWholeProgram } = optimizerRun(options);
   const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
   const limits = [...(isBinaryenDefault ? [] : [[COPIED_CALLEE_OPTION, copiedCallee] as const]), ENLARGED_CALLER];
   const free = limits.filter(([name]) => !others.some((other) => other.startsWith(name)));
-  return [option, ...free.map(([name, limit]) => `${name}=${limit}`)];
+  return [...(isWholeProgram ? ["--closed-world"] : []), option, ...free.map(([name, limit]) => `${name}=${limit}`)];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
@@ -315,10 +307,47 @@ function invalidCliBinaryWarning(validation: EmittedBinaryValidation): string {
 export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeOptions = {}): Promise<OptimizeResult> {
   if (options.wasmBranchProfile !== undefined && options.wasmBranchContexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
-  const result = await withBranchHints(await optimizeRounds(binary, options), options);
-  if (!result.optimized || !buildLimits(options.prefer).fillsInliningBudget) return result;
+  const result = await withBranchHints(
+    await withExactTypeTests(await optimizeRounds(binary, options), options),
+    options,
+  );
+  if (!result.optimized) return result;
+  if (!buildLimits(options.prefer).fillsInliningBudget) return withOptimizedHelpers(result, options);
   const enlarged = withFullInliningBudget(result.binary);
-  return withMovedCode(result, enlarged.binary, enlarged.moved);
+  return withOptimizedHelpers(withMovedCode(result, enlarged.binary, enlarged.moved), options);
+}
+
+/** (#9566) The module for threads that help lies in a custom section, which Binaryen leaves as it is. */
+async function withOptimizedHelpers(
+  result: OptimizeResult,
+  { level, prefer, timeoutMs }: OptimizeOptions,
+): Promise<OptimizeResult> {
+  const { binary } = result;
+  const helpers = readCustomSections(binary, "the optimized module").find(({ name }) => name === HELPERS_SECTION);
+  if (!helpers) return result;
+  const { binary: optimized, warning: helperWarning } = await optimizeRounds(helpers.payload, {
+    level,
+    prefer,
+    timeoutMs,
+  });
+  // A diagnostic from a helper must not hide an incomplete round of the main module.
+  const warning =
+    result.warning && helperWarning && result.warning !== helperWarning
+      ? result.warning + "\n" + helperWarning
+      : (result.warning ?? helperWarning);
+  return { ...result, binary: withReplacedSection(binary, helpers, optimized), warning };
+}
+
+/** The places of a source map would move, so a build with one stays as it is. */
+async function withExactTypeTests(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  if (!options.exactTypeTests || !result.optimized || options.sourceMap) return result;
+  try {
+    const { askExactTypes } = await import("./emit/exact-type-tests.js");
+    return { ...result, binary: askExactTypes(result.binary) };
+  } catch {
+    // Nobody asked for this, and a module that the decoder does not know is right without it.
+    return result;
+  }
 }
 
 async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
@@ -356,7 +385,7 @@ async function withUntrainedHints(result: OptimizeResult, options: OptimizeOptio
   try {
     const { applyStaticBranchHints, withoutBranchHints } = await import("./emit/branch-hints.js");
     if (!hintsBranches) return withOtherHints(result, withoutBranchHints(result.binary));
-    const hinted = applyStaticBranchHints(result.binary);
+    const hinted = applyStaticBranchHints(result.binary, options.staticBranchHints === "wasmgc" ? "wasmgc" : "linear");
     return hinted.hints ? withHints(result, hinted) : result;
   } catch {
     return result;
@@ -535,10 +564,66 @@ async function getBinaryenModule(): Promise<any | null> {
   return _binaryenModulePromise;
 }
 
+/** Runs `run` with `settings`, each named as in Binaryen's `set…` and `get…`; an older version lacks some. */
+function withBinaryenSettings<T>(binaryen: any, settings: Readonly<Record<string, unknown>>, run: () => T): T {
+  const known = Object.entries(settings).filter(([name]) => binaryen[`set${name}`] && binaryen[`get${name}`]);
+  const before = known.map(([name]) => binaryen[`get${name}`]());
+  try {
+    for (const [name, value] of known) binaryen[`set${name}`](value);
+    return run();
+  } finally {
+    known.forEach(([name], index) => binaryen[`set${name}`](before[index]));
+  }
+}
+
+/**
+ * What js2 emits (#1580), by the names that Binaryen had for it over time. One missing makes it refuse the module.
+ *
+ * Never `Features.All` (#1973): it holds custom descriptors, sometimes without a name, and with them Binaryen turns
+ * `(ref $T)` into `(ref (exact $T))`, which V8, JavaScriptCore and Wasmtime up to 44 reject.
+ */
+const EMITTED_FEATURES = [
+  "BulkMemory",
+  "BulkMemoryOpt",
+  "MutableGlobals",
+  "SignExt",
+  "TruncSat",
+  "NontrappingFPToInt",
+  "TailCall",
+  "Multivalue",
+  "TypedFunctionReferences",
+  "Strings",
+  "GCNNLocals",
+  "RelaxedSIMD",
+  "ExtendedConst",
+  "SIMD128",
+  "Atomics",
+  "MultiMemory",
+  "CallIndirectOverlong",
+];
+
+/** The mask for Binaryen's module; a version without one of the names does without it. */
+function binaryenFeatures(
+  flags: Readonly<Record<string, number | undefined>>,
+  {
+    gc,
+    referenceTypes,
+    exceptionHandling,
+  }: Required<Pick<OptimizeOptions, "gc" | "referenceTypes" | "exceptionHandling">>,
+): number {
+  const names = [
+    ...EMITTED_FEATURES,
+    ...(gc ? ["GC", "ReferenceTypes"] : []),
+    ...(referenceTypes ? ["ReferenceTypes"] : []),
+    ...(exceptionHandling ? ["ExceptionHandling"] : []),
+  ];
+  return names.reduce((mask, name) => mask | (flags[name] ?? 0), 0);
+}
+
 function optimizeWithBinaryenModule(
   binaryen: any,
   binary: Uint8Array,
-  { optimizeLevel, shrinkLevel, copiedCallee }: OptimizerRun,
+  { optimizeLevel, shrinkLevel, copiedCallee, isWholeProgram }: OptimizerRun,
   gc: boolean,
   referenceTypes: boolean,
   exceptionHandling: boolean,
@@ -547,95 +632,33 @@ function optimizeWithBinaryenModule(
   const featureFlags = binaryen.Features ?? binaryen.features;
   if (!featureFlags) return null;
 
+  const features = binaryenFeatures(featureFlags, { gc, referenceTypes, exceptionHandling });
   let mod: any;
   try {
-    mod = binaryen.readBinary(binary);
+    // Without the features, the reader takes the module for one without GC and refuses its types (#10217).
+    mod = binaryen.readBinary(binary, features);
   } catch (e) {
     // Binaryen may not support all WasmGC features we emit
     return null;
   }
 
   try {
-    const previousOptimizeLevel =
-      typeof binaryen.getOptimizeLevel === "function" ? binaryen.getOptimizeLevel() : undefined;
-    const previousShrinkLevel = typeof binaryen.getShrinkLevel === "function" ? binaryen.getShrinkLevel() : undefined;
-    const previousDebugInfo = typeof binaryen.getDebugInfo === "function" ? binaryen.getDebugInfo() : undefined;
-
-    // Set features on the module. #1580: enable the full superset js2wasm
-    // can emit so wasm-opt doesn't bail on saturating-float-to-int,
-    // tail-call, multivalue, typed-function-references, or strings. The
-    // binaryen Features bitset accepts ORs; unknown flags on older binaryen
-    // simply read as 0 and are no-ops. The "All" feature mask covers
-    // everything binaryen knows about — equivalent to the CLI
-    // `--all-features`.
-    // #1973: build the mask by OR-ing the NAMED feature keys, never starting
-    // from `Features.All`. binaryen 125's `All` (0x3FFFFF) includes an *unnamed*
-    // custom-descriptors bit (0x200000) that its JS Features enum does not
-    // expose as a key, so the `CustomDescriptors !== undefined` guard below
-    // silently no-ops and `mod.optimize()` can rewrite `(ref $T)` → `(ref (exact
-    // $T))` — a type stock V8/JSC and wasmtime ≤ 44 reject. OR-ing only the
-    // named keys covers everything js2wasm emits (the explicit list below is the
-    // same superset as the non-`All` branch) without that latent bit.
-    let features = 0;
-    if (gc) features |= (featureFlags.GC ?? 0) | (featureFlags.ReferenceTypes ?? 0);
-    if (referenceTypes) features |= featureFlags.ReferenceTypes ?? 0;
-    if (exceptionHandling) features |= featureFlags.ExceptionHandling ?? 0;
-    features |= featureFlags.BulkMemory ?? 0;
-    features |= featureFlags.MutableGlobals ?? 0;
-    features |= featureFlags.SignExt ?? 0;
-    features |= featureFlags.TruncSat ?? 0;
-    features |= featureFlags.TailCall ?? 0;
-    features |= featureFlags.Multivalue ?? 0;
-    features |= featureFlags.TypedFunctionReferences ?? 0;
-    features |= featureFlags.Strings ?? 0;
-    features |= featureFlags.GCNNLocals ?? 0;
-    features |= featureFlags.RelaxedSIMD ?? 0;
-    features |= featureFlags.ExtendedConst ?? 0;
-    features |= featureFlags.SIMD128 ?? 0;
-    features |= featureFlags.Atomics ?? 0;
-    features |= featureFlags.MultiMemory ?? 0;
-    features |= featureFlags.CallIndirectOverlong ?? 0;
-    // Defensive: if a future binaryen DOES name the CustomDescriptors bit, still
-    // clear it (its GC passes introduce the unparseable exact types). On 125 the
-    // key is undefined, so OR-ing named keys above already excludes the bit.
-    if (featureFlags.CustomDescriptors !== undefined) {
-      features &= ~featureFlags.CustomDescriptors;
-    }
     mod.setFeatures(features);
 
-    // Match the requested optimization level more closely than a bare optimize() call.
-    // Binaryen's npm API exposes global optimize/shrink settings that affect mod.optimize().
-    if (typeof binaryen.setOptimizeLevel === "function") {
-      binaryen.setOptimizeLevel(optimizeLevel >= 4 ? 3 : optimizeLevel);
-    }
-    if (typeof binaryen.setShrinkLevel === "function") {
-      binaryen.setShrinkLevel(optimizeLevel >= 4 ? 1 : shrinkLevel);
-    }
-    const previousCopiedCallee = binaryen.getFlexibleInlineMaxSize?.();
-    binaryen.setFlexibleInlineMaxSize?.(copiedCallee);
-    if (preserveNames && typeof binaryen.setDebugInfo === "function") {
-      binaryen.setDebugInfo(true);
-    }
-
-    try {
-      // Run optimization
+    // `optimize` follows settings that all modules share. The try_table reshape stays with the program (#7168).
+    const settings = {
+      OptimizeLevel: optimizeLevel >= 4 ? 3 : optimizeLevel,
+      ShrinkLevel: optimizeLevel >= 4 ? 1 : shrinkLevel,
+      FlexibleInlineMaxSize: copiedCallee,
+      ClosedWorld: isWholeProgram,
+      // Binaryen writes the name section only while this is set.
+      ...(preserveNames && { DebugInfo: true }),
+    };
+    return withBinaryenSettings(binaryen, settings, () => {
       mod.optimize();
       if (optimizeLevel >= 4) mod.optimize();
-      // Keep debug info enabled until emission, so Binaryen writes the name section.
-      // The try_table reshape remains confined to the CLI path (#7168).
       return { binary: new Uint8Array(mod.emitBinary()), optimized: true };
-    } finally {
-      if (previousCopiedCallee !== undefined) binaryen.setFlexibleInlineMaxSize(previousCopiedCallee);
-      if (typeof binaryen.setOptimizeLevel === "function" && previousOptimizeLevel !== undefined) {
-        binaryen.setOptimizeLevel(previousOptimizeLevel);
-      }
-      if (typeof binaryen.setShrinkLevel === "function" && previousShrinkLevel !== undefined) {
-        binaryen.setShrinkLevel(previousShrinkLevel);
-      }
-      if (typeof binaryen.setDebugInfo === "function" && previousDebugInfo !== undefined) {
-        binaryen.setDebugInfo(previousDebugInfo);
-      }
-    }
+    });
   } finally {
     mod.dispose();
   }
@@ -647,29 +670,20 @@ function optimizeWithBinaryenModule(
 const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
 
 /**
- * (#6985) Keep the compiler's module-init chunks out of Binaryen's FULL
- * inliner. A large module initializer is deliberately emitted as bounded
- * `__module_init_chunk_*` helpers (`src/codegen/module-init-chunks.ts`, whose
- * prefix this pattern mirrors), but each chunk has exactly one caller and
- * Binaryen's one-caller rule (`-ocimfs`, unlimited by default) inlines every
- * one of them back. lodash-es then re-optimized a 985 KB `__module_init` in
- * `inlining-optimizing`, serially: 402 s of the -O4 pipeline, against 72 s
- * with the chunks kept opaque — the same boundary the in-tree inliner already
- * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
- * once, so the call boundary costs nothing measurable. The same pattern
- * keeps explicitly outlined `__module_cold_chunk_*` tails out of hot frames.
- *
- * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
- * only compares strings. Inlined, it takes string equality past the 500 bytes
- * up to which V8 inlines a function, and most comparisons end before it.
- *
- * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
- * passes, run in command order. A module without such a function matches nothing.
+ * Binaryen can fully inline a function with one caller regardless of size.
+ * Run one pass per pattern before `-O<level>` to preserve these boundaries.
  */
-const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((pattern) => [
-  "--no-full-inline",
-  `--pass-arg=no-full-inline@${pattern}`,
-]);
+const NO_FULL_INLINE_ARGS = [
+  // (#6985) Rejoining init chunks took 402 s instead of 72 s. Keep cold tails separate too.
+  "__module_*_chunk_*",
+  // (#8493, #10125) Keep common string comparisons and array updates small enough to inline.
+  "__same_bytes",
+  "native-realm:arrays:dense:fill",
+  // (#10382) Keep the shared built-ins out of their dispatcher, which remains eligible.
+  "__realm_builtin:*",
+  // (#10671) Until the first proxy link, the live flag and a tag test suffice.
+  "*:source-objects:helper:proxy-walk",
+].flatMap((pattern) => ["--no-full-inline", `--pass-arg=no-full-inline@${pattern}`]);
 
 /**
  * (#6732) Reduce a failed `wasm-opt` run to the lines a reader can act on.
@@ -679,18 +693,21 @@ const NO_FULL_INLINE_ARGS = ["__module_*_chunk_*", "__same_bytes"].flatMap((patt
  * pushed every later sentence (the #4586 retry's own failure) past the
  * warning's 800-char cut. A timeout has no useful stderr at all, so it is named.
  */
-function wasmOptFailure(err: unknown, timeoutMs: number): { text: string; timedOut: boolean } {
+function wasmOptFailure(err: unknown, timeoutMs: number) {
   const e = err as { stderr?: Buffer | string; message?: string; code?: string };
   if (e.code === "ETIMEDOUT") {
-    return { text: `wasm-opt timed out after ${timeoutMs} ms`, timedOut: true };
+    return { text: `wasm-opt timed out after ${timeoutMs} ms`, timedOut: true, brOnOnly: false };
   }
-  const raw = e.stderr ?? e.message ?? "unknown error";
-  const text = (Buffer.isBuffer(raw) ? raw.toString("utf-8") : String(raw))
-    .split("\n")
+  // Workers can write both diagnostics before either newline. Require
+  // whole copies in the unfiltered output so a second error stays visible.
+  const raw = String(e.stderr ?? e.message ?? "unknown error");
+  const brOnOnly = /^(?:Fatal: Unsupported instruction for Flatten: BrOn(?:\r?\n)*)+$/.test(raw);
+  const text = raw
+    .split(/\r?\n/)
     .filter((line) => line.length <= 240 && !/^\s*(\^|at )/.test(line) && !/bin\/wasm-opt:\d+$/.test(line))
     .join("\n")
     .trim();
-  return { text: text || "unknown error", timedOut: false };
+  return { text: text || "unknown error", timedOut: false, brOnOnly };
 }
 
 /** (#7168) Ceiling for the `--print` text of an optimized module (≈15× its binary size). */
@@ -845,7 +862,7 @@ function optimizeWithSystemBinary(
   // Binaryen 132 added compact imports to --all-features. Capability-probe
   // rather than version-check because callers may provide an older system
   // wasm-opt or a downstream build with a backported feature set.
-  const featureFlags = wasmOptSupportsCompactImports(n, wasmOptPath)
+  const featureFlags = wasmOptSupportsCompactImports(n.execFileSync, wasmOptPath)
     ? BINARYEN_PORTABLE_FEATURE_FLAGS
     : BINARYEN_BASE_FEATURE_FLAGS;
 
@@ -907,33 +924,19 @@ function optimizeWithSystemBinary(
     try {
       n.execFileSync(wasmOptPath, args, execOptions);
     } catch (err) {
-      // Surface wasm-opt's actual error message instead of falling through to
-      // the misleading "not available" warning. A validator error here means
-      // we emitted something wasm-opt rejected — that's a compiler bug worth
-      // seeing, not a missing-binary problem.
-      let { text, timedOut } = wasmOptFailure(err, timeoutMs);
+      const failure = wasmOptFailure(err, timeoutMs);
+      let { text, timedOut } = failure;
 
-      // (#4586) Standardized Wasm EH uses `try_table`, which Binaryen 125's
-      // O4-only Flatten pass classifies as control flow but does not implement.
-      // Binaryen aborts at Flatten.cpp instead of declining the pass. Preserve
-      // the standardized output required by current Wasmtime/Wasmer and retry
-      // the SAME O4 pipeline with only that unsupported pass omitted. Keep this
-      // signature deliberately narrow: every other optimizer failure must
-      // remain loud and return the raw binary below.
-      const unsupportedFlatten =
-        run.option === "-O4" &&
+      // (#4586) Retry O4 once without Flatten for the known Binaryen
+      // rejections. All other failures must remain visible below.
+      const unsupportedTryTable =
         text.includes("Flatten.cpp:") &&
         (text.includes("unexpected expr type") || text.includes("Unsupported instruction for Flatten: try_table"));
-      const unsupportedBrOn = run.option === "-O4" && text === "Fatal: Unsupported instruction for Flatten: BrOn";
-      if (unsupportedBrOn || unsupportedFlatten) {
+      if (run.option === "-O4" && (failure.brOnOnly || unsupportedTryTable)) {
         try {
           const retryTimeout = timeoutCoversRetry ? Math.max(1, timeoutMs - (Date.now() - firstRunStarted)) : timeoutMs;
           n.execFileSync(wasmOptPath, [...args, "--skip-pass=flatten"], { ...execOptions, timeout: retryTimeout });
-          return reshape(
-            unsupportedBrOn
-              ? "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed."
-              : "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.",
-          );
+          return reshape(failure.brOnOnly ? FLATTEN_OMITTED.brOn : FLATTEN_OMITTED.tryTable);
         } catch (retryError) {
           // (#6732) The retry's failure is the actionable one: put it first
           // so the 800-char cut below cannot drop it.

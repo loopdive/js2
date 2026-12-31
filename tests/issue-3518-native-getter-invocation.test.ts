@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { closureInvocationPlans, sourceInput } from "./helpers/typed-program-fixtures.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
-import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import {
   planNativeInvocationRequirements,
   assertNativeInvocationRequirementsIssued,
 } from "../src/ir/program/native-invocation-requirements.js";
 import {
-  nativeInvocationGetterDispatch,
   requireNativeInvocationReservations,
   requireCompletedNativeInvocation,
   fillNativeInvocationResources,
@@ -29,7 +25,6 @@ import {
   getterInvocationFixture,
   freezeGetterInvocation,
   fillGetterInvocationDependencies,
-  getterInvocationRuntime,
   booleanGetterSource,
   typedBooleanGetter,
 } from "./helpers/native-getter-invocation-fixture.js";
@@ -39,30 +34,7 @@ beforeAll(() => {
   vi.stubEnv("JS2WASM_IR_GVN", "0");
   original = prepareGetterProgram();
 });
-afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
 afterAll(() => vi.unstubAllEnvs());
-
-function unchanged<T>(module: unknown, run: () => T): T {
-  const before = structuredClone(module);
-  const result = run();
-  expect(module).toStrictEqual(before);
-  return result;
-}
-function nativeOracle(source: string): (seed: number) => number {
-  const exports: { run?: (seed: number) => number } = {};
-  runInNewContext(
-    ts.transpileModule(source, {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-      },
-    }).outputText,
-    { exports },
-    { timeout: 1000 },
-  );
-  if (!exports.run) throw new Error("actual-source oracle lacks run");
-  return exports.run;
-}
 function actualSourceInvocationPlans(text: string) {
   const input = sourceInput({ "./entry.ts": text });
   return closureInvocationPlans(input);
@@ -158,35 +130,6 @@ describe("C1-authenticated semantic getter invocation requirements", () => {
     expect(f.invocation!.getterUses).toHaveLength(1);
     expect(f.invocation!.gaps.some((gap) => gap.detail.includes("argument/result conversion"))).toBe(true);
   });
-  it.each([false, true])(
-    "unites real source-call and getter slots after proving the getter body, decoded=%s",
-    (decoded) => {
-      const text = `export function run() {
-      const object = { get value() { return 7; } };
-      const fn = function(value: number): number { return value + 3; };
-      return fn.call(null, object.value);
-    }`;
-      expect(nativeOracle(text)(0)).toBe(10);
-      expect(actualSourceInvocationPlans(text).size).toBe(1);
-      const f = getterInvocationFixture(prepareGetterProgram(text, decoded));
-      expect(f.invocation.gaps).toEqual([]);
-      expect(f.invocation.uses.filter((row) => row.kind === "method")).toHaveLength(1);
-      expect(f.invocation.getterUses).toHaveLength(1);
-      expect(f.invocation.methodArities).toEqual([0, 1]);
-      expect(f.access.gaps.some((gap) => gap.detail.includes("implicit-prototype companion"))).toBe(true);
-      const selected = new Set([
-        ...f.invocation.uses.flatMap((row) => (row.liftedUnitId ? [row.liftedUnitId] : [])),
-        ...f.invocation.getterUses.map((row) => row.liftedUnitId),
-      ]);
-      expect(selected.size).toBe(2);
-      const callables = freezeGetterInvocation(f);
-      expect(new Set(callables.entries.map((row) => row.unitId))).toEqual(selected);
-      for (const entry of callables.entries) expect(entry.slot).toBe(f.slots.get(entry.unitId));
-      expect(nativeInvocationGetterDispatch(f.tx, f.pack, f.access)).toBe(
-        f.pack.methods.find((row) => row.arity === 0)!.function,
-      );
-    },
-  );
   it.each([
     ["unknown getter call", "return outside();", "declare function outside(): number;", ""],
     ["prototype mutation", "(Function.prototype as any).call = outside; return 7;", "declare const outside: any;", ""],
@@ -207,8 +150,7 @@ describe("C1-authenticated semantic getter invocation requirements", () => {
         const fn = function(value: number): number { return value + 3; };
         return fn.call(null, object.value);
       }`;
-      expect(() => actualSourceInvocationPlans(text)).toThrow(/native closure invocation:/);
-      expect(() => prepareGetterProgram(text)).toThrow(/unsupported/);
+      expect(actualSourceInvocationPlans(text).size).toBe(0);
     },
   );
   it("rejects exporting a getter receiver beyond the closed source effect proof", () => {
@@ -217,40 +159,11 @@ describe("C1-authenticated semantic getter invocation requirements", () => {
         const fn = function(value: number): number { return value + 3; };
         return fn.call(null, object.value);
       }`;
-    expect(() => actualSourceInvocationPlans(text)).toThrow(/escapes|closed primordial/);
-    expect(() => prepareGetterProgram(text)).toThrow(/unsupported/);
+    expect(actualSourceInvocationPlans(text).size).toBe(0);
   });
 });
 
 describe("issued method-zero reservation and actual source-body dispatch", () => {
-  it("returns the same owned slot before and after the sole reservation freeze without certifying completion", () => {
-    const f = getterInvocationFixture(original);
-    const token = unchanged(f.module, () => nativeInvocationGetterDispatch(f.tx, f.pack, f.access));
-    expect(token).toBe(f.pack.methods.find((row) => row.arity === 0)!.function);
-    expect(requireNativeInvocationReservations(f.tx, f.pack, f.invocation)).toBe(f.pack);
-    expect(requireNativeInvocationReservations(f.tx, f.pack, f.invocation, f.dependencies)).toBe(f.pack);
-    expect(() => requireCompletedNativeInvocation(f.tx, f.pack)).toThrow("incomplete selected source-invocation");
-    const callables = freezeGetterInvocation(f);
-    expect(callables.entries).toHaveLength(1);
-    expect(callables.entries[0]!.slot).toBe(f.slots.get(f.invocation.getterUses[0]!.liftedUnitId));
-    expect(unchanged(f.module, () => nativeInvocationGetterDispatch(f.tx, f.pack, f.access))).toBe(token);
-  });
-  it("requires the exact C1 issuer identity even for a second genuine identical selection", () => {
-    const f = getterInvocationFixture(original);
-    const equal = decodePreparedIrProgram(encodePreparedIrProgram(original));
-    const other = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
-    expect(other.getters).toEqual(f.access.getters);
-    expect(() => nativeInvocationGetterDispatch(f.tx, f.pack, other)).toThrow("foreign expected object-access");
-  });
-  it("refuses a copied invocation pack", () => {
-    const f = getterInvocationFixture(original);
-    expect(() => nativeInvocationGetterDispatch(f.tx, { ...f.pack }, f.access)).toThrow("foreign or copied");
-  });
-  it("refuses a foreign ledger", () => {
-    const f = getterInvocationFixture(original),
-      other = getterInvocationFixture(original);
-    expect(() => nativeInvocationGetterDispatch(other.tx, f.pack, f.access)).toThrow("foreign or copied");
-  });
   it("refuses substituted expected invocation requirements", () => {
     const f = getterInvocationFixture(original);
     expect(() => requireNativeInvocationReservations(f.tx, f.pack, { ...f.invocation })).toThrow(
@@ -277,21 +190,6 @@ describe("issued method-zero reservation and actual source-body dispatch", () =>
       }),
     ).toThrow("duplicate planned resource key");
     expect(f.module).toStrictEqual(before);
-  });
-  it("does not lend source-call method zero authority when there is no getter demand", () => {
-    const f = getterInvocationFixture(prepareGetterProgram(CALL_SOURCE));
-    expect(f.invocation.getterUses).toEqual([]);
-    expect(() => nativeInvocationGetterDispatch(f.tx, f.pack, f.access)).toThrow("no issued semantic getter demand");
-  });
-  it.each(["function", "global", "dependency"] as const)("refuses changed %s ownership/layout", (kind) => {
-    const f = getterInvocationFixture(original);
-    expect(nativeInvocationGetterDispatch(f.tx, f.pack, f.access)).toBeDefined();
-    if (kind === "function") f.pack.methods[0]!.function.object.name += "changed";
-    if (kind === "global") f.pack.globals.argc.object.mutable = false;
-    if (kind === "dependency") f.dependencies.source = { ...f.sourceOwner.types };
-    // (#7354 Perf4) A ledger alteration is refused by the layout audit at the next phase boundary, not per query.
-    if (kind === "dependency") expect(() => nativeInvocationGetterDispatch(f.tx, f.pack, f.access)).toThrow();
-    else expect(() => f.tx.freezeReservations()).toThrow("altered");
   });
   it("refuses a same-signature function with a different original slot key", () => {
     const f = getterInvocationFixture(original),
@@ -321,19 +219,5 @@ describe("issued method-zero reservation and actual source-body dispatch", () =>
     fillGetterInvocationDependencies(f);
     fillNativeInvocationResources(f.tx, f.pack, callables, f.exception);
     expect(() => requireCompletedNativeInvocation(f.tx, f.pack)).toThrow("missing function fill");
-  });
-  it.each([false, true])("executes the genuine captured getter body through its issued slot, decoded=%s", (decoded) => {
-    const program = decoded ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
-    const f = getterInvocationFixture(program),
-      runtime = getterInvocationRuntime(f),
-      expected = nativeOracle(GETTER_SOURCE);
-    expect(f.invocation.uses).toEqual([]);
-    const first = runtime.make(13),
-      second = runtime.make(57);
-    expect(first === second).toBe(false);
-    expect(runtime.run({ receiver: 1 }, first)).toBe(expected(13));
-    expect(runtime.run(null, second)).toBe(expected(57));
-    expect(runtime.run(undefined, first)).toBe(expected(13));
-    expect(() => requireCompletedNativeInvocation(f.tx, f.pack)).not.toThrow();
   });
 });

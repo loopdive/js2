@@ -4,6 +4,7 @@
  * the form is exact whether or not the arithmetic wraps.
  */
 import type { IrValueId } from "../core/nodes.js";
+import type { LoopPassesFacts } from "./loop-passes.js";
 import type { IrDefinitions } from "./value-ranges.js";
 import type { SlotDef, SlotSsa } from "./slot-ssa.js";
 
@@ -19,6 +20,7 @@ export interface Affine {
 export interface SlotFacts {
   readonly defs: IrDefinitions;
   readonly ssa: SlotSsa;
+  readonly passes?: LoopPassesFacts;
 }
 
 /** How many definitions a form looks through. An index takes a handful; what lies deeper stays a term. */

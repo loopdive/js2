@@ -5,9 +5,15 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { engineIterator, engineProperty, isEngineFunction } from "../src/ir/analysis/object-flow/engine-properties.js";
+import {
+  engineIterator,
+  engineProperties,
+  engineProperty,
+  isEngineFunction,
+} from "../src/ir/analysis/object-flow/engine-properties.js";
 import { knownTypes } from "../src/ir/analysis/object-flow/known-types.js";
 import { type FieldType, sealedLayouts } from "../src/ir/analysis/object-flow/sealed-layouts.js";
+import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { ts } from "../src/ts-api.js";
 import { programsIn } from "./helpers/type-view-programs.js";
 
@@ -33,6 +39,22 @@ function differences(path: string, object: object, seen = new Set<object>()): st
   const iterate = (object as { [Symbol.iterator]?: unknown })[Symbol.iterator];
   const iterator = engineIterator(path);
   if (iterator && (object as Record<string, unknown>)[iterator] !== iterate) found.push(`${path} iterates otherwise`);
+  return found;
+}
+
+/** The names that js2 has itself and the list lacks, of the objects that it lists. */
+function unlisted(): string[] {
+  const found: string[] = [];
+  for (const { id, properties } of NATIVE_REALM_CATALOG.intrinsics) {
+    const path = id
+      .slice(1, -1)
+      .replace(/^(\w+)Prototype$/, "$1.prototype")
+      .replace(/^TypedArray/, "%TypedArray%");
+    if (engineProperties(path).length === 0) continue;
+    for (const { key } of properties)
+      if (key.kind === "string" && key.value !== "constructor" && !engineProperty(path, key.value))
+        found.push(`${path}.${key.value}`);
+  }
   return found;
 }
 
@@ -117,7 +139,14 @@ const LAYOUTS: Record<string, string[]> = {
 
 describe("#8944 — object flow in the compiler", () => {
   it("lists what the engine has", () => {
-    expect(differences("", ENGINE)).toEqual([]);
+    const { Int8Array: kind } = ENGINE as typeof globalThis;
+    const found = [...differences("", ENGINE), ...differences("%TypedArray%", Object.getPrototypeOf(kind))];
+    expect(found).toEqual([]);
+  });
+
+  it("lists what js2 has beyond the engine", () => {
+    expect(unlisted()).toEqual([]);
+    expect(["zip", "zipKeyed"].filter((name) => !engineProperty("Iterator", name))).toEqual([]);
   });
 
   it("gives each constructor fixed fields or the reason why not", () => {

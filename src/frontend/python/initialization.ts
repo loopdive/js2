@@ -2,11 +2,12 @@
 /** The body of `__init__`: what it assigns to `self` are the fields, and nobody else may see it before it has them all. */
 import type { InstanceType } from "./classes.js";
 import { refuse } from "./diagnostics.js";
+import type { Bound, Known } from "./known.js";
 import type { Node } from "./syntax.js";
 
 export class Initialization {
   /** Where other code gets the instance, and what is bound there. */
-  private readonly shared: { readonly at: Node; readonly bound: ReadonlySet<string> }[] = [];
+  private readonly shared: { readonly at: Node; readonly bound: Known }[] = [];
 
   constructor(
     readonly type: InstanceType,
@@ -20,7 +21,7 @@ export class Initialization {
   }
 
   /** The caller or another function sees the instance from here on; `bound` is undefined where control does not get to. */
-  share(bound: ReadonlySet<string> | undefined, at: Node): void {
+  share(bound: Bound, at: Node): void {
     if (bound) this.shared.push({ at, bound });
   }
 

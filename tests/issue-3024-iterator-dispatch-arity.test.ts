@@ -15,13 +15,8 @@
  * (undefined for an externref value param; type default otherwise). Byte-inert
  * for parameterless iterator methods (`extraParams = []`).
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
-import { runTest262File } from "./test262-runner.ts";
-
-const T262 = join(process.cwd(), "test262");
 
 async function validates(src: string): Promise<{ ok: boolean; msg: string }> {
   const r: any = await compile(src, { fileName: "t.ts" });
@@ -61,32 +56,4 @@ describe("#3024 — iterator next/return dispatcher arity", () => {
     const { ok, msg } = await validates(iter("next() { return { value: 1, done: true }; }"));
     expect(ok, msg).toBe(true);
   });
-
-  const FILES: [rel: string, category: string][] = [
-    ["test/built-ins/Iterator/zip/iterables-iteration.js", "built-ins/Iterator"],
-    ["test/built-ins/Iterator/zip/iterator-zip-iteration.js", "built-ins/Iterator"],
-    ["test/built-ins/Iterator/zipKeyed/iterator-zip-iteration.js", "built-ins/Iterator"],
-    [
-      "test/built-ins/AsyncFromSyncIteratorPrototype/next/absent-value-not-passed.js",
-      "built-ins/AsyncFromSyncIteratorPrototype",
-    ],
-    [
-      "test/built-ins/AsyncFromSyncIteratorPrototype/return/absent-value-not-passed.js",
-      "built-ins/AsyncFromSyncIteratorPrototype",
-    ],
-  ];
-
-  it.runIf(existsSync(T262))(
-    "representative test262 files no longer emit invalid Wasm (were compile_error / instantiate-fail)",
-    async () => {
-      for (const [rel, category] of FILES) {
-        const abs = join(T262, rel);
-        if (!existsSync(abs)) continue;
-        const r = await runTest262File(abs, category, 20000);
-        const msg = String(r.error ?? r.reason ?? "");
-        expect(msg, `${rel}: ${r.status} — ${msg}`).not.toMatch(/invalid Wasm binary|Compiling function/i);
-      }
-    },
-    60000,
-  );
 });

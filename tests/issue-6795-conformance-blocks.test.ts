@@ -287,15 +287,9 @@ describe("#6795 — every workflow that regenerates the docs also commits every 
     expect(targets.length).toBeGreaterThanOrEqual(5);
   });
 
-  for (const wf of ["baseline-summary-sync.yml", "refresh-baseline.yml", "test262-sharded.yml"]) {
-    it(`${wf} stages all of them`, () => {
-      const lines = readFileSync(join(REPO_ROOT, ".github", "workflows", wf), "utf8")
-        .split("\n")
-        .filter((l) => /git add -f README\.md/.test(l));
-      expect(lines.length).toBeGreaterThan(0);
-      for (const line of lines) {
-        for (const t of targets) expect(line, `${wf} does not stage ${t}`).toContain(t);
-      }
-    });
-  }
+  it("baseline-summary-sync.yml stages all of them", () => {
+    const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/baseline-summary-sync.yml"), "utf8");
+    const staged = /for path in ([^;]*?\.md[^;]*?); do/.exec(workflow)?.[1]?.split(/[\s\\]+/);
+    expect(staged).toEqual(expect.arrayContaining(targets));
+  });
 });

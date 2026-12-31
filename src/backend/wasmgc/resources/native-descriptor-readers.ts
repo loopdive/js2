@@ -5,8 +5,12 @@ import {
   buildOrdinaryOwnDataAccess,
   OWN_DATA_MISS,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
+import { keepHashOfKey } from "../../../runtime/wasmgc/values/ordinary-set-absent-chain.js";
+import { buildClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
+import { buildDataPropertyRead } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
+import { buildArrayOwnKeyTest } from "../../../runtime/wasmgc/values/array-own-key-test.js";
+import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
 import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -71,7 +75,10 @@ export function descriptorReaders(
       readsDescriptors: true,
       literals: DESCRIPTOR_RECORD_LITERALS,
       body: (dependencies, tx, helpers) =>
-        buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+        buildDescriptorsDefineDefinition(
+          { ...nativeBuiltinFunctionOperands(tx, dependencies.kernel), ...objectStaticOperands(dependencies, tx) },
+          helpers!.toPropertyDescriptor,
+        ),
     },
     "js.object.descriptor-fields": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
@@ -106,7 +113,7 @@ type LiteralKey = (
 
 /** The access of a computed key the receiver itself holds; the names the realm left out go through the whole one. */
 const ownDataAccess =
-  (literalKey: LiteralKey, access: "read" | "write"): NativeSourceObjectOperation["body"] =>
+  (literalKey: LiteralKey, access: keyof typeof OWN_DATA_MISS): NativeSourceObjectOperation["body"] =>
   (dependencies, tx) => {
     const { kernel, unheld, flatten } = dependencies;
     if (!unheld) return { locals: [], body: [OWN_DATA_MISS[access]] };
@@ -133,7 +140,12 @@ export function guardedDataRows(
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
+  | "js.object.try-read-symbol-method"
+  | "js.object.keep-key-hash"
+  | "js.object.try-array-has-own"
   | "js.object.try-read-own-data"
+  | "js.object.data-property"
+  | "js.object.try-read-fixed-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
   | "js.object.try-copy-four-own-data"
@@ -170,11 +182,40 @@ export function guardedDataRows(
     },
     "js.object.try-read-function-prototype-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-      body: ({ kernel }, tx) => buildSourceClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
+      body: ({ kernel }, tx) => buildClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-read-symbol-method": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildSymbolMethodRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.keep-key-hash": {
+      signature: { params: [EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => ({
+        locals: [],
+        body: [...keepHashOfKey(0, nativeBuiltinFunctionOperands(tx, kernel)), { op: "local.get", index: 0 }],
+      }),
+    },
+    "js.object.try-array-has-own": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+      literals: ["length"],
+      body: (deps, tx) =>
+        buildArrayOwnKeyTest(
+          nativeBuiltinFunctionOperands(tx, deps.kernel),
+          deps.flatten.stringPack.layout,
+          literalKey(tx, deps)("length"),
+        ),
+    },
+    "js.object.data-property": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildDataPropertyRead(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ownDataAccess(literalKey, "read"),
+    },
+    "js.object.try-read-fixed-data": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ownDataAccess(literalKey, "fixed"),
     },
     "js.object.try-write-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },

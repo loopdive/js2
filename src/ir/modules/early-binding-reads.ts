@@ -15,7 +15,10 @@ import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding } from "./export-resolution.js";
 import type { ModuleExports } from "./module-export-resolution.js";
 
-type Exports = Pick<ModuleExports, "namespaceMember" | "readsNamespaceObject" | "exportedNames" | "resolve">;
+type Exports = Pick<
+  ModuleExports,
+  "importedDeclaration" | "namespaceMember" | "readsNamespaceObject" | "exportedNames" | "resolve"
+>;
 
 /** The declarations of `sourceFiles`, which are in evaluation order, that may be read early. */
 export function bindingsReadEarly(
@@ -58,10 +61,10 @@ function visitReads(
     if (ts.isIdentifier(node) && isValueReference(node)) {
       const symbol = identifierValueSymbol(checker, node);
       const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
-      const declarations = (imported ? checker.getAliasedSymbol(symbol) : symbol)?.declarations;
+      const declaration = imported ? moduleExports.importedDeclaration(symbol) : undefined;
       // A namespace read as an object may answer every export.
-      const module = imported && declarations?.find(ts.isSourceFile);
-      if (!module) add(declarations, imported);
+      const module = declaration && ts.isSourceFile(declaration) ? declaration : undefined;
+      if (!module) add(imported ? declaration && [declaration] : symbol?.declarations, imported);
       else if (moduleExports.readsNamespaceObject(node))
         for (const name of moduleExports.exportedNames(module)) addExport(module, name);
     } else if (ts.isPropertyAccessExpression(node)) {

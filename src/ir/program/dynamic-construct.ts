@@ -12,6 +12,7 @@ import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { unlessAbstract } from "./dynamic-abstract-constructors.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
+import { completedConstruction } from "./construction-failure.js";
 import {
   constructOther,
   constructSourceClosure,
@@ -63,10 +64,11 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
+  const completed = (construct: Arm): Arm => completedConstruction(b, instr, construct);
   const beyondSource = constructsBeyondSource(b, callee);
   const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
-    return generalConstruct(b, instr, constructSource(b, instr, candidate));
+    return generalConstruct(b, instr, completed(constructSource(b, instr, candidate)));
   const symbol = CONSTRUCT_HELPER + args.length;
   // (#8781) Another realm's constructor is that realm's to construct, but `new`'s TypeError is the running realm's.
   const shared = constructInCalleesRealm(b, instr, callee, args, (r) => [
@@ -74,7 +76,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   ]);
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
-  const ofClosure = constructClosure(b, instr, candidate);
+  const ofClosure = completed(constructClosure(b, instr, candidate));
   return whereSourceClosure(b.functionOperations, callee, ofClosure, shared)(result);
 }
 

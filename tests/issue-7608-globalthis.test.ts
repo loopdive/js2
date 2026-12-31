@@ -6,9 +6,8 @@
 // without storing it, the read ends at the run-time abort. A
 // source that binds or writes the name keeps its binding. Each agreement also runs with a wrong answer, which must
 // throw.
-import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -45,13 +44,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "ends the read of a function declaration, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
+    "reads a function declaration off a parameter that takes the object (#9730)",
     () =>
-      abortsAtRunTime(
-        "function f() {} function read(g) { return g.f; } var v = read(globalThis);",
+      agreesWithNode(
+        "function f() {} function read(g) { return g.f; } var out = String(read(globalThis) === f);",
+        true,
         runnerOptions(),
-        undefined,
-        (body) => runInNewContext(body, {}),
+        scriptRealmOut,
       ),
     SLOW,
   );

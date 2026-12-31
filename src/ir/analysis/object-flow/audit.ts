@@ -8,11 +8,17 @@
 // value keeps its provenance.
 import type tsTypes from "typescript";
 import { ts } from "../../../ts-api.js";
-import { From, isNullish, join, keep, type Known, NONE, objectsOf, open } from "./known.js";
-import { ANY, type Arguments, argumentsFrom, type Key } from "./objects.js";
+import type { CallLimit } from "./call-limit.js";
+import { From, isNullish, join, keep, type Known, NONE, objectsOf, open, Reason } from "./known.js";
+import { ANY, type AbstractObject, type Arguments, argumentsFrom, type Key, SYMBOL } from "./objects.js";
 import { handedTo, propertyFrom, reachable, RUNS_ITSELF, type Shared, sharedIn } from "./provenance.js";
 
 export const GLOBAL_OBJECT = "globalThis";
+/** (#9859) The names by which some hosts have it too. */
+export const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
+export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
+/** (#9859) In a finding of the kind `reach`: any global, by a key that the code does not spell. */
+export const EVERY_GLOBAL = "*";
 
 export type Finding = { readonly at: tsTypes.Node } & (
   | {
@@ -29,6 +35,11 @@ export type Finding = { readonly at: tsTypes.Node } & (
   | { readonly kind: "pass"; readonly of: Shared }
   /** Reads a global name, or asks the host for a module. */
   | { readonly kind: "use"; readonly name: string }
+  /**
+   * (#9859) Gets a global by a property of the global object, or gives away the means to: `name` is the global, `eval`
+   * or `Function` where that function is given away, and `*` for any, which is also what the whole object is.
+   */
+  | { readonly kind: "reach"; readonly name: string }
 );
 
 /** Methods that change the object they run on, but have no row in a table that says so. */
@@ -40,12 +51,34 @@ const RUNS_TEXT = /^(node:)?(vm|module|child_process|worker_threads|inspector(\/
 
 export class Audit {
   readonly #findings = new Map<tsTypes.Node, Map<string, Finding>>();
+  /** Of the analysis that the audit is for. */
+  limit?: CallLimit;
 
   /**
    * With `isKeyGuarded`, the audit counts on a guard at run time: a key that the code does not spell finds only what the
    * program or its caller has stored, and nothing that the language itself gives an object or its prototypes.
+   *
+   * (#9859) With `isHostName`, it also finds which globals the code gets by way of the global object. Each function that
+   * other code has can then be called without an object, which makes `this` the global one in sloppy code. The author did
+   * not mean that object, so only names of the host count there, and not `this.name` in a constructor.
+   *
+   * (#10692) The first finding of one of the kinds in `endingAt` answers all that the caller asks, so the analysis ends.
    */
-  constructor(private readonly isKeyGuarded = false) {}
+  constructor(
+    private readonly isKeyGuarded = false,
+    private readonly isHostName?: (name: string) => boolean,
+    private readonly endingAt: readonly Finding["kind"][] = [],
+  ) {}
+
+  get listsReach(): boolean {
+    return this.isHostName !== undefined;
+  }
+
+  /** Whether code that uses the property `key` of the object asks for that of this object. */
+  isMeant(object: AbstractObject, key: Key | undefined): boolean {
+    if (!object.isByMistake) return true;
+    return typeof key === "string" && (isGlobalObjectName(key) || this.isHostName?.(key) === true);
+  }
 
   /** The key can lead to what the language gives an object, such as its prototype. */
   canLeadAway(key: Key): boolean {
@@ -60,6 +93,7 @@ export class Audit {
 
   /** A later round knows more, so what it finds replaces what was found at the same place before. */
   #add(finding: Finding, identity = ""): void {
+    if (this.endingAt.includes(finding.kind)) this.limit?.end();
     if (!this.#findings.has(finding.at)) this.#findings.set(finding.at, new Map());
     this.#findings.get(finding.at)!.set(`${finding.kind} ${identity}`, finding);
   }
@@ -75,7 +109,9 @@ export class Audit {
 
   /** The code stores, defines or removes the property `key` of these, or changes them in another way. */
   change(changed: Known, key: Key | undefined, at: tsTypes.Node): void {
-    const of = sharedIn(changed);
+    const byMistake = objectsOf(changed).find((object) => object.isByMistake);
+    const isGlobal = byMistake !== undefined && this.isMeant(byMistake, key);
+    const of = sharedIn(changed) ?? (isGlobal ? { builtIns: [GLOBAL_OBJECT], from: [] } : undefined);
     if (!of) return;
     const own = [...changed.types].filter((type) => (typeof type !== "string" ? !type.isBuiltIn : !isNullish(type)));
     const isCertain = own.length === 0 && key !== ANY && (!changed.open || changed.open.from === From.host);
@@ -106,11 +142,7 @@ export class Audit {
     // Among what a key leads to is `Function`, which gives a function for a text.
     const isText = from & (From.reached | From.code | From.made);
     const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
-    return open(
-      "result of a function that the file does not create",
-      at,
-      isText ? From.code : isShared ? From.reached : From.given,
-    );
+    return open(Reason.answer, at, isText ? From.code : isShared ? From.reached : From.given);
   }
 
   /** What `new` on `callee`, of which nothing is known, gives. */
@@ -121,7 +153,7 @@ export class Audit {
     const isPlain = !(from & (From.reached | From.code | From.made)) || (args.listed.length === 0 && !args.more);
     const isShared = handedTo(callee, argumentsFrom(args, 0)) !== NONE;
     const own = isPlain ? From.given : From.made;
-    return open("object that a function outside the file makes", at, isShared ? own | From.reached : own);
+    return open(Reason.made, at, isShared ? own | From.reached : own);
   }
 
   #reportRun(callee: Known, self: Known, args: Arguments, at: tsTypes.Node): number {
@@ -158,7 +190,7 @@ export class Audit {
   /** A text that is not known to be harmless runs as code. */
   runText(at: tsTypes.Node): Known {
     this.#add({ kind: "code", at });
-    return open("what a text gives as code", at, From.code);
+    return open(Reason.codeOfText, at, From.code);
   }
 
   /** `require(…)` or `import(…)`. */
@@ -169,6 +201,31 @@ export class Audit {
 
   importing(call: tsTypes.CallExpression): void {
     this.#load(call.arguments[0], call);
+  }
+
+  /** The code reads the property `key` of the object of the language. */
+  readBuiltIn(object: AbstractObject, key: Key, at: tsTypes.Node): void {
+    if (object.origin.at !== GLOBAL_OBJECT || (key === ANY && this.isKeyGuarded)) return;
+    const name = key === SYMBOL ? "[symbol]" : typeof key === "string" ? key : EVERY_GLOBAL;
+    // Such as `@@iterator`, of which the language says what it is.
+    if (name.startsWith("@@") && name.slice(2) in Symbol) return;
+    if (!isGlobalObjectName(name)) this.#reach(name, at, object);
+  }
+
+  /** The code takes every property of the object at once, which asks for no key that a guard could look at. */
+  readAll(object: AbstractObject, at: tsTypes.Node): void {
+    if (object.origin.at === GLOBAL_OBJECT) this.#reach(EVERY_GLOBAL, at, object);
+  }
+
+  /** Code outside the file gets the object of the language. */
+  giveBuiltIn(object: AbstractObject, at: tsTypes.Node): void {
+    const { at: path } = object.origin;
+    const name = path === GLOBAL_OBJECT ? EVERY_GLOBAL : path;
+    if (name === EVERY_GLOBAL || name === "eval" || name === "Function") this.#reach(name, at, object);
+  }
+
+  #reach(name: string, at: tsTypes.Node, from: AbstractObject): void {
+    if (this.listsReach && this.isMeant(from, name)) this.#add({ kind: "reach", at, name }, name);
   }
 
   use(name: string, at: tsTypes.Node): void {

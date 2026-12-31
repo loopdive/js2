@@ -6,8 +6,8 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
-import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
-import { Cell, type Key } from "./objects.js";
+import { isNullish, join, type Known, objectsOf, only, orDefault, UNDEFINED } from "./known.js";
+import type { Cell, Key } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { isAlwaysRunBy, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
@@ -18,12 +18,14 @@ const isThroughSuper = ({ expression }: Access): boolean => expression.kind === 
 
 export class Stores {
   /** The objects of every `with`. */
-  readonly scopeObjects = new Cell();
+  readonly scopeObjects: Cell;
 
   constructor(
     private readonly evaluation: Evaluation,
     private readonly source: ts.SourceFile,
-  ) {}
+  ) {
+    this.scopeObjects = evaluation.flow.cell();
+  }
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
     if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target)) {
@@ -40,6 +42,8 @@ export class Stores {
     } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
+    // `f() = 1` runs `f`, and then throws.
+    else this.evaluation.expression(node);
   }
 
   #storeField(node: ts.PropertyAccessExpression, value: Known): void {
@@ -66,7 +70,7 @@ export class Stores {
   }
 
   #storeUnder(key: Key, target: Access, into: Known, value: Known): void {
-    this.evaluation.flow.store(into, key, value);
+    this.evaluation.flow.store(into, key, value, target);
     // It passes over the accessors that `this` finds before those of the parent.
     if (isThroughSuper(target) && typeof key === "string")
       for (const object of objectsOf(into)) object.definesItself(key, false);
@@ -78,11 +82,11 @@ export class Stores {
     return isThroughSuper(target) ? this.evaluation.self(expression) : this.evaluation.expression(expression);
   }
 
-  bind(symbol: ts.Symbol | undefined, { text }: ts.Identifier, value: Known): void {
-    this.evaluation.names.bind(symbol, value);
-    if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(text, value);
+  bind(symbol: ts.Symbol | undefined, name: ts.Identifier, value: Known): void {
+    this.evaluation.names.bind(symbol, value, name);
+    if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(name.text, value);
     // Inside `with`, the name may be a property.
-    this.evaluation.flow.store(this.scopeObjects, text, value);
+    this.evaluation.flow.store(this.scopeObjects, name.text, value);
   }
 
   #bindPattern(pattern: ts.BindingPattern, value: Known): void {
@@ -142,8 +146,6 @@ export class Stores {
   }
 
   orDefault(value: Known, initializer: ts.Expression | undefined): Known {
-    if (!initializer) return value;
-    const given = keep(value, (type) => type !== "undefined");
-    return value.types.has("undefined") || value.open ? join(given, this.evaluation.expression(initializer)) : given;
+    return initializer ? orDefault(value, () => this.evaluation.expression(initializer)) : value;
   }
 }

@@ -11,7 +11,7 @@ export const KEYS = "@@keys";
 const keysOf = ({ self, at, in: { machine } }: Call): Known => machine.stored(self, KEYS, at);
 
 const set: Row = (call) => {
-  call.in.machine.store(call.self, KEYS, first(call));
+  call.in.machine.define(call.self, KEYS, first(call));
   insert(call, argument(call.args, 1));
   return call.self;
 };

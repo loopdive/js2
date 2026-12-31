@@ -10,7 +10,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const CALLS = "var fs = { f: one, g: two }; var out = ''; for (var k in fs) out += fs[k](1);";
 
-/** The closure calls in the body of the one-argument dispatcher, one per arm. */
+/** The closure calls in the body of the one-argument dispatcher, one per arm; its one caller may hold that body. */
 async function arms(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "test.js",
@@ -25,7 +25,8 @@ async function arms(source: string): Promise<number> {
     deferTopLevelInit: true,
   });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join("; "));
-  const start = result.wat.indexOf("(func $__call_fn_method_1");
+  const dispatcher = result.wat.indexOf("(func $__call_fn_method_1");
+  const start = dispatcher > 0 ? dispatcher : result.wat.indexOf("(func $<module-init>");
   expect(start).toBeGreaterThan(0);
   return result.wat.slice(start, result.wat.indexOf("\n  (func", start + 1)).split("call_ref").length - 1;
 }

@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import { specializeGuardedFieldPredicates } from "../src/backend/wasmgc/program/guarded-field-predicates.js";
 import { groupGuardedFieldMisses } from "../src/backend/wasmgc/program/grouped-field-misses.js";
+import { inlineReceiverPredicates } from "../src/backend/wasmgc/program/receiver-arguments.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import {
@@ -14,6 +15,7 @@ import {
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { callersOf, mayContain, seek } from "../src/wasm/physical/code-columns.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
@@ -536,24 +538,42 @@ it("recovers after benign getters and preserves conflicting mutations, throws an
   ]);
 });
 
-it("shares each reached hit and stops before a nested alias write", () => {
+function checkGroup(fixture: ReturnType<typeof groupFixture>, fold: boolean, expected: number) {
+  const { mod, group, moduleBinder, boolean, paired } = fixture;
   const s = { ...slots, object: carrier };
+  const finish = groupGuardedFieldMisses(mod, s, binder, moduleBinder, comparator, boolean, paired);
+  if (fold) {
+    expect(inlineReceiverPredicates(mod, paired)).toEqual(new Map([[wrapper, method]]));
+    expect(paired.size).toBe(1);
+    expect(paired.has(wrapper)).toBe(false);
+  }
+  // A pass that asks what the group contains before the hits are shared must get another answer afterwards (#9807).
+  mayContain(mod.functions[group]!.body, seek(["call"]));
+  const hits = specializeGuardedFieldPredicates(mod, s, binder, comparator, paired);
+  finish?.(hits ?? []);
+  if (!fold) expect(callersOf(mod, [hits?.[0]?.hit])(mod.functions[group]!.body)).toBe(true);
+  let sites = 0;
+  walkInstructionDag(mod.functions[group]!.body, (op) => {
+    if (op.op !== "call") return;
+    if (fold ? mod.functions[op.funcIdx]!.name.endsWith("__recover_field_miss") : op.funcIdx === hits?.[0]?.hit)
+      sites++;
+  });
+  expect(sites).toBe(expected);
+}
+
+it.each([false, true])("shares reached hits up to an alias write (nested block %s)", (nested) => {
   for (const terminal of ["pure", "mutated"] as const) {
     const reference: number[][] = [];
-    for (const optimized of [false, true]) {
-      const { mod, group, moduleBinder, boolean, paired } = groupFixture(terminal);
-      if (optimized) {
-        const finish = groupGuardedFieldMisses(mod, s, binder, moduleBinder, comparator, boolean, paired);
-        const hits = specializeGuardedFieldPredicates(mod, s, binder, comparator, paired);
-        finish?.(hits ?? []);
-        const hit = hits?.[0]?.hit;
-        expect(hit).toBeDefined();
-        let direct = 0;
-        walkInstructionDag(mod.functions[group]!.body, (op) => {
-          if (op.op === "call" && op.funcIdx === hit) direct++;
-        });
-        expect(direct).toBe(terminal === "pure" ? 4 : 3);
+    for (const strategy of ["original", "shared", "folded"] as const) {
+      const fixture = groupFixture(terminal);
+      const { mod, group } = fixture;
+      if (nested) {
+        const ops = mod.functions[group]!.body;
+        // Put the third comparison and its result store inside an empty
+        // block. The fourth comparison consumes that local after the join.
+        ops.splice(-5, 3, { op: "block", blockType: empty, body: ops.slice(-5, -2) });
       }
+      if (strategy !== "original") checkGroup(fixture, strategy === "folded", terminal === "pure" ? 4 : 3);
       const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
       for (const [i, mode] of [0, 1, 10, 11, 12, 13].entries()) {
         const { exports } = new WebAssembly.Instance(binary);
@@ -563,7 +583,7 @@ it("shares each reached hit and stops before a nested alias write", () => {
         if (mode === 12) expect(() => probe(mode)).toThrow(WebAssembly.Exception);
         else value = probe(mode);
         const result = [value, count("hits"), count("moduleReads"), count("replaced"), count("coldHits")];
-        if (!optimized) reference.push(result);
+        if (strategy === "original") reference.push(result);
         else expect(result).toEqual(reference[i]);
       }
     }

@@ -2,7 +2,7 @@
 
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,30 +44,23 @@ it("keeps the value of a shadowing Symbol binding", async () => {
   await expect(runPrepared(source, options())).resolves.toBe("returned");
 }, 240_000);
 
-it("keeps the existing refusal when the module can replace the global Symbol binding", async () => {
+it("lets a module replace the global Symbol binding", async () => {
   const source = `export {};
     if (typeof Symbol !== "function") throw 1;
     globalThis.Symbol = undefined;`;
-  expect(await refusal(source, options())).toContain('identifier "Symbol" is not in scope');
-});
+  await expect(runPrepared(source, options())).resolves.toBe("returned");
+}, 240_000);
 
 const nodeModuleBody = (source: string): unknown => runInNewContext(source.replace("export {};", '"use strict";'));
 
 it.each([
-  ["var array = []; if (typeof array[Symbol.iterator] !== 'function') throw 1;", "%Array.prototype%"],
-  [
-    "Object.prototype[Symbol.iterator] = 23; if (typeof [][Symbol.iterator] !== 'function') throw 1;",
-    "%Array.prototype%",
-  ],
+  "var array = []; if (typeof array[Symbol.iterator] !== 'function') throw 1;",
+  "Object.prototype[Symbol.iterator] = 23; if (typeof [][Symbol.iterator] !== 'function') throw 1;",
+  "var constructor = Object; if (typeof constructor[Symbol.iterator] !== 'undefined') throw 1;",
 ])(
-  "stops at an unmaterialized builtin iterator for %s",
-  async (body, prototype) => {
-    await abortsAtRunTime(
-      `export {}; ${body}`,
-      options(),
-      `the realm does not hold ${prototype}[Symbol.iterator]`,
-      nodeModuleBody,
-    );
+  "reads the iterator of a built-in object: %s",
+  async (body) => {
+    await expect(runPrepared(`export {}; ${body}`, options())).resolves.toBe("returned");
   },
   240_000,
 );
@@ -103,15 +96,4 @@ it("uses the nearest iterator descriptor above a receiver and below an unheld bu
   })();`;
   expect(() => nodeModuleBody(source)).not.toThrow();
   expect(await runPrepared(source, options())).toBe("returned");
-}, 240_000);
-
-it("identifies an unmodelled builtin reached through a dynamic receiver", async () => {
-  const source = `export {}; var constructor = Object;
-    if (typeof constructor[Symbol.iterator] !== "undefined") throw 1;`;
-  await abortsAtRunTime(
-    source,
-    options(),
-    "a Symbol.iterator key reaches an unmodelled builtin object",
-    nodeModuleBody,
-  );
 }, 240_000);

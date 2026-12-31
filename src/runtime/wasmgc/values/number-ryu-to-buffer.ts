@@ -30,7 +30,7 @@ const L_J = 9; // loop counter
 const L_E = 10; // exponent for scientific
 const L_EABS = 11;
 const L_EPOW = 12; // power of ten for exponent digit peel
-const L_DIG_OFF = 13; // base offset of digit scratch within buf (write area beyond pos)
+// base offset of digit scratch within buf (write area beyond pos)
 const L_TMP = 14;
 
 // We extract the decimal digits of `digits` into a scratch region of the

@@ -6,7 +6,7 @@ import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
-import type { SizedArray } from "../../shared/filled-arrays.js";
+import type { SizedArray } from "../../shared/sized-arrays.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =
@@ -100,6 +100,8 @@ export interface ProvenVectorUses {
   readonly comesFromFunction: (place: ts.ParameterDeclaration | ts.CallExpression) => boolean;
   /** (#9302) The value goes to such a place. */
   readonly goesToFunction: (value: ts.Expression) => boolean;
+  /** (#9562) A loop takes the elements of the value, one after the other, and nothing else does. */
+  readonly isIterated: (value: ts.Expression) => boolean;
   /** (#9377) `node` allocates an array of its own that no literal spells. */
   readonly isAllocation: (node: ts.Node) => node is SizedArray;
 }
@@ -109,6 +111,7 @@ const NO_PROVEN_USES: ProvenVectorUses = {
   isInPlace: () => false,
   comesFromFunction: () => false,
   goesToFunction: () => false,
+  isIterated: () => false,
   isAllocation: (node): node is SizedArray => false,
 };
 
@@ -126,7 +129,7 @@ const NO_PROVEN_USES: ProvenVectorUses = {
  * The result carries the element families supported so far: `number` (f64,
  * or i32 when narrowed) and `string` (the backend string carrier, #7124). Allocation and layout stay outside this pass;
  * `from-ast` still creates the ordinary `vec.new_fixed` allocation through the
- * shared allocation registry and LinearMemoryPlan.
+ * shared allocation registry.
  */
 export class EmptyArrayElementInference {
   private readonly resultByLiteral = new WeakMap<ts.ArrayLiteralExpression, EmptyArrayInferenceResult>();
@@ -390,6 +393,13 @@ function inferElementTypes(
     forEachChild(node, (child) => visitEvidence(child, inNested));
   };
   visitEvidence(fn.body!);
+
+  // An assumption too: `isProvenUse` of `source-number-vectors.ts` asks whether the receiver, or the callback, gives
+  // numbers.
+  for (const call of arrayCalls) {
+    const group = methodOf(call)?.method.result === "vector" ? groupForExpression(call) : undefined;
+    if (group?.concrete.size === 0) group.concrete.add("number");
+  }
 
   const results = new Map<string, EmptyArrayInferenceResult>();
   for (const [root, group] of groups) {
@@ -662,7 +672,7 @@ function isValueIdentifier(identifier: ts.Identifier): boolean {
 
 function isSafeAliasUse(
   expression: ts.Expression,
-  { methodOf, goesToFunction }: Pick<ProvenVectorUses, "methodOf" | "goesToFunction">,
+  { methodOf, goesToFunction, isIterated }: Pick<ProvenVectorUses, "methodOf" | "goesToFunction" | "isIterated">,
 ): boolean {
   let current: ts.Expression = expression;
   for (;;) {
@@ -699,6 +709,7 @@ function isSafeAliasUse(
       );
     }
     // (#8537) A call for its effect alone: `a.reverse();`.
-    return (ts.isExpressionStatement(parent) && ts.isCallExpression(current)) || goesToFunction(current);
+    if (ts.isExpressionStatement(parent) && ts.isCallExpression(current)) return true;
+    return goesToFunction(current) || isIterated(current);
   }
 }

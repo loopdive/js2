@@ -1,35 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 item 1 (S1d) — the propertyHelper.js parameter shapes: a JSDoc type
-// the IR cannot express (`@param {object} obj`, `{string|symbol} name`,
-// `{PropertyDescriptor|undefined} desc`, a bracketed `[options]`) defers to
-// the legacy projection (externref ⇒ dynamic) instead of rejecting the
-// function, and `options && options.label || String(name)` lowers as a
-// dynamic VALUE through nested `dyn.truthy` selections.
+// #7106 — functions with JSDoc types on their parameters (test262's propertyHelper.js), and values made by nested `&&` and `||`.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 
-const OPTIONS = {
-  experimentalIR: true,
-  skipSemanticDiagnostics: true,
-  allowJs: true,
-  target: "standalone",
-  trackIrOutcomes: true,
-} as const;
+const OPTIONS = { skipSemanticDiagnostics: true, allowJs: true, target: "standalone" } as const;
 
 async function call(binary: Uint8Array, name: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(binary, {});
   return (instance.exports[name] as () => number)();
 }
 
-function irBodies(result: Awaited<ReturnType<typeof compile>>): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.kind === "emitted" && o.irBodyEmitted).map((o) => o.displayName);
-}
-
 describe("#7106 S1d — JSDoc-typed harness parameters and nested logical values", () => {
-  it("the propertyHelper label idiom with JSDoc-typed parameters ships an IR body and runs", async () => {
+  it("the propertyHelper label idiom with JSDoc-typed parameters", async () => {
     const result = await compile(
       `
         /**
@@ -56,12 +40,10 @@ describe("#7106 S1d — JSDoc-typed harness parameters and nested logical values
       { ...OPTIONS, fileName: "issue-7106-s1d-label-of.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toContain("labelOf");
     expect(await call(result.binary, "ok")).toBe(15);
   });
 
-  it("a bracketed JSDoc parameter keeps legacy's externref ABI (a typed tag would otherwise claim a string slot)", async () => {
+  it("a bracketed JSDoc parameter may be left out", async () => {
     const result = await compile(
       `
         /**
@@ -77,8 +59,6 @@ describe("#7106 S1d — JSDoc-typed harness parameters and nested logical values
       { ...OPTIONS, fileName: "issue-7106-s1d-bracketed.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(irBodies(result), JSON.stringify(result.irOutcomes, null, 2)).toContain("nameOf");
     expect(await call(result.binary, "ok")).toBe(3);
   });
 
@@ -106,11 +86,6 @@ describe("#7106 S1d — JSDoc-typed harness parameters and nested logical values
       { ...OPTIONS, fileName: "issue-7106-s1d-carriers.js" },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
-    const bodies = irBodies(result);
-    expect(bodies, JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining(["pick", "store", "both"]),
-    );
     expect(await call(result.binary, "ok")).toBe(127);
   });
 });
