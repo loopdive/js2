@@ -20,7 +20,7 @@ import {
   recordGet,
   recordSet,
 } from "./emit-idioms.js";
-import { qQuoteBuilders } from "./json-bodies.js";
+import { quoteSteps } from "./json-bodies.js";
 import {
   NATIVE_STR_FIELD_LEN,
   flatStringField,
@@ -265,7 +265,7 @@ export function buildJsonString(d: JsonOutputOperands): Definition {
     c: i32Local("c"),
     nb: i32Local("nb"),
   });
-  const { put, isPlain, fillCharDispatch } = qQuoteBuilders(type, at);
+  const { put, isPlain, writeEscaped } = quoteSteps(type, at);
   const optional = (unit: number): NeutralInstr[] => [get(unit), ifEmpty(put([get(unit)]))];
   /** Room for the string from `i` on, if it holds no escape, two quotes, `before` and `after`, and one escape. */
   const reserve: NeutralInstr[] = [
@@ -302,11 +302,7 @@ export function buildJsonString(d: JsonOutputOperands): Definition {
           { op: "sequence.get_unsigned", type },
           set(at.c),
           ...isPlain,
-          ifEmpty(put([get(at.c)]), [
-            ...writeOutputField(d, out, "length", [get(at.w)]),
-            ...reserve,
-            ...fillCharDispatch,
-          ]),
+          ifEmpty(put([get(at.c)]), [...writeOutputField(d, out, "length", [get(at.w)]), ...reserve, ...writeEscaped]),
         ],
       }),
       ...put([n(QUOTE)]),

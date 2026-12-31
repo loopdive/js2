@@ -25,4 +25,11 @@ const TEXTS = `
   out += JSON.stringify({ "a\\"b": "c" }, null, "\\t") + JSON.stringify("x", function (k, v) { return v + "\\\\"; });
 `;
 
-it("quotes texts as Node does", () => agreesWithNode(TEXTS, true, runnerOptions(), freshRealmOut), 120_000);
+it.each(["wasmgc", "linear"] as const)(
+  "quotes texts as Node does on %s",
+  (backend) => {
+    const target = backend === "linear" ? "linear" : "standalone";
+    return agreesWithNode(TEXTS, true, { ...runnerOptions(), target, backend }, freshRealmOut);
+  },
+  120_000,
+);
