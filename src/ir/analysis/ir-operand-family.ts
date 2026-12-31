@@ -6,7 +6,7 @@ import { isCommaExpression, skipOuterExpressions } from "../../shared/binding-wr
 import { ts } from "../../ts-api.js";
 import { asVal, irTypeIsBoolean, type IrType } from "../core/types.js";
 import { expressionIsDefinitelyBoolean } from "../numeric/definitely-boolean-expression.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { JS_TAG_DOMAIN } from "../js-tag-domain.js";
 import type { OperandFamily } from "./operand-admissibility.js";
 
 /**
@@ -53,9 +53,15 @@ export function irOperandFamily(t: IrType, operand: ts.Expression): OperandFamil
   }
 }
 
-/** The JavaScript type that a lowered value has for certain: a scalar's, or that of a dynamic value known as an object. */
-export function loweredJsType(type: IrType): JsTag | undefined {
-  if (type.kind === "dynamic") return type.tag === JS_TAG_IDS.Object ? "object" : undefined;
+/** A JavaScript type, where `null` is one of its own. */
+export type JsValueType = JsTag | "null";
+
+/** The JavaScript type that a lowered value has for certain. */
+export function loweredJsType(type: IrType): JsValueType | undefined {
+  if (type.kind === "dynamic")
+    return type.tag === undefined ? undefined : (JS_TAG_DOMAIN.classOf(type.tag) as JsValueType);
+  if (type.kind === "string") return "string";
+  if (type.kind === "closure") return "function";
   const scalar = asVal(type);
   if (scalar?.kind === "i32" && scalar.boolean) return "boolean";
   return scalar?.kind === "f64" || scalar?.kind === "i32" ? "number" : undefined;
