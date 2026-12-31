@@ -8,8 +8,10 @@ import {
   type IrBranch,
   type IrFunction,
   type IrInstr,
+  type IrTerminatorBrIf,
   type IrValueId,
 } from "../core/nodes.js";
+import { statementIf } from "../core/statements.js";
 
 interface Region {
   readonly instrs: readonly IrInstr[];
@@ -54,6 +56,16 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
     }
   }
 
+  /** (#10696) An arm that throws meets nothing again, so what the other one goes on with stays behind the `if`. */
+  function failingArm({ ifTrue, ifFalse }: IrTerminatorBrIf) {
+    for (const edge of [ifTrue, ifFalse]) {
+      const block = blocks[edge.target];
+      if (block?.terminator.kind === "unreachable" && block.instrs.at(-1)?.kind === "throw" && !edge.args.length)
+        return { edge, block };
+    }
+    return undefined;
+  }
+
   function follow(edge: IrBranch, aliases: ReadonlyMap<IrValueId, IrValueId>, stop?: IrBlockId): Region | undefined {
     const target = blocks[edge.target];
     if (!target || target.blockArgs.length !== edge.args.length) return;
@@ -79,7 +91,16 @@ export function planInlineCfg(callee: IrFunction, limit: number, rename: Rename)
       return;
     }
     if (term.kind !== "br_if") return;
-
+    const failing = failingArm(term);
+    if (failing) {
+      if (visited.has(failing.block.id)) return;
+      visited.add(failing.block.id);
+      const arm = failing.block.instrs.map((instr) => rename(instr, aliases));
+      const [then, otherwise] = failing.edge === term.ifTrue ? [arm, []] : [[], arm];
+      instrs.push({ ...statementIf(mapped(term.condition, aliases), then, otherwise), site: term.site });
+      const suffix = follow(failing.edge === term.ifTrue ? term.ifFalse : term.ifTrue, aliases, stop);
+      return suffix && { instrs: [...instrs, ...suffix.instrs], values: suffix.values };
+    }
     const first = linearJoin(term.ifTrue.target);
     const join =
       first === undefined || first === stop || first !== linearJoin(term.ifFalse.target) ? undefined : blocks[first];
