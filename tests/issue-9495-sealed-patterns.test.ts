@@ -147,7 +147,7 @@ describe("#9495 object patterns and structs", { timeout: 120_000 }, () => {
       "the head of a loop",
       "function f(l) { var s = 0; for (const { a } of l) s += a; return s; }",
       "f([{ a: 1 }, { a: 2 }])",
-      [],
+      ["{ a: 1 }", "{ a: 2 }"],
     ],
     ["an assignment", "var a; function f() { ({ a } = { a: 5 }); return a; }", "f()", []],
     [
