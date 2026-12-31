@@ -2,5 +2,5 @@
   "note": "The queue checks every numbered ES edition, including the draft. The site shows a separate fresh count for edition.",
   "edition": "ES5",
   "gatedThrough": "all",
-  "chunks": 100
+  "chunks": 80
 }
