@@ -23,10 +23,8 @@ import {
   type IrValueId,
   mapNestedBuffers,
 } from "../core/nodes.js";
-import { type IrNumberBuffer, typedArrayType } from "../core/number-buffers.js";
-import { asVal, irTypeEquals } from "../core/types.js";
+import { asVal } from "../core/types.js";
 import type { SlotFacts } from "./affine-index.js";
-import { allocatesArray } from "./element-dependence.js";
 import {
   addPolynomials,
   atomsOf,
@@ -35,19 +33,15 @@ import {
   multiplyPolynomials,
   type Polynomial,
 } from "./integer-polynomial.js";
-import { keyOf, type LoopConstant, LoopConstants } from "./loop-constants.js";
-import { type Counters, type Form, LoopForms } from "./loop-forms.js";
+import { type EntryConditions, GREATEST_STEP, type LoopArray, LoopConditions } from "./loop-conditions.js";
+import { LoopConstants } from "./loop-constants.js";
+import type { Counters, Form } from "./loop-forms.js";
 import { withoutInstructions } from "./loop-copies.js";
 import { LoopReads } from "./loop-reads.js";
 import { isWrittenFirst, seesLoop } from "./loop-slots.js";
 import { costOf, mayBeInPass, type NumberFunctions, UNKNOWN_PASSES } from "./number-functions.js";
 import { type LoopRange, loopRangeOf, onlyCounts, REPEATABLE } from "./loop-range.js";
 import { type IrLoop, isIrLoop } from "./slot-ssa.js";
-
-/** An array that is the same in all passes. */
-export type LoopArray = IrNumberBuffer | LoopConstant;
-
-export const isBuffer = (array: LoopArray): array is IrNumberBuffer => "element" in array;
 
 /** What each pass does, and what is done in front of them. */
 interface LoopParts {
@@ -58,16 +52,11 @@ interface LoopParts {
   readonly passes: IrLoop;
 }
 
-export interface DivisibleLoop extends LoopParts {
+/** The passes are independent if the conditions hold. */
+export interface DivisibleLoop extends LoopParts, EntryConditions {
   /** The first value of the counter, and the first one after it that has no pass. */
   readonly first: Polynomial;
   readonly end: Polynomial;
-  /** The numbers that the atoms of the polynomials stand for. All have to be whole and not negative. */
-  readonly numbers: ReadonlyMap<number, LoopConstant>;
-  /** The passes are independent if each of these is greater than zero. */
-  readonly positive: readonly Polynomial[];
-  /** The passes are independent if the arrays of each pair are two. */
-  readonly distinct: readonly (readonly [LoopArray, LoopArray])[];
   /** About how many simple instructions the whole loop runs. */
   readonly work: Polynomial;
 }
@@ -76,17 +65,13 @@ type Access = IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSe
 
 const isLoad = (instr: IrInstr): instr is IrInstrVecGet | IrInstrBufferGet =>
   instr.kind === "vec.get" || instr.kind === "buffer.get";
-const isStore = (instr: IrInstr): instr is IrInstrVecSet | IrInstrBufferSet =>
+export const isStore = (instr: IrInstr): instr is IrInstrVecSet | IrInstrBufferSet =>
   instr.kind === "vec.set" || instr.kind === "buffer.set";
+
+export const isAccess = (instr: IrInstr): instr is Access => isLoad(instr) || isStore(instr);
 
 /** Less work than this never pays, however many threads wait for it. */
 export const LEAST_WORK = 40_000;
-
-/** A counter that takes greater steps has few passes. */
-const GREATEST_STEP = 2 ** 16;
-
-/** Greater numbers could wrap around as an `i32` when the counter stands one step behind the end. */
-const LIMIT = 2 ** 31 - GREATEST_STEP;
 
 /** `loop`, when its passes are independent. */
 export function divisibleLoop(
@@ -109,7 +94,7 @@ export function divisibleLoop(
  * The passes compute, store elements and stay in the loop. One that stores none has no use, and a function with such a
  * loop would count as one that only computes: a pass of another divided loop could call it, and open a loop in a loop.
  */
-function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean {
+export function onlyStoresElements(loop: IrLoop, costOfCall: NumberFunctions): boolean {
   const labels = new Set<IrLabelId | undefined>();
   let allowed = true;
   let stores = false;
@@ -158,27 +143,16 @@ interface IndexParts {
   readonly greatest: Polynomial;
 }
 
-const nameOf = (array: LoopArray): string => (isBuffer(array) ? `buffer ${array.id}` : keyOf(array));
-/** What an array holds. Whether a value can also be null says nothing about which array it is. */
-function elementTypeOf(array: LoopArray): IrType {
-  const type = isBuffer(array) ? typedArrayType(array) : array.type;
-  return type.kind === "vec" ? type.elementType : type;
-}
-
 /** The question whether passes of one loop are independent. */
 class Division {
   /** With its reads: the facts are about these instructions. */
   readonly #loop: IrLoop;
   readonly #parts: LoopParts;
-  readonly #facts: SlotFacts;
   readonly #types: ReadonlyMap<IrValueId, IrType>;
   readonly #costOfCall: NumberFunctions;
-  readonly #forms: LoopForms;
+  readonly #conditions: LoopConditions;
   readonly #accesses: ElementAccess[] = [];
   readonly #indexes = new Map<ElementAccess, IndexParts | undefined>();
-  readonly #positive = new Map<string, Polynomial>();
-  readonly #distinct = new Map<string, readonly [LoopArray, LoopArray]>();
-  #mayMeet = false;
 
   constructor(
     loop: IrLoop,
@@ -189,34 +163,25 @@ class Division {
   ) {
     this.#loop = loop;
     this.#parts = parts;
-    this.#facts = facts;
     this.#types = types;
     this.#costOfCall = costOfCall;
-    this.#forms = new LoopForms(facts, types, parts.constants);
+    this.#conditions = new LoopConditions(parts.constants, facts, types);
   }
 
   answer(): DivisibleLoop | undefined {
     const { range } = this.#parts;
-    const outer = this.#forms.countOuter(range);
+    const conditions = this.#conditions;
+    const outer = conditions.enterOuter(range);
     if (!outer) return undefined;
     const { growth, counter, first, end, passes } = outer;
-    this.#mustFit(first, end);
     const pass = this.#visit(this.#loop.body, new Map([[range.header, counter]]));
     this.#keepApart(growth);
-    this.#mustBePositive(addPolynomials(first.value, constantPolynomial(1)));
+    conditions.mustBePositive(addPolynomials(first.value, constantPolynomial(1)));
     // Without passes, those of the loops inside could be fewer than none too, and their product a large number.
-    this.#mustBePositive(addPolynomials(end.value, first.value, -1));
-    const work = this.#forms.extreme(multiplyPolynomials(passes, pass), "greatest");
-    if (this.#mayMeet || (constantOf(work) ?? LEAST_WORK) < LEAST_WORK) return undefined;
-    return {
-      ...this.#parts,
-      first: first.value,
-      end: end.value,
-      numbers: this.#forms.numbers(),
-      positive: [...this.#positive.values()],
-      distinct: [...this.#distinct.values()],
-      work,
-    };
+    conditions.mustBePositive(addPolynomials(end.value, first.value, -1));
+    const work = conditions.forms.extreme(multiplyPolynomials(passes, pass), "greatest");
+    if (!conditions.canHold || (constantOf(work) ?? LEAST_WORK) < LEAST_WORK) return undefined;
+    return { ...this.#parts, ...conditions.answer(), first: first.value, end: end.value, work };
   }
 
   /** Notes the elements that `buffer` touches, and answers about how many instructions a run of it takes. */
@@ -227,7 +192,7 @@ class Division {
     };
     for (const instr of buffer) {
       if (this.#parts.reads.instructions.has(instr)) continue;
-      if (isLoad(instr) || isStore(instr)) this.#note(instr, counters);
+      if (isAccess(instr)) this.#note(instr, counters);
       if (instr.kind === "call") this.#noteCall(instr);
       if (isIrLoop(instr)) add(this.#visitLoop(instr, counters));
       else forEachNestedBuffer(instr, (nested) => add(this.#visit(nested, counters)));
@@ -237,10 +202,7 @@ class Division {
   }
 
   #visitLoop(loop: IrLoop, counters: Counters): Polynomial {
-    const range = loopRangeOf(loop, this.#facts);
-    const counted = range && this.#forms.countInner(range, counters);
-    if (counted) this.#mustFit(counted.first, counted.end);
-    const inBody: Counters = counted ? new Map([...counters, [range.header, counted.counter]]) : counters;
+    const { counted, counters: inBody } = this.#conditions.enterInner(loop, counters);
     // The counter may stand at the bound where the condition runs, and one step further where the update does.
     let pass = addPolynomials(this.#visit(loop.cond, counters), this.#visit(loop.body, inBody));
     if (loop.kind === "for.loop") pass = addPolynomials(pass, this.#visit(loop.update, counters));
@@ -250,8 +212,8 @@ class Division {
   #note(access: Access, counters: Counters): void {
     this.#accesses.push({
       isStore: isStore(access),
-      array: "vec" in access ? this.#arrayOf(access.vec) : access.buffer,
-      index: this.#forms.of(access.index, counters),
+      array: this.#conditions.arrayAt(access),
+      index: this.#conditions.forms.of(access.index, counters),
     });
   }
 
@@ -260,14 +222,9 @@ class Division {
     for (const arg of args) {
       const type = this.#types.get(arg)!;
       if (type.kind !== "vec") continue;
-      const array = asVal(type.elementType) ? this.#arrayOf(arg) : undefined;
+      const array = asVal(type.elementType) ? this.#conditions.arrayOf(arg) : undefined;
       this.#accesses.push({ isStore: false, array, index: undefined });
     }
-  }
-
-  #arrayOf(vec: IrValueId): LoopArray | undefined {
-    const def = this.#facts.defs.get(vec);
-    return def?.kind === "buffer.value" ? def.buffer : this.#parts.constants.of(vec);
   }
 
   /** Finds out what has to hold so that no pass reads or stores an element that another one stores. */
@@ -275,24 +232,17 @@ class Division {
     for (const [place, store] of this.#accesses.entries()) {
       if (!store.isStore) continue;
       for (const [otherPlace, other] of this.#accesses.entries())
-        if (this.#mayMeet) return;
+        if (!this.#conditions.canHold) return;
         else if (!other.isStore || otherPlace >= place) this.#keepTwoApart(store, other, growth);
     }
   }
 
   #keepTwoApart(store: ElementAccess, other: ElementAccess, growth: number): void {
-    if (store.array === undefined || other.array === undefined) {
-      this.#mayMeet = true;
-      return;
-    }
-    if (nameOf(store.array) !== nameOf(other.array)) {
-      this.#mustDiffer(store.array, other.array);
-      return;
-    }
+    if (!this.#conditions.areOne(store.array, other.array)) return;
     const mine = this.#partsOf(store, growth);
     const others = this.#partsOf(other, growth);
     if (!mine || !others || addPolynomials(mine.slope, others.slope, -1).size > 0) {
-      this.#mayMeet = true;
+      this.#conditions.neverHold();
       return;
     }
     // One pass further, the index is greater by more than what the rest of it can take back.
@@ -301,7 +251,7 @@ class Division {
       [mine, others],
       [others, mine],
     ] as const)
-      this.#mustBePositive(addPolynomials(perPass, addPolynomials(greatest, least, -1), -1));
+      this.#conditions.mustBePositive(addPolynomials(perPass, addPolynomials(greatest, least, -1), -1));
   }
 
   /** The index of `access`, if it grows by the same with each pass, wherever the loops inside stand. */
@@ -317,39 +267,15 @@ class Division {
       const atoms = atomsOf(product);
       const others = atoms.filter((atom) => atom !== growth);
       const grows = atoms.length > others.length;
-      if (grows && (atoms.length > others.length + 1 || others.some((atom) => this.#forms.isGrowth(atom))))
+      if (grows && (atoms.length > others.length + 1 || others.some((atom) => this.#conditions.forms.isGrowth(atom))))
         return undefined;
       (grows ? slope : rest).set(others.join(), factor);
     }
-    this.#mustFit(index);
-    return { slope, least: this.#forms.extreme(rest, "least"), greatest: this.#forms.extreme(rest, "greatest") };
-  }
-
-  #mustFit(...forms: readonly Form[]): void {
-    for (const { size } of forms)
-      this.#mustBePositive(addPolynomials(constantPolynomial(LIMIT), this.#forms.extreme(size, "greatest"), -1));
-  }
-
-  #mustDiffer(store: LoopArray, other: LoopArray): void {
-    const arrays = [store, other] as const;
-    if (!irTypeEquals(elementTypeOf(store), elementTypeOf(other)) || arrays.every((array) => this.#isKnown(array)))
-      return;
-    // The program has no value that is this buffer, so the other array is none.
-    if (arrays.some((array) => isBuffer(array) && !array.isValue)) return;
-    this.#distinct.set(arrays.map(nameOf).sort().join(), arrays);
-  }
-
-  /** Whether `array` is one that the compiler tells from all others. */
-  #isKnown(array: LoopArray): boolean {
-    if (isBuffer(array)) return true;
-    const def = array.value === undefined ? undefined : this.#facts.defs.get(array.value);
-    return def !== undefined && allocatesArray(def);
-  }
-
-  /** Leaves to the running program what the compiler cannot tell. */
-  #mustBePositive(number: Polynomial): void {
-    const known = constantOf(number);
-    if (known === undefined) this.#positive.set(JSON.stringify([...number]), number);
-    else this.#mayMeet ||= !(known > 0);
+    this.#conditions.mustFit(index);
+    return {
+      slope,
+      least: this.#conditions.forms.extreme(rest, "least"),
+      greatest: this.#conditions.forms.extreme(rest, "greatest"),
+    };
   }
 }
