@@ -5,6 +5,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import buffer from "node:buffer";
+import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import { posix } from "node:path";
 
@@ -40,6 +41,7 @@ export function nodeBindings() {
     buffer,
     path: posix,
     "internal/errors": { UVException },
+    "internal/util": { normalizeEncoding: (name: string) => name?.toLowerCase() ?? "utf8" },
     "internal/validators": { validateInteger() {} },
   };
   const absent = (object: Record<string, unknown>, names: string[]) => {
@@ -56,11 +58,12 @@ export function nodeBindings() {
     if (name in loaded) return loaded[name];
     const module = { exports: {} };
     const source = texts.runtime(`bindings/${name}`)!;
-    new Function("module", "absent", "absentValues", "requireBuiltin", source)(
+    new Function("module", "absent", "absentValues", "requireBuiltin", "__js2b_random_bits", source)(
       module,
       absent,
       () => {},
       requireBuiltin,
+      () => randomInt(2 ** 32),
     );
     return (loaded[name] = module.exports);
   }

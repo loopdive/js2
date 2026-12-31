@@ -152,8 +152,9 @@ function expectClaims(source: string, proven: readonly string[]): void {
 describe("#9528 array patterns and proven arrays", { timeout: 120_000 }, () => {
   it("reads the elements without an iteration", async () => {
     const source = program(
-      "function pair(i) { return [i, i + 1]; } function sum([a, b]) { return a + b; } function result() { const [a, b] = pair(3); return sum([a, b]); }",
-    );
+      // `last` keeps what is made: `test` is so small without it that its callers take it in (#10696).
+      "var last; function pair(i) { return (last = [i, i + 1]); } function sum([a, b]) { return a + b; } function result() { const [a, b] = pair(3); return sum([a, b]); }",
+    ).replace("new P(1, 2)", "(last = new P(1, 2))");
     const { answer, text } = await answerAndTextOf(source, "test"); // `result` and `sum` run in its body
     expect(answer).toBe(engineAnswerOf(source));
     expect(text).toContain("array.get");

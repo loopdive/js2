@@ -19,6 +19,17 @@ function encoded(bytes, encoding) {
 
 const failure = (error, code) => Object.assign(error, { code });
 
+/** An error as OpenSSL's: `number` is its own in hexadecimal digits, `prefix` what Node's code has for its library. */
+function opensslFailure(number, library, reason, prefix = "") {
+  const error = new Error(`error:${number}:${library}::${reason}`);
+  const code = `ERR_OSSL_${prefix}${reason.toUpperCase().replaceAll(" ", "_")}`;
+  return failure(Object.assign(error, { library, reason }), code);
+}
+
+/** OpenSSL's refusal of a key that cannot do what is asked. */
+const notForKeys = () =>
+  opensslFailure("03000096", "digital envelope routines", "operation not supported for this keytype", "EVP_");
+
 /** Throws that js2 lacks `name`. */
 function lacking(name) {
   const holder = {};
@@ -26,4 +37,4 @@ function lacking(name) {
   holder[name]();
 }
 
-module.exports = { bytesOf, encoded, failure, lacking };
+module.exports = { bytesOf, encoded, failure, lacking, notForKeys, opensslFailure };
