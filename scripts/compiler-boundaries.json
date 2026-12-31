@@ -7722,6 +7722,14 @@
       "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
     },
     {
+      "path": "src/test262/kept-analysis.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: the analysis of a graph for a later try of the compile."
+    },
+    {
       "path": "src/test262/prepared-inlined-evals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

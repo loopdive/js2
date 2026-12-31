@@ -50,7 +50,7 @@ import { missesLibraryName } from "../compiler/realm-library-supply.js";
 import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
 import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
-import { defineText, type FileOrigin, type FileOrigins, type Locate, placeToThrow, userPlace } from "./edited-text.js";
+import { defineText, type FileOrigin, type FileOrigins, type Locate, locateIn, placeToThrow } from "./edited-text.js";
 import { withPythonModules } from "../compiler/python-modules.js";
 import { isPythonFile } from "../compiler/python-files.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
@@ -487,7 +487,7 @@ async function prepareForIr(
   rejectRemovedOptions(options);
   const { program: provided, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, origins } = definedProgram(provided.files, options.define);
-  const undefine: Locate = (row) => userPlace([origins], row);
+  const undefine = locateIn([origins]);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
   const lackRows = (lacks: readonly Lack[]): CompileError[] =>
     lacks.map((lack) => ({
@@ -783,7 +783,7 @@ export { storeCommandGraph } from "./watched-command.js";
 export type CommandPreparation = typeof prepareForIr;
 const prepareCommand = watchedPreparation(prepareForIr, (files) => {
   const { origins } = definedProgram(files, undefined);
-  return (row) => userPlace([origins], row);
+  return locateIn([origins]);
 });
 
 /**
@@ -804,7 +804,7 @@ async function compileOne(
   const { javaScript, entry, forms, undefine, texts, hostProgram } = plan;
   const engine = texts?.engine;
   let hasEngine = false;
-  const locate: Locate = (row) => userPlace(forms, row);
+  const locate = locateIn(forms);
   const wholeProgram = (waits = plan.exportsJobs): ProgramFiles => ({
     files: { ...javaScript.files, [entry]: javaScript.files[entry]! + (waits ? JOBS_EXPORTS : "") },
     entry,
