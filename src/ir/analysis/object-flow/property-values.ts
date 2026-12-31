@@ -22,6 +22,8 @@ export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name
 
 /** The key is the private name of a class, which only its own code can spell. */
 export const isPrivate = (key: Key): boolean => typeof key === "string" && key.startsWith("#");
+/** Whether an ordinary key can be that of a slot: no index, nor `__proto__`, nor (#9530) one that a private name has. */
+export const canNameSlot = (key: string): boolean => key !== "__proto__" && !isIndexName(key) && !isPrivate(key);
 /** Whether code that spells `key` can mean the property `name`. */
 export function spells(key: Key, name: string): boolean {
   if (typeof key === "string") return key === name;

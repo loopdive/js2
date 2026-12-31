@@ -186,21 +186,23 @@ export function sealedCallLowering(
       return self && self === access?.expression ? receiver : self && source.value(self);
     };
     const self = selfOf(known.self);
-    const { parameters } = bodies.get(known.targets[0]!.callable)!.signature;
+    const [first, ...others] = known.targets;
+    const parameters = first && bodies.get(first.callable)!.signature.parameters;
     const given =
       known.args === "own"
         ? own!.parameters
         : known.args.map((arg, index) => {
-            const storage = parameters[index];
+            const storage = parameters?.[index];
             return storage?.kind === "numbers" ? source.numbers(arg, storage.type) : source.value(arg);
           });
-    const run = ({ callable }: SealedTarget): IrValueId => {
-      const result = runBody(builder, bodies.get(callable)!, self, given);
+    const run = (target: SealedTarget | undefined): IrValueId => {
+      const result = target
+        ? runBody(builder, bodies.get(target.callable)!, self, given)
+        : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
       if (known.after) runBody(builder, bodies.get(known.after)!, self, []);
       return result;
     };
-    const [first, ...others] = known.targets;
-    if (others.length === 0 && lacksMethod === "never") return run(first!);
+    if (others.length === 0 && lacksMethod === "never") return run(first);
     const result = commonStorage(known.targets.map(({ callable }) => bodies.get(callable)!.signature.result));
     const throwAbsent = () => intoContent(builder, source.throwNotCallable(), result);
     const from = (index: number): IrValueId => {

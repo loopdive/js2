@@ -11,7 +11,14 @@ const index = JSON.parse(readFileSync(resolve(DEMO, "index.json"), "utf8"));
 const start = (build: string): Promise<(name: string, ...numbers: number[]) => number> =>
   startBuild(build, index, async (file: string) => readFileSync(resolve(DEMO, "builds", file)));
 
-const HELD = { paidAccount: 42, visitorIsAdmin: 0, priceAfterwards: 20, reachesNetwork: 0, reportedTotal: 500501 };
+const HELD = {
+  paidAccount: 42,
+  visitorIsAdmin: 0,
+  priceAfterwards: 20,
+  reachesNetwork: 0,
+  reportedHugeTotal: -1,
+  reportedTotal: 500501,
+};
 
 describe("#9505 module sandbox", { timeout: 120_000 }, () => {
   it("was built from the sources that the page shows", () => {
@@ -22,8 +29,7 @@ describe("#9505 module sandbox", { timeout: 120_000 }, () => {
   it.each([
     ["separate", HELD],
     ["joined", HELD],
-    // The app and the package share the order.
-    ["merged", { ...HELD, priceAfterwards: 0 }],
+    ["merged", HELD],
   ])("%s: what the package can do", async (build, expected) => {
     const seen: Record<string, number> = {};
     for (const name of Object.keys(expected)) seen[name] = (await start(build))(name);
@@ -34,6 +40,18 @@ describe("#9505 module sandbox", { timeout: 120_000 }, () => {
   it("shows a loop without a call", () => {
     expect(index.loop).toContain("f64.load");
     expect(index.loop).not.toContain("(call");
+  });
+
+  it("reads every kind of accessor in the module that it has times of", async () => {
+    const { file, times } = index.accessors;
+    const binary = readFileSync(resolve(DEMO, "builds", file));
+    const { exports } = (await WebAssembly.instantiate(binary)).instance;
+    const reader = await import("../website/public/demos/module-sandbox/accessors/reader.js");
+    expect(Object.keys(times)).toEqual(Object.keys(reader));
+    for (const loop of Object.keys(times)) {
+      const sums = [exports, reader].map((functions) => (functions[loop] as (rounds: number) => number)(2));
+      expect(sums, loop).toEqual([1001000, 1001000]);
+    }
   });
 
   it("lists for each separate module what its source imports, and no more", async () => {

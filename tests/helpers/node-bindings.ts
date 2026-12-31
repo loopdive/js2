@@ -48,7 +48,9 @@ export function nodeBindings() {
         throw new Error(`absent ${name}`);
       };
   };
-  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding };
+  /** Those that a program holds only where it needs them. */
+  const loadedBindings: Record<string, { exports: unknown }> = {};
+  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding, loadedBindings };
   const requireBuiltin = Object.assign((id: string) => modules[id], { library });
   function internalBinding(name: string): any {
     if (name in loaded) return loaded[name];

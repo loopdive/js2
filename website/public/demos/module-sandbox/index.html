@@ -39,8 +39,11 @@
           <code>payments.js</code>
           keeps its data to itself and offers accessors.
           <code>report.js</code>
-          is the package: it adds up the payments, and it tries to do harm. All builds below come from these three
-          files.
+          is the package: it adds up the payments, and it tries to do harm. All builds below come from these files. The
+          contract says what the app accepts from the package. It is a declaration file, the form in which TypeScript
+          describes a package, and after
+          <code>@ensures</code>
+          it says what else must hold. JavaScript ignores it.
         </p>
         <div id="program">Loading the program …</div>
       </section>
@@ -85,6 +88,20 @@
           has no way to write there: its source cannot name the array, and an accessor only reads.
         </p>
         <div id="loop"></div>
+        <p>
+          The same holds for lists and for classes. The table shows four loops over 1,000 amounts that another file
+          keeps to itself. An element of a list costs more than one of a typed array, because the list can grow and can
+          hold other values than numbers. Only an index outside the list still leads to a call. Cold is the time from
+          the program in memory to the first sum, for a module with all four loops.
+        </p>
+        <div id="accessors"></div>
+        <p>
+          The program:
+          <a href="./accessors/store.js">store.js</a>
+          keeps the amounts, and
+          <a href="./accessors/reader.js">reader.js</a>
+          reads them.
+        </p>
       </section>
 
       <section>
@@ -95,8 +112,13 @@
             not protect against side channels of the processor, such as Spectre.
           </li>
           <li>
-            In no build can the app tell a wrong result from a right one, or stop a package that never returns. Here the
-            page stops it, by ending the worker that it runs in.
+            A contract bounds a lie, and does not find the truth. In the WebAssembly builds the app refuses a total that
+            no payments could give, and believes one that is too high by one. To notice that, it would have to add up
+            the payments itself.
+          </li>
+          <li>
+            In no build can the app stop a package that never returns. Here the page stops it, by ending the worker that
+            it runs in.
           </li>
           <li>
             Boxes hold even if the compiler makes a mistake in one of them: a check of the finished module proves that
@@ -104,12 +126,13 @@
             module has one memory, so it depends on the compiler.
           </li>
           <li>
-            In the merged module the app and the package share the objects that they hand each other. Between boxes only
-            copies of plain data cross, and no functions or instances of classes.
+            In the merged module the app and the package share an object as long as neither changes one of the other. If
+            the compiler finds such a change, it copies the object where it is handed over, unless the giver does not
+            use it again. Between boxes only copies of plain data cross, and no functions or instances of classes.
           </li>
           <li>
-            The compiler does not put every accessor into the caller yet. Functions that return a number do well. A
-            getter of a class is still a call.
+            The compiler does not put every accessor into the caller. A function with default parameters, for example,
+            is still a call.
           </li>
         </ul>
         <p>
