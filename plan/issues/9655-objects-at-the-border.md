@@ -4,8 +4,8 @@ title: "No box changes an object of another in one memory: share, hand over or c
 status: done
 sprint: current
 created: 2026-12-26
-updated: 2026-12-26
-completed: 2026-12-26
+updated: 2026-12-31
+completed: 2026-12-31
 priority: medium
 horizon: m
 feasibility: medium
@@ -48,7 +48,11 @@ Acceptance:
 ## Result
 
 `tests/issue-9655-objects-at-the-border.test.ts`. The merged build of `/demos/module-sandbox/` holds against
-"Change an object it was given".
+"Change an object it was given", at 1.77 µs warm for 1,000 payments against 2.14 µs before
+(`website/public/demos/module-sandbox/index.json`, 2026-12-31).
+
+The analysis on main knows typed arrays as objects since #9765, so an array whose memory a package takes with a view
+of its own, and what `yield*` gives, are copied. A buffer or a `DataView` that crosses itself is still refused.
 
 Two reviews with fresh context tried about 1,000 programs. What they found is closed: an object that a box keeps in data
 of unknown shape and takes out again by copying, inheriting or iterating; a place that makes objects of different
