@@ -4,7 +4,7 @@
  * tables of the binder say which declaration a name means (`binder-names.ts`) and what a module exports
  * (`module-symbols.ts`). What a value is, js2's own flow says (#9554); where it finds no single type, the value is `any`.
  */
-import type { FoundTypes } from "../shared/found-types.js";
+import type { ForgetsTypes, FoundTypes } from "../shared/found-types.js";
 import { isPlainAssignmentTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { ANY_MEANING } from "./binder-names.js";
@@ -28,7 +28,11 @@ import { isDeclared, newSymbol, symbolOf } from "./symbols.js";
 import { valueTypes } from "./value-types.js";
 
 /** The flow over a file of the program with this `entry`. It runs at the first question about the file. */
-export type FindTypes = (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) => FoundTypes;
+export interface FindTypes {
+  (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile): FoundTypes;
+  /** Lets go of what several files share. */
+  readonly forget?: () => void;
+}
 
 const { SymbolFlags, TypeFlags } = ts;
 /** The interfaces with the members of the primitive types. */
@@ -80,7 +84,7 @@ export function ownChecker(
   program: NamedFiles,
   entry: ts.SourceFile,
   findTypes?: FindTypes,
-): ts.TypeChecker & OpenMembers {
+): ts.TypeChecker & OpenMembers & ForgetsTypes {
   const { names, modules, library, aliased, aliasedAt, symbolAt, calleeOf } = ownSymbols(program, (...asked) =>
     foundMember(...asked),
   );
@@ -177,6 +181,10 @@ export function ownChecker(
   };
   const leavesMemberOpen: OpenMembers["leavesMemberOpen"] = (node, key) =>
     !types || flowOf(node).membersOf(skipOuterExpressions(node.expression), key) === undefined;
-  const checker = Object.assign(answers as ts.TypeChecker, { leavesMemberOpen });
+  const forgetTypes = (): void => {
+    found.clear();
+    findTypes?.forget?.();
+  };
+  const checker = Object.assign(answers as ts.TypeChecker, { leavesMemberOpen, forgetTypes });
   return checker;
 }

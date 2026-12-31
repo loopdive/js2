@@ -137,3 +137,13 @@ export function perPart<N extends ts.Node, T>(
 
 /** The sources of the other parts, which startup runs before the program's. */
 export const sourcesOfLibraries = (sources: Sources): Sources => programParts(sources).slice(1).flat();
+
+/** From how many characters on a second look at a program costs so much time, or the first one so much memory, that it counts. */
+const LARGE_PROGRAM = 250_000;
+
+/** Whether the program's own files are long together. */
+export const isLargeProgram = (sourceFiles: readonly ts.SourceFile[]): boolean =>
+  ownSources(sourceFiles).reduce(
+    (sum, { isDeclarationFile, text }) => sum + (isDeclarationFile ? 0 : text.length),
+    0,
+  ) >= LARGE_PROGRAM;

@@ -6,7 +6,7 @@ import { ownChecker } from "../checker/own-checker.js";
 import type { AnalyzeOptions } from "../checker/index.js";
 import { GivenUp } from "../ir/analysis/object-flow/given-up.js";
 import { type KnownTypes, knownTypesInTime } from "../ir/analysis/object-flow/known-types.js";
-import { programTypes } from "../ir/analysis/object-flow/whole-program.js";
+import { forgetProgramTypes, programTypes } from "../ir/analysis/object-flow/whole-program.js";
 import { declaredFlow, foundTypes, moduleTypes } from "../ir/functions/found-types.js";
 import { createModuleExports } from "../ir/modules/module-export-resolution.js";
 import { type ProgramGoal, provenTypes } from "../ir/functions/proven-types.js";
@@ -24,7 +24,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
   const goal = { ...program, isScript: program.isScript || undefined };
   const { mostCalls } = givenUp;
   // One analysis of a program asks for the proven types first.
-  let forProgram = programFlow([], goal, givenUp);
+  let analyzed: readonly ts.SourceFile[] = [];
+  let forProgram = programFlow(analyzed, goal, givenUp);
   const flows = new Map<ts.SourceFile, KnownTypes | undefined>();
   const flowForProofs: typeof knownTypesInTime = (source, checker, assumptions) => {
     const types = givenUp.unless("file alone", [source], () =>
@@ -32,6 +33,10 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
     );
     flows.set(source, types);
     return types;
+  };
+  const startOver = (): void => {
+    flows.clear();
+    forProgram = programFlow(analyzed, goal, givenUp);
   };
   return {
     // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
@@ -45,8 +50,8 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
     },
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (program, sources, entry) => {
-      flows.clear();
-      forProgram = programFlow(sources, goal, givenUp);
+      analyzed = sources;
+      startOver();
       const numeric = watchedProgram && !goal.isScript && !goal.sharesRealm && !goal.guardsKeys && !goal.globalNames;
       const previous = numeric && previousNumberDeclarations(sources, entry);
       if (previous) return previous;
@@ -56,8 +61,16 @@ export function standaloneSourceAnalysis(program: ProgramGoal = {}, givenUp = ne
     },
     // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference. Like that, the flow takes
     // the built-ins for unchanged, also where another module could change them.
-    findTypes: (source, checker, entry) =>
-      flows.has(source) ? foundTypes(flows.get(source), checker) : forProgram(source, checker, entry),
+    findTypes: Object.assign(
+      (source: ts.SourceFile, checker: ts.TypeChecker, entry: ts.SourceFile) =>
+        flows.has(source) ? foundTypes(flows.get(source), checker) : forProgram(source, checker, entry),
+      {
+        forget: () => {
+          forgetProgramTypes(analyzed);
+          startOver();
+        },
+      },
+    ),
     // (#9018) So a program with a wrong type does what its JavaScript does.
     typesAreHints: true,
     // (#8467) A standalone realm has no host's globals, so its program's checker sees none.

@@ -58,6 +58,9 @@ interface Run {
 /** The last run for each entry. */
 const runs = new WeakMap<ts.SourceFile, Run>();
 
+/** (#10704) Lets go of the last run for each of `files`. */
+export const forgetProgramTypes = (files: readonly ts.SourceFile[]): void => files.forEach((file) => runs.delete(file));
+
 /**
  * What is known of `program`; undefined where neither a layout nor a shorter program can come of it, or nothing is
  * known.
