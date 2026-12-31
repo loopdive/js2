@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The methods of Python's own types. */
+import { CASE_METHODS, PREDICATES, mapCase, testText } from "../unicode.js";
 import { refuse } from "../diagnostics.js";
 import { RANDOM_MODULE } from "../library.js";
 import type { Node } from "../syntax.js";
 import type { ByteArray } from "./buffers.js";
+import { BYTE_PARTS } from "./byte-parts.js";
+import { BYTE_SEARCH } from "./byte-methods.js";
+import { TRANSLATE } from "./byte-codecs.js";
+import { BYTE_ASCII } from "./byte-ascii.js";
 import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-methods.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
@@ -15,7 +20,8 @@ import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "
 import { comparison, isKnownTrue, negation, truth } from "./operators.js";
 import { accepts, checkArguments, type MethodOf, type Signature, takes } from "./signatures.js";
 import { textMethod } from "./text-methods.js";
-import { filled, joined, percentFormatted } from "./text.js";
+import { percentFormatted } from "./percent.js";
+import { filled, joined } from "./text.js";
 import {
   type Arguments,
   Cells,
@@ -61,8 +67,24 @@ function textCodec(method: "encode" | "decode"): Signature<MethodOf<Value>> {
 }
 
 const TEXT: TextMethods = {
+  ...Object.fromEntries(
+    CASE_METHODS.map((name) => [
+      name,
+      takes<MethodOf<Extract<Value, { kind: "str" }>>>(0, (_, { value }) => str(mapCase(value, name))),
+    ]),
+  ),
+  ...Object.fromEntries(
+    PREDICATES.map((name) => [
+      name,
+      takes<MethodOf<Extract<Value, { kind: "str" }>>>(0, (_, { value }) => bool(testText(value, name))),
+    ]),
+  ),
+  isascii: takes(0, (_, { value }) => bool(!/[\x80-\uffff]/.test(value))),
   encode: textCodec("encode"),
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
+  format_map: takes(1, (run, { value }, [mapping], at, keywords) =>
+    filled(run, value, { values: [], keywords }, at, (name) => itemOf(run, mapping!, str(name), at)),
+  ),
   format: takes(
     [0, Infinity],
     (run, { value }, args, at, keywords) => filled(run, value, { values: args, keywords }, at),
@@ -89,8 +111,6 @@ const TEXT: TextMethods = {
 const PLAIN_TEXT: TextMethods = {
   endswith: takes(1, (_, { value }, [end], at) => bool(value.endsWith(text(end, at)))),
   startswith: takes(1, (_, { value }, [start], at) => bool(value.startsWith(text(start, at)))),
-  lower: takes(0, (_, { value }) => str(value.toLowerCase())),
-  upper: takes(0, (_, { value }) => str(value.toUpperCase())),
   strip: takes(0, (_, { value }) => str(value.replace(EDGES, ""))),
   replace: takes(2, (_, { value }, [old, next], at) => str(value.replaceAll(text(old, at), () => text(next, at)))),
   split: takes([0, 1], (_, { value }, [separator], at) => {
@@ -132,6 +152,12 @@ const DICT: typeof TABLE = {
     const [isThere, value] = [hasKey(run, self, key!, at), () => itemOf(run, self, key!, at)];
     return chosen(run, isThere, value, () => otherwise, at);
   }),
+  popitem: takes(0, (run, self, _, at) => {
+    const entry = self.entries().at(-1);
+    if (!entry) return raise("KeyError", "popitem(): dictionary is empty", at);
+    run.heap.delete(self.cells, keyName(entry[0], at));
+    return tuple([...entry]);
+  }),
   pop: takes([1, 2], (run, { cells }, [key, otherwise], at) => {
     const name = keyName(key!, at);
     const found = cells.get(name) ?? otherwise ?? missingKey(run, key!, at);
@@ -171,7 +197,12 @@ const ORDERED: typeof DICT = {
 
 function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
   if (self.attributes?.size) refuse("a copy of an OrderedDict with attributes is not supported", at);
-  const made = new DictObject(self.kind, undefined, self.attributes && new Cells());
+  const made = new DictObject(
+    self.kind,
+    undefined,
+    self.attributes && new Cells(),
+    self.factory && new Cells(self.factory),
+  );
   for (const [key, value] of self.entries()) enter(made, key, value, at, run.heap);
   return made;
 }
@@ -179,8 +210,9 @@ function copyOf(run: Evaluator, self: DictObject, at: Node): DictObject {
 function drop(run: Evaluator, set: DictObject, value: Value, at: Node, required: boolean): Value {
   const name = memberName(value, at);
   if (!set.cells.has(name)) return required ? missingKey(run, value, at) : NONE;
-  // The table of a set has eight places at least.
-  if (value.kind !== "int" || value.value < 0 || value.value > 7) set.hadLarge = true;
+  // A set has at least eight slots. Remember the strongest restriction seen.
+  if (value.kind === "int" && value.value >= 0 && value.value < 8) set.deletedKey ??= "small";
+  else set.deletedKey = "other";
   run.heap.delete(set.cells, name);
   return NONE;
 }
@@ -202,32 +234,49 @@ const SET: typeof TABLE = {
   remove: takes(1, (run, self, [value], at) => drop(run, self, value!, at, true)),
 };
 
-const INT: Readonly<Record<string, Signature<MethodOf<Scalar>>>> = {
+type Integer = Scalar | Extract<Value, { kind: "wide" }>;
+const INT: Readonly<Record<string, Signature<MethodOf<Integer>>>> = {
+  is_integer: takes(0, () => bool(true)),
+  bit_count: takes(0, (_, self, __, at) => {
+    if (self.kind === "dynamic") return refuse("bit_count() needs a known integer", at);
+    let count = 0;
+    for (const bit of BigInt(self.value).toString(2)) if (bit === "1") count++;
+    return int(count);
+  }),
+  __index__: takes(0, (_, self) => self),
   bit_length: takes(0, ({ residual }, self) =>
     self.kind === "dynamic"
       ? residual.hold("int", residual.callIn(RANDOM_MODULE, "bit_length", [residual.of(self)]))
-      : int(Number(self.value) && BigInt(Math.abs(Number(self.value))).toString(2).length),
+      : int(self.value ? BigInt(self.value).toString(2).replace(/^-/, "").length : 0),
   ),
 };
 
 const BYTES: Readonly<Record<string, Signature<MethodOf<ByteArray | Extract<Value, { kind: "bytes" }>>>>> = {
   decode: textCodec("decode"),
-  startswith: takes(1, (_, self, [prefix], at) =>
-    prefix?.kind === "bytes" || prefix?.kind === "bytearray"
-      ? bool(self.value.startsWith(prefix.value))
-      : refuse("bytes.startswith needs a bytes prefix here", at),
-  ),
+  ...BYTE_ASCII,
+  translate: TRANSLATE,
+  ...BYTE_SEARCH,
+  ...BYTE_PARTS,
   hex: HEX_METHOD,
   join: JOIN_METHOD,
 };
 
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
+  bool: {
+    ...INT,
+    __index__: takes<MethodOf<Extract<Value, { kind: "bool" }>>>(0, (_, self) => int(Number(self.value))),
+  },
   bytes: BYTES,
   bytearray: { ...BYTES, ...ARRAY_METHODS },
   memoryview: VIEW_METHODS,
   str: { ...TEXT, ...PLAIN_TEXT },
-  list: LIST_METHODS,
-  tuple: { count: COUNT, index: INDEX },
+  // Sequence methods also depend on item lookup. Read their bindings after module initialization.
+  get list() {
+    return LIST_METHODS;
+  },
+  get tuple() {
+    return { count: COUNT, index: INDEX };
+  },
   iterator: { __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)) },
   dict: DICT,
   set: SET,
@@ -240,6 +289,29 @@ const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>
 function methodsOf(self: Value): Readonly<Record<string, Signature<MethodOf<never>>>> | undefined {
   if (typeName(self) === "int") return INT;
   return self.kind === "dict" && self.attributes ? { ...DICT, ...ORDERED } : METHODS[self.kind];
+}
+
+/** A descriptor fetched through the type takes its receiver explicitly. */
+export function unboundMethod(run: Evaluator, type: "list" | "bytes" | "bytearray", name: string): Value | undefined {
+  const methods = METHODS[type]!;
+  if (!Object.hasOwn(methods, name)) return;
+  const signature = methods[name] as Signature<MethodOf<Value>>;
+  return {
+    kind: "builtin",
+    name,
+    call: ({ values: [self, ...args], keywords }, at) => {
+      if (!self) return raise("TypeError", "unbound method " + type + "." + name + "() needs an argument", at);
+      const target = self.kind === "instance" ? (self.sequenceValue ?? self.container) : self;
+      if (target?.kind !== type)
+        return raise(
+          "TypeError",
+          "descriptor '" + name + "' for '" + type + "' objects doesn't apply to a '" + typeName(self) + "' object",
+          at,
+        );
+      checkArguments(name, signature, { values: args, keywords }, at);
+      return signature.call(run, target, args, at, keywords);
+    },
+  };
 }
 
 export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Value | undefined {

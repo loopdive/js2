@@ -12,6 +12,8 @@ import {
   DictCells,
   type Dynamic,
   Instance,
+  component,
+  isComplex,
   isSame,
   isScalar,
   type LaterList,
@@ -50,6 +52,13 @@ export class Joiner {
     }
     if (isSame(left, right)) return left;
     if (isScalar(left) && isScalar(right) && typeName(left) === typeName(right)) return this.variable(left, right);
+    if (isComplex(left) && isComplex(right)) {
+      const part = (key: "real" | "imag") => this.join(component(left, key), component(right, key), what, at) as Scalar;
+      const real = part("real"),
+        imag = part("imag");
+      if (left.kind === "later complex" && isSame(real, left.real) && isSame(imag, left.imag)) return left;
+      return { kind: "later complex", real, imag };
+    }
     if (left.kind === "tuple" && right.kind === "tuple" && left.items.length === right.items.length)
       return { ...left, items: left.items.map((item, index) => this.join(item, right.items[index]!, what, at)) };
     if (left.kind === "instance" && right.kind === "instance" && left.type === right.type && left.type.isValue) {

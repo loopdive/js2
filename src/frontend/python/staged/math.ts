@@ -2,26 +2,28 @@
 /** Python's `math` for evaluated programs: calculated now where the numbers are known, else by the typed frontend's. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
+import { asFloat } from "./wide-integers.js";
 import { toInteger } from "./arithmetic.js";
-import { bind, type Call, number } from "./builtins.js";
+import { numericMethod } from "./number-conversions.js";
+import { bind, type Call } from "./builtins.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { membersOf } from "./iteration.js";
 import { operated } from "./operators.js";
 import { calledLater } from "./scalars.js";
 import { type Signature, takes } from "./signatures.js";
-import { bool, float, int, isConstant, type ScalarType, type Value } from "./values.js";
+import { bool, float, int, isNumber, isConstant, type ScalarType, type Value } from "./values.js";
 
 /** `now`: the result for known numbers. */
 const calculation = (
   name: string,
   type: ScalarType,
-  most: 1 | 2,
+  count: 1 | 2 | readonly [1, 1 | 2],
   now: (values: readonly number[], at: Node) => Value,
 ): Signature<Call> =>
-  takes([1, most], (run, args, at) => {
+  takes(count, (run, args, at) => {
     // An object can stand for a number.
-    const given = args.map((value) => number(`math.${name}()`, run.special(value, "__float__", [], at) ?? value, at));
+    const given = args.map((value) => argument(run, value, at));
     if (given.every(isConstant))
       return now(
         given.map((each) => Number((each as { value: unknown }).value)),
@@ -39,7 +41,7 @@ const real = (
   holds: (value: number) => boolean = Number.isFinite,
   most: 1 | 2 = 1,
 ): Signature<Call> =>
-  calculation(name, "float", most, (values, at) => {
+  calculation(name, "float", [1, most] as const, (values, at) => {
     if (!values.every((value) => holds(value) || Number.isNaN(value))) return raise("ValueError", DOMAIN, at);
     const [result, by] = values.map(compute);
     if (values.every(Number.isFinite) && !Number.isFinite(result))
@@ -53,6 +55,29 @@ const whole = (name: string, cut: (value: number) => number): Signature<Call> =>
 
 const isPositive = (value: number): boolean => value > 0;
 
+function argument(run: Evaluator, v: Value, at: Node) {
+  const x = numericMethod(run, v, "__float__", at) ?? numericMethod(run, v, "__index__", at) ?? v;
+  if (x.kind === "wide") return asFloat(x.value, at);
+  if (isNumber(x)) return x;
+  return raise("TypeError", "must be real number", at);
+}
+
+// Scale towards the desired binade in exact powers of two. Only the last multiplication may round.
+function ldexp(x: number, n: number, at: Node): Value {
+  if (!Number.isFinite(x) || x === 0) return float(x);
+  n = Math.max(-2200, Math.min(n, 2200));
+  while (n > 1023) {
+    x *= 2 ** 1023;
+    n -= 1023;
+  }
+  while (n < -1022) {
+    x *= 2 ** -1022;
+    n += 1022;
+  }
+  const y = x * 2 ** n;
+  return Number.isFinite(y) ? float(y) : raise("OverflowError", "math range error", at);
+}
+
 const MATH: Readonly<Record<string, Signature<Call>>> = {
   acos: real("acos", Math.acos, (value) => Math.abs(value) <= 1),
   ceil: whole("ceil", Math.ceil),
@@ -61,6 +86,26 @@ const MATH: Readonly<Record<string, Signature<Call>>> = {
   fabs: real("fabs", Math.abs, () => true),
   floor: whole("floor", Math.floor),
   isfinite: calculation("isfinite", "bool", 1, ([value]) => bool(Number.isFinite(value))),
+  isnan: calculation("isnan", "bool", 1, ([x]) => bool(Number.isNaN(x))),
+  isinf: calculation("isinf", "bool", 1, ([x]) => bool(Math.abs(x!) === Infinity)),
+  copysign: calculation("copysign", "float", 2, ([a, b]) => {
+    const x = Math.abs(a!),
+      y = b!;
+    if (Number.isNaN(y)) {
+      const bits = new DataView(new ArrayBuffer(8));
+      bits.setFloat64(0, y);
+      return float(bits.getInt8(0) < 0 ? -x : x);
+    }
+    return float(y < 0 || Object.is(y, -0) ? -x : x);
+  }),
+  ldexp: takes(2, (run, [a, b], at) => {
+    const v = argument(run, a!, at);
+    if (v.kind === "dynamic") return refuse("math function needs a known number", at);
+    const x = Number(v.value);
+    if (b?.kind !== "int" && b?.kind !== "bool" && b?.kind !== "wide")
+      return raise("TypeError", "Expected an int as second argument to ldexp.", at);
+    return ldexp(x, Number(b.value), at);
+  }),
   lgamma: takes(1, (_, __, at) => refuse("math.lgamma is not supported", at)),
   log: real("log", Math.log, isPositive, 2),
   log2: real("log2", Math.log2, isPositive),
