@@ -3,6 +3,7 @@
 import { refuse } from "../diagnostics.js";
 import { NUMBER_METHODS, numberCallError, numberResultError } from "../number-calls.js";
 import type { Node } from "../syntax.js";
+import { asFloat } from "./wide-integers.js";
 import { toInteger } from "./arithmetic.js";
 import { isBuffer, snapshot } from "./buffers.js";
 import type { Call } from "./builtins.js";
@@ -32,11 +33,11 @@ function parseNumber(run: Evaluator, at: Node, text: Value, base?: Value): Value
   return run.call(method, positional(...args), at);
 }
 
-function numericMethod(run: Evaluator, value: Value, name: string, at: Node): Value | undefined {
+export function numericMethod(run: Evaluator, value: Value, name: string, at: Node): Value | undefined {
   const result = run.special(value, name, [], at);
   if (!result) return undefined;
   const wanted = NUMBER_METHODS.get(name)!;
-  if (isScalar(result) && typeName(result) === wanted) return result;
+  if ((isScalar(result) || result.kind === "wide") && typeName(result) === wanted) return result;
   if (wanted === "int" && result.kind === "bool") return int(Number(result.value));
   if (wanted === "int" && result.kind === "dynamic" && result.type === "bool")
     return calledLater(run.residual, "int", "int", [result]);
@@ -49,7 +50,7 @@ function withBase(run: Evaluator, value: Value, base: Value, at: Node): Value {
     if (isScalar(value) && typeName(value) === "str") return calledLater(run.residual, "int", "int", [value, index]);
     return refuse("int() needs a known base here", at);
   }
-  if (index.kind !== "int" && index.kind !== "bool")
+  if (index.kind !== "int" && index.kind !== "bool" && index.kind !== "wide")
     return raise("TypeError", `'${typeName(index)}' object cannot be interpreted as an integer`, at);
   const radix = Number(index.value);
   if (radix !== 0 && (radix < 2 || radix > 36))
@@ -68,12 +69,14 @@ function convert(run: Evaluator, name: Kind, value: Value, at: Node): Value {
   if (result) return result;
   const given = numericMethod(run, value, "__index__", at) ?? value;
   if (given.kind === "dynamic") return given.type === name ? given : calledLater(run.residual, name, name, [given]);
+  if (given.kind === "wide") return name === "int" ? given : asFloat(given.value, at);
   if (isNumber(given))
     return name === "int" ? toInteger(Number(given.value), Math.trunc, at) : float(Number(given.value));
   const types = name === "int" ? "a string, a bytes-like object or a real number" : "a string or a real number";
   return raise("TypeError", `${name}() argument must be ${types}, not '${typeName(given)}'`, at);
 }
 
+import { asNumber } from "./split-integers.js";
 export function conversion(name: Kind): Signature<Call> {
   return takes<Call>(
     [0, Infinity],
@@ -83,6 +86,7 @@ export function conversion(name: Kind): Signature<Call> {
       const [value, second] = args;
       if (!value) return name === "int" ? int(0) : float(0);
       const base = second ?? keywords.get("base");
+      if (value.kind === "split integer" && !base) return name === "int" ? value : asNumber(run.residual, value, at);
       return base ? withBase(run, value, base, at) : convert(run, name, value, at);
     },
     "**",
