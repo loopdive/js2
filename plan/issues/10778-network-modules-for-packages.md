@@ -29,6 +29,7 @@ only asks `WebSocketServer.shouldHandle`, which opens no connection. js2 has `ht
   `domain` and `node:test`, which rest on the process of a command. Nothing else is needed: without a system the binding
   `tcp_wrap.js` connects the sockets of the program with each other.
 - `ws` in `tests/dogfood/popular/operations.mjs` gets `privateNodeSpec`, as `glob` and `postcss` have it.
+- The npm page gives ws 30 instead of 15 minutes per driver (`scripts/lib/npm-compat-limits.mjs`).
 - `tests/issue-9576-node-net-http-wasi.test.ts` states which module loads for which program.
 
 A program for a page (no `platform`) still cannot load them.
@@ -40,9 +41,11 @@ A program for a page (no `platform`) still cannot load them.
 
 ## Result
 
-Measured on 2026-12-31 on four cores, before the merge of main:
+Measured on 2026-12-31 on four cores:
 
 - ws alone, all passes: compiled in 419 s, 19.0 MB; `/ws`, `/ws?a=3` and `/other` give 1, 1, 0 as in Node.
+- The dynamic driver of the npm page: measured, 2.08 µs per call against 0.17 µs in Node. The report took 12 min 46 s,
+  other work beside it at first. The linear lane stops with a compile error, as for the other packages with Node's modules.
 - A standalone program with a `net` server and a client of its own (`prefer: "quick-build"`, 78 s, 9.2 MB) exchanges
   `ping` and `pong` and closes both.
 
