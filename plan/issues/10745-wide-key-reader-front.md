@@ -1,7 +1,7 @@
 ---
 id: 10745
 title: Literal reads of a wide record answer in a front that LLVM can copy to the site
-status: in-progress
+status: blocked
 sprint: current
 created: 2026-12-31
 updated: 2026-12-31
@@ -53,4 +53,23 @@ at the site, and each later part that gives more objects a shape sends more read
 
 ## Result
 
-To be filled in with the measurements.
+Built on branch `claude/wide-key-front` (cd5a873151), measured 2026-12-31, **not opened as a PR: it does not pay yet.**
+
+Same benchmark, main 37fa9d6b47 against the branch, each compiled in full (B's field ranking), clang 18.1.3 `-O3
+-march=x86-64-v3`, Valgrind, start plus two calls:
+
+| | instructions | reader calls | program size |
+| --- | --- | --- | --- |
+| main | 1,435.9 M | 1.48 M, 36 instructions each | 158.5 MB |
+| branch, front offered to units (bodies up to 2,560 bytes, free up to 2,304) | 1,438.6 M | 0.42 M front calls left, 1.16 M table reader | 166.3 MB |
+
+The front is 2,108 bytes of LLVM text, as tight as written by hand, but above today's limits of
+`unit-imports.ts` (2,048 offered, 1,536 free), so the limits were raised for the measurement.
+
+Why no gain: on today's main only 21.5 % of the reader's calls are a wide record with the key in its last row
+(census of 1.48 M calls: 8.0 % the row before, 4.9 % another row, 5.5 % a record without a shape, 40 % ordinary
+objects, of which 21 % with 17 to 64 properties, 16.7 % arrays, 3.2 % no object). For the other 78 % the front
+is one more test and a jump.
+
+Next: give the ordinary objects of 17 to 64 properties a shape (object literals such as TypeScript's scanner),
+then take this front up again.
