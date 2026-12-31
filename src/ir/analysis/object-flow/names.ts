@@ -3,7 +3,7 @@
 // (#8869) The values that the names of a file hold.
 import type ts from "typescript";
 import { isTopLevelClass } from "../../../shared/class-syntax.js";
-import { isUnheldGlobalName } from "../../program/builtin-prototype-keys.js";
+import { isUnheldGlobalName, realmOwnsGlobal } from "../../program/builtin-prototype-keys.js";
 import {
   isConstantDeclarationList,
   isTopLevelStatementDeclaration,
@@ -30,6 +30,13 @@ const isTopLevelLexical = (node: ts.Declaration): boolean =>
 /** A symbol of the checker, or a global name that has none. */
 type Name = Pick<ts.Symbol, "name" | "valueDeclaration">;
 
+/** `unset`: what the name holds before the first store. `before`: the same, once code reads it by then. */
+interface TopVariable {
+  readonly declaration: ts.VariableDeclaration;
+  readonly unset: Known;
+  readonly before: Cell;
+}
+
 /** With these, code can change what other names of the global object mean. */
 const CHANGE_GLOBALS = ["__proto__", "__defineGetter__", "__defineSetter__"];
 
@@ -40,8 +47,8 @@ export class Names {
   readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them, and since when. */
   readonly #hidden = new Map<Name, number>();
-  /** The first `var` at the top of the file that stores in the name, and undefined once code reads it before. */
-  readonly #vars = new Map<ts.Symbol, { readonly declaration: ts.VariableDeclaration; readonly before: Cell }>();
+  /** The first `var` at the top of the file that stores in the name. */
+  readonly #vars = new Map<ts.Symbol, TopVariable>();
   /** The `let`, `const` and classes at the top of the file. */
   readonly #lexical = new Map<ts.Symbol, ts.Declaration>();
   /** For each place that reads one of them, whether it can run before the declaration has, which throws. */
@@ -82,7 +89,7 @@ export class Names {
         this.#properties.set(symbol.name, symbol);
         // It can take the place of a property that the language gives, as `function parseInt() {}` does.
         for (const object of objectsOf(flow.builtIns.globalObject))
-          object.store(symbol.name, open(Reason.writtenGlobal, declaration), () => NONE);
+          object.store(symbol.name, open(Reason.writtenGlobal, declaration));
       }
       const hidden = index.hiddenName(declaration);
       if (hidden) {
@@ -97,13 +104,21 @@ export class Names {
         : declaration;
       if (isTopLevelLexical(variable)) this.#lexical.set(symbol, variable);
       if (!api.isVariableDeclaration(variable)) continue;
-      if (index.startsUndefined(variable)) this.#start(symbol, UNDEFINED);
+      const unset = this.#unset(symbol, declaration);
+      if (index.startsUndefined(variable)) this.#start(symbol, unset);
       else if (isStoredByTopStatement(variable) && !this.#vars.has(symbol) && isVar(variable))
-        this.#vars.set(symbol, { declaration: variable, before: flow.cell() });
+        this.#vars.set(symbol, { declaration: variable, unset, before: flow.cell() });
     }
     if (!isCompiled || index.isDynamic || CHANGE_GLOBALS.some((name) => index.isMentioned(name))) return;
     const isThere = (name: string): boolean => suppliedGlobals.has(name) || flow.builtIns.global(name) !== undefined;
     for (const name of index.undeclared) if (!isThere(name)) this.#created.set(name, { name });
+  }
+
+  /** (#10695) A `var` of a script keeps what the global object has under its name, as `var performance` does. */
+  #unset({ name }: ts.Symbol, declaration: ts.NamedDeclaration): Known {
+    const isHeld =
+      this.index.isGlobalProperty(declaration) && (realmOwnsGlobal(name) || this.suppliedGlobals.has(name));
+    return isHeld ? open(Reason.writtenGlobal, declaration) : UNDEFINED;
   }
 
   /** (#10165) `node` declares a variable that no code reads, or not by its name. */
@@ -150,10 +165,10 @@ export class Names {
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first.declaration, at);
     const lexical = this.#lexical.get(symbol);
-    if (isBefore) first.before.add(UNDEFINED);
+    if (isBefore) first.before.add(first.unset);
     if (lexical) this.#lexicalReads.set(at, this.#lexicalReads.get(at) || this.flow.clock.isBefore(lexical, at));
     const cell = this.#cell(symbol, at);
-    const value = isBefore ? join(cell, UNDEFINED) : cell;
+    const value = isBefore ? join(cell, first.unset) : cell;
     // The checker does not say what a name inside `with` declares.
     if (this.isDynamic) return join(value, open("name that code the file does not spell out can reach", at));
     return isBinding(declaration) ? this.refine(declaration, value) : value;

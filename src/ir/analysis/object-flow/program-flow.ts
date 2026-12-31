@@ -22,7 +22,6 @@ import {
   From,
   isNullish,
   isPrimitive,
-  isNothing,
   join,
   keep,
   type Known,
@@ -88,7 +87,7 @@ const isElsewhere = (callee: Known): boolean => callee.open !== undefined || cal
  * A value that the file stores on the prototype of a built-in is not listed next to the open part.
  */
 const hasOwnIterator = (list: AbstractObject, found: Known): boolean =>
-  ownObjects(found).length > 0 || ownObjects(list.added(SYMBOL)).length > 0;
+  ownObjects(found).length > 0 || objectsOf(list.added(SYMBOL)).length > 0;
 
 export class ProgramFlow implements Machine {
   readonly growth = new Growth();
@@ -370,15 +369,15 @@ export class ProgramFlow implements Machine {
 
   /** The same for a property that code or the language creates, which runs no setter. */
   define(into: Known, key: Key, value: Known): void {
-    this.#put(into, key, value, () => () => NONE);
+    this.#put(into, key, value);
   }
 
-  #put(into: Known, key: Key, value: Known, runOn: (self: Known) => Run, access?: ts.Node): void {
+  #put(into: Known, key: Key, value: Known, runOn?: (self: Known) => Run, access?: ts.Node): void {
     if (into.open && !isPrivate(key)) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
-    if (into.open) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
-    if (isPrivate(key)) this.outside.privateNames.store(key, value, () => NONE);
+    if (into.open && runOn) for (const each of this.#behindOpen(into, key)) each.runSetters(key, runOn(openPart(into)));
+    if (isPrivate(key)) this.outside.privateNames.store(key, value);
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__")
         object.list(UNSPELLED.store, access ?? this.source, access && key);
@@ -388,8 +387,8 @@ export class ProgramFlow implements Machine {
         key === "__proto__" || (this.#canBePrototype(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
       if (isIndex(key) && object.isTypedArray) this.conversions.add(value);
-      if (key !== "__proto__") object.store(key, value, runOn(self));
-      else if (this.#canBeOwn()) object.runSetters(ANY, runOn(self));
+      if (key !== "__proto__") object.store(key, value, runOn?.(self));
+      else if (runOn && this.#canBeOwn()) object.runSetters(ANY, runOn(self));
       if (key !== ANY && CALLED_UNSEEN.has(key)) this.outside.touch(self);
       this.keptIn(object, value);
       if (isGlobalObject(object)) this.outside.handOut(value);
@@ -441,7 +440,7 @@ export class ProgramFlow implements Machine {
     const values = [openPart(value)];
     if (audit && value.open) values.push(outside.given(outside.sharedUnder(INDEX)));
     for (const type of value.types) {
-      if (type === "string") values.push(STRING);
+      if (type === "string") values.push(this.#characters(at));
       else if (typeof type === "string")
         values.push(isPrimitive(type) ? NONE : open("element of an object that the file does not create", at));
       else {
@@ -469,24 +468,32 @@ export class ProgramFlow implements Machine {
     return join(...values);
   }
 
-  /** Whether `list`, which can be its own iterator, runs another step than the one that it was made with. */
+  /** What a string gives in turn, or what the file puts in the place of its iteration or of the iterator's steps. */
+  #characters(at: ts.Node): Known {
+    const [text] = objectsOf(this.builtIns.prototype("String"));
+    if (hasOwnIterator(text!, NONE)) return join(STRING, open("element of a string that the file iterates", at));
+    const iterator = this.builtIns.iterator(at, STRING);
+    return objectsOf(iterator).some((each) => this.#hasStepOfFile(each)) ? this.iterate(iterator, at) : STRING;
+  }
+
+  /**
+   * Whether the iterators of the language run a step that the file puts into their prototype, or `list`, which can be
+   * its own iterator, another one than it was made with.
+   */
   #hasStepOfFile(list: AbstractObject): boolean {
-    return ["next", "return"].some((step) =>
-      ownObjects(list.added(step)).some((fn) => fn !== this.madeWith(list, step)),
-    );
+    const places = [...objectsOf(this.builtIns.prototype("%Iterator%")), list];
+    return ["next", "return"].some((step) => {
+      const { types, open } = join(...places.map((each) => each.added(step)));
+      return open !== undefined || [...types].some((found) => found !== this.madeWith(list, step));
+    });
   }
 
   /** Whether what `iterate` gives for these lists are their elements in turn, as no code of the file iterates them. */
   givesElements(lists: Known, at: ts.Node): boolean {
-    return objectsOf(lists).every((list) => {
-      const method = this.read(only(list), SYMBOL, at);
-      if (!list.isIterable || hasOwnIterator(list, method) || this.#hasStepOfFile(list)) return false;
-      const iterators = objectsOf(this.call(only(...objectsOf(method)), only(list), { listed: [] }, at));
-      // The analysis gives each iterator a `next` of its own; the file would replace the one above.
-      return iterators.every(({ prototypes }) =>
-        objectsOf(prototypes).every((above) => isNothing(above.added("next"))),
-      );
-    });
+    return objectsOf(lists).every(
+      (list) =>
+        list.isIterable && !hasOwnIterator(list, this.read(only(list), SYMBOL, at)) && !this.#hasStepOfFile(list),
+    );
   }
 
   // ── Calls ───────────────────────────────────────────────────────────────────────────────────────────────────────

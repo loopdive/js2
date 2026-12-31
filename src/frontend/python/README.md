@@ -50,17 +50,16 @@ line and the reason. Known differences:
   nothing, also in a tuple.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
   which for an empty heap says "index out of range" instead of "pop from empty list".
+- A division by zero always says "division by zero", as CPython 3.14 does; 3.13 has three texts.
 - The code has to be valid Python; not every syntax error is reported.
 
-Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+Supported: `int`, `float`, `bool`, `str`, lists, dictionaries and sets; tuples with the types of their elements (`tuple[int, str]`), and of any length (`tuple[int, ...]`); functions with constant defaults, arguments by name, module variables;
 classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings; `print`, `len`,
-`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`; from `math`
-`sqrt`, `floor`, `sin`, `cos`, `tan`, `atan`, `atan2`, `pi`, `tau`, `e`, `inf`, `nan` (the angle functions are those of js2's own math
-library, so their last digit can differ from CPython's, which takes them from the operating system);
-generators, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
+`abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `ord`, `chr`;
+generators, `lambda`, list comprehensions, slices (assigned and deleted ones without a step), all methods of lists, `del` for elements and slices, `+=` for lists, and the functions of `iterables.ts`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, empty tuples, closures, and everything else.
+decorators, an empty tuple without a type, functions inside functions, two lambdas in one variable, and everything else.
 
 An `else` after `for` or `while` runs when the loop finishes normally, even
 after zero iterations. A `break` skips that loop's `else`.
@@ -613,7 +612,7 @@ functions of Python's library keep one version for each combination of types and
 | `library.ts` | what a program takes from `third_party/cpython/objects.wasm`, or from `integers.wasm` if it has integers and no other objects ([#10166](../../../plan/issues/10166-python-small-integer-library.md)) |
 
 Not supported yet: objects in generators, in lists with a declared type and as arguments of the library's
-functions, instances and iterators as objects, `lambda`, functions as values, `*` in calls and lists, attributes with
+functions, instances, iterators and functions as objects, `*` in calls and lists, attributes with
 two underscores in front, `hash`, the linear backend.
 
 Functions with all their types keep the bound of `int`, and so does the code outside of functions if the program declares a type anywhere
@@ -657,7 +656,24 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: iterators of several types in one list |
+| `heapq`  | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop`, `nlargest`, `nsmallest` | `merge`: its empty list needs a type             |
+| `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
+| `itertools` | all; `import itertools as it`, `chain.from_iterable` | `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
+
+CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
+powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.
+`precise-code.ts` gives the float that is next to the true value, as glibc does: in a comparison of 2,000 random values for
+each function up to 4 in 1,000 had another last digit. A known difference is `cbrt`, where glibc is off by a digit for every second number.
+`sin`, `cos`, `tan`, `acos`, `atan`, `atan2`, `exp`, `log`, `log2`, `pow` and `**` are JavaScript's instead, since the precise way takes three to nine
+times as long: 3 to 18 percent of their values have another last digit. `sinh`, `tanh`, `expm1` and `log1p` are JavaScript's too, which are as exact.
+
+A `tuple[int, ...]` is a list that nothing changes (`long-tuples.ts`): code that reads one asks for the list with its elements. A tuple with a
+fixed length becomes such a tuple where that type is wanted, but not inside of a union, and for an index or a slice that only the run knows, `*`, `index` and
+`count` (`tuple-operations.ts`).
+
+`itertools-code.ts` can say `r: Constant` for an argument whose value counts where the compiler knows it, and `*iterables` for a tuple of all others.
+`_tuple(pool[places[index]] for index in range(r))` is a tuple with an element for each `index` then (`constant-tuples.ts`), and else a
+`tuple[X, ...]`.
 
 To measure syntax support, run `node --import tsx tests/dogfood/python-stdlib-parse.mjs /path/to/Python-3.13.18/Lib`.
 The JSON lists each accepted file and the first diagnostic for each refusal. It excludes the test trees and bundled
@@ -667,10 +683,10 @@ packages. A file can parse while its dependencies, initialization or function ca
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `arguments.ts`, `constants.ts`, `numbers.ts`, `bits.ts`,
-`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
+`containers.ts`, `tuples.ts`, `long-tuples.ts`, `tuple-operations.ts`, `instances.ts`, `comparisons.ts`, `texts.ts` with `printable.ts`, `targets.ts`,
 `annotations.ts`, `builtins.ts`, `runtime-calls.ts`; exceptions: `raising.ts`, `handlers.ts`, `exception-values.ts`,
 `exceptions.ts`; loops: `loops.ts`, `comprehensions.ts`, `iterators.ts`, `iteration.ts`, `iterables.ts`, `generators.ts`; state: `body.ts`, `variables.ts`, `known.ts` with `narrowing.ts`, `initialization.ts`, `names.ts`,
-`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`, `structs.ts`,
+`module.ts`; missing annotations: `annotating/`; library: `library.ts`, `generic.ts`, `inference.ts`, our own modules in `…-code.ts`; types: `types.ts`, `structs.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
 TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).

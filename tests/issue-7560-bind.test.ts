@@ -1,15 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7560 — `Function.prototype.bind` on the Prepared path, a rung of the realm's built-in caller (#7557): a bound
-// function is a function object whose calls reach the caller. (#8589) `instanceof` follows it to its target. ToString
-// of a bound function and a call of a bound `Function` stay the run-time abort. `apply` is
-// tests/issue-7560-apply.test.ts; `call` bound to a function is also tests/issue-7711-function-call-arity.test.ts.
+// function is a function object whose calls reach the caller. (#8589) `instanceof` follows it to its target.
+// See issue-7560-apply.test.ts for `apply` and issue-7711-function-call-arity.test.ts for bound `call`.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
-import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,11 +16,14 @@ const CALLS = "\nvar k = function () { return 1; }; k();";
 const TE =
   "function te(f) { try { f(); return 'none'; } catch (e) { return e instanceof TypeError ? 'TE' : 'other'; } }\n";
 const agrees = (body: string) => agreesWithNode(TE + body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) =>
-  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => runInNewContext(source, {}));
 
 describe("#7560 — Function.prototype.bind agrees with node", () => {
   it.each([
+    [
+      "a call of a bound Function",
+      `var F = Function.bind(null), fn = F();
+var out = typeof fn + ":" + fn.length + ":" + String(fn());`,
+    ],
     [
       "the bound this and arguments, with fewer and more arguments than the target's parameters",
       `var f = function (a, b, c) { return this.v + ":" + a + ":" + b + ":" + c; }; var b = f.bind({ v: 7 }, 1);
@@ -157,8 +158,4 @@ var out = String(Function.prototype.bind === f.bind) + String(f.apply === g.appl
   + Function.prototype.apply.name + String(n.call) + String(s.apply) + String(b.bind);`,
     ],
   ])("%s", (_label, body) => agrees(body), SLOW);
-});
-
-describe("#7560 — what ends at the run-time abort", () => {
-  it("a call of a bound Function", async () => aborts("var F = Function.bind(null); F();"), SLOW);
 });

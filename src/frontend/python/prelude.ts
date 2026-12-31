@@ -77,6 +77,9 @@ def _range_step_error() -> None:
 def _list_index_error() -> None:
     raise IndexError("list index out of range")
 
+def _tuple_index_error() -> None:
+    raise IndexError("tuple index out of range")
+
 def _list_assignment_error() -> None:
     raise IndexError("list assignment index out of range")
 
@@ -85,9 +88,6 @@ def _string_index_error() -> None:
 
 def _empty_pop() -> None:
     raise IndexError("pop from empty list")
-
-def _math_domain_error() -> None:
-    raise ValueError("math domain error")
 
 def _no_operation(operator: str, left: str, right: str) -> None:
     if left in ("str", "list", "tuple") and operator in ("+", "+="):
@@ -102,9 +102,6 @@ def _none_not_negative() -> None:
 
 def _none_not_expected(expected: str) -> None:
     raise TypeError(f"expected {expected}, got NoneType")
-
-def _none_no_number() -> None:
-    raise TypeError("must be real number, not NoneType")
 
 def _none_not_joinable() -> None:
     raise TypeError("can only join an iterable")

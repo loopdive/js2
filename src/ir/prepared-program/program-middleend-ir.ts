@@ -10,6 +10,7 @@ import { callsOfProgram, reentryAmong, reentryIn } from "../analysis/reentry.js"
 import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { readingOf } from "../packed/reading.js";
+import { answerElementTests } from "../passes/answer-element-tests.js";
 import { checkLoopBounds } from "../passes/check-loop-bounds.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { deadCode } from "../passes/dead-code.js";
@@ -181,7 +182,7 @@ export function optimizePreparedIrProgramIr(
 }
 
 function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline, truthTells: boolean): void {
-  const { input, standalone, controls, derived, allocations, passes } = pipeline;
+  const { input, standalone, controls, derived, allocations, limits, passes } = pipeline;
   const { backend } = input.policy;
   if (standalone)
     replaceFunctions(
@@ -202,6 +203,8 @@ function optimizeAfterSpecialization(functions: IrFunction[], pipeline: Pipeline
     splitTestedValues(separateUsualTurns(mathToOperators(foldIntoArms(readFlatStrings(fn))), dividesLoops)),
   );
   const ranges = narrowNumbers(functions, checkBounds(functions, pipeline), pipeline);
+  if (limits.checksLoopBounds && backend === "linear" && standalone)
+    replaceFunctions(functions, answerElementTests(functions, allocations));
   if (dividesLoops) {
     replaceFunctions(
       functions,

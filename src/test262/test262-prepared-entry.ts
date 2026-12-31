@@ -938,8 +938,12 @@ export function suppliesOf(
   );
   const isOwn = (supply: RealmLibrarySupply): boolean => !given.some((one) => takesPlaceOf(one, supply));
   const brought = given.map((supply) => {
-    const members = own.filter((one) => takesPlaceOf(one, supply)).flatMap(({ library }) => library.members);
-    return { ...supply, library: { ...supply.library, members: [...supply.library.members, ...members] } };
+    const replaced = own.filter((one) => takesPlaceOf(one, supply));
+    const members = [...supply.library.members, ...replaced.flatMap(({ library }) => library.members)];
+    const library = { ...supply.library, members };
+    if (supply.kind === "source" || replaced.length === 0) return { ...supply, library };
+    // (#9704) The compiler's own have only what the program reaches, for one that cannot be on the compiled library.
+    return { sources: replaced, ...supply, library };
   });
   // (#9549) Intl is the last: it writes methods of Temporal.
   return [...GLOBAL_LIBRARIES.filter(isOwn), ...brought, ...[SHADOW_REALM_LIBRARY].filter(isOwn), ...[intl].filter(isOwn)];

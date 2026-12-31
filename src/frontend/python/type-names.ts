@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names of types in the messages of a running program. */
+import { isLambda } from "./lambda-type.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { isInstance } from "./classes.js";
@@ -8,10 +9,10 @@ import { isDict } from "./dictionaries.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone, isPresent, present } from "./instances.js";
 import { isIterator } from "./iterators.js";
+import { isAnyTuple } from "./long-tuples.js";
 import { isOptionalValue, mapped } from "./optionals.js";
 import { isSet } from "./sets.js";
 import type { Node } from "./syntax.js";
-import { isTuple } from "./tuples.js";
 import { isList, type ValueType } from "./types.js";
 import { eachArm, isUnionValue } from "./unions.js";
 
@@ -33,4 +34,14 @@ export function nameOfType(body: PythonBody, value: PythonValue, at: Node): Pyth
 
 /** The name of `type` without those of its elements. */
 export const nameOf = (type: ValueType): string =>
-  isTuple(type) ? "tuple" : isList(type) ? "list" : isDict(type) ? "dict" : isSet(type) ? type.name : `${type}`;
+  isAnyTuple(type)
+    ? "tuple"
+    : isList(type)
+      ? "list"
+      : isDict(type)
+        ? "dict"
+        : isSet(type)
+          ? type.name
+          : isLambda(type)
+            ? "function"
+            : `${type}`;

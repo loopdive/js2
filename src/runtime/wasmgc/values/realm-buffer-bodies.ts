@@ -703,9 +703,11 @@ const FLOAT16: ElementLayout = {
   },
 };
 
+export const UINT8 = integerLayout("Uint8", false);
+
 const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   Int8: integerLayout("Int8", true),
-  Uint8: integerLayout("Uint8", false),
+  Uint8: UINT8,
   Int16: integerLayout("Int16", true),
   Uint16: integerLayout("Uint16", false),
   Int32: integerLayout("Int32", true),

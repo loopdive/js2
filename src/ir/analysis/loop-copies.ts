@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the passes share that put a copy of a loop into a function (#9050, #9479). */
 import { mapDirectUses } from "../core/instruction-fields.js";
-import { labelRangeOf, relabelled } from "../core/labels.js";
+import { labelOf, labelRangeOf, relabelled } from "../core/labels.js";
 import {
   forEachInstrDeep,
   asLabelId,
@@ -57,6 +57,12 @@ export function valuesReadOutside(
   return [...inside].flatMap((instr) =>
     instr.result !== null && !moved.has(instr) && isRead(instr.result) ? [instr.result] : [],
   );
+}
+
+/** The labels that a loop with the instructions `inside` sets. */
+export function labelsSetIn(inside: ReadonlySet<IrInstr>): ReadonlySet<IrLabelId> {
+  const setting = [...inside].filter(({ kind }) => kind !== "br.label");
+  return new Set(setting.flatMap((instr) => labelOf(instr) ?? []));
 }
 
 /** Adds a slot like the one at `index` to `slots`. */

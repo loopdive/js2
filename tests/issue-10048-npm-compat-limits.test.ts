@@ -7,10 +7,13 @@ import { PACKAGE_ENTRY_LIMITS, packageEntryLimits } from "./dogfood/package-entr
 describe("#10048 bounded npm performance children", () => {
   it.each([
     "eslint",
+    "glob",
+    "iconv-lite",
     "jest",
     "jsdom",
     "linkedom",
     "lodash",
+    "postcss",
     "readable-stream",
     "stylelint",
     "tailwindcss",

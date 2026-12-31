@@ -150,7 +150,8 @@ export type Annotation = Node &
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
-    | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
+    /** `isLong`: `tuple[X, ...]`, with any number of the only element. */
+    | { readonly kind: "tuple"; readonly elements: readonly Annotation[]; readonly isLong?: boolean }
     /** `Iterator[X]`, `Iterable[X]` or `Generator[X, None, None]`, by the `name` of the class. */
     | { readonly kind: "iterator"; readonly name: string; readonly element: Annotation }
     | { readonly kind: "set"; readonly name: "set" | "frozenset"; readonly element: Annotation }
@@ -179,6 +180,8 @@ export interface Parameter extends Node {
   readonly rest?: "*" | "**";
   /** How arguments reach it, if there is only one way: behind a `*`, or in front of a `/`. */
   readonly only?: "keyword" | "position";
+  /** Whether it stands for a variable around a `lambda` that can have another value once the code runs again. */
+  readonly changes?: boolean;
 }
 
 /** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */

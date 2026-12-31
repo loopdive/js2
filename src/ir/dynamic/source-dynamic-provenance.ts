@@ -60,6 +60,7 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
+import { numberFunctions, type IsNumberFunction } from "./number-functions.js";
 import {
   createdWith,
   isUnannotated,
@@ -148,6 +149,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
   readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
+  /** (#9660) A function that only calculates. */
+  readonly isNumberFunction: IsNumberFunction;
 }
 
 /**
@@ -441,7 +444,7 @@ function provenanceWith(
             structMemory: tableMemory ?? ((array) => sealedFacts?.arrays.memoryOf(array)),
             calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
-            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker),
+            isInitializedInModule: (declaration) => isInitializedInModule(declaration, checker, moduleExports),
             isPristineGlobal: pristine,
             convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
@@ -480,6 +483,7 @@ function provenanceWith(
     localNeedsDynamicCarrier,
     localStoresOther: locals.storesOther,
     localHoldsLateNumbers: (declaration) => isLocal(declaration) && locals.holdsLateNumbers(declaration),
+    isNumberFunction: programNumberFunctions(checker, typeOracle, foldsBuiltinMember, readsScriptVarProperty),
     ...objectAccess,
   };
 }
@@ -502,6 +506,22 @@ export function sourceFunctionCallee(
     ? callee
     : undefined;
 }
+
+/** (#9660) A name that is read off the global object may be another function by now (`readsProperty`). */
+const programNumberFunctions = (
+  checker: ts.TypeChecker,
+  oracle: TypeOracle,
+  foldsBuiltinMember: RealmGlobals["foldsBuiltinMember"],
+  readsProperty: ((name: ts.Identifier) => boolean) | undefined,
+): IsNumberFunction =>
+  numberFunctions({
+    oracle,
+    foldsBuiltinMember,
+    calleeOf: (call) =>
+      ts.isIdentifier(call.expression) && !readsProperty?.(call.expression)
+        ? sourceFunctionCallee(checker, call)
+        : undefined,
+  });
 
 /**
  * (#8378) A member read or a call whose result a library file declares `number` (`s.length`, `Number(v)`). Not a member

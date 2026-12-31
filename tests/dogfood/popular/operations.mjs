@@ -96,7 +96,9 @@ export const popularSpecs = {
     (p, s) => p.decodeHTML(s).length,
     true,
   ),
-  glob: probe("glob.escape(path).length", ["a*b", "plain.js", "a?b*"], (p, s) => p.escape(s).length, true),
+  glob: privateNodeSpec(
+    probe("glob.escape(path).length", ["a*b", "plain.js", "a?b*"], (p, s) => p.escape(s).length, true),
+  ),
   "escape-string-regexp": probe("escapeStringRegexp(text).length", ["[a]", "foo+bar", "."], (p, s) => p(s).length),
   "json-schema-traverse": probe("traverse(schema, visitor)", ["a", "first", "last"], (p, s) => {
     let n = 0;
@@ -105,15 +107,17 @@ export const popularSpecs = {
     });
     return n;
   }),
-  "readable-stream": probe(
-    "PassThrough.write and read",
-    ["a", "bytes", "sample"],
-    (p, s) => {
-      const x = new p.PassThrough();
-      x.write(s);
-      return x.read().length;
-    },
-    true,
+  "readable-stream": privateNodeSpec(
+    probe(
+      "PassThrough.write and read",
+      ["a", "bytes", "sample"],
+      (p, s) => {
+        const x = new p.PassThrough();
+        x.write(s);
+        return x.read().length;
+      },
+      true,
+    ),
   ),
   // The published entry initializes read-wasm.js, which requires fs even for SourceNode (#10279).
   "source-map": Object.freeze({
@@ -186,16 +190,14 @@ export const popularSpecs = {
     (p, s) => p.customRandom("ab", Number(s), (n) => new Uint8Array(n))().length,
     true,
   ),
-  "find-up": Object.freeze({
-    platform: "node",
-    privateFs: true,
-    ...probe(
+  "find-up": privateNodeSpec(
+    probe(
       "findUpSync(file)",
       ["package.json", "js2-missing-file", "node_modules"],
       (p, s) => Number(Boolean(p.findUpSync(s))),
       true,
     ),
-  }),
+  ),
   "@babel/parser": probe(
     "parseExpression(text).end",
     ["a+b", "x", "foo(42)"],

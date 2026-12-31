@@ -231,8 +231,9 @@ export type TypedArraySearch = keyof typeof TYPED_ARRAY_SEARCH;
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
  * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#9490) the index of an
  * element equal to a Number (`typed-array-search`), (#9494) an element repeated behind itself (`typed-array-fill`),
- * (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may be a TypedArray, and
- * (#8332) a Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
+ * (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may be a TypedArray, the
+ * read of its `length`, what a loop holds of its arrays (`typed-array-held-…` and `steady-…`), and (#8332) a
+ * Uint8Array's text forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -251,6 +252,14 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-out-of-bounds",
   "js.object.typed-array-read-number",
   "js.object.typed-array-write-number",
+  "js.object.typed-array-read-length",
+  "js.object.typed-array-held-length",
+  "js.object.typed-array-held-elements",
+  "js.object.typed-array-held-read",
+  "js.object.typed-array-held-write",
+  "js.object.steady-length",
+  "js.object.steady-elements",
+  "js.object.steady-number",
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];

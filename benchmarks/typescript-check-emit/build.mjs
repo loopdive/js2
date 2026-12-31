@@ -12,6 +12,8 @@ import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { buildExecutable, linkFlags, runClang } from "../../src/native/build-executable.ts";
 import { madeFor, nativeLevel, selectClang } from "../../src/native/clang.ts";
 
+import { checkpointInputs, readCheckpoint, saveCheckpoint } from "./checkpoint.mjs";
+
 const entry = "__npmCompatStandaloneBenchmark";
 const signature = [{ name: entry, arity: 2 }];
 const here = import.meta.dirname;
@@ -84,57 +86,57 @@ export function controlInputs(names) {
     .map((n) => (n.startsWith("quick-") ? n + ".o" : n));
 }
 
-function nativePair(bytes, dir, tool, length) {
+// The original synchronous driver remains available when comparing older compilers.
+export function requestedJobs(value) {
+  if (value === undefined) return;
+  assert(/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)), "expected a positive JS2_LLVM_JOBS count");
+  return Number(value);
+}
+
+async function nativePair(bytes, dir, tool, length, parallel) {
   const control = join(dir, "plain");
   const system = madeFor(tool.compiler);
   const started = performance.now();
   const metrics = { system, tool, maxTrainingBodyBytes: 32 * 1024 * 1024 };
-  buildExecutable(
-    bytes,
-    join(dir, "trained"),
-    {
-      compiler: tool.compiler,
-      maxTrainingBodyBytes: metrics.maxTrainingBodyBytes,
-      train(exe, folder) {
-        const t = performance.now();
-        metrics.instrumentedMs = t - started;
-        const profile = join(folder, "training.profraw");
-        const row = JSON.parse(
-          execFileSync(exe, ["train"], { env: { ...process.env, LLVM_PROFILE_FILE: profile }, timeout: 240000 }),
-        );
-        assert.equal(row.chars, length);
-        assert.equal(row.times.length, 12);
-        metrics.trainingMs = performance.now() - t;
-        metrics.profile = digest(readFileSync(profile));
-        const units = controlInputs(readdirSync(folder));
-        metrics.inputs = Object.fromEntries(units.map((n) => [n, digest(readFileSync(join(folder, n)))]));
-        const begin = performance.now();
-        runClang(tool.compiler, [
-          nativeLevel,
-          ...units.map((n) => join(folder, n)),
-          "-o",
-          control,
-          ...linkFlags(system),
-        ]);
-        metrics.controlMs = performance.now() - begin;
-        return [profile];
-      },
-    },
-    { text: readFileSync(join(here, "native.c"), "utf8"), entries: { names: [entry] } },
-  );
+  const main = { text: readFileSync(join(here, "native.c"), "utf8"), entries: { names: [entry] } };
+  const output = join(dir, "trained");
+  const options = { compiler: tool.compiler, maxTrainingBodyBytes: metrics.maxTrainingBodyBytes, train };
+
+  function train(exe, folder) {
+    const t = performance.now();
+    metrics.instrumentedMs = t - started;
+    const profile = join(folder, "training.profraw");
+    const row = JSON.parse(
+      execFileSync(exe, ["train"], { env: { ...process.env, LLVM_PROFILE_FILE: profile }, timeout: 240000 }),
+    );
+    assert.equal(row.chars, length);
+    assert.equal(row.times.length, 12);
+    metrics.trainingMs = performance.now() - t;
+    metrics.profile = digest(readFileSync(profile));
+    const units = controlInputs(readdirSync(folder));
+    metrics.inputs = Object.fromEntries(units.map((n) => [n, digest(readFileSync(join(folder, n)))]));
+    if (!parallel) {
+      const begin = performance.now();
+      runClang(tool.compiler, [nativeLevel, ...units.map((n) => join(folder, n)), "-o", control, ...linkFlags(system)]);
+      metrics.controlMs = performance.now() - begin;
+    }
+    return [profile];
+  }
+
+  if (parallel) {
+    const { jobs, build } = parallel;
+    const pair = await build(bytes, output, { ...options, jobs, control }, main);
+    metrics.requestedJobs = jobs;
+    metrics.controlMs = pair.controlMs;
+    assert(Number.isFinite(metrics.controlMs));
+  } else buildExecutable(bytes, output, options, main);
   metrics.pairMs = performance.now() - started;
   metrics.trainedMs = metrics.pairMs - metrics.controlMs;
   return metrics;
 }
 
-export async function compileModule(dir, expected, fixture, fieldOrderProfile) {
-  const ranking = fieldOrderProfile?.wideFields === "instrument";
-  const tool = ranking ? undefined : selectClang(process.env.CC);
-  const options = { ...NATIVE_COMPILE, unsupportedCode: "throw" };
+async function compileLinear(program, settings, graphMs) {
   const start = performance.now();
-  const program = fixture ? tinyProgram() : await fullProgram();
-  const graphMs = performance.now() - start;
-  const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
   const built = await compileInOwnProcess(program, settings, {
     lane: "typescript-check-emit",
     timeoutMs: 7200000,
@@ -144,16 +146,40 @@ export async function compileModule(dir, expected, fixture, fieldOrderProfile) {
   assert.equal(built.compilerPath, "prepared-ir");
   assert.equal(built.target, "linear");
   assert.equal(built.optimized, false);
-  const compilerProcessMs = performance.now() - start - graphMs;
-  const profile = await checkWasm(built.binary, expected, ranking);
-  writeFileSync(join(dir, "raw.wasm"), built.binary, { flag: "wx" });
   return {
-    options,
+    binary: built.binary,
     graphMs,
-    compilerProcessMs,
-    graphFiles: Object.keys(program.files).length,
+    compilerProcessMs: performance.now() - start,
     compileMs: built.compileMs,
     abortSites: built.abortSites.length,
-    ...(profile ? { profile } : { native: nativePair(built.binary, dir, tool, expected.length) }),
   };
+}
+
+export async function compileModule(dir, expected, fixture, fieldOrderProfile, checkpoint) {
+  const ranking = fieldOrderProfile?.wideFields === "instrument";
+  const jobs = ranking ? undefined : requestedJobs(process.env.JS2_LLVM_JOBS);
+  let parallel;
+  if (jobs) {
+    const { buildTrainedExecutable: build } = await import("../../src/native/build-executable.ts");
+    assert.equal(typeof build, "function", "this compiler lacks concurrent training");
+    parallel = { jobs, build };
+  }
+  const tool = ranking ? undefined : selectClang(process.env.CC);
+  const options = { ...NATIVE_COMPILE, unsupportedCode: "throw" };
+  const start = performance.now();
+  const program = fixture ? tinyProgram() : await fullProgram();
+  const graphMs = performance.now() - start;
+  const settings = fieldOrderProfile ? { ...options, fieldOrderProfile } : options;
+  const inputs = ranking ? undefined : checkpointInputs(checkpoint, program, settings, expected, tool);
+  const from = checkpoint?.resume;
+  const { binary, ...timings } = from ? readCheckpoint(from, inputs) : await compileLinear(program, settings, graphMs);
+  const profile = await checkWasm(binary, expected, ranking);
+  writeFileSync(join(dir, "raw.wasm"), binary, { flag: "wx" });
+  const metrics = { options, ...timings, graphFiles: Object.keys(program.files).length };
+  if (ranking) return { ...metrics, profile };
+  checkpoint.assertCurrent();
+  const raw = saveCheckpoint(dir, inputs, binary, timings);
+  if (from) metrics.resume = { from, validationMs: performance.now() - start };
+  const native = await nativePair(binary, dir, tool, expected.length, parallel);
+  return { ...metrics, raw, native };
 }
