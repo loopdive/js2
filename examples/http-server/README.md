@@ -13,6 +13,7 @@ Try it in a browser: <https://js2.loopdive.com/demos/edge/>
 | `gateway.cjs` | hands connections from outside to the server, as streams (`server.emit("connection", stream)`) |
 | `clock.js` | time and timers, driven by the host |
 | `entry.js` | the functions that the host calls |
+| `train.mjs` | uses the native server while js2 counts what runs |
 | `host.mts` | the host: moves bytes between TCP and the module, and knows no HTTP |
 
 ## As a program of its own
@@ -32,6 +33,13 @@ systemd-socket-activate -l 8080 out/server
 | Node 24.24.0 | 30 ms | 53,900 requests/s | 73 MB |
 | `server.cjs` | 8 ms | 44,400 requests/s | 23 MB |
 | the same without Node's `Buffer` | 6 ms | 50,300 requests/s | 12 MB |
+
+`--train` makes it faster still: js2 starts a program that counts what runs, `train.mjs` uses it as clients would, and
+clang optimizes the server by the counts (#10733).
+
+```bash
+npx tsx src/cli.ts examples/http-server/server.cjs --native --train examples/http-server/train.mjs -o out
+```
 
 The rest of this page is about the build with Node's original files.
 
