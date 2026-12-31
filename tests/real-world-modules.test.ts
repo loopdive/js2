@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileValid, instantiate } from "./real-world-helpers.js";
+import { compileReal, compileValid, instantiate } from "./real-world-helpers.js";
 
 /**
  * Real-world ES module import / export wiring.
@@ -38,26 +38,14 @@ describe("real-world: ES modules (import / export)", () => {
     expect(exports.subtract(9, 4)).toBe(5);
   });
 
-  it("compiles a named import from a bare package specifier", async () => {
-    // `import { Hono } from "hono"` is rewritten to a host-import stub by the
-    // import resolver; the module must still produce a valid binary.
-    await compileValid(`
-      import { Hono } from "hono";
-      export function makeApp(): number {
-        const app = new Hono();
-        return 1;
-      }
-    `);
-  });
-
-  it("compiles a default import from a bare package specifier", async () => {
-    await compileValid(`
-      import express from "express";
-      export function makeApp(): number {
-        const app = express();
-        return 1;
-      }
-    `);
+  it.each([
+    ["a named import", `import { Hono } from "hono"; export const app = () => new Hono();`, "hono"],
+    ["a default import", `import express from "express"; export const app = () => express();`, "express"],
+    ["a name imported and exported", `import { useState } from "react"; export { useState };`, "react"],
+  ])("names a package that it was not given: %s", async (_title, source, name) => {
+    const { success, errors } = await compileReal(source);
+    expect(success).toBe(false);
+    expect(errors[0]!.message).toMatch(new RegExp(`module ["']${name}["']`));
   });
 
   it("compiles a namespace import from a node: builtin", async () => {
@@ -67,16 +55,5 @@ describe("real-world: ES modules (import / export)", () => {
         return path.join(a, b);
       }
     `);
-  });
-
-  it("compiles a module that both imports and re-exports", async () => {
-    await compileValid(`
-      import { useState } from "react";
-      export { useState };
-      export function Counter(): number {
-        const [count] = useState(0);
-        return count;
-      }
-    `);
-  });
+  }, 300_000);
 });

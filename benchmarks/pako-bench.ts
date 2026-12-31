@@ -22,7 +22,6 @@
  * Run: npx tsx benchmarks/pako-bench.ts
  */
 
-import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
 
@@ -328,16 +327,16 @@ interface WasmModule {
   compileMs: number;
 }
 
-async function compileModule(source: string, fast: boolean): Promise<WasmModule | null> {
+async function compileModule(source: string): Promise<WasmModule | null> {
   try {
     const t0 = performance.now();
     // #6776: `validate: false` keeps compileMs comparable with pre-validation runs.
-    const result = await compile(source, { fast, validate: false });
+    const result = await compile(source, { validate: false });
     const compileMs = performance.now() - t0;
 
     if (!result.success) {
       const msgs = result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n");
-      console.error(`  Compilation failed (fast=${fast}):\n${msgs}`);
+      console.error(`  Compilation failed:\n${msgs}`);
       return null;
     }
 
@@ -351,7 +350,7 @@ async function compileModule(source: string, fast: boolean): Promise<WasmModule 
       compileMs,
     };
   } catch (err) {
-    console.error(`  Module error (fast=${fast}):`, err instanceof Error ? err.message : err);
+    console.error(`  Module error:`, err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -404,28 +403,28 @@ async function main() {
   // === Correctness verification with small data ===
   console.log("Verifying correctness (256-byte data)...");
 
-  const adlerVerify = await compileModule(makeAdler32Source(256), true);
+  const adlerVerify = await compileModule(makeAdler32Source(256));
   if (adlerVerify) {
     const wasmResult = (adlerVerify.exports.run as Function)();
     const jsResult = jsAdler32Run(256);
     console.log(`  adler32: JS=${jsResult} Wasm=${wasmResult} ${wasmResult === jsResult ? "OK" : "MISMATCH"}`);
   }
 
-  const crc32Verify = await compileModule(makeCrc32Source(256), true);
+  const crc32Verify = await compileModule(makeCrc32Source(256));
   if (crc32Verify) {
     const wasmResult = (crc32Verify.exports.run as Function)();
     const jsResult = jsCrc32Run(256);
     console.log(`  crc32:   JS=${jsResult} Wasm=${wasmResult} ${wasmResult === jsResult ? "OK" : "MISMATCH"}`);
   }
 
-  const lz77Verify = await compileModule(makeLz77Source(256), true);
+  const lz77Verify = await compileModule(makeLz77Source(256));
   if (lz77Verify) {
     const wasmResult = (lz77Verify.exports.run as Function)();
     const jsResult = jsLz77Run(256);
     console.log(`  lz77:    JS=${jsResult} Wasm=${wasmResult} ${wasmResult === jsResult ? "OK" : "MISMATCH"}`);
   }
 
-  const inflVerify = await compileModule(makeInflateBitsSource(256), true);
+  const inflVerify = await compileModule(makeInflateBitsSource(256));
   if (inflVerify) {
     const wasmResult = (inflVerify.exports.run as Function)();
     const jsResult = jsInflateBitsRun(256);
@@ -451,23 +450,8 @@ async function main() {
       throughputMBs: throughputBase / (jsTime.medianMs / 1000),
     });
 
-    // Wasm host-call
-    const hostMod = await compileModule(makeAdler32Source(size), false);
-    if (hostMod) {
-      const fn = hostMod.exports.run as Function;
-      const t = runTimed(() => fn(), ITERATIONS);
-      results.push({
-        name: `adler32-${sizeName}`,
-        strategy: "host-call",
-        medianMs: t.medianMs,
-        throughputMBs: throughputBase / (t.medianMs / 1000),
-        binarySize: hostMod.binarySize,
-        compileMs: hostMod.compileMs,
-      });
-    }
-
     // Wasm gc-native
-    const gcMod = await compileModule(makeAdler32Source(size), true);
+    const gcMod = await compileModule(makeAdler32Source(size));
     if (gcMod) {
       const fn = gcMod.exports.run as Function;
       const t = runTimed(() => fn(), ITERATIONS);
@@ -481,11 +465,9 @@ async function main() {
       });
     }
 
-    const host = results.find((r) => r.name === `adler32-${sizeName}` && r.strategy === "host-call");
     const gc = results.find((r) => r.name === `adler32-${sizeName}` && r.strategy === "gc-native");
     console.log(
       `  ${sizeName}: JS=${jsTime.medianMs.toFixed(3)}ms` +
-        (host ? ` Host=${host.medianMs.toFixed(3)}ms(${(jsTime.medianMs / host.medianMs).toFixed(2)}x)` : "") +
         (gc ? ` GC=${gc.medianMs.toFixed(3)}ms(${(jsTime.medianMs / gc.medianMs).toFixed(2)}x)` : ""),
     );
   }
@@ -504,7 +486,7 @@ async function main() {
       throughputMBs: throughputBase / (jsTime.medianMs / 1000),
     });
 
-    const gcMod = await compileModule(makeCrc32Source(size), true);
+    const gcMod = await compileModule(makeCrc32Source(size));
     if (gcMod) {
       const fn = gcMod.exports.run as Function;
       const t = runTimed(() => fn(), ITERATIONS);
@@ -530,7 +512,7 @@ async function main() {
     const jsTime = runTimed(() => jsLz77Run(ws), ITERATIONS);
     results.push({ name: `lz77-w${ws}`, strategy: "js", medianMs: jsTime.medianMs });
 
-    const gcMod = await compileModule(makeLz77Source(ws), true);
+    const gcMod = await compileModule(makeLz77Source(ws));
     if (gcMod) {
       const fn = gcMod.exports.run as Function;
       const t = runTimed(() => fn(), ITERATIONS);
@@ -557,7 +539,7 @@ async function main() {
     const jsTime = runTimed(() => jsInflateBitsRun(size), ITERATIONS);
     results.push({ name: `inflate-bits-${sizeName}`, strategy: "js", medianMs: jsTime.medianMs });
 
-    const gcMod = await compileModule(makeInflateBitsSource(size), true);
+    const gcMod = await compileModule(makeInflateBitsSource(size));
     if (gcMod) {
       const fn = gcMod.exports.run as Function;
       const t = runTimed(() => fn(), ITERATIONS);

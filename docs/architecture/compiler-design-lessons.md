@@ -1,5 +1,13 @@
 # What we can learn from general compiler design
 
+> **History.** Written while js2 still had its first compiler, which wrote Wasm straight from the syntax tree
+> (`src/codegen/`, `src/codegen-linear/`). That compiler was removed in December 2026 (#8896). For the structure of today
+> see [`codegen-axes.md`](codegen-axes.md).
+>
+> Treat these as design proposals. In the [compiler of today](../compiler.md#how-values-reach-memory),
+> TypeScript annotations alone cannot justify specialization. Prove the fact
+> from the program or guard it and preserve the general behaviour on failure.
+
 > A vendor-neutral synthesis of durable patterns from production language
 > runtimes, optimizing-compiler infrastructure, the SSA/IR literature, and
 > ahead-of-time source→bytecode compilers — distilled into recommendations

@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 describe("#1184 — depth-bounded worklist for rope flatten", () => {
   async function compileWasi(source: string) {
@@ -32,7 +33,7 @@ describe("#1184 — depth-bounded worklist for rope flatten", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     // 10 × ("a"+"b"+"c") = 10 × (97+98+99) = 10 × 294 = 2940
     expect(out).toBe(2940);
@@ -57,7 +58,7 @@ describe("#1184 — depth-bounded worklist for rope flatten", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     // 100 × 'Z' = 100 × 90 = 9000
     expect(out).toBe(9000);
@@ -81,7 +82,7 @@ describe("#1184 — depth-bounded worklist for rope flatten", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const out = (inst.exports as any).run();
     // 1000 × 'A' = 1000 × 65 = 65000
     expect(out).toBe(65000);
@@ -113,7 +114,7 @@ describe("#1184 — depth-bounded worklist for rope flatten", () => {
     const r = await compileWasi(src);
     expect(r.success).toBe(true);
     const m = await WebAssembly.compile(r.binary);
-    const inst = await WebAssembly.instantiate(m, {});
+    const inst = await instantiateOnWasi(m);
     const start = performance.now();
     const h = (inst.exports as any).run(5000);
     const elapsed = performance.now() - start;

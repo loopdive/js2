@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { nativeValueBufferSelected } from "./native-value-definitions.js";
+import { type NativeValueDefinitions, nativeValueBufferSelected } from "./native-value-definitions.js";
 import { closureSignatureEquals, type IrInstr, type IrInstrCall, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -12,6 +12,7 @@ import {
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import {
   occurrenceAt,
+  occurrencesOfKind,
   occurrenceBuffer,
   indexNativeStringValueOwners,
   type NativeStringValueOwnerIndex,
@@ -23,7 +24,6 @@ import {
   objectResultIsBoolean,
   proveObjectGetterReturns,
   proveObjectResultValue,
-  type ObjectResultDefinition,
 } from "./native-object-result-values.js";
 
 export interface NativeObjectResultUse {
@@ -48,7 +48,7 @@ function fail(detail: string): never {
 function feature(instruction: IrInstr | undefined): string | undefined {
   return instruction?.kind === "call" ? irOrdinaryObjectCallableDeclaration(instruction.target)?.feature : undefined;
 }
-function literalKey(value: IrValueId, definitions: ReadonlyMap<IrValueId, ObjectResultDefinition>): string | undefined {
+function literalKey(value: IrValueId, definitions: NativeValueDefinitions): string | undefined {
   const instruction = objectResultOriginal(value, definitions)?.instruction;
   return instruction?.kind === "string.const" ? instruction.value : undefined;
 }
@@ -101,7 +101,7 @@ interface SelectedDescriptor {
 function selectDescriptor(
   access: NativeObjectAccessRequirements,
   get: NativeObjectAccessRequirements["uses"][number],
-  definitions: ReadonlyMap<IrValueId, ObjectResultDefinition>,
+  definitions: NativeValueDefinitions,
   view: "program" | "projection",
 ): SelectedDescriptor | string {
   if (get.creationOccurrence === undefined) return "Get receiver lacks its actual ordinary creation";
@@ -216,13 +216,16 @@ function selectedResult(
     : "selected getter has an unproved or mixed actual return producer";
 }
 
-function projectedIntent(instruction: IrInstr, types: ReadonlyMap<IrValueId, IrType>) {
-  if (instruction.kind === "intrinsic" && instruction.id === "js.boolean.unbox")
-    return {
-      value: instruction.args.length === 1 ? instruction.args[0] : undefined,
-      resultType: instruction.resultType,
-    };
-  if (instruction.kind !== "coerce.to_externref" || instruction.resultType?.kind !== "callable") return undefined;
+const INTENT_KINDS = ["intrinsic", "coerce.to_externref"] as const;
+type IntentInstruction = Extract<IrInstr, { readonly kind: (typeof INTENT_KINDS)[number] }>;
+function projectedIntent(instruction: IntentInstruction, types: ReadonlyMap<IrValueId, IrType>) {
+  if (instruction.kind === "intrinsic") {
+    if (instruction.id !== "js.boolean.unbox") return undefined;
+    const value = instruction.args.length === 1 ? instruction.args[0] : undefined;
+    return { value, resultType: instruction.resultType };
+  }
+  if (instruction.resultType?.kind !== "callable") return undefined;
+  if (instruction.isKnownCallable) return undefined;
   const type = types.get(instruction.value);
   if (
     (type?.kind === "closure" || type?.kind === "callable") &&
@@ -251,11 +254,11 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
       const types = preparedValueTypes(fn),
         definitions = objectResultDefinitions(access.demands, index, owner.unitId, view);
       const population: { get: number | undefined; resultType: IrType | null }[] = [];
-      for (const occurrence of index.occurrences.get(owner.unitId)!) {
-        const row = occurrenceAt(access.demands, occurrence)!;
-        const buffer = access.demands.buffers[row.bufferIndex]!;
+      const rows = occurrencesOfKind(access.demands, INTENT_KINDS, owner.unitId, index);
+      for (const { occurrence, bufferIndex, instruction } of rows) {
+        const buffer = access.demands.buffers[bufferIndex]!;
         if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
-        const intent = projectedIntent(row.instruction, types);
+        const intent = projectedIntent(instruction, types);
         if (!intent) continue;
         const get = intent.value === undefined ? undefined : definitions.get(intent.value);
         population.push({

@@ -4,10 +4,11 @@ import type { IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
+import { truthConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
-import type { PythonFunction } from "./module.js";
 import type { Node } from "./syntax.js";
-import { isList, ownStorage, type ValueType } from "./types.js";
+import { isStruct, structOf } from "./structs.js";
+import { isCounted, isList, ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
 export const isInstanceValue = (value: PythonValue): value is InstanceValue => isInstance(value.type);
@@ -18,12 +19,13 @@ export const none = ({ builder }: PythonBody, type: InstanceType): InstanceValue
 });
 
 /** Whether `value` is surely no None, by the type of what carries it. */
-export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean =>
-  builder.typeOf(id).kind === "class";
+export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean => isStruct(builder, id);
 
 /** `value`, which is no None. */
-export const present = (body: PythonBody, value: InstanceValue): InstanceValue =>
-  isPresent(body, value) ? value : { ...value, id: body.builder.emitFrameHeld(value.id, value.type.present) };
+export const present = (body: PythonBody, value: InstanceValue): InstanceValue => ({
+  ...value,
+  id: structOf(body.builder, value.id, value.type),
+});
 
 /** `value` after a check; `failure` raises what Python says about the attribute `name` of None. */
 function checked(body: PythonBody, value: InstanceValue, failure: string, name: string): InstanceValue {
@@ -31,13 +33,18 @@ function checked(body: PythonBody, value: InstanceValue, failure: string, name: 
   return present(body, value);
 }
 
+/** Whether `type` is a class of the prelude, whose members the program does not have. */
+const isHidden = (body: PythonBody, { module }: InstanceType): boolean => module.isPrelude && body.module !== module;
+
 /** The type of the field, or a refusal: for a value of another type, or for a field that `__init__` does not assign. */
 function fieldOf(
+  body: PythonBody,
   object: PythonValue,
   name: string,
   at: Node,
 ): { readonly instance: InstanceValue; readonly type: ValueType } {
-  if (!isInstanceValue(object)) return refuse(`the attribute '${name}' of ${object.type} is not supported`, at);
+  if (!isInstanceValue(object) || isHidden(body, object.type))
+    return refuse(`the attribute '${name}' of ${object.type} is not supported`, at);
   const type =
     object.type.field(name) ??
     refuse(
@@ -50,14 +57,15 @@ function fieldOf(
 }
 
 export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
-  const { instance, type } = fieldOf(object, name, at);
+  const { instance, type } = fieldOf(body, object, name, at);
   const owner = checked(body, instance, "_no_attribute", name);
   if (instance.type.isForeign) return body.call(instance.type.accessor("get", name)!, [owner], at)!;
-  return body.fromStorage(type, body.builder.emitClassGet(owner.id, name, ownStorage(type)));
+  const id = body.builder.emitClassGet(owner.id, name, ownStorage(type));
+  return { ...body.shared(type, id), place: instance.type.placeOf(name) };
 }
 
 export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
-  const { instance, type } = fieldOf(object, name, at);
+  const { instance, type } = fieldOf(body, object, name, at);
   const { isForeign } = instance.type;
   const held = isForeign ? forTypeScript(value, type) : value;
   if (type !== held.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
@@ -65,26 +73,27 @@ export function writeField(body: PythonBody, object: PythonValue, name: string, 
   if (isForeign) {
     const setter = instance.type.accessor("set", name) ?? refuse(`'${name}' cannot be changed`, at);
     body.call(setter, [owner, held], at);
-  } else body.builder.emitClassSet(owner.id, name, body.intoStorage(held, ownStorage(type)));
+    return;
+  }
+  const { builder } = body;
+  const storage = ownStorage(type);
+  const id = body.intoStorage(held, storage);
+  const before = isCounted(type) && builder.emitClassGet(owner.id, name, storage);
+  builder.emitClassSet(owner.id, name, id);
+  if (before) body.ownership.release(before);
 }
 
-/** The method `name` of an instance, bound to it: Python looks it up before it evaluates the arguments. */
-export function methodOf(
-  body: PythonBody,
-  object: InstanceValue,
-  name: string,
-  at: Node,
-): { readonly instance: InstanceValue; readonly method: PythonFunction } {
+/** The instance whose method `name` is called: Python looks it up before it evaluates the arguments. */
+export function receiverOf(body: PythonBody, object: InstanceValue, name: string, at: Node): InstanceValue {
   // None has these too.
-  if (name.startsWith("__")) refuse(`a direct call of ${name} is not supported`, at);
-  const method =
-    object.type.method(name) ??
+  if (name.startsWith("__") || isHidden(body, object.type)) refuse(`a direct call of ${name} is not supported`, at);
+  if (!object.type.hasMethod(name))
     refuse(`${object.type} has no method '${name}'${object.type.isForeign ? " with types that Python knows" : ""}`, at);
-  return { instance: checked(body, object, "_no_attribute", name), method };
+  return checked(body, object, "_no_attribute", name);
 }
 
 /** `type(…)`; `args` are those of `__init__` without the instance. */
-export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): PythonValue {
+export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): InstanceValue {
   body.useOfCallee({ module: type.module, name: type.definition.name }, at);
   const initializer = type.method("__init__");
   if (initializer) body.useOfCallee(initializer, at);
@@ -110,5 +119,5 @@ const takesNumbers = (given: ValueType, wanted: ValueType): boolean =>
 
 export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
   isPresent(body, value)
-    ? body.builder.emitConst({ kind: "bool", value: true }, irBool())
+    ? truthConstant(body, true).id
     : body.builder.emitUnary("i32.eqz", body.builder.emitRefIsNull(value.id), irBool());

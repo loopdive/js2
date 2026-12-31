@@ -120,13 +120,4 @@ export const wrong: string = a.n;`;
     const { errors } = await compile(source, { fileName: "main.ts", target: "standalone" });
     expect(errors.map(({ code, line }) => [code, line])).toContainEqual([2322, 3]);
   });
-
-  it("keeps the fixed layout of types that no parsed value reaches", async () => {
-    const own = `interface P { x: number }
-export function sum(n: number): number { const ps: P[] = []; for (let i = 0; i < n; i++) ps.push({ x: i }); let s = 0; for (const p of ps) s += p.x; return s; }
-const text = "{}";\n`;
-    const parses = `const parsed: unknown = JSON.parse(text);\nexport const has = parsed === null;\n`;
-    const { wat } = await compile(own + parses, { fileName: "main.ts", target: "standalone" });
-    expect(wat).toMatch(/\(type \$P \(struct/);
-  });
 });

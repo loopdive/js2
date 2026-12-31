@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
@@ -6,10 +7,10 @@ async function run(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "test.ts" });
   if (!result.success) throw new Error(result.errors[0]?.message ?? "compile error");
   const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   if (typeof (imports as any).setInstance === "function") (imports as any).setInstance(instance);
-  return (instance.exports as any).test?.();
+  return (wrapCompiledExports(result, instance) as any).test?.();
 }
 
 async function compileAndRun(src: string): Promise<unknown> {
@@ -121,9 +122,9 @@ describe("issue-929: Object.defineProperty on wrapper constructors", () => {
     expect(r.success).toBe(true);
     if (!r.success) return;
     const imports = buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     if (typeof (imports as any).setInstance === "function") (imports as any).setInstance(instance);
-    expect((instance.exports as any).test()).toBe(1);
+    expect((wrapCompiledExports(r, instance) as any).test()).toBe(1);
   });
 
   it("Object.defineProperty on plain object works", async () => {

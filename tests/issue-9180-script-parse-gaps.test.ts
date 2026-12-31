@@ -2,7 +2,7 @@
 //
 // (#9180) `for` heads and labelled functions of a sloppy Script that TypeScript misreads.
 import { describe, expect, it } from "vitest";
-import { maskFunctionLabels } from "../src/compiler/function-labels.js";
+import { maskFunctionLabels } from "../src/shared/function-labels.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -41,6 +41,10 @@ describe("#9180 Prepared path: Script syntax TypeScript misreads", () => {
       `var f, out = ""; for ([f = () => "x" in {}] of [[]]) out += f + f.name + f();`,
     ],
     [
+      "an arrow function in the arrow function that a head makes",
+      `var f, y, out = ""; for ([f = () => [y = "x" in {}]] of [[]]) out += f() + f; out += y;`,
+    ],
+    [
       "the text of a function after such a head",
       `var let = 0, out = ""; for (let; ;) break; function f(a) { return a /* here */; } l: function g() {} out += f + g;`,
     ],
@@ -56,13 +60,11 @@ describe("#9180 Prepared path: Script syntax TypeScript misreads", () => {
       "if (1) a: function f() {}",
       "function g() { a: function f() {} }",
     ])
-      expect(maskFunctionLabels(source)).toBe(source);
+      expect(maskFunctionLabels(source, true)).toBe(source);
   });
 
-  it.each([
-    "function f() { for (let = 1; ;) break; } f();",
-    `var f, y; for ([f = () => [y = "x" in {}]] of [[]]) f();`,
-  ])("refuses where the text of a function would show the edit: %s", async (source) => {
+  it("refuses where the text of a function would show the edit", async () => {
+    const source = "function f() { for (let = 1; ;) break; } f();";
     expect((await compileAfterRpc(source, runnerOptions())).success).toBe(false);
   });
 

@@ -11,7 +11,7 @@ import { compileValid, hostImportNames } from "./real-world-helpers.js";
  * module and requests the expected `env.*` import.
  */
 describe("real-world: Web APIs", () => {
-  it("lowers timers to host imports", async () => {
+  it("asks the host for its clock", async () => {
     const result = await compileValid(`
       export function schedule(): void {
         setTimeout(() => {
@@ -19,7 +19,7 @@ describe("real-world: Web APIs", () => {
         }, 100);
       }
     `);
-    expect(hostImportNames(result)).toContain("__timer_set_timeout");
+    expect(hostImportNames(result)).toContain("__wake_after");
   });
 
   it("compiles TextEncoder().encode()", async () => {

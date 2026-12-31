@@ -21,7 +21,7 @@ import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
+import { branded, receiverKinds, requireBrand, type BrandBuilders } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
@@ -30,7 +30,7 @@ import {
   realmCall,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 import { argumentString } from "./string-operands.js";
@@ -179,7 +179,7 @@ function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
  * coerced.
  */
 const thisTimeValue = (
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
@@ -189,7 +189,7 @@ const thisTimeValue = (
 
 /** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
 const thisTimeValueOfCall = (
-  b: ChainBuilders,
+  b: BrandBuilders,
   { instr, receiver, detached }: InPlaceCall,
   access: Arm,
   result: IrValueId,
@@ -197,7 +197,7 @@ const thisTimeValueOfCall = (
 
 /** The time value of the Date `receiver`, boxed: `getTime`'s and `valueOf`'s answer. */
 const timeValue =
-  (b: ChainBuilders, instr: IrInstr, receiver: IrValueId): Arm =>
+  (b: BrandBuilders, instr: IrInstr, receiver: IrValueId): Arm =>
   (r) => {
     const time = b.fresh();
     return [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], r)];
@@ -228,7 +228,7 @@ export function dateTimeMethod(
  * Date calls): `valueOf`'s time value (§21.4.4.44) and `toString`'s ToDateString (§21.4.4.41).
  */
 export function dateMethodAnswer(
-  b: ChainBuilders,
+  b: BrandBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,

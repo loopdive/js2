@@ -117,9 +117,9 @@ export interface DynamicMember {
   readonly sealed?: MemberSite;
 }
 
-/** (#8948) Whether a store takes a value of `type` as it is: a sealed instance's slot may hold it without a box. */
-export const storesPlainField = ({ sealed }: DynamicMember, type: IrType): boolean =>
-  sealed !== undefined && (type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type));
+/** (#8948) Whether a store in a sealed instance takes a value of `type` as it is: its slot may hold it without a box. */
+const storesPlainField = (type: IrType): boolean =>
+  type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type);
 
 /** The `[[Set]]` of a dynamic member that is only written. It converts the key itself, so nothing does before it. */
 export function writeMember(
@@ -129,6 +129,20 @@ export function writeMember(
 ): void {
   if (sealed) sealed.write(builder, target, value, sloppy, key);
   else builder.emitDynMemberSet(target, key, value, sloppy);
+}
+
+/** What a store in a sealed instance takes: `value`, or what `box` gives, which is on the carrier, if a slot cannot. */
+export const sealedStoreOperand = (builder: IrFunctionBuilder, value: IrValueId, box: () => IrValueId): IrValueId =>
+  storesPlainField(builder.typeOf(value)) ? value : box();
+
+/** The same of a `value` as its expression gives it: `box` puts it on the carrier. */
+export function storeMember(
+  builder: IrFunctionBuilder,
+  member: DynamicMember,
+  value: IrValueId,
+  box: () => IrValueId,
+): void {
+  writeMember(builder, member, member.sealed ? sealedStoreOperand(builder, value, box) : box());
 }
 
 /** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */

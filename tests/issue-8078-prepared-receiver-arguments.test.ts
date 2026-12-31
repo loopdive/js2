@@ -2,17 +2,20 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  inlineReceiverPredicates,
   passReceiverArguments,
   proveForwardedReceiverPairs,
   type ReceiverPairEntry,
   type ReceiverArgumentLayout,
 } from "../src/backend/wasmgc/program/receiver-arguments.js";
+import { savedCopyView } from "../src/backend/wasmgc/program/bound-four-copies.js";
 import { nullableSuccessPrefix } from "../src/backend/wasmgc/program/ascii-word-proofs.js";
 import { cursorLiteralArguments } from "../src/backend/wasmgc/program/cursor-literal-arguments.js";
+import { contains, LOCAL_WRITES } from "../src/wasm/physical/code-columns.js";
 import { asciiClassTables } from "../src/backend/wasmgc/program/ascii-class-table.js";
 import { forwardI32SwitchCalls } from "../src/backend/wasmgc/program/i32-switch-calls.js";
 import { inlineProfiledMethods } from "../src/backend/wasmgc/program/profiled-method-inlining.js";
-import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
+import { inlineGuardedMethods, type InlinedGuardSites } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
@@ -27,7 +30,17 @@ import {
   type PlainInstr,
   SMALL_INTEGER,
 } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
+import { type Packed, unpackModule } from "../src/wasm/physical/packed-code.js";
+import { inColumns } from "./helpers/gc-module.js";
+import {
+  declines,
+  emitGc,
+  type NeutralModule,
+  neutralModule,
+  onColumns,
+  rowsOf,
+  withNewBodies,
+} from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -52,6 +65,23 @@ const increment = (index: number): NeutralInstr[] => [
   { op: "global.set", index },
 ];
 
+type InlinedGuardSite = InlinedGuardSites extends Map<number, infer Site> ? Site : never;
+type Heat = Parameters<typeof inlineProfiledMethods>[2];
+type Direct = Parameters<typeof inlineProfiledMethods>[1];
+/** `mod` behind `inlineProfiledMethods`, or `mod` itself where that changes nothing. `proof` is by instruction. */
+function inlineProfiled(
+  mod: NeutralModule,
+  direct: Direct,
+  heat: Heat,
+  proof: Iterable<readonly [NeutralInstr, InlinedGuardSite]> = [],
+): NeutralModule {
+  const packed = inColumns(mod);
+  const rows = rowsOf(mod, packed);
+  const sites = new Map(Array.from(proof, ([op, site]) => [rows.get(op)!, site]));
+  const inlined = inlineProfiledMethods(packed, direct, heat, sites);
+  return inlined === packed ? mod : unpackModule<NeutralModule>(inlined);
+}
+
 function fn(name: string, typeIdx: number, body: NeutralInstr[], types: ValType[] = []): WasmFunction<NeutralInstr> {
   return { name, typeIdx, body, exported: false, locals: types.map((type, i) => ({ name: "l" + i, type })) };
 }
@@ -73,6 +103,25 @@ function init(miss: NeutralInstr[] = [globalGet(layout.misses)]): NeutralInstr[]
     set(3),
   ];
 }
+
+it("uses the current four-copy marker only on a stable receiver and its authenticated view", () => {
+  const match = (prefix: NeutralInstr[], owner = 2, saved: ValType = view) =>
+    savedCopyView([...prefix, get(owner)], prefix.length, layout, (index) => (index === 3 ? saved : undefined));
+  expect(match([...init(), call(7)])).toBe(3);
+  // A correctly typed projection may have been widened at its destination.
+  expect(match(init(), 2, anyref)).toBeUndefined();
+  expect(match(init(), 2, { kind: "ref_null", typeIdx: propMap + 1 })).toBeUndefined();
+  expect(match([...init().slice(0, -1), set(4)])).toBeUndefined();
+  expect(match(init(), 1)).toBeUndefined();
+  expect(match(init([globalGet(layout.misses + 1)]))).toBeUndefined();
+  expect(match(init([{ op: "object.null", type: propMap }]))).toBeUndefined();
+  expect(match([...init(), get(1), set(2)])).toBeUndefined();
+  expect(match([...init(), globalGet(layout.misses), { op: "local.tee", index: 3 }, { op: "drop" }])).toBeUndefined();
+  const arm: NeutralInstr[] = [get(1), set(2)];
+  const branch: NeutralInstr = { op: "if", blockType: { kind: "empty" }, then: arm, else: arm };
+  expect(match([...init(), num(1), branch])).toBeUndefined();
+  expect(match([num(1), { ...branch, then: init(), else: [] }])).toBeUndefined();
+});
 
 const read: NeutralInstr[] = [get(3), num(0), { op: "sequence.get", type: propMap }];
 const direct = [get(2), get(0)];
@@ -207,15 +256,52 @@ const probes: Probe[] = [
     forwards: 0,
   },
   {
-    name: "unknownProducer",
+    name: "multiplyProducer",
     args: [get(2), num(1), num(1), { op: "i32.mul" }, conditional],
+    result: 12,
+    entries: 1,
+    forwards: 1,
+  },
+  {
+    name: "unknownProducer",
+    args: [get(2), num(1), num(1), { op: "i32.div_s" }, conditional],
     result: 12,
     entries: 1,
     forwards: 0,
   },
+  {
+    name: "assignmentImmediatelyAboveReceiver",
+    args: [get(2), get(2), call(4), set(alias), get(alias)],
+    result: 77,
+    entries: 2,
+    forwards: 1,
+    effects: 1,
+  },
+  {
+    name: "aliasAssignedAfterItsLoad",
+    args: [get(alias), get(2), set(alias), get(0)],
+    result: 51,
+    entries: 1,
+    forwards: 0,
+  },
+  {
+    name: "viewAssignedAfterReceiverLoad",
+    args: [get(2), globalGet(0), set(3), get(0)],
+    result: 12,
+    entries: 1,
+    forwards: 0,
+  },
+  {
+    name: "abruptSavedArgument",
+    args: [get(2), get(2), call(5), set(alias), get(alias)],
+    result: "trap",
+    entries: 0,
+    forwards: 0,
+    effects: 1,
+  },
 ];
 
-function fixture() {
+function fixture(selected = probes) {
   const mod = neutralModule();
   const slot = { name: "resolved", type: view, mutable: false };
   const tag = { name: "method", type: i32, mutable: false };
@@ -294,7 +380,7 @@ function fixture() {
     ]),
     fn("abrupt", 3, [...increment(2), { op: "unreachable" }]),
   );
-  for (const { name, args, object, complete } of probes) {
+  for (const { name, args, object, complete } of selected) {
     const idx = mod.functions.length;
     const body: NeutralInstr[] = [...init(), ...read, { op: "drop" }, ...args];
     if (!complete) body.push(call(2));
@@ -393,10 +479,10 @@ describe("MethodReceiver layout arguments", () => {
     if (!entry || !bridge) throw new Error("No private receiver path");
     expect(moved).toEqual({
       entries: new Map([[1, mod.functions.indexOf(entry)]]),
-      inlined: new Map(),
       direct: new Map([
         [mod.functions.indexOf(bridge), { entry: mod.functions.indexOf(entry), receiver: 1, call: 13 }],
       ]),
+      adapted: new Map(),
       cursors: new Map(),
       profiledCalls: expect.any(Function),
       pairTransfers: { inherit: expect.any(Function), forward: expect.any(Function), redirect: expect.any(Function) },
@@ -423,8 +509,123 @@ describe("MethodReceiver layout arguments", () => {
   });
 });
 
-function withClosureAdapter() {
-  const subject = fixture();
+it("keeps a receiver saved by a tee when no sloppy normalizer exists", () => {
+  const { mod, leaf } = fixture([probes.find(({ name }) => name === "direct")!]);
+  const caller = mod.functions.find(({ name }) => name.startsWith("source"))!;
+  // Both prologues pass the receiver through a tee instead of a call.
+  // Removing the callee prologue would leave its saved receiver null.
+  caller.body[1] = { op: "local.tee", index: alias };
+  leaf.locals.push({ name: "savedReceiver", type: anyref });
+  leaf.body[1] = { op: "local.tee", index: alias };
+  leaf.body.push(
+    get(1),
+    { op: "object.is_null" },
+    get(alias),
+    { op: "object.is_null" },
+    { op: "i32.ne" },
+    { op: "i32.add" },
+  );
+  const run = () => {
+    const { direct } = new WebAssembly.Instance(compile(structuredClone(mod))).exports;
+    if (typeof direct !== "function") throw new Error("Missing driver");
+    return direct();
+  };
+  expect(run()).toBe(12);
+  const moved = passReceiverArguments(mod, layout);
+  expect(run()).toBe(12);
+  expect(moved).toBeUndefined();
+});
+
+it("forwards the receiver past a saved argument without losing the live local or repeating its effects", () => {
+  const { mod, hit } = fixture();
+  const name = "__guarded_method_1_2__input";
+  const typed = mod.types.push({ kind: "func", params: [anyref, anyref, i32, i32], results: [i32] }) - 1;
+  const body: NeutralInstr[] = [
+    ...hit.slice(0, 10),
+    get(2),
+    get(3),
+    { op: "i32.eq" },
+    { op: "br_if", depth: 0 },
+    ...hit.slice(10),
+  ];
+  const target =
+    mod.functions.push(fn(name, typed, [{ op: "block", blockType: { kind: "empty" }, body }, num(45)])) - 1;
+  // The method and receiver are already on the stack. The argument
+  // reenters, mutates the receiver's vector and leaves a live object.
+  const caller = fn(
+    "typedCaller",
+    4,
+    [
+      ...init(),
+      ...read,
+      { op: "drop" },
+      get(2),
+      get(0),
+      get(2),
+      call(4),
+      set(alias),
+      num(0),
+      num(1),
+      call(target),
+      get(alias),
+      { op: "object.is", type: tagType },
+      { op: "i32.add" },
+    ],
+    [anyref, view, i32, anyref],
+  );
+  const source = mod.functions.push(caller) - 1;
+  for (const [label, tag] of [
+    ["accept", 1],
+    ["replace", 4],
+  ] as const) {
+    const index = mod.functions.push(fn(label, 5, [num(tag), make(tagType), ...receiver(12), call(source)])) - 1;
+    mod.exports.push({ name: label, desc: { kind: "func", index } });
+  }
+  const before = compile(structuredClone(mod));
+  const moved = passReceiverArguments(mod, layout);
+  const wrapper = mod.functions.findIndex((f) => f.name === name + "__views");
+  expect(moved?.direct.get(wrapper)?.entry).toBe(moved?.entries.get(1));
+  expect(mod.functions[source]!.body.slice(-5)).toEqual([
+    get(3),
+    call(wrapper),
+    get(alias),
+    { op: "object.is", type: tagType },
+    { op: "i32.add" },
+  ]);
+  mod.functions[wrapper]!.body.unshift(...increment(4));
+  const after = compile(mod);
+  for (const module of [before, after]) {
+    for (const [label, result] of [
+      ["accept", 78],
+      ["replace", 46],
+    ] as const) {
+      const { exports } = new WebAssembly.Instance(module);
+      expect((exports[label] as () => number)()).toBe(result);
+      expect(counter(exports, "effects")).toBe(1);
+      if (module === after) expect(counter(exports, "forwards")).toBe(1);
+    }
+  }
+});
+
+it("keeps a projected predicate edge until folding and uses its current body", () => {
+  const { mod, leaf, hit } = fixture();
+  hit.splice(11, 0, { op: "object.as", type: tagType });
+  leaf.body.push({ op: "return" });
+  const { direct } = passReceiverArguments(mod, layout)!;
+  expect(direct.size).toBe(1);
+  const [wrapper, { entry }] = [...direct][0]!;
+  mod.functions[entry]!.body.unshift(...increment(2));
+  expect(inlineReceiverPredicates(mod, direct)).toEqual(new Map([[wrapper, entry]]));
+  expect(direct.size).toBe(0);
+  const { exports } = new WebAssembly.Instance(compile(mod));
+  expect((exports.direct as () => number)()).toBe(12);
+  expect(counter(exports, "effects")).toBe(1);
+  expect((exports.wrongTarget as () => number)()).toBe(45);
+  expect(counter(exports, "effects")).toBe(1);
+});
+
+function withClosureAdapter(selected = probes) {
+  const subject = fixture(selected);
   const { mod, hit } = subject;
   const typeIdx =
     mod.types.push({
@@ -436,6 +637,67 @@ function withClosureAdapter() {
   hit.splice(10, 3, get(1), { op: "object.as", type: tagType }, get(1), get(0), call(adapter));
   return { ...subject, adapter };
 }
+
+it("projects an unused closure through the checked hit without replaying argument effects or changing a miss", () => {
+  for (const cases of [
+    ["direct", "mutatedDuringArgument", "reentrantMutation", "wrongTarget"],
+    ["missingLayout", "wrongKind", "abruptArgument", "differentReceiver"],
+  ]) {
+    const selected = probes.filter(({ name }) => cases.includes(name));
+    const { mod } = withClosureAdapter(selected);
+    const before = compile(structuredClone(mod));
+    const moved = passReceiverArguments(mod, layout)!;
+    expect(moved.adapted.size).toBe(1);
+    const [wrapper, { entry, adapter }] = [...moved.adapted][0]!;
+    const optimized = onColumns(
+      (packed) => inlineGuardedMethods(packed, moved.direct, undefined, undefined, undefined, moved.adapted),
+      mod,
+    );
+    const binary = compile(optimized);
+    for (const [i, probe] of selected.entries()) {
+      const calls: number[] = [];
+      let tagCasts = 0;
+      walkInstructionDag(optimized.functions[6 + i * 2]!.body, (op) => {
+        if (op.op === "call") calls.push(op.funcIdx);
+        if (op.op === "object.as" && op.type === tagType) tagCasts++;
+      });
+      if (probe.name !== "differentReceiver") {
+        expect(calls).toContain(entry);
+        expect(tagCasts).toBe(1); // The original guard still reads the immutable method tag.
+      }
+      expect(calls).not.toContain(wrapper);
+      expect(calls).not.toContain(adapter);
+      for (const wasm of [before, binary]) {
+        const e = new WebAssembly.Instance(wasm).exports;
+        const invoke = e[probe.name] as () => number;
+        if (probe.result === "trap") expect(invoke).toThrow(WebAssembly.RuntimeError);
+        else expect(invoke()).toBe(probe.result);
+        expect(counter(e, "effects")).toBe(probe.effects ?? 0);
+      }
+    }
+  }
+});
+
+it("rechecks the current adapter and ignores changed or shared projections", () => {
+  for (const cause of ["effect", "order", "shared", "otherLocal", "unrelatedCast"] as const) {
+    const { mod } = withClosureAdapter(cause === "shared" ? probes : probes.slice(0, 1));
+    const moved = passReceiverArguments(mod, layout)!;
+    const [wrapper, { adapter }] = [...moved.adapted][0]!;
+    const guard = mod.functions[wrapper]!.body[0];
+    if (guard?.op !== "block") throw new Error("Missing guarded hit");
+    if (cause === "otherLocal") guard.body[10] = get(0);
+    if (cause === "unrelatedCast") guard.body[11] = { op: "object.as", type: receiverType };
+    const body = mod.functions[adapter]!.body;
+    if (cause === "effect") body.unshift(...increment(2));
+    if (cause === "order") [body[0], body[1]] = [get(2), get(1)];
+    expect(
+      declines(
+        (packed) => inlineGuardedMethods(packed, moved.direct, undefined, undefined, undefined, moved.adapted),
+        mod,
+      ),
+    ).toBe(true);
+  }
+});
 
 it("forwards the same view through a guarded closure-value adapter after argument evaluation", () => {
   const { mod, adapter } = withClosureAdapter();
@@ -561,7 +823,7 @@ it("proves cursor literals through both direct entry points, excluding changed o
     fn("useOriginal", 0, [...incoming, { op: "return_call", funcIdx: 0 }]),
   );
   const pairs = new Map([[0, 1]]);
-  const prove = () => cursorLiteralArguments(mod, pairs, tagType);
+  const prove = () => cursorLiteralArguments(withNewBodies(mod), pairs, tagType);
   expect(prove()).toEqual(
     new Map([
       [
@@ -573,6 +835,10 @@ it("proves cursor literals through both direct entry points, excluding changed o
       ],
     ]),
   );
+  // The columns move into larger room while the helper is written down.
+  const moving = withNewBodies(mod);
+  contains(Array<NeutralInstr>(4096).fill({ op: "nop" }), LOCAL_WRITES);
+  expect(cursorLiteralArguments(moving, pairs, tagType)).toEqual(prove());
   mod.functions[3]!.body[3] = num(1);
   expect(prove()).toEqual(new Map([[1, new Map([[1, globalGet(0)]])]]));
   mod.functions[3]!.body[3] = bitmap;
@@ -629,7 +895,7 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
       arity: ASCII_TOKEN_REGION_PARAMETERS,
       words: 16,
       reads: 2,
-      expected: { 31: 128, 32: 4, 92: 2, 127: 1 },
+      expected: { 31: 128 | 8, 32: 4 | 8, 92: 0, 127: 1 | 2 },
     },
     {
       mode: { kind: "word-entry", methodBag: 14, slice: 18, sliceKey: [globalGet(19)], falseValue: [globalGet(20)] },
@@ -637,7 +903,7 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
       arity: ASCII_WORD_ENTRY_PARAMETERS,
       words: 8,
       reads: 3,
-      expected: { 31: 2, 127: 1 },
+      expected: { 31: 0, 127: 1 },
     },
   ] as const;
   for (const [typeIdx, { mode, bitmap, arity, words, reads, expected }] of modes.entries()) {
@@ -654,6 +920,14 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
     if (mode.kind === "dispatch") {
       constants.set(bitmap + 5, num(1));
       constants.set(bitmap + 10, num(1 << (92 % 32)));
+      // In dispatch, an exit wins even if a unit can also be consumed.
+      constants.set(bitmap + 11, num(-2147483648));
+      const ambiguous = new Map(constants);
+      ambiguous.set(bitmap + 8, num(-2147483648));
+      expect(specialize(original, arity, modeName, ambiguous)).toBe(original);
+    } else {
+      // Inside a word, consuming wins over the same unit's exit bit.
+      constants.set(bitmap + 4, num(-2147483648));
     }
     const last = constants.get(bitmap + words - 1)!;
     constants.delete(bitmap + words - 1);
@@ -691,12 +965,89 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
           pairs.push(op.body);
       });
       expect(pairs).toHaveLength(1);
-      expect(pairs[0]!.filter((op) => op.op === "br_if").map((op) => op.depth)).toEqual([1, 2, 2, 2, 2]);
-      expect(pairs[0]!.slice(2, 6)).toEqual([{ op: "i32.sub" }, num(2), { op: "i32.lt_s" }, { op: "br_if", depth: 1 }]);
+      expect(pairs[0]!.filter((op) => op.op === "br_if").map((op) => op.depth)).toEqual([1, 3, 2, 3, 2]);
+      const limit = arity + optimized.locals.length - 1;
+      expect(pairs[0]!.slice(1, 4)).toEqual([get(limit), { op: "i32.ge_s" }, { op: "br_if", depth: 1 }]);
+      let initializations = 0;
+      walkInstructionDag(optimized.body, (op) => {
+        if (op.op !== "block" || !op.body.some((child) => child.op === "loop" && child.body === pairs[0])) return;
+        expect(op.body.slice(1, 4)).toEqual([num(1), { op: "i32.sub" }, set(limit)]);
+        initializations++;
+      });
+      expect(initializations).toBe(1);
+      // The early non-ASCII miss cannot skip an altered terminal check.
+      const changedExit = structuredClone(original);
+      const root = changedExit.body[0];
+      if (root?.op !== "block") throw new Error("Missing word guard");
+      const at = root.body.findIndex((op) => op.op === "block" && op.body[0]?.op === "loop");
+      expect(at).toBeGreaterThan(0);
+      expect(root.body[at + 8]?.op).toBe("i32.lt_u");
+      root.body[at + 8] = { op: "i32.le_u" };
+      expect(specialize(changedExit, arity, modeName, constants)).toBe(changedExit);
     }
-    const bytes = Array.from({ length: 128 }, () => num(0));
+    const broken = structuredClone(original);
+    const probe = neutralModule();
+    probe.types.push(...mod.types, { kind: "func", params: [i32], results: [i32] });
+    probe.globals.push(...mod.globals);
+    let loopTests = 0;
+    walkInstructionDag(broken.body, (op) => {
+      if (op.op === "loop" && op.body[3]?.op === "br_if") op.body[3] = { op: "br_if", depth: 0 };
+    });
+    expect(specialize(broken, arity, modeName, constants)).toBe(broken);
+    const shared = structuredClone(original);
+    shared.body.push(shared.body[0]!);
+    expect(specialize(shared, arity, modeName, constants)).toBe(shared);
+    walkInstructionDag(optimized.body, (op) => {
+      if (op.op !== "loop") return;
+      for (const [i, test] of op.body.entries()) {
+        if (test.op !== "sequence.get_unsigned" || test.type !== 0) continue;
+        expect(op.body[i + 1]?.op).toBe("local.tee");
+        expect(op.body[i + 2]?.op).toBe("br_if");
+        // Run each emitted classifier, including both halves of a word pair,
+        // with the character local as its only argument.
+        const read = op.body[i - 1];
+        if (read?.op !== "local.get") throw new Error("Missing guarded character");
+        const depth = op.body.filter((x) => x.op === "sequence.get_unsigned" && x.type === 9).length === 2 ? 3 : 2;
+        expect(op.body.slice(i - 6, i - 2)).toEqual([
+          { op: "local.tee", index: read.index },
+          num(128),
+          { op: "i32.ge_u" },
+          { op: "br_if", depth },
+        ]);
+        // Rebase the Unicode miss to a single rejection block. A missing
+        // guard would index the 128-entry table out of bounds.
+        const code: NeutralInstr[] = [
+          {
+            op: "block",
+            blockType: { kind: "empty" },
+            body: [
+              get(0),
+              ...op.body.slice(i - 5, i - 3),
+              { op: "br_if", depth: 0 },
+              op.body[i - 2]!,
+              get(0),
+              test,
+              { op: "return" },
+            ],
+          },
+          num(8),
+        ];
+        const name = "class" + loopTests;
+        probe.functions.push(fn(name, mod.types.length, code));
+        probe.exports.push({ name, desc: { kind: "func", index: loopTests } });
+        loopTests++;
+      }
+    });
+    expect(loopTests).toBe(reads - Number(mode.kind === "dispatch"));
+    const bytes = Array.from({ length: 128 }, () => num(8));
     for (const [character, value] of Object.entries(expected)) bytes[Number(character)] = num(value);
     expect(mod.globals[typeIdx]?.init).toEqual([...bytes, { op: "sequence.new_fixed", type: 0, length: 128 }]);
+    const actions = new WebAssembly.Instance(new WebAssembly.Module(emitGc(probe) as BufferSource)).exports;
+    for (const action of Object.values(actions)) {
+      const classify = action as (code: number) => number;
+      const units = [...Array.from({ length: 129 }, (_, code) => code), 159, 220, 255, 0xd800, 0xdc00, 0xffff];
+      expect(units.map(classify)).toEqual(units.map((code) => (expected as Record<number, number>)[code] ?? 8));
+    }
     specialize(original, arity, modeName, constants);
     expect(mod.globals).toHaveLength(typeIdx + 1);
   }
@@ -795,12 +1146,12 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
   const empty = { kind: "empty" } as const;
   const guard = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
   mod.types.push(
-    { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
+    { kind: "struct", name: "method", fields: [{ name: "method", type: i32, mutable: false }] },
     { kind: "func", params: [anyref], results: [i32, f64] },
     { kind: "func", params: [anyref, anyref, anyref, anyref], results: [i32] },
     { kind: "func", params: [i32, i32], results: [i32] },
     { kind: "func", params: [f64], results: [i32] },
-    { kind: "struct", fields: [{ name: "value", type: f64, mutable: false }] },
+    { kind: "struct", name: "number", fields: [{ name: "value", type: f64, mutable: false }] },
   );
   for (const [index, name] of ["projected", "missed"].entries()) {
     mod.globals.push({ name, type: i32, mutable: true, init: [num(0)] });
@@ -891,7 +1242,8 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
     { name: "dynamicCaller", desc: { kind: "func", index: 4 } },
   );
   const proofs = new Map([[2, { entry: 1, call: 15, receiver: 2 }]]);
-  const rewritten = forwardI32SwitchCalls(mod, proofs, 0);
+  const forward = (packed: Packed<NeutralModule>) => forwardI32SwitchCalls(packed, proofs, 0);
+  const rewritten = onColumns(forward, mod);
   expect(rewritten.functions).toHaveLength(mod.functions.length + 2);
   const switchEntry = rewritten.functions.find((fn) => fn.name === "switch__switch_i32");
   expect(switchEntry?.body).toHaveLength(4);
@@ -917,7 +1269,7 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
 
   const original = mod.functions[1]!.body;
   mod.functions[1]!.body = [...original.slice(0, -1), get(6), { op: "drop" }, original.at(-1)!];
-  expect(forwardI32SwitchCalls(mod, proofs, 0)).toBe(mod);
+  expect(declines(forward, mod)).toBe(true);
 });
 
 it("uses the trained method body without changing the existing guard or its argument evaluation", () => {
@@ -925,7 +1277,7 @@ it("uses the trained method body without changing the existing guard or its argu
   const empty = { kind: "empty" } as const;
   const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   mod.types.push(
-    { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
+    { kind: "struct", name: "method", fields: [{ name: "method", type: i32, mutable: false }] },
     { kind: "func", params: [anyref, anyref, anyref], results: [i32] },
     { kind: "func", params: [i32], results: [i32] },
   );
@@ -1008,6 +1360,7 @@ it("uses the trained method body without changing the existing guard or its argu
     ),
   );
   mod.invocationContext = {
+    constructRecord: [],
     globals: [0, 1, 2],
     adapters: [],
     sourceMethods: {
@@ -1023,15 +1376,16 @@ it("uses the trained method body without changing the existing guard or its argu
     ["callee", { hits: 800, inline: { irCost: 16, arity: 1, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
   ]);
   const heat = new Map([["caller", new Map([[17, rows]])]]);
-  const verified = new WeakMap<NeutralInstr, InlinedGuardSite>();
-  const small = inlineGuardedMethods(mod, direct, verified);
-  const large = inlineProfiledMethods(mod, direct, heat);
-  const combined = inlineProfiledMethods(small, direct, heat, verified);
+  const verified: InlinedGuardSites = new Map();
+  const guarded = inlineGuardedMethods(inColumns(mod), direct, verified);
+  const small = unpackModule<NeutralModule>(guarded);
+  const large = inlineProfiled(mod, direct, heat);
+  const combined = unpackModule<NeutralModule>(inlineProfiledMethods(guarded, direct, heat, verified));
   const readPairOnly = new Map([
     ["caller", new Map([[17, new Map([["callee", { hits: 800, readPairKeys: ["a", "b"] as const }]])]])],
   ]);
-  expect(inlineProfiledMethods(mod, direct, readPairOnly)).toBe(mod);
-  expect(inlineProfiledMethods(small, direct, readPairOnly, verified)).toBe(small);
+  expect(inlineProfiled(mod, direct, readPairOnly)).toBe(mod);
+  expect(inlineProfiledMethods(guarded, direct, readPairOnly, verified)).toBe(guarded);
   expect(large.functions[3]!.locals.length).toBeGreaterThan(mod.functions[3]!.locals.length);
   expect(combined.functions[3]!.locals.length).toBeGreaterThan(small.functions[3]!.locals.length);
   function callsIn(module: NeutralModule) {
@@ -1055,19 +1409,19 @@ it("uses the trained method body without changing the existing guard or its argu
       expect(counter(exports, "misses")).toBe(tag === 1 ? 0 : 2);
     }
   }
-  expect(inlineProfiledMethods(mod, direct, new Map())).toBe(mod);
+  expect(inlineProfiled(mod, direct, new Map())).toBe(mod);
   rows.get("callee")!.inline.arity = 2;
-  expect(inlineProfiledMethods(mod, direct, heat)).toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).toBe(mod);
   rows.get("callee")!.inline.arity = 1;
 
   const helper =
     mod.functions.push(fn("largeOnce", 2, [...Array.from({ length: 90 }, (): PlainInstr => ({ op: "nop" })), get(0)])) -
     1;
   mod.functions[1]!.body = [...method.slice(0, -1), num(6), call(helper)];
-  expect(inlineProfiledMethods(mod, direct, heat)).toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).toBe(mod);
   // A second static use already removes Binaryen's single-use opportunity.
   mod.functions[1]!.body.unshift(num(0), call(helper), { op: "drop" });
-  expect(inlineProfiledMethods(mod, direct, heat)).not.toBe(mod);
+  expect(inlineProfiled(mod, direct, heat)).not.toBe(mod);
 });
 
 it("spends the typed-edge budget only on authenticated hot direct calls and resets re-entered locals", () => {
@@ -1125,6 +1479,7 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     { name: "arguments", desc: { kind: "global", index: 0 } },
   );
   mod.invocationContext = {
+    constructRecord: [],
     globals: [0, 0, 0],
     adapters: [],
     sourceMethods: {
@@ -1164,11 +1519,11 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     arity: 1,
     profile: { unitId: "source", value },
   });
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [plain, row(1)],
     [repeated, row(2)],
   ]);
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   expect(lowered).not.toBe(mod);
   expect(lowered.functions[1]!.body.filter(({ op }) => op === "i32.const")).toHaveLength(1);
   const loop = lowered.functions[2]!.body[2];
@@ -1189,10 +1544,10 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     expect((exports.repeated as (n: number) => number)(9)).toBe(18);
     expect(counter(exports, "arguments")).toBe(3);
   }
-  expect(inlineProfiledMethods(mod, undefined, heat)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat)).toBe(mod);
   proof.set(plain, row(1, 1));
   heat.get("source")!.get(2)!.get("target")!.hits = 4000;
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
 });
 
 it("composes only one selected typed child into a guarded hit and propagates loop resets", () => {
@@ -1201,7 +1556,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
   const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   const [dispatch, outer, wrapper, oneShot, inner, leaf, repeated] = [0, 1, 2, 3, 4, 5, 6];
   mod.types.push(
-    { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
+    { kind: "struct", name: "method", fields: [{ name: "method", type: i32, mutable: false }] },
     { kind: "func", params: [anyref, anyref, anyref], results: [i32] },
     { kind: "func", params: [i32], results: [i32] },
   );
@@ -1273,6 +1628,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
     fn("other", 2, [get(0), call(inner), call(leaf)]),
   );
   mod.invocationContext = {
+    constructRecord: [],
     globals: [0, 0, 0],
     adapters: [],
     sourceMethods: {
@@ -1290,7 +1646,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
     { name: "repeated", desc: { kind: "func", index: repeated } },
     { name: "effects", desc: { kind: "global", index: 0 } },
   );
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [innerCall, { source: inner, typedEntry: inner, arity: 1, profile: { unitId: "sites", value: 2 } }],
     [leafCall, { source: leaf, typedEntry: leaf, arity: 1, profile: { unitId: "sites", value: 3 } }],
   ]);
@@ -1301,7 +1657,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
       new Map(["outer", "outer", "inner", "leaf"].map((name, i) => [i, new Map([[name, { hits: 8000, inline }]])])),
     ],
   ]);
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   const calls = (index: number) => {
     const found: number[] = [];
     walkInstructionDag(lowered.functions[index]!.body, (op) => {
@@ -1353,6 +1709,7 @@ it("retains private helper inlining opportunities without copying cold or extern
     { name: "effects", desc: { kind: "global", index: 0 } },
   );
   mod.invocationContext = {
+    constructRecord: [],
     globals: [0, 0, 0],
     adapters: [],
     sourceMethods: {
@@ -1380,7 +1737,7 @@ it("retains private helper inlining opportunities without copying cold or extern
       ]),
     ],
   ]);
-  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
+  const proof = new Map<NeutralInstr, InlinedGuardSite>([
     [site, { source: untyped, typedEntry: method, arity: 1, profile: { unitId: "main", value: 3 } }],
   ]);
   const calls = (fn: WasmFunction<NeutralInstr>) => {
@@ -1390,7 +1747,7 @@ it("retains private helper inlining opportunities without copying cold or extern
     });
     return result;
   };
-  const lowered = inlineProfiledMethods(mod, undefined, heat, proof);
+  const lowered = inlineProfiled(mod, undefined, heat, proof);
   const freshChild = lowered.functions.findIndex((fn) => fn.name.startsWith("child__inline_copy_"));
   const freshGrandchild = lowered.functions.findIndex((fn) => fn.name.startsWith("grandchild__inline_copy_"));
   expect(freshChild).toBeGreaterThan(main);
@@ -1405,12 +1762,12 @@ it("retains private helper inlining opportunities without copying cold or extern
     expect(counter(exports, "effects")).toBe(2);
   }
   mod.declaredFuncRefs.push(child);
-  const external = inlineProfiledMethods(mod, undefined, heat, proof);
+  const external = inlineProfiled(mod, undefined, heat, proof);
   expect(calls(external.functions[main]!)).toEqual([child, cold]);
   expect(external.functions).toHaveLength(mod.functions.length);
   mod.declaredFuncRefs.pop();
   mod.functions[grandchild]!.body.push(call(method));
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
   mod.functions[grandchild]!.body.pop();
   const recursive =
     mod.functions.push(
@@ -1427,13 +1784,13 @@ it("retains private helper inlining opportunities without copying cold or extern
       ]),
     ) - 1;
   mod.functions[method]!.body.push(call(recursive));
-  const prefix = inlineProfiledMethods(mod, undefined, heat, proof);
+  const prefix = inlineProfiled(mod, undefined, heat, proof);
   expect(prefix.functions.some((fn) => fn.name.startsWith("guardedRecursiveCall__inline_copy_"))).toBe(false);
   expect(calls(prefix.functions[main]!).at(-1)).toBe(recursive);
   const { exports } = new WebAssembly.Instance(compile(prefix));
   expect((exports.main as (n: number) => number)(7)).toBe(12);
   heat.get("main")!.get(3)!.get("source")!.hits = 4000;
-  expect(inlineProfiledMethods(mod, undefined, heat, proof)).toBe(mod);
+  expect(inlineProfiled(mod, undefined, heat, proof)).toBe(mod);
 });
 
 const pairLayout = 12;

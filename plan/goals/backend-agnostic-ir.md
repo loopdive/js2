@@ -22,7 +22,7 @@ backend boundary — the IR-node→Wasm-op mapping is hardcoded to WasmGC. The d
 itself lists the exact leak points (the "Current hidden bias" table). This is
 acceptable as a one-backend-old state, but it blocks two strategic directions:
 
-1. **The bytecode interpreter (#1584)** needs the IR to be lowerable to a
+1. **The bytecode interpreter (#1584, dropped in #10186)** needed the IR to be lowerable to a
    *non-Wasm* target (a bytecode opcode stream executed by a dispatch loop).
    That is impossible while lowering is hardwired to emit Wasm GC ops.
 2. **IR adoption on the linear backend** — `src/codegen-linear/` reads the AST

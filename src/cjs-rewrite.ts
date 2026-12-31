@@ -14,13 +14,18 @@
 // initializer is a direct call to `require` with a single string-literal argument.
 // A `var`/`let` binding is rewritten only when a source-wide conservative scan
 // proves it is never reassigned; otherwise it remains CommonJS so an immutable
-// ESM binding cannot change its semantics. Anything else (dynamic specifiers,
-// nested scopes, default-value destructuring, `require(...).foo` chained
-// access) is left untouched.
+// ESM binding cannot change its semantics. A CommonJS entry can leave a
+// property read for the loader graph. Its required value may have properties
+// that the ES module facade does not expose.
 
+import { isWrapperName, wrapperNames } from "./cjs-wrapper-names.js";
+import { outermostParenthesized } from "./shared/binding-writes.js";
 import { ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "./import-resolver.js";
+
+/** The variable that holds `module.exports` of a CommonJS module that became an ES module. */
+export const DEFAULT_EXPORT = "__cjs_default_export";
 
 /** A single require() call rewrite plan. */
 interface RequireRewrite {
@@ -46,6 +51,38 @@ export function rewriteCjsRequire(source: string, opts?: CjsRewriteOptions): str
 export interface CjsRewriteOptions {
   /** Set `false` to force the AST pass even when the source has no CJS token. */
   prefilter?: boolean;
+  /** Link requires at their use sites when a CommonJS entry reads properties of the required value. */
+  linkMembers?: boolean;
+}
+
+type RequireImport = (expression: ts.Expression) => string | null;
+
+/**
+ * An imported module runs before the entry body. Once a call needs the
+ * CommonJS loader, leave the entry's other dependencies to that loader too.
+ * Source positions cannot prove order when a function declared later runs first.
+ */
+function requireImports(sf: ts.SourceFile, linkMembers = false): RequireImport {
+  const useLoader =
+    linkMembers &&
+    wrapperNames(sf).requires.some(({ call, specifier }) => {
+      if (isNodeBuiltin(specifier)) return false;
+      const parent = outermostParenthesized(call).parent;
+      return (
+        ts.isPropertyAccessExpression(parent) ||
+        ts.isElementAccessExpression(parent) ||
+        !ts.isIdentifier(call.expression) ||
+        call.arguments.length !== 1 ||
+        !!ts.findAncestor(call, ts.isFunctionLike)
+      );
+    });
+  return (expression) => {
+    const raw = extractRequireSpecifier(expression);
+    if (raw === null) return null;
+    // Keep typed builtin exports (e.g. events.EventEmitter) on the shared node: surface.
+    if (isNodeBuiltin(raw)) return `node:${normalizeNodeBuiltin(raw)}`;
+    return useLoader ? null : raw;
+  };
 }
 
 /**
@@ -64,7 +101,7 @@ export interface CjsRewriteOptions {
  * | `const { a, b: c } = require("Y")`             | `tryRenderRequireImport` (named import)   | `require\s*\(`   |
  * | `const X = require("Y").member`                | `tryRenderRequireImport` (member import)  | `require\s*\(`   |
  * | `const X = require("Y")(args)`                 | `tryRenderRequireImport` (factory call)   | `require\s*\(`   |
- * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (non-const branch)  | `require\s*\(`   |
+ * | `var`/`let` forms of all of the above          | `tryRewriteStatement` (not `const`)       | `require\s*\(`   |
  * | `module.exports = <expr>` (single assignment)  | `tryRewriteSingleModuleExportsAssignment` | `module\s*\.\s*exports` |
  * | `module.exports = require("Y")`                | same, re-exported default                 | `require\s*\(`   |
  * | `module.exports` / `exports.foo` wrapping      | `shouldWrapModuleExports` + its visitor   | `module\s*\.\s*exports`, `exports\s*\.` |
@@ -96,9 +133,10 @@ export function rewriteCjsRequireWithMap(
 
   const sf = ts.createSourceFile("__cjs_rewrite__.ts", source, ts.ScriptTarget.Latest, true);
   const rewrites: RequireRewrite[] = [];
+  const importOf = requireImports(sf, opts?.linkMembers);
 
   for (const stmt of sf.statements) {
-    const rewrite = tryRewriteStatement(stmt, sf);
+    const rewrite = tryRewriteStatement(stmt, sf, importOf);
     if (rewrite) rewrites.push(rewrite);
   }
 
@@ -107,7 +145,7 @@ export function rewriteCjsRequireWithMap(
   // the mutable compatibility object below. Besides being closer to the source,
   // this preserves callable identity for the ubiquitous
   // `module.exports = function factory() {}` package leaf.
-  const directDefaultExport = tryRewriteSingleModuleExportsAssignment(sf);
+  const directDefaultExport = tryRewriteSingleModuleExportsAssignment(sf, importOf);
   if (directDefaultExport) rewrites.push(directDefaultExport);
 
   // (#6876) `require('<literal>')` inside module-scope control flow — the
@@ -116,7 +154,7 @@ export function rewriteCjsRequireWithMap(
   // distinct specifier to one module-scope default import (the same binding
   // the top-level `const x = require('…')` rewrite produces) and replace the
   // call with it. Evaluation becomes eager at module init, as under a bundler.
-  const hoistedImports = collectInBranchRequireHoists(sf, rewrites);
+  const hoistedImports = collectInBranchRequireHoists(sf, rewrites, importOf);
 
   // A static require rewrite turns a CommonJS file into an ESM file. Surface
   // its `module.exports` value explicitly before that happens, including
@@ -126,16 +164,11 @@ export function rewriteCjsRequireWithMap(
   const wrapModuleExports = directDefaultExport === null && shouldWrapModuleExports(sf);
   if (wrapModuleExports) {
     const visit = (node: ts.Node): void => {
-      if (
-        ts.isPropertyAccessExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "module" &&
-        node.name.text === "exports"
-      ) {
+      if (isModuleExports(node, sf)) {
         rewrites.push({
           start: node.getStart(sf),
           end: node.end,
-          text: "__cjs_default_export",
+          text: DEFAULT_EXPORT,
         });
         return;
       }
@@ -189,22 +222,26 @@ export function rewriteCjsRequireWithMap(
 }
 
 /**
+ * `module.exports` of the file itself. (#10226) A bundle hands each CommonJS module in it a `module` and `exports` of
+ * its own, such as parameters of a function: these are names like any other.
+ */
+const isModuleExports = (node: ts.Node, sf: ts.SourceFile): boolean =>
+  ts.isPropertyAccessExpression(node) && node.name.text === "exports" && isWrapperName(node.expression, "module", sf);
+
+/** The file's `module` or `exports`. A UMD library may only ask whether they are there and hand them on. */
+const isExportReference = (node: ts.Node, sf: ts.SourceFile): boolean =>
+  isWrapperName(node, "module", sf) || isWrapperName(node, "exports", sf);
+
+/**
  * Rewrite a source whose entire CommonJS surface is one top-level
  * `module.exports = expression` assignment to an ESM default export.
  */
-function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile): RequireRewrite | null {
+function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile, importOf: RequireImport): RequireRewrite | null {
   let candidate: { statement: ts.ExpressionStatement; assignment: ts.BinaryExpression } | undefined;
   let exportReferences = 0;
 
   const visit = (node: ts.Node): void => {
-    const isModuleExports =
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "module" &&
-      node.name.text === "exports";
-    const isExportsMember =
-      ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "exports";
-    if (isModuleExports || isExportsMember) exportReferences++;
+    if (isExportReference(node, sf)) exportReferences++;
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -214,24 +251,13 @@ function tryRewriteSingleModuleExportsAssignment(sf: ts.SourceFile): RequireRewr
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
     const assignment = statement.expression;
     if (assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
-    if (
-      !ts.isPropertyAccessExpression(assignment.left) ||
-      !ts.isIdentifier(assignment.left.expression) ||
-      assignment.left.expression.text !== "module" ||
-      assignment.left.name.text !== "exports"
-    ) {
-      continue;
-    }
+    if (!isModuleExports(assignment.left, sf)) continue;
     candidate = { statement, assignment };
     break;
   }
   if (!candidate) return null;
-  const requiredDefault = extractRequireSpecifier(candidate.assignment.right);
-  if (requiredDefault !== null) {
-    const moduleSpec =
-      isNodeBuiltin(requiredDefault) && !requiredDefault.startsWith("node:")
-        ? `node:${normalizeNodeBuiltin(requiredDefault)}`
-        : requiredDefault;
+  const moduleSpec = importOf(candidate.assignment.right);
+  if (moduleSpec !== null) {
     const importName = `__cjs_default_export_value_${candidate.assignment.pos}`.replace(/[^A-Za-z0-9_$]/g, "_");
     return {
       start: candidate.statement.getStart(sf),
@@ -309,7 +335,7 @@ function namedExportsOf(sf: ts.SourceFile, value: ts.Expression): string {
   return specifiers.length === 0 ? "" : `\nexport { ${specifiers.join(", ")} };`;
 }
 
-/** True for a script that mutates the ambient CommonJS `module.exports`. */
+/** True for a script that uses the ambient CommonJS `module` or `exports`. */
 function shouldWrapModuleExports(sf: ts.SourceFile): boolean {
   // A genuine ESM source owns its module surface already. Rewriting an
   // incidental `module.exports` reference there would invent a second default
@@ -344,83 +370,38 @@ function shouldWrapModuleExports(sf: ts.SourceFile): boolean {
     }
   }
 
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (
-      (ts.isPropertyAccessExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "module" &&
-        node.name.text === "exports") ||
-      (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "exports")
-    ) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return found;
+  const refersToExports = (node: ts.Node): boolean =>
+    isExportReference(node, sf) || ts.forEachChild(node, refersToExports) === true;
+  return refersToExports(sf);
 }
 
 /**
  * #6751 — true when `module` is read as a value anywhere other than the
  * literal `module.exports` spelling (e.g. `var freeModule = … && module`), so a
- * `module.exports` write can reach the module object through an alias. A
- * shadowing local named `module` over-approximates, which only costs the
- * footer's identity check.
+ * `module.exports` write can reach the module object through an alias.
  */
 function moduleIsAliased(sf: ts.SourceFile): boolean {
-  let aliased = false;
-  const visit = (node: ts.Node): void => {
-    if (aliased) return;
-    if (ts.isIdentifier(node) && node.text === "module") {
-      const parent = node.parent;
-      const isExportsAccess =
-        ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text === "exports";
-      const isNameSlot =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node);
-      if (!isExportsAccess && !isNameSlot) aliased = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return aliased;
+  const isAlias = (node: ts.Node): boolean =>
+    (isWrapperName(node, "module", sf) && !isModuleExports(node.parent, sf)) || ts.forEachChild(node, isAlias) === true;
+  return isAlias(sf);
 }
 
 /**
  * Inspect a top-level statement and, if it is a recognized CJS require() pattern,
  * return a rewrite plan that replaces it with an ESM import declaration.
  */
-function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile): RequireRewrite | null {
+function tryRewriteStatement(stmt: ts.Statement, sf: ts.SourceFile, importOf: RequireImport): RequireRewrite | null {
   if (!ts.isVariableStatement(stmt)) return null;
-  const flags = stmt.declarationList.flags & ts.NodeFlags.BlockScoped;
-  const isConst = (flags & ts.NodeFlags.Const) !== 0;
-
-  if (!isConst) {
-    const imports: string[] = [];
-    for (const decl of stmt.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name) || bindingIsReassigned(sf, decl)) return null;
-      const rendered = tryRenderRequireImport(decl);
-      if (rendered === null) return null;
-      imports.push(rendered);
-    }
-    if (imports.length === 0) return null;
-    return {
-      start: stmt.getStart(sf),
-      end: stmt.end,
-      text: imports.join("\n"),
-    };
-  }
+  const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
   const imports: string[] = [];
   for (const decl of stmt.declarationList.declarations) {
-    const importText = tryRenderRequireImport(decl);
+    const importText = tryRenderRequireImport(decl, importOf);
     // Keep the rewrite atomic. Mixing a rewritten import with a residual
     // declarator would change declaration order and binding semantics.
     if (importText === null) return null;
+    // Asked last: it walks over the whole file (#9942).
+    if (!isConst && bindingIsReassigned(sf, decl)) return null;
     imports.push(importText);
   }
   if (imports.length === 0) return null;
@@ -474,36 +455,13 @@ function bindingIsReassigned(sf: ts.SourceFile, declaration: ts.VariableDeclarat
 }
 
 /** Render one static require declarator as an ESM import, or reject it. */
-function tryRenderRequireImport(decl: ts.VariableDeclaration): string | null {
-  if (!decl.initializer) return null;
-
-  const memberModuleSpec = ts.isPropertyAccessExpression(decl.initializer)
-    ? extractRequireSpecifier(decl.initializer.expression)
-    : null;
-  const requiredMember =
-    memberModuleSpec !== null && ts.isPropertyAccessExpression(decl.initializer)
-      ? { moduleSpec: memberModuleSpec, exportName: decl.initializer.name.text }
-      : null;
-  const factoryModuleSpec = ts.isCallExpression(decl.initializer)
-    ? extractRequireSpecifier(decl.initializer.expression)
-    : null;
-  const requiredFactory =
-    factoryModuleSpec !== null && ts.isCallExpression(decl.initializer)
-      ? { moduleSpec: factoryModuleSpec, args: decl.initializer.arguments }
-      : null;
-  const rawModuleSpec =
-    requiredMember?.moduleSpec ?? requiredFactory?.moduleSpec ?? extractRequireSpecifier(decl.initializer);
-  if (rawModuleSpec === null) return null;
-  // `compileProject` keeps ESM imports in the TypeScript graph instead of
-  // running the single-file import preprocessor. Mark bare Node builtins with
-  // the explicit `node:` scheme so the shared ambient Node surface can provide
-  // typed class exports (notably `events.EventEmitter`) to that graph. The
-  // runtime resolves `node:x` and `x` identically; relative/package specifiers
-  // remain byte-for-byte unchanged.
-  const moduleSpec =
-    isNodeBuiltin(rawModuleSpec) && !rawModuleSpec.startsWith("node:")
-      ? `node:${normalizeNodeBuiltin(rawModuleSpec)}`
-      : rawModuleSpec;
+function tryRenderRequireImport(decl: ts.VariableDeclaration, importOf: RequireImport): string | null {
+  const init = decl.initializer;
+  if (!init) return null;
+  const member = ts.isPropertyAccessExpression(init) ? init : undefined;
+  const factory = ts.isCallExpression(init) && ts.isCallExpression(init.expression) ? init : undefined;
+  const moduleSpec = importOf(member?.expression ?? factory?.expression ?? init);
+  if (moduleSpec === null) return null;
 
   // Now look at the binding pattern to decide between default-import and named-import.
   if (ts.isIdentifier(decl.name)) {
@@ -513,29 +471,22 @@ function tryRenderRequireImport(decl: ts.VariableDeclaration): string | null {
     // binding semantics; only the static require edge is converted to the ESM
     // graph. Include the declaration position in the synthetic binding to avoid
     // collisions when one statement invokes the same package more than once.
-    if (requiredFactory) {
+    if (factory) {
       const importName = `__cjs_require_${decl.name.text}_${decl.pos}`.replace(/[^A-Za-z0-9_$]/g, "_");
       const declarationKind =
         decl.parent.flags & ts.NodeFlags.Const ? "const" : decl.parent.flags & ts.NodeFlags.Let ? "let" : "var";
-      const args = requiredFactory.args.map((arg) => arg.getText(decl.getSourceFile())).join(", ");
+      const args = factory.arguments.map((arg) => arg.getText(decl.getSourceFile())).join(", ");
       return (
         `import ${importName} from ${JSON.stringify(moduleSpec)};\n` +
         `${declarationKind} ${decl.name.text} = ${importName}(${args});`
       );
     }
-    // const X = require('Y').member → import { member as X } from 'Y'
-    //
-    // This common Node/CommonJS form must be rewritten as a unit. Leaving the
-    // chained read behind makes the unresolved `require(...)` value null in the
-    // compiled module and the `.member` access traps during module init.
-    if (requiredMember) {
-      return `import { ${requiredMember.exportName} as ${decl.name.text} } from ${JSON.stringify(moduleSpec)};`;
-    }
+    if (member) return `import { ${member.name.text} as ${decl.name.text} } from ${JSON.stringify(moduleSpec)};`;
     // const X = require('Y') → import X from 'Y'
     return `import ${decl.name.text} from ${JSON.stringify(moduleSpec)};`;
   }
 
-  if (requiredMember || requiredFactory) return null;
+  if (member || factory) return null;
 
   if (ts.isObjectBindingPattern(decl.name)) {
     // const { a, b: c } = require('Y') → import { a, b as c } from 'Y'
@@ -579,7 +530,7 @@ function tryRenderRequireImport(decl: ts.VariableDeclaration): string | null {
  * binding for each, and return the import lines to prepend. One import per
  * distinct specifier.
  */
-function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrite[]): string {
+function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrite[], importOf: RequireImport): string {
   const taken = rewrites.map((r) => ({ start: r.start, end: r.end }));
   const covered = (start: number, end: number): boolean => taken.some((t) => start >= t.start && end <= t.end);
   const bindingBySpec = new Map<string, string>();
@@ -587,11 +538,10 @@ function collectInBranchRequireHoists(sf: ts.SourceFile, rewrites: RequireRewrit
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     if (ts.isCallExpression(node)) {
-      const raw = extractRequireSpecifier(node);
-      if (raw !== null) {
+      const moduleSpec = importOf(node);
+      if (moduleSpec !== null) {
         const start = node.getStart(sf);
         if (covered(start, node.end)) return;
-        const moduleSpec = isNodeBuiltin(raw) && !raw.startsWith("node:") ? `node:${normalizeNodeBuiltin(raw)}` : raw;
         let name = bindingBySpec.get(moduleSpec);
         if (name === undefined) {
           name = `__cjs_hoisted_require_${bindingBySpec.size}`;

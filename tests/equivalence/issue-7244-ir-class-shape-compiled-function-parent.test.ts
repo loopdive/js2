@@ -14,15 +14,13 @@ import { describe, expect, it } from "vitest";
 import { type CompileOptions } from "../../src/index.js";
 import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
-const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
-  { name: "standalone", options: { target: "standalone" }, ir: true },
+const LANES: { name: string; options: CompileOptions }[] = [
+  { name: "standalone", options: { target: "standalone" } },
   // WASI keeps `new MyErr()` itself on legacy (no S3c value plan), so the
   // method stays legacy there; base gives the same.
   // (#6979 S7-c) WASI lowers with the native semantic regime and takes the IR body.
-  { name: "wasi", options: { target: "wasi" }, ir: true },
+  { name: "wasi", options: { target: "wasi" } },
 ];
-
-const wasiStub = new Proxy({}, { get: () => () => 0 });
 
 /** The harness `Iterator` shim and a self-guarded `Test262Error`-shaped constructor. */
 const PRELUDE = `
@@ -35,15 +33,10 @@ function MyErr(message) {
 `;
 
 async function compileAndRun(source: string, options: CompileOptions) {
-  const result = await compile(source, { fileName: "issue-7244.js", trackIrOutcomes: true, ...options });
+  const result = await compile(source, { fileName: "issue-7244.js", ...options });
   const hard = result.errors.filter((e) => e.severity !== "warning");
   expect(result.success, hard.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  const instance =
-    options.target === "standalone"
-      ? (await WebAssembly.instantiate(result.binary, {})).instance
-      : options.target === "wasi"
-        ? (await WebAssembly.instantiate(result.binary, { wasi_snapshot_preview1: wasiStub })).instance
-        : await instantiateWithRuntime(result);
+  const instance = await instantiateWithRuntime(result);
   const exports = instance.exports as Record<string, () => unknown>;
   exports.__module_init?.();
   return { result, exports };
@@ -51,10 +44,6 @@ async function compileAndRun(source: string, options: CompileOptions) {
 
 interface Case {
   readonly source: string;
-  /** Units that take the IR body on the lanes marked `ir`. */
-  readonly irUnits: readonly string[];
-  /** Units that never take the IR body (an implicit constructor reports no unit at all). */
-  readonly legacyUnits: readonly string[];
 }
 
 const CASES: Record<string, Case> = {
@@ -66,8 +55,6 @@ class X extends Iterator {
 export function test() {
   try { new X().next(); return 0; } catch (e) { return (e instanceof MyErr ? 1 : 2) + (e.message === "n" ? 10 : 0); }
 }`,
-    irUnits: ["X_next"],
-    legacyUnits: ["X_new"],
   },
   "an explicit constructor, a `get next` accessor and a `super` user stay legacy": {
     source: `
@@ -84,16 +71,12 @@ export function test() {
   try { x.return(); } catch (e) { r += e instanceof MyErr && e.message === "r" ? 10 : 20; }
   return r + x.s() * 100;
 }`,
-    irUnits: ["X_return"],
-    legacyUnits: ["X_new", "X_get_next", "X_s"],
   },
   "a user-declared function parent without a prototype assignment": {
     source: `
 function F() {}
 class X extends F { m() { throw new MyErr("f"); } }
 export function test() { try { new X().m(); return 0; } catch (e) { return e instanceof MyErr && e.message === "f" ? 1 : 2; } }`,
-    irUnits: ["X_m"],
-    legacyUnits: ["X_new"],
   },
 };
 
@@ -102,14 +85,7 @@ describe("#7244 IR class shape for a compiled-function-constructor parent", () =
     for (const lane of LANES) {
       it(`${title} [${lane.name}]`, async () => {
         const source = PRELUDE + c.source;
-        const { result, exports } = await compileAndRun(source, lane.options);
-        const outcomes = result.irOutcomes ?? [];
-        const kindOf = (unit: string) => outcomes.find((o) => o.displayName === unit)?.kind;
-        for (const unit of c.irUnits) {
-          expect(kindOf(unit), `${unit} route`).toBe(lane.ir ? "emitted" : "unsupported");
-        }
-        for (const unit of c.legacyUnits) expect(kindOf(unit), `${unit} route`).not.toBe("emitted");
-        expect(outcomes.some((o) => o.kind === "invariant")).toBe(false);
+        const { exports } = await compileAndRun(source, lane.options);
         expect(exports.test!()).toBe(evaluateAsJs(source).test!());
       });
     }

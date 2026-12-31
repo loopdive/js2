@@ -14,7 +14,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4616-fnctor-getproto.ts",
     skipSemanticDiagnostics: true,
   });
@@ -39,7 +38,7 @@ describe("#4616 Object.getPrototypeOf on fnctor instances", () => {
   });
 
   // standalone gap #8076: Object.getPrototypeOf of an inline `new (function(){})()` instance is wrong
-  it.fails("inline new (function(){})() gets a non-null prototype usable by Object.create", async () => {
+  it("inline new (function(){})() gets a non-null prototype usable by Object.create", async () => {
     const exp = await run(`
       export function t(): string {
         const src: any = new (function (this: any) {

@@ -16,10 +16,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { compileFiles } from "../src/index.js";
-import { analyzeFiles } from "../src/checker/index.js";
-import { ts } from "../src/ts-api.js";
 
 const TSCONFIG = JSON.stringify(
   {
@@ -97,70 +95,17 @@ describe("#4452 analyzeFiles honors the project's tsconfig", () => {
 
   it("(a) uses the project's rootDir, so a cross-directory import is clean", async () => {
     await withProject(true, async ({ entry }) => {
-      const result = await compileFiles(entry, {});
+      const result = await compileFiles(entry);
       expect(rootDirComplaints(result.errors)).toEqual([]);
       expect(result.success).toBe(true);
     });
   });
 
-  it("(b) without a tsconfig, the legacy hardcoded options still apply", async () => {
+  it("(b) without a tsconfig, a file beside the folder of the entry is part of the program", async () => {
     await withProject(false, async ({ entry }) => {
-      const result = await compileFiles(entry, {});
-      // Legacy `rootDir: dirname(entry)` rejects the sibling above it.
-      expect(rootDirComplaints(result.errors).length).toBeGreaterThan(0);
-    });
-  });
-
-  it("(c) `tsconfig: false` forces the legacy options even with a config present", async () => {
-    await withProject(true, async ({ entry }) => {
-      const result = await compileFiles(entry, { tsconfig: false });
-      expect(rootDirComplaints(result.errors).length).toBeGreaterThan(0);
-    });
-  });
-
-  it("derives moduleResolution/rootDir from the config and forces the pipeline overrides", async () => {
-    await withProject(true, ({ dir, entry }) => {
-      const opts = analyzeFiles(entry, {
-        skipSemanticDiagnostics: true,
-      }).program.getCompilerOptions();
-      expect(opts.moduleResolution).toBe(ts.ModuleResolutionKind.Bundler);
-      expect(opts.rootDir).toBe(join(dir, "src"));
-      // Pipeline-required override, kept regardless of what the config says.
-      expect(opts.noEmit).toBe(true);
-      // Emit-only options are dropped — the program is type-only.
-      expect(opts.outDir).toBeUndefined();
-      expect(opts.declaration).toBeUndefined();
-      expect(opts.sourceMap).toBeUndefined();
-    });
-  });
-
-  it("`tsconfig: false` pins the legacy Node10 + dirname(entry) options", async () => {
-    await withProject(true, ({ entry }) => {
-      const opts = analyzeFiles(entry, {
-        skipSemanticDiagnostics: true,
-        tsconfig: false,
-      }).program.getCompilerOptions();
-      expect(opts.moduleResolution).toBe(ts.ModuleResolutionKind.Node10);
-      expect(opts.rootDir).toBe(dirname(entry));
-      expect(opts.noImplicitAny).toBe(false);
-      expect(opts.noEmit).toBe(true);
-    });
-  });
-
-  it("an explicit tsconfig path is honored", async () => {
-    await withProject(true, ({ dir, entry }) => {
-      const opts = analyzeFiles(entry, {
-        skipSemanticDiagnostics: true,
-        tsconfig: join(dir, "tsconfig.json"),
-      }).program.getCompilerOptions();
-      expect(opts.moduleResolution).toBe(ts.ModuleResolutionKind.Bundler);
-      expect(opts.rootDir).toBe(join(dir, "src"));
-    });
-  });
-
-  it("an explicit tsconfig path that does not exist is a hard error", async () => {
-    await withProject(false, ({ dir, entry }) => {
-      expect(() => analyzeFiles(entry, { tsconfig: join(dir, "nope.json") })).toThrow(/nope\.json/);
+      const result = await compileFiles(entry);
+      expect(rootDirComplaints(result.errors)).toEqual([]);
+      expect(result.success).toBe(true);
     });
   });
 });

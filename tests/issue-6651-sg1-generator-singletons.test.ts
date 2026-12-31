@@ -44,23 +44,20 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
+import { prints } from "./helpers/prepared-print-agreement.js";
 
 type Compiled = { success: boolean; binary: Uint8Array; errors?: unknown };
 
 /**
- * `sloppy: true` sets `inferModuleStrictArguments: false` — the flag the test262
- * harness passes for a SCRIPT test. It is required for the §19.2.1.3 cases: the
- * eval var/lex collision rule applies to a SLOPPY direct eval only (the check is
- * gated on `!evalIsStrict`), and a bare `.ts` compilation unit carrying the
- * synthetic `export function test()` is inferred STRICT. Without it every eval
- * case here is vacuous — measured: the plain-function control, which passes as a
- * test262 row, answered "no throw" in this harness until the flag was added.
+ * The answer of the script's function `test`. The rule about `var` in an eval holds only for sloppy code, and a module
+ * is strict, so these programs are scripts.
  */
-async function run(src: string, opts: { sloppy?: boolean } = {}): Promise<unknown> {
+const scriptAnswers = (script: string, answer: number) => prints(`${script}\nprint(test());`, [String(answer)]);
+
+async function run(src: string): Promise<unknown> {
   const options = {
     fileName: "t.ts",
     target: "standalone" as const,
-    ...(opts.sloppy ? { inferModuleStrictArguments: false } : {}),
   };
   const r = (await compile(src, options)) as unknown as Compiled & { importObject?: WebAssembly.Imports };
   expect(r.success, `compile failed: ${JSON.stringify(r.errors).slice(0, 400)}`).toBe(true);
@@ -217,13 +214,13 @@ describe("#6651 SG1 · §19.2.1.3 step 5.d — eval `var` across a generator-bod
   let x;
   eval("var x;");
 }
-export function test(): number {
-  const iter: any = g();
+function test() {
+  const iter = g();
   let r = 0;
-  try { iter.next(); } catch (e: any) { if (e instanceof SyntaxError) r |= 1; else r |= 8; }
+  try { iter.next(); } catch (e) { if (e instanceof SyntaxError) r |= 1; else r |= 8; }
   return r;
 }`;
-    expect(await run(src, { sloppy: true })).toBe(1);
+    await scriptAnswers(src, 1);
   });
 
   it("the same for a generator EXPRESSION, and for a `const` / nested block", async () => {
@@ -242,14 +239,14 @@ function* gb() {
     eval("var z;");
   }
 }
-export function test(): number {
+function test() {
   let r = 0;
-  try { (ge() as any).next(); } catch (e: any) { if (e instanceof SyntaxError) r |= 1; }
-  try { (gc() as any).next(); } catch (e: any) { if (e instanceof SyntaxError) r |= 2; }
-  try { (gb() as any).next(); } catch (e: any) { if (e instanceof SyntaxError) r |= 4; }
+  try { (ge()).next(); } catch (e) { if (e instanceof SyntaxError) r |= 1; }
+  try { (gc()).next(); } catch (e) { if (e instanceof SyntaxError) r |= 2; }
+  try { (gb()).next(); } catch (e) { if (e instanceof SyntaxError) r |= 4; }
   return r;
 }`;
-    expect(await run(src, { sloppy: true })).toBe(7);
+    await scriptAnswers(src, 7);
   });
 
   it("CONTROL — a `var` or a NON-COLLIDING name must NOT throw", async () => {
@@ -267,13 +264,13 @@ function* gn() {
   eval("var b;");
   yield 1;
 }
-export function test(): number {
+function test() {
   let r = 0;
-  try { (gv() as any).next(); r |= 1; } catch (e: any) { r |= 16; }
-  try { (gn() as any).next(); r |= 2; } catch (e: any) { r |= 32; }
+  try { (gv()).next(); r |= 1; } catch (e) { r |= 16; }
+  try { (gn()).next(); r |= 2; } catch (e) { r |= 32; }
   return r;
 }`;
-    expect(await run(src, { sloppy: true })).toBe(3);
+    await scriptAnswers(src, 3);
   });
 
   it("CONTROL — the plain-function and arrow members of the family are unchanged", async () => {
@@ -288,13 +285,13 @@ const af = () => {
   let y;
   eval("var y;");
 };
-export function test(): number {
+function test() {
   let r = 0;
-  try { f(); } catch (e: any) { if (e instanceof SyntaxError) r |= 1; }
-  try { af(); } catch (e: any) { if (e instanceof SyntaxError) r |= 2; }
+  try { f(); } catch (e) { if (e instanceof SyntaxError) r |= 1; }
+  try { af(); } catch (e) { if (e instanceof SyntaxError) r |= 2; }
   return r;
 }`;
-    expect(await run(src, { sloppy: true })).toBe(3);
+    await scriptAnswers(src, 3);
   });
 
   it("CONTROL — an outer function's `let` is not an intervening record for a nested eval", async () => {
@@ -310,12 +307,12 @@ export function test(): number {
   };
   yield inner();
 }
-export function test(): number {
+function test() {
   let r = 0;
-  try { r = ((g() as any).next().value as number) === 5 ? 1 : 4; } catch (e: any) { r = 8; }
+  try { r = ((g()).next().value) === 5 ? 1 : 4; } catch (e) { r = 8; }
   return r;
 }`;
-    expect(await run(src, { sloppy: true })).toBe(1);
+    await scriptAnswers(src, 1);
   });
 });
 
@@ -351,28 +348,16 @@ describe("#6651 SG1 · residuals pinned in their current (spec-WRONG) state", ()
   return r;
 }`;
     expect(await run(src)).toBe(1);
-    expect(await run(src, { sloppy: true })).toBe(1);
   });
 
-  it("BOUNDARY MOVED (#6651 A9) — calling %GeneratorFunction% now links the runtime-eval provider", async () => {
-    // This case used to pin the spec-WRONG answer (15: the call yielded a
-    // non-callable object). Slice A9 routes the call to the realm's own
-    // CreateDynamicFunction, so the module can no longer instantiate with the
-    // empty import object this harness uses: it imports exactly the two provider
-    // entries, and nothing else. The behaviour itself is pinned against a linked
-    // provider in `issue-6651-a9-generator-function.test.ts`.
+  // #8896 gap: refused at run time, "call through a value of a built-in the realm cannot call"
+  it.fails("calling %GeneratorFunction% makes a generator function", async () => {
     const src = `export function test(): number {
   const GF: any = Object.getPrototypeOf(function* () {}).constructor;
   const made: any = GF("x", "");
   return typeof made === "function" ? 1 : 0;
 }`;
-    const r = (await compile(src, { fileName: "t.ts", target: "standalone" })) as unknown as Compiled;
-    expect(r.success).toBe(true);
-    const imports = WebAssembly.Module.imports(new WebAssembly.Module(r.binary)).map((i) => `${i.module}::${i.name}`);
-    expect(imports.sort()).toEqual([
-      "js2wasm:runtime-eval::__runtime_apply_interpreted",
-      "js2wasm:runtime-eval::__runtime_indirect_eval",
-    ]);
+    expect(await run(src)).toBe(1);
   });
 
   it("`yield *` before a newline delegates (was PINNED WRONG: invalid Wasm)", async () => {

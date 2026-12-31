@@ -9,12 +9,16 @@ import { ts } from "../ts-api.js";
 import {
   type GlobalObjectUse,
   holdsGlobalObjectIn,
+  namesGlobal,
   namesLibrary,
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
+import type { EveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
+import { fnv1a64 } from "../shared/contracts/text-digest.js";
+import { LEAVES_BUILT_INS } from "../stdlib/generated/library-facts.js";
+import { filesOfProgram, isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
 import type { CompiledLibrary } from "./program-library.js";
 
 export interface SourceSupply {
@@ -24,8 +28,12 @@ export interface SourceSupply {
   readonly text: string;
   /** The supplies whose keys the text names. */
   readonly uses?: readonly SourceSupply[];
+  /** (#9753) The library for a program that makes realms, each of which has one (`withEveryRealmLibrary`). */
+  readonly inEveryRealm?: () => Omit<EveryRealmLibrary, "name">;
   /** (#9262) What the library makes and none of its globals leads to, as expressions, for a build that freezes. */
   readonly inner?: readonly string[];
+  /** (#10194) The supplies whose texts are joined to `text`. */
+  readonly parts?: readonly SourceSupply[];
 }
 
 interface CompiledSupply {
@@ -52,8 +60,19 @@ export const librarySupply = (
   name: string,
   text: string,
   globals: readonly string[],
-  { members = [], ...more }: { members?: readonly string[] } & Pick<SourceSupply, "uses" | "inner"> = {},
-): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, ...more });
+  {
+    members = [],
+    holder,
+    isLarge,
+    isNeededBy,
+    ...more
+  }: Partial<RealmLibrary> & Pick<SourceSupply, "uses" | "inner"> = {},
+): SourceSupply => ({
+  library: { name, globals, members, holder, isLarge, isNeededBy },
+  kind: "source",
+  text: `${text}export {};\n`,
+  ...more,
+});
 
 /** `supply` after everything it uses. */
 export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
@@ -96,10 +115,8 @@ export function demandedLibraries(
   dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
-  const files = [
-    ...sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName)),
-    ...codes,
-  ];
+  const ownFiles = filesOfProgram(sourceFiles);
+  const files = [...ownFiles, ...codes];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
     absent: absentGlobals([...sourceFiles, ...codes]),
@@ -109,10 +126,13 @@ export function demandedLibraries(
   const nodesGlobalObject: GlobalObjectUse = { ...globalObject, isHeld: () => false };
   const named = supplies.filter(({ library }) => {
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
-    return sourceFiles.some((source) => {
-      const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
-      return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
-    });
+    return (
+      sourceFiles.some((source) => {
+        const use = isNodeLibraryFile(source.fileName) ? nodesGlobalObject : globalObject;
+        return namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, use);
+      }) &&
+      (library.holder === undefined || namesGlobal(checker, ownFiles, texts, library.holder))
+    );
   });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
@@ -150,6 +170,9 @@ const freezing = (values: readonly string[]): string => `{
 }
 `;
 
+/** Before each library's text in its source. */
+const UNCHECKED = "// @ts-nocheck\n";
+
 /** `files` with the libraries' sources, whose types are checked where they are written. */
 export function withLibrarySources(
   files: Record<string, string>,
@@ -157,7 +180,7 @@ export function withLibrarySources(
   freezeBuiltIns = false,
 ): Record<string, string> {
   const texts = supplies.map(
-    ({ text, inner }) => `// @ts-nocheck\n${text}${freezeBuiltIns && inner?.length ? freezing(inner) : ""}`,
+    ({ text, inner }) => `${UNCHECKED}${text}${freezeBuiltIns && inner?.length ? freezing(inner) : ""}`,
   );
   if (freezeBuiltIns && supplies.length > 0) {
     // One library may add to what another made, so the globals are frozen after the last one.
@@ -171,25 +194,41 @@ export function withLibrarySources(
   };
 }
 
-/** Tell the front end which of `sources` are libraries'. */
-export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const [place, { library }] of supplies.entries()) {
-    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
-    if (source === undefined)
-      throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
-    markLibrarySource(source, library);
-  }
+/**
+ * Tells the front end that `source` is a library's, if it is one, before anything asks what the program's types are.
+ * (#10137) What is proven of a library's text does not hold where more follows, as in a build that freezes.
+ */
+export function markSuppliedSource(source: ts.SourceFile, supplies: readonly SourceSupply[]): void {
+  const supply = supplies.find(({ library }, place) => source.fileName.endsWith(libraryFileName(library, place)));
+  if (supply === undefined) return;
+  const { text, parts = [supply] } = supply;
+  const leavesBuiltIns =
+    source.text === UNCHECKED + text && parts.every((part) => LEAVES_BUILT_INS.has(fnv1a64(part.text)));
+  markLibrarySource(source, { ...supply.library, leavesBuiltIns });
 }
 
-/** TypeScript's "Cannot find name", without and with the advice to change the target library. */
-const MISSING_NAMES: readonly number[] = [2304, 2584];
+/** TypeScript's "Cannot find name", without and with the advice to change the target library, and "Cannot find namespace". */
+const MISSING_GLOBALS: readonly number[] = [2304, 2584, 2503];
+/** "Property 'x' does not exist on type", and with a suggestion. */
+const MISSING_MEMBERS: readonly number[] = [2339, 2551];
 
-/** (#9157) Whether `diagnostic` misses a global that a library of the program defines: its types do not tell. */
-export const missesLibraryGlobal = (
-  supplies: readonly RealmLibrarySupply[],
-  { code, file, start = 0, length = 0 }: ts.Diagnostic,
-): boolean => {
-  if (file === undefined || !MISSING_NAMES.includes(code)) return false;
-  const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library.globals.includes(name));
+/** The name that `diagnostic` misses, where its code is one of `codes`. */
+const missedName = (codes: readonly number[], { code, file, start = 0, length = 0 }: ts.Diagnostic) =>
+  codes.includes(code) ? file?.text.slice(start, start + length) : undefined;
+
+/** (#9157) Whether `diagnostic` misses what a library of the program defines: its types do not tell. */
+export function missesLibraryName(supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean {
+  const global = missedName(MISSING_GLOBALS, diagnostic);
+  const member = missedName(MISSING_MEMBERS, diagnostic);
+  const isOf = (holder = ""): boolean => diagnostic.file!.text.slice(0, diagnostic.start).endsWith(`${holder}.`);
+  return supplies.some(
+    ({ library: { globals, members, holder } }) =>
+      (global !== undefined && globals.includes(global)) ||
+      (member !== undefined && members.includes(member) && isOf(holder)),
+  );
+}
+
+export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean => {
+  const name = missedName(MISSING_GLOBALS, diagnostic);
+  return name !== undefined && globals.includes(name);
 };

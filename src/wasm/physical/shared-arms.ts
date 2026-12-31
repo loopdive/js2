@@ -1,25 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isLocalAccess, rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
+import { codeText, nests, rewriteChildren, withoutOrigin } from "../model/instruction-walk.js";
 import { atPosition, type LocalDef, type ValType } from "../model/instructions.js";
-import {
-  accesses,
-  type CodeUses,
-  codeKey,
-  codeUses,
-  escaped,
-  firstPosition,
-  incomingLocals,
-  ownUses,
-  replaceLists,
-  withoutPositions,
-} from "../model/movable-code.js";
-import type { NeutralInstr } from "../model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { escapes } from "./packed-escapes.js";
+import type { Packed, PackedCode, PackedStorage } from "./packed-code.js";
+import { accessedLocal, firstPosition, listRewriter, readsIncoming, writtenLocal } from "./packed-lists.js";
 import { indexPhysicalTypes } from "./type-layout.js";
-
-type Code = NeutralInstr[];
-type Module = PhysicalModuleStorage<NeutralInstr>;
-type Constant = Extract<NeutralInstr, { op: "i32.const" | "global.get" }>;
 
 /** Below this many instructions a call costs about what it saves. */
 const SMALLEST = 24;
@@ -31,189 +18,269 @@ const LARGEST = 1000;
  */
 const SMALLEST_SAVING = 200;
 const MOST_PARAMETERS = 8;
-/** A shared arm can hold arms that it shares with others. */
-const ROUNDS = 4;
 
-/** One `if` arm that can move into a function. */
-interface Site {
-  /** The place of its function. */
-  readonly owner: number;
-  readonly arm: Code;
+interface Arm {
+  readonly list: number;
   readonly size: number;
+  readonly results: ValType[];
+}
+
+/** What an arm needs to move into a function. */
+interface Movable {
   /** The locals it reads and never writes, which become parameters. */
   readonly inputs: readonly number[];
   /** The locals that only it uses, which move with it. */
   readonly scratch: readonly number[];
-  /** The immutable globals and the numbers for calls, in which sites may differ. */
-  readonly constants: readonly Constant[];
+  /** The rows of immutable globals and of numbers for calls, in which sites may differ. */
+  readonly constants: readonly number[];
+}
+
+interface Site extends Movable {
+  /** The place of its function. */
+  readonly owner: number;
+  readonly list: number;
 }
 
 /** Sites with the same code apart from their constants. */
 interface Group {
+  readonly size: number;
+  readonly results: ValType[];
   readonly parameters: readonly ValType[];
   readonly locals: readonly LocalDef[];
   readonly constantTypes: readonly ValType[];
-  readonly results: ValType[];
+  /** Whether the functions that hold the arms are lowered from source. */
+  readonly ofProgram: true | undefined;
   readonly sites: Site[];
 }
 
-/** The arms of the body, each with its instructions as often as they are emitted. */
-function findArms(body: Code) {
-  const sizes = new Map<Code, number>();
-  const arms: { arm: Code; size: number; results: ValType[] }[] = [];
-  const measure = (list: Code): number => {
-    const known = sizes.get(list);
-    if (known !== undefined) return known;
-    let size = list.length;
-    for (const op of list) {
-      walkChildren(op, (child) => void (size += measure(child)));
-      if (op.op !== "if" || op.blockType.kind === "type") continue;
-      const results = op.blockType.kind === "val" ? [op.blockType.type] : [];
-      for (const arm of op.else ? [op.then, op.else] : [op.then]) arms.push({ arm, size: measure(arm), results });
+/** The arms below `root` that can be worth a function, by their instructions as often as they are emitted. */
+function findArms(code: PackedCode, root: number): Arm[] {
+  const sizes = new Map<number, number>();
+  const arms: Arm[] = [];
+  for (const list of code.innerFirst(root)) {
+    let size = code.end(list) - code.start(list);
+    for (let row = code.start(list); row < code.end(list); row++) {
+      const nested = code.nestedIn(row);
+      for (const inner of nested) size += sizes.get(inner)!;
+      const part = code.part(row);
+      if (part?.op !== "if" || part.blockType.kind === "type") continue;
+      const results = part.blockType.kind === "val" ? [part.blockType.type] : [];
+      for (const arm of nested) {
+        const own = sizes.get(arm)!;
+        if (own >= SMALLEST && own <= LARGEST) arms.push({ list: arm, size: own, results });
+      }
     }
     sizes.set(list, size);
-    return size;
-  };
-  measure(body);
-  return arms.filter(({ size }) => size >= SMALLEST && size <= LARGEST);
+  }
+  return arms;
 }
 
-function movableConstants(mod: Module, lists: Iterable<Code>): Constant[] {
-  const constants = new Set<Constant>();
+/** How often code accesses each local and holds each list. A list held twice counts its content once. */
+interface Uses {
+  readonly locals: ReadonlyMap<number, number>;
+  readonly lists: ReadonlyMap<number, number>;
+}
+
+function usesIn(code: PackedCode, root: number): Uses {
+  const locals = new Map<number, number>();
+  const lists = new Map([[root, 1]]);
+  code.walk(root, (row) => {
+    const local = accessedLocal(code, row);
+    if (local !== undefined) locals.set(local, (locals.get(local) ?? 0) + 1);
+    for (const list of code.nestedIn(row)) lists.set(list, (lists.get(list) ?? 0) + 1);
+  });
+  return { locals, lists };
+}
+
+/** Whether the row makes or marks an object that is free once the function it stands in ends (#9205). */
+const isBoundToFunction = (code: PackedCode, row: number): boolean =>
+  code.is(row, "object.temporary") || (code.is(row, "record.new") && code.isMarked(row, "isTemporary"));
+
+function constantRows({ code, globals }: PackedStorage, lists: Iterable<number>): number[] {
+  const rows: number[] = [];
   for (const list of lists)
-    for (const [at, op] of list.entries())
+    for (let row = code.start(list); row < code.end(list); row++)
       if (
-        (op.op === "global.get" && mod.globals[op.index]?.mutable === false) ||
-        (op.op === "i32.const" && list[at + 1]?.op === "call")
+        (code.is(row, "global.get") && globals[code.word(row, 0)]?.mutable === false) ||
+        (code.is(row, "i32.const") && row + 1 < code.end(list) && code.is(row + 1, "call"))
       )
-        constants.add(op);
-  return [...constants];
+        rows.push(row);
+  return rows;
 }
 
 /** What moving the arm takes, or undefined where it has to stay. */
-function movableArm(mod: Module, arm: Code, body: CodeUses): Omit<Site, "owner" | "size"> | undefined {
-  const own = ownUses(arm, body);
-  if (!own || escaped(arm)) return undefined;
-  const { used, written } = accesses(arm);
-  const incoming = incomingLocals(arm);
-  for (const local of written)
-    if (incoming.has(local) || own.locals.get(local) !== body.locals.get(local)) return undefined;
+function movable(mod: PackedStorage, arm: number, body: Uses): Movable | undefined {
+  const { code } = mod;
+  const own = usesIn(code, arm);
+  // Another place of the function that holds one of its lists too would lose the locals that move.
+  for (const [list, holders] of own.lists) if (holders !== body.lists.get(list)) return undefined;
+  const written = new Set<number>();
+  code.walk(arm, (row) => {
+    const local = writtenLocal(code, row);
+    if (local !== undefined) written.add(local);
+  });
+  for (const local of written) if (own.locals.get(local) !== body.locals.get(local)) return undefined;
+  if (escapes(code, code.start(arm), code.end(arm)) || code.some(arm, (row) => isBoundToFunction(code, row)))
+    return undefined;
+  if ([...written].some((local) => readsIncoming(code, arm, local))) return undefined;
   return {
-    arm,
-    inputs: [...used].filter((local) => !written.has(local)),
+    inputs: [...own.locals.keys()].filter((local) => !written.has(local)),
     scratch: [...written],
-    constants: movableConstants(mod, own.lists.keys()),
+    constants: constantRows(mod, own.lists.keys()),
   };
 }
 
-/** The arm with its locals renumbered and each constant replaced by what `constant` answers for its place. */
-function rewriteArm(site: Site, constant: (index: number, op: Constant) => NeutralInstr, firstScratch: number): Code {
-  const locals = new Map([
-    ...site.inputs.map((local, at) => [local, at] as const),
-    ...site.scratch.map((local, at) => [local, firstScratch + at] as const),
+/** The number that each local of the arm has in the shared function. */
+const newLocals = ({ inputs, scratch }: Movable, firstScratch: number): Map<number, number> =>
+  new Map([
+    ...inputs.map((local, at) => [local, at] as const),
+    ...scratch.map((local, at) => [local, firstScratch + at] as const),
   ]);
-  const constants = new Map<NeutralInstr, number>(site.constants.map((op, at) => [op, at]));
-  const rewrite = (list: Code): Code =>
-    list.map((op) => {
-      if (isLocalAccess(op)) return { ...op, index: locals.get(op.index)! };
-      const place = constants.get(op);
-      return place === undefined ? rewriteChildren(op, rewrite) : constant(place, op as Constant);
-    });
-  return rewrite(site.arm);
+
+/** Equal for arms with the same code apart from the numbers of their locals and the values of their constants. */
+function codeKey(code: PackedCode, list: number, arm: Movable): string {
+  const locals = newLocals(arm, arm.inputs.length);
+  const constants = new Set(arm.constants);
+  const words: (number | string)[] = [];
+  /** A list that the arm holds twice is written once: its constants count once, too. */
+  const written = new Map<number, number>();
+  const write = (from: number): void => {
+    const before = written.get(from);
+    if (before !== undefined) {
+      words.push("again", before);
+      return;
+    }
+    written.set(from, written.size);
+    words.push("(");
+    for (let row = code.start(from); row < code.end(from); row++) {
+      const local = accessedLocal(code, row);
+      if (constants.has(row)) words.push("constant", code.name(row));
+      else if (local !== undefined) words.push(code.name(row), locals.get(local)!);
+      else {
+        const part = code.part(row);
+        // Only instructions with nested code share one fixed part where they say the same. What a call says for the
+        // truthiness profile is of no more use here.
+        if (part && !nests(part)) words.push(codeText({ ...part, truthProfile: undefined }));
+        else words.push(code.op[row]!, code.columnWord(row, 0));
+        // The second word of a row with a fixed part is only the place of its nested lists.
+        if (part) for (const inner of code.nestedIn(row)) write(inner);
+        else words.push(code.columnWord(row, 1));
+      }
+    }
+    words.push(")");
+  };
+  write(list);
+  return words.join();
 }
 
 /** The movable arms of the module, those with equal code together. */
-function groupArms(mod: Module, types: ReturnType<typeof indexPhysicalTypes>["entries"]): Group[] {
+function groupArms(mod: PackedStorage, types: ReturnType<typeof indexPhysicalTypes>["entries"]): Group[] {
+  const { code } = mod;
   const groups = new Map<string, Group>();
   for (const [owner, fn] of mod.functions.entries()) {
     const signature = types[fn.typeIdx]?.definition;
-    if (signature?.kind !== "func") continue;
+    const arms = signature?.kind === "func" ? findArms(code, fn.list) : [];
+    if (signature?.kind !== "func" || !arms.length) continue;
+    const { ofProgram } = fn;
     const typeOf = (local: number) => signature.params[local] ?? fn.locals[local - signature.params.length]!.type;
-    const body = codeUses(fn.body);
-    for (const { arm, size, results } of findArms(fn.body)) {
-      const movable = movableArm(mod, arm, body);
-      if (!movable) continue;
-      const site: Site = { owner, size, ...movable };
-      const parameters = site.inputs.map(typeOf);
-      const locals = site.scratch.map((local, at) => ({ name: `scratch_${at}`, type: typeOf(local) }));
-      const constantTypes = site.constants.map(
-        (op): ValType => (op.op === "global.get" ? mod.globals[op.index]!.type : { kind: "i32" }),
+    const body = usesIn(code, fn.list);
+    for (const { list, size, results } of arms) {
+      const arm = movable(mod, list, body);
+      if (!arm) continue;
+      const parameters = arm.inputs.map(typeOf);
+      const locals = arm.scratch.map((local, at) => ({ name: `scratch_${at}`, type: typeOf(local) }));
+      const constantTypes = arm.constants.map(
+        (row): ValType => (code.is(row, "global.get") ? mod.globals[code.word(row, 0)]!.type : { kind: "i32" }),
       );
-      const code = rewriteArm(site, (index) => ({ op: "local.get", index: -1 - index }), site.inputs.length);
-      const key = codeKey([parameters, locals, constantTypes, results, code]);
-      const group = groups.get(key);
-      if (group) group.sites.push(site);
-      else groups.set(key, { parameters, locals, constantTypes, results, sites: [site] });
+      const key = JSON.stringify([parameters, locals, constantTypes, results, ofProgram]) + codeKey(code, list, arm);
+      const group = groups.get(key) ?? { size, results, parameters, locals, constantTypes, ofProgram, sites: [] };
+      group.sites.push({ owner, list, ...arm });
+      groups.set(key, group);
     }
   }
   return [...groups.values()];
 }
 
-/** The function for a group, and what each site passes to it beyond its inputs. */
-function sharedFunction(group: Group, sites: readonly Site[]) {
+/** The function for a group, and the places of the constants that each site passes to it beyond its inputs. */
+function sharedFunction(code: PackedCode, group: Group, sites: readonly Site[]) {
   const params = [...group.parameters];
   const passed: number[] = [];
   const parameterOf = new Map<string, number>();
+  const site = sites[0]!;
+  const parameterAt = new Map<number, number>();
   // Constants equal at all sites stay in the body, and two that change together are one parameter.
-  const places = group.constantTypes.map((type, place): number | undefined => {
-    const values = sites.map(({ constants }) => codeKey(constants[place]));
-    if (values.every((value) => value === values[0])) return undefined;
-    const key = values.join();
+  for (const [place, type] of group.constantTypes.entries()) {
+    const values = sites.map(({ constants }) => code.word(constants[place]!, 0));
+    if (values.every((value) => value === values[0])) continue;
+    const key = [code.name(site.constants[place]!), ...values].join();
     let parameter = parameterOf.get(key);
     if (parameter === undefined) {
-      parameter = params.push(type) - 1;
-      parameterOf.set(key, parameter);
+      parameterOf.set(key, (parameter = params.push(type) - 1));
       passed.push(place);
     }
-    return parameter;
-  });
-  const constant = (place: number, op: Constant): NeutralInstr => {
-    const index = places[place];
-    return index === undefined ? op : { op: "local.get", index };
-  };
-  return { params, passed, body: withoutPositions(rewriteArm(sites[0]!, constant, params.length)) };
+    parameterAt.set(site.constants[place]!, parameter);
+  }
+  const locals = newLocals(site, params.length);
+  const rewrite = (list: number): NeutralInstr[] =>
+    code.rowsOf(list).map((row): NeutralInstr => {
+      const parameter = parameterAt.get(row);
+      if (parameter !== undefined) return { op: "local.get", index: parameter };
+      const op = code.shallow(row) as NeutralInstr;
+      const local = accessedLocal(code, row);
+      if (local !== undefined) return { ...op, index: locals.get(local)! } as NeutralInstr;
+      const nested = Array.from(code.nestedIn(row), rewrite);
+      let next = 0;
+      return rewriteChildren(op, () => nested[next++]!);
+    });
+  return { params, passed, body: withoutOrigin(rewrite(site.list)) };
 }
 
 /** What changes in one function: the calls that replace arms, and every list that is gone with them. */
 interface Edits {
-  readonly calls: Map<Code, Code>;
-  readonly gone: Set<Code>;
+  readonly calls: Map<number, number>;
+  readonly gone: Set<number>;
 }
 
-function shareOnce<M extends Module>(mod: M, name: (index: number) => string): M {
+function shareOnce<M extends PhysicalModuleStorage<LoweredInstr>>(mod: Packed<M>): Packed<M> {
+  const { code } = mod;
   const { entries } = indexPhysicalTypes(mod.types);
   const functions = [...mod.functions];
   const types = [...mod.types];
   const edits = new Map<number, Edits>();
-  const largestFirst = groupArms(mod, entries).sort((a, b) => b.sites[0]!.size - a.sites[0]!.size);
-  for (const group of largestFirst) {
-    const sites = group.sites.filter(({ owner, arm }) => !edits.get(owner)?.gone.has(arm));
-    if ((sites.length - 1) * group.sites[0]!.size < SMALLEST_SAVING) continue;
-    const { params, passed, body } = sharedFunction(group, sites);
+  for (const group of groupArms(mod, entries).sort((a, b) => b.size - a.size)) {
+    const sites = group.sites.filter(({ owner, list }) => !edits.get(owner)?.gone.has(list));
+    if ((sites.length - 1) * group.size < SMALLEST_SAVING) continue;
+    const { params, passed, body } = sharedFunction(code, group, sites);
     if (params.length > MOST_PARAMETERS) continue;
     const funcIdx = functions.length;
     functions.push({
-      name: name(functions.length),
+      name: `__shared_arm_${funcIdx}`,
       typeIdx: entries.length + types.length - mod.types.length,
       locals: [...group.locals],
-      body,
+      list: code.pack(body),
       exported: false,
+      ...(group.ofProgram && { ofProgram: true }),
     });
     types.push({ kind: "func", params, results: group.results });
-    for (const { owner, arm, inputs, constants } of sites) {
-      const values = inputs.map((index): NeutralInstr => ({ op: "local.get", index }));
-      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, firstPosition(arm));
+    for (const { owner, list, inputs, constants } of sites) {
       const { calls, gone } = edits.get(owner) ?? { calls: new Map(), gone: new Set() };
-      calls.set(arm, [...values, ...passed.map((place) => constants[place]!), call]);
-      gone.add(arm);
-      walkInstructionDag(arm, (op) => walkChildren(op, (child) => gone.add(child)));
+      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, firstPosition(code, list));
+      const values = inputs.map((index): NeutralInstr => ({ op: "local.get", index }));
+      calls.set(list, code.add([...values, ...passed.map((place) => constants[place]!), call]));
+      code.innerFirst(list, gone);
       edits.set(owner, { calls, gone });
     }
   }
   if (!edits.size) return mod;
   for (const [owner, { calls }] of edits) {
+    const replaceArms = listRewriter(
+      code,
+      (row) => code.someNested(row, (list) => calls.has(list)),
+      (list, child) =>
+        code.rowsOf(list).map((row) => code.withNested(row, (inner) => calls.get(inner) ?? child(inner))),
+    );
     const fn = functions[owner]!;
-    functions[owner] = { ...fn, body: replaceLists(fn.body, calls) };
+    functions[owner] = { ...fn, list: replaceArms(fn.list) };
   }
   return { ...mod, functions, types };
 }
@@ -223,17 +290,15 @@ function shareOnce<M extends Module>(mod: M, name: (index: number) => string): M
  *
  * An operation whose operand types are unknown writes all its cases at every place. V8 compiles each function when it
  * is first called, so a program that runs once waits for the machine code of each copy. The arms of an `if` are the
- * places to cut: the usual case mostly stands before them, and an arm starts and ends with an empty operand stack.
+ * places to cut: the usual case mostly stands before them, and an arm takes nothing from the operand stack and leaves only its result.
  */
-export function shareArms<M extends Module>(mod: M): M {
+export function shareArms<M extends PhysicalModuleStorage<LoweredInstr>>(mod: Packed<M>): Packed<M> {
   // The index of an imported function or global would come before those of the module's own.
   if (mod.imports.length) return mod;
-  const first = mod.functions.length;
-  let shared = mod;
-  for (let round = 0; round < ROUNDS; round++) {
-    const next = shareOnce(shared, (index) => `__shared_arm_${index - first}`);
-    if (next === shared) break;
+  // A shared arm can hold arms that it shares with others. Each round makes the module smaller, so there is a last one.
+  for (let shared = mod; ; ) {
+    const next = shareOnce(shared);
+    if (next === shared) return shared;
     shared = next;
   }
-  return shared;
 }

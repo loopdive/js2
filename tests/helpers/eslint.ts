@@ -7,6 +7,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expect } from "vitest";
+import { runCompileProjectProbe } from "./eslint-graph-probe.js";
 
 const requireFromTests = createRequire(import.meta.url);
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -57,4 +59,15 @@ export function requireEslintFile(path: string | null, relativePath: string): st
 export function createRequireFromEslint(relativePath = "lib/linter/linter.js"): ReturnType<typeof createRequire> {
   const entry = requireEslintFile(resolveEslintFile(relativePath), relativePath);
   return createRequire(entry);
+}
+
+/** The time for {@link expectProjectCompiles}: 150 s with 4 GB of memory on an idle machine (2026-12-27). */
+export const ESLINT_FILE_MS = 900_000;
+
+/** A file of ESLint, with all that it loads, compiles in a process of its own, and the engine accepts the module. */
+export async function expectProjectCompiles(entry: string): Promise<void> {
+  const options = { allowJs: true, prefer: "quick-build" };
+  const { report } = await runCompileProjectProbe({ entry, options, heapLimitMb: 6_144, timeoutMs: ESLINT_FILE_MS });
+  const errors = report.errors.filter(({ severity }) => severity === "error");
+  expect({ ...report, errors }).toMatchObject({ success: true, valid: true, errors: [] });
 }

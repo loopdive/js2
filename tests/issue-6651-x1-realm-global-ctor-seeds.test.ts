@@ -19,6 +19,7 @@
  * before its assertion. The `cross-realm` shape below is the one the corpus
  * actually uses.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -26,8 +27,8 @@ async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, { target: "standalone", skipSemanticDiagnostics: true });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(result.imports).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports.run as () => number)();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance).run as () => number)();
 }
 
 describe("#6651 X1 — standalone realm-global constructor seeds", () => {

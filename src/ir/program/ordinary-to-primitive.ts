@@ -38,6 +38,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   ) => IrInstr;
   /** Where the program creates function values: IsCallable(`value`). */
   readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
+  /** (#10199) Where the lookup of a method starts: the object, but for a struct its prototype (`methodHolder`). */
+  readonly holder: IrValueId;
   /** Get(the object, `key`), its method. */
   readonly get: (key: IrValueId, method: IrValueId) => IrInstr;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
@@ -63,8 +65,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    */
   readonly rootToString?: (object: IrValueId, absent: Arm) => Arm;
   /**
-   * Where the program holds Dates and does not look @@toPrimitive up itself: whether `object` inherits
-   * Date.prototype's, into the i32 `result`.
+   * Where the program holds Dates and does not look @@toPrimitive up itself: whether `object` is
+   * Date.prototype or inherits it, into the i32 `result`.
    */
   readonly inheritsDateHint?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -89,7 +91,7 @@ export function ordinaryToPrimitive(
     return [b.text(value, string), carried(string, r)];
   };
   // An object's `toString` where its realm chain holds none: the root's own, which the realm lacks.
-  const rootToString = (absent: Arm): Arm => b.rootToString?.(object, absent) ?? ((r) => text("[object Object]", r));
+  const rootToString = (absent: Arm): Arm => b.rootToString?.(b.holder, absent) ?? ((r) => text("[object Object]", r));
   // The method `names[index]` and the ones after it, into `r`.
   const step = (names: readonly string[], index: number, r: IrValueId): IrInstr[] => {
     const name = names[index];
@@ -104,14 +106,14 @@ export function ordinaryToPrimitive(
     if (name !== "toString" || b.rootHoldsMethods) return [...named, ...method(r)];
     const held = b.fresh();
     const absent = kind === "object" ? rootToString(next) : b.functionWithoutToString;
-    return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
+    return [...named, realmCall("js.object.has", [b.holder, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
-  // (#8297, #8903) An heir of Date.prototype answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
+  // (#8297, #8903) Date.prototype and its heirs answer the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
   // other object as Number.
   if (hint !== "default" || kind !== "object" || !b.inheritsDateHint) return step(order(hint === "string"), 0, result);
   const date = b.fresh();
   return [
-    ...b.inheritsDateHint(object, date),
+    ...b.inheritsDateHint(b.holder, date),
     b.branch(
       date,
       (r) => step(order(true), 0, r),
@@ -149,7 +151,7 @@ function callIfCallable(
             resultType: b.carrier,
           },
         ];
-  const call = builtinMethodChain(b, b.builtins(name, method, object), dispatch, b.carrier);
+  const call = builtinMethodChain(b, b.builtins(name, method, b.holder), dispatch, b.carrier);
   const skip = (r: IrValueId): IrInstr[] => [carried(object, r)];
   return [
     b.get(key, method),

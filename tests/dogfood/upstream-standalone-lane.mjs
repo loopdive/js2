@@ -22,8 +22,8 @@
 //   host calls the compiler-emitted `__drain_microtasks` export, which runs the
 //   Wasm-owned jobs, and enters the program again when its next timer is due.
 // - The compiled package code gets the capabilities an embedder provides and a
-//   program declares: the clocks, the alarm for timers and the web API (#9195,
-//   #9257, #9168). A binary that declares any other import is recorded as a
+//   program declares: the clocks, the alarm for timers, the web API and random
+//   bits (#9195, #9257, #9168, #9387). A binary that declares any other import is recorded as a
 //   `host-import` compile failure with the import names, never instantiated
 //   with stubs.
 
@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 import { jsHostModeRemovedError } from "../../src/target-profile.ts";
 import { UpstreamEmbedder } from "./upstream-embedder.mjs";
+import { attributeRejections } from "./upstream-unhandled-rejections.mjs";
 
 export const UPSTREAM_TARGET_ENV = "JS2WASM_UPSTREAM_TARGET";
 
@@ -64,6 +65,13 @@ export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({
   hostBridge: "off",
   define: Object.freeze({ "process.env.NODE_ENV": '"test"' }),
 });
+
+/** Why `runUntil` of the embedder gave a test up. */
+const UNSETTLED = {
+  idle: "nothing is left to run that could settle it",
+  late: "its time on the page is over",
+  busy: "microtask queue did not go quiet",
+};
 
 /**
  * Source for the numeric standalone test boundary.
@@ -172,6 +180,10 @@ const TEXT_REJECTION = 2;
 const MAX_TEXT = 4000;
 /** The program's own time that an async test may take. */
 const TEST_LIMIT_MS = 60_000;
+/** After this many exceptions outside of its body, a test is given up. */
+const MAX_UNCAUGHT = 100;
+/** The embedder sees both alike: a program's timers are promise jobs of its own. */
+const UNCAUGHT_KIND = "uncaught host exception or unhandled rejection";
 const STANDALONE_INIT_TIMEOUT_MS = 120_000;
 
 function readText(exports, kind, index) {
@@ -203,21 +215,11 @@ function trapFrames(thrown) {
   return frames.length > 0 ? ` @ ${frames.join(" < ")}` : "";
 }
 
-/** Imports that are no finding: the exception tag that linked modules share, and what the embedder provides. */
-const PROVIDED = new Set(["env.__exn:tag", ...UpstreamEmbedder.provides]);
+const PROVIDED = new Set(UpstreamEmbedder.provides);
 
-/**
- * Host imports a standalone module retained, as `module.name:kind`.
- *
- * A package-linked project (`packageLinking`, the npm provider cache) is
- * several Wasm modules: the consumer imports each provider's exports under the
- * provider's `js2wasm:npm:*` namespace, and every module shares one exception
- * tag (`env.__exn`). Those are Wasm-to-Wasm links supplied by the linker, not
- * host capabilities, so they are not counted, and neither are the embedder's services. Anything else is.
- */
-function standaloneHostImports(module, linkNamespaces) {
+/** Host imports that a standalone module retained beside the embedder's services, as `module.name:kind`. */
+function standaloneHostImports(module) {
   return WebAssembly.Module.imports(module)
-    .filter(({ module: ns }) => !linkNamespaces.has(ns))
     .map(({ module: ns, name, kind }) => `${ns}.${name}:${kind}`)
     .filter((entry) => !PROVIDED.has(entry));
 }
@@ -234,31 +236,30 @@ export class StandaloneHostImportError extends Error {
 }
 
 /**
- * Validate and instantiate a standalone compile result, with an embedder of its own as its only host. Throws
- * `StandaloneHostImportError` when the consumer or any linked provider declares an import it does not provide.
+ * Validate and instantiate a standalone compile result, with an embedder of its own as its only host, on the page
+ * of `document` if there is one. Throws
+ * `StandaloneHostImportError` when it declares an import that the embedder does not provide.
  * @returns {Promise<{ instance: WebAssembly.Instance, embedder: UpstreamEmbedder }>}
  */
-export async function instantiateStandaloneResult(result) {
-  const providers = result.linkedModules ?? [];
-  const linkNamespaces = new Set(providers.map((provider) => provider.namespace));
-  const consumer = await WebAssembly.compile(result.binary);
-  const modules = [consumer, ...(await Promise.all(providers.map(({ binary }) => WebAssembly.compile(binary))))];
-  const hostImports = modules.flatMap((module) => standaloneHostImports(module, linkNamespaces));
+export async function instantiateStandaloneResult(result, document) {
+  const program = await WebAssembly.compile(result.binary);
+  const hostImports = standaloneHostImports(program);
   if (hostImports.length > 0) throw new StandaloneHostImportError([...new Set(hostImports)]);
-  const embedder = new UpstreamEmbedder(consumer);
-  const instance =
-    providers.length > 0
-      ? // Loaded lazily: a runner without linked modules needs no compiler.
-        (await (await import("../../src/index.ts")).instantiateLinkedProject(result, embedder.imports)).instance
-      : await WebAssembly.instantiate(consumer, embedder.imports);
+  const embedder = new UpstreamEmbedder(program, document);
+  const instance = await WebAssembly.instantiate(program, embedder.imports);
   embedder.attach(instance);
   return { instance, embedder };
 }
 
-/** Runs what the module does where it starts, up to its first timer. */
-export function initializeStandaloneProgram({ instance, embedder }) {
+/**
+ * Runs what the module does where it starts, up to its first timer.
+ * @returns {Promise<string[]>} the exceptions that belong to no test
+ */
+export async function initializeStandaloneProgram({ instance, embedder }) {
+  const uncaught = [];
   instance.exports.__module_init?.();
-  embedder.drain();
+  await runThroughExceptions(() => embedder.settle(), uncaught, instance);
+  return uncaught;
 }
 
 /** Run one registered test through the numeric boundary. */
@@ -266,33 +267,41 @@ async function runStandaloneTest({ instance, embedder }, index, onStart) {
   const exports = instance.exports;
   const name = readText(exports, TEXT_NAME, index);
   onStart?.(index, name);
+  const uncaught = [];
   let outcome;
   let error = "";
   try {
     outcome = Number(exports.upstreamStandaloneStart(index));
-    if (outcome === 2) {
-      const settled = () => (outcome = Number(exports.upstreamStandaloneOutcome())) !== 2;
-      const end = await embedder.runUntil(settled, TEST_LIMIT_MS);
-      if (end !== "settled") {
-        error =
-          end === "idle"
-            ? "standalone: async test never settled (nothing is left to run that could settle it)"
-            : "standalone: async test never settled (microtask queue did not go quiet)";
-      }
-    } else {
-      // A synchronous outcome can still have queued jobs (fire-and-forget
-      // promises inside the test); run them before the next test starts.
-      embedder.drain();
-    }
+    const settled = () => outcome !== 2 || (outcome = Number(exports.upstreamStandaloneOutcome())) !== 2;
+    const end = await runThroughExceptions(() => embedder.runUntil(settled, TEST_LIMIT_MS), uncaught, instance);
+    if (outcome === 2) error = `standalone: async test never settled (${UNSETTLED[end]})`;
+    await runThroughExceptions(() => embedder.settle(), uncaught, instance);
   } catch (thrown) {
     outcome = 0;
     error = `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
   }
-  const passed = outcome === 1;
-  if (!passed && error === "") {
+  if (outcome !== 1 && error === "") {
     error = readText(exports, TEXT_ERROR, index) || readText(exports, TEXT_REJECTION, index);
   }
-  return { index, name, passed, error: passed ? "" : error || "upstream assertion failed in standalone Wasm" };
+  const result = attributeRejections({ reasons: uncaught, passed: outcome === 1, error, kind: UNCAUGHT_KIND });
+  if (!result.passed) result.error ||= "upstream assertion failed in standalone Wasm";
+  return { index, name, ...result };
+}
+
+/**
+ * Repeats `run` until it returns. What a job or a timer of the program throws while it runs goes to `uncaught`: such an
+ * exception ends no other job, so the test goes on and its clean-up does not fall into the next test's time. A trap of
+ * the engine is thrown on.
+ */
+async function runThroughExceptions(run, uncaught, instance) {
+  for (;;) {
+    try {
+      return await run();
+    } catch (thrown) {
+      if (thrown instanceof WebAssembly.RuntimeError || uncaught.length === MAX_UNCAUGHT) throw thrown;
+      uncaught.push(renderHarnessThrownText(thrown, instance));
+    }
+  }
 }
 
 function assertBoundary(instance) {
@@ -405,7 +414,8 @@ export async function standaloneRunWorkerMain({ binary, startIndex }, post) {
   const program = await instantiateStandaloneResult({ binary });
   const { instance } = program;
   try {
-    initializeStandaloneProgram(program);
+    const uncaught = await initializeStandaloneProgram(program);
+    for (const text of uncaught) process.stderr.write(`[dogfood] module init: ${UNCAUGHT_KIND}: ${text}\n`);
     assertBoundary(instance);
   } catch (error) {
     post({ type: "init-error", error: renderHarnessThrownText(error, instance) });

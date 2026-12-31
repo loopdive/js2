@@ -9,7 +9,6 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readJobAnnotations, renderFailureLines } from "../scripts/auto-park-merge-group-failure.mjs";
-import { DEFAULT_MAX_FLOOR_AGE_HOURS, floorAge } from "../scripts/check-baseline-floor-staleness.mjs";
 import { GH_RETRY_DELAYS_SECONDS, ghWithRetry } from "../scripts/lib/gh-api-retry.mjs";
 import { REGRESSION_ANNOTATION_TITLE } from "../scripts/lib/regression-annotation.mjs";
 import {
@@ -30,7 +29,6 @@ import {
   restScope,
   scopePaths,
 } from "../scripts/test262-edition-scope.ts";
-import { FULL_RUN_JOBS, isFullRun, lastFullRun } from "../scripts/test262-last-full-run.mjs";
 
 const ES5_A = "test/built-ins/Object/create/15.2.3.5-1-1.js";
 const ES5_B = "test/built-ins/Array/prototype/forEach/15.4.4.18-4-1.js";
@@ -62,7 +60,6 @@ const meta = (over: Partial<ScopeMeta> = {}): ScopeMeta => ({
   edition: "ES5",
   sourceSha: "head",
   test262Sha: "t262",
-  evalEngine: "quickjs",
   ...over,
 });
 const statuses = (rows: Record<string, string>) => new Map(Object.entries(rows));
@@ -108,7 +105,6 @@ describe("#9061 a full run completed with the queue's measurement", () => {
   it("refuses another commit's rows, and rows that are not exactly the gated scope", () => {
     for (const bad of [
       { ...gated, meta: meta({ sourceSha: "other" }) },
-      { ...gated, meta: meta({ evalEngine: "interpreter" }) },
       { ...gated, rows: [row(ES5_A)] },
       { ...gated, rows: [...gated.rows, row(ES2015)] },
       { ...gated, rows: [...gated.rows, row(ES5_A)] },
@@ -258,16 +254,14 @@ describe("#7551 per-test comparison", () => {
       statuses: statuses({ [ES5_A]: "pass" }),
       meta: meta({ sourceSha: "base" }),
     };
-    for (const other of [meta({ evalEngine: "interpreter", sourceSha: "base" }), meta({ edition: "ES2015" })]) {
-      const report = buildReport({
-        run,
-        meta: meta(),
-        paths,
-        baseline: { ...baseline, meta: other },
-      });
-      expect(report.diff).toBeUndefined();
-      expect(report.noBaselineReason).toMatch(/not comparable/);
-    }
+    const report = buildReport({
+      run,
+      meta: meta(),
+      paths,
+      baseline: { ...baseline, meta: meta({ edition: "ES2015" }) },
+    });
+    expect(report.diff).toBeUndefined();
+    expect(report.noBaselineReason).toMatch(/not comparable/);
   });
 
   it("accepts a full-corpus baseline and lists the regression in the summary", () => {
@@ -356,7 +350,6 @@ describe("#7551 baseline resolution", () => {
       return d;
     };
     expect(candidateRejection(dir("old"), meta())).toMatch(/predates scope\.json/);
-    expect(candidateRejection(dir("engine", meta({ evalEngine: "interpreter" })), meta())).toMatch(/eval engine/);
     expect(candidateRejection(dir("edition", meta({ edition: "ES2015" })), meta())).toMatch(/measured ES2015/);
     expect(candidateRejection(dir("ok", meta({ sourceSha: "base" })), meta())).toBeNull();
     expect(candidateRejection(dir("full", meta({ scope: "full", edition: undefined })), meta())).toBeNull();
@@ -394,97 +387,6 @@ describe("#7551 queue gate plumbing", () => {
     ]);
     expect(comment).toContain(`  - ${ES5_A} -> fail`);
     expect(comment).toContain(`  - ${ES5_B} -> compile_error`);
-  });
-
-  it("'the last green full run' is a schedule OR full_run dispatch run whose full-run jobs both succeeded", () => {
-    const job = (name: string, conclusion = "success") => ({
-      name,
-      conclusion,
-    });
-    const full = FULL_RUN_JOBS.map((n) => job(n));
-    expect(isFullRun(full)).toBe(true);
-    // A legacy-only or IR-only run is not a full run.
-    expect(isFullRun([job(FULL_RUN_JOBS[0]!)])).toBe(false);
-    expect(isFullRun([job(FULL_RUN_JOBS[0]!), job(FULL_RUN_JOBS[1]!, "skipped")])).toBe(false);
-
-    const runs: Record<string, object[]> = {
-      schedule: [
-        {
-          id: 1,
-          head_sha: "weekly",
-          html_url: "u1",
-          created_at: "2026-11-22T11:00:00Z",
-        },
-      ],
-      workflow_dispatch: [
-        {
-          id: 2,
-          head_sha: "release",
-          html_url: "u2",
-          created_at: "2026-11-25T15:00:00Z",
-        },
-        {
-          id: 3,
-          head_sha: "ir-only",
-          html_url: "u3",
-          created_at: "2026-11-26T15:00:00Z",
-        },
-      ],
-    };
-    const jobsOf: Record<number, object[]> = {
-      1: full,
-      2: full,
-      3: [job(FULL_RUN_JOBS[1]!)],
-    };
-    const gh = (args: string[]) => {
-      const event = /event=(\w+)/.exec(args[1]!)?.[1];
-      if (event) return JSON.stringify({ workflow_runs: runs[event] });
-      const id = Number(/runs\/(\d+)\/jobs/.exec(args[2]!)?.[1]);
-      return jobsOf[id]!.map((j) => JSON.stringify(j)).join("\n");
-    };
-    // The green release dispatch (newer than the weekly run) shortens the range;
-    // the even newer IR-only dispatch does not count.
-    expect(lastFullRun("o/r", gh)).toEqual({
-      sha: "release",
-      url: "u2",
-      createdAt: "2026-11-25T15:00:00Z",
-    });
-  });
-
-  // Kept outside the files a gate rollback restores, so the owner's
-  // no-auto-heal decision (2026-11-26) survives a rollback of the gate.
-  it("the staleness alert only alerts: nothing in it dispatches a baseline refresh", () => {
-    const code = readFileSync(join(process.cwd(), ".github/workflows/baseline-floor-staleness-alert.yml"), "utf-8")
-      .split("\n")
-      .filter((line) => !/^\s*#/.test(line))
-      .join("\n");
-    // No dispatch call (the messages may still NAME the manual lever).
-    // A `gh workflow run` that EXECUTES (starts a command line, or follows && / ||);
-    // the messages may quote the manual command inside echo strings.
-    expect(code).not.toMatch(/(?:^\s*|&&\s*|\|\|\s*)gh workflow run|actions\/workflows\/[^"]*\/dispatches/m);
-    // Without actions:write it could not dispatch even if a step tried.
-    expect(code).not.toMatch(/actions:\s*write/);
-    // Still fails loudly on a breach.
-    expect(code).toMatch(/if: steps\.staleness\.outputs\.breach == 'true'[\s\S]*?exit 1/);
-  });
-
-  it("the floor goes stale by age, after a missed daily promotion (#7537), not by merge count", () => {
-    const now = Date.parse("2026-11-27T12:00:00Z");
-    expect(DEFAULT_MAX_FLOOR_AGE_HOURS).toBe(48);
-    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
-      ageHours: 60,
-      breach: true,
-    });
-    // (#9060) Nothing to measure since: the daily run skipped itself, so no age is a missed promotion.
-    expect(floorAge("2026-11-25T00:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 0)?.breach).toBe(false);
-    // A healthy floor: the latest measured start delay plus run time, ~38 h.
-    expect(floorAge("2026-11-25T22:00:00Z", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toEqual({
-      ageHours: 38,
-      breach: false,
-    });
-    // No usable timestamp is "undetermined", never a false breach.
-    expect(floorAge(null, now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
-    expect(floorAge("not a date", now, DEFAULT_MAX_FLOOR_AGE_HOURS, 1)).toBeNull();
   });
 });
 

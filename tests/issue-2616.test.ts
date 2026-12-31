@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 // #2616 — a present-but-non-callable Proxy trap must throw a TypeError at
 // operation time (§10.5 / §7.3.10 GetMethod), not be silently dropped. Two
@@ -66,7 +66,7 @@ describe("#2616 — present non-callable Proxy trap → TypeError", () => {
   });
 
   it("a non-Proxy bad assignment is still a hard TS error (scope guard)", async () => {
-    const r = await compile(`const bad: (x: number) => number = {};`, { fileName: "t.ts" });
+    const r = await compile(`const bad: (x: number) => number = {};`, { fileName: "t.ts", checkTypes: true });
     expect(r.success).toBe(false);
   });
 });

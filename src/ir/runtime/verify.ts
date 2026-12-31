@@ -23,7 +23,6 @@
 import type {
   IrBlock,
   IrInstr,
-  IrInstrClassCall,
   IrInstrForLoop,
   IrInstrWhileLoop,
   IrLabelId,
@@ -31,109 +30,30 @@ import type {
   IrValueId,
 } from "../core/nodes.js";
 import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
-import type { IrClassShape, IrType } from "../core/types.js";
+import type { IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
-import { asVal, irTypeEquals, irVal } from "../core/types.js";
-import { isFrameViewed, isInstanceViewed } from "../core/frame-forms.js";
-import { irSupportRef, closureSignatureEquals } from "../core/types.js";
+import { asVal, irTypeEquals } from "../core/types.js";
+import { irSupportRef } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
 // parameter, and their absence is always a conservative skip.
 import { declaredCallProblems, declaredGlobalProblem, irBindingKey } from "../core/declared-types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-// #2949 slice 1 / #3954 phase 1 — the dynamic-operand rules (payload-kind
-// consistency of unbox/tag.test) are DOMAIN questions, not ECMAScript ones:
-// "does this partition have a payload, and what shape is it?". The verifier
-// therefore asks a `TagDomain` rather than reading `jsTagUnboxKind`/`JsTag[…]`
-// directly.
-// #3954 phase 3 (W3) — WHICH domain is now a PARAMETER, threaded from
-// `verifyIrFunction` down to the per-instruction rules, defaulting to
-// `defaultTagDomain()` so every existing caller is unchanged. Before this slice
-// the domain was reached as a global at the point of use, so there was no
-// channel at all by which the verifier could be told that the IR in front of it
-// belongs to another producer.
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
-import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
 import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
-import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
-import { memoryOperandMismatches } from "./verify-memory.js";
-import { describeKind, elementAccessMismatches } from "./element-access-verification.js";
-import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
-import {
-  IR_COUNTED_STRING_REPEAT_I32_MAX,
-  IR_STRING_REPEAT_COUNTED_NATIVE_FN,
-  IR_STRING_REPEAT_FN,
-  irCountedStringRepeatFitsNativeKernel,
-} from "../core/string-runtime.js";
+import { checkOperation } from "./operation-verification.js";
 import { parseIrCountedStringAppendSiteId } from "../../shared/contracts/ir-counted-string-site-id.js";
 // #4418 — shared, cached dominance analysis (formerly a private set-based
 // computation in this file, #1850).
 import { crossCheckDominance, dominanceOf, type DominanceInfo } from "../analysis/dominance.js";
-
-/**
- * #1850 — map every SSA value (instruction result or block arg) to the id of
- * the block that defines/binds it. Recurses into nested if/try/loop buffers so
- * a value defined inside one is attributed to its enclosing top-level block
- * (its dominance scope is that block). Params are intentionally excluded — they
- * are visible everywhere and the use check handles them separately.
- */
-function buildDefBlockMap(func: IrFunction): Map<IrValueId, number> {
-  const m = new Map<IrValueId, number>();
-  for (const block of func.blocks) {
-    const id = block.id as number;
-    for (const arg of block.blockArgs) m.set(arg, id);
-    for (const instr of block.instrs) {
-      forEachInstrDeep(instr, (i) => {
-        if (i.result !== null) m.set(i.result, id);
-      });
-    }
-  }
-  return m;
-}
-
-/**
- * #1924 — build the SSA value → declared `IrType` map ONCE per function.
- *
- * Every SSA value's type is taken from the `resultType` denormalized onto its
- * defining instruction (`nodes.ts`), plus params and per-block `blockArgTypes`.
- * Structural checks historically find the first typed definition in deep
- * traversal order, then consider only the current block's arguments. Keep
- * that precedence even on malformed SSA. The other type rules still see
- * all block arguments and the last definition.
- */
-function buildDefTypeMaps(func: IrFunction) {
-  const typeOf = new Map<IrValueId, IrType>();
-  const operandTypes = new Map<IrValueId, IrType>();
-  function define(value: IrValueId, type: IrType): void {
-    typeOf.set(value, type);
-    if (!operandTypes.has(value)) operandTypes.set(value, type);
-  }
-  for (const p of func.params) define(p.value, p.type);
-  for (const block of func.blocks) {
-    for (let i = 0; i < block.blockArgs.length; i++) {
-      const t = block.blockArgTypes[i];
-      if (t) typeOf.set(block.blockArgs[i]!, t);
-    }
-    for (const instr of block.instrs) {
-      forEachInstrDeep(instr, (inst) => {
-        if (inst.result !== null && inst.resultType) define(inst.result, inst.resultType);
-      });
-    }
-  }
-  return { typeOf, operandTypes };
-}
-
-// #1850's private dominator-set computation moved to the shared, cached
-// analysis module (#4418): `src/ir/analysis/dominance.ts`. The verifier is
-// its first consumer — same check, now CHK idoms on flat arrays instead of
-// O(blocks²) full sets rebuilt on every verification. One behavioural
-// contract carried over exactly: an UNREACHABLE use-block never produces a
-// dominance violation (the old full-set init made `doms.has(db)` true there;
-// the new predicate special-cases reachability — see `dominatedCrossBlockDef`).
+import { describeKind, valKindOf } from "./value-kinds.js";
+import { sequenceAsStruct } from "./vector-verification.js";
+import { adjacentStores } from "../analysis/adjacent-stores.js";
+import { verificationValues } from "./verification-values.js";
 
 export interface IrVerifyError {
   readonly message: string;
@@ -470,34 +390,31 @@ export function verifyIrFunction(
     }
   }
 
-  // #1850 — cross-block dominance support. Map each SSA value (and block arg)
-  // to the id of the block that defines/binds it, and compute the dominator
-  // sets over the CFG, so `verifyBlock` can validate that a value used in a
-  // *different* block than its def is dominated by that def along all paths.
-  // Only meaningful when block ids are contiguous (we index by id); when they
-  // aren't, skip the dominance check (the id error above already fires) so we
-  // don't index out of bounds.
-  const defBlock = blockIdsContiguous ? buildDefBlockMap(func) : null;
-  const dominance = blockIdsContiguous ? dominanceOf(func) : null;
-  // #4418 — corpus-wide audit of the fast dominance analysis against the
-  // naive reachability definition. Opt-in (quadratic per function); the unit
-  // tests run the same cross-check on synthetic general graphs.
-  if (
-    dominance &&
-    (options === undefined ? process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1" : options.verifyDominanceNaive)
-  ) {
+  const audit =
+    options === undefined ? process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1" : options.verifyDominanceNaive;
+  // (#9375) An adjacent store has exactly one local definition immediately before its use.
+  // Empty returns and traps have none. Keep the operation, binding and declared-type checks.
+  const adjacent = !audit && !errors.length && adjacentStores(func);
+  if (adjacent) {
+    if (adjacent.length) verifyInstrTypeRules(func, verificationValues(func, false), errors, domain, declarations);
+    return errors;
+  }
+
+  // (#1850) Local uses never need a dominance query. Keep the naive cross-check on single blocks too (#4418).
+  const crossBlock = blockIdsContiguous && (func.blocks.length > 1 || !!audit);
+  const values = verificationValues(func, crossBlock);
+  const { typeOf, operandTypes, defBlock } = values;
+  const dominance = crossBlock ? dominanceOf(func) : null;
+  if (dominance && audit) {
     for (const msg of crossCheckDominance(func, dominance)) {
       errors.push({ message: `dominance self-check: ${msg}`, func: func.name });
     }
   }
 
-  // #1924 — build the def→IrType map once (O(n)); reused by the per-instruction
-  // type rules and the branch-arg type check below.
-  const { typeOf, operandTypes } = buildDefTypeMaps(func);
   verifyLoopParameters(func, operandTypes, errors);
 
   for (const block of func.blocks) {
-    verifyBlock(func, block, defs, errors, defBlock, dominance, domain, operandTypes);
+    verifyBlock(func, block, defs, errors, defBlock, dominance);
   }
 
   // Check branch-arg arity AND types against target block signatures (#1924).
@@ -515,7 +432,7 @@ export function verifyIrFunction(
   }
 
   // #1924 — per-instruction operand / result / slot type rules.
-  verifyInstrTypeRules(func, typeOf, errors, declarations);
+  verifyInstrTypeRules(func, values, errors, domain, declarations);
   verifyCountedStringAppendProvenance(func, errors);
 
   // #1798 — defense-in-depth: every `return` terminator's value types must be
@@ -660,604 +577,6 @@ function returnTypeAssignable(actual: IrType, declared: IrType, stringIsExternre
   return true;
 }
 
-/**
- * Per-instruction structural (type-system) rules: loop/if condValue i32
- * contracts, switch shape rules, and the tagged-union box/unbox/dyn.*
- * operand checks. Extracted from the `walkBuffer` scope walk (#2952
- * slice 4) — these need only the instruction and its operand types
- * (including block arguments), none of the walk state
- * (label envs, buffer position), so the walk calls this once per
- * instruction and stays a pure SSA/label-scope walker.
- */
-function verifyInstrStructure(
-  instr: IrInstr,
-  func: IrFunction,
-  block: IrBlock,
-  operandTypes: ReadonlyMap<IrValueId, IrType>,
-  errors: IrVerifyError[],
-  // #3954 phase 3 (W3) — see `verifyIrFunction`.
-  domain: TagDomain,
-): void {
-  // The lowerer emits an unconditional `i32.eqz` on a loop `condValue`, so
-  // a non-i32 cond produces invalid Wasm that bricks the whole module.
-  // Reject it here (the lowerer's #1980 fix throws a fallback before
-  // reaching this, but the verifier is the structural backstop — the
-  // #1850 gap that let this through silently). (#1980)
-  if (instr.kind === "while.loop" || instr.kind === "for.loop") {
-    const condT = operandIrType(operandTypes, block, instr.condValue);
-    if (condT && asVal(condT)?.kind !== "i32") {
-      errors.push({
-        message: `${instr.kind} condValue must be i32, got ${asVal(condT)?.kind ?? condT.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-
-  // #2952 slice 2 — if.stmt cond must be i32 (same backstop rationale).
-  if (instr.kind === "if.stmt") {
-    const condT = operandIrType(operandTypes, block, instr.cond);
-    if (condT && asVal(condT)?.kind !== "i32") {
-      errors.push({
-        message: `if.stmt cond must be i32, got ${asVal(condT)?.kind ?? condT.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-
-  // #2952 slice 4 — switch structural rules: disc must be numeric (the
-  // lowerer emits i32.eq / f64.eq against literal tests), the tests/bodies
-  // arrays must be parallel, and at most one default.
-  if (instr.kind === "switch") {
-    const discT = operandIrType(operandTypes, block, instr.disc);
-    const discK = discT ? asVal(discT)?.kind : undefined;
-    if (discT && discK !== "i32" && discK !== "f64") {
-      errors.push({
-        message: `switch disc must be i32/f64, got ${discK ?? discT.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.tests.length !== instr.bodies.length) {
-      errors.push({
-        message: `switch tests (${instr.tests.length}) and bodies (${instr.bodies.length}) must be parallel`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.tests.filter((t) => t === null).length > 1) {
-      errors.push({
-        message: `switch has more than one default clause`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-
-  // #3521 — nominal function-style constructor operations stay structural
-  // until a backend resolver is installed. Never let a malformed shape or
-  // an arity/field mismatch reach lowering, where it could otherwise become
-  // an ambiguous legacy constructor call.
-  if (instr.kind === "fnctor.new") {
-    const shapeError = validateIrFnctorShape(instr.shape);
-    if (shapeError) {
-      errors.push({ message: `fnctor.new invalid shape: ${shapeError}`, func: func.name, block: block.id as number });
-    }
-    const captureArity = instr.shape.captures.reduce((count, capture) => count + (capture.hasTdzFlag ? 2 : 1), 0);
-    if (instr.captureArgs.length !== captureArity) {
-      errors.push({
-        message: `fnctor.new capture count ${instr.captureArgs.length} != ABI count ${captureArity}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.args.length !== instr.shape.userParamTypes.length) {
-      errors.push({
-        message: `fnctor.new arg count ${instr.args.length} != constructor arity ${instr.shape.userParamTypes.length}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.shape.hiddenIdentity !== (instr.constructorIdentity !== null)) {
-      errors.push({
-        message: `fnctor.new hidden identity ${instr.shape.hiddenIdentity ? "must be present" : "must be absent"}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    // Match the synthesized constructor ABI: every capture value is followed
-    // by the complete TDZ-flag segment, never an interleaved value/flag pair.
-    const expectedCaptureTypes: IrType[] = instr.shape.captures.map((capture) => capture.type);
-    for (const capture of instr.shape.captures) {
-      if (capture.hasTdzFlag) expectedCaptureTypes.push({ kind: "val", val: { kind: "i32" } });
-    }
-    for (let i = 0; i < expectedCaptureTypes.length && i < instr.captureArgs.length; i++) {
-      const actual = operandIrType(operandTypes, block, instr.captureArgs[i]!);
-      if (actual && !irTypeEquals(actual, expectedCaptureTypes[i]!)) {
-        errors.push({
-          message: `fnctor.new capture ${i} type does not match the nominal capture ABI`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    for (let i = 0; i < instr.args.length && i < instr.shape.userParamTypes.length; i++) {
-      const actual = operandIrType(operandTypes, block, instr.args[i]!);
-      if (actual && !irTypeEquals(actual, instr.shape.userParamTypes[i]!)) {
-        errors.push({
-          message: `fnctor.new argument ${i} type does not match the nominal constructor ABI`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (
-      instr.resultType === null ||
-      instr.resultType.kind !== "fnctor" ||
-      !irFnctorShapeEquals(instr.resultType.shape, instr.shape)
-    ) {
-      errors.push({
-        message: "fnctor.new resultType must be the exact nominal fnctor shape",
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  if (instr.kind === "fnctor.get") {
-    const shapeError = validateIrFnctorShape(instr.shape);
-    if (shapeError) {
-      errors.push({ message: `fnctor.get invalid shape: ${shapeError}`, func: func.name, block: block.id as number });
-    }
-    const field = instr.shape.fields.find((candidate) => candidate.name === instr.fieldName);
-    if (!field) {
-      errors.push({
-        message: `fnctor.get unknown field '${instr.fieldName}'`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else if (instr.resultType === null || !irTypeEquals(instr.resultType, field.type)) {
-      errors.push({
-        message: `fnctor.get resultType does not match field '${instr.fieldName}'`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    const receiverType = operandIrType(operandTypes, block, instr.value);
-    if (receiverType && (receiverType.kind !== "fnctor" || !irFnctorShapeEquals(receiverType.shape, instr.shape))) {
-      errors.push({
-        message: "fnctor.get receiver is not the exact nominal fnctor shape",
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-
-  // Structural checks for the tagged-union instructions. These are
-  // type-system-level, not SSA-scope — misuse should surface here rather
-  // than silently lowering to a trap.
-  if (instr.kind === "box") {
-    if (instr.toType.kind === "dynamic") {
-      // #2949 R1 — box-to-dynamic erases any concrete value into the
-      // boxed-any carrier. Re-boxing an already-dynamic value is
-      // provably redundant (the intended node is a move or an unbox) —
-      // reject it so a producer bug surfaces here, not as a double-boxed
-      // runtime value.
-      const operandIr = operandIrType(operandTypes, block, instr.value);
-      if (operandIr && operandIr.kind === "dynamic") {
-        errors.push({
-          message: `box operand is already dynamic — re-boxing a dynamic value is invalid (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    } else if (instr.toType.kind !== "union") {
-      errors.push({
-        message: `box target must be a union or dynamic IrType, got ${instr.toType.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else {
-      // box requires the operand's ValType to be a member of the union.
-      const operandT = operandValType(operandTypes, block, instr.value);
-      if (operandT && !unionContains(instr.toType.members, operandT)) {
-        errors.push({
-          // #1926 — members are IrTypes; describe each member's ValType kind.
-          message: `box operand type ${operandT.kind} is not a member of union<${instr.toType.members.map((m) => asVal(m)?.kind ?? m.kind).join(",")}>`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  if (instr.kind === "unbox" || instr.kind === "tag.test") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind === "dynamic") {
-      // #2949 R2/R3 — dynamic operands discriminate on the domain partition,
-      // so `tagId` is REQUIRED (the ValType `tag` cannot distinguish
-      // e.g. String from Object — both are reference-shaped).
-      if (instr.tagId === undefined) {
-        errors.push({
-          message: `${instr.kind} on a dynamic operand requires tagId (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      } else {
-        // #3954 phase 3 (W3) — `domain` is the caller's, not a global. Note it
-        // is still an ERROR (thrown by `nameOf`) to hand a partition from one
-        // domain to a verifier holding another: that is a producer bug, and
-        // the loud failure is the point.
-        const tagId = instr.tagId;
-        const tagName = domain.nameOf(tagId);
-        const payload = domain.carrierKindOf(tagId);
-        // R2 — a payload-less SINGLETON partition (ECMAScript: Null /
-        // Undefined) cannot be unboxed; identity is observed via tag.test.
-        // Which partitions those are is the domain's answer, not ours.
-        if (instr.kind === "unbox" && payload === null) {
-          errors.push({
-            message: `unbox with payload-less partition ${tagName} is invalid — use tag.test (#2949)`,
-            func: func.name,
-            block: block.id as number,
-          });
-        }
-        // When the producer also wrote a ValType `tag`, it must be
-        // consistent with the partition's payload kind: exact for the
-        // scalar partitions, ref-shaped for String/Object/Function.
-        if (instr.tag && payload !== null) {
-          const k = instr.tag.kind;
-          const refShaped =
-            k === "ref" ||
-            k === "ref_null" ||
-            k === "externref" ||
-            k === "ref_extern" ||
-            k === "eqref" ||
-            k === "anyref" ||
-            k === "funcref";
-          const consistent = payload === "ref" ? refShaped : k === payload;
-          if (!consistent) {
-            errors.push({
-              message: `${instr.kind} tag ${k} is inconsistent with partition ${tagName} (payload kind ${payload}) (#2949)`,
-              func: func.name,
-              block: block.id as number,
-            });
-          }
-        }
-      }
-    } else if (operandIr && operandIr.kind !== "union") {
-      errors.push({
-        message: `${instr.kind} operand must be a union or dynamic IrType, got ${operandIr.kind}`,
-        func: func.name,
-        block: block.id as number,
-      });
-    } else if (operandIr) {
-      // Union operand (V1) — the ValType `tag` is REQUIRED (#2949 made
-      // the field optional on the node because dynamic operands use
-      // `tagId` instead) and must name a member of the union.
-      if (!instr.tag) {
-        errors.push({
-          message: `${instr.kind} on a union operand requires a ValType tag`,
-          func: func.name,
-          block: block.id as number,
-        });
-      } else if (!unionContains(operandIr.members, instr.tag)) {
-        errors.push({
-          // #1926 — members are IrTypes; describe each member's ValType kind.
-          message: `${instr.kind} tag ${instr.tag.kind} is not a member of union<${operandIr.members.map((m) => asVal(m)?.kind ?? m.kind).join(",")}>`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  // #2949 S5.1 — dyn.truthy is ToBoolean on the boxed-any carrier: the
-  // operand MUST be dynamic (a concrete scalar has an inline ToBoolean
-  // and must not route through the carrier helper). Result is i32,
-  // already enforced structurally by the loop/if condValue rules.
-  // #7104 — dyn.undefined is the carrier's `undefined` value: no operands,
-  // and its result MUST be dynamic (a concrete slot has no undefined).
-  if (instr.kind === "dyn.undefined" && instr.resultType?.kind !== "dynamic") {
-    errors.push({
-      message: `dyn.undefined result must be a dynamic IrType, got ${instr.resultType?.kind ?? "none"} (#7104)`,
-      func: func.name,
-      block: block.id as number,
-    });
-  }
-  // #7104 — dyn.typeof is typeof over the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.typeof") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.typeof operand must be a dynamic IrType, got ${operandIr.kind} (#7104)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1c — dyn.object_tag classifies the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.object_tag") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.object_tag operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1g — dyn.own_property: receiver and key dynamic, result bool.
-  if (instr.kind === "dyn.own_property") {
-    for (const [label, operand] of [
-      ["receiver", instr.receiver],
-      ["key", instr.key],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.own_property ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S1g)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.own_property result must be an i32 (bool) IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1g)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1i — dyn.publish_argc: no operands, no result, count ≥ 0.
-  if (instr.kind === "dyn.publish_argc") {
-    if (!Number.isInteger(instr.count) || instr.count < 0) {
-      errors.push({
-        message: `dyn.publish_argc count must be a non-negative integer, got ${instr.count} (#7106 S1i)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.result !== null || instr.resultType !== null) {
-      errors.push({
-        message: `dyn.publish_argc must not produce a value (#7106 S1i)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1e — dyn.arguments_length: no operands, result f64, formals ≥ 0.
-  if (instr.kind === "dyn.arguments_length") {
-    if (!Number.isInteger(instr.formals) || instr.formals < 0) {
-      errors.push({
-        message: `dyn.arguments_length formals must be a non-negative integer, got ${instr.formals} (#7106 S1e)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "f64") {
-      errors.push({
-        message: `dyn.arguments_length result must be an f64 IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1e)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S3c — dyn.current_this / dyn.global_object: no operands, result dynamic.
-  if (
-    (instr.kind === "dyn.current_this" || instr.kind === "dyn.global_object") &&
-    (instr.resultType === null || instr.resultType.kind !== "dynamic")
-  ) {
-    errors.push({
-      message: `${instr.kind} result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#7106)`,
-      func: func.name,
-      block: block.id as number,
-    });
-  }
-  // #7106 S3c — dyn.instanceof_fn: operand dynamic, unit-bound target, result i32.
-  if (instr.kind === "dyn.instanceof_fn") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.instanceof_fn operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.target.binding.kind !== "unit") {
-      errors.push({
-        message: `dyn.instanceof_fn target must be an exact source unit, got ${instr.target.binding.kind} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.instanceof_fn result must be an i32 IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S3c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 — dyn.instanceof: both operands dynamic, result i32.
-  if (instr.kind === "dyn.instanceof") {
-    for (const operand of [instr.value, instr.target]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.instanceof operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || asVal(instr.resultType)?.kind !== "i32") {
-      errors.push({
-        message: `dyn.instanceof result must be an i32 IrType, got ${instr.resultType?.kind ?? "null"} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1c — dyn.string_carrier: operand dynamic, result string.
-  if (instr.kind === "dyn.string_carrier") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.string_carrier operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S1c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "string") {
-      errors.push({
-        message: `dyn.string_carrier result must be a string IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S1c)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S3a — dyn.construct: callee and every argument dynamic, result dynamic.
-  if (instr.kind === "dyn.construct") {
-    for (const [label, operand] of [
-      ["callee", instr.callee] as const,
-      ...instr.args.map((a, i) => [`arg${i}`, a] as const),
-    ]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.construct ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S3a)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.construct result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#7106 S3a)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1b — dyn.json_stringify serialises the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.json_stringify") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.json_stringify operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #7106 S1 — dyn.to_string is ToString over the boxed-any carrier: operand dynamic.
-  if (instr.kind === "dyn.to_string") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.to_string operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  if (instr.kind === "dyn.truthy") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.truthy operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #2949 S5.3 — dyn.to_number is ToNumber on the boxed-any carrier → f64:
-  // the operand MUST be dynamic (a concrete numeric operand converts to f64
-  // inline and must not route through the carrier ToNumber helper). Result
-  // is f64, consumed by the numeric-abstract relational compare.
-  if (instr.kind === "dyn.to_number") {
-    const operandIr = operandIrType(operandTypes, block, instr.value);
-    if (operandIr && operandIr.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.to_number operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #2949 S5.2 — dyn.eq compares TWO boxed-any carriers via the canonical
-  // `__any_strict_eq`/`__any_eq` helpers (which take `(ref null $AnyValue,
-  // ref null $AnyValue)`). BOTH operands MUST be dynamic — the producer
-  // boxes any concrete operand into the carrier before this node, so a
-  // non-dynamic operand here is a producer bug (a concrete-vs-concrete
-  // `===` has an inline `i32.eq`/`f64.eq` and must never route through the
-  // carrier helper). Result is i32, satisfying downstream condValue rules.
-  if (instr.kind === "dyn.eq") {
-    for (const operand of [instr.lhs, instr.rhs]) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.eq operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-  }
-  // #3053 U1 / #2949 S5.4 — dyn.member_get reads a member off a boxed-any
-  // receiver via `__dyn_member_get(recv, key)`, which takes and returns the
-  // carrier. BOTH operands MUST be dynamic (the producer boxes the receiver
-  // and the property key into the carrier first) and the RESULT must be
-  // dynamic (the honest-boxed read value) — anything else is a producer bug
-  // that would mis-shape the reader ABI.
-  if (instr.kind === "dyn.member_get") {
-    for (const [label, operand] of [
-      ["recv", instr.recv],
-      ["key", instr.key],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.member_get ${label} must be a dynamic IrType, got ${operandIr.kind} (#3053 U1)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.resultType === null || instr.resultType.kind !== "dynamic") {
-      errors.push({
-        message: `dyn.member_get result must be a dynamic IrType, got ${instr.resultType?.kind ?? "null"} (#3053 U1)`,
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-  // #3795 — the statement-position write dual consumes three canonical
-  // dynamic carriers and produces no SSA result.
-  if (instr.kind === "dyn.member_set") {
-    for (const [label, operand] of [
-      ["recv", instr.recv],
-      ["key", instr.key],
-      ["value", instr.value],
-    ] as const) {
-      const operandIr = operandIrType(operandTypes, block, operand);
-      if (operandIr && operandIr.kind !== "dynamic") {
-        errors.push({
-          message: `dyn.member_set ${label} must be a dynamic IrType, got ${operandIr.kind} (#3795)`,
-          func: func.name,
-          block: block.id as number,
-        });
-      }
-    }
-    if (instr.result !== null || instr.resultType !== null) {
-      errors.push({
-        message: "dyn.member_set must be void (#3795)",
-        func: func.name,
-        block: block.id as number,
-      });
-    }
-  }
-}
-
 function verifyBlock(
   func: IrFunction,
   block: IrBlock,
@@ -1265,10 +584,6 @@ function verifyBlock(
   errors: IrVerifyError[],
   defBlock: ReadonlyMap<IrValueId, number> | null,
   dominance: DominanceInfo | null,
-  // #3954 phase 3 (W3) — the tag domain this IR belongs to, threaded from
-  // `verifyIrFunction` rather than reached as a global at the point of use.
-  domain: TagDomain,
-  operandTypes: ReadonlyMap<IrValueId, IrType>,
 ): void {
   const here = block.id as number;
   // #1850 — cross-block dominance: a use whose value is defined in a *different*
@@ -1309,7 +624,7 @@ function verifyBlock(
   // accumulator so (a) their SSA single-def invariant is enforced against the
   // global `defs` set, (b) use-before-def inside a nested body sees params,
   // the enclosing block args, and outer values defined before the nesting
-  // instr, and (c) box/unbox/tag.test structural checks fire inside them too.
+  // instr, and (c) the structural checks fire inside them too.
   const localDefs = new Set<IrValueId>();
   const checkUse = (u: IrValueId): void => {
     const isParam = func.params.some((p) => p.value === u);
@@ -1401,11 +716,6 @@ function verifyBlock(
       // enclosing nesting instr.
       for (const u of entryUses(instr)) checkUse(u);
 
-      // Per-instruction structural (type-system) rules — extracted so the
-      // scope walk stays readable (#2952 slice 4; the checks need only the
-      // instr + operand types, none of the walk state).
-      verifyInstrStructure(instr, func, block, operandTypes, errors, domain);
-
       define(instr);
 
       // Descend into the remaining nested buffers (if-arms, loop body/update,
@@ -1471,29 +781,6 @@ function operandIrType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBl
   if (type !== undefined) return type;
   const index = block.blockArgs.indexOf(v);
   return index < 0 ? null : (block.blockArgTypes[index] ?? null);
-}
-
-function operandValType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBlock, v: IrValueId): ValType | null {
-  const t = operandIrType(operandTypes, block, v);
-  if (!t) return null;
-  if (t.kind === "val") return t.val;
-  return null;
-}
-
-// #1926 — `members` are IrTypes now; unwrap each `val`-kind member to its
-// ValType and compare against the (scalar) `target` ValType. A non-`val`
-// member can never match a scalar target, so it's skipped.
-function unionContains(members: readonly IrType[], target: ValType): boolean {
-  for (const irMember of members) {
-    const m = asVal(irMember);
-    if (!m) continue;
-    if (m.kind !== target.kind) continue;
-    if (m.kind === "ref" || m.kind === "ref_null") {
-      if ((m as { typeIdx: number }).typeIdx !== (target as { typeIdx: number }).typeIdx) continue;
-    }
-    return true;
-  }
-  return false;
 }
 
 function checkBranchArity(
@@ -1589,43 +876,6 @@ function checkBranchArgTypes(
 // legacy path (integration.ts), so the bar for firing is "provably wrong".
 // ───────────────────────────────────────────────────────────────────────────
 
-/** ValType.kind of a value, or null if unknown / not a single `val` IrType. */
-function valKindOf(typeOf: ReadonlyMap<IrValueId, IrType>, v: IrValueId): ValType["kind"] | null {
-  const t = typeOf.get(v);
-  if (!t) return null;
-  const av = asVal(t);
-  return av ? av.kind : null;
-}
-
-/**
- * (#4603) The Wasm scalar kind a `const` literal materializes, or `null` when
- * the literal is reference-shaped and carries its own IrType.
- *
- * Derived from `emitConstInstr` in `lower.ts`, the single const-lowering
- * implementation: `bool` pushes `i32.const 0/1`, so its carrier is `i32`, not
- * a distinct Wasm type. `null` carries an explicit `ty` and `undefined` is
- * never materialized as a value by Phase 1 lowering, so neither constrains a
- * scalar `resultType`.
- */
-function constResultKind(v: import("../core/nodes.js").IrConst): ValType["kind"] | null {
-  switch (v.kind) {
-    case "i32":
-      return "i32";
-    case "i64":
-      return "i64";
-    case "f32":
-      return "f32";
-    case "f64":
-      return "f64";
-    case "bool":
-      // `emitConstInstr` lowers bool to `i32.const` — the boolean brand is a
-      // value-domain fact on top of the same i32 carrier (`boolean-brand.ts`).
-      return "i32";
-    default:
-      return null;
-  }
-}
-
 /**
  * (#4603) The verifier's local alias for the shared structural binding key.
  * `declared-types.ts` owns the one implementation (#4605) — the module-level
@@ -1635,277 +885,15 @@ function constResultKind(v: import("../core/nodes.js").IrConst): ValType["kind"]
 const bindingKey = irBindingKey;
 
 /**
- * Per-kind type-rule coverage status (#4523). `"checked"` means `checkInstr`
- * below has a `case` arm implementing a real type rule for that kind; a
- * `{ skip }` entry records WHY the kind has no rule *in `checkInstr`*, using
- * one of five categories (see `TYPE_RULE_CATEGORIES`).
- *
- * This is a `Record` over the `IrInstr["kind"]` union ON PURPOSE — it is the
- * compile-time half of the hybrid policy decided in #4523:
- *
- *   - a NEW `IrInstr` kind fails `pnpm run typecheck` until its author
- *     classifies it here (opt-out for new kinds), and
- *   - DELETING an existing `checkInstr` case makes the instr fall through to
- *     the `default:` arm, which sees `"checked"` and pushes a verifier error
- *     (loud failure for rule removal), and
- *   - the 62 non-`"checked"` kinds stay an explicit, reasoned baseline rather
- *     than 62 empty `case` arms (opt-in stays for the legacy set).
- *
- * `rule-worth-adding:` IS the roadmap denominator — those are the kinds with
- * NO type rule anywhere in this file today and a real, derivable one available
- * from data already on the instruction.
- *
- * Keep this map adjacent to `checkInstr`: they are two halves of one contract.
+ * (#4603) What the rules of instructions need. Most look at one instruction, but `call`, `global.get` and `global.set`
+ * compare each reference with the others in the same function, so the walk carries what they saw.
  */
-export type TypeRuleStatus = "checked" | { readonly skip: string };
-
-/**
- * The five triage categories (#4523). A skip reason MUST start with one of
- * these followed by `": "` — `typeRuleCategoryOf` parses the prefix and the
- * coverage test pins the per-category counts.
- *
- *   - `structural`        — no typed value operands at all (labels, buffers,
- *                           literals); the def-use/scope walk is already total.
- *   - `checked-elsewhere` — a real type rule for this kind already runs in
- *                           this file, just not inside `checkInstr`.
- *   - `resolver-typed`    — the operand/result carrier is chosen at lowering
- *                           from data NOT on the instruction; nothing for the
- *                           mid-end to check.
- *   - `dynamic-by-design` — operates on boxed/host values that carry no
- *                           static type constraint.
- *   - `rule-worth-adding` — no rule today, a real one is derivable. Roadmap.
- */
-export const TYPE_RULE_CATEGORIES = [
-  "structural",
-  "checked-elsewhere",
-  "resolver-typed",
-  "dynamic-by-design",
-  "rule-worth-adding",
-] as const;
-
-export type TypeRuleCategory = (typeof TYPE_RULE_CATEGORIES)[number];
-
-/** Parse the category prefix off a `{ skip }` reason. `"checked"` → null. */
-export function typeRuleCategoryOf(status: TypeRuleStatus): TypeRuleCategory | null {
-  if (status === "checked") return null;
-  const head = status.skip.slice(0, status.skip.indexOf(":"));
-  return (TYPE_RULE_CATEGORIES as readonly string[]).includes(head) ? (head as TypeRuleCategory) : null;
-}
-
-export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
-  // --- checked here (33 — 16 from #4523, +16 from #4603, + repeat) --------
-  binary: "checked",
-  intrinsic: "checked",
-  "slot.read": "checked",
-  "slot.write": "checked",
-  "string.char_at": "checked",
-  "string.char_code_at": "checked",
-  "string.concat": "checked",
-  "string.repeat": "checked",
-  "string.const": "checked",
-  "string.eq": "checked",
-  "string.len": "checked",
-  unary: "checked",
-  "vec.get": "checked",
-  "vec.len": "checked",
-  "vec.new_fixed": "checked",
-  "vec.set": "checked",
-  "vec.set_length": "checked",
-  "buffer.value": "checked",
-  "buffer.get": "checked",
-  "buffer.set": "checked",
-  "memory.load": "checked",
-  "memory.store": "checked",
-  "memory.bulk": "checked",
-  "memory.grow": "checked",
-
-  // --- checked-elsewhere (13) --------------------------------------------
-  // `verifyInstrStructure` owns these: it needs the structural operand
-  // index and the current block, which `checkInstr`
-  // does not have. Re-implementing them here would duplicate, not add.
-  box: { skip: "checked-elsewhere: union-membership + no-re-box rules in verifyInstrStructure (#2949 R1)" },
-  unbox: {
-    skip: "checked-elsewhere: dynamic-operand tagId + payload-kind rules in verifyInstrStructure (#2949 R2/R3)",
-  },
-  "tag.test": { skip: "checked-elsewhere: shares unbox's dynamic-operand tagId rules in verifyInstrStructure (#2949)" },
-  "dyn.truthy": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#2949 S5.1)" },
-  "dyn.undefined": { skip: "checked-elsewhere: result-must-be-dynamic rule in verifyInstrStructure (#7104)" },
-  "dyn.typeof": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7104)" },
-  "dyn.to_string": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106)" },
-  "dyn.json_stringify": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106 S1b)" },
-  "dyn.object_tag": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#7106 S1c)" },
-  "dyn.string_carrier": {
-    skip: "checked-elsewhere: operand-dynamic + result-string rules in verifyInstrStructure (#7106 S1c)",
-  },
-  "dyn.arguments_length": {
-    skip: "checked-elsewhere: no-operand + result-f64 rules in verifyInstrStructure (#7106 S1e)",
-  },
-  "dyn.current_this": {
-    skip: "checked-elsewhere: no-operand + result-dynamic rules in verifyInstrStructure (#7106 S3c)",
-  },
-  "dyn.global_object": {
-    skip: "checked-elsewhere: no-operand + result-dynamic rules in verifyInstrStructure (#7106)",
-  },
-  "dyn.instanceof_fn": {
-    skip: "checked-elsewhere: operand-dynamic + unit-target + result-i32 rules in verifyInstrStructure (#7106 S3c)",
-  },
-  "dyn.instanceof": {
-    skip: "checked-elsewhere: both-operands-dynamic + result-i32 rules in verifyInstrStructure (#7106)",
-  },
-  "dyn.publish_argc": {
-    skip: "checked-elsewhere: no-operand + no-result rules in verifyInstrStructure (#7106 S1i)",
-  },
-  "dyn.own_property": {
-    skip: "checked-elsewhere: receiver/key-dynamic + result-bool rules in verifyInstrStructure (#7106 S1g)",
-  },
-  "dyn.construct": {
-    skip: "checked-elsewhere: callee/args/result all-dynamic rules in verifyInstrStructure (#7106 S3a)",
-  },
-  "dyn.to_number": { skip: "checked-elsewhere: operand-must-be-dynamic rule in verifyInstrStructure (#2949 S5.3)" },
-  "dyn.eq": { skip: "checked-elsewhere: both-operands-dynamic rule in verifyInstrStructure (#2949 S5.2)" },
-  "dyn.member_get": { skip: "checked-elsewhere: recv/key/result all-dynamic rules in verifyInstrStructure (#3053 U1)" },
-  "dyn.member_set": {
-    skip: "checked-elsewhere: recv/key/value dynamic + void-result rules in verifyInstrStructure (#3795)",
-  },
-  "fnctor.new": {
-    skip: "checked-elsewhere: nominal shape, capture/user arity, and fnctor result type in verifyInstrStructure (#3521)",
-  },
-  "fnctor.get": {
-    skip: "checked-elsewhere: nominal receiver/field/result type in verifyInstrStructure (#3521)",
-  },
-  "while.loop": { skip: "checked-elsewhere: condValue-must-be-i32 rule in verifyInstrStructure (#1980)" },
-  "for.loop": { skip: "checked-elsewhere: condValue-must-be-i32 rule in verifyInstrStructure (#1980)" },
-  "if.stmt": { skip: "checked-elsewhere: cond-must-be-i32 rule in verifyInstrStructure (#2952 slice 2)" },
-  switch: {
-    skip: "checked-elsewhere: disc i32/f64 + parallel-arrays + single-default in verifyInstrStructure; discSlot bound is a residual gap",
-  },
-
-  "loop.param": {
-    skip: "checked-elsewhere: its loop's inits and nexts have its type, in verifyLoopParameters (#9053)",
-  },
-
-  // --- structural (5) ----------------------------------------------------
-  // No typed value operands whatsoever — the def-use walk and the label-scope
-  // walk are already total over these, so a type rule has nothing to bind to.
-  try: { skip: "structural: buffers only; payloadSlot bound is a residual gap" },
-  "br.label": {
-    skip: "structural: label + mode literals, no value operands; label binding enforced in the scope walk (#2952 slice 2)",
-  },
-  "labeled.block": { skip: "structural: label + body buffer, no value operands" },
-  "gen.epilogue": { skip: "structural: no value operands; only an optional provider ref" },
-  "extern.regex": { skip: "structural: pattern/flags are string literals, no value operands" },
-
-  // --- resolver-typed (23) -----------------------------------------------
-  // The operand/result carrier is decided at lowering from data that is NOT
-  // on the instruction (a shape, a signature, an iterator protocol, the CPS
-  // transform). The mid-end cannot derive the expected type to compare against.
-  "raw.wasm": { skip: "resolver-typed: opaque backend op sequence; only stackDelta is mid-end-visible" },
-  "object.get": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
-  "object.set": { skip: "resolver-typed: field type comes from the receiver's shape at lowering, not from the instr" },
-  "closure.cap": { skip: "resolver-typed: capture slot type comes from the closure signature at lowering" },
-  "closure.call": { skip: "resolver-typed: callee signature is resolved from the closure value at lowering" },
-  "refcell.new": { skip: "resolver-typed: cell struct type is allocated by the resolver at lowering" },
-  "refcell.get": { skip: "resolver-typed: payload type comes from the cell's resolver-allocated struct" },
-  "refcell.set": { skip: "resolver-typed: payload type comes from the cell's resolver-allocated struct" },
-  "class.super_call": { skip: "resolver-typed: method signature resolved from parentShape + methodName at lowering" },
-  "class.get": { skip: "resolver-typed: field type comes from the receiver's class shape at lowering" },
-  "class.set": { skip: "resolver-typed: field type comes from the receiver's class shape at lowering" },
-  // (#7000) Target identity is checked; the signature stays resolver-typed.
-  "class.call": "checked",
-  "class.static_call": { skip: "resolver-typed: static method signature resolved from shape + methodName at lowering" },
-  "iter.new": { skip: "resolver-typed: iterator carrier chosen by the iteration-protocol lowering" },
-  "iter.next": { skip: "resolver-typed: result object carrier chosen by the iteration-protocol lowering" },
-  "iter.value": { skip: "resolver-typed: yielded value type is whatever the iterator produces (boxed at lowering)" },
-  "iter.return": { skip: "resolver-typed: early-exit protocol call, carrier chosen at lowering" },
-  "gen.push": { skip: "resolver-typed: queue element carrier chosen by the generator lowering" },
-  "gen.yieldStar": { skip: "resolver-typed: delegation carrier chosen by the generator lowering" },
-  "gen.setReturn": { skip: "resolver-typed: return-slot carrier chosen by the generator lowering" },
-  await: { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
-  "gen.start": { skip: "resolver-typed: split into a generator plan start suspend before lowering (#7850)" },
-  "gen.yield": { skip: "resolver-typed: split into a generator plan yield suspend before lowering (#7850)" },
-  "async.return": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
-  "async.throw": { skip: "resolver-typed: #1373 Phase B is type-only; the CPS transform picks the carrier" },
-
-  // --- dynamic-by-design (5) ---------------------------------------------
-  // Boxed / host values that carry no static type constraint to check.
-  throw: { skip: "dynamic-by-design: the thrown value is any JS value on the boxed carrier" },
-  "extern.new": {
-    skip: "dynamic-by-design: host constructor args are externref-boxed, no static arity/type available",
-  },
-  "extern.call": { skip: "dynamic-by-design: host method args are externref-boxed, no static signature available" },
-  "extern.prop": { skip: "dynamic-by-design: host property read, result is externref by construction" },
-  "extern.propSet": { skip: "dynamic-by-design: host property write, value is externref-boxed" },
-
-  // --- #4523's rule-worth-adding roadmap, retired by #4603 ---------------
-  // 16 of the 17 kinds now carry a real rule in `checkInstr`. The 17th
-  // (`early.return`) turned out to be checked already — see below.
-  const: "checked",
-  call: "checked",
-  "global.get": "checked",
-  "global.set": "checked",
-  select: "checked",
-  if: "checked",
-  "object.new": "checked",
-  "closure.new": "checked",
-  "class.new": "checked",
-  "class.super_init": "checked",
-  "class.instanceof": "checked",
-  "coerce.to_externref": "checked",
-  "coerce.from_externref": "checked",
-  "iter.done": "checked",
-  "forof.vec": "checked",
-  "forof.iter": "checked",
-  "forof.string": "checked",
-  // (#4603) NOT a rule-worth-adding gap — a MISCLASSIFICATION in #4523's
-  // triage. `verifyIrFunction` has walked every `early.return` since #2856
-  // and applied exactly the rule the old skip reason described (arity vs
-  // `func.resultTypes`, then `returnTypeAssignable`), carrying the `demote`
-  // flag that marks it a designed demote-to-legacy signal. Re-implementing it
-  // in `checkInstr` would double-report every violation and would lose the
-  // `demote` flag, promoting a demotion into a hard invariant.
-  "early.return": {
-    skip: "checked-elsewhere: arity + returnTypeAssignable vs func.resultTypes in verifyIrFunction, with the #1798/#2856 demote flag",
-  },
-};
-
-/**
- * The `default:` arm's decision (#4523), factored out so a test can exercise
- * every branch without a synthetic `IrInstr` and without weakening the
- * production wiring — `checkInstr` calls exactly this function.
- *
- * Returns the verifier-error message, or `null` when reaching `default:` is
- * legitimate (the kind carries a `{ skip }` reason).
- *
- * @param kind   the instruction kind that fell through to `default:`
- * @param status that kind's entry in `TYPE_RULE_STATUS`
- */
-export function typeRuleCoverageProblem(kind: IrInstr["kind"], status: TypeRuleStatus | undefined): string | null {
-  if (status === undefined) {
-    return `type-rule status missing for '${kind}' — TYPE_RULE_STATUS is out of sync with the IrInstr union (#4523)`;
-  }
-  if (status === "checked") {
-    return `type-rule missing for '${kind}' — TYPE_RULE_STATUS says checked, but no checkInstr case handled it (#4523)`;
-  }
-  return null;
-}
-
-/**
- * Walk every instruction (incl. nested buffers) once and apply the per-kind
- * type rules. `typeOf` is the precomputed def→IrType map.
- *
- * Coverage policy and the map that pins it: see `TYPE_RULE_STATUS` above.
- */
-/**
- * (#4603) Shared state for the rules that retired #4523's `rule-worth-adding`
- * bucket. Most are pure per-instruction checks, but the three symbolic-ref
- * kinds (`call`, `global.get`, `global.set`) compare each reference against
- * the others in the SAME function, so the walk carries their state here.
- */
-interface RoadmapRuleCtx {
+interface RuleContext {
   readonly func: IrFunction;
   readonly typeOf: ReadonlyMap<IrValueId, IrType>;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly errors: IrVerifyError[];
+  readonly domain: TagDomain;
   /** `func.slots.length` — the bound every `forof.*` slot index must respect. */
   readonly numSlots: number;
   readonly callSignatures: Map<string, { arity: number; resultKind: ValType["kind"] | null }>;
@@ -1919,397 +907,11 @@ interface RoadmapRuleCtx {
   readonly declarations: IrModuleDeclarations | undefined;
 }
 
-/** Kinds whose rule is a fixed or self-declared carrier on the instr itself. */
-type RoadmapCarrierInstr = Extract<
-  IrInstr,
-  {
-    kind:
-      | "const"
-      | "select"
-      | "if"
-      | "class.instanceof"
-      | "iter.done"
-      | "coerce.to_externref"
-      | "coerce.from_externref";
-  }
->;
-
-/** Kinds whose rule compares a value LIST against a declaration on the instr. */
-type RoadmapAggregateInstr = Extract<
-  IrInstr,
-  {
-    kind: "object.new" | "closure.new" | "class.new" | "class.super_init" | "forof.vec" | "forof.iter" | "forof.string";
-  }
->;
-
 /** Kinds that resolve through a symbolic ref with no declared type in scope. */
-type RoadmapSymbolicInstr = Extract<IrInstr, { kind: "call" | "global.get" | "global.set" }>;
+type SymbolicInstr = Extract<IrInstr, { kind: "call" | "global.get" | "global.set" }>;
 
-function roadmapError(ctx: RoadmapRuleCtx, blockId: number, message: string): void {
+function reportProblem(ctx: RuleContext, blockId: number, message: string): void {
   ctx.errors.push({ message, func: ctx.func.name, block: blockId });
-}
-
-/**
- * (#4603) Dispatch for the 16 kinds this issue moved out of
- * `rule-worth-adding`. Returns `true` when a rule owned the kind, so
- * `checkInstr` can skip its own switch.
- *
- * These live outside `checkInstr` only to keep both functions inside the
- * per-function LOC budget (#3399); the coverage contract is unchanged. Delete
- * an arm below and the kind falls through to `checkInstr`'s `default:`, which
- * still sees `"checked"` in `TYPE_RULE_STATUS` and reports the desync — the
- * same loud failure #4523 wired up.
- */
-function checkRoadmapRule(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx): boolean {
-  switch (instr.kind) {
-    case "const":
-    case "select":
-    case "if":
-    case "class.instanceof":
-    case "iter.done":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-      checkRoadmapCarrierRule(instr, blockId, ctx);
-      return true;
-    case "object.new":
-    case "closure.new":
-    case "class.new":
-    case "class.super_init":
-    case "forof.vec":
-    case "forof.iter":
-    case "forof.string":
-      checkRoadmapAggregateRule(instr, blockId, ctx);
-      return true;
-    case "call":
-    case "global.get":
-    case "global.set":
-      checkSymbolicRefCoherence(instr, blockId, ctx);
-      return true;
-    case "class.call":
-      checkClassCallTarget(instr, blockId, ctx);
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
- * (#7000) `class.call` is a STATIC call of the member resolved on the
- * receiver's class-shape chain (from-ast `findClassMember`). An exact `target`
- * must be that member's own target: one bound to any other class's member is a
- * wrong-body call (the devirtualisation drift #7000 fixed in the selector). A
- * receiver that is not class-shaped, or a member the walk cannot see, stays
- * resolver-typed and is not judged here.
- */
-function checkClassCallTarget(instr: IrInstrClassCall, blockId: number, ctx: RoadmapRuleCtx): void {
-  const receiver = ctx.typeOf.get(instr.receiver);
-  if (!instr.target || receiver?.kind !== "class") return;
-  for (let shape: IrClassShape | undefined = receiver.shape; shape; shape = shape.parent) {
-    const member = shape.methods.find(
-      (candidate) => candidate.name === instr.methodName && (candidate.memberKind ?? "method") === instr.memberKind,
-    );
-    if (!member) continue;
-    const want = member.target ? bindingKey(member.target.binding) : null;
-    const got = bindingKey(instr.target.binding);
-    if (want !== null && got !== null && want !== got)
-      roadmapError(
-        ctx,
-        blockId,
-        `class.call ${instr.methodName} target ${got} is not ${receiver.shape.className}'s ${want}`,
-      );
-    return;
-  }
-}
-
-/** #4603 — fixed / self-declared result carriers, and the two cond rules. */
-function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ctx: RoadmapRuleCtx): void {
-  const { typeOf } = ctx;
-  switch (instr.kind) {
-    case "const": {
-      // The literal decides the carrier; `resultType` only annotates it.
-      const want = constResultKind(instr.value);
-      if (want === null || instr.result === null || !instr.resultType) return;
-      const got = asVal(instr.resultType)?.kind ?? null;
-      if (got !== null && got !== want) {
-        roadmapError(ctx, blockId, `const ${instr.value.kind} resultType must be ${want}, got ${got}`);
-      }
-      return;
-    }
-    case "select": {
-      // Wasm `select` pops [whenTrue, whenFalse, cond] — cond is i32, and both
-      // arms must carry the same type as the pushed result.
-      const condKind = valKindOf(typeOf, instr.condition);
-      if (condKind !== null && condKind !== "i32") {
-        roadmapError(ctx, blockId, `select condition must be i32, got ${condKind}`);
-      }
-      checkArmsAgainstResult(
-        "select",
-        [
-          ["whenTrue", instr.whenTrue],
-          ["whenFalse", instr.whenFalse],
-        ],
-        instr.resultType,
-        blockId,
-        ctx,
-      );
-      return;
-    }
-    case "if": {
-      // (#1392) Short-circuiting value-producing if/else. `if.stmt` already has
-      // the cond rule in `verifyInstrStructure`; this is its value dual. Each
-      // arm carrier leaves the Wasm `if (result T)` block's value, so each must
-      // match `resultType`.
-      const condKind = valKindOf(typeOf, instr.cond);
-      if (condKind !== null && condKind !== "i32") {
-        roadmapError(ctx, blockId, `if cond must be i32, got ${condKind}`);
-      }
-      checkArmsAgainstResult(
-        "if",
-        [
-          ["thenValue", instr.thenValue],
-          ["elseValue", instr.elseValue],
-        ],
-        instr.resultType,
-        blockId,
-        ctx,
-      );
-      return;
-    }
-    case "class.instanceof":
-    case "iter.done": {
-      // Both produce a JS boolean on the i32 carrier — fixed, no lookup.
-      if (instr.result === null || !instr.resultType) return;
-      const got = asVal(instr.resultType)?.kind ?? null;
-      if (got !== null && got !== "i32") {
-        roadmapError(ctx, blockId, `${instr.kind} resultType must be i32 (bool), got ${got}`);
-      }
-      return;
-    }
-    case "coerce.from_externref": {
-      // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
-      // (#9045) A reference to a sealed instance is one already, and this only proves it more exactly.
-      const from = valKindOf(typeOf, instr.value);
-      const operand = typeOf.get(instr.value);
-      if (from !== null && from !== "externref" && !(operand && isInstanceViewed(operand)))
-        roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (instr.resultType && !isFrameViewed(instr.resultType))
-        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
-      return;
-    }
-    default: {
-      // `coerce.to_externref` — normally externref. The explicit
-      // closure-boundary pack reuses this representation op with a `callable`
-      // resultType, which also lowers to externref, so both spellings are
-      // valid and nothing else is.
-      const rt = instr.resultType;
-      if (instr.result === null || rt === null) return;
-      if (rt.kind === "callable") {
-        checkCallableProjection(instr, rt, blockId, ctx);
-        return;
-      }
-      const got = asVal(rt)?.kind ?? null;
-      if (got !== null && got !== "externref") {
-        roadmapError(ctx, blockId, `coerce.to_externref resultType must be externref or a callable, got ${got}`);
-      }
-    }
-  }
-}
-
-/** Structural precondition only; ordinary Get additionally needs the issued keyed-result proof. */
-function checkCallableProjection(
-  instr: Extract<IrInstr, { kind: "coerce.to_externref" }>,
-  result: Extract<IrType, { kind: "callable" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  const input = ctx.typeOf.get(instr.value),
-    definition = ctx.definitions.get(instr.value);
-  if (
-    (input?.kind === "closure" || input?.kind === "callable") &&
-    closureSignatureEquals(input.signature, result.signature)
-  )
-    return;
-  if (
-    input?.kind === "val" &&
-    !input.typeRef &&
-    input.val.kind === "externref" &&
-    definition?.kind === "call" &&
-    definition.args.length === 3 &&
-    definition.target.binding.kind === "intrinsic" &&
-    definition.target.binding.symbol === "js.object.get"
-  )
-    return;
-  roadmapError(
-    ctx,
-    blockId,
-    "callable projection requires an exact closure/callable signature or ordinary Get result proof",
-  );
-}
-
-/** Shared by `select` / `if`: each arm carrier must match `resultType`. */
-function checkArmsAgainstResult(
-  kind: "select" | "if",
-  arms: readonly (readonly [string, IrValueId])[],
-  resultType: IrType | null,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  if (resultType?.kind === "support-ref" || arms.some(([, value]) => ctx.typeOf.get(value)?.kind === "support-ref")) {
-    for (const [label, value] of arms) {
-      const actual = ctx.typeOf.get(value);
-      if (!actual || !resultType || !irTypeEquals(actual, resultType))
-        roadmapError(ctx, blockId, `${kind} ${label} support-ref identity/nullability mismatch`);
-    }
-    return;
-  }
-  const want = resultType ? (asVal(resultType)?.kind ?? null) : null;
-  if (want === null) return;
-  for (const [label, v] of arms) {
-    const k = valKindOf(ctx.typeOf, v);
-    if (k !== null && k !== want) {
-      roadmapError(ctx, blockId, `${kind} ${label} must be ${want} (the resultType), got ${k} (value ${v})`);
-    }
-  }
-}
-
-/**
- * #4603 — a value LIST checked against a declaration carried by the same
- * instruction (a shape's fields / constructor params, a closure's capture
- * field types), plus the `forof.*` loop-state slot bounds.
- */
-function checkRoadmapAggregateRule(instr: RoadmapAggregateInstr, blockId: number, ctx: RoadmapRuleCtx): void {
-  switch (instr.kind) {
-    case "object.new": {
-      // `values` is parallel to `shape.fields` — both are ON the instr, so the
-      // arity and the per-field carrier are fully derivable here.
-      if (instr.values.length !== instr.shape.fields.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `object.new value count ${instr.values.length} != shape field count ${instr.shape.fields.length}`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.values.length; i++) {
-        const field = instr.shape.fields[i]!;
-        checkDeclaredCarrier(field.type, instr.values[i]!, `object.new value for field '${field.name}'`, blockId, ctx);
-      }
-      return;
-    }
-    case "closure.new": {
-      if (instr.captures.length !== instr.captureFieldTypes.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `closure.new capture count ${instr.captures.length} != captureFieldTypes count ${instr.captureFieldTypes.length}`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.captures.length; i++) {
-        checkDeclaredCarrier(instr.captureFieldTypes[i]!, instr.captures[i]!, `closure.new capture ${i}`, blockId, ctx);
-      }
-      return;
-    }
-    case "class.new":
-    case "class.super_init": {
-      // The constructor signature lives on the shape carried BY the instr
-      // (`shape` for a `new`, `parentShape` for a derived `super(...)`).
-      const shape = instr.kind === "class.new" ? instr.shape : instr.parentShape;
-      const declared = shape.constructorParams;
-      if (instr.args.length !== declared.length) {
-        roadmapError(
-          ctx,
-          blockId,
-          `${instr.kind} arg count ${instr.args.length} != constructor arity ${declared.length} (class ${shape.className})`,
-        );
-        return;
-      }
-      for (let i = 0; i < instr.args.length; i++) {
-        checkDeclaredCarrier(
-          declared[i]!,
-          instr.args[i]!,
-          `${instr.kind} arg ${i}`,
-          blockId,
-          ctx,
-          ` (class ${shape.className})`,
-        );
-      }
-      return;
-    }
-    default:
-      checkForOfSlots(instr, blockId, ctx);
-  }
-}
-
-/** One declared-vs-actual carrier comparison, skipped unless both are known. */
-function checkDeclaredCarrier(
-  declared: IrType,
-  value: IrValueId,
-  label: string,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-  suffix = "",
-): void {
-  const actual = ctx.typeOf.get(value);
-  if (declared?.kind === "support-ref" || actual?.kind === "support-ref") {
-    if (!actual || !declared || !irTypeEquals(actual, declared))
-      roadmapError(ctx, blockId, `${label} support-ref identity/nullability mismatch${suffix}`);
-    return;
-  }
-  const want = asVal(declared)?.kind ?? null;
-  const got = valKindOf(ctx.typeOf, value);
-  if (want !== null && got !== null && got !== want) {
-    roadmapError(ctx, blockId, `${label} must be ${want}, got ${got}${suffix}`);
-  }
-}
-
-/**
- * #4603 — every `forof.*` pre-allocates its loop state in `func.slots`, and the
- * lowerer emits a bare `local.get`/`local.set` per index, so an out-of-range
- * index is invalid Wasm exactly like a bad `slot.read`.
- */
-function checkForOfSlots(
-  instr: Extract<IrInstr, { kind: "forof.vec" | "forof.iter" | "forof.string" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  const slots: readonly (readonly [string, number])[] =
-    instr.kind === "forof.vec"
-      ? [
-          ["counterSlot", instr.counterSlot],
-          ["lengthSlot", instr.lengthSlot],
-          ["vecSlot", instr.vecSlot],
-          ["dataSlot", instr.dataSlot],
-          ["elementSlot", instr.elementSlot],
-        ]
-      : instr.kind === "forof.string"
-        ? [
-            ["counterSlot", instr.counterSlot],
-            ["lengthSlot", instr.lengthSlot],
-            ["strSlot", instr.strSlot],
-            ["elementSlot", instr.elementSlot],
-          ]
-        : [
-            ["iterSlot", instr.iterSlot],
-            ["resultSlot", instr.resultSlot],
-            ["elementSlot", instr.elementSlot],
-          ];
-  for (const [label, idx] of slots) {
-    if (!Number.isSafeInteger(idx) || idx < 0 || idx >= ctx.numSlots) {
-      roadmapError(ctx, blockId, `${instr.kind} ${label} ${idx} out of bounds (function has ${ctx.numSlots} slots)`);
-    }
-  }
-  if (instr.kind !== "forof.vec") return;
-  // The element carrier is read straight out of the vec's backing array, so a
-  // divergent `elementType` mis-types every body use.
-  const vecType = ctx.typeOf.get(instr.vec);
-  if (vecType?.kind === "vec" && !irTypeEquals(instr.elementType, vecType.elementType)) {
-    roadmapError(
-      ctx,
-      blockId,
-      `forof.vec elementType ${describeKind(instr.elementType)} does not match the vec's element type ${describeKind(vecType.elementType)}`,
-    );
-  }
 }
 
 /**
@@ -2325,7 +927,7 @@ function checkForOfSlots(
  * `.declaredGlobals` (#4605) close exactly that gap; a binding they do not
  * mention keeps the coherence behaviour unchanged.
  */
-function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number, ctx: RoadmapRuleCtx): void {
+function checkSymbolicRefCoherence(instr: SymbolicInstr, blockId: number, ctx: RuleContext): void {
   const key = bindingKey(instr.target.binding);
   if (key === null) return; // malformed ref — `verifySymbolicReferences` owns it
   if (instr.kind === "call") {
@@ -2337,16 +939,17 @@ function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number,
       signature?.result?.kind === "support-ref" ||
       signature?.params.some((type) => type.kind === "support-ref");
     if (carriesSupport) {
-      if (!signature) roadmapError(ctx, blockId, `call ${instr.target.name} support-ref requires a declared signature`);
+      if (!signature)
+        reportProblem(ctx, blockId, `call ${instr.target.name} support-ref requires a declared signature`);
       else {
         if (signature.params.length !== instr.args.length)
-          roadmapError(ctx, blockId, `call ${instr.target.name} support-ref declaration arity mismatch`);
+          reportProblem(ctx, blockId, `call ${instr.target.name} support-ref declaration arity mismatch`);
         for (let i = 0; i < instr.args.length; i++) {
           const actual = ctx.typeOf.get(instr.args[i]!),
             expected = signature.params[i];
           if (actual?.kind === "support-ref" || expected?.kind === "support-ref")
             if (!actual || !expected || !irTypeEquals(actual, expected))
-              roadmapError(
+              reportProblem(
                 ctx,
                 blockId,
                 `call ${instr.target.name} arg ${i} support-ref identity/nullability mismatch`,
@@ -2354,14 +957,14 @@ function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number,
         }
         if (instr.resultType?.kind === "support-ref" || signature.result?.kind === "support-ref")
           if (!instr.resultType || !signature.result || !irTypeEquals(instr.resultType, signature.result))
-            roadmapError(ctx, blockId, `call ${instr.target.name} result support-ref identity/nullability mismatch`);
+            reportProblem(ctx, blockId, `call ${instr.target.name} result support-ref identity/nullability mismatch`);
       }
     }
     if (signature !== undefined) {
       const want = signature.result ? (asVal(signature.result)?.kind ?? null) : null;
       const args = instr.args.length;
       for (const p of declaredCallProblems(instr.target.name, args, resultKind, signature, want)) {
-        roadmapError(ctx, blockId, p);
+        reportProblem(ctx, blockId, p);
       }
       return;
     }
@@ -2371,14 +974,14 @@ function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number,
       return;
     }
     if (seen.arity !== instr.args.length) {
-      roadmapError(
+      reportProblem(
         ctx,
         blockId,
         `call ${instr.target.name} arity ${instr.args.length} disagrees with ${seen.arity} used elsewhere in this function`,
       );
     }
     if (seen.resultKind !== null && resultKind !== null && seen.resultKind !== resultKind) {
-      roadmapError(
+      reportProblem(
         ctx,
         blockId,
         `call ${instr.target.name} resultType ${resultKind} disagrees with ${seen.resultKind} used elsewhere in this function`,
@@ -2396,7 +999,7 @@ function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number,
   const declaredType = ctx.declarations?.declaredGlobals?.get(key);
   if (declaredType !== undefined) {
     const problem = declaredGlobalProblem(instr.kind, instr.target.name, observed, asVal(declaredType)?.kind ?? null);
-    if (problem !== null) roadmapError(ctx, blockId, problem);
+    if (problem !== null) reportProblem(ctx, blockId, problem);
     return;
   }
   const seen = ctx.globalKinds.get(key);
@@ -2405,7 +1008,7 @@ function checkSymbolicRefCoherence(instr: RoadmapSymbolicInstr, blockId: number,
     return;
   }
   if (seen.kind !== observed) {
-    roadmapError(
+    reportProblem(
       ctx,
       blockId,
       `${instr.kind} ${instr.target.name} carrier ${observed} disagrees with ${seen.kind} used by ${seen.via} elsewhere in this function`,
@@ -2450,85 +1053,7 @@ function verifyCountedStringAppendProvenance(func: IrFunction, errors: IrVerifyE
   for (const state of func.asyncRuntime?.states ?? []) checkBuffer(state.body, `asyncRuntime state ${state.id}`);
 }
 
-/** Full typed contract for the throwing ECMAScript repeat instruction. */
-function checkStringRepeatTypeRule(
-  instr: Extract<IrInstr, { kind: "string.repeat" }>,
-  blockId: number,
-  ctx: RoadmapRuleCtx,
-): void {
-  if (instr.result === null || instr.resultType?.kind !== "string") {
-    roadmapError(ctx, blockId, "string.repeat must produce a string result");
-  }
-  if (instr.alloc === undefined) {
-    roadmapError(ctx, blockId, "string.repeat must carry a string allocation site");
-  }
-  const valueType = ctx.typeOf.get(instr.value);
-  if (valueType && valueType.kind !== "string") {
-    roadmapError(ctx, blockId, `string.repeat value must be string, got ${valueType.kind}`);
-  }
-  const countType = ctx.typeOf.get(instr.count);
-  const countKind = countType ? asVal(countType)?.kind : undefined;
-  if (countType && countKind !== "f64") {
-    roadmapError(ctx, blockId, `string.repeat count must be f64, got ${countKind ?? countType.kind}`);
-  }
-  if (!(["ascii", "utf8-guaranteed", "wtf16"] as readonly unknown[]).includes(instr.encodingEvidence)) {
-    roadmapError(ctx, blockId, `string.repeat has invalid encoding evidence ${String(instr.encodingEvidence)}`);
-  }
-  const providerSymbol = instr.provider?.binding.kind === "intrinsic" ? instr.provider.binding.symbol : undefined;
-  if (
-    instr.provider &&
-    providerSymbol !== IR_STRING_REPEAT_FN &&
-    providerSymbol !== IR_STRING_REPEAT_COUNTED_NATIVE_FN
-  ) {
-    roadmapError(ctx, blockId, "string.repeat carries a non-canonical provider binding");
-  }
-  const exactTripCount = instr.countedStringAppendTripCount;
-  if (exactTripCount === undefined) {
-    if (providerSymbol === IR_STRING_REPEAT_COUNTED_NATIVE_FN) {
-      roadmapError(ctx, blockId, "string.repeat counted-native provider requires an exact counted trip-count proof");
-    }
-    return;
-  }
-  if (instr.countedStringAppendSite === undefined) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof requires counted-loop provenance");
-  }
-  if (
-    !Number.isSafeInteger(exactTripCount) ||
-    exactTripCount < 2 ||
-    exactTripCount > IR_COUNTED_STRING_REPEAT_I32_MAX
-  ) {
-    roadmapError(ctx, blockId, `string.repeat has invalid counted trip-count proof ${String(exactTripCount)}`);
-  }
-  const countDefinition = ctx.definitions.get(instr.count);
-  if (
-    countDefinition?.kind !== "const" ||
-    countDefinition.value.kind !== "f64" ||
-    !Object.is(countDefinition.value.value, exactTripCount)
-  ) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof does not match its exact f64 constant");
-  }
-  const valueDefinition = ctx.definitions.get(instr.value);
-  if (valueDefinition?.kind !== "string.const") {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof requires an exact string.const fragment");
-  } else if (!irCountedStringRepeatFitsNativeKernel(exactTripCount, valueDefinition.value.length)) {
-    roadmapError(ctx, blockId, "string.repeat counted trip-count proof exceeds the native result-length bound");
-  }
-}
-
-function collectIrDefinitions(func: IrFunction): ReadonlyMap<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  const collect = (instr: IrInstr): void => {
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.result !== null) definitions.set(nested.result, nested);
-    });
-  };
-  for (const block of func.blocks) for (const instr of block.instrs) collect(instr);
-  for (const state of func.asyncPlan?.states ?? []) for (const instr of state.body) collect(instr);
-  for (const state of func.asyncRuntime?.states ?? []) for (const instr of state.body) collect(instr);
-  return definitions;
-}
-
-function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx): void {
+function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RuleContext): void {
   const supportOperand = directUses(instr).some((value) => ctx.typeOf.get(value)?.kind === "support-ref");
   const supportResult = instr.resultType?.kind === "support-ref";
   if (supportOperand || supportResult) {
@@ -2543,41 +1068,33 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
         instr.resultType?.kind === "support-ref" &&
         instr.resultType.nullable &&
         irTypeEquals(instr.value.ty, instr.resultType));
-    if (!permitted) roadmapError(ctx, blockId, `${instr.kind} does not support support-ref flow`);
+    if (!permitted) reportProblem(ctx, blockId, `${instr.kind} does not support support-ref flow`);
     const condition = instr.kind === "if" ? instr.cond : instr.kind === "select" ? instr.condition : undefined;
     if (condition !== undefined && ctx.typeOf.get(condition)?.kind === "support-ref")
-      roadmapError(ctx, blockId, `${instr.kind} condition cannot be support-ref`);
+      reportProblem(ctx, blockId, `${instr.kind} condition cannot be support-ref`);
   }
 }
 
 function verifyInstrTypeRules(
   func: IrFunction,
-  typeOf: ReadonlyMap<IrValueId, IrType>,
+  { typeOf, definitions }: ReturnType<typeof verificationValues>,
   errors: IrVerifyError[],
+  domain: TagDomain,
   declarations?: IrModuleDeclarations,
 ): void {
   const numSlots = func.slots?.length ?? 0;
 
-  // #2949 R4 — a dynamic-typed value may only feed box/unbox/tag.test, moves
-  // (locals/params/block args/branch args/slots), calls/returns with dynamic
-  // signatures, and dynamic-aware ops added by later slices. Every scalar
-  // binary/unary op requires an explicit `unbox` first — feeding the boxed
-  // carrier to e.g. `f64.add` is provably invalid Wasm. `valKindOf` returns
-  // null for dynamic (it is not a `val` kind), which would silently SKIP the
-  // kind rule below, so the dynamic case needs this explicit check.
-  const isDynamicValue = (v: IrValueId): boolean => typeOf.get(v)?.kind === "dynamic";
-
-  // (#4603) The 16 kinds this issue moved out of `rule-worth-adding` are ruled
-  // by `checkRoadmapRule`. The context also carries the intra-function
-  // coherence state for the lazily-resolved symbolic refs: the first reference
-  // to a binding records its shape and every later one must agree (see
+  // (#4603) The context also carries the intra-function coherence state for the
+  // lazily-resolved symbolic refs: the first reference to a binding records its
+  // shape and every later one must agree (see
   // `bindingKey` for why that — and not declaration-matching — is the
   // derivable rule for `call` / `global.get` / `global.set`).
-  const roadmap: RoadmapRuleCtx = {
+  const context: RuleContext = {
     func,
     typeOf,
-    definitions: collectIrDefinitions(func),
+    definitions,
     errors,
+    domain,
     numSlots,
     callSignatures: new Map(),
     globalKinds: new Map(),
@@ -2585,247 +1102,12 @@ function verifyInstrTypeRules(
   };
 
   const checkInstr = (instr: IrInstr, blockId: number): void => {
-    checkSupportRefFlow(instr, blockId, roadmap);
-    if (checkRoadmapRule(instr, blockId, roadmap)) return;
-    switch (instr.kind) {
-      case "intrinsic": {
-        for (const message of verifyIrIntrinsicInstruction(instr, typeOf)) {
-          errors.push({ message, func: func.name, block: blockId });
-        }
-        break;
-      }
-      case "binary": {
-        const want = binopOperandKind(instr.op);
-        for (const [label, v] of [
-          ["lhs", instr.lhs],
-          ["rhs", instr.rhs],
-        ] as const) {
-          if (isDynamicValue(v)) {
-            errors.push({
-              message: `${instr.op} ${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${v})`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        if (want) {
-          for (const [label, v] of [
-            ["lhs", instr.lhs],
-            ["rhs", instr.rhs],
-          ] as const) {
-            const k = valKindOf(typeOf, v);
-            if (k !== null && k !== want) {
-              errors.push({
-                message: `${instr.op} ${label} must be ${want}, got ${k} (value ${v})`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
-        // resultType must match the op's fixed result kind, when both known.
-        const rk = binopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "unary": {
-        // #2949 R4 — see the binary case; unary scalar ops (and ref.is_null,
-        // conservatively, until a slice needs it) reject dynamic operands.
-        if (isDynamicValue(instr.rand)) {
-          errors.push({
-            message: `${instr.op} operand is dynamic — requires an explicit unbox (#2949) (value ${instr.rand})`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const want = unopOperandKind(instr.op);
-        if (want) {
-          const k = valKindOf(typeOf, instr.rand);
-          if (k !== null && k !== want) {
-            errors.push({
-              message: `${instr.op} operand must be ${want}, got ${k} (value ${instr.rand})`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        const rk = unopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "string.len":
-      case "vec.len": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          const want = instr.kind === "vec.len" && instr.integer === true ? "i32" : "f64";
-          if (got !== null && got !== want) {
-            errors.push({
-              message: `${instr.kind} resultType must be ${want} (length), got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "string.const":
-      case "string.concat":
-      case "string.char_at": {
-        if (instr.result !== null && instr.resultType && instr.resultType.kind !== "string") {
-          errors.push({
-            message: `${instr.kind} resultType must be string, got ${instr.resultType.kind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        if (instr.kind === "string.char_at") {
-          const indexKind = valKindOf(typeOf, instr.index);
-          if (indexKind !== null && indexKind !== "i32") {
-            errors.push({
-              message: `${instr.kind} index must be i32, got ${indexKind}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "string.repeat": {
-        checkStringRepeatTypeRule(instr, blockId, roadmap);
-        break;
-      }
-      case "string.char_code_at": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== "f64") {
-            errors.push({
-              message: `${instr.kind} resultType must be f64, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        const indexKind = valKindOf(typeOf, instr.index);
-        if (indexKind !== null && indexKind !== "i32") {
-          errors.push({
-            message: `${instr.kind} index must be i32, got ${indexKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        break;
-      }
-      case "string.eq": {
-        if (instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== "i32") {
-            errors.push({
-              message: `string.eq resultType must be i32 (bool), got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      case "vec.get":
-      case "vec.set":
-      case "buffer.value":
-      case "buffer.get":
-      case "buffer.set": {
-        for (const message of elementAccessMismatches(instr, typeOf))
-          errors.push({ message, func: func.name, block: blockId });
-        break;
-      }
-      case "memory.load":
-      case "memory.store":
-      case "memory.bulk":
-      case "memory.grow": {
-        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
-          errors.push({ message, func: func.name, block: blockId });
-        break;
-      }
-      case "vec.set_length": {
-        const lengthKind = valKindOf(typeOf, instr.length);
-        if (lengthKind !== null && lengthKind !== "i32") {
-          errors.push({
-            message: `vec.set_length length must be i32, got ${lengthKind}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        break;
-      }
-      case "vec.new_fixed": {
-        const capacity = instr.capacity ?? instr.elements.length;
-        if (!Number.isSafeInteger(capacity) || capacity < instr.elements.length) {
-          errors.push({
-            message: `vec.new_fixed capacity ${capacity} is smaller than logical length ${instr.elements.length}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        if (instr.resultType?.kind === "vec" && !irTypeEquals(instr.resultType.elementType, instr.elementType)) {
-          errors.push({
-            message: `vec.new_fixed result element type ${describeKind(instr.resultType.elementType)} does not match instruction element type ${describeKind(instr.elementType)}`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        for (const element of instr.elements) {
-          const elementType = typeOf.get(element);
-          if (elementType && !irTypeEquals(elementType, instr.elementType)) {
-            errors.push({
-              message: `vec.new_fixed element type ${describeKind(elementType)} does not match ${describeKind(instr.elementType)}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
-      // Slot discipline: read/write indices must be within `func.slots` bounds.
-      case "slot.read":
-      case "slot.write": {
-        const idx = instr.slotIndex;
-        if (idx < 0 || idx >= numSlots) {
-          errors.push({
-            message: `${instr.kind} slot index ${idx} out of bounds (function has ${numSlots} slots)`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        break;
-      }
-      // (#4523) Coverage backstop. `default:` fires exactly when NO case arm
-      // above matched, so a kind whose rule was deleted lands here while
-      // `TYPE_RULE_STATUS` still calls it "checked" — a desync the map alone
-      // cannot catch (the map stays type-correct). Valid IR never reaches an
-      // error here: every non-"checked" kind carries a `{ skip }` reason.
-      default: {
-        const message = typeRuleCoverageProblem(instr.kind, TYPE_RULE_STATUS[instr.kind]);
-        if (message !== null) errors.push({ message, func: func.name, block: blockId });
-        break;
-      }
-    }
+    checkSupportRefFlow(instr, blockId, context);
+    const misuse = sequenceAsStruct(instr, typeOf);
+    if (misuse) reportProblem(context, blockId, misuse);
+    checkOperation(instr, context, (problem) => reportProblem(context, blockId, problem));
+    if (instr.kind === "call" || instr.kind === "global.get" || instr.kind === "global.set")
+      checkSymbolicRefCoherence(instr, blockId, context);
   };
 
   for (const block of func.blocks) {

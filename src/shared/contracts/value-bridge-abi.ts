@@ -4,6 +4,11 @@
 /** Every export of the bridge starts with this; `wrapExports` hides them. */
 export const VALUE_BRIDGE_PREFIX = "__js2b_";
 
+/** A private request to the WIT adapter. Both parameters and the answer are bridge numbers. */
+export const COMPONENT_CALL = VALUE_BRIDGE_PREFIX + "component_call";
+export const COMPONENT_INVOKE = "js.object.component-invoke";
+export const COMPONENT_ADAPTER = { module: "bindings", name: "invoke" } as const;
+
 /**
  * (#9352) The exports `() -> ()` and `(from: number) -> ()` around the calls that carry the values of one call: the module
  * forgets the values from the number `from` on, and with linear memory gives back what the calls allocated. The pairs
@@ -15,6 +20,9 @@ export const VALUES_END = `${VALUE_BRIDGE_PREFIX}release`;
 
 /** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
 export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
+
+/** (#9876) `<this><public name>`: 1 where the last call of that export, which returned NaN, has an `undefined` to return. */
+export const ABSENT_PREFIX = `${VALUE_BRIDGE_PREFIX}absent_`;
 
 /** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
 export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
@@ -31,6 +39,9 @@ export const BUILT_IN_LINK = `${VALUE_BRIDGE_PREFIX}built_in_link`;
 export const FREEZE_BUILT_INS = `${VALUE_BRIDGE_PREFIX}freeze_built_ins`;
 export const MARK_HARDENED = `${VALUE_BRIDGE_PREFIX}mark_hardened`;
 export const UNMARK_HARDENED = `${VALUE_BRIDGE_PREFIX}unmark_hardened`;
+
+/** (#10336) Defines an own enumerable data field of a new record without calling an inherited setter. */
+export const DEFINE_RECORD_FIELD = `${VALUE_BRIDGE_PREFIX}set`;
 
 /** (#9300) The IR path lowers calls of these names as the realm's operations on the units of a string. */
 export const TEXT_CALLS = {
@@ -63,7 +74,7 @@ export function isValueBridgeName(name: string): boolean {
 
 /** Whether a file is one that the compiler joins to the program for the bridge (`value-bridge-handles.ts`). */
 export function isValueBridgeFile(fileName: string): boolean {
-  return isValueBridgeName(fileName.slice(fileName.lastIndexOf("/") + 1));
+  return isValueBridgeName(fileName.slice(Math.max(fileName.lastIndexOf("/"), fileName.lastIndexOf("\\")) + 1));
 }
 
 /** Answers of the module's `kind(value)`. */
@@ -97,6 +108,7 @@ export const VALUE_KIND = {
  */
 export const VALUE_BRIDGE_WRAPPER = new RegExp(`^${VALUE_BRIDGE_PREFIX}(call|rest|scalar)_([A-Za-z0-9]+)_(.*)$`);
 
+/** `Float16Array` is last: an engine that lacks it gets no further than the type of an array it has. */
 export const TYPED_ARRAY_NAMES = [
   "Uint8Array",
   "Uint8ClampedArray",
@@ -109,5 +121,6 @@ export const TYPED_ARRAY_NAMES = [
   "Float64Array",
   "BigInt64Array",
   "BigUint64Array",
+  "Float16Array",
 ] as const;
 export type TypedArrayName = (typeof TYPED_ARRAY_NAMES)[number];

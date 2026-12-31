@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
+import { allAnswers } from "./helpers/both-answers.js";
 
 // (#2017) Writing to a getter-only object-literal property used to silently
 // no-op (and, earlier, trap "illegal cast") instead of throwing the strict-mode
@@ -56,34 +57,18 @@ describe("#2017 getter-only assignment", () => {
     expect(await run<string>(src, "t")).toBe("TypeError");
   });
 
-  // (#2017 regression guard) The strict [[Set]] must NOT over-throw. These
-  // writes go through the same `__extern_set_strict` path, but in sloppy/noStrict
-  // SCRIPT context (the default for plain member writes) a write to a
-  // non-writable DATA property silently no-ops — it must NOT throw. Regressed
-  // test262 S8.5_A9 / S8.12.4_A1 / S8.6.1_A1 when the pre-check threw for
-  // non-writable data props and the catch arm blanket-re-threw the engine's
-  // strict TypeError.
-  it("writing a non-writable built-in data property silently no-ops (no throw)", async () => {
-    // Math.E is non-writable; `Math.E = 1` must be a silent no-op, leaving it
-    // unchanged — NOT a TypeError.
-    const src = `
-      export function t(): number {
+  // The program is a module, so strict, and there a write to a read-only property throws.
+  it("writes to read-only properties of built-ins, as Node does", async () => {
+    const { js2, node } = await allAnswers(`
+      export function mathE() { (Math as any).E = 1; return 1; }
+      export function numberNaN() { (Number as any).NaN = 1; return 1; }
+      export function unchanged() {
         const before = Math.E;
-        (Math as any).E = 1;
-        return Math.E === before ? 1 : 0;
+        try { (Math as any).E = 1; } catch (e) {}
+        return Math.E === before;
       }
-    `;
-    expect(await run<number>(src, "t")).toBe(1);
-  });
-
-  it("writing the non-writable Number.NaN silently no-ops (no throw)", async () => {
-    const src = `
-      export function t(): number {
-        (Number as any).NaN = 1;
-        // NaN stays NaN (self-inequality) — the write did nothing.
-        return Number.NaN !== Number.NaN ? 1 : 0;
-      }
-    `;
-    expect(await run<number>(src, "t")).toBe(1);
+    `);
+    expect(js2).toEqual(node);
+    expect(js2.mathE).toBe("!TypeError");
   });
 });

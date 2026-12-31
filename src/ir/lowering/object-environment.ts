@@ -7,30 +7,25 @@
  * take is lowered here once: GetValue, PutValue, a call (whose `this` is the record's binding object,
  * WithBaseObject), `typeof` and `delete`.
  *
- * Body code is sloppy (a `with` is an early error in strict code). A function expression, an arrow, or a method or
- * accessor of an object literal the body creates captures each record's binding object and runs in the same records
- * ({@link closureRecords}); any other function or class refuses (`objectEnvironmentBodyRefusal`).
+ * Body code is sloppy (a `with` is an early error in strict code). A function the body creates captures each record's
+ * binding object and runs in the same records ({@link closureRecords}); a class that reads a name refuses
+ * (`objectEnvironmentBodyRefusal`).
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindsBelow } from "../analysis/ast-scope.js";
-import {
-  enclosingWithStatements,
-  isInWithBody,
-  isVarDeclarationList,
-  preparedWithBindingName,
-} from "../../shared/var-declaration-lists.js";
+import { enclosingWithStatements, isInWithBody, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_BINDING, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { isPrivateName } from "../eval/written-names.js";
 import { globalBindingProperty } from "../eval/literal-dynamic-code-lowering.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "./reference-forms.js";
-import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** One active record, the `with` statement's, and the scope its statement was entered with. */
 export interface ObjectEnvironment<Scope> {
@@ -79,41 +74,16 @@ export function bindingObjectOf(builder: IrFunctionBuilder, target: IrValueId): 
   return builder.emitCall(irRuntimeFuncRef(PREPARED_WITH_OBJECT), [target], irDynamic())!;
 }
 
-/**
- * Why the body of `statement` cannot run under a record: a function a closure cannot carry the records into (a
- * declaration, which is hoisted out of the body, a generator, an async function) or a class, and a name
- * Array.prototype[@@unscopables] lists, which needs the record's unscopables check.
- */
+/** Why the body of `statement` cannot run under a record: a class, whose members do not carry the records. */
 export function objectEnvironmentBodyRefusal(statement: ts.WithStatement): string | undefined {
-  let refusal: string | undefined;
-  const visit = (node: ts.Node): void => {
-    if (refusal !== undefined) return;
-    if (isFunctionScopeBoundary(node) || ts.isClassLike(node)) {
-      if (!carriesRecords(node)) refusal = "a declaration or class";
-      else if (node.asteriskToken || node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
-        refusal = "a generator or async function";
-    } else if (ts.isIdentifier(node) && resolvesName(node) && !preparedWithBindingName(node.text))
-      refusal = `"${node.text}" may be unscopable`;
-    if (refusal === undefined) forEachChild(node, visit);
-  };
-  visit(statement.statement);
-  return refusal;
+  const holdsNamingClass = (node: ts.Node): boolean =>
+    (ts.isClassLike(node) && namesReference(node)) || forEachChild(node, holdsNamingClass) === true;
+  return holdsNamingClass(statement.statement) ? "a class that reads a name" : undefined;
 }
 
-/** Whether running the body resolves `name`: a reference, or the name of a `var` that is given a value (§14.3.2.1). */
-function resolvesName(name: ts.Identifier): boolean {
-  if (!isNonReferenceName(name)) return true;
-  const { parent } = name;
-  if (ts.isBindingElement(parent)) return parent.name === name;
-  if (!ts.isVariableDeclaration(parent)) return false;
-  const list = parent.parent;
-  if (ts.isCatchClause(list) || !isVarDeclarationList(list)) return false;
-  return parent.initializer !== undefined || ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent);
-}
-
-/** Whether `fn` is a closure the body creates where it stands: a function expression or a member of an object literal. */
-function carriesRecords(fn: ts.Node): fn is ts.FunctionLikeDeclaration {
-  return ts.isFunctionExpression(fn) || ts.isArrowFunction(fn) || ts.isObjectLiteralExpression(fn.parent);
+/** Whether `node` or anything in it refers to a binding by its name. */
+function namesReference(node: ts.Node): boolean {
+  return (ts.isIdentifier(node) && !isNonReferenceName(node)) || forEachChild(node, namesReference) === true;
 }
 
 /**
@@ -123,10 +93,6 @@ function carriesRecords(fn: ts.Node): fn is ts.FunctionLikeDeclaration {
  */
 export function bindingObjectName(depth: number): string {
   return `%with${depth}`;
-}
-
-export function isBindingObjectName(name: string): boolean {
-  return name.startsWith("%with");
 }
 
 /**
@@ -186,7 +152,7 @@ export function consultingNames<Scope>(root: ts.Node, environment: ObjectEnviron
 
 /**
  * The records a reference form's name consults, innermost first (outer parentheses skipped): none for an operand that
- * is no name, and none past a closer `let`, `const`, class or catch binding, which answers it.
+ * is no name or that js2 wrote, and none past a closer `let`, `const`, class or catch binding, which answers it.
  */
 export function referenceRecords<Scope>(
   operand: ts.Expression,
@@ -194,7 +160,7 @@ export function referenceRecords<Scope>(
 ): readonly ObjectEnvironment<Scope>[] {
   const name = skipOuterExpressions(operand);
   const records: ObjectEnvironment<Scope>[] = [];
-  if (!ts.isIdentifier(name)) return records;
+  if (!ts.isIdentifier(name) || isPrivateName(name.text)) return records;
   for (let record: ObjectEnvironment<Scope> | undefined = environment; record; record = record.outer) {
     if (bindsBelow(name, record.statement)) break;
     records.push(record);

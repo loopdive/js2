@@ -85,6 +85,7 @@ function returnFlow(
   targets: ReadonlyMap<IrInstrCall, Target>,
   returnedArgument: number | undefined,
   owners: Map<IrInstrCall, IrFunction>,
+  purpose: "returns" | "predicates" = "returns",
 ) {
   const values = new Map<IrValueId, PreparedResult>();
   const users = new Map<IrValueId, Set<IrValueId>>();
@@ -96,6 +97,7 @@ function returnFlow(
   const blocks = new Map(fn.blocks.map((block) => [block.id, block]));
   const slots = fn.slots?.length ? slotSsaOf(fn) : undefined;
   function offer(value: IrValueId, add: PreparedResult) {
+    if (purpose === "predicates") return;
     const old = values.get(value),
       next = join(old, add);
     if (old === next) return;
@@ -112,7 +114,7 @@ function returnFlow(
     if (uses.has(dest)) return;
     uses.add(dest);
     users.set(value, uses);
-    if (values.has(value)) pending.add(value);
+    if (purpose === "returns" && values.has(value)) pending.add(value);
   }
   function branch(b: IrBranch) {
     blocks.get(b.target)?.blockArgs.forEach((value, k) => edge(b.args[k], value));
@@ -128,18 +130,24 @@ function returnFlow(
       opaque = true;
       offer(out, unknown);
     }
-    if (i.kind === "call" && targets.has(i)) owners.set(i, fn);
     const result = i.result;
-    if (result === null) return;
     if (i.kind === "call") {
       const target = targets.get(i);
+      // The unprofiled inliner supplies only physical unit edges. A shared
+      // fallback cannot own a predicate fold or supply an integer result.
+      if (i.sharedMethodArity !== undefined && target?.kind !== "guarded") {
+        if (result !== null) offer(result, unknown);
+        return;
+      }
+      if (target) owners.set(i, fn);
+      if (result === null) return;
       if (target?.kind === "unit") {
         operations.push(i);
-        calls.push({ target: target.target, args: i.args, result });
+        if (purpose === "returns") calls.push({ target: target.target, args: i.args, result });
         return;
       }
       // Even a monomorphic observed method may be replaced before execution.
-    }
+    } else if (result === null) return;
     if (i.kind === "if" || i.kind === "select") {
       edge(i.kind === "if" ? i.thenValue : i.whenTrue, result);
       return edge(i.kind === "if" ? i.elseValue : i.whenFalse, result);
@@ -155,7 +163,7 @@ function returnFlow(
       if (source?.kind === "val" && source.val.kind === "externref") return edge(i.value, result);
     }
     operations.push(i);
-    offer(result, leaf(i));
+    if (purpose === "returns") offer(result, leaf(i));
   }
   for (const block of fn.blocks) {
     for (const root of block.instrs) forEachInstrDeep(root, visit);
@@ -184,15 +192,11 @@ function returnFlow(
     if (!values.has(out)) offer(out, unknown);
   }
   return {
-    out,
-    users,
-    incomplete,
-    operations,
-    opaque,
+    // Integer predicates reuse the graph, independently of the return solver and its per-value work lists.
+    body: { out, users, incomplete, operations, opaque },
     calls,
     update,
     close,
-    value: (id: IrValueId) => (opaque ? unknown : (values.get(id) ?? unknown)),
   };
 }
 
@@ -229,7 +233,7 @@ export function preparedReturnFacts(
   for (const flow of flows.values()) flow.close();
   solve();
   const { integerAt, inlinePredicates } = preparedIntegerContexts(
-    (fn) => ({ body: flows.get(fn)!, types: types.get(fn)! }),
+    (fn) => ({ body: flows.get(fn)!.body, types: types.get(fn)! }),
     targets,
     owners,
   );
@@ -240,12 +244,12 @@ export function preparedReturnFacts(
 // or escape plan. Request only the return graphs reached by accepted inlines.
 export function directInlinePredicates(targets: ReadonlyMap<IrInstrCall, Target>) {
   const owners = new Map<IrInstrCall, IrFunction>();
-  const cache = new Map<IrFunction, { body: ReturnType<typeof returnFlow>; types: Types }>();
+  const cache = new Map<IrFunction, { body: ReturnType<typeof returnFlow>["body"]; types: Types }>();
   function flow(fn: IrFunction) {
     let entry = cache.get(fn);
     if (!entry) {
       const types = irValueTypes(fn);
-      entry = { types, body: returnFlow(fn, types, targets, undefined, owners) };
+      entry = { types, body: returnFlow(fn, types, targets, undefined, owners, "predicates").body };
       cache.set(fn, entry);
     }
     return entry;

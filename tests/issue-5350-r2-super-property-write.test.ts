@@ -16,11 +16,10 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function runStandalone(source: string, sloppy = false): Promise<number> {
+async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
     target: "standalone",
     skipSemanticDiagnostics: true,
-    ...(sloppy ? { inferModuleStrictArguments: false } : {}),
   });
   expect(result.errors ?? []).toEqual([]);
   expect(result.imports ?? []).toEqual([]);
@@ -78,8 +77,7 @@ export function test(): number { return seen === q ? 32 : 0; }
     ).toBe(32);
   });
 
-  // RED on base: sloppy mode swallows the failed write — no throw, no own `y`.
-  it("sloppy object literal: a write through a frozen receiver fails silently", async () => {
+  it("object literal: a write through a frozen receiver throws in a module", async () => {
     expect(
       await runStandalone(
         `
@@ -89,10 +87,9 @@ try { obj.method(); } catch (e) { threw = 1; }
 export function test(): number {
   return (Object.prototype.hasOwnProperty.call(obj, 'x') ? 1 : 0)
     + (!Object.prototype.hasOwnProperty.call(obj, 'y') ? 2 : 0)
-    + (threw === 0 ? 4 : 0);
+    + (threw === 1 ? 4 : 0);
 }
 `,
-        true,
       ),
     ).toBe(7);
   });

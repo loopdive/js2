@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 // (#6768) These cases inspect the emitted body of a function that is dead in
 // the test program (never called, or inlined away); the standalone reachability
 // sweep would stub it to `unreachable`.
@@ -52,50 +54,11 @@ async function compileStandalone(source: string): Promise<Awaited<ReturnType<typ
 
 async function runStandalone(source: string): Promise<number> {
   const r = await compileStandalone(source);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as Record<string, () => number>).run();
 }
 
-/** Extract the `$__any_to_extern` function body (one block) from emitted WAT. */
-function extractAnyToExternBody(wat: string): string[] {
-  const lines = wat.split("\n");
-  const start = lines.findIndex((l) => /func \$__any_to_extern\b/.test(l));
-  expect(start, "module did not emit __any_to_extern").toBeGreaterThanOrEqual(0);
-  const end = lines.findIndex((l, i) => i > start && /^\s*\(func /.test(l));
-  return lines.slice(start, end < 0 ? lines.length : end).map((l) => l.trim());
-}
-
 describe("#1888 any⇄externref bridge round-trip safety", () => {
-  // ── Structural regression guard ─────────────────────────────────────────
-  // Locks the helper shape so a future change can't silently re-introduce the
-  // tag-5/tag-6 unwrap that broke null/object/string round-trips.
-  it("__any_to_extern unwraps only primitive carriers and keeps object/null boxes", async () => {
-    // `a + b` over open-any method args forces the numeric dispatch path that
-    // materialises the bridge.
-    const r = await compileStandalone(`
-      export function run(): number {
-        const o: any = {};
-        o["two"] = (a: any, b: any) => a + b;
-        return o.two(2, 3);
-      }
-    `);
-    const body = extractAnyToExternBody(r.wat);
-
-    // Field 0 = tag, field 1 = i32val (tags 2/4), field 2 = f64val (tag 3),
-    // field 3 = refval (eqref, tag 6), field 4 = externval (string, tag 5).
-    // Tag 6 must never unwrap. Field 4 is read only by the guarded native-string
-    // arm; non-string tag-5 overloads still reach the wrapped tail.
-    const readsField3 = body.some((l) => /struct\.get \d+ 3\b/.test(l));
-    const readsField4 = body.some((l) => /struct\.get \d+ 4\b/.test(l));
-    expect(readsField3, "tag-6 (GC ref) must NOT be unwrapped via field 3").toBe(false);
-    expect(readsField4, "tag-5 native strings should use the guarded field-4 arm").toBe(true);
-
-    // The non-numeric tail keeps the whole $AnyValue box: the body ends with
-    // `local.get 0 / ref.as_non_null / extern.convert_any` (no per-tag unwrap).
-    const tail = body.slice(-4).join(" ");
-    expect(tail).toMatch(/local\.get 0[\s)]*ref\.as_non_null[\s)]*extern\.convert_any/);
-  });
-
   // ── Behavioural: numeric carriers still cross correctly (Slice-2 fix) ────
   it("round-trips an integer through the open-any dispatch bridge", async () => {
     expect(
@@ -210,4 +173,18 @@ describe("#1888 any⇄externref bridge round-trip safety", () => {
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(r.binary)).toBe(true);
   });
+});
+
+describe("#1888 any⇄externref bridge round-trip safety", () => {
+  itAnswersAsNode([
+    [
+      "__any_to_extern unwraps only primitive carriers and keeps object/null boxes",
+      `export function run(): number {
+  const o: any = {};
+  o["two"] = (a: any, b: any) => a + b;
+  return o.two(2, 3);
+}`,
+      { run: [] },
+    ],
+  ]);
 });

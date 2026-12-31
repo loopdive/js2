@@ -18,18 +18,8 @@
 // function that materialises the string literal inline.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
-import { irFallbacks } from "./helpers/ir-fallbacks.js";
-import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
-import ts from "typescript";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { wrapCompiledExports } from "../src/runtime.js";
 
 type Outcome =
   | { kind: "ok"; value: unknown }
@@ -37,28 +27,19 @@ type Outcome =
   | { kind: "instantiate_fail"; reason?: string }
   | { kind: "invoke_fail"; reason?: string };
 
-async function runOnce(
-  source: string,
-  fnName: string,
-  experimentalIR: boolean,
-  nativeStrings: boolean,
-): Promise<Outcome> {
-  const r = await compile(source, { experimentalIR, nativeStrings });
+async function runOnce(source: string, fnName: string, nativeStrings: boolean): Promise<Outcome> {
+  const r = await compile(source, { nativeStrings });
   if (!r.success) {
     return { kind: "compile_fail", firstMessage: r.errors[0]?.message ?? "" };
   }
   let instance: WebAssembly.Instance;
   try {
-    const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-    ({ instance } = await WebAssembly.instantiate(r.binary, {
-      env: built.env,
-      string_constants: built.string_constants,
-    }));
+    ({ instance } = await WebAssembly.instantiate(r.binary, r.importObject));
   } catch (e: unknown) {
     return { kind: "instantiate_fail", reason: e instanceof Error ? e.message : String(e) };
   }
   try {
-    const fn = instance.exports[fnName] as () => unknown;
+    const fn = wrapCompiledExports(r, instance)[fnName] as () => unknown;
     return { kind: "ok", value: fn() };
   } catch (e: unknown) {
     return { kind: "invoke_fail", reason: e instanceof Error ? e.message : String(e) };
@@ -193,33 +174,11 @@ describe("#1183 — string for-of through IR (slice 6 part 4) — native mode", 
   // expected value here, not dual-run.
   for (const tc of NATIVE_CASES) {
     it(tc.name, async () => {
-      const ir = await runOnce(tc.source, tc.fn, true, tc.nativeStrings);
+      const ir = await runOnce(tc.source, tc.fn, tc.nativeStrings);
       if (ir.kind !== "ok") {
         throw new Error(`ir run failed: ${JSON.stringify(ir)}`);
       }
       expect(ir.value).toBe(tc.expectedValue);
-    });
-  }
-});
-
-describe("#1183 — selector claims string-for-of-shaped functions", () => {
-  for (const tc of NATIVE_CASES) {
-    it(`selector claims ${tc.fn} from "${tc.name}"`, () => {
-      const sf = ts.createSourceFile("test.ts", tc.source, ts.ScriptTarget.ES2022, true);
-      const sel = planIrCompilation(sf, { experimentalIR: true });
-      for (const name of tc.expectedClaimed) {
-        expect([...sel.funcs]).toContain(name);
-      }
-    });
-  }
-});
-
-describe("#1183 — IR compile produces no IR-fallback errors", () => {
-  for (const tc of NATIVE_CASES) {
-    it(`compiles "${tc.name}" cleanly under experimentalIR`, async () => {
-      const r = await compile(tc.source, { experimentalIR: true, nativeStrings: tc.nativeStrings });
-      expect(r.success).toBe(true);
-      expect(irFallbacks(r)).toEqual([]);
     });
   }
 });
@@ -236,15 +195,11 @@ describe("#1183 — vec / iter-host arms still work alongside string arm", () =>
         return sum;
       }
     `;
-    const r = await compile(source, { experimentalIR: true });
+    const r = await compile(source);
     expect(r.success).toBe(true);
-    const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, {
-      env: built.env,
-      string_constants: built.string_constants,
-    });
-    const arr = (instance.exports.builder as () => unknown)();
-    const result = (instance.exports.fn as (a: unknown) => unknown)(arr);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const arr = (wrapCompiledExports(r, instance).builder as () => unknown)();
+    const result = (wrapCompiledExports(r, instance).fn as (a: unknown) => unknown)(arr);
     expect(result).toBe(15);
   });
 
@@ -263,14 +218,10 @@ describe("#1183 — vec / iter-host arms still work alongside string arm", () =>
         return count;
       }
     `;
-    const r = await compile(source, { experimentalIR: true });
+    const r = await compile(source);
     expect(r.success).toBe(true);
-    const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, {
-      env: built.env,
-      string_constants: built.string_constants,
-    });
-    const result = (instance.exports.fn as () => unknown)();
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    const result = (wrapCompiledExports(r, instance).fn as () => unknown)();
     expect(result).toBe(3);
   });
 });

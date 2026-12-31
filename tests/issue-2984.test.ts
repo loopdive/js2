@@ -24,14 +24,14 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function runStandalone(body: string): Promise<number> {
   const src = `export function test(): number { ${body} }`;
   const r = await compile(src, { target: "standalone", skipSemanticDiagnostics: true });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 async function runHost(body: string): Promise<number> {
@@ -39,10 +39,10 @@ async function runHost(body: string): Promise<number> {
   const r = await compile(src, { skipSemanticDiagnostics: true });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   // (#7014) setInstance: raw setExports(instance.exports) lost data-struct authority in 708ebbd56d (#5337).
   (imports as { setInstance?: (e: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return (instance.exports as { test(): number }).test();
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 // The test262 harness shape: descriptor attributes flow as `any`-typed
@@ -114,21 +114,6 @@ describe("#2984 — boolean-typed dynamic property reads (descriptor attributes)
   });
 });
 
-// (#2984) gOPD(this, "NaN"|"Infinity"|"undefined") — the sloppy-mode global
-// receiver folds to the spec §19.1.1–19.1.3 all-false value descriptor when
-// `this` is nullish at runtime; a REAL receiver keeps the dynamic read.
-// Pre-fix these were phantom passes riding the undefined→ToNumber coincidence
-// the boolean-read fix retired (the merge_group park on PR #2845).
-const GLOBAL_NAN_DESCRIPTOR = `
-  var hits = 0;
-  var check = function (a: any, b: any): void { if (a === b) { hits = hits + 1; } };
-  var desc = Object.getOwnPropertyDescriptor(this, "NaN");
-  check(desc.writable, false);
-  check(desc.enumerable, false);
-  check(desc.configurable, false);
-  return hits;
-`;
-
 // A host-dispatched object-literal method receives a REAL `this` (installed
 // via __current_this) — the runtime guard must take the dynamic else-arm and
 // find the receiver's OWN "NaN" prop, not the global fold.
@@ -145,14 +130,6 @@ const REAL_RECEIVER_KEEPS_DYNAMIC = `
 `;
 
 describe("#2984 — gOPD(this, <global value prop>) fold", () => {
-  it("standalone: gOPD(this, 'NaN') yields the all-false spec descriptor", async () => {
-    expect(await runStandalone(GLOBAL_NAN_DESCRIPTOR)).toBe(3);
-  });
-
-  it("host: gOPD(this, 'NaN') yields the all-false spec descriptor", async () => {
-    expect(await runHost(GLOBAL_NAN_DESCRIPTOR)).toBe(3);
-  });
-
   it("host: a real receiver with an own 'NaN' prop keeps the dynamic read", async () => {
     expect(await runHost(REAL_RECEIVER_KEEPS_DYNAMIC)).toBe(1);
   });

@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pinsFor } from "../../scripts/lib/prepared-agreement-pins.mjs";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const SELECTOR = join(REPO_ROOT, "scripts", "hooks", "changed-root-tests.sh");
@@ -311,7 +312,7 @@ exit "\${PNPM_RC:-0}"
       expect(select(repo, [], { PATH: `${bin}:${process.env.PATH}` }).status).toBe(0);
       expect(ran()).toEqual(["issue-1", "issue-2"]);
     });
-    onSrcBranch("other-change", ["src/codegen/other.ts", "src/irx/near-miss.ts"], () => {
+    onSrcBranch("other-change", ["src/backend/other.ts", "src/irx/near-miss.ts"], () => {
       expect(select(repo, ["--list"]).stdout).not.toContain("tests/pin-a.test.ts");
     });
   });
@@ -492,10 +493,18 @@ exit "\${PNPM_RC:-0}"
     expect(readFileSync(calls, "utf8")).toBe("");
   });
 
+  it("(#9959) selects only the public smoke test on API-only changes", () => {
+    const smoke = "tests/public-ir-smoke.test.ts";
+    for (const path of ["src/index.ts", "src/ir-option/options.ts", "src/value-bridge-handles.ts", "src/cli.ts"])
+      expect(pinsFor([path]), path).toEqual([smoke]);
+    expect(pinsFor(["src/runtime/value-bridge.ts", "src/ir-option/default-path.ts"])).toEqual([smoke]);
+    expect(pinsFor(["src/ir/lower.ts"])).not.toContain(smoke);
+    expect(pinsFor(["src/ir-option-other/options.ts"])).toEqual([]);
+  });
+
   it("(#7707) the real pin manifest names existing root test files within the per-shard budget", () => {
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "prepared-agreement-pins.json"), "utf8"));
-    for (const seam of ["src/ir/", "src/codegen/registry/imports.ts", "src/checker/oracle.ts"])
-      expect(manifest.triggers).toContain(seam);
+    for (const seam of ["src/ir/", "src/checker/oracle.ts"]) expect(manifest.triggers).toContain(seam);
     expect(manifest.triggers).toContain("scripts/prepared-agreement-pins.json");
     const paths = manifest.files.map((pin: { path: string }) => pin.path);
     expect(paths.length).toBeGreaterThan(0);

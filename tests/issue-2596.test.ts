@@ -1,23 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { instantiateWasm } from "../src/runtime-instantiate.js";
+import { instantiateWasm } from "../src/runtime.js";
 import type { CompileOptions } from "../src/index.js";
 
-// #2596 — standalone TypedArray/DataView `.buffer` accessor trapped `illegal
-//   cast` at runtime. With no dedicated arm, `view.buffer` fell to the generic
-//   `__extern_get(view, "buffer")` read whose externref result was `ref.cast` to
-//   the i32_byte ArrayBuffer vec — but a `new TA(n)` view's backing is an f64/i8
-//   vec (not an i32_byte buffer) and standalone has no real buffer object, so the
-//   cast trapped, breaking EVERY `.buffer`-touching test.
-//
-//   Fix (non-trapping floor, §22.2/§25.x): synthesize a fresh i32_byte
-//   ArrayBuffer vec whose byte length == the view's byte length
-//   (element-count × BYTES_PER_ELEMENT for a TypedArray; the backing byte count
-//   for a DataView, via a runtime `ref.test $__dv_window` branch for the
-//   windowed/bare shapes). `.buffer.byteLength` now reads correctly and never
-//   traps. TRUE write-through aliasing + `a.buffer === b.buffer` identity are
-//   OUT OF SCOPE (need the unified byte-storage rep; pairs with #2593).
+// #2596: `.buffer` of a TypedArray and of a DataView.
 async function runStandalone(source: string): Promise<Record<string, Function>> {
   const opts: CompileOptions = { target: "standalone" };
   const result = await compile(source, opts);
@@ -71,7 +58,7 @@ describe("#2596 — DataView .buffer.byteLength (bare + windowed, standalone)", 
     expect(e.test!()).toBe(16);
   });
 
-  it("windowed DataView(buf, 8, 16).buffer.byteLength === 16 (ref.test $__dv_window branch)", async () => {
+  it("the buffer of DataView(buf, 8, 16) is the whole buffer", async () => {
     const e = await runStandalone(
       `export function test(): number {
          const buf = new ArrayBuffer(32);
@@ -79,6 +66,6 @@ describe("#2596 — DataView .buffer.byteLength (bare + windowed, standalone)", 
          return dv.buffer.byteLength;
        }`,
     );
-    expect(e.test!()).toBe(16);
+    expect(e.test!()).toBe(32);
   });
 });

@@ -13,7 +13,7 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 async function runLane(src: string, lane: "gc" | "standalone"): Promise<unknown> {
   const result = await compile(src, {
@@ -24,13 +24,13 @@ async function runLane(src: string, lane: "gc" | "standalone"): Promise<unknown>
   });
   if (!result.success) throw new Error(`compile failed: ${result.errors.map((e) => e.message).join(" | ")}`);
   if (lane === "standalone") {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return (instance.exports.run as () => unknown)();
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return (wrapCompiledExports(result, instance).run as () => unknown)();
   }
   const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
-  return (instance.exports.run as () => unknown)();
+  return (wrapCompiledExports(result, instance).run as () => unknown)();
 }
 
 function runNode(src: string): unknown {

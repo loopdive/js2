@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runStandalone(source: string): Promise<unknown> {
   const result = await compile(source, {
@@ -17,7 +18,7 @@ async function runStandalone(source: string): Promise<unknown> {
     }
   }
   const module = await WebAssembly.compile(result.binary);
-  const instance = await WebAssembly.instantiate(module, {});
+  const instance = await instantiateOnWasi(module);
   return (instance.exports as Record<string, () => unknown>).test();
 }
 

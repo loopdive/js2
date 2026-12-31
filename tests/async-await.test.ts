@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 // These tests previously instantiated with a bare `{ env: {} }` import object,
 // which no longer satisfies a compiled module's imports (it needs
@@ -21,10 +22,8 @@ async function instantiate(src: string): Promise<Record<string, (...a: unknown[]
     result.success,
     `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}\nWAT:\n${result.wat}`,
   ).toBe(true);
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  const exports = instance.exports as Record<string, (...a: unknown[]) => unknown>;
-  if (imports.setExports) imports.setExports(exports as Record<string, Function>);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, (...a: unknown[]) => unknown>;
   return exports;
 }
 
@@ -35,7 +34,7 @@ describe("async/await support", () => {
         return 42;
       }
     `);
-    expect(exports.getNum()).toBe(42);
+    expect(await exports.getNum()).toBe(42);
   });
 
   it("await on an internal async value (#1796 — genuine suspension returns a real Promise)", async () => {
@@ -69,15 +68,6 @@ describe("async/await support", () => {
     await expect(exports.sumTwo()).resolves.toBe(30);
   });
 
-  it("async void function compiles and runs", async () => {
-    const exports = await instantiate(`
-      export async function doWork(): Promise<void> {
-        const x = 1 + 2;
-      }
-    `);
-    expect(() => exports.doWork()).not.toThrow();
-  });
-
   it("Promise<number> return type maps correctly in .d.ts", async () => {
     const result = await compile(`
       export async function compute(): Promise<number> {
@@ -109,7 +99,7 @@ describe("async/await support", () => {
         return true;
       }
     `);
-    expect(exports.check()).toBe(1); // boolean true = i32(1)
+    expect(await exports.check()).toBe(true);
   });
 
   it("non-async function is not marked as async in .d.ts", async () => {
@@ -123,4 +113,16 @@ describe("async/await support", () => {
     // asyncFn should have Promise wrapper
     expect(result.dts).toContain("asyncFn(): Promise<number>;");
   });
+});
+
+describe("async/await support", () => {
+  itAnswersAsNode([
+    [
+      "async void function compiles and runs",
+      `export async function doWork(): Promise<void> {
+  const x = 1 + 2;
+}`,
+      { doWork: [] },
+    ],
+  ]);
 });

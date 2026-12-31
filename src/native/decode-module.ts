@@ -3,6 +3,7 @@
 // Reads a finished WebAssembly module without garbage collected types, as far as its translation needs it.
 // It trusts the module: whoever calls it has had an engine or Binaryen validate the bytes.
 
+import { BRANCH_HINT_SECTION, type BranchHint, decodeBranchHints } from "../emit/branch-hint-section.js";
 import type { Limits } from "../link/byte-reader.js";
 import { CodeReader } from "./code-reader.js";
 
@@ -29,6 +30,8 @@ export interface DecodedFunction {
   readonly locals: readonly ValueType[];
   /** Where the instructions lie in `NativeModule.bytes`. */
   readonly start: number;
+  /** What the condition of the `if` or `br_if` at a place in `NativeModule.bytes` usually is, where the module says so. */
+  readonly usually: ReadonlyMap<number, BranchHint["usually"]>;
 }
 export interface NativeModule {
   readonly bytes: Uint8Array;
@@ -38,9 +41,12 @@ export interface NativeModule {
   readonly functionTypes: number[];
   readonly functions: DecodedFunction[];
   readonly tables: Limits[];
-  readonly memories: Limits[];
+  /** One that is imported comes first, from the C beside the module. */
+  readonly memories: (Limits & { readonly shared?: true })[];
   readonly globals: { readonly type: ValueType; readonly mutable: boolean; readonly init: Initializer }[];
   readonly tags: number[];
+  /** By the index of the function. The section stands in front of the code. */
+  readonly branchHints: Map<number, readonly BranchHint[]>;
   readonly exports: { readonly name: string; readonly kind: ExternalKind; readonly index: number }[];
   start?: number;
   readonly elements: {
@@ -59,6 +65,8 @@ export class NativeUnsupportedError extends Error {
 }
 
 const EXTERNAL_KINDS: readonly ExternalKind[] = ["func", "table", "memory", "global", "tag"];
+/** The flags of a memory that threads share, which always has a maximum. */
+const SHARED_LIMITS = 3;
 const NUMERIC: ReadonlyMap<number, NumericType> = new Map([
   [0x7f, "i32"],
   [0x7e, "i64"],
@@ -148,6 +156,7 @@ export function decodeModule(bytes: Uint8Array): NativeModule {
     memories: [],
     globals: [],
     tags: [],
+    branchHints: new Map(),
     exports: [],
     elements: [],
     data: [],
@@ -157,7 +166,7 @@ export function decodeModule(bytes: Uint8Array): NativeModule {
   while (reader.remaining) {
     const id = reader.byte();
     const end = reader.u32() + reader.pos;
-    if (id === 0) nameSection(reader, module, end);
+    if (id === 0) customSection(reader, module, end);
     else SECTIONS[id]?.(reader, module);
     reader.pos = end;
   }
@@ -181,11 +190,17 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
       };
       types.push({ params: list(), results: list(), key: key.join(" ") });
     }),
-  2: (reader, { imports, functionTypes }) =>
+  2: (reader, { imports, functionTypes, memories }) =>
     reader.repeat(() => {
       const module = reader.name();
       const name = reader.name();
-      if (reader.byte() !== 0) throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function`);
+      const kind = EXTERNAL_KINDS[reader.byte()];
+      if (kind === "memory" && reader.byte() === SHARED_LIMITS) {
+        memories.push({ min: reader.u32(), max: reader.u32(), shared: true });
+        return;
+      }
+      if (kind !== "func")
+        throw new NativeUnsupportedError(`the import ${module}.${name}, which is no function and no shared memory`);
       const type = reader.u32();
       imports.push({ module, name, type });
       functionTypes.push(type);
@@ -212,32 +227,43 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
     module.start = reader.u32();
   },
   9: (reader, { elements }) => reader.repeat(() => elements.push(elementSegment(reader))),
-  10: (reader, { functions, functionTypes, imports }) =>
-    reader.repeat((index) => {
+  10: (reader, { functions, functionTypes, imports, branchHints }) =>
+    reader.repeat((position) => {
+      const index = imports.length + position;
       const size = reader.u32();
-      const end = reader.pos + size;
+      const body = reader.pos;
+      const end = body + size;
       const locals: ValueType[] = [];
       reader.repeat(() => {
         const count = reader.u32();
         const type = valueType(reader);
         for (let i = 0; i < count; i++) locals.push(type);
       });
-      functions.push({ type: functionTypes[imports.length + index]!, locals, start: reader.pos });
+      const usually = new Map(branchHints.get(index)?.map((hint) => [body + hint.offset, hint.usually]));
+      functions.push({ type: functionTypes[index]!, locals, start: reader.pos, usually });
       reader.pos = end;
     }),
-  11: (reader, { data }) =>
-    reader.repeat(() => {
-      const flags = reader.u32();
-      const memory = flags === 2 ? reader.u32() : 0;
-      const offset = flags === 1 ? undefined : initializer(reader);
-      data.push({ memory, offset, bytes: reader.bytes(reader.u32()) });
-    }),
+  11: (reader, { data }) => readDataSegments(reader, (segment) => data.push(segment)),
   13: (reader, { tags }) =>
     reader.repeat(() => {
       reader.byte();
       tags.push(reader.u32());
     }),
 };
+
+/** The code and the data object must agree on every segment, including empty and passive ones. */
+export function readDataSegments(reader: CodeReader, visit: (segment: NativeModule["data"][number]) => void): void {
+  reader.repeat(() => {
+    const flags = reader.u32();
+    const memory = flags === 2 ? reader.u32() : 0;
+    const offset = flags === 1 ? undefined : initializer(reader);
+    const length = reader.u32();
+    if (length > reader.remaining) throw new NativeUnsupportedError("a truncated data segment");
+    const bytes = reader.bytesBetween(reader.pos, reader.pos + length);
+    reader.pos += length;
+    visit({ memory, offset, bytes });
+  });
+}
 
 function elementSegment(reader: CodeReader): NativeModule["elements"][number] {
   const flags = reader.u32();
@@ -252,8 +278,15 @@ function elementSegment(reader: CodeReader): NativeModule["elements"][number] {
   return { mode, table, offset, items };
 }
 
-function nameSection(reader: CodeReader, { names }: NativeModule, end: number): void {
-  if (reader.name() !== "name") return;
+function customSection(reader: CodeReader, module: NativeModule, end: number): void {
+  const name = reader.name();
+  if (name === "name") functionNames(reader, module, end);
+  else if (name === BRANCH_HINT_SECTION)
+    for (const [index, hints] of decodeBranchHints(reader.bytesBetween(reader.pos, end)))
+      module.branchHints.set(index, hints);
+}
+
+function functionNames(reader: CodeReader, { names }: NativeModule, end: number): void {
   while (reader.pos < end) {
     const id = reader.byte();
     const next = reader.u32() + reader.pos;

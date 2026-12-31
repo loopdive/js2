@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9124) A for-in compares a key only with those of the objects before it on the prototype chain. */
 import { describe, expect, it } from "vitest";
-import { type Backend, buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
+import { buildNumberProgram, expectedNumber } from "./helpers/number-programs.js";
 
 /** Declarations, and a body that returns a text; the program answers a number for it. */
 const PROGRAMS: Record<string, readonly [declarations: string, body: string]> = {
@@ -32,7 +32,7 @@ const PROGRAMS: Record<string, readonly [declarations: string, body: string]> = 
 const HELPERS = `function keys(o) { let text = ""; for (const k in o) text += k + ","; return text; }
 function numberOf(text) { let n = 0; for (let i = 0; i < text.length; i++) n = (n * 31 + text.charCodeAt(i)) % 1000000007; return n; }`;
 
-describe.each<Backend>(["wasmgc", "linear"])("#9124 the keys of a for-in (%s)", (backend) => {
+describe.each<any>(["wasmgc", "linear"])("#9124 the keys of a for-in (%s)", (backend) => {
   it.each(Object.entries(PROGRAMS))("%s", async (_name, [declarations, body]) => {
     const source = `${declarations}\n${HELPERS}\nfunction body() { ${body} }\nexport function run() { return numberOf(body()); }`;
     expect((await buildNumberProgram(source, backend)).value).toBe(expectedNumber(source));

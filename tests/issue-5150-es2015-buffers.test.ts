@@ -30,10 +30,11 @@
  *      generic "not yet implemented in --target standalone" throw, and the
  *      shared carrier chain now recognises `$__ta_view` structs.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
+import { buildImports, compile } from "../src/index.js";
 import { runTest262File } from "./test262-runner.js";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
 
@@ -231,14 +232,14 @@ async function runControl(source: string, lane: Lane): Promise<{ value: number; 
   const imports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   if (lane === "standalone") {
     expect(imports, "standalone buffer controls must emit zero imports").toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return { value: (instance.exports as { test: () => number }).test(), imports };
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
   }
 
   const built = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   built.setInstance?.(instance);
-  return { value: (instance.exports as { test: () => number }).test(), imports };
+  return { value: (wrapCompiledExports(result, instance) as { test: () => number }).test(), imports };
 }
 
 async function runRow(relativePath: string, lane: Lane) {
@@ -373,33 +374,22 @@ describe("#5150 ES2015 standalone buffers wave 1", () => {
     }, 240_000);
   }
 
-  // (#6979 S7-f / #7262) On the default (native) target this row traps with
-  // `illegal cast in __module_init*`, identically on main under both eval engines.
-  const TRAPS_7262: ReadonlySet<string> = new Set(["built-ins/Atomics/notify/null-bufferdata-throws.js"]);
   for (const row of HOST_ATOMICS_ROWS) {
-    (TRAPS_7262.has(row) ? it.fails : it)(
-      `host: ${row}`,
-      async () => {
-        const outcome = await runRow(row, "host");
-        expect(outcome.status, `${row}: ${JSON.stringify(outcome)}`).toBe("pass");
-      },
-      240_000,
-    );
+    it(`host: ${row}`, async () => {
+      const outcome = await runRow(row, "host");
+      expect(outcome.status, `${row}: ${JSON.stringify(outcome)}`).toBe("pass");
+    }, 240_000);
   }
 
   for (const row of HOST_NO_TRAP_ROWS) {
-    (TRAPS_7262.has(row) ? it.fails : it)(
-      `host, no illegal cast: ${row}`,
-      async () => {
-        const outcome = await runRow(row, "host");
-        const detail = `${(outcome as { reason?: string }).reason ?? ""} ${(outcome as { error?: string }).error ?? ""}`;
-        expect(detail, `${row}: ${JSON.stringify(outcome)}`).not.toMatch(/illegal cast/);
-        // These rows are ordinary assertion failures on both lanes; the guard is
-        // that they FAIL AN ASSERTION rather than trap. A future fix flipping one
-        // to `pass` is an improvement, so accept that too — only a trap fails.
-        expect(["pass", "fail"], `${row}: ${JSON.stringify(outcome)}`).toContain(outcome.status);
-      },
-      240_000,
-    );
+    it(`host, no illegal cast: ${row}`, async () => {
+      const outcome = await runRow(row, "host");
+      const detail = `${(outcome as { reason?: string }).reason ?? ""} ${(outcome as { error?: string }).error ?? ""}`;
+      expect(detail, `${row}: ${JSON.stringify(outcome)}`).not.toMatch(/illegal cast/);
+      // These rows are ordinary assertion failures on both lanes; the guard is
+      // that they FAIL AN ASSERTION rather than trap. A future fix flipping one
+      // to `pass` is an improvement, so accept that too — only a trap fails.
+      expect(["pass", "fail"], `${row}: ${JSON.stringify(outcome)}`).toContain(outcome.status);
+    }, 240_000);
   }
 });

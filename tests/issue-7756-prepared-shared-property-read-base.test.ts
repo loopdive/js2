@@ -2,11 +2,13 @@
 
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { literalCallPrefix } from "../src/backend/wasmgc/program/source-closure-call-proof.js";
+import { localGet, localSet, localTee } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../src/runtime/wasmgc/values/builtin-function-layouts.js";
+import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import {
@@ -19,8 +21,10 @@ import {
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
-async function run(source: string) {
+async function runWat(source: string) {
   const expected = runInNewContext(`${source}\nout;`);
   const result = await compile(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
     backend: "wasmgc",
@@ -41,7 +45,11 @@ async function run(source: string) {
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
   const initialize = instantiatePreparedArtifact(result).instance.exports.__module_init as () => void;
   expect(() => initialize()).not.toThrow();
-  return result.wat!.split(/^ {2}\(func /m).slice(1);
+  return result.wat!;
+}
+
+async function run(source: string) {
+  return (await runWat(source)).split(/^ {2}\(func /m).slice(1);
 }
 
 it("uses one cold base helper for multiple keys and preserves the receiver and per-key errors", async () => {
@@ -132,10 +140,10 @@ it("groups ordinary data operations without moving effects or losing strict writ
     }
     var o = { origin:3, destination:6, type:7, value:8 };
     copy(o);
-    var out = String(o.destination) + ':' + replace(o, 9, 10) + ':' + o.type + ':' + o.value;
+    var out = String(o.destination) + ':' + replace(o, 'nine', 10) + ':' + o.type + ':' + o.value;
     out += ':' + replaceWithEffect(o, function() { out += ':effect'; return 11; }, 12);
     o.type = null;
-    out += ':' + replace(o, 11, 12) + ':' + o.type + ':' + o.value;
+    out += ':' + replace(o, 11, 'twelve') + ':' + o.type + ':' + o.value;
     Object.defineProperty(o, 'value', { writable:false });
     try { replace(o, 13, 14); } catch (e) { out += ':' + e.name + ':' + o.type + ':' + o.value; }
     Object.defineProperty(o, 'origin', { get:function () { this.destination = 20; return 21; } });
@@ -202,8 +210,15 @@ function copyStorage(body: string) {
   return { view, entry };
 }
 
-it("shares one receiver layout for four ordered copies with an uncached key", async () => {
-  const functions = await run(`
+it.each([
+  { receiver: "receiver", parameter: "receiver", argument: "o", direct: 6, searches: 2 },
+  { receiver: "this", parameter: "", argument: "", direct: 8, searches: 0 },
+])(
+  "shares one receiver layout for four ordered copies via $receiver",
+  async ({ receiver, parameter, argument, direct, searches }) => {
+    // Let observe alone select the receiver keys. A copy through this would
+    // select final on its slow path and reserve the last missing slot for other.
+    const functions = await run(`
     'use strict';
     function C(n) {
       this.initial = n; this.middle = 2; this.end = 3;
@@ -223,48 +238,50 @@ it("shares one receiver layout for four ordered copies with an uncached key", as
       note(this.initial); note(this.middle); note(this.end); note(this.delta);
       note(this.last); note(this.initial); note(this.end); note(this.last);
     };
-    proto.copy = function () {
-      this.middle = this.initial;
-      this.end = this.middle;
-      this.last = this.delta;
-      this.other = this.final;
+    proto.copy = function (${parameter}) {
+      ${receiver}.middle = ${receiver}.initial;
+      ${receiver}.end = ${receiver}.middle;
+      ${receiver}.last = ${receiver}.delta;
+      ${receiver}.other = ${receiver}.final;
     };
     var o = new C(7);
     note(observeUnknown(o)); o.observe();
-    o.copy(); o.copy();
+    o.copy(${argument}); o.copy(${argument});
     out += ':' + o.middle + ':' + o.end + ':' + o.last + ':' + o.other;
     delete o.initial; o.initial = 9;
     Object.defineProperty(o, 'delta', {
       get: function () { out += ':get=' + this.end; this.final = 13; return 12; }
     });
-    o.copy();
+    o.copy(${argument});
     out += ':' + o.last + ':' + o.other;
     Object.defineProperty(o, 'end', { writable:false });
     o.initial = 11;
-    try { o.copy(); } catch (e) { out += ':' + e.name + ':' + o.middle + ':' + o.end; }
+    try { o.copy(${argument}); } catch (e) { out += ':' + e.name + ':' + o.middle + ':' + o.end; }
   `);
-  const specialized = functions.findIndex((body) => body.startsWith("$__copy_bound_four_"));
-  const native = functions.findIndex((body) =>
-    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-copy-four-own-data"),
-  );
-  expect(specialized).toBeGreaterThanOrEqual(0);
-  expect(native).toBeGreaterThanOrEqual(0);
-  const body = functions[specialized]!;
-  const { view, entry } = copyStorage(body);
-  const value = PROP_ENTRY_FIELD.value;
-  const stores = new RegExp(
-    `local.get \\d+\\s+local.get \\d+\\s+struct.get ${entry} ${value}\\s+struct.set ${entry} ${value}\\b`,
-    "g",
-  );
-  expect([...body.matchAll(stores)]).toHaveLength(4);
-  const slots = new RegExp(`struct.get ${view} \\d+\\s+local.tee`, "g");
-  expect([...body.matchAll(slots)]).toHaveLength(6);
-  const findOwn = functions.findIndex((fn) => fn.startsWith("$__ordinary_object_findOwn "));
-  expect(findOwn).toBeGreaterThanOrEqual(0);
-  expect([...body.matchAll(new RegExp(`call ${findOwn}\\s*$`, "gm"))]).toHaveLength(2);
-  expect(functions[specialized]).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
-  expect(functions.some((body) => new RegExp(`call ${specialized}\\s*$`, "m").test(body))).toBe(true);
-}, 90_000);
+    const specialized = functions.findIndex((body) => body.startsWith("$__copy_bound_four_"));
+    const native = functions.findIndex((body) =>
+      body.split("\n", 1)[0]!.includes("source-objects:js.object.try-copy-four-own-data"),
+    );
+    expect(specialized).toBeGreaterThanOrEqual(0);
+    expect(native).toBeGreaterThanOrEqual(0);
+    const body = functions[specialized]!;
+    const { view, entry } = copyStorage(body);
+    const value = PROP_ENTRY_FIELD.value;
+    const stores = new RegExp(
+      `local.get \\d+\\s+local.get \\d+\\s+struct.get ${entry} ${value}\\s+struct.set ${entry} ${value}\\b`,
+      "g",
+    );
+    expect([...body.matchAll(stores)]).toHaveLength(4);
+    const slots = new RegExp(`struct.get ${view} \\d+\\s+local.tee`, "g");
+    expect([...body.matchAll(slots)]).toHaveLength(direct);
+    const findOwn = functions.findIndex((fn) => fn.startsWith("$__ordinary_object_findOwn "));
+    expect(findOwn).toBeGreaterThanOrEqual(0);
+    expect([...body.matchAll(new RegExp(`call ${findOwn}\\s*$`, "gm"))]).toHaveLength(searches);
+    expect(functions[specialized]).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
+    expect(functions.some((body) => new RegExp(`call ${specialized}\\s*$`, "m").test(body))).toBe(true);
+  },
+  90_000,
+);
 
 it("reuses all eight checked copy cells and invalidates the proof after descriptor changes", async () => {
   const functions = await run(`
@@ -289,15 +306,35 @@ it("reuses all eight checked copy cells and invalidates the proof after descript
       note(this.initial); note(this.middle); note(this.nextEnd); note(this.end);
       note(this.delta); note(this.last); note(this.final); note(this.other);
     };
-    proto.copy = function () {
+    proto.copy = function (before) {
+      if (before) before(this);
       this.middle = this.initial;
       this.end = this.nextEnd;
       this.last = this.delta;
       this.other = this.final;
+      note(this.other);
     };
     var o = new C(7);
     note(observeUnknown(o)); o.observe();
     o.copy(); o.copy(); o.observe();
+    o.copy(function (alias) { alias.initial = 91; alias.final = 92; });
+    o.observe();
+    o.copy(function (alias) {
+      alias.copy();
+      Object.defineProperty(alias, 'delta', {
+        configurable: true, get: function () { note(this.middle); this.final = 83; return 41; }
+      });
+    });
+    o.observe();
+    var other = { initial: 5, nextEnd: 6, delta: 7, final: 8, copy: proto.copy };
+    other.copy(); note(other.middle); note(other.last);
+    Object.defineProperty(proto, 'last', {
+      configurable: true, set: function (value) { note(value); this.final = 89; }
+    });
+    o.copy(function (alias) { delete alias.last; });
+    delete proto.last;
+    o.last = 0;
+    o.copy(); o.copy();
     var alias = o;
     Object.defineProperty(alias, 'delta', {
       get: function () { note(this.end); this.final = 87; return 43; },
@@ -326,6 +363,13 @@ it("reuses all eight checked copy cells and invalidates the proof after descript
     "g",
   );
   expect([...specialized.matchAll(streamedStore)]).toHaveLength(4);
+  const invoke = new RegExp(`call ${functions.indexOf(specialized)}\\s*$`, "m");
+  const caller = functions.find((fn) => invoke.test(fn));
+  if (!caller) throw new Error("Missing bound copy call");
+  const hit = caller.split(new RegExp(`struct.get ${view} ${marker}\\s+ref.is_null`))[1]?.split("else")[0];
+  expect(hit).toBeDefined();
+  expect(hit?.match(new RegExp(`struct.set ${entry} ${PROP_ENTRY_FIELD.value}\\b`, "g"))).toHaveLength(4);
+  expect(hit).not.toMatch(/call|ref\.test/);
   const invalidator = functions.findIndex((body) => body.startsWith("$__retire_cursor_descriptor_proof "));
   expect(invalidator).toBeGreaterThanOrEqual(0);
   expect(functions[invalidator]).toMatch(new RegExp(`struct.set ${view} ${marker}\\b`));
@@ -369,7 +413,7 @@ it("compares a checked object payload at a bound read without replaying either o
 }, 90_000);
 
 it("reads live String.prototype methods and preserves the receiver and evaluation order on a miss", async () => {
-  const functions = await run(`
+  const wat = await runWat(`
     'use strict';
     function take(value) { return value.charCodeAt; }
     function invoke(value) { return value.charCodeAt(1); }
@@ -379,7 +423,7 @@ it("reads live String.prototype methods and preserves the receiver and evaluatio
     Object.defineProperty(other, "charCodeAt", {
       value: function (n) { return this === other ? n + 4 : -1; },
     });
-    out += ':' + invoke(other);
+    out += ':' + invoke(other) + ':' + typeof take(other);
     Object.defineProperty(String.prototype, "charCodeAt", {
       configurable:true, writable:true, value:function(n) {
         return typeof this === "string" ? n + 20 : -1;
@@ -411,17 +455,17 @@ it("reads live String.prototype methods and preserves the receiver and evaluatio
     });
     out += ':' + invoke("abc") + ':' + trace;
   `);
-  const native = functions.findIndex((body) =>
-    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-string-prototype-data"),
-  );
-  const fallback = functions.findIndex((body) => body.startsWith("$__get_with_property_read_base "));
-  expect(native).toBeGreaterThanOrEqual(0);
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  const read = functions.find((body) => body.startsWith("$take "))!;
-  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
-  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
-  expect(functions[native]).toContain("ref.eq");
-  expect(functions[native]).toContain("array.get");
+  // A literal first probes its live entry. An entry miss searches the prototype table
+  // before the caller resumes the general Get with the original receiver.
+  const cell = "__read_string_method";
+  expect(watCallTargets(wat, watFunction(wat, "take"))).toEqual([cell, "__get_with_property_read_base"]);
+  const reader = watFunction(wat, cell);
+  expect(reader).toMatch(new RegExp(`struct\\.get \\d+ ${PROP_ENTRY_FIELD.value}\\s+return`));
+  const probes = watCallTargets(wat, reader);
+  expect(probes).toEqual([expect.stringContaining("source-objects:js.object.try-read-string-prototype-data")]);
+  const native = watFunction(wat, probes[0]!);
+  expect(native).toContain("ref.eq");
+  expect(native).toContain("array.get");
 });
 
 it("reads live Function.prototype method data only after excluding an own shadow", async () => {
@@ -488,9 +532,27 @@ it("reads live Function.prototype method data only after excluding an own shadow
   expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
   expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
   expect(functions[native]).toContain("ref.eq");
-  expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(3);
-  expect(functions[native]).not.toMatch(/^ +loop\b/m);
-  expect(functions[native]).not.toMatch(/^ +call /m);
+  // (#10003) One loop over the function's own keys, then the slot of the parent.
+  expect(functions[native]?.match(/^ +array\.get /gm)).toHaveLength(2);
+  expect(functions[native]?.match(/\(loop\b/gm)).toHaveLength(1);
+  // (#9471) One call makes the function's object where nothing has read it yet. (#9593) The others look at a built-in's.
+  const nameOf = (index: string): string => functions[Number(index)]!.split(" ", 1)[0]!;
+  const calls = [...functions[native]!.matchAll(/^ +call (\d+)\s*$/gm)].map(([, callee]) => nameOf(callee!));
+  expect([...new Set(calls)]).toEqual([
+    "$native-realm:builtins:match",
+    "$native-realm:builtins:getPrototypeOf",
+    "$__function_object",
+  ]);
+});
+
+it("requires the unique parameter copy before reusing a literal callback key", () => {
+  const valid = [localGet(1), localTee(3)];
+  expect(literalCallPrefix(valid, 3)).toEqual(valid);
+  expect(literalCallPrefix([localGet(0), localTee(3)], 3)).toBeUndefined();
+  expect(literalCallPrefix([localGet(0), localSet(1), ...valid], 3)).toBeUndefined();
+  expect(literalCallPrefix([...valid, localGet(0), localTee(3)], 3)).toBeUndefined();
+  expect(literalCallPrefix([...valid, localGet(1), localTee(3)], 3)).toBeUndefined();
+  expect(literalCallPrefix([...valid, localGet(0), localSet(3)], 3)).toBeUndefined();
 });
 
 it("reuses only the live source bag's call absence and reads the current parent data", async () => {
@@ -513,9 +575,17 @@ it("reuses only the live source bag's call absence and reads the current parent 
     var alias = f;
     var receiver = { tag: 10 };
     function invoke(value, argument) { return value.call(receiver, argument()); }
+    function other(value) { return value.apply; }
     function argument() { trace += "A"; return 2; }
     var original = Function.prototype.call;
     out += ':' + invoke(f, argument) + ':' + invoke(alias, argument);
+    // A different literal on the same bag must not inherit the call proof.
+    out += ':' + String(other(f) === Function.prototype.apply);
+    Object.defineProperty(alias, "apply", { configurable:true, get:function() {
+      trace += this === f ? "T" : "bad";
+      return this.call;
+    }});
+    out += ':' + String(other(f) === original);
     function* generator(x) { yield this.tag + x; }
     out += ':' + invoke(generator, argument).next().value;
     // Materialized string keys can shadow the canonical probe without sharing its identity.
@@ -559,7 +629,16 @@ it("reuses only the live source bag's call absence and reads the current parent 
     body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-function-prototype-data"),
   );
   expect(native).toBeDefined();
-  expect(native).toMatch(/\(local \$callParentBag /);
+  const literal = functions.findIndex((body) => body.startsWith("$__read_literal_function_call "));
+  expect(literal).toBeGreaterThanOrEqual(0);
+  const uses = (index: number) => new RegExp(`(?:return_)?call ${index}\\s*$`, "m");
+  const invoke = functions.find((body) => body.startsWith("$invoke "));
+  const other = functions.find((body) => body.startsWith("$other "));
+  expect(invoke).toMatch(uses(literal));
+  expect(other).not.toMatch(uses(literal));
+  expect(other).toMatch(uses(functions.indexOf(native!)));
+  expect(functions[literal]).toMatch(uses(functions.indexOf(native!)));
+  expect(functions[literal]).toContain(`i32.const ${BUILTIN_IDENTITY_ONLY_FLAG | REALM_BRAND.generatorFunction}`);
   expect(native).toMatch(/\(local \$callParentEntry /);
   expect(native).toMatch(/\(local \$callParentOwner /);
   // The flag follows the slot of the function's text (#8327).
@@ -574,9 +653,10 @@ it("reuses only the live source bag's call absence and reads the current parent 
     .split(/^ +return\s*$/m)[0]!;
   expect(warmParent).toMatch(/^ +local.get \d+\s*\n +local.get \d+\s*\n +ref.eq\s*$/m);
   expect(warmParent).not.toMatch(/^ +ref\.(test|cast)/m);
-  const mergedMask = BUILTIN_IDENTITY_ONLY_FLAG | REALM_BRAND.generatorFunction;
   expect(native).toMatch(
-    new RegExp(`struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${mergedMask}\\s*\n +i32.and\\s*\n +br_if 0`),
+    new RegExp(
+      `struct\\.get \\d+ ${OBJECT_FIELD.flags}\\s*\n +i32.const ${REALM_BRAND.generatorFunction}\\s*\n +i32.and\\s*\n +br_if 0`,
+    ),
   );
   const retire = functions.find((body) => body.startsWith("$__retire_layout "));
   for (const index of published) expect(retire).toMatch(new RegExp(`global\\.set ${index}\\b`));
@@ -625,7 +705,7 @@ it("skips a fresh literal RegExp only after resolving replace and proving no mat
 });
 
 it("probes only live own computed data and preserves coercions and inherited reads", async () => {
-  const functions = await run(`
+  const wat = await runWat(`
     'use strict';
     function get(o, key) { return o[key]; }
     var trace = "", parent = {};
@@ -650,21 +730,42 @@ it("probes only live own computed data and preserves coercions and inherited rea
     delete item.a;
     out += ':' + String(get(item, "a")) + ':' + String(get(item, "missing"));
     Object.defineProperty(item, "a", { value: 23, configurable: true });
+    try { get(item, { toString: function () { trace += "T"; throw 5; } }); }
+    catch (e) { trace += e; }
     var shadow = Object.create(Array.prototype);
     shadow.map = 29;
     out += ':' + String(get(item, String.fromCharCode(97))) + ':' + String(get(shadow, "map"));
     out += ':' + String(get([13], "0")) + ':' + String(get(new String("s"), "0")) + ':' + trace;
   `);
-  const native = functions.findIndex((body) =>
-    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-read-own-data"),
-  );
-  const fallback = functions.findIndex((body) => body.split("\n", 1)[0]!.includes("source-objects:js.object.unheld"));
-  // The one function every computed read calls.
-  const read = functions.find((body) => body.startsWith("$__member_get "))!;
-  expect(native).toBeGreaterThanOrEqual(0);
-  expect(fallback).toBeGreaterThanOrEqual(0);
-  expect(read).toMatch(new RegExp(`call ${native}\\s*$`, "m"));
-  expect(read).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
+  // The shared entry may dispatch to versions for guessed and general inputs.
+  const entry = "__member_get";
+  const calls = (name: string) => watCallTargets(wat, watFunction(wat, name));
+  const dispatch = calls(entry);
+  const general = entry + "$general";
+  const targets = dispatch.includes(general) ? calls(general) : dispatch;
+  const position = (name: string) => {
+    const index = targets.findIndex((target) => target.endsWith(name));
+    expect(index, name).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+  const probe = position("source-objects:js.object.try-read-own-data");
+  expect(targets.lastIndexOf(targets[probe]!)).toBe(probe);
+  expect(position("source-objects:js.object.get-index")).toBeLessThan(probe);
+  expect(position("__to_primitive_object_string")).toBeGreaterThan(probe);
+  expect(position("source-objects:js.object.unheld")).toBeGreaterThan(probe);
+});
+
+it("converts a computed key once before a proxy reads the current target", async () => {
+  await run(`
+    function get(o, k) { return o[k]; }
+    var out = "", target = { x: 1 };
+    var p = new Proxy(target, {
+      get: function (o, k, r) { out += r === p ? "trap" : "wrong"; return o[k]; }
+    });
+    var key = { toString: function () { out += "key"; target.x = 7; return "x"; } };
+    var result = get(p, key);
+    out += ":" + result;
+  `);
 });
 
 it("recovers from a slot hint left on a tombstone for a reinserted key", async () => {
@@ -686,7 +787,7 @@ it("recovers from a slot hint left on a tombstone for a reinserted key", async (
       copyAfterReinsertion(o);
       var out = String(warm) + ':' + o.b + ':' + o.c + ':' + o.d + ':' + o.e;
     `);
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing Wasm emission");
     const diagnostic = structuredClone(captured);
     const copy = diagnostic.functions.find((fn) => fn.name === "copyAfterReinsertion");

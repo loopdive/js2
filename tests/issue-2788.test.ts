@@ -35,7 +35,7 @@ async function runCapture(source: string, opts?: Record<string, unknown>): Promi
   // this issue. Assert it explicitly so a regression surfaces as this test, not
   // as an opaque instantiation error.
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await WebAssembly.instantiate(r.binary);
   return readStandaloneStdout(instance);
 }
 
@@ -57,17 +57,15 @@ describe("#2788 — __module_init call-argument coercion → valid wasm", () => 
   // The core acceptance: both programs must produce a VALID module. Both the
   // default (IR) and legacy front-ends are exercised because the IR path
   // re-types the recursive kernel and the skew must be bridged either way.
-  for (const experimentalIR of [true, false]) {
-    it(`array/01-basic computed-index read compiles to valid wasm (IR=${experimentalIR})`, async () => {
-      const r = await compileOk(ARRAY_SRC, { experimentalIR });
-      expect(WebAssembly.validate(r.binary)).toBe(true);
-    });
+  it(`array/01-basic computed-index read compiles to valid wasm`, async () => {
+    const r = await compileOk(ARRAY_SRC);
+    expect(WebAssembly.validate(r.binary)).toBe(true);
+  });
 
-    it(`closures/10-mutual mutual-recursion compiles to valid wasm (IR=${experimentalIR})`, async () => {
-      const r = await compileOk(CLOSURES_SRC, { experimentalIR });
-      expect(WebAssembly.validate(r.binary)).toBe(true);
-    });
-  }
+  it(`closures/10-mutual mutual-recursion compiles to valid wasm`, async () => {
+    const r = await compileOk(CLOSURES_SRC);
+    expect(WebAssembly.validate(r.binary)).toBe(true);
+  });
 
   it("array computed-index console.log prints the correct numeric values", async () => {
     // The regression case: was `match` (3,1,3), regressed to malformed_wasm.

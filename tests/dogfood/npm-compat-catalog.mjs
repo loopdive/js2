@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { setupPinnedPackage } from "./setup-pinned-package.mjs";
+import { popularNames } from "./popular/setup.mjs";
+import { isolatedPackage, setupPinnedPackage } from "./setup-pinned-package.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const catalog = JSON.parse(readFileSync(new URL("./npm-compat-catalog.json", import.meta.url), "utf-8"));
@@ -31,7 +33,7 @@ export const NPM_COMPAT_LEGACY_PACKAGE_NAMES = Object.freeze([
 ]);
 
 export const NPM_COMPAT_ALL_PACKAGE_NAMES = Object.freeze([
-  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES]),
+  ...new Set([...NPM_COMPAT_LEGACY_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES, ...popularNames]),
 ]);
 
 // Long-pole packages (they run their own upstream suites for hours) — the
@@ -111,5 +113,22 @@ export function setupNpmCompatCatalogPackage(name, options = {}) {
     force: options.force,
     allowMissingEntry: pin.expectedEntryMissing === true,
   });
-  return { ...setup, hoistedNodeModulesPath: wirePnpmHoistFallback(setup.dependencyNodeModulesPath) };
+  const hoistedNodeModulesPath = wirePnpmHoistFallback(setup.dependencyNodeModulesPath);
+  // Our compiler's TypeScript installation would otherwise supply cosmiconfig's optional peer.
+  const entry = name === "stylelint" ? isolatedPackage(setup) : setup;
+  if (name === "jsdom") {
+    // The entry starts at package/lib, the API and performance drivers at the extraction root.
+    // Read one member of the verified tarball, never a path from the guest or an extraction symlink.
+    const asset = "package/lib/jsdom/browser/default-stylesheet.css";
+    const guest = options.entryOnly ? posix.relative(posix.dirname(pin.entryModule), asset) : asset;
+    const css = execFileSync("tar", ["-xOf", join(HERE, pin.tarball), asset], { encoding: "utf8" });
+    entry.privateFs = { ["/" + guest]: css };
+  }
+  if (name === "stylelint") {
+    // FileCache reads the manifest relative to its own module. Use only the verified payload.
+    entry.privateFs = {
+      "/node_modules/stylelint/package.json": readFileSync(join(entry.pinnedRoot, "package.json"), "utf8"),
+    };
+  }
+  return { ...entry, hoistedNodeModulesPath };
 }

@@ -671,8 +671,6 @@ export interface TrapCategoryGrowthOptions {
    * for baseline artifacts that are expected to cover the same Test262 corpus:
    * there an absent row is an incomplete observation, not evidence of a new
    * test. The pure helper defaults to strict candidate-only/new-test semantics.
-   * (#3735) `check-baseline-trap-growth.ts`'s before/after root-baseline
-   * compare passes `true` here — see that call site for why.
    */
   missingBaselineRowsAreUnknown?: boolean;
   /**
@@ -1660,9 +1658,8 @@ async function run(
               `  run 35178155322: 422 pass→fail, 365 fail→pass), so diffing one against the other reads that\n` +
               `  boundary as regressions.\n` +
               `  If this is the deliberate re-seed of the linked baseline, bump ORACLE_VERSION forward (which\n` +
-              `  auto-rebases) or re-run with ORACLE_REBASE=1. If it is not, you are comparing the published\n` +
-              `  lane against the scheduled AUDIT lane — use scripts/test262-linked-parity.mjs, which is the\n` +
-              `  place cross-lane comparison belongs and can never reach a gate.\n`
+              `  auto-rebases) or re-run with ORACLE_REBASE=1. If it is not, you are comparing two\n` +
+              `  measurements that no gate may compare.\n`
             : `  The fast native-harness lane and the honest in-wasm v8 lane are both oracle ${fmtOracle(newOracle)}\n` +
               `  but produce different verdicts at the native-harness boundary (~9,244 baked-in flips),\n` +
               `  so diffing one against the other reads that boundary as regressions. This is the mechanism\n` +

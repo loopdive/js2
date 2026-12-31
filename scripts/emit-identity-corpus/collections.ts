@@ -1,6 +1,6 @@
 // Emit-identity corpus (#3105): a linear-backend-safe program that exercises all
 // four hash-table runtimes (string Map/Set + numeric Map/Set) so the
-// open-addressing hash-probe scaffolds in src/codegen-linear/runtime.ts are
+// open-addressing hash-probe scaffolds of the linear runtime are
 // present in the emitted binary. Without a linear-compilable corpus file the
 // `linear` target in scripts/prove-emit-identity.mjs is vacuous (every
 // website/playground example is DOM/Promise-oriented and fails under linear).

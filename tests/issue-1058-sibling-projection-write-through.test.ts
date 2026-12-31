@@ -145,7 +145,7 @@ describe("#1058 sibling interface projection write-through", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps an open identity-preserving ABI when another module has an ordinary caller", async () => {
+  it("keeps an open identity-preserving ABI when another module has an ordinary caller", async () => {
     const result = await compileMulti(
       {
         "./mutate.ts": `
@@ -194,7 +194,7 @@ describe("#1058 sibling interface projection write-through", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps own expando writes on a Map-refining host interface", async () => {
+  it("keeps own expando writes on a Map-refining host interface", async () => {
     const result = await compile(
       `
         interface RefinedMap extends Map<number, number> { stamp: number }
@@ -255,7 +255,7 @@ describe("#1058 sibling interface projection write-through", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("does not classify a user interface named Map as the ambient host Map", async () => {
+  it("does not classify a user interface named Map as the ambient host Map", async () => {
     const result = await compile(
       `
         interface Map {

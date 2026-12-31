@@ -1,255 +1,65 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { allAnswersOfProject } from "./helpers/both-answers.js";
 
-import { compileProject } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-describe("#4383 cross-module scalar callable dispatch", () => {
-  it("bridges an any-typed import to its compiled numeric ABI", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "js2-uuid-scalar-callable-"));
-    try {
-      writeFileSync(
-        join(dir, "normalize.js"),
-        `function withDefault(value = 5) {
-  return value;
-}
-
-function normalize(value) {
-  if (value < 0) value = 0;
-  return withDefault(value);
-}
-
-/** @type {(value: any) => any} */
-const exported = normalize;
-export default exported;
-`,
-      );
-      writeFileSync(
-        join(dir, "entry.ts"),
-        `import normalize from "./normalize.js";
-
-export function test(): number {
-  return normalize(3);
-}
-
-export function testOmitted(): number {
-  return normalize();
-}
-`,
-      );
-
-      const result = await compileProject(join(dir, "entry.ts"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        platform: "node",
-        deferTopLevelInit: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-      const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      (instance.exports.__module_init as (() => void) | undefined)?.();
-      expect((instance.exports.test as () => number)()).toBe(3);
-      expect((instance.exports.testOmitted as () => number)()).toBe(5);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("rejects Number arguments for branded ABIs and preserves host BigInt width", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "js2-scalar-callable-brands-"));
-    try {
-      for (const [name, type] of [
-        ["booleanValue", "boolean"],
-        ["symbolValue", "symbol"],
-        ["bigintValue", "bigint"],
-      ] as const) {
-        writeFileSync(
-          join(dir, `${name}.js`),
-          `/**
- * @param {${type}} value
- * @returns {${type}}
- */
-function ${name}(value) {
-  return value;
-}
-
+/** A module whose default export is `code`'s function `name`, with a type that says nothing of its parameter. */
+const behindAny = (name: string, code: string) => `${code}
 /** @type {(value: any) => any} */
 const exported = ${name};
 export default exported;
-`,
-        );
-      }
-      writeFileSync(
-        join(dir, "entry.ts"),
-        `import booleanValue from "./booleanValue.js";
-import symbolValue from "./symbolValue.js";
-import bigintValue from "./bigintValue.js";
+`;
 
-export function testBoolean(): any {
-  return booleanValue(1);
-}
+/** The function returns its parameter, which the comment gives the type `type`. */
+const declaredAs = (type: string) =>
+  behindAny(
+    "same",
+    `/**\n * @param {${type}} value\n * @returns {${type}}\n */\nfunction same(value) { return value; }`,
+  );
 
-export function testSymbol(): any {
-  return symbolValue(1);
-}
+const NORMALIZE = behindAny("normalize", "function normalize(value) { return value < 0 ? 0 : value; }");
 
-export function testBigInt(): any {
-  return bigintValue((1n << 100n) + 7n);
-}
-`,
-      );
+const PROGRAMS: Record<string, readonly [source: string, files: Record<string, string>]> = {
+  "a default that a function in between hands on": [
+    `import normalize from "./normalize.js";
+     export function test(): number { return normalize(3); }
+     export function negative(): number { return normalize(-3); }
+     export function omitted(): number { return (normalize as any)(); }`,
+    {
+      "./normalize.js": behindAny(
+        "normalize",
+        `function withDefault(value = 5) { return value; }
+         function normalize(value) { if (value < 0) value = 0; return withDefault(value); }`,
+      ),
+    },
+  ],
+  "arguments of another type than the declared one": [
+    `import booleanValue from "./booleanValue.js";
+     import symbolValue from "./symbolValue.js";
+     import bigintValue from "./bigintValue.js";
+     export function testBoolean(): any { return booleanValue(1); }
+     export function testSymbol(): any { return symbolValue(1); }
+     export function testBigInt(): any { return bigintValue((1n << 100n) + 7n); }`,
+    {
+      "./booleanValue.js": declaredAs("boolean"),
+      "./symbolValue.js": declaredAs("symbol"),
+      "./bigintValue.js": declaredAs("bigint"),
+    },
+  ],
+  "an argument of type any": [
+    `import normalize from "./normalize.js";
+     const value: any = 3;
+     export function test(): any { return normalize(value); }`,
+    { "./normalize.js": NORMALIZE },
+  ],
+  "a Boolean result": [
+    `import predicate from "./predicate.js";
+     export function test(): any { return typeof predicate(1) + predicate(-1); }`,
+    { "./predicate.js": behindAny("predicate", "function predicate(value) { return value > 0; }") },
+  ],
+};
 
-      const result = await compileProject(join(dir, "entry.ts"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        platform: "node",
-        deferTopLevelInit: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-      const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      (instance.exports.__module_init as (() => void) | undefined)?.();
-      expect(() => (instance.exports.testBoolean as () => unknown)()).toThrow();
-      expect(() => (instance.exports.testSymbol as () => unknown)()).toThrow();
-      expect((instance.exports.testBigInt as () => unknown)()).toBe((1n << 100n) + 7n);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("does not admit an unproven any value into the numeric ABI", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "js2-scalar-callable-unproven-"));
-    try {
-      writeFileSync(
-        join(dir, "normalize.js"),
-        `function normalize(value) {
-  return value < 0 ? 0 : value;
-}
-
-/** @type {(value: any) => any} */
-const exported = normalize;
-export default exported;
-`,
-      );
-      writeFileSync(
-        join(dir, "entry.ts"),
-        `import normalize from "./normalize.js";
-
-const value: any = 3;
-export function test(): any {
-  return normalize(value);
-}
-`,
-      );
-
-      const result = await compileProject(join(dir, "entry.ts"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        platform: "node",
-        deferTopLevelInit: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-      const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      (instance.exports.__module_init as (() => void) | undefined)?.();
-      expect(() => (instance.exports.test as () => unknown)()).toThrow();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("does not box a boolean-returning candidate as a Number", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "js2-scalar-callable-boolean-"));
-    try {
-      writeFileSync(
-        join(dir, "predicate.js"),
-        `function predicate(value) {
-  return value > 0;
-}
-
-/** @type {(value: any) => any} */
-const exported = predicate;
-export default exported;
-`,
-      );
-      writeFileSync(
-        join(dir, "entry.ts"),
-        `import predicate from "./predicate.js";
-
-export function test(): any {
-  return predicate(1);
-}
-`,
-      );
-
-      const result = await compileProject(join(dir, "entry.ts"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        platform: "node",
-        deferTopLevelInit: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-
-      const imports = result.importObject ?? buildImports(result.imports, undefined, result.stringPool);
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      (instance.exports.__module_init as (() => void) | undefined)?.();
-      expect(() => (instance.exports.test as () => unknown)()).toThrow();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it.each(["standalone", "wasi"] as const)("does not enable host scalar bridges for %s", async (target) => {
-    const dir = mkdtempSync(join(tmpdir(), `js2-scalar-callable-${target}-`));
-    try {
-      writeFileSync(
-        join(dir, "normalize.js"),
-        `function normalize(value) {
-  return value < 0 ? 0 : value;
-}
-
-/** @type {(value: any) => any} */
-const exported = normalize;
-export default exported;
-`,
-      );
-      writeFileSync(
-        join(dir, "entry.ts"),
-        `import normalize from "./normalize.js";
-
-export function test(): number {
-  return normalize(3);
-}
-`,
-      );
-
-      const result = await compileProject(join(dir, "entry.ts"), {
-        allowJs: true,
-        skipSemanticDiagnostics: true,
-        target,
-        deferTopLevelInit: true,
-      });
-      expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-      expect(WebAssembly.validate(result.binary)).toBe(true);
-      expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+describe("#4383 a function of another module, called through a type that says nothing of it", () => {
+  it.each(Object.entries(PROGRAMS))("%s", async (_title, [source, files]) => {
+    const { js2, node } = await allAnswersOfProject(source, files, { allowJs: true, skipSemanticDiagnostics: true });
+    expect(js2).toEqual(node);
   });
 });

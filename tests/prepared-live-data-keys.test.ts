@@ -5,13 +5,15 @@ import { liveDataKeys } from "../src/backend/wasmgc/program/live-data-keys.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import type { Packed } from "../src/wasm/physical/packed-code.js";
+import { declines, emitGc, type NeutralModule, neutralModule, onColumns } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const eq = { kind: "eqref" } as const;
 const any = { kind: "anyref" } as const;
 const entry = 0,
   string = 1;
+const liveKeys = (mod: Packed<NeutralModule>) => liveDataKeys(mod, entry, string);
 const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
@@ -115,7 +117,7 @@ function instantiate(m: ReturnType<typeof fixture>) {
 
 it.each(["key", "flags"] as const)("preserves all descriptor transitions with %s checked first", (order) => {
   const before = fixture(order, order === "flags" ? "cast" : "none");
-  const after = liveDataKeys(before, entry, string);
+  const after = onColumns(liveKeys, before);
   const fields: number[] = [];
   walkInstructionDag(after.functions[0]!.body, (op) => {
     if (op.op === "record.get" && op.type === entry) fields.push(op.field);
@@ -137,7 +139,7 @@ it.each(["key", "flags"] as const)("preserves all descriptor transitions with %s
 it("never speculates a trapping key cast past a flags miss or an overwritten proof", () => {
   for (const proof of ["none", "overwritten"] as const) {
     const m = fixture("flags", proof);
-    expect(liveDataKeys(m, entry, string)).toBe(m);
+    expect(declines(liveKeys, m)).toBe(true);
     expect(instantiate(m)(136, 136, proof === "none" ? 2 : 0)).toBe(0);
   }
 });
@@ -170,7 +172,7 @@ it("declines an alias, an unsupported initializer or distinct miss targets", () 
   }
   for (const m of [alias, unknown, exposed, collision, depth]) {
     expect(instantiate(m)(0, 136, 0)).toBe(1);
-    expect(liveDataKeys(m, entry, string)).toBe(m);
+    expect(declines(liveKeys, m)).toBe(true);
   }
 });
 
@@ -187,6 +189,6 @@ it("keeps a nullable identity comparison and guards reading different cells inta
   }
   expect(instantiate(nullable)(136, 136, 2)).toBe(0);
   expect(instantiate(other)(0, 0, 0)).toBe(0);
-  expect(liveDataKeys(nullable, entry, string)).toBe(nullable);
-  expect(liveDataKeys(other, entry, string)).toBe(other);
+  expect(declines(liveKeys, nullable)).toBe(true);
+  expect(declines(liveKeys, other)).toBe(true);
 });

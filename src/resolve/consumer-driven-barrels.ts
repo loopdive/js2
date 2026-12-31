@@ -315,6 +315,19 @@ function forEachRuntimeIdentifier(node: ts.Node, callback: (identifier: ts.Ident
   visit(node);
 }
 
+interface Replacement {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+function applyReplacements(source: string, replacements: Replacement[]): string {
+  let rewritten = source;
+  for (const { start, end, text } of replacements.sort((left, right) => right.start - left.start))
+    rewritten = rewritten.slice(0, start) + text + rewritten.slice(end);
+  return rewritten;
+}
+
 function blankPreservingLines(source: string): string {
   return source.replace(/[^\r\n]/g, " ");
 }
@@ -345,7 +358,7 @@ function importedBindingIsUsed(
 
 function pruneUnusedImports(source: string, filePath: string): string {
   const sourceFile = parseModule(filePath, source);
-  const replacements: { start: number; end: number; text: string }[] = [];
+  const replacements: Replacement[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
     const clause = statement.importClause;
@@ -385,11 +398,38 @@ function pruneUnusedImports(source: string, filePath: string): string {
       text: preserveLineCount(source.slice(start, end), replacement),
     });
   }
-  let rewritten = source;
-  for (const replacement of replacements.sort((left, right) => right.start - left.start)) {
-    rewritten = rewritten.slice(0, replacement.start) + replacement.text + rewritten.slice(replacement.end);
+  return applyReplacements(source, replacements);
+}
+
+/**
+ * (#8896) The source of a pure barrel without the re-exports whose modules no consumer demands: those modules are not
+ * in the program, so nothing may name them.
+ */
+function pruneBarrel(info: ModuleInfo, isDropped: (specifier: string) => boolean): string {
+  const imported = localImportBindings(info.sourceFile);
+  const replacements: Replacement[] = [];
+  for (const statement of info.sourceFile.statements) {
+    if (!ts.isExportDeclaration(statement)) continue;
+    const start = statement.getStart(info.sourceFile);
+    const original = info.content.slice(start, statement.end);
+    const specifier = importSpecifier(statement);
+    if (specifier !== undefined) {
+      if (isDropped(specifier)) replacements.push({ start, end: statement.end, text: blankPreservingLines(original) });
+      continue;
+    }
+    if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue;
+    const { elements } = statement.exportClause;
+    const kept = elements.filter((element) => {
+      const binding = imported.get((element.propertyName ?? element.name).text);
+      return binding === undefined || !isDropped(binding.specifier);
+    });
+    if (kept.length === elements.length) continue;
+    const names = kept.map((element) => element.getText(info.sourceFile)).join(", ");
+    const text = `export ${statement.isTypeOnly ? "type " : ""}{ ${names} };`;
+    replacements.push({ start, end: statement.end, text: preserveLineCount(original, text) });
   }
-  return rewritten;
+  if (replacements.length === 0) return info.content;
+  return pruneUnusedImports(applyReplacements(info.content, replacements), info.path);
 }
 
 function specializeNamespaceBody(
@@ -946,6 +986,15 @@ export function resolveConsumerDrivenImports(
     else expandBarrel(info, demand);
   }
 
+  const contentOf = (info: ModuleInfo): string => {
+    if (!info.pureBarrel || demands.get(info.path) === null) return info.content;
+    const selected = selectedEdges.get(info.path);
+    return pruneBarrel(info, (specifier) => {
+      const target = resolver.resolve(specifier, info.path);
+      return target !== null && !selected?.has(resolver.canonicalize(target));
+    });
+  };
+
   const resolved = new Map<string, string>();
   const visited = new Set<string>();
   const onStack = new Set<string>();
@@ -958,7 +1007,7 @@ export function resolveConsumerDrivenImports(
     for (const target of selectedEdges.get(canonicalPath)?.keys() ?? []) order(target);
     onStack.delete(canonicalPath);
     visited.add(canonicalPath);
-    resolved.set(canonicalPath, info.content);
+    resolved.set(canonicalPath, contentOf(info));
   };
   order(path.resolve(entryFile));
   return resolved;

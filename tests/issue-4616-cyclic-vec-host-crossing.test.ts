@@ -19,7 +19,7 @@ describe("#4616 cyclic vec host crossing", () => {
          const s = new Set(a as any);
          return "size=" + String((s as { size: number }).size);
        }`,
-      { testRuntime: true, fileName: "issue-4616-cyc.ts", skipSemanticDiagnostics: true },
+      { fileName: "issue-4616-cyc.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
     const instance = await instantiateWithRuntime(result);

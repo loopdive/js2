@@ -40,6 +40,12 @@ export function callModule(exports: ModuleExports, request: string): string {
   return Array.from({ length }, (_, index) => String.fromCharCode(exports.read(index))).join("");
 }
 
+/** The examples as calls, without those whose result depends on the host. */
+export const exampleRequests = ({ functions }: PackageModule): string[] =>
+  Object.entries(functions)
+    .filter(([, { host }]) => !host)
+    .map(([name, { example }]) => JSON.stringify([name, example]));
+
 export function programSource({ name, imports, from = name, replacer, functions }: PackageModule): string {
   const table = Object.entries(functions).map(([key, { is }]) => `  ${key}: ${is},`);
   return `import ${imports} from ${JSON.stringify(from)};

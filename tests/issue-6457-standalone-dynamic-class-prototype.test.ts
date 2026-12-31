@@ -106,9 +106,7 @@ describe("#6457 — `prototype` on a dynamic class receiver, standalone", () => 
     expect(await runStandalone(dynamic(`const o = { a: 1 }; return __c(o.prototype);`))).toBe(1);
   });
 
-  it("does NOT yet fix `instanceof` with a dynamic RHS (pinned residual)", async () => {
-    // Delete this expectation — do not flip it quietly — when the
-    // `__closure_proto_of` class arm learns to build a lazy prototype.
-    expect(await runStandalone(dynamic(`return (new K(1)) instanceof K ? 1 : 0;`))).toBe(0);
+  it("answers `instanceof` with a dynamic class", async () => {
+    expect(await runStandalone(dynamic(`return (new K(1)) instanceof K ? 1 : 0;`))).toBe(1);
   });
 });

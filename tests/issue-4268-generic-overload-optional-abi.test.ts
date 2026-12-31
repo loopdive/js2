@@ -3,7 +3,6 @@
 // #4268 — a resolved short overload may specialize ABI types, but it cannot
 // erase the body-bearing implementation's optional runtime parameter slots.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -37,14 +36,11 @@ export function runCase(): number {
   return short + full;
 }
 `,
-      { fileName: "generic-overload-arity.ts", trackIrOutcomes: true },
+      { fileName: "generic-overload-arity.ts" },
     );
     const exports = await instantiate(result);
 
     expect((exports.runCase as () => number)()).toBe(42);
-    // (#3523 R4 gap 4) The source has no top-level statements, so it also
-    // records one observational `non-executable` module-init row.
-    expect(result.irOutcomes?.map((outcome) => outcome.displayName)).toEqual(["choose", "runCase", "<module-init>"]);
   });
 
   it("keeps an unused optional implementation slot instead of crashing", async () => {

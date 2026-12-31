@@ -3,23 +3,16 @@
 //
 // #8176 — the PREPARED-PATH CLOSURE gate.
 //
-// WHY THIS GATE EXISTS. The Prepared whole-program path (`TEST262_COMPILER_PATH=ir`) is meant to replace the
-// legacy AST->Wasm compiler under `src/codegen/`. It can only do that if it loads none of it. Measured on
-// 2026-12-19 (main 3cdc3d84), eight import statements in five files pulled 1,169 of the 1,182 codegen files into
-// the path's module closure, although the path used only a handful of names and pure helpers from them. #8176
-// moved those below both sides; this gate keeps the closure empty of legacy codegen from then on.
+// WHY THIS GATE EXISTS. The Prepared whole-program compile runs in the test262 worker, in the browser and in the
+// warm CLI process. What its driver imports is loaded there each time, so the JavaScript host, the interpreter, the
+// CLI and the code around the driver stay out of its closure.
 //
 // WHAT IS MEASURED. The value-import graph of `src/` (`buildGraph` of check-import-cycles.mjs, so both gates
 // agree on what an edge is: static and dynamic imports and re-exports count, type-only references do not, because
 // they are erased and load nothing). The closure is everything reachable from the path's entry modules (ROOTS).
 //
-// GATE SEMANTICS. Not a ratchet: the closure holds no forbidden module, and one that enters it FAILS. There is no
-// grant. A module both sides need moves below both (`src/shared/`, `src/ir/`), as #8176 did.
-//   FORBIDDEN            every module under `src/codegen/` and under `src/legacy/` (`legacy/ir-bridge` is the
-//                        glue that feeds IR bodies into the legacy compiler's context, #8178).
-//   `src/codegen-linear` the Linear backend is a sibling backend the Prepared Linear target uses on purpose, so
-//                        only the modules named in LINEAR_ALLOWED may be reached; a new one fails until it is
-//                        listed here with its reason, in the same reviewed change.
+// GATE SEMANTICS. Not a ratchet: the closure holds no module that FORBIDDEN matches, and one that enters it FAILS.
+// There is no grant. A module both sides need moves below both (`src/shared/`, `src/ir/`), as #8176 did.
 //
 // Usage:
 //   node scripts/check-prepared-closure.mjs            # gate
@@ -38,13 +31,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 const ROOTS = ["compiler/ir-program-driver.ts", "compiler/ir-program-presentation.ts"];
 
-const FORBIDDEN_PREFIXES = ["codegen/", "legacy/"];
-
-/** The Linear backend modules the Prepared path may load, each with its reason. */
-const LINEAR_ALLOWED = new Map([
-  ["codegen-linear/c-abi.ts", "C-ABI export wrappers of the Linear target (compiler/output.ts)"],
-  ["codegen-linear/refcount/ownership.ts", "import ownership table read by c-abi.ts"],
-]);
+const FORBIDDEN = /^((ir-option|isolate|link|native|run|test262)\/|(index|compiler|runtime|cli)\.ts$|cli-)/;
 
 function values(argv, name) {
   const out = [];
@@ -96,13 +83,7 @@ function main() {
   }
 
   const reachedFrom = preparedClosure(adj, roots);
-  const violations = [...reachedFrom.keys()]
-    .filter(
-      (file) =>
-        FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
-        (file.startsWith("codegen-linear/") && !LINEAR_ALLOWED.has(file)),
-    )
-    .sort();
+  const violations = [...reachedFrom.keys()].filter((file) => FORBIDDEN.test(file)).sort();
 
   if (argv.includes("--verbose")) {
     const perDirectory = new Map();
@@ -115,21 +96,18 @@ function main() {
   }
 
   if (violations.length === 0) {
-    console.log(
-      `prepared-closure gate: OK — ${reachedFrom.size} modules, none under ${FORBIDDEN_PREFIXES.map((prefix) => "src/" + prefix).join(" or ")}, ` +
-        `${LINEAR_ALLOWED.size} listed under src/codegen-linear/`,
-    );
+    console.log(`prepared-closure gate: OK — ${reachedFrom.size} modules, none that its users own.`);
     return;
   }
   // What a violation imports in turn is a consequence, not a cause: report the imports that enter the set.
   const entries = entryImports(adj, reachedFrom, violations);
   console.error(
-    `prepared-closure gate: FAILED — the Prepared path loads ${violations.length} legacy module(s) ` +
+    `prepared-closure gate: FAILED — the Prepared path loads ${violations.length} module(s) from above it ` +
       `through ${entries.length} import(s):`,
   );
   for (const [importer, to] of entries) console.error(`  ${[...chain(reachedFrom, importer), to].join("\n    -> ")}`);
   console.error(
-    "Move what the path needs below both sides (src/shared/, src/ir/) instead of importing the legacy compiler. " +
+    "Move what the path needs below both sides (src/shared/, src/ir/). " +
       "See the header of scripts/check-prepared-closure.mjs.",
   );
   process.exit(1);

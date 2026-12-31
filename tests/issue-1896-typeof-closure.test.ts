@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #1896 defect-1 (typeof half) — standalone/WASI `__typeof_function` /
@@ -43,7 +44,7 @@ async function runStandalone(src: string, target: "standalone" | "wasi"): Promis
     `compile failed (${target}):\n${(r.errors ?? []).map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
   // Standalone / WASI binaries take no JS-host imports beyond an empty env.
-  const { instance } = await WebAssembly.instantiate(r.binary, { env: {} });
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as Record<string, (...a: unknown[]) => number>).test();
 }
 

@@ -22,22 +22,19 @@ it("calls the caller back, or takes `undefined` as the extension not supported",
   `);
 }, 600_000);
 
-// Where node (null, or the calling function) and this model (`undefined`) may differ, pin this model's answer.
-describe("#9371 — the pinned answer: a sloppy function's own caller is undefined", () => {
+// Where node's versions and this model may differ, pin this model's answer: a script that reads a function's `caller` by
+// name gets the calling function or null (#9733), and the property itself holds `undefined`.
+describe("#9371 — the pinned answer: a sloppy function's own caller", () => {
   it.each([
-    ["a declaration's", `function g() {} var out = String(g.caller);`, "undefined"],
-    ["an expression's", `var e = function () {}; var out = String(e.caller);`, "undefined"],
-    [
-      "a named expression's, read inside",
-      `var e = function n() { return n.caller; }; var out = String(e());`,
-      "undefined",
-    ],
+    ["a declaration's", `function g() {} var out = String(g.caller);`, "null"],
+    ["an expression's", `var e = function () {}; var out = String(e.caller);`, "null"],
+    ["a named expression's, read inside", `var e = function n() { return n.caller; }; var out = String(e());`, "null"],
     [
       "a running declaration's",
-      `function g() { return g.caller; } function h() { return g(); } var out = String(h());`,
-      "undefined",
+      `function g() { return g.caller; } function h() { return g(); } var out = String(h() === h);`,
+      "true",
     ],
-    ["arguments.callee's", `function g() { return arguments.callee.caller; } var out = String(g());`, "undefined"],
+    ["arguments.callee's", `function g() { return arguments.callee.caller; } var out = String(g());`, "null"],
     [
       "the own descriptor's",
       `function g() {}

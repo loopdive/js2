@@ -22,8 +22,8 @@ import {
   iteratorPrototypeId,
   lazyIteratorPrototypeId,
 } from "./iterator-objects.js";
+import { TYPED_ARRAY_CONSTRUCTORS } from "./realm-buffer-family.js";
 import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK_TRACE_LIMIT } from "./realm-error-family.js";
-import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
   readonly properties: readonly NativeRealmProperty[];
@@ -40,28 +40,13 @@ const method =
       rows: [heldAlone(callable(id, name, length, `${owner}.${name}`, requires))],
     };
   };
-/** (#8994) The catalog id of the method `owner` holds under the well-known `symbol`. */
-const symbolMethodId = (owner: string, symbol: WellKnownSymbolName): string => `%${owner}[@@${symbol}]%`;
-export const SYMBOL_TO_PRIMITIVE_ID = symbolMethodId("Symbol.prototype", "toPrimitive");
-const symbolMethod =
-  (owner: string, writable = true) =>
-  (symbol: WellKnownSymbolName, length: number, requires: readonly string[]): UnlistedMembers => {
-    const id = symbolMethodId(owner, symbol);
-    return {
-      properties: [symbolKeyed(reference("", id, writable), `Symbol.${symbol}`)],
-      rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
-    };
-  };
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
-  "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
   // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
   "%Error%": [
     method("Error")([ERROR_CAPTURE_STACK_TRACE, 2, ["RequireObject"]]),
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
-  "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
-  "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
 /** The properties the catalog row `owner` leaves out. */
@@ -77,8 +62,7 @@ const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
   ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
-  ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
-  ...["Float32Array", "Float64Array"],
+  ...TYPED_ARRAY_CONSTRUCTORS,
 ];
 /** The rows whose every own key the catalog and this module list. */
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([

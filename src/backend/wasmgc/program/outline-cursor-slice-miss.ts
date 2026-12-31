@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import { accesses, escaped } from "../../../wasm/model/movable-code.js";
+import { escaped } from "../../../wasm/model/branch-targets.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -23,6 +23,19 @@ function readsIncoming(body: NeutralInstr[], local: number): boolean {
     }
   }
   return false;
+}
+
+export function accesses(body: NeutralInstr[]) {
+  const used = new Set<number>();
+  const written = new Set<number>();
+  let size = 0;
+  walkInstructionDag(body, (op) => {
+    size++;
+    if (!isLocalAccess(op)) return;
+    used.add(op.index);
+    if (op.op !== "local.get") written.add(op.index);
+  });
+  return { used, written, size };
 }
 
 /** Move only the miss arm of the authenticated cursor operation. The hit and
@@ -233,101 +246,4 @@ export function outlineScannerDispatchMisses<M extends PhysicalModuleStorage<Neu
     };
   }
   return functions.length === mod.functions.length ? mod : { ...mod, functions, types };
-}
-
-/** Outline the original continuation of a guarded statement region only when
- * this method is about to be copied. An empty outer block and empty guard
- * establish the stack boundary without moving the success exit or its tests. */
-export function outlineInlinedGuardMisses<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  selected: ReadonlySet<number>,
-  retain: (owner: number, op: NeutralInstr) => boolean,
-): M {
-  if (!selected.size || mod.imports.length) return mod;
-  const entries = indexPhysicalTypes(mod.types).entries;
-  const types = [...mod.types];
-  const functions = [...mod.functions];
-  let helpers = 0;
-  for (const index of selected) {
-    if (helpers >= 4) break;
-    const fn = mod.functions[index]!;
-    const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
-    const arity = sig.params.length;
-    const localType = (i: number) => sig.params[i] ?? fn.locals[i - arity]?.type;
-    for (const [at, region] of fn.body.entries()) {
-      if (region.op !== "block" || region.blockType.kind !== "empty") continue;
-      const [guard, ...miss] = region.body;
-      if (guard?.op !== "block" || guard.blockType.kind !== "empty") continue;
-      const firstGuard = guard.body[3];
-      const commit = guard.body.at(-1);
-      if (
-        guard.body[0]?.op !== "global.get" ||
-        guard.body[1]?.op !== "i32.const" ||
-        guard.body[2]?.op !== "i32.ne" ||
-        firstGuard?.op !== "br_if" ||
-        firstGuard.depth !== 0 ||
-        commit?.op !== "br" ||
-        commit.depth !== 1 ||
-        guard.body.filter((op) => op.op === "br_if" && op.depth === 0).length < 3
-      )
-        continue;
-      const { used, written, size } = accesses(miss);
-      if (size < 80 || size > 1600 || escaped(miss)) continue;
-      let required = false;
-      walkInstructionDag(miss, (op) => {
-        if (retain(index, op)) required = true;
-      });
-      if (required) continue;
-      // A failure leaves a top-level region, so no enclosing handler can
-      // observe local assignments before the original function unwinds.
-      // On normal completion, restore every written value that can escape.
-      const suffix = fn.body.slice(at + 1);
-      const outputs = [...written].filter((i) => readsIncoming(suffix, i));
-      if (outputs.length > 3) continue;
-      // Each top-level write is reached on normal completion, because
-      // branches cannot escape this region. A conditionally written output
-      // still needs its previous value when that branch is not taken.
-      const assigned = new Set<number>();
-      for (const op of miss) if (isLocalAccess(op) && op.op !== "local.get") assigned.add(op.index);
-      const carried = new Set(outputs.filter((i) => !assigned.has(i)));
-      const inputs = [...used].filter((i) => carried.has(i) || readsIncoming(miss, i));
-      if (inputs.length > 8 || [...used].some((i) => localType(i) === undefined)) continue;
-      const argumentsSet = new Set(inputs);
-      const scratch = [...used].filter((i) => !argumentsSet.has(i));
-      if (size < 8 * (inputs.length + outputs.length + 2)) continue;
-      const map = new Map([...inputs, ...scratch].map((local, i) => [local, i]));
-      const typeIdx = entries.length + helpers++;
-      const helper = functions.length;
-      types.push({
-        kind: "func",
-        params: inputs.map((i) => localType(i)!),
-        results: outputs.map((i) => localType(i)!),
-      });
-      functions.push({
-        name: "__module_cold_chunk_inline_miss_" + index,
-        exported: false,
-        typeIdx,
-        locals: scratch.map((i) => ({ name: fn.locals[i - arity]?.name ?? "argument_" + i, type: localType(i)! })),
-        body: [...remapReceiverLocals(miss, (i) => map.get(i)!), ...outputs.map((i) => get(map.get(i)!))],
-      });
-      const body = [
-        ...fn.body.slice(0, at),
-        {
-          ...region,
-          body: [guard, ...inputs.map(get), { op: "call" as const, funcIdx: helper }, ...outputs.map(set).reverse()],
-        },
-        ...suffix,
-      ];
-      const hotLocals = [...accesses(body).used].filter((i) => i >= arity);
-      const hotMap = new Map(hotLocals.map((local, i) => [local, arity + i]));
-      functions[index] = {
-        ...fn,
-        locals: hotLocals.map((local) => fn.locals[local - arity]!),
-        body: remapReceiverLocals(body, (i) => hotMap.get(i) ?? i),
-      };
-      break;
-    }
-  }
-  return helpers ? { ...mod, functions, types } : mod;
 }

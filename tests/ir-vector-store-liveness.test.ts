@@ -55,11 +55,8 @@ it("optimized standalone IR preserves an indexed numeric assignment", async () =
   const result = await compile("export function run():number{let a=[0];a[0]=7;return a[0];}", {
     target: "standalone",
     optimize: true,
-    trackIrOutcomes: true,
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
-  expect(result.irPostClaimErrors).toEqual([]);
-  expect(result.irOutcomes?.find((row) => row.displayName === "run")?.irBodyEmitted).toBe(true);
   const module = await WebAssembly.compile(result.binary);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   const instance = await WebAssembly.instantiate(module, {});

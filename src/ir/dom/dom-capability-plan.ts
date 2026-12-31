@@ -6,11 +6,6 @@
 // this module holds no logic, so its consumers do not import them.
 
 import type { ts } from "../../ts-api.js";
-import type {
-  DomCapabilityActionImportName,
-  DomCapabilityImportName,
-} from "../../shared/contracts/dom-capability-ops.js";
-import type { IrModuleCapabilityExternValueKind } from "../modules/module-binding-value-kinds.js";
 
 /**
  * A certified handle's family, which is the `className` of its
@@ -27,20 +22,20 @@ export type IrStandaloneDomArgumentBoundary = "native-string" | "dom-handle" | "
 export type IrStandaloneDomOperation =
   | {
       readonly kind: "global-get";
-      readonly importName: DomCapabilityActionImportName<"global">;
+      readonly importName: string;
       readonly identifier: ts.Identifier;
       readonly resultFamily: "Document";
     }
   | {
       readonly kind: "member-get";
-      readonly importName: DomCapabilityActionImportName<"get">;
+      readonly importName: string;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;
       readonly resultFamily: IrStandaloneDomFamily;
     }
   | {
       readonly kind: "member-set";
-      readonly importName: DomCapabilityActionImportName<"set">;
+      readonly importName: string;
       readonly assignment: ts.BinaryExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;
@@ -49,34 +44,10 @@ export type IrStandaloneDomOperation =
     }
   | {
       readonly kind: "member-call";
-      readonly importName: DomCapabilityActionImportName<"method">;
+      readonly importName: string;
       readonly call: ts.CallExpression;
       readonly access: ts.PropertyAccessExpression;
       readonly receiverFamily: IrStandaloneDomFamily;
       readonly resultFamily: IrStandaloneDomFamily | null;
       readonly argumentBoundaries: readonly IrStandaloneDomArgumentBoundary[];
     };
-
-/** The certified storage kind of a slot declaration, or of one write to it. */
-export type DomModuleBindingCertifier = (
-  declaration: ts.VariableDeclaration,
-  writeValue?: ts.Expression,
-) => IrModuleCapabilityExternValueKind | undefined;
-
-/**
- * Closed capability plan over one program's sources. `operation(node)` accepts
- * only nodes of `sourceFiles`; callers must not re-derive authorization from
- * names or checker types after this plan has been built.
- */
-export interface IrStandaloneDomCapabilityPlan {
-  readonly sourceFiles: readonly ts.SourceFile[];
-  readonly imports: ReadonlySet<DomCapabilityImportName>;
-  /** True only for the complete two-import interaction extension. */
-  readonly requiresInteraction: boolean;
-  operation(node: ts.Node): IrStandaloneDomOperation | undefined;
-  /**
-   * Certify a nullable DOM module slot by provenance: the declaration's null
-   * initializer, or `writeValue` when it is null or a certified producer result.
-   */
-  readonly moduleBinding: DomModuleBindingCertifier;
-}

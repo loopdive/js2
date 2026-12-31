@@ -5,18 +5,29 @@ import { MANIFEST } from "../benchmarks/octane/fetch.mjs";
 import { publishedOctane } from "../benchmarks/octane/publish.mjs";
 import { octane } from "../website/components/benchmark-programs.js";
 
-/** A run of all programs in which js2 needs `wasmUs` and V8 1; only `bench` runs on js2. */
+const LANES = ["ir", "ir-linear", "native"];
+
+/** A run of all programs in which js2 needs `wasmUs` for WasmGC, half of it for each next target, and V8 1. Only `bench` runs on js2. */
 const report = (day: number, wasmUs: number, bench = "richards") => ({
   generatedAt: `2026-12-${day}T00:00:00.000Z`,
   js2Commit: "c".repeat(40),
   machine: { node: "v25" },
   rows: Object.keys(MANIFEST.benchmarks).flatMap((name) => [
     { bench: name, lane: "node", minUsPerRun: 1, coldUs: 1 },
-    name === bench
-      ? { bench: name, lane: "ir", minUsPerRun: wasmUs, coldUs: 1 }
-      : { bench: name, lane: "ir", error: "unreachable" },
+    ...LANES.map((lane, index) =>
+      name === bench
+        ? { bench: name, lane, minUsPerRun: wasmUs / 2 ** index, coldUs: 1 }
+        : { bench: name, lane, error: "unreachable" },
+    ),
   ]),
 });
+const richards = (wasmUs: number) =>
+  ["standalone", "linear", "native"].map((target, index) => ({
+    name: "Richards",
+    target,
+    wasmUs: wasmUs / 2 ** index,
+    jsUs: 1,
+  }));
 const withoutHistory = ({ history: _, ...document }: ReturnType<typeof publishedOctane>) => document;
 
 it("carries the earlier runs on, starting with a file that has no history yet", () => {
@@ -27,25 +38,33 @@ it("carries the earlier runs on, starting with a file that has no history yet", 
     {
       generatedAt: first.generatedAt,
       js2Commit: first.js2Commit,
-      programs: [{ name: "Richards", wasmUs: 4, jsUs: 1 }],
+      programs: richards(4),
     },
     {
       generatedAt: second.generatedAt,
       js2Commit: first.js2Commit,
-      programs: [{ name: "Richards", wasmUs: 2, jsUs: 1 }],
+      programs: richards(2),
     },
   ]);
   expect(publishedOctane(report(12, 1), third).history).toEqual(third.history);
 
   const [{ programs }] = octane([third]);
   expect(programs[0].name).toBe("Richards");
-  expect(programs[0].lanes[0].trend.map(({ speed }: { speed: number }) => speed)).toEqual([0.25, 0.5, 1]);
+  const speeds = programs[0].lanes.map(({ build, trend }: { build: string; trend: { speed: number }[] }) => [
+    build,
+    ...trend.map(({ speed }) => speed),
+  ]);
+  expect(speeds).toEqual([
+    ["WasmGC", 0.25, 0.5, 1],
+    ["Linear memory", 0.5, 1, 2],
+    ["Native", 1, 2, 4],
+  ]);
 });
 
 it("leaves out a run in which no program ran, and starts a trend where a program first ran", () => {
   const nothing = publishedOctane(report(10, 4, "none"), { programs: [] });
   const splay = publishedOctane(report(11, 4, "splay"), nothing);
-  const richards = publishedOctane(report(12, 2), splay);
-  expect(richards.history.map(({ generatedAt }: { generatedAt: string }) => generatedAt)).toEqual([splay.generatedAt]);
-  expect(octane([richards])[0].programs[0].lanes[0].trend).toHaveLength(1);
+  const last = publishedOctane(report(12, 2), splay);
+  expect(last.history.map(({ generatedAt }: { generatedAt: string }) => generatedAt)).toEqual([splay.generatedAt]);
+  expect(octane([last])[0].programs[0].lanes[0].trend).toHaveLength(1);
 });

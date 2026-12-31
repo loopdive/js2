@@ -4,7 +4,12 @@ import { expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
+import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
+import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
 import { shareLocals } from "../src/wasm/physical/shared-locals.js";
+
+const withSharedLocals = <M extends PhysicalModuleStorage>(module: M): M =>
+  unpackModule<M>(shareLocals(packModule(module, false, "neutral")));
 
 const I32: ValType = { kind: "i32" };
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -54,7 +59,7 @@ function run(locals: ValType[], body: Instr[], share: boolean) {
   };
   mod.functions.push(fn);
   mod.exports.push({ name: "f", desc: { kind: "func", index: 0 } });
-  const emitted = share ? shareLocals(mod) : mod;
+  const emitted = share ? withSharedLocals(mod) : mod;
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(emitted)));
   const f = exports.f as (x: number) => number;
   return { answers: [0, 1, 2, 3].map((x) => f(x)), locals: emitted.functions[0]!.locals.length };
@@ -186,7 +191,7 @@ it("gives a function the same result alone and among others", () => {
         body,
         exported: false,
       });
-    return shareLocals(mod).functions;
+    return withSharedLocals(mod).functions;
   };
   // Every row twice: the lists of the second function are the very arrays of the first.
   const together = module([...cases, ...cases]);

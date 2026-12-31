@@ -79,6 +79,11 @@ a 59 kB body. Cloudflare allows [64 MiB per Worker](https://developers.cloudflar
 typical Workers (JSON API, signed session, HTML page, redirects) against the same
 source as plain JavaScript, cold and warm.
 
+[`examples/workerd-node`](../examples/workerd-node/README.md) runs a
+`node:http` server in workerd. Instead of the JSON envelope on stdin, each
+request arrives on a WASI socket. The example compares status, content type
+and response bytes with the same source running under Node.
+
 ## Shopify Functions
 
 [`examples/edge-workloads`](../examples/edge-workloads/README.md#shopify-functions)

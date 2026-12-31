@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 /**
  * #2160 — `String.prototype.substr` (Annex B §B.2.2.1) was not lowered for
@@ -81,14 +82,14 @@ describe("#2160 String.prototype.substr — standalone (native strings)", () => 
         `leaked ${re}`,
       ).toEqual([]);
     }
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expectAll(instance.exports as Record<string, () => number>, "standalone");
   });
 
   it("matches JS semantics for every clamp/negative edge (WASI)", async () => {
     const r = await compile(MODULE_SRC, { target: "wasi" });
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
+    const { instance } = await instantiateOnWasi(r.binary);
     expectAll(instance.exports as Record<string, () => number>, "WASI");
   });
 

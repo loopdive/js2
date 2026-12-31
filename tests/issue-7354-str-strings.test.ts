@@ -6,8 +6,6 @@
 // providers against the native setup. Every accepted program runs twice: as written (node's answers return) and with
 // one answer replaced by a wrong one (it throws), so a pass cannot come from a check that never ran.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -33,15 +31,6 @@ const messages = (result: { errors: readonly { message: string }[] }) => result.
 
 /** Compile through the strict Prepared entry, run its top-level code and report whether it threw. */
 async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
-  for (const spy of [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ])
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    });
   const result = await compile(source, options(fileName));
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();

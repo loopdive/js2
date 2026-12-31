@@ -19,7 +19,6 @@ const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<type
       environment: "none",
       capabilityPolicy: "explicit-only",
       semanticProviders: "native-first",
-      hostValueInterop: "off",
       strictEnvImportGate: false,
       nativeRegime: true,
       nativeStringsRequiredByPolicy: true,
@@ -34,7 +33,6 @@ const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<type
       environment: "wasi",
       capabilityPolicy: "explicit-only",
       semanticProviders: "native-first",
-      hostValueInterop: "off",
       strictEnvImportGate: true,
       nativeRegime: true, // (#6979 S7-c) WASI lowers with the regime
       nativeStringsRequiredByPolicy: true,
@@ -49,7 +47,6 @@ const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<type
       environment: "wasi",
       capabilityPolicy: "ambient-js",
       semanticProviders: "native-first",
-      hostValueInterop: "off",
       strictEnvImportGate: false,
       nativeRegime: true,
       nativeStringsRequiredByPolicy: true,
@@ -64,7 +61,6 @@ const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<type
       environment: "unknown",
       capabilityPolicy: "backend-defined",
       semanticProviders: "backend-defined",
-      hostValueInterop: "off",
       strictEnvImportGate: false,
       nativeRegime: false,
       nativeStringsRequiredByPolicy: false,
@@ -128,18 +124,6 @@ describe("#4396 target policy normalization", () => {
     await expect(compile(source, { semanticProviders: "host-assisted" as unknown as "native-first" })).rejects.toThrow(
       "#6979",
     );
-  });
-
-  it("publishes a user-declared host function under the universal #4401/#6979 gate", async () => {
-    // A user-declared host function is an explicit embedder capability
-    // (`declared_function`, #6979), so the gate — which now applies to every
-    // WasmGC profile — publishes it whether or not native-first is spelled out.
-    const source =
-      "declare function hostTick(n: number): number;\nexport function run(): number { return hostTick(1); }";
-    for (const options of [{}, { semanticProviders: "native-first" as const }]) {
-      const result = await compile(source, options);
-      expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-    }
   });
 
   it("normalizes the internal codegen boolean projection through the same resolver", () => {

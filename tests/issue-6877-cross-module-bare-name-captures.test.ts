@@ -36,12 +36,6 @@ async function run(entry: string, lane: Lane): Promise<{ va: unknown; vb: unknow
     ...(lane === "native-first" ? { semanticProviders: "native-first" as const } : {}),
   });
   expect(result.success, result.errors.map((e) => e.message).join("; ")).toBe(true);
-  if (lane === "standalone") {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as Record<string, () => unknown>;
-    exports.__module_init?.();
-    return { va: exports.va!(), vb: exports.vb!() };
-  }
   const imports = buildCompiledImports(result);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   imports.setInstance?.(instance);

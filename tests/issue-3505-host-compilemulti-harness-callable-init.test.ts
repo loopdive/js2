@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { loadOriginalHarnessTests } from "../scripts/test262-fyi-reader.mjs";
 import { runTest } from "../scripts/run-test262-fyi.mjs";
 import { compileMulti } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 const EXACT_PATH = "language/module-code/instn-uniq-env-rec.js";
 
@@ -41,8 +41,8 @@ describe("#3505 — host compileMulti harness callable initialization", () => {
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    const exports = instance.exports as Record<string, WebAssembly.ExportValue>;
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = wrapCompiledExports(result, instance) as Record<string, WebAssembly.ExportValue>;
     const moduleInit = exports.__module_init as (() => void) | undefined;
     const score = exports.score as () => number;
 

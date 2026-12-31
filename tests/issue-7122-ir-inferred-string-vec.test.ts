@@ -8,58 +8,15 @@
 // legacy-only compile, on the host-free standalone lane and the WasmGC host
 // lane, and all three must agree.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { allAnswersWith } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-
-type Target = "standalone" | "gc";
-const TARGETS: readonly Target[] = ["standalone"];
-
-async function compileFor(source: string, target: Target, ir: boolean, strict = true) {
-  const result = await compile(source, {
-    target,
-    skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    fileName: "issue-7122.js",
-    allowJs: true,
-    experimentalIR: ir,
-  } as never);
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  if (strict) expect(result.irPostClaimErrors ?? []).toEqual([]);
-  return result;
-}
-
-/** Evaluate every exported zero-argument function under node. */
-function nodeExports(source: string): Record<string, () => unknown> {
-  const js = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
-  const exportsObject: Record<string, () => unknown> = {};
-  new Function("exports", js)(exportsObject);
-  return exportsObject;
-}
-
-async function run(result: Awaited<ReturnType<typeof compile>>, target: Target) {
-  const { instance } = await WebAssembly.instantiate(
-    result.binary,
-    target === "standalone" ? {} : (result.importObject as WebAssembly.Imports),
+async function expectNodeAgrees(source: string) {
+  const { js2, node } = await allAnswersWith(
+    { fileName: "issue-7122.js", allowJs: true, skipSemanticDiagnostics: true },
+    source,
   );
-  return instance.exports as Record<string, () => unknown>;
-}
-
-async function expectIrLegacyAndNodeAgree(source: string, target: Target, irUnits: readonly string[], strict = true) {
-  const irResult = await compileFor(source, target, true, strict);
-  for (const unit of irUnits) {
-    expect(irResult.irCompiledFuncs ?? [], `${unit} should be IR-emitted on ${target}`).toContain(unit);
-  }
-  const legacyResult = await compileFor(source, target, false);
-  expect(legacyResult.irCompiledFuncs ?? []).toEqual([]);
-  const irExports = await run(irResult, target);
-  const legacyExports = await run(legacyResult, target);
-  for (const [name, fn] of Object.entries(nodeExports(source))) {
-    const expected = fn();
-    expect(irExports[name]!(), `${name} (IR) on ${target}`).toBe(expected);
-    expect(legacyExports[name]!(), `${name} (legacy) on ${target}`).toBe(expected);
-  }
+  expect(js2).toEqual(node);
 }
 
 const PRINT_CODE_POINTS = `
@@ -137,9 +94,6 @@ export function searches() {
 }
 `;
 
-// Element reads of the inferred vec are not in this slice (an out-of-range
-// read adds `undefined` evidence; an in-range one needs a bounds proof):
-// whichever path compiles them, the answer must still be node's.
 const READS = `
 function reads() {
   const buf = [];
@@ -154,40 +108,21 @@ function reads() {
 export function readAll() { return reads(); }
 `;
 
-describe("#7122 — IR push / join / search on an empty literal inferred as string[]", () => {
-  for (const target of TARGETS) {
-    it(`the printStringCodePoints shape matches legacy and node (${target})`, async () => {
-      await expectIrLegacyAndNodeAgree(PRINT_CODE_POINTS, target, ["render", "printLike"]);
-    });
+const MIXED = `
+  function mixed() { const buf = []; buf.push("a"); buf.push(1); return buf.join(); }
+  function escapes(sink) { const buf = []; buf.push("a"); sink(buf); return buf.join(); }
+  function unknownPush(v) { const buf = []; buf.push(v); return buf.join(); }
+  export function run() { return mixed().length + escapes(() => 0).length + unknownPush("q").length; }
+`;
 
-    it(`join separators and a push of the vec's own join match (${target})`, async () => {
-      await expectIrLegacyAndNodeAgree(JOIN_SHAPES, target, ["defaultSep", "emptySep", "selfJoin"]);
-    });
-
-    it(`indexOf / includes / push result / length match (${target})`, async () => {
-      await expectIrLegacyAndNodeAgree(SEARCH_AND_LENGTH, target, ["search", "pushResult"]);
-    });
-  }
-
-  for (const target of TARGETS) {
-    it(`element reads keep node semantics on whichever path compiles them (${target})`, async () => {
-      await expectIrLegacyAndNodeAgree(READS, target, [], false);
-    });
-  }
-
-  it("refuses groups the inference cannot close as string[]", async () => {
-    const result = await compileFor(
-      `
-      function mixed() { const buf = []; buf.push("a"); buf.push(1); return buf.join(); }
-      function escapes(sink) { const buf = []; buf.push("a"); sink(buf); return buf.join(); }
-      function unknownPush(v) { const buf = []; buf.push(v); return buf.join(); }
-      export function run() { return mixed().length + escapes(() => 0).length + unknownPush("q").length; }
-      `,
-      "standalone",
-      true,
-    );
-    for (const name of ["mixed", "escapes", "unknownPush"]) {
-      expect(result.irCompiledFuncs ?? [], name).not.toContain(name);
-    }
+describe("#7122: push, join and search on an empty literal that holds strings", () => {
+  it.each([
+    ["the shape of printStringCodePoints", PRINT_CODE_POINTS],
+    ["separators, and a push of the array's own join", JOIN_SHAPES],
+    ["indexOf, includes, the result of push and length", SEARCH_AND_LENGTH],
+    ["element reads", READS],
+    ["arrays that hold more than strings", MIXED],
+  ])("answers as in Node: %s", async (_title, source) => {
+    await expectNodeAgrees(source);
   });
 });

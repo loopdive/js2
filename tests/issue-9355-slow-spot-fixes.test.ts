@@ -79,7 +79,7 @@ describe("#9355 fixes for slow spots", () => {
   it.each(FIXES)("suggests: $fix", ({ place, fix, before, after }) => {
     const slow = findSlowSpots("a.js", before);
     expect(slow.filter(isAt(place))).toContainEqual(expect.objectContaining({ fix }));
-    expect(formatPerformanceReport(performanceReport(functionsOf("a.js", before), () => undefined))).toContain(
+    expect(formatPerformanceReport(performanceReport(functionsOf("a.js", before), [], () => undefined))).toContain(
       ` fix: ${fix}\n`,
     );
     expect(findSlowSpots("a.js", after).filter(isAt(place))).toEqual([]);

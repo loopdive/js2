@@ -15,6 +15,7 @@
  * tests of a sample ask for.
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -78,6 +79,7 @@ async function main(): Promise<void> {
   claimOutput(out, {
     ...compiler,
     engine: process.version,
+    totalMemory: totalmem(),
     timeoutS,
     memoryMb,
   });

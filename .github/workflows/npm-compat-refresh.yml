@@ -38,8 +38,8 @@ name: Refresh npm-compat
 # only ever advances via the merge queue, which is the project's own rule. There
 # is nothing left to defer, so the gate, the staleness floor and the fail-open
 # branch are all gone from this path. The script itself STAYS — `benchmark-
-# refresh.yml` and `refresh-baseline.yml` still push to main directly and still
-# call it (see the class-coverage test in tests/issue-3915-*.test.ts).
+# refresh.yml` still pushes to main directly and still
+# calls it (see the class-coverage test in tests/issue-3915-*.test.ts).
 on:
   # Driven by merges to MAIN, no cron (stakeholder, 2026-08-23): one measurement
   # runs, the newest merge waits, and a further merge replaces the waiting one
@@ -233,38 +233,25 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # (#6749) The native-first JS-host lane links `js2wasm:runtime-eval` for
-      # eval-shaped spellings (moment); the refusal provider builds in seconds
-      # and lets those modules instantiate. Calls into it throw, so a package
-      # that really evaluates code still reports a runtime error.
-      - name: Build compiler bundle (the provider build loads it; #6749)
-        run: pnpm run build:compiler-bundle
-
-      - name: Prebuild the runtime-eval refusal provider (#6749)
-        env:
-          JS2WASM_EVAL_ENGINE: interpreter
-        run: NODE_OPTIONS="--max-old-space-size=3072" node scripts/build-runtime-eval-provider.mjs --refusal-only
-
       - name: Measure package
         env:
-          JS2WASM_EVAL_ENGINE: interpreter
           NPM_COMPAT_SUITE_LOGS: 1
         run: |
           set -euo pipefail
           pnpm run generate:npm-compat -- \
             --only "${{ matrix.package }}" \
-            --partial-output "$RUNNER_TEMP/npm-compat-${{ matrix.package }}.json"
+            --partial-output "$RUNNER_TEMP/npm-compat-${{ strategy.job-index }}.json"
 
       - name: Discard incomplete package report
         if: failure()
-        run: rm -f "$RUNNER_TEMP/npm-compat-${{ matrix.package }}.json"
+        run: rm -f "$RUNNER_TEMP/npm-compat-${{ strategy.job-index }}.json"
 
       - name: Upload package report
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: npm-compat-partial-fast-${{ matrix.package }}
-          path: ${{ runner.temp }}/npm-compat-${{ matrix.package }}.json
+          name: npm-compat-partial-fast-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/npm-compat-${{ strategy.job-index }}.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -297,18 +284,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build compiler bundle (the provider build loads it; #6749)
-        run: pnpm run build:compiler-bundle
-
-      - name: Prebuild the runtime-eval refusal provider (#6749)
-        env:
-          JS2WASM_EVAL_ENGINE: interpreter
-        run: NODE_OPTIONS="--max-old-space-size=3072" node scripts/build-runtime-eval-provider.mjs --refusal-only
-
       - name: Measure package
         env:
           DOGFOOD_REACT_DOM_PROJECT_CONCURRENCY: 2
-          JS2WASM_EVAL_ENGINE: interpreter
           NPM_COMPAT_SUITE_LOGS: 1
         run: |
           set -euo pipefail

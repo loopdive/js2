@@ -1,11 +1,11 @@
 ---
 id: 4137
 title: "standalone interpreter residuals after #4013: `SyntaxError: NaN` (36), a null-deref in setEvalVariableEnvironmentBinding (16), Phase-1 emitter gaps (22)"
-status: ready
+status: wont-fix
 assignee: ttraenkler/L3-annexb-hoisting
 sprint: current
 created: 2026-08-03
-updated: 2026-12-25
+updated: 2026-12-27
 priority: medium
 horizon: m
 feasibility: medium
@@ -45,6 +45,9 @@ loc-budget-allow:
 func-budget-allow:
   - src/codegen/expressions/operator-assignment.ts::compileCompoundAssignment
 ---
+
+> **Closed 2026-12-27 (#10186).** The bytecode interpreter that this issue plans or repairs (`src/interp`) was never part
+> of a compile and has been removed by decision of the project lead. The text stays as a record.
 
 # #4137 — the residual tail of the newly-linked standalone interpreter
 

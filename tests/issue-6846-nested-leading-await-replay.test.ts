@@ -12,7 +12,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compileProject } from "../src/index.js";
-import { buildCompiledImports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 const ENTRY = fileURLToPath(new URL("./fixtures/issue-6846/entry.js", import.meta.url));
 const EFFECT = fileURLToPath(new URL("./fixtures/issue-6846/effect.js", import.meta.url));
@@ -21,18 +21,17 @@ async function compileEntry(entry = ENTRY): Promise<WebAssembly.Exports> {
   const result = await compileProject(entry, { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const imports = buildCompiledImports(result, {}) as Record<string, unknown> & WebAssembly.Imports;
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   (imports.setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (imports.__setInstance as ((i: WebAssembly.Instance) => void) | undefined)?.(instance);
-  (instance.exports.__module_init as (() => void) | undefined)?.();
-  return instance.exports;
+  (wrapCompiledExports(result, instance).__module_init as (() => void) | undefined)?.();
+  return wrapCompiledExports(result, instance);
 }
 
 type AsyncExport = () => Promise<unknown>;
 
 describe("#6846 — a nested await that is its statement's first observable step", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("delivers the settled value at every replay-safe nested position", async () => {
+  it("delivers the settled value at every replay-safe nested position", async () => {
     const exports = await compileEntry();
     const call = (name: string) => (exports[name] as AsyncExport)();
     // Parent: `object:[object Promise]`, `x[object Promise]`,

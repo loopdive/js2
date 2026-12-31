@@ -7,9 +7,9 @@
  * been declared with `let`. What a part holds is then known from that part alone. Only the name of a function or class
  * would tell: the variable that an anonymous one is stored into gives it.
  */
-import { hasDynamicScope, isDeclaredLocalName, isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
+import { hasDynamicScope, isDeclaredLocalName, isTypePosition, namesVariable } from "../shared/binding-writes.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
-import { isAnonymousFunctionDefinition } from "../shared/named-evaluation.js";
+import { namesFunction } from "../shared/named-evaluation.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { opensVarScope, parametersOf, type VarScope } from "../shared/var-scopes.js";
 import { forEachChild, ts } from "../ts-api.js";
@@ -136,8 +136,6 @@ function usesOfRepeated(scope: Scope, scopes: VariablesByScope): ReadonlyMap<str
 const without = (names: ReadonlySet<string>, others: ReadonlySet<string>): ReadonlySet<string> =>
   new Set([...names].filter((name) => !others.has(name)));
 
-const namesVariable = (node: ts.Identifier): boolean => isDeclaredLocalName(node) || !isNonReferenceName(node);
-
 /**
  * Another name can take the place of `node`: it is a plain use in an expression, or the name in a `var`. The checker
  * compares the types that a source declares for one variable.
@@ -157,13 +155,6 @@ function isRenamable(node: ts.Identifier): boolean {
     !ts.isMetaProperty(parent) &&
     !isTypePosition(node)
   );
-}
-
-/** A function or class without a name is stored into `node`, by a declaration, an assignment or a default. */
-function namesFunction({ parent }: ts.Identifier): boolean {
-  if (ts.isVariableDeclaration(parent))
-    return !!parent.initializer && isAnonymousFunctionDefinition(parent.initializer);
-  return ts.isBinaryExpression(parent) && isAnonymousFunctionDefinition(parent.right);
 }
 
 /** `export` or `declare`. */

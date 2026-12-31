@@ -148,14 +148,11 @@ describe("complete canonical vector identity relocation", () => {
       expect(compatibility[key]).toBe(canonical[key]);
   });
   it.each(["f64", "i32", "externref"] as const)(
-    "retains parsing/sized/store identities for %s without admitting extra helpers",
+    "retains sized/store identities for %s without admitting extra helpers",
     (kind) => {
       const type: IrType = { kind: "val", val: { kind } };
       expect(canonical.irVecElemSetSymbol(type)).toBe(`__ir_vec_elem_set_${kind}`);
       expect(canonical.irVecNewSizedSymbol(type)).toBe(`__ir_vec_new_sized_${kind}`);
-      expect(
-        canonical.parseIrVectorRuntimeElement(`__ir_vec_new_sized_${kind}`, canonical.IR_VEC_NEW_SIZED_PREFIX),
-      ).toEqual({ kind });
     },
   );
 });
@@ -342,8 +339,10 @@ describe("exact vector provider and explicit independent manifest demand", () =>
       "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
       "slice.f64": "__ir_vec_slice_f64",
+      "slice.externref": "__ir_vec_slice_externref",
       "fill.f64": "__ir_vec_fill_f64",
       "reverse.f64": "__ir_vec_reverse_f64",
+      "fill.externref": "__ir_vec_fill_externref",
       // (#9091) the zeros of a typed array
       "new-typed.i8": "__ir_typed_array_new_i8",
       "new-typed.i16": "__ir_typed_array_new_i16",

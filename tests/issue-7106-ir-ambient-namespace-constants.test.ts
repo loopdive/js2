@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 module-init lever A — `Number.<CONST>` / `Math.<CONST>` on the
-// unshadowed ambient namespace folds, in the IR, to the SAME constant legacy's
-// dot read emits (`builtinNamespaceConstantValue`, one table). The 80-file
-// census on the integrated stack put `expr-ident-not-in-scope «Number»` first
-// among the `<module-init>` blockers (37 of 71). A shadowed name never folds.
+// #7106 — `Number.<CONSTANT>` and `Math.<CONSTANT>`, and a variable of the program named `Number`.
 import { describe, expect, it } from "vitest";
-
 import { compile, type CompileResult } from "../src/index.js";
 
 type Lane = "standalone" | "default";
@@ -21,8 +16,6 @@ async function compileOn(source: string, lane: Lane): Promise<CompileResult> {
     allowJs: true,
     ...(lane === "standalone" ? { target: "standalone" } : {}),
     skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-    experimentalIR: true,
     emitWat: true,
   } as Parameters<typeof compile>[1]);
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -35,10 +28,6 @@ async function run(result: CompileResult, lane: Lane): Promise<number> {
   (result.importObject as { setInstance?: (i: WebAssembly.Instance) => void } | undefined)?.setInstance?.(instance);
   (instance.exports.__module_init as (() => void) | undefined)?.();
   return (instance.exports.run as () => number)();
-}
-
-function irBodies(result: CompileResult): string[] {
-  return (result.irOutcomes ?? []).filter((o) => o.irBodyEmitted).map((o) => o.displayName);
 }
 
 const PROGRAM = `
@@ -65,44 +54,31 @@ var Number = { MAX_VALUE: 7, NaN: 8 };
 function viaModuleShadow() { return Number.MAX_VALUE + Number.NaN; }
 export function run() { return viaModuleShadow() === 15 ? 1 : 0; }`;
 
-// Prototype keys are not constants: `builtinNamespaceConstantValue` reads the
-// tables with `Object.hasOwn`. Legacy's reflective read used `in`, so
-// `Math["constructor"]` emitted `f64.const` of a stringified function (NaN at
-// runtime, so the identity test answered 0); node answers 1. A dot read of the
-// same name takes the method path, unchanged.
+// A name that the namespace only inherits is no constant.
 const PROTOTYPE_KEYS = `
 export function run() {
   var mathCtor = Math["constructor"];
   return mathCtor === Object ? 1 : 0;
 }`;
 
-describe("#7106 — ambient Number/Math constants fold in the IR", () => {
+describe("#7106 — Number and Math constants", () => {
   for (const lane of ["standalone", "default"] as const) {
-    it(`folds to legacy's constants and answers like node (${lane})`, async () => {
+    it(`answer like Node (${lane})`, async () => {
       const expected = node(PROGRAM);
       expect(expected).toBe(255);
       const result = await compileOn(PROGRAM, lane);
-      expect(irBodies(result)).toEqual(expect.arrayContaining(["big", "inf", "nan", "area", "safe"]));
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
       expect(await run(result, lane)).toBe(expected);
     });
   }
 
   for (const lane of ["standalone", "default"] as const) {
-    it(`legacy's reflective read does not fold a prototype key (${lane})`, async () => {
+    it(`an inherited name is no constant (${lane})`, async () => {
       const result = await compileOn(PROTOTYPE_KEYS, lane);
-      expect(irBodies(result)).toEqual([]);
       expect(await run(result, lane)).toBe(node(PROTOTYPE_KEYS));
     });
   }
 
-  it("never folds through a module-level shadow", async () => {
-    // The IR declines the function (a member read on a module binding is not
-    // its slice); it must not have folded the read. Legacy's own dot read DOES
-    // fold it (wrong: node answers 15) — a pre-existing legacy defect, filed
-    // separately, so legacy's answer is not asserted here.
-    const result = await compileOn(SHADOWED, "standalone");
-    expect(irBodies(result)).not.toContain("viaModuleShadow");
-    expect(node(SHADOWED)).toBe(1);
+  it("a variable of the program named `Number`", async () => {
+    expect(await run(await compileOn(SHADOWED, "standalone"), "standalone")).toBe(node(SHADOWED));
   });
 });

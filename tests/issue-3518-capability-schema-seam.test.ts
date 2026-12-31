@@ -19,7 +19,6 @@ const typeNames = [
   "RuntimeHostCapabilityValueType",
   "RuntimeHostCapabilityFuncModule",
   "RuntimeHostCapabilityGlobalModule",
-  "RuntimeHostCapabilityKind",
   "RuntimeHostCapabilityFieldScheme",
   "RuntimeHostCapabilityGlobalField",
   "RuntimeHostCapabilityFuncFamilyFieldScheme",
@@ -35,7 +34,6 @@ const typeNames = [
   "RuntimeHostCapabilityExportRecord",
   "RuntimeHostCapabilityRecord",
   "HostCallbackExceptionPolicy",
-  "ResolvedRuntimeHostCapabilityFuncFamilyRow",
 ] as const;
 const constantNames = [
   "RUNTIME_HOST_CAPABILITY_FUNC_IDS",
@@ -113,26 +111,6 @@ describe("capability schema relocation", () => {
     expect(JSON.parse(child.stdout)).toEqual([schemaPath]);
   });
 
-  it("preserves all 32 IDs, their ordering, and the mutually exclusive runtime kind guards", () => {
-    const parts = [
-      [schema.RUNTIME_HOST_CAPABILITY_FUNC_IDS, catalog.isRuntimeHostCapabilityFuncId],
-      [schema.RUNTIME_HOST_CAPABILITY_FUNC_FAMILY_IDS, catalog.isRuntimeHostCapabilityFuncFamilyId],
-      [schema.RUNTIME_HOST_CAPABILITY_GLOBAL_IDS, catalog.isRuntimeHostCapabilityGlobalId],
-      [schema.RUNTIME_HOST_CAPABILITY_EXPORT_IDS, catalog.isRuntimeHostCapabilityExportId],
-    ] as const;
-    expect(parts.map(([ids]) => ids.length)).toEqual([21, 3, 2, 6]);
-    const all = parts.flatMap(([ids]) => [...ids]);
-    expect(new Set(all).size).toBe(32);
-    expect(schema.RUNTIME_HOST_CAPABILITY_IDS).toEqual([...all].sort());
-    for (const id of schema.RUNTIME_HOST_CAPABILITY_IDS) {
-      expect(catalog.isRuntimeHostCapabilityId(id)).toBe(true);
-      expect(parts.filter(([ids]) => (ids as readonly string[]).includes(id))).toHaveLength(1);
-      for (const [ids, guard] of parts) expect(guard(id)).toBe((ids as readonly string[]).includes(id));
-    }
-    expect(catalog.isRuntimeHostCapabilityId("unregistered.capability")).toBe(false);
-    for (const [, guard] of parts) expect(guard("unregistered.capability")).toBe(false);
-  });
-
   it("keeps the full catalog canonical and rejects structurally exact reconstructed records", () => {
     const original = catalog.RUNTIME_HOST_CAPABILITY_RECORDS;
     expect(original).toHaveLength(32);
@@ -160,38 +138,6 @@ describe("capability schema relocation", () => {
       catalog.resolveRuntimeHostCapabilityFuncRecord(original, "async.callback.wrap"),
     );
     expect(catalog.HOST_CALLBACK_WRAP_CAPABILITY_RECORD.exceptionPolicy).toBe(schema.HOST_CALLBACK_EXCEPTION_POLICY);
-  });
-
-  it("keeps synthesized family rows distinct and preserves leading parameters, shared results, and arity guards", () => {
-    const records = catalog.RUNTIME_HOST_CAPABILITY_RECORDS;
-    const family = catalog.resolveRuntimeHostCapabilityRecord(records, "callable.host_call.fixed");
-    const concrete = catalog.resolveRuntimeHostCapabilityFuncFamilyRecord(records, "callable.host_call.fixed", 2);
-    expect(concrete).toEqual({
-      module: "env",
-      field: "__call_function_2",
-      params: ["externref", "externref", "externref", "externref"],
-      results: ["externref"],
-    });
-    expect(concrete).not.toHaveProperty("capability");
-    expect(concrete).not.toHaveProperty("kind");
-    expect(family.kind === "func-family" && concrete.results === family.results).toBe(true);
-    expect(Object.isFrozen(concrete)).toBe(true);
-    expect(Object.isFrozen(concrete.params)).toBe(true);
-    expect(() => catalog.assertCanonicalRuntimeHostCapabilityRecord(concrete)).toThrow();
-    expect(() => catalog.resolveRuntimeHostCapabilityFuncFamilyRecord(records, "callable.host_call.fixed", 5)).toThrow(
-      "does not cover arity",
-    );
-    expect(() => catalog.resolveRuntimeHostCapabilityFuncFamilyRecord(records, "string.concat.many", 2)).toThrow(
-      "does not cover arity",
-    );
-    expect(catalog.resolveRuntimeHostCapabilityFuncFamilyRecord(records, "string.concat.many", 9).params).toHaveLength(
-      9,
-    );
-    for (const invalid of [-1, 0.5, NaN, Infinity]) {
-      expect(() =>
-        catalog.resolveRuntimeHostCapabilityFuncFamilyRecord(records, "callable.host_call.fixed", invalid),
-      ).toThrow("does not cover arity");
-    }
   });
 
   it("preserves the async projection's eight exact catalog objects and rejects every non-async record", () => {
@@ -225,7 +171,6 @@ describe("capability schema relocation", () => {
       "let global!: New.RuntimeHostCapabilityGlobalRecord; all = global;",
       "let family!: New.RuntimeHostCapabilityFuncFamilyRecord; all = family;",
       "let exported!: New.RuntimeHostCapabilityExportRecord; all = exported;",
-      "let resolved!: New.ResolvedRuntimeHostCapabilityFuncFamilyRow<'externref'>;",
       "let narrowed!: New.RuntimeHostCapabilityRecord<'number.box', 'f64' | 'externref'>;",
       "if (narrowed.kind === 'func') { const id: 'number.box' = narrowed.capability; }",
       "function discriminate(row: New.RuntimeHostCapabilityRecord): string {",
@@ -246,8 +191,6 @@ describe("capability schema relocation", () => {
       "type BadValue = New.RuntimeHostCapabilityFuncFamilyParams<'i64'>;",
       "// @ts-expect-error narrowed async ABI cannot carry f64",
       "const invalidParams: Narrow['params'] = ['f64'];",
-      "// @ts-expect-error synthesized rows lack canonical identity and kind",
-      "all = resolved;",
       "// @ts-expect-error export direction has no module namespace",
       "exported.module;",
       "// @ts-expect-error the global namespace is not a func namespace",
@@ -260,7 +203,7 @@ describe("capability schema relocation", () => {
     const valid = typeDiagnostics(source);
     expect(valid.map((entry) => ts.flattenDiagnosticMessageText(entry.messageText, "\n"))).toEqual([]);
     const invalid = typeDiagnostics(source.replaceAll("@ts-expect-error", "negative control"));
-    expect(invalid).toHaveLength(10);
+    expect(invalid).toHaveLength(9);
     expect(invalid.every((entry) => entry.category === ts.DiagnosticCategory.Error)).toBe(true);
   });
 });

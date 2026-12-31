@@ -1,14 +1,9 @@
-// #6956 — standalone with `runtimeEvalProvider: false`: a direct `eval(src)`
-// with a non-constant source still imported
-// `js2wasm:runtime-eval.{__runtime_direct_eval,__runtime_apply_interpreted}`
-// (only `Function(...)` was refused, #6676), so a module that merely CONTAINS
-// such a call (Octane earley-boyer's never-called `sc_jsNew`) could not
-// instantiate. With no provider the call now throws a catchable EvalError
-// in-module, only when the source is a string (§19.2.1.1 PerformEval returns a
-// non-string argument unchanged), and nothing is imported. Without the option
-// the provider imports are unchanged (control).
-import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #6956 — direct and indirect `eval` of a text that is only known at run time,
+// and of a value that is no text.
+import { expect, it } from "vitest";
+import { allAnswers } from "./helpers/both-answers.js";
 
 const SOURCE = `
 function sc_jsNew(c) {
@@ -36,39 +31,7 @@ export function argsEvaluatedFirst() {
 export function constantFolds() { return eval("1 + 1"); }
 `;
 
-async function compileStandalone(extra: Record<string, unknown>) {
-  const result = await compile(SOURCE, {
-    fileName: "main.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
-    inferModuleStrictArguments: false,
-    ...extra,
-  });
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const module = await WebAssembly.compile(result.binary);
-  return { module, imports: WebAssembly.Module.imports(module).map((i) => `${i.module}.${i.name}`) };
-}
-
-describe("#6956 — standalone direct eval without a runtime-eval provider", () => {
-  it("runtimeEvalProvider: false — zero imports, string sources throw EvalError", async () => {
-    const { module, imports } = await compileStandalone({ runtimeEvalProvider: false });
-    expect(imports).toEqual([]);
-    const instance = await WebAssembly.instantiate(module, {});
-    const ex = instance.exports as Record<string, (...args: unknown[]) => unknown>;
-    expect(ex.alive()).toBe(1);
-    expect(ex.jsNewForm()).toBe(1);
-    expect(ex.directForm()).toBe(1);
-    expect(ex.indirectForm()).toBe(1);
-    expect(ex.nonStringNumber()).toBe(42);
-    expect(ex.nonStringObject()).toBe(1);
-    expect(ex.noArgument()).toBe(1);
-    expect(ex.argsEvaluatedFirst()).toBe(1);
-    expect(ex.constantFolds()).toBe(2);
-  });
-
-  it("without the option the provider imports are still emitted (control)", async () => {
-    const { imports } = await compileStandalone({});
-    expect(imports).toContain("js2wasm:runtime-eval.__runtime_direct_eval");
-  });
+it("#6956 direct and indirect eval answer as in Node", async () => {
+  const { js2, node } = await allAnswers(SOURCE);
+  expect(js2).toEqual(node);
 });

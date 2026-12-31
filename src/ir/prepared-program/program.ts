@@ -2,21 +2,20 @@
 
 import type { IrBackendKind } from "../backend/legality.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
-import { freezePreparedIrValue, invalidPreparedData, preparedIrReadonlyMap } from "../program/data.js";
+import { freezePreparedIrValue, preparedIrReadonlyMap } from "../program/data.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 export {
   preparedIrReadonlyMap,
   preparedIrDataMismatch,
   freezePreparedIrValue,
+  isDeeplyFrozenPreparedIrValue,
   freezePreparedIrRuntimeValue,
 } from "../program/data.js";
 export { PreparedIrProgramInvariantError } from "../program/errors.js";
 export type { PreparedIrProgramInvariantCode } from "../program/errors.js";
 import type { ProgramAbiCallableSignature, ProgramAbiPlanEntry } from "./program-abi.js";
-import type { PreparedComponentAbiLookup } from "./prepared-component-dependencies.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import type { WasmModule } from "../types.js";
-import type { LinearOptions } from "../../codegen-linear/index.js";
 import type {
   PreparedIrProgramFailure,
   PreparedIrProgramRuntimeProjection,
@@ -50,12 +49,6 @@ export interface PreparedIrBackendOptions {
   /** Explicitly resolved by the caller; never read from the environment during emission. */
   readonly stringConcatEmptyIdentity?: boolean;
   readonly numberFormat?: Readonly<{ integerBeforeScratch: boolean }>;
-  readonly linear?: Readonly<
-    Pick<
-      LinearOptions,
-      "exposeArenaReset" | "allocationPolicy" | "externImports" | "importMemory" | "linkedHeap" | "heapAllocator"
-    >
-  >;
 }
 
 declare const acceptedPreparedIrProgramBrand: unique symbol;
@@ -79,21 +72,6 @@ export interface EmittedPreparedIrProgram {
 }
 
 export { locatedFailure, preparedIrProgramOwner, preparedIrProgramOwners } from "../program/owner.js";
-
-/** Reconstructed read surface over the one owned ABI entry vector. */
-export function preparedIrProgramAbiLookup(program: PreparedIrProgram): PreparedComponentAbiLookup {
-  const entries = Object.freeze(program.abi.entries.map(({ plan }) => plan));
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  if (byId.size !== entries.length) {
-    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "program ABI contains duplicate binding IDs");
-  }
-  return Object.freeze({
-    get: (id: IrBindingId) => byId.get(id),
-    entries: () => entries,
-    bindingIdsForStructuralReference: (key: string) =>
-      Object.freeze(entries.filter((entry) => entry.structuralReferenceKey === key).map((entry) => entry.id)),
-  });
-}
 
 export type PreparedIrCandidateRoute = "ir" | "direct" | "neither";
 export type PreparedIrEmitter = Exclude<PreparedIrCandidateRoute, "neither">;
@@ -400,155 +378,3 @@ export class PreparedIrEmissionTransaction {
 
 Object.freeze(PreparedIrEmissionTransaction.prototype);
 Object.freeze(PreparedIrEmissionTransaction);
-
-export interface PreparedIrCandidateProgramInput {
-  readonly abiEntries: readonly ProgramAbiPlanEntry[];
-  readonly units: ReadonlyMap<IrUnitId, PreparedIrUnitCandidate>;
-  readonly componentCandidates: readonly { readonly id: string; readonly unitIds: readonly IrUnitId[] }[];
-  readonly supportIntentCandidates: readonly Omit<PreparedIrSupportIntentCandidate, "evidenceStatus">[];
-  readonly allocationCandidates: readonly Omit<PreparedIrAllocationCandidate, "evidenceStatus">[];
-  readonly provenanceCandidates: readonly Omit<PreparedIrProvenanceCandidate, "evidenceStatus">[];
-}
-
-function ownCandidate<T>(value: T): T {
-  return freezePreparedIrValue(value) as T;
-}
-
-function expectedCandidateRoute(candidate: PreparedIrUnitCandidate): PreparedIrCandidateRoute {
-  switch (candidate.kind) {
-    case "ir-candidate":
-      return "ir";
-    case "direct-candidate":
-      return "direct";
-    case "invariant-candidate":
-      return "neither";
-    default:
-      return invalidPreparedData(
-        `candidate has unknown kind ${String((candidate as unknown as { kind?: unknown }).kind)}`,
-      );
-  }
-}
-
-/**
- * @internal Defensively owns every input. prepare.ts is the supported caller;
- * the output remains explicitly pending production reconciliation.
- */
-export function createPreparedIrCandidateProgram(input: PreparedIrCandidateProgramInput): PreparedIrCandidateProgram {
-  const ownedInput = ownCandidate(input);
-  const entries = Object.freeze(ownedInput.abiEntries.map((entry) => ownCandidate(entry)));
-  const entryMap = new Map(entries.map((entry) => [entry.id, entry]));
-  const abi: PreparedIrCandidateAbiSnapshot = Object.freeze({
-    planningSealed: true as const,
-    entries,
-    get: (id: IrBindingId) => entryMap.get(id),
-  });
-  const units = preparedIrReadonlyMap(
-    [...ownedInput.units].map(([unitId, candidate]) => {
-      const ownedCandidate = ownCandidate(candidate);
-      if (
-        ownedCandidate.unitId !== unitId ||
-        ownedCandidate.route !== expectedCandidateRoute(ownedCandidate) ||
-        ownedCandidate.evidenceStatus !== "unvalidated-candidate"
-      ) {
-        throw new PreparedIrProgramInvariantError(
-          "invalid-prepared-data",
-          `candidate ${unitId} has inconsistent identity, kind, route, or evidence status`,
-        );
-      }
-      return [unitId, ownedCandidate] as const;
-    }),
-  );
-  const irCandidates = preparedIrReadonlyMap(
-    [...units].filter((entry): entry is [IrUnitId, PreparedIrIrCandidate] => entry[1].kind === "ir-candidate"),
-  );
-  const directCandidates = preparedIrReadonlyMap(
-    [...units].filter((entry): entry is [IrUnitId, PreparedIrDirectCandidate] => entry[1].kind === "direct-candidate"),
-  );
-  const invariantCandidates = preparedIrReadonlyMap(
-    [...units].filter(
-      (entry): entry is [IrUnitId, PreparedIrInvariantCandidate] => entry[1].kind === "invariant-candidate",
-    ),
-  );
-  const componentCandidates = Object.freeze(
-    ownedInput.componentCandidates.map((component) => {
-      const unitIds = Object.freeze([...component.unitIds]);
-      const unknownUnitIds = unitIds.filter((unitId) => !units.has(unitId));
-      if (unknownUnitIds.length > 0) {
-        throw new PreparedIrProgramInvariantError(
-          "unknown-unit",
-          `component candidate ${component.id} includes unknown units: ${unknownUnitIds.join(", ")}`,
-        );
-      }
-      return Object.freeze({
-        id: component.id,
-        unitIds,
-        candidateRoutes: Object.freeze([...new Set(unitIds.map((unitId) => units.get(unitId)!.route))]),
-        evidenceStatus: "unvalidated-component-candidate" as const,
-      }) as PreparedIrComponentCandidate;
-    }),
-  );
-  const supportIntentCandidates = Object.freeze(
-    ownedInput.supportIntentCandidates.map((candidate) =>
-      ownCandidate({
-        key: candidate.key,
-        kind: candidate.kind,
-        ownerUnitId: candidate.ownerUnitId,
-        bindingId: candidate.bindingId,
-        detail: candidate.detail,
-        evidenceStatus: "unvalidated-candidate" as const,
-      }),
-    ),
-  );
-  const allocationCandidates = Object.freeze(
-    ownedInput.allocationCandidates.map((candidate) =>
-      ownCandidate({
-        key: candidate.key,
-        kind: candidate.kind,
-        ownerUnitId: candidate.ownerUnitId,
-        bindingId: candidate.bindingId,
-        ordinal: candidate.ordinal,
-        evidenceStatus: "unvalidated-candidate" as const,
-      }),
-    ),
-  );
-  const provenanceCandidates = Object.freeze(
-    ownedInput.provenanceCandidates.map((candidate) =>
-      ownCandidate({
-        artifactUnitId: candidate.artifactUnitId,
-        ownerUnitId: candidate.ownerUnitId,
-        role: candidate.role,
-        parentUnitId: candidate.parentUnitId,
-        ordinal: candidate.ordinal,
-        evidenceStatus: "unvalidated-candidate" as const,
-      }),
-    ),
-  );
-  let emissionStarted = false;
-  const program: PreparedIrCandidateProgram = Object.freeze({
-    abi,
-    units,
-    irCandidates,
-    directCandidates,
-    invariantCandidates,
-    componentCandidates,
-    supportIntentCandidates,
-    allocationCandidates,
-    provenanceCandidates,
-    reconciliation: "pending-production-wiring" as const,
-    sealed: true as const,
-    beginEmission(): PreparedIrEmissionTransaction {
-      if (program.invariantCandidates.size > 0) {
-        throw new PreparedIrProgramInvariantError(
-          "program-has-invariant-candidate",
-          `prepared program contains ${program.invariantCandidates.size} invariant candidate(s)`,
-        );
-      }
-      if (emissionStarted) {
-        throw new PreparedIrProgramInvariantError("emission-already-started", "prepared program emission is one-shot");
-      }
-      emissionStarted = true;
-      return PreparedIrEmissionTransaction.open(program, EMISSION_TRANSACTION_CAPABILITY);
-    },
-  });
-  return program;
-}

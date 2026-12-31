@@ -9,14 +9,14 @@ import { buildImports } from "../src/runtime.js";
 type Target = "gc" | "standalone";
 
 /** Runs `body` in an arrow and returns 1 when String(its value), or "RangeError" for a RangeError, equals `expected`. */
-async function matches(body: string, expected: string, target: Target, experimentalIR?: false): Promise<number> {
+async function matches(body: string, expected: string, target: Target): Promise<number> {
   const source = `export function main(): number {
     let actual: string;
     try { actual = String((() => { ${body} })()); }
     catch (e) { actual = e instanceof RangeError ? "RangeError" : "other"; }
     return actual === ${JSON.stringify(expected)} ? 1 : 0;
   }`;
-  const result = await compile(source, { fileName: "test.ts", target, experimentalIR });
+  const result = await compile(source, { fileName: "test.ts", target });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
   const built = buildImports(result.imports, {}, result.stringPool);
   const imports = target === "standalone" ? {} : { env: built.env, string_constants: built.string_constants };
@@ -41,12 +41,10 @@ const CASES: readonly (readonly [string, string])[] = [
 ];
 
 describe.each(["standalone"] as const)("#7442 — string builders past the length limit (%s)", (target) => {
-  for (const experimentalIR of [undefined, false] as const) {
-    const pipeline = experimentalIR === false ? "legacy" : "default";
-    for (const [body, expected] of CASES) {
-      it(`${pipeline}: ${body}`, async () => {
-        expect(await matches(body, expected, target, experimentalIR)).toBe(1);
-      });
-    }
+  const pipeline = "default";
+  for (const [body, expected] of CASES) {
+    it(`${pipeline}: ${body}`, async () => {
+      expect(await matches(body, expected, target)).toBe(1);
+    });
   }
 });

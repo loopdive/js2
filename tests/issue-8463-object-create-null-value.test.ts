@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8463 — the result of a directly lowered `Object.create(null)` is an ordinary object of the Prepared path wherever it
-// is used. The programs must not spell `constructor`, a computed member key other than a literal, or a pattern: each
-// revokes the direct lowering (#3518), and the program would take the working route.
+// #8463 — the result of `Object.create(null)` is an ordinary object of the Prepared path wherever it is used.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 

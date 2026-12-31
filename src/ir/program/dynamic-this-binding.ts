@@ -2,7 +2,9 @@
 /**
  * (#7354 C2, #7737) OrdinaryCallBindThis (§10.2.1.2) of a function that reads its own `this`. Strict code keeps the
  * receiver its caller installed. (#8829) Sloppy code tests once for an ordinary object, which binds as it is; every
- * other receiver is the shared function's (`objects/shared-functions.ts`), where the program shares any.
+ * other receiver is the shared function's (`objects/shared-functions.ts`), where the program shares any. (#10003) No kind
+ * is recorded for the result: the backend's fused reads and receiver views match only the guarded access of an unknown
+ * value, so the shorter access of a known object is slower.
  */
 import { IR_CLOSURE_RECEIVER } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -19,7 +21,6 @@ type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 export function dynamicCurrentThis(b: FunctionOperationBuilders, instr: CurrentThis): IrInstr[] {
   const result = instr.result!;
   if (instr.strict) return [closureCall(IR_CLOSURE_RECEIVER, [], result)];
-  b.kinds.learn(result, b.objects);
   const [receiver, ordinary] = [b.fresh(), b.fresh()];
   const other: Arm = b.program.sharedToPrimitive
     ? (r) => [sharedCall(instr, BIND_THIS_HELPER, [receiver], r, CARRIER)]

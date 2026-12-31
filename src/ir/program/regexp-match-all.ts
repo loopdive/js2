@@ -9,11 +9,11 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { getNamed } from "./dynamic-realm-calls.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, reachesSymbol, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { hasDefaultRegExpMatch, requireGlobal } from "./is-regexp.js";
 import { flagsString, setLastIndex } from "./regexp-global-match.js";
@@ -29,7 +29,7 @@ const matchAll =
   (b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, subject: IrValueId): Arm =>
   (result) => {
     const [ctor, flags, last, length, boxed] = Array.from({ length: 5 }, b.fresh);
-    const lastIndex = getNamed(b, regexp, "lastIndex", last);
+    const lastIndex = getNamedOf(b, regexp, "lastIndex", last);
     const iterate =
       (matcher: IrValueId): Arm =>
       (r) => [
@@ -43,7 +43,7 @@ const matchAll =
     return [
       ...speciesConstructor(b, instr, regexp, ctor, REGEXP_ID),
       ...flagsString(b, instr, regexp, flags),
-      ...overSpeciesCopy(b, instr, "RegExp.prototype[Symbol.matchAll]", ctor, [regexp, flags], iterate)(result),
+      ...overSpeciesCopy(b, instr, ctor, [regexp, flags], iterate)(result),
     ];
   };
 
@@ -63,7 +63,7 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     args: [regexp],
   } = call;
   if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_EXEC_RESULT)(result);
-  const replaceable = mayReplaceSymbolMethod(b.program.objects, "matchAll");
+  const replaceable = reachesSymbol(b.program.objects, "matchAll");
   const realmCreated: Arm = (r) => {
     const [subject, made] = [b.fresh(), b.fresh()];
     const outside = methodAbort(b, instr, METHOD)("with a pattern outside the run-time compiler");

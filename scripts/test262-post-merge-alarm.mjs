@@ -7,11 +7,10 @@
 //   pr-set --from <sha> --to <sha> --out <json>
 //       the PRs the first-parent commits from..to merged (a queue push or a
 //       merge group carries 2–5), as a JSON array
-//   alarm --report <edition-report.json> --lane legacy|ir|protected --prs <json> --run-url <url>
-//         --measured-on main|merge-group [--repeats-only] [--group-history <dir> --group-base <sha>]
+//   alarm --report <edition-report.json> --lane ir|protected --prs <json> --run-url <url>
+//         --measured-on main|merge-group [--group-history <dir> --group-base <sha>]
 //       label and comment on the PRs the report charges, once, and post one
-//       incident comment on the coordination PR; `--repeats-only` (the daily
-//       full run) raises confirmed repeated timeouts only
+//       incident comment on the coordination PR
 //
 // The report is untrusted: on merge_group the group's own scripts wrote it. So
 // before anything is posted, every row, status and sha is checked for shape,
@@ -21,8 +20,7 @@
 // checking that the run is this workflow's and measured a commit of main.
 //
 // Who is charged:
-//   - a new confirmed failure of a completed edition (legacy lane, push) or of a
-//     protected test (#8864, after the merge): the PRs since the last measurement — `post-merge-regression` when there is one, all of them
+//   - a new confirmed failure of a protected test (#8864, after the merge): the PRs since the last measurement — `post-merge-regression` when there is one, all of them
 //     `post-merge-regression-unattributed` when there are several (no bisect in
 //     phase 1);
 //   - a confirmed repeated timeout (either lane): the PRs where the timeout
@@ -38,7 +36,7 @@ import { fileURLToPath } from "node:url";
 
 import { prNumbersFromCommitSubjects } from "./auto-park-merge-group-failure.mjs";
 import { COORDINATION_PR } from "./lib/coordination-pr.mjs";
-import { COMPLETED_RULE_SHA, readWatch } from "./lib/test262-timeout-watch.mjs";
+import { EVER_GREEN_RULE_SHA, readWatch } from "./lib/test262-timeout-watch.mjs";
 
 // Same default as auto-park; CI sets GH_REPO.
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
@@ -53,14 +51,13 @@ const WORKFLOW_PATHS = [".github/workflows/test262-sharded.yml", ".github/workfl
 const BASELINE_ARTIFACTS = [
   "test262-ir-standalone-edition-measurement",
   "test262-ir-standalone-measurement",
-  "test262-legacy-completed-measurement",
   "test262-ir-standalone-protected-measurement",
 ];
 /**
  * What each lane's new failures are. `ir` has none: the merge queue gates them,
  * so that lane raises confirmed repeats only.
  */
-const FAILURES = { legacy: "completed-edition", ir: undefined, protected: "protected" };
+const FAILURES = { ir: undefined, protected: "protected" };
 
 const FILE_SHAPE = /^test\/[\w./+-]+\.js$/;
 const SHA_SHAPE = /^[0-9a-f]{40}$/;
@@ -124,7 +121,7 @@ export function sanitizeReport(report, currentPrs, allowed, trustedWatch) {
   const sha = report.sourceSha;
   const clean = {
     sourceSha: SHA_SHAPE.test(sha) ? sha : "(unrecognised sha)",
-    baseline: { sha: report.baseline?.sha === COMPLETED_RULE_SHA ? COMPLETED_RULE_SHA : report.baseline?.sha },
+    baseline: { sha: report.baseline?.sha === EVER_GREEN_RULE_SHA ? EVER_GREEN_RULE_SHA : report.baseline?.sha },
     diff: { regressions, confirmedRepeats },
   };
   return { report: clean, currentPrs: keepPrs(currentPrs, "current PR set"), dropped };
@@ -134,16 +131,13 @@ export function sanitizeReport(report, currentPrs, allowed, trustedWatch) {
  * The incidents a report raises, each with the PRs it charges and the rows.
  * Pure, so the attribution rules are tested without GitHub.
  */
-export function incidents(report, lane, currentPrs, { repeatsOnly = false } = {}) {
+export function incidents(report, lane, currentPrs) {
   const out = [];
   const regressions = report.diff?.regressions ?? [];
-  // A full (daily) run's new failures span a day of merges: its summary names
-  // that commit range instead. Only its confirmed repeats have a known origin.
-  // With no earlier measurement (the first push, an expired artifact, an engine
-  // switch) the failures may predate every PR in range: noted, never charged.
-  if (FAILURES[lane] && !repeatsOnly && regressions.length > 0)
+  // With no earlier measurement (the first push, an expired artifact) the failures may predate every PR in range: noted, never charged.
+  if (FAILURES[lane] && regressions.length > 0)
     out.push(
-      report.baseline?.sha === COMPLETED_RULE_SHA
+      report.baseline?.sha === EVER_GREEN_RULE_SHA
         ? { kind: "noBaseline", prs: [], suspects: [], rows: regressions }
         : { kind: "regression", prs: currentPrs, suspects: [], rows: regressions },
     );
@@ -298,7 +292,7 @@ function cmdAlarm(args) {
     watch,
   );
   for (const why of dropped) console.log(`::warning::post-merge alarm dropped ${why}`);
-  const found = incidents(report, lane, currentPrs, { repeatsOnly: args.includes("--repeats-only") });
+  const found = incidents(report, lane, currentPrs);
   if (found.length === 0) {
     console.log("post-merge alarm: nothing to raise");
     return;

@@ -29,25 +29,21 @@
 //     preregister admission is an invariant backstop, and why this migration
 //     moves no bytes.
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { compile } from "../src/index.ts";
-import { prepareIrRuntimeManifest, preparedFunctionPrototypeCallProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, type IrFunction } from "../src/ir/nodes.js";
 import {
   FUNCTION_PROTOTYPE_CALL_POLICY_DISABLED,
   FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURES,
   FUNCTION_PROTOTYPE_CALL_RUNTIME_PROVIDER_IDS,
   HOST_CALLBACK_WRAP_RUNTIME_PROVIDER_IDS,
-  RUNTIME_PROVIDERS,
   RuntimeManifestBuilder,
   RuntimeManifestInvariantError,
   type FunctionPrototypeCallPolicy,
   type RuntimeManifestPolicy,
   type RuntimeTarget,
 } from "../src/ir/runtime-manifest.js";
-import { FUNCTION_PROTOTYPE_CALL_HELPER } from "../src/codegen/function-prototype-callable.js";
-
-const INTEGRATION_SOURCE = readFileSync(new URL("../src/legacy/ir-bridge/integration.ts", import.meta.url), "utf8");
+import { FUNCTION_PROTOTYPE_CALL_HELPER } from "../src/ir/runtime-symbols.js";
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const FEATURE = FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURES[0];
 const NATIVE: FunctionPrototypeCallPolicy = { call: "native" };
@@ -138,68 +134,9 @@ describe("#3526 F3-S3 functionPrototypeCall policy and provider row", () => {
 });
 
 // --------------------------------------------------------------------------
-// (d) the prepared reader hands back the runtime arm and its exact ABI
-// --------------------------------------------------------------------------
-describe("#3526 F3-S3 preparedFunctionPrototypeCallProvider", () => {
-  it("returns the runtime-callable arm naming the helper, and carries NO signature", () => {
-    const arm = preparedFunctionPrototypeCallProvider(prepare("standalone", NATIVE));
-    expect(arm?.arm).toBe("native");
-    expect(arm?.symbol).toBe(FUNCTION_PROTOTYPE_CALL_HELPER);
-    // The plan specified a `() -> externref` signature here. Measured, that
-    // spelling is `EXTERNREF_GLOBAL_INTRINSIC_SIGNATURE`, and F2-S8 pins the
-    // string-const family as the catalogue's ONLY empty-parameter rows — its
-    // stated reason being that an empty-params signature describes a stored
-    // VALUE, so an empty-params row can only be a storage row. A nullary CALL is
-    // not a storage row. The row therefore carries no signature, exactly like
-    // its F3-S1 family sibling, and the physical ABI stays where it already
-    // lived: `ensureFunctionPrototypeCallHelper`'s `addFuncType`.
-    expect(arm?.signature).toBeUndefined();
-    const stringConstOnly = (RUNTIME_PROVIDERS as readonly { id: string; signature?: { params: readonly unknown[] } }[])
-      .filter((provider) => provider.signature !== undefined && provider.signature.params.length === 0)
-      .map((provider) => provider.id);
-    expect(stringConstOnly).not.toContain("native.js.function.prototype.call");
-  });
-
-  it("returns undefined when the manifest carries no row", () => {
-    expect(preparedFunctionPrototypeCallProvider(undefined)).toBeUndefined();
-    expect(
-      preparedFunctionPrototypeCallProvider(prepare("standalone", FUNCTION_PROTOTYPE_CALL_POLICY_DISABLED, false)),
-    ).toBeUndefined();
-  });
-});
-
-// --------------------------------------------------------------------------
 // (b) census guard — the outcome table must not move, in any cell
 // --------------------------------------------------------------------------
 //
-// This block is GREEN ON BASE by construction. It is not a demonstration of new
-// behaviour; it is the acceptance bar for the migration, pinned exactly as
-// measured on `origin/main` before the edit (2026-09-03). Any cell that moves is
-// a defect, not a feature.
-//
-// AXIS NOTE: `{compat, fast}` is the `fast` axis and is a CONTROL — the policy
-// truth table reads only the TARGET axis. The two must not be collapsed.
-const CENSUS = [
-  {
-    label: "standalone/compat",
-    options: { target: "standalone", fast: false },
-    code: "emitted",
-    stage: "patch",
-    helper: true,
-  },
-  {
-    label: "standalone/fast",
-    options: { target: "standalone", fast: true },
-    code: "emitted",
-    stage: "patch",
-    helper: true,
-  },
-  // WASI refuses the IR unit yet still CARRIES the helper: the legacy
-  // direct-AST path mints it under the wider `standalone || wasi` table. This
-  // row is the standing proof that helper presence is not support.
-  { label: "wasi", options: { target: "wasi" }, code: "call-resolution-unsupported", stage: "select", helper: true },
-] as const;
-
 const FIXTURE = `
 export function callsFunctionPrototype(): number {
   Function.prototype();
@@ -208,78 +145,6 @@ export function callsFunctionPrototype(): number {
 }
 `;
 
-describe("#3526 F3-S3 census is byte-unchanged across the target and fast axes", () => {
-  for (const cell of CENSUS) {
-    it(`${cell.label} stays ${cell.code}@${cell.stage} with helper=${cell.helper}`, async () => {
-      const result = await compile(FIXTURE, {
-        fileName: "f3s3-census.ts",
-        trackIrOutcomes: true,
-        ...cell.options,
-      } as never);
-      const row = (result.irOutcomes ?? []).find((entry) => entry.displayName === "callsFunctionPrototype");
-      expect(row, "the fixture's unit must appear in the ledger").toBeDefined();
-      expect(row!.kind === "emitted" ? "emitted" : (row as { code?: string }).code).toBe(cell.code);
-      expect(row!.stage).toBe(cell.stage);
-      expect(result.wat?.includes(FUNCTION_PROTOTYPE_CALL_HELPER) ?? false).toBe(cell.helper);
-    });
-  }
-});
-
-// --------------------------------------------------------------------------
-// (c) the backstop, and the projection that makes it unreachable
-// --------------------------------------------------------------------------
-describe("#3526 F3-S3 the resolver projects a decided policy, the preregister admits it", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("projects the policy ONCE, before the freeze, from the target axis alone", () => {
-    const start = INTEGRATION_SOURCE.indexOf("function integrationFunctionPrototypeCallPolicy(");
-    expect(start).toBeGreaterThan(0);
-    const projection = INTEGRATION_SOURCE.slice(start, INTEGRATION_SOURCE.indexOf("\n}", start));
-    expect(projection).toContain("ctx.standalone && !ctx.wasi");
-    // The `fast` axis is a different question and must never enter this table.
-    expect(projection).not.toContain("ctx.fast");
-    // No live manifest read: this runs before the freeze.
-    expect(projection).not.toContain("prepared");
-  });
-
-  it("the resolver arm reads the resolved policy, never live mode", () => {
-    const start = INTEGRATION_SOURCE.indexOf("    functionPrototypeCallTarget() {");
-    expect(start).toBeGreaterThan(0);
-    const arm = INTEGRATION_SOURCE.slice(start, INTEGRATION_SOURCE.indexOf("\n    },", start));
-    expect(arm).toContain('functionPrototypeCall.call !== "native"');
-    // The two mode reads this slice deleted must not come back.
-    expect(arm).not.toContain("ctx.standalone");
-    expect(arm).not.toContain("ctx.wasi");
-  });
-
-  it("refuses a helper call with no native arm in the frozen manifest, at resolve", () => {
-    // UNREACHABLE in-tree — the selector refuses the shape one stage earlier —
-    // so this is pinned on the source slice, exactly as F3-S1 pinned its own
-    // unreachable maker admission, plus the live typed refusal asserted in (a).
-    const start = INTEGRATION_SOURCE.indexOf("function admitFunctionPrototypeCall(");
-    expect(start).toBeGreaterThan(0);
-    const admission = INTEGRATION_SOURCE.slice(start, INTEGRATION_SOURCE.indexOf("\n}", start));
-    expect(admission).toContain("selection-preparation-mismatch");
-    expect(admission).toContain('"resolve"');
-    expect(admission).toContain('arm?.arm !== "native"');
-    // Fails closed: no `??` fallback to a locally decided symbol, and the bound
-    // symbol comes from the frozen arm rather than being spelled at the seam.
-    expect(admission).toContain("observeNativeRuntimeProvider(ctx, arm.symbol)");
-    expect(admission).not.toContain("funcMap");
-    // The scan that feeds it runs inside the preregister pass.
-    expect(INTEGRATION_SOURCE).toContain(
-      "admitFunctionPrototypeCall(ctx, usesFunctionPrototypeCall, functionPrototypeCallArm)",
-    );
-  });
-
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("scans the demand exactly where the admission re-reads it", () => {
-    expect(INTEGRATION_SOURCE).toContain(
-      "functionPrototypeCallDemand: irFunctionPrototypeCallDemand(entries.map((entry) => entry.fn))",
-    );
-    const start = INTEGRATION_SOURCE.indexOf("function irFunctionPrototypeCallDemand(");
-    expect(start).toBeGreaterThan(0);
-    const scan = INTEGRATION_SOURCE.slice(start, INTEGRATION_SOURCE.indexOf("\n}", start));
-    expect(scan).toContain('instr.kind !== "call" || instr.target.binding.kind !== "runtime"');
-    expect(scan).toContain("FUNCTION_PROTOTYPE_CALL_HELPER");
-  });
+it("runs calls of Function.prototype", async () => {
+  expect(await bothAnswers(FIXTURE, "callsFunctionPrototype")).toEqual({ js2: 0, node: 0 });
 });

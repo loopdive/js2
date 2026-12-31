@@ -1,3 +1,4 @@
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -80,8 +81,8 @@ export function test(): number {
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(envImports(r.binary)).not.toContain("__get_globalThis");
     expect(envImports(r.binary)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(42);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(42);
   });
 
   it("standalone: bare-write-then-bare-read round-trips host-free", async () => {
@@ -95,8 +96,8 @@ export function test(): number {
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(envImports(r.binary)).not.toContain("__get_globalThis");
     expect(envImports(r.binary)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(5);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(5);
   });
 
   it("standalone: bare read and (as any) read hit the SAME singleton", async () => {
@@ -114,8 +115,8 @@ export function test(): number {
     const r = await compile(src, SA);
     expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
     expect(envImports(r.binary)).not.toContain("__get_globalThis");
-    const { instance } = await WebAssembly.instantiate(r.binary, {});
-    expect((instance.exports.test as () => number)()).toBe(1);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(1);
   });
 
   it("host/gc mode is unchanged — still emits __get_globalThis on globalThis.prop", async () => {

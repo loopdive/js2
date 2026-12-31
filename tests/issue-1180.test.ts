@@ -23,6 +23,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 interface CompileResultMinimal {
   success: boolean;
@@ -41,7 +42,7 @@ function envImports(result: CompileResultMinimal): string[] {
 
 async function instantiateNoImports(binary: Uint8Array): Promise<WebAssembly.Instance> {
   const m = await WebAssembly.compile(binary);
-  return await WebAssembly.instantiate(m, {});
+  return await instantiateOnWasi(m);
 }
 
 describe("#1180 — boxing helpers do not leak as env::* imports under --target wasi", () => {

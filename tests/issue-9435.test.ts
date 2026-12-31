@@ -42,9 +42,10 @@ describe("rows of the website", () => {
     { program: "d", build: "WasmGC", warm: 2, cold: 0.6 },
   ];
 
-  it("lists each program near V8 once, with its fastest build", () => {
+  it("lists the programs that a build brings near V8, each with all its builds", () => {
     expect(nearV8(rows).map(({ program, build }) => [program, build])).toEqual([
       ["d", "WasmGC"],
+      ["a", "WasmGC"],
       ["a", "Linear memory"],
     ]);
   });
@@ -52,7 +53,7 @@ describe("rows of the website", () => {
   it("takes medians per build over the programs that ran", () => {
     expect(medians(rows)).toEqual([
       { program: "Median of 3 programs", build: "WasmGC", warm: 0.4, cold: 0.2 },
-      { program: "Median of 1 programs", build: "Linear memory", warm: 0.5, cold: null },
+      { program: "One program", build: "Linear memory", warm: 0.5, cold: null },
     ]);
   });
 

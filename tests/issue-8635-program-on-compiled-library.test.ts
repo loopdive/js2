@@ -8,20 +8,27 @@ import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-lib
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
+import { decodeModule } from "../src/native/decode-module.js";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { linearResult } from "../src/test262/test262-prepared-entry.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
+import { yieldToRpc } from "./helpers/yield-to-rpc.js";
 
-async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
-  const result = await compileOnLibrary(source, library);
+afterEach(yieldToRpc);
+
+const FOR_LINEAR_MEMORY = { target: "linear", backend: "linear" } as const;
+
+async function moduleOf(source: string, library?: CompiledLibrary, options = {}): Promise<Uint8Array> {
+  const result = await compileOnLibrary(source, library, options);
   const failure = result.errors.find(({ severity }) => severity === "error");
   if (!result.success) throw new Error(`refused: ${failure?.message}`);
   return result.binary;
 }
 
-async function outcome(source: string, library?: CompiledLibrary): Promise<"passes" | "throws"> {
-  const module = new WebAssembly.Module((await moduleOf(source, library)) as BufferSource);
+async function outcome(source: string, library?: CompiledLibrary, options = {}): Promise<"passes" | "throws"> {
+  const module = new WebAssembly.Module((await moduleOf(source, library, options)) as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   try {
     new WebAssembly.Instance(module, {});
@@ -50,6 +57,7 @@ const LIBRARY = `
     Bad,
     error: new Bad("bad"),
     fail() { throw new Bad("bad") },
+    prepare(f) { Error.prepareStackTrace = f },
     make: (C, x) => new C(x),
     get seven() { return 7 },
     get shared() { return shared },
@@ -57,6 +65,7 @@ const LIBRARY = `
     symbol: Symbol("s"),
     text: "shared",
     record: () => ({ a: 1, "b c": [1, 2] }),
+    parse: (text) => JSON.parse(text),
   };
 `;
 
@@ -69,6 +78,7 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.call((a) => a + 1, 2)", "3"],
   ["L.caught(() => { throw new TypeError('mine') })", "'caught mine'"],
   ["(() => { try { L.fail() } catch (e) { return e.message } })()", "'bad'"],
+  ["L.caught(17)", "'caught called value is not a function'"],
   ["L.seven", "7"],
   ["L.expression.test('aaa') && !/b+/.test('aaa') && /b+/.test('bbb')", "true"],
   // Its table is so long that a function makes it at its first read (#8969).
@@ -88,6 +98,11 @@ const CASES: readonly (readonly [string, string])[] = [
   [`/${"abcdefghij".repeat(280)}/.test("${"abcdefghij".repeat(281)}")`, "true"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
+  // (#9724) One helper joins each number of texts from three to eight, and this library itself joins at most five.
+  ...[3, 4, 5, 6, 7, 8].map((count): readonly [string, string] => [
+    `(() => { const t = String(L.text); return (${Array(count).fill("t").join(" + ")}).length })()`,
+    String(6 * count),
+  ]),
   ["unread + globalThis.unread + typeof unread", "'14number'"],
   // What the library changed of a built-in, by each route that takes the built-in where nothing changes it.
   ["' x '.trim() + 'abc'.charCodeAt(0)", "'trimmedc'"],
@@ -96,6 +111,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["Object.create(null).made", "'library'"],
   ["(5n).own + Symbol('k').toString()", "'bigsymbol'"],
   ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
+  // (#9623) The library's parser starts with the names of the program, which the library's module does not hold.
+  [`(() => { const o = L.parse('{"mine":1,"shared":2,"\\\\u006dine":3}'); return o.mine + o.shared })()`, "5"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;
@@ -113,11 +130,9 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   let library: CompiledLibrary;
   beforeAll(async () => {
     setPreparedValidation(false);
-    stored = await storedLibrary(LIBRARY);
+    stored = await storedLibrary(LIBRARY, "js", { besideLinear: true });
     library = decodeLibrary(stored);
   }, 600_000);
-  // A compile does not yield, and vitest gives up on a worker it does not hear from.
-  afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
   it("gives the result of both texts compiled together", async () => {
     expect(await outcome(LIBRARY + RIGHT)).toBe("passes");
@@ -126,6 +141,47 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
 
   it("fails where one expectation is wrong", async () => {
     expect(await outcome(WRONG, library)).toBe("throws");
+  });
+
+  it("gives the same result in linear memory (#9840)", async () => {
+    expect(await outcome(RIGHT, library, FOR_LINEAR_MEMORY)).toBe("passes");
+    expect(await outcome(WRONG, library, FOR_LINEAR_MEMORY)).toBe("throws");
+  });
+
+  it("leaves the library its table slots in linear memory (#10160)", async () => {
+    const tableOf = async (closures: number) => {
+      const source = Array.from({ length: closures }, (_, i) => `var f${i} = (a) => a + ${i}; f${i}(1);`).join("\n");
+      return decodeModule(await moduleOf(source, library, FOR_LINEAR_MEMORY)).tables;
+    };
+    expect(await tableOf(1)).toEqual(await tableOf(20));
+  });
+
+  it("gives linear memory the same program after others as alone (#10183)", async () => {
+    const strict = "function down(n) { 'use strict'; return n ? L.call(down, n - 1) : 0 } if (down(9)) throw down;";
+    const named = "function __call_fn_method_1__tail(a) { return a } __call_fn_method_1__tail(1);";
+    const sources = [
+      "throw 1;",
+      program("L.record();"),
+      program(strict),
+      program("L.record().a = {};"),
+      named,
+      "throw 1;",
+    ];
+    for (const source of sources)
+      expect(await moduleOf(source, library, FOR_LINEAR_MEMORY)).toEqual(
+        await moduleOf(source, decodeLibrary(stored), FOR_LINEAR_MEMORY),
+      );
+  });
+
+  it("is lowered for linear memory beside WasmGC, on a library that has the bodies (#9840)", async () => {
+    const grows = 'var text = ""; for (var i = 0; i < 99; i++) text += "part" + i; if (text.length < 99) throw text;';
+    const both = await compileOnLibrary(grows, library, { besideLinear: true });
+    expect(both.binary).toEqual(await moduleOf(grows, library));
+    expect(linearResult(both)?.binary).toEqual(await moduleOf(grows, library, FOR_LINEAR_MEMORY));
+    expect(await outcome(grows, library, FOR_LINEAR_MEMORY)).toBe("passes");
+    const withoutBodies = { ...library, bodies: undefined };
+    expect(linearResult(await compileOnLibrary(grows, withoutBodies, { besideLinear: true }))).toBeUndefined();
+    await expect(moduleOf(grows, withoutBodies, FOR_LINEAR_MEMORY)).rejects.toThrow("for WasmGC only");
   });
 
   it("carries a program without a statement, a value or a use of the library", async () => {
@@ -169,6 +225,13 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     ["the library's names", "if (this.shared !== 1) throw 1; shared = 2; if (Math.L.shared !== 2) throw 2;", "passes"],
   ] as const)("reads %s off the global object", async (_, source, expected) => {
     expect(await outcome(source, library)).toBe(expected);
+  });
+
+  // V8's hook is in the body that answers an unheld key and in the one that reads `stack`.
+  it("shares V8's hook for `stack`, whichever of the two names it", async () => {
+    const reads = 'if (new Error("a").stack !== "Ha" || Math.L.make(Error, "b").stack !== "Hb") throw 1;';
+    expect(await outcome(`Math.L.prepare((error) => "H" + error.message); ${reads}`, library)).toBe("passes");
+    expect(await outcome(`Error.prepareStackTrace = (error) => "H" + error.message; ${reads}`, library)).toBe("passes");
   });
 
   it("constructs in the library what only the program names", async () => {

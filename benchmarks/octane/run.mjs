@@ -8,14 +8,14 @@
 // is a row, never an omission.
 //
 //   pnpm run benchmark:octane:fetch
-//   pnpm run benchmark:octane [-- --only richards,deltablue] [--lanes node,gc]
+//   pnpm run benchmark:octane [-- --only richards,deltablue] [--lanes node,ir]
 //                             [--reps N] [--timeout SEC] [--run-timeout SEC]
 //                             [--out path] [--tamper]
 //
 // --reps     fixed reps for every lane (default: calibrated on node so one
 //            octane_run(reps) call takes ≥ 50 ms, then the SAME reps on all lanes)
 // --timeout      compile + instantiate budget per row, seconds (default 900 —
-//                box2d standalone compiles for ~4.5 min on a loaded 4-vCPU box)
+//                mandreel compiles for minutes)
 // --run-timeout  budget for the measured run once the worker reports READY
 //                (default 180; a lane that cannot finish node-calibrated reps
 //                in that time is a `skipped: timeout (run)` row, with its
@@ -34,8 +34,14 @@ import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ALL_LANES = ["node", "gc", "standalone", "ir", "linear", "porffor"];
-const JS2_LANES = new Set(["gc", "standalone", "ir", "linear"]);
+const WORKERS = {
+  node: { script: "worker-node.mjs", nodeArgs: [] },
+  ir: { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
+  "ir-linear": { script: "worker-js2.mjs", nodeArgs: ["--max-old-space-size=8192", "--import", "tsx"] },
+  native: { script: "worker-native.mjs", nodeArgs: ["--import", "tsx"] },
+  porffor: { script: "worker-porffor.mjs", nodeArgs: [] },
+};
+const ALL_LANES = Object.keys(WORKERS);
 
 function parseArgs(argv) {
   const get = (name) => {
@@ -61,11 +67,11 @@ function parseArgs(argv) {
 }
 
 /** Spawn one worker; resolve to its row (or a synthesized failure row). */
-function runWorker(bench, lane, opts, reps) {
-  const script = JS2_LANES.has(lane) ? "worker-js2.mjs" : `worker-${lane}.mjs`;
-  const nodeArgs = JS2_LANES.has(lane) ? ["--max-old-space-size=8192", "--import", "tsx"] : [];
+function runWorker(bench, lane, opts, reps, wasm) {
+  const { script, nodeArgs } = WORKERS[lane];
   const workerArgs = ["--bench", bench, "--lane", lane, "--reps", reps == null ? "auto" : String(reps)];
   if (opts.tamper) workerArgs.push("--tamper");
+  if (wasm) workerArgs.push("--wasm", wasm);
   const t0 = Date.now();
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...nodeArgs, join(HERE, script), ...workerArgs], {
@@ -113,12 +119,12 @@ function runWorker(bench, lane, opts, reps) {
   });
 }
 
-/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the `.wasm` are on disk. */
+/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the build are on disk. */
 async function addColdTimes(bench, nodeRow, row) {
-  if (!isPass(nodeRow) || !isPass(row) || !row.wasm) return;
+  if (!isPass(nodeRow) || !isPass(row) || !(row.wasm || row.program)) return;
   const lanes = [
     { kind: "js", file: nodeRow.driver },
-    { kind: "wasm", file: row.wasm },
+    row.program ? { kind: "native", file: row.program } : { kind: "wasm", file: row.wasm },
   ];
   try {
     const call = { entry: "octane_run", args: [MANIFEST.benchmarks[bench].minReps] };
@@ -217,13 +223,17 @@ const rows = [];
 for (const bench of benches) {
   let reps = opts.reps;
   let nodeRow;
+  let linearRow;
   for (const lane of opts.lanes) {
     let row;
     if (opts.tamper && !MANIFEST.benchmarks[bench].tamper) {
       row = { bench, lane, status: "skipped", reason: "no tamper snippet for this bench (--tamper)" };
+    } else if (lane === "native" && !isPass(linearRow)) {
+      const reason = linearRow?.error ?? linearRow?.reason ?? "the lane ir-linear did not run";
+      row = { bench, lane, status: "skipped", reason };
     } else {
       process.stderr.write(`[octane] ${bench} / ${lane} (reps ${reps ?? "auto"}) ... `);
-      row = await runWorker(bench, lane, opts, reps);
+      row = await runWorker(bench, lane, opts, reps, lane === "native" ? linearRow.emitted : undefined);
       process.stderr.write(`${row.status}${row.error ? ` — ${String(row.error).slice(0, 120)}` : ""}\n`);
     }
     if (lane === "node") {
@@ -231,6 +241,7 @@ for (const bench of benches) {
       // The node row fixes the reps every other lane runs (identical work).
       if (isPass(row)) reps ??= row.reps;
     }
+    if (lane === "ir-linear") linearRow = row;
     await addColdTimes(bench, nodeRow, row);
     rows.push(row);
   }
@@ -247,9 +258,9 @@ const report = {
   machine: machineInfo(),
   lanes: {
     node: { engine: `node ${process.version}`, how: "driver as a plain script in a fresh node process" },
-    gc: { js2: pkg.version, options: "compile(src, { allowJs, skipSemanticDiagnostics, validate:false })" },
-    standalone: { js2: pkg.version, options: "+ target: standalone (zero imports asserted)" },
-    linear: { js2: pkg.version, options: "+ target: linear" },
+    ir: { js2: pkg.version, options: "target: standalone, wasm-opt -O3 (zero imports asserted)" },
+    "ir-linear": { js2: pkg.version, options: "target: linear, LLVM -O2, then wasm-opt -O3 (zero imports asserted)" },
+    native: { js2: pkg.version, options: "the module of ir-linear as an executable (LLVM, -O3)" },
     porffor: porfforAvailable
       ? { available: true, dir: porfforDir }
       : { available: false, reason: `porffor not installed (no ${join(porfforDir, "porf")})` },
@@ -268,7 +279,7 @@ const report = {
       "N=5 timed calls instead of one window",
       "multi-benchmark suites (crypto, earley-boyer) score from the arithmetic mean µs over both parts, Octane uses the geomean",
       "latency sub-scores (splay) not measured",
-      "js2 lanes are timed from the host around the exported call",
+      "the js2 lanes are timed from the host around the exported call",
     ],
     timeoutSec: opts.timeoutSec,
     runTimeoutSec: opts.runTimeoutSec,

@@ -8,6 +8,8 @@ import {
   type TruthinessProfileSite,
   type TruthinessProfile,
 } from "../src/backend/wasmgc/program/truthiness-profile.js";
+import { compilePreparedBenchmark, compileSharedBenchmark } from "../src/benchmarks/prepared-compile.js";
+import { decodeTruthinessSite, recordTruthinessProfile } from "./dogfood/wasmgc-truthiness.js";
 import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { keepStartCode } from "./helpers/dynamic-locals.js";
@@ -69,13 +71,9 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
     (fn, i) => fn.startsWith("$__truth_pgo_") && new RegExp(`call ${i}\\s*$`, "m").test(inspect),
   );
   expect(siteIndex).toBeGreaterThanOrEqual(0);
-  const hex = functions[siteIndex]!.match(/^\$__truth_pgo_([a-f0-9]+)/)![1]!;
-  const [sourceId, sourceSha256, unitId, value] = JSON.parse(Buffer.from(hex, "hex").toString("utf8")) as [
-    TruthinessProfileSite["sourceId"],
-    TruthinessProfileSite["sourceSha256"],
-    TruthinessProfileSite["unitId"],
-    number,
-  ];
+  const { sourceId, sourceSha256, unitId, value } = decodeTruthinessSite(
+    functions[siteIndex]!.slice(1).split(/\s/, 1)[0]!,
+  );
   expect(sourceId).toMatch(/^ir-source:v1:/);
   expect(sourceSha256).toMatch(/^[a-f0-9]{64}$/);
   expect(unitId).toMatch(/^ir-unit:v1:/);
@@ -128,6 +126,23 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   expect(stale.binary).toEqual(baseline.binary);
   const inspectBody = (result: typeof hot) =>
     result.wat!.split(/^ {2}\(func /m).find((fn) => fn.startsWith("$inspect "))!;
+  const counts = { samples: 100, booleanSamples: 0, ordinarySamples: 35, anyValueSamples: 65 };
+  const mixed = await use(sourceSha256, counts);
+  expect((await use("0".repeat(64), counts)).binary).toEqual(baseline.binary);
+  const reversed = await use(sourceSha256, {
+    samples: 100,
+    booleanSamples: 0,
+    ordinarySamples: 68,
+    anyValueSamples: 30,
+  });
+  const anyOnly = await use(sourceSha256, { samples: 100, booleanSamples: 0, anyValueSamples: 99 });
+  for (const result of [mixed, reversed, anyOnly]) {
+    const body = inspectBody(result);
+    expect(body.match(/ref.test/g)).toHaveLength(result === anyOnly ? 1 : 2);
+    expect(body).toContain("i32.gt_u");
+    expect(body).toContain("struct.get");
+    expect(body).toContain("call " + fallback);
+  }
   const ordinaryBody = inspectBody(ordinary);
   const integerBody = inspectBody(integers);
   expect(ordinaryBody.match(/ref.test/g)).toHaveLength(1);
@@ -135,7 +150,7 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   expect(integerBody.match(/ref.test/g)).toHaveLength(1);
   expect(integerBody).toContain("i31.get_s");
   for (const body of [ordinaryBody, integerBody]) expect(body).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
-  for (const result of [baseline, mapped, hot, ordinary, integers]) {
+  for (const result of [baseline, mapped, hot, ordinary, integers, mixed, reversed, anyOnly]) {
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
@@ -145,6 +160,79 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
     ]);
   }
 }, 60_000);
+
+it.each(["direct", "single"] as const)(
+  "trains %s warm probes and still handles unseen values",
+  async (form) => {
+    // A direct indexed read can split the null and data arms into different profile sites.
+    const subject = `
+    const list: any[] = [true, null, {}, 0, "", 2.5];
+    ${
+      form === "direct"
+        ? "export function probe(row: number): number { return list[row] ? 1 : 0; }"
+        : `
+      function inspect(value: any): number { return value ? 1 : 0; }
+      export function probe(row: number): number { return inspect(list[row]); }
+    `
+    }
+  `;
+    const program = { files: { "main.ts": subject }, entry: "main.ts" };
+    const mapping = { target: "standalone", truthinessProfiling: { mode: "map" } } as const;
+    expect(await compilePreparedBenchmark(program, { ...mapping, optimizeLevel: 3 })).toMatchObject({
+      ok: false,
+      stage: "refused",
+    });
+    expect(await compilePreparedBenchmark(program, { ...mapping, usesPage: true })).toMatchObject({
+      ok: false,
+      stage: "refused",
+    });
+    const map = await compilePreparedBenchmark(program, mapping);
+    if (!map.ok) throw new Error(JSON.stringify(map));
+    const run = (rows: number[]) => {
+      let cold = true;
+      return (e: WebAssembly.Exports) => {
+        for (const row of cold ? [4, 5] : rows) (e.probe as CallableFunction)(row);
+        cold = false;
+      };
+    };
+    const train = (...rows: number[][]) => recordTruthinessProfile(map.binary, rows.map(run), "start");
+    const mixed = train([0, 1, 1, 2], [2, 2, 3, 3, 3, 3, 4, 5]);
+    // Count every warm row exactly once, including null on its own branch.
+    const counts = mixed.sites.map(({ samples, booleanSamples, nullSamples, ordinarySamples, i31Samples }) => [
+      samples,
+      booleanSamples,
+      nullSamples,
+      ordinarySamples,
+      i31Samples,
+    ]);
+    if (form === "single" || counts.length === 1) expect(counts).toEqual([[12, 1, 2, 3, 4]]);
+    else
+      expect(counts.sort((a, b) => a[0]! - b[0]!)).toEqual([
+        [2, 0, 2, 0, 0],
+        [10, 1, 0, 3, 4],
+      ]);
+    const profile = train(Array(10).fill(0), Array(10).fill(0));
+    const boolean = mixed.sites.find((site) => site.booleanSamples === 1)!;
+    expect(profile.sites).toMatchObject([
+      { unitId: boolean.unitId, value: boolean.value, samples: 20, booleanSamples: 20 },
+    ]);
+    const trained = await compilePreparedBenchmark(program, {
+      target: "standalone",
+      truthinessProfiling: { mode: "use", profile },
+    });
+    if (!trained.ok) throw new Error(JSON.stringify(trained));
+    const baseline = await compilePreparedBenchmark(program, { target: "standalone" });
+    if (!baseline.ok) throw new Error(JSON.stringify(baseline));
+    expect(Buffer.from(trained.binary).equals(baseline.binary)).toBe(false);
+    expect(() => recordTruthinessProfile(baseline.binary, [run([1]), run([2])], "start")).toThrow(
+      "no trained truthiness sites",
+    );
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(trained.binary)));
+    expect([0, 1, 2, 3, 4, 5].map((row) => (exports.probe as CallableFunction)(row))).toEqual([1, 0, 1, 0, 0, 1]);
+    expect(Buffer.from(trained.binary).includes("__truth_pgo_")).toBe(false);
+  },
+  60_000,
+);
 
 it("reuses one scratch for multiple evaluated stack operands in the inline Boolean path", () => {
   const mod = neutralModule();
@@ -306,12 +394,30 @@ it("keeps the existing Boolean budget and separately bounds profiled Ordinary an
   ]);
   expect(applyTruthinessProfile(mod, mod)).toBe(mod);
 
-  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0 });
+  const high = { ...site(71), ordinarySamples: 50, anyValueSamples: 50 };
+  const low = { ...site(71), samples: 16, booleanSamples: 16 };
+  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0, ordinaryObject: 1, anyValue: 0 });
+  for (const pair of [
+    [high, low],
+    [low, high],
+  ]) {
+    useRows(pair);
+    const chosen = applyTruthinessProfile(mod, mod).functions[1]!.body;
+    expect(chosen.filter((op) => op.op === "object.is")).toEqual([{ op: "object.is", type: 0 }]);
+  }
+
+  // An ordinary object may emulate undefined. Never assume a truthy result
+  // when this program did not register the ordinary-object shortcut.
+  recordTruthinessCarrier(mod.types, { check: 0, boxedBoolean: 0, anyValue: 0 });
+  useRows([high]);
+  expect(applyTruthinessProfile(mod, mod)).toBe(mod);
   useRows([{ ...site(71), ordinarySamples: 98 }]);
   expect(applyTruthinessProfile(mod, mod)).toBe(mod);
 });
 
 it.each([
+  { anyValueSamples: -1 },
+  { anyValueSamples: 60, ordinarySamples: 41 },
   { ordinarySamples: -1 },
   { nullSamples: 0.5 },
   { i31Samples: Number.MAX_SAFE_INTEGER + 1 },
@@ -332,3 +438,51 @@ it.each([
     ),
   ).toThrow("Invalid Prepared truthiness sample");
 });
+
+it("trains a mixed object and AnyValue site and preserves single evaluation on both shared targets", async () => {
+  const program = {
+    files: {
+      "main.ts": `
+        let count = 0;
+        const list: any[] = [undefined, {}, false, 1, null, "", "truth"];
+        function select(n: number): any { count++; return list[n]; }
+        function inspect(value: any): number { return value ? 1 : 0; }
+        export function probe(n: number): number {
+          count = 0;
+          const hit = inspect(select(n));
+          return count * 10 + hit;
+        }
+      `,
+    },
+    entry: "main.ts",
+  };
+  const map = await compilePreparedBenchmark(program, { target: "standalone", truthinessProfiling: { mode: "map" } });
+  if (!map.ok) throw Error(JSON.stringify(map));
+  const runs = [0, 1].map((n) => (e: WebAssembly.Exports) => {
+    for (let i = 0; i < 16; i++) expect((e.probe as CallableFunction)(n)).toBe(10 + n);
+  });
+  const profile = recordTruthinessProfile(map.binary, runs, "start");
+  expect(profile.sites).toContainEqual(
+    expect.objectContaining({ samples: 32, ordinarySamples: 16, anyValueSamples: 16 }),
+  );
+  const before = await compileSharedBenchmark(program);
+  const after = await compileSharedBenchmark(program, {
+    unsupportedCode: "throw",
+    truthinessProfiling: { mode: "use", profile },
+  });
+  for (const key of ["standalone", "linear"] as const) {
+    const a = before[key],
+      b = after[key];
+    if (!a.ok || !b.ok) throw Error(JSON.stringify([a.ok ? null : a, b.ok ? null : b]));
+    expect(Buffer.from(a.binary).equals(b.binary), key).toBe(false);
+    expect(b.binary.length - a.binary.length, key).toBeLessThan(80);
+    expect(Buffer.from(b.binary).includes("__truth_pgo_"), key).toBe(false);
+    for (const item of [a, b]) {
+      const mod = new WebAssembly.Module(Uint8Array.from(item.binary));
+      expect(WebAssembly.Module.imports(mod)).toEqual([]);
+      const e = new WebAssembly.Instance(mod).exports;
+      (e.__module_init as CallableFunction | undefined)?.();
+      expect([0, 1, 2, 3, 4, 5, 6].map((i) => (e.probe as CallableFunction)(i))).toEqual([10, 11, 10, 11, 10, 10, 11]);
+    }
+  }
+}, 120000);

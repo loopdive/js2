@@ -13,10 +13,10 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { resolveWasmOptPath } from "../src/wasm-opt-path.js";
+import { prepareWasmOptPath, resolveWasmOptPath, wasmOptSupportsCompactImports } from "../src/wasm-opt-path.js";
 
 const require_ = createRequire(import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
@@ -47,6 +47,35 @@ function pathWith(wasmOptDirectory: string): string {
 }
 
 describe.skipIf(process.platform === "win32")("#9368 which wasm-opt runs", () => {
+  it("shares the CLI package probe with the optimizer, including the feature check", async () => {
+    symlinkSync(process.execPath, join(directory, "node"));
+    process.env.PATH = directory;
+    const commands = require_("node:child_process") as typeof import("node:child_process");
+    const sync = vi.spyOn(commands, "execFileSync");
+    const asyncProbe = vi.spyOn(commands, "execFile");
+    try {
+      await prepareWasmOptPath();
+      const path = resolveWasmOptPath()!;
+      expect(path).toContain(join("node_modules", hasNative ? platform : "binaryen"));
+      wasmOptSupportsCompactImports(commands.execFileSync, path);
+      await prepareWasmOptPath();
+      expect(asyncProbe).toHaveBeenCalledTimes(1);
+      expect(sync).not.toHaveBeenCalled();
+    } finally {
+      sync.mockRestore();
+      asyncProbe.mockRestore();
+    }
+  });
+
+  it("ignores an outstanding package probe when PATH changes", async () => {
+    symlinkSync(process.execPath, join(directory, "node"));
+    process.env.PATH = directory;
+    const pending = prepareWasmOptPath();
+    const own = pathWith(join(directory, "bin"));
+    await pending;
+    expect(resolveWasmOptPath()).toBe(own);
+  });
+
   it("the user's own on PATH comes first", () => {
     const own = pathWith(join(directory, "bin"));
     expect(resolveWasmOptPath()).toBe(own);
@@ -75,6 +104,17 @@ describe.skipIf(process.platform === "win32")("#9368 which wasm-opt runs", () =>
     const path = resolveWasmOptPath();
     if (hasNative) expect(path).toContain(platform);
     else expect(path).toBe(join(bin, "wasm-opt"));
+  });
+
+  it("the one beside js2 when nothing is on PATH and beside the program (#9826)", () => {
+    symlinkSync(process.execPath, join(directory, "node")); // binaryen's program is a script for it
+    process.env.PATH = directory;
+    const elsewhere = vi.spyOn(process, "cwd").mockReturnValue(directory);
+    try {
+      expect(resolveWasmOptPath()).toContain(join("node_modules", hasNative ? platform : "binaryen"));
+    } finally {
+      elsewhere.mockRestore();
+    }
   });
 });
 

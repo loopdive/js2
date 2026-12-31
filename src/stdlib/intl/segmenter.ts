@@ -4,10 +4,19 @@
 // Japanese and Thai have no spaces between words, and the library has no dictionary: each of their letters is a word.
 import { defineMember, defineToStringTag } from "../shared/define-member.js";
 import { type PropertyBag, getOption, getOptionsObject } from "../shared/get-option.js";
-import { type SlotMap, createObject, createSlotMap, requireSlots, setSlots, sliceText } from "../shared/intrinsics.js";
+import {
+  type SlotMap,
+  ITERATOR,
+  createObject,
+  createSlotMap,
+  requireSlots,
+  setSlots,
+  sliceText,
+} from "../shared/intrinsics.js";
 import { splitList } from "../shared/table.js";
 import { SEGMENTER_LANGUAGES } from "./break-data.js";
-import { ITERATOR, iteratorPrototype, toOptions } from "./intrinsics.js";
+import { createFromConstructor, nullClassBase } from "./construct.js";
+import { iteratorPrototype, toOptions } from "./intrinsics.js";
 import { canonicalizeLocaleList } from "./locale-list.js";
 import { filterLocales, resolveLocale } from "./locale-match.js";
 import { segmenterSlots } from "./slots.js";
@@ -94,15 +103,16 @@ const segmentsPrototype: object = {};
 defineMember(segmentsPrototype, "containing", containing);
 defineMember(segmentsPrototype, ITERATOR, iterate);
 
-/** A class of the language, as `Locale` is (./locale.ts). */
-export class Segmenter {
+export class Segmenter extends nullClassBase {
   constructor(locales: unknown = undefined, options: unknown = undefined) {
+    const segmenter = createFromConstructor(new.target, Segmenter.prototype);
     const requested = canonicalizeLocaleList(locales);
     const resolved = getOptionsObject(options);
     readLocaleMatcher(resolved);
     const granularity = getOption(resolved, "granularity", ["grapheme", "word", "sentence"], "grapheme");
     const { locale } = resolveLocale(availableLocales(), requested, [], resolved, () => ({}));
-    setSlots(segmenterSlots, this, { locale, granularity });
+    setSlots(segmenterSlots, segmenter, { locale, granularity });
+    return segmenter;
   }
 
   static supportedLocalesOf(locales: unknown, options: unknown = undefined): string[] {

@@ -15,13 +15,11 @@ export {
 } from "./runtime/contracts/intrinsics.js";
 export type {
   PureMathRuntimeFeature,
-  NumericCoercionRuntimeFeature,
   NumberBoundaryRuntimeFeature,
   BooleanBoundaryRuntimeFeature,
   ExternBoundaryRuntimeFeature,
   DynamicValueRuntimeFeature,
   RuntimeFeature,
-  HostCapability,
   IntrinsicSignature,
   IntrinsicSourceLocation,
   IntrinsicUse,

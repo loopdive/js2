@@ -7,8 +7,16 @@
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
-import { forEachInstrDeep, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
+import { labelOf } from "../src/ir/core/labels.js";
+import {
+  forEachInstrDeep,
+  irVal,
+  type IrFunction,
+  type IrInstr,
+  type IrLabelId,
+  type IrValueId,
+} from "../src/ir/nodes.js";
 import { inlineSmall } from "../src/ir/passes/inline-small.js";
 import { verifyIrFunction } from "../src/ir/runtime/verify.js";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
@@ -37,6 +45,21 @@ const next = numeric("next", (b, x) => b.emitBinary("f64.add", x, constant(b, 1)
 const callOf = (callee: IrFunction) => (b: IrFunctionBuilder, x: IrValueId) =>
   b.emitCall(irUnitFuncRef(callee), [x], F64)!;
 
+/** Has a slot, which starts out as zero in every call. */
+const summing = numeric("summing", (b, x) => {
+  const sum = b.declareSlot("sum", { kind: "f64" });
+  b.emitSlotWrite(sum, b.emitBinary("f64.add", b.emitSlotRead(sum), x, F64));
+  return b.emitSlotRead(sum);
+});
+
+/** A function that takes `count` operations. */
+const steps = (count: number, first: (b: IrFunctionBuilder, x: IrValueId) => IrValueId = (_, x) => x): IrFunction =>
+  numeric("steps", (b, x) => {
+    let value = first(b, x);
+    for (let step = 1; step <= count; step++) value = b.emitBinary("f64.add", value, constant(b, step), F64);
+    return value;
+  });
+
 /** `for (i = 0; bound(i) < x; i = step(i)) {} return i` */
 const counting = (
   bound: (b: IrFunctionBuilder, i: IrValueId) => IrValueId,
@@ -54,14 +77,15 @@ const counting = (
     return b.emitSlotRead(i);
   });
 
-/** The instructions of `caller` after the pass, which must be valid, and the calls among them. */
+/** The instructions of `caller` after the pass, which must be valid, the calls among them and whom they call. */
 function inlined(caller: IrFunction, ...callees: IrFunction[]) {
   const fn = inlineSmall({ functions: [...callees, caller] }).functions.at(-1)!;
   expect(verifyIrFunction(fn)).toEqual([]);
-  const kinds: string[] = [];
-  for (const { instrs } of fn.blocks)
-    for (const instr of instrs) forEachInstrDeep(instr, ({ kind }) => void kinds.push(kind));
-  return { size: kinds.length, calls: kinds.filter((kind) => kind === "call").length };
+  const instrs: IrInstr[] = [];
+  for (const block of fn.blocks)
+    for (const root of block.instrs) forEachInstrDeep(root, (instr) => void instrs.push(instr));
+  const called = instrs.flatMap((instr) => (instr.kind === "call" ? [instr.target.name] : []));
+  return { size: instrs.length, calls: called.length, called };
 }
 
 describe("#8888 the place of the call", () => {
@@ -99,11 +123,6 @@ describe("#8888 the place of the call", () => {
   });
 
   it("a callee with a slot stays a call where it runs again, because its slot starts out as zero", () => {
-    const summing = numeric("summing", (b, x) => {
-      const sum = b.declareSlot("sum", { kind: "f64" });
-      b.emitSlotWrite(sum, b.emitBinary("f64.add", b.emitSlotRead(sum), x, F64));
-      return b.emitSlotRead(sum);
-    });
     expect(
       inlined(
         counting((_, i) => i, callOf(summing)),
@@ -168,19 +187,18 @@ describe("#8888 the place of the call", () => {
     expect(inlined(caller, next).calls).toBe(1);
   });
 
-  it("counts the operations of a callee, not its constants", () => {
-    const steps = (count: number) =>
-      numeric("steps", (b, x) => {
-        let value = x;
-        for (let step = 1; step <= count; step++) value = b.emitBinary("f64.add", value, constant(b, step), F64);
-        return value;
-      });
-    for (const [count, calls] of [
-      [10, 0],
-      [11, 1],
+  it("counts the operations of a callee, not its constants, and takes fewer where it has many calls", () => {
+    for (const [count, sites, calls] of [
+      [16, 1, 0],
+      [17, 1, 1],
+      [16, 20, 0],
+      [16, 21, 21],
+      [10, 21, 0],
+      [11, 21, 21],
     ] as const) {
       const callee = steps(count);
-      expect(inlined(numeric("caller", callOf(callee)), callee).calls).toBe(calls);
+      const [caller, ...others] = Array.from({ length: sites }, () => numeric("caller", callOf(callee)));
+      expect(inlined(caller!, callee, ...others).calls * sites, `${count} operations, ${sites} calls`).toBe(calls);
     }
   });
 
@@ -217,6 +235,188 @@ describe("#8888 the place of the call", () => {
   });
 });
 
+describe("#9138 what takes the place of a call", () => {
+  it("a function whose own calls are replaced already, wherever the two stand", () => {
+    const twice = numeric("twice", (b, x) => callOf(next)(b, callOf(next)(b, x)));
+    const caller = numeric("caller", callOf(twice));
+    for (const callees of [
+      [next, twice],
+      [twice, next],
+    ])
+      expect(inlined(caller, ...callees).calls).toBe(0);
+    const inner = steps(8);
+    const outer = steps(8, callOf(inner));
+    expect(inlined(numeric("caller", callOf(outer)), inner, outer).calls).toBe(0);
+  });
+
+  it("a function without a result", () => {
+    const b = new IrFunctionBuilder(identities.next("nothing"), []);
+    b.addParam("x", F64);
+    b.openBlock();
+    b.terminate({ kind: "return", values: [] });
+    const nothing = b.finish();
+    const caller = numeric("caller", (b, x) => {
+      expect(b.emitCall(irUnitFuncRef(nothing), [x], null)).toBeNull();
+      return x;
+    });
+    expect(inlined(caller, nothing)).toMatchObject({ size: 0, calls: 0 });
+  });
+
+  it("a function as it was, where its own copies made it too large", () => {
+    const rare = steps(9);
+    const hot = steps(9, callOf(rare));
+    expect(inlined(numeric("caller", callOf(hot)), rare, hot).called).toEqual([rare.name]);
+  });
+
+  it("a function as it was, where its own copies take more than the caller has left", () => {
+    const inner = steps(9);
+    const outer = numeric("outer", callOf(inner));
+    const caller = numeric("caller", (b, x) => {
+      for (let call = 0; call < 20; call++) x = callOf(outer)(b, x);
+      return x;
+    });
+    const { calls, called } = inlined(caller, inner, outer);
+    expect(calls).toBeLessThan(20);
+    expect(called).toContain(inner.name);
+  });
+
+  it("a function as it was in a loop, where its own copies brought it a slot", () => {
+    const outer = numeric("outer", callOf(summing));
+    const caller = counting((_, i) => i, callOf(outer));
+    expect(inlined(caller, summing, outer).called).toEqual([summing.name]);
+    expect(inlined(numeric("once", callOf(outer)), summing, outer).calls).toBe(0);
+  });
+
+  type Part = (b: IrFunctionBuilder, x: IrValueId) => void;
+  const givingX = (name: string, body: Part): IrFunction =>
+    numeric(name, (b, x) => {
+      body(b, x);
+      return x;
+    });
+  const loop =
+    (body: Part): Part =>
+    (b, x) =>
+      b.emitWhileLoop({ cond: [], condValue: isBelow(b, x, x), body: b.collectBodyInstrs(() => body(b, x)) });
+  const arm =
+    (body: Part): Part =>
+    (b, x) =>
+      b.emitIfStmt({ cond: isBelow(b, x, x), then: b.collectBodyInstrs(() => body(b, x)), else: [] });
+  const both =
+    (first: Part, second: Part): Part =>
+    (b, x) => {
+      first(b, x);
+      second(b, x);
+    };
+  const empty: Part = () => {};
+  const looping = givingX("looping", loop(empty));
+
+  it("a function with a loop or more than ten operations only where no loop beside the call runs more often", () => {
+    const places: [(call: Part) => Part, number][] = [
+      [(call) => arm(call), 0],
+      [(call) => loop(arm(call)), 0],
+      [(call) => both(loop(empty), loop(call)), 0],
+      [(call) => both(call, loop(empty)), 1],
+      [(call) => both(arm(loop(empty)), arm(call)), 1],
+      [(call) => loop(both(loop(empty), call)), 1],
+    ];
+    for (const [caller, calls] of places)
+      for (const [callee, left] of [
+        [steps(10), 0],
+        [steps(11), calls],
+        [looping, calls],
+      ] as const)
+        expect(inlined(givingX("caller", caller(callOf(callee))), callee).calls, `${callee.name}: ${caller}`).toBe(
+          left,
+        );
+  });
+
+  it("a function with a loop or more than ten operations only if it has at most twenty calls", () => {
+    for (const [callee, limit] of [
+      [steps(10), 40],
+      [steps(11), 20],
+      [looping, 20],
+    ] as const)
+      for (const count of [20, 21]) {
+        const callers = Array.from({ length: count }, () => numeric("caller", callOf(callee)));
+        const { functions } = inlineSmall({ functions: [callee, ...callers] });
+        const copied = functions.slice(1).filter((fn, i) => fn !== callers[i]);
+        expect(copied, `${callee.name} ${count}`).toHaveLength(count > limit ? 0 : count);
+      }
+  });
+
+  it("a function with a loop or more than ten operations only if it calls no function", () => {
+    const large = steps(17);
+    const isFlat: Part = (b, x) => void b.emitCall(irIntrinsicFuncRef("js.object.string-is-flat"), [x], I32);
+    for (const [name, count, part, copied] of [
+      ["a call among ten", 9, callOf(large), true],
+      ["a call among eleven", 10, callOf(large), false],
+      ["a call in an arm among ten", 7, arm(callOf(large)), true],
+      ["a call in an arm among eleven", 8, arm(callOf(large)), false],
+      ["a call beside a loop", 1, both(loop(empty), callOf(large)), false],
+      ["a call in a loop", 1, loop(callOf(large)), false],
+      ["a method call in a loop", 1, loop((b, x) => void b.emitClosureCall(x, [], F64)), false],
+      ["an operation of the runtime in a loop", 1, loop(isFlat), true],
+    ] as const) {
+      const small = steps(count, (b, x) => {
+        part(b, x);
+        return x;
+      });
+      const [, , fn] = inlineSmall({ functions: [large, small, numeric("caller", callOf(small))] }).functions;
+      const isCallOfSmall = ({ blocks: [block] }: IrFunction) =>
+        block!.instrs[0]!.kind === "call" && block!.instrs.length === 1;
+      expect(isCallOfSmall(fn!), name).toBe(!copied);
+    }
+  });
+
+  it("a function that jumps, whose copies have labels of their own", () => {
+    const jumps = givingX("jumps", (b, x) => {
+      const [loop, block] = [b.freshLoopLabel(), b.freshLoopLabel()];
+      const jumpTo = (label: IrLabelId) => b.collectBodyInstrs(() => b.emitBrLabel(label, "break"));
+      const body = b.collectBodyInstrs(() => {
+        b.emitLabeledBlock({ label: block, body: jumpTo(block) });
+        b.emitBrLabel(loop, "break");
+      });
+      b.emitWhileLoop({ cond: [], condValue: isBelow(b, x, x), body, loopLabel: loop });
+    });
+    // Its labels come with the copy it got.
+    const outer = numeric("outer", callOf(jumps));
+    const caller = givingX("caller", (b, x) => {
+      const discSlot = b.declareSlot("disc", { kind: "f64" });
+      const breakLabel = b.freshLoopLabel();
+      const body = b.collectBodyInstrs(() => void callOf(outer)(b, callOf(outer)(b, x)));
+      b.emitSwitch({ disc: x, discSlot, tests: [1], bodies: [body], breakLabel });
+    });
+    const fn = inlineSmall({ functions: [jumps, outer, caller] }).functions[2]!;
+    const [set, jumpedTo]: [IrLabelId[], IrLabelId[]] = [[], []];
+    for (const instr of fn.blocks[0]!.instrs)
+      forEachInstrDeep(instr, (nested) => {
+        const label = labelOf(nested);
+        if (label !== undefined) (nested.kind === "br.label" ? jumpedTo : set).push(label);
+      });
+    expect(set).toHaveLength(5);
+    expect(new Set(set).size).toBe(5);
+    // Each copy jumps out of its own block, and then out of its own loop.
+    const [, loop1, block1, loop2, block2] = set;
+    expect(jumpedTo).toEqual([block1, loop1, block2, loop2]);
+  });
+
+  it("not a function with a `switch`, or one that builds a string in place", () => {
+    const chooses = givingX("chooses", (b, x) => {
+      const discSlot = b.declareSlot("disc", { kind: "f64" });
+      b.emitSwitch({ disc: x, discSlot, tests: [1], bodies: [[]], breakLabel: b.freshLoopLabel() });
+    });
+    const builds = givingX("builds", (b) => void b.declareSlot("text", { kind: "externref" }, { stringBuilder: {} }));
+    for (const callee of [chooses, builds]) expect(inlined(numeric("caller", callOf(callee)), callee).calls).toBe(1);
+  });
+
+  it("each of 5,000 functions that call one another in turn", () => {
+    const chain = [next];
+    for (let link = 0; link < 5000; link++) chain.push(numeric("link", callOf(chain.at(-1)!)));
+    const last = inlineSmall({ functions: chain.reverse() }).functions[0]!;
+    expect(last.blocks[0]!.instrs.map(({ kind }) => kind)).toEqual(["const", "binary"]);
+  });
+});
+
 /** Each program's `run()`; the helpers are small enough to be inlined. */
 const PROGRAMS: Record<string, string> = {
   "in every part of the loops": `
@@ -247,6 +447,19 @@ const PROGRAMS: Record<string, string> = {
   "a helper of a helper, and one that calls itself": `
     const sq = (x) => x * x; const sumsq = (a, b) => sq(a) + sq(b); function fib(k) { return k < 2 ? k : fib(k - 1) + fib(k - 2); }
     export function run() { let s = 0; for (let i = 0; i < 6; i++) { s += sumsq(i, fib(i)); } return s; }`,
+  "a loop in the helper, beside a loop that is left early": `
+    function skip(at, end) { while (at < end && at % 3 !== 0) at++; return at; }
+    function walk(end) {
+      let last = 1; let steps = 0;
+      for (let at = 1; ; at++) { if (at > end) break; last = at; at = skip(at + 1, end); if (at === 9) continue; steps += at; }
+      return last * 1000 + steps;
+    }
+    function count(end) { let odd = 0; for (let i = 0; i < end; i++) { if (i % 5 === 4) continue; odd += i & 1; } return odd; }
+    export function run() { let s = 0; for (let end = 0; end < 30; end++) { if (end === 27) break; s = s * 2 + walk(end) + count(end); s %= 1e9; } return s; }`,
+  "helpers without a result": `
+    const cells = [0, 0, 0]; let writes = 0;
+    function note() { writes++; } function put(at, value) { cells[at] = value; note(); } function fill(value) { put(0, value); put(1, value + 1); }
+    export function run() { for (let i = 0; i < 4; i++) { fill(i); if (i > 1) put(2, cells[1]); } return writes * 1000 + cells[0] * 100 + cells[1] * 10 + cells[2]; }`,
   "strings and objects": `
     const join = (a, b) => a + "," + b; const make = (x) => ({ x }); const get = (o) => o.x;
     export function run() { let s = ""; for (let i = 0; i < 5; i++) s = join(s, get(make(i))); return s.length * 10 + s.lastIndexOf("4"); }`,

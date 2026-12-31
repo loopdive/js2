@@ -9,13 +9,10 @@
 //   - Comparisons of two Date refs (constructed back-to-back, both
 //     observe-now). Uses `getTime()` to extract a comparable number.
 //
-// Pattern: same as ir-slice10-extern-regexp.test.ts — compile twice
-// (experimentalIR true / false) and compare results to verify the IR
-// path produces observable behaviour identical to legacy.
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
+import { compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 10 — Date through IR (#1169l, step D)", () => {
   it("(a) new Date(0).getTime() === 0", async () => {
@@ -25,10 +22,8 @@ describe("IR slice 10 — Date through IR (#1169l, step D)", () => {
         return d.getTime();
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(0);
-    expect(legacyResult).toBe(0);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(0);
   });
 
   it("(b) new Date(1000).getTime() === 1000", async () => {
@@ -38,10 +33,8 @@ describe("IR slice 10 — Date through IR (#1169l, step D)", () => {
         return d.getTime();
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(1000);
-    expect(legacyResult).toBe(1000);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(1000);
   });
 
   it("(c) new Date(ms).getTime() round-trips for an arbitrary epoch", async () => {
@@ -51,9 +44,7 @@ describe("IR slice 10 — Date through IR (#1169l, step D)", () => {
         return d.getTime();
       }
     `;
-    const irResult = await compileAndRun(source, "run", [1234567890123], true);
-    const legacyResult = await compileAndRun(source, "run", [1234567890123], false);
-    expect(irResult).toBe(1234567890123);
-    expect(legacyResult).toBe(1234567890123);
+    const result = await compileAndRun(source, "run", [1234567890123]);
+    expect(result).toBe(1234567890123);
   });
 });

@@ -7,12 +7,16 @@ import { f64Const as f64, i32Const as i32, localGet as get, localSet as set, loc
 import {
   carrierLocal,
   carrierOf,
+  copyBytes,
   type Definition,
   elementSize,
   isBranded,
   type RealmBufferOperands,
+  sameBytes,
   slotOf,
+  viewedBuffer,
 } from "./realm-buffer-bodies.js";
+import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
 import { elementStart, liveElementCount } from "./realm-typed-array-bodies.js";
 
 const [TARGET, SOURCE, TARGET_BASE, SOURCE_BASE, START, END, KIND_OF_END] = [0, 1, 2, 3, 4, 5, 6];
@@ -84,6 +88,7 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           slotOf(d, "element"),
           { op: "i32.ne" },
           miss,
+          ...whereViewsImmutable(d, [get(target)], [i32(0), { op: "return" }]),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["target length"], target),
           ...lengthAsEnd(TYPED_ARRAY_COPY_END["source length"], source),
           ...[TARGET_BASE, SOURCE_BASE, START, END].flatMap((local) => [...isInteger(local), ...missUnless]),
@@ -118,21 +123,18 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           i32(1),
           { op: "i32.sub" },
           { op: "i32.lt_u" },
-          ...data(target),
-          ...data(source),
-          { op: "object.same" },
+          ...sameBytes(d, viewedBuffer(d, [get(target)]), viewedBuffer(d, [get(source)]), [
+            ...data(target),
+            ...data(source),
+            { op: "object.same" },
+          ]),
           { op: "i32.and" },
           get(KIND_OF_END),
           i32(TYPED_ARRAY_COPY_END["count of a clone"]),
           { op: "i32.ne" },
           { op: "i32.and" },
           miss,
-          ...data(target),
-          get(targetByte),
-          ...data(source),
-          get(sourceByte),
-          get(bytes),
-          { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx },
+          ...copyBytes(d, [[get(target)], [get(targetByte)]], [[get(source)], [get(sourceByte)]], [get(bytes)]),
           i32(1),
           { op: "return" },
         ],

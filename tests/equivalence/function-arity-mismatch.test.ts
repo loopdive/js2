@@ -1,17 +1,9 @@
 import { describe, it, expect } from "vitest";
-import {
-  compileToWasm,
-  evaluateAsJs,
-  assertEquivalent,
-  buildImports,
-  compile,
-  readFileSync,
-  resolve,
-} from "./standalone-helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("Function arity mismatch (#184)", () => {
   it("calling function with fewer args than params", async () => {
-    // In Wasm, f64 default is 0 (not undefined), so f(5) => 5 + 0 = 5
+    // The missing argument is undefined: 5 + undefined.
     const exports = await compileToWasm(`
       function f(a: number, b: number): number {
         return a + b;
@@ -20,11 +12,10 @@ describe("Function arity mismatch (#184)", () => {
         return f(5);
       }
     `);
-    expect(exports.test()).toBe(5);
+    expect(exports.test()).toBeNaN();
   });
 
   it("calling function with zero args when it expects two", async () => {
-    // In Wasm, f64 default is 0, so f() => 0 + 0 = 0
     const exports = await compileToWasm(`
       function f(a: number, b: number): number {
         return a + b;
@@ -33,7 +24,7 @@ describe("Function arity mismatch (#184)", () => {
         return f();
       }
     `);
-    expect(exports.test()).toBe(0);
+    expect(exports.test()).toBeNaN();
   });
 
   it("class constructor with fewer args than params", async () => {
@@ -72,6 +63,6 @@ describe("Function arity mismatch (#184)", () => {
         return p.sum();
       }
     `);
-    expect(exports.test()).toBe(0);
+    expect(exports.test()).toBeNaN();
   });
 });

@@ -19,11 +19,12 @@ import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
+  isUpdate,
 } from "../analysis/operand-admissibility.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import type { CallsInSight } from "../functions/calls-in-sight.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
-import type { MissingNumbers } from "./missing-numbers.js";
+import { areComparable, type MissingNumbers } from "./missing-numbers.js";
 import { type InitializedLocal, isNumberFact } from "./proven-numbers.js";
 import { answeringFunction, type VectorMethodCalls } from "./vector-method-calls.js";
 
@@ -60,8 +61,9 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
     const user = value.parent;
-    // What a call answers may be `undefined` in its type too.
-    if (!ts.isCallExpression(consumed) && !isNumberFact(oracle.typeFactOf(consumed))) return false;
+    // What a call answers, or an element that is not there, may be `undefined` in its type too.
+    const isRead = ts.isCallExpression(consumed) || ts.isElementAccessExpression(consumed);
+    if (!isRead && !isNumberFact(oracle.typeFactOf(consumed))) return false;
     const local = localTaking(value);
     if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
@@ -99,11 +101,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
         !isAmbiguousFor(other, value)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
-    // Two missing elements are equal; two NaN are not.
-    if (isEqualityOperator(operator)) {
-      const tellsApart = !mayBeMissing(value) || !mayBeMissing(other) || (!mayBeNaN(value) && !mayBeNaN(other));
-      return tellsMissingApart(user) || (isNumber(other) && tellsApart);
-    }
+    if (isEqualityOperator(operator))
+      return tellsMissingApart(user) || (isNumber(other) && areComparable(program, value, other));
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
 
@@ -152,13 +151,4 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
   };
 
   return isConsumedAsNumber;
-}
-
-/** `v++`, `--v`. */
-export function isUpdate(node: ts.Node): node is ts.PrefixUnaryExpression | ts.PostfixUnaryExpression {
-  return (
-    ts.isPostfixUnaryExpression(node) ||
-    (ts.isPrefixUnaryExpression(node) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken))
-  );
 }

@@ -10,6 +10,7 @@
 // module (a caught-error discriminant, a side-effect counter). "It compiles" is
 // never asserted, and a trap surfaces as a rejected `runStandalone`, so
 // "no uncatchable trap" is enforced by these tests completing at all.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 
@@ -22,9 +23,8 @@ async function compileStandalone(src: string, emitWat = false) {
 async function runStandalone(src: string): Promise<unknown> {
   const r = await compileStandalone(src);
   const io = r.importObject as WebAssembly.Imports & { __setExports?: (e: Record<string, unknown>) => void };
-  const { instance } = await WebAssembly.instantiate(r.binary, io);
-  io.__setExports?.(instance.exports as Record<string, unknown>);
-  return (instance.exports as { test(): unknown }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): unknown }).test();
 }
 
 const wrap = (body: string) => `export function test() { ${body} }`;

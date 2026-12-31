@@ -2,18 +2,23 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const requireFromHere = createRequire(import.meta.url);
+const manifestOf = (root) => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
 function sha1(buffer) {
   return createHash("sha1").update(buffer).digest("hex");
@@ -55,7 +60,7 @@ function resolveInstalledPackageRoot(name) {
   let directory = dirname(realpathSync(installedEntry));
   while (true) {
     try {
-      const packageJson = JSON.parse(readFileSync(join(directory, "package.json"), "utf-8"));
+      const packageJson = manifestOf(directory);
       if (packageJson.name === name) return directory;
     } catch {
       // Keep walking toward the repository root; an entry can sit below the
@@ -74,7 +79,7 @@ function wireInstalledDependencies(root, name, pin) {
     // self-contained package remains valid without an importer-context link.
     return null;
   }
-  const installedPackage = JSON.parse(readFileSync(join(installedRoot, "package.json"), "utf-8"));
+  const installedPackage = manifestOf(installedRoot);
   if (installedPackage.name !== name || installedPackage.version !== pin.version) {
     throw new Error(
       `[dogfood] installed ${name} does not match the pinned package: ` +
@@ -116,6 +121,7 @@ export function loadPinnedPackagePin(here, pinFile) {
   return JSON.parse(readFileSync(join(here, pinFile), "utf-8"));
 }
 
+/** `linksInstalled`: whether the package finds its dependencies among those of this repository. */
 export function setupPinnedPackage({
   here,
   name,
@@ -124,6 +130,7 @@ export function setupPinnedPackage({
   extractionDirectory,
   force = false,
   allowMissingEntry = false,
+  linksInstalled = true,
 }) {
   const pin = suppliedPin ?? loadPinnedPackagePin(here, pinFile);
   const tarballPath = resolve(here, pin.tarball);
@@ -161,7 +168,7 @@ export function setupPinnedPackage({
     throw new Error(`[dogfood] extraction did not produce ${pin.entryModule} under ${root}`);
   }
 
-  const dependencyNodeModulesPath = wireInstalledDependencies(root, name, pin);
+  const dependencyNodeModulesPath = linksInstalled ? wireInstalledDependencies(root, name, pin) : null;
   return {
     root,
     entryModulePath,
@@ -170,4 +177,94 @@ export function setupPinnedPackage({
     version: pin.version,
     pin,
   };
+}
+
+function listFiles(root, directory = root, files = []) {
+  for (const name of readdirSync(directory).sort()) {
+    const path = join(directory, name);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) listFiles(root, path, files);
+    else if (stat.isFile()) files.push(relative(root, path));
+  }
+  return files;
+}
+
+function verifyInstalledPayload(pinnedRoot, installedRoot, pin) {
+  const installedPackage = manifestOf(installedRoot);
+  if (installedPackage.version !== pin.version) {
+    throw new Error(
+      `[dogfood] installed ${pin.name} version mismatch: expected ${pin.version}, got ${installedPackage.version}`,
+    );
+  }
+
+  const mismatches = [];
+  for (const relativePath of listFiles(pinnedRoot)) {
+    const pinnedPath = join(pinnedRoot, relativePath);
+    const installedPath = join(installedRoot, relativePath);
+    if (!existsSync(installedPath)) {
+      mismatches.push(`${relativePath}: missing from installed package`);
+      continue;
+    }
+    const pinned = readFileSync(pinnedPath);
+    const installed = readFileSync(installedPath);
+    if (!pinned.equals(installed)) mismatches.push(`${relativePath}: bytes differ`);
+    if (mismatches.length >= 10) break;
+  }
+  if (mismatches.length > 0) {
+    throw new Error(
+      `[dogfood] installed ${pin.name} payload does not match the pinned npm tarball:\n${mismatches
+        .map((value) => `  - ${value}`)
+        .join("\n")}`,
+    );
+  }
+}
+
+/** Check every published file before using the installation's package keys for computed imports. */
+export function installedPackage(setup, root) {
+  const { pin } = setup;
+  const pinnedRoot = join(setup.root, "package");
+  verifyInstalledPayload(pinnedRoot, root, pin);
+  const entryModulePath = join(root, relative(pinnedRoot, setup.entryModulePath));
+  return { ...setup, root, driverRoot: setup.root, pinnedRoot, entryModulePath };
+}
+
+/** Use the exact importer that owns this dependency, including scoped packages with restricted exports. */
+function dependencyOf(root, name) {
+  const paths = createRequire(join(root, "package.json")).resolve.paths(name);
+  for (const directory of paths ?? []) {
+    const candidate = join(directory, name);
+    if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate);
+  }
+  throw new Error(`[dogfood] missing dependency ${name} of ${root}`);
+}
+
+/** Install outside the repository so the benchmark and Node see the same declared dependencies.
+ * Keep the lockfile's versions. Copy direct dependencies that would see optional peers via
+ * the development tree, linking their required packages from the original importer. */
+export function isolatedPackage(setup) {
+  const { name } = setup.pin;
+  if (!setup.dependencyNodeModulesPath) throw new Error(`[dogfood] ${name} must be installed`);
+  const original = realpathSync(join(setup.dependencyNodeModulesPath, name));
+  const driverRoot = mkdtempSync(join(tmpdir(), "js2-npm-"));
+  process.once("exit", () => rmSync(driverRoot, { recursive: true, force: true }));
+  const root = join(driverRoot, "node_modules", name);
+  const copy = (from, to) => cpSync(from, to, { recursive: true, filter: (path) => basename(path) !== "node_modules" });
+  copy(original, root);
+  const link = (source, target) => {
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(source, target, "dir");
+  };
+  for (const dependency of Object.keys(manifestOf(root).dependencies)) {
+    const source = dependencyOf(original, dependency);
+    const target = join(root, "node_modules", dependency);
+    const manifest = manifestOf(source);
+    if (!Object.values(manifest.peerDependenciesMeta ?? {}).some((peer) => peer.optional)) {
+      link(source, target);
+      continue;
+    }
+    copy(source, target);
+    for (const child of Object.keys(manifest.dependencies ?? {}))
+      link(dependencyOf(source, child), join(target, "node_modules", child));
+  }
+  return { ...installedPackage(setup, root), driverRoot };
 }

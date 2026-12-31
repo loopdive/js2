@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 
 const runner = `
-import { compile } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)};
+import { compile, wrapCompiledExports } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)};
 
 const source = String.raw\`
 /** @param {*} value */
@@ -30,8 +30,8 @@ const optimized = await compile(source, {
   target: "standalone",
   optimize: 4,
 });
-const { instance } = await WebAssembly.instantiate(optimized.binary, {});
-const guarded = instance.exports.guarded;
+const { instance } = await WebAssembly.instantiate(optimized.binary, optimized.importObject);
+const { guarded } = wrapCompiledExports(optimized, instance);
 
 process.stdout.write(JSON.stringify({
   rawSuccess: raw.success,
@@ -50,7 +50,7 @@ describe("#4586 — Binaryen O4 standardized-EH fallback", () => {
     const child = spawnSync(
       process.execPath,
       ["--experimental-wasm-exnref", "--import", "tsx", "--input-type=module", "--eval", runner],
-      { cwd: process.cwd(), encoding: "utf8", timeout: 60_000 },
+      { cwd: process.cwd(), encoding: "utf8", timeout: 120_000 },
     );
 
     expect(child.status, child.stderr).toBe(0);

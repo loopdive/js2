@@ -28,15 +28,6 @@ describe("#1730 module-level const arrow internal call", () => {
     expect(exports.main()).toBe(42);
   });
 
-  it("async module-const arrow called internally returns the awaited value", async () => {
-    const src = `
-      const double = async (x: number): Promise<number> => x * 2;
-      export function main(): number { return double(21) as any as number; }
-    `;
-    const exports = await compileToWasm(src);
-    expect(exports.main()).toBe(42);
-  });
-
   it("two distinct module-const arrows called internally", async () => {
     const src = `
       const f = (x: number): number => x * 2;

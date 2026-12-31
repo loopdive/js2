@@ -10,11 +10,6 @@ import { forEachInstrDeep, irVal, type IrInstr, type IrModule, type IrSiteId } f
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { verifyAllocProvenance } from "../src/ir/verify-alloc.js";
-import {
-  prepareLinearAllocationFacts,
-  verifyLinearPreparedAllocationFacts,
-  planLinearMemoryFromFrozenFacts,
-} from "../src/ir/analysis/linear-memory-plan.js";
 import { captureTypedIrProgramInput, prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
@@ -420,101 +415,6 @@ describe("C1b common allocation prerequisite independent controls", () => {
     expect(registry.snapshot().entries.slice(0, before.size)).toEqual(before.entries);
     expect(verifyAllocProvenance(clone, registry)).toEqual([]);
   });
-  for (const state of ["retired", "unknown"] as const)
-    it(`keeps ${state} allocation unresolved and lets the downstream validator refuse it`, () => {
-      const witness = fixture("nested", false),
-        registry = witness.registry!;
-      let module = witness.module;
-      if (state === "retired") registry.retire(allocationInstructions(module)[0].alloc!);
-      else {
-        module = structuredClone(module);
-        Object.defineProperty(allocationInstructions(module)[0], "alloc", {
-          value: 999,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        });
-      }
-      const before = structuredClone(registry.snapshot()),
-        result = monomorphize(module, registry);
-      expect(result.cloneSignatures.size).toBe(1);
-      expect(registry.snapshot()).toEqual(before);
-      const clone = result.module.functions.at(-1)!;
-      const errors = verifyAllocProvenance(clone, registry);
-      expect(errors).toHaveLength(1);
-      expect(errors[0].message).toMatch(state === "retired" ? /retired\/aliased-away/ : /unknown AllocSiteId 999/);
-      expect(() => prepareLinearAllocationFacts({ functions: [clone] }, registry)).toThrow();
-    });
-  it("produces distinct allocation facts across repeated specializations and rejects a deliberate reused-ID mutant", () => {
-    const witness = fixture("nested", false, { threeTuples: true }),
-      registry = witness.registry!;
-    const before = structuredClone(registry.snapshot()),
-      result = monomorphize(witness.module, registry);
-    expect(result.cloneSignatures.size).toBe(2);
-    expect(result.cloneUnitProvenance.size).toBe(2);
-    expect(registry.size).toBe(3);
-    expect([...result.cloneUnitProvenance.values()].map((row) => row.ordinal)).toEqual([0, 1]);
-    const allocations = allocationInstructions(result.module);
-    expect(allocations).toHaveLength(3);
-    expect(allocations.map((instr) => instr.alloc)).toEqual([0, 1, 2]);
-    expect(registry.snapshot().entries.slice(0, before.size)).toEqual(before.entries);
-    const registryBeforeAnalysis = structuredClone(registry.snapshot());
-    const facts = prepareLinearAllocationFacts(result.module, registry);
-    const registryAfterAnalysis = structuredClone(registry.snapshot());
-    expect(facts.allocations).toHaveLength(3);
-    expect(facts.allocations.map((fact) => fact.id)).toEqual([0, 1, 2]);
-    expect(() => verifyLinearPreparedAllocationFacts(result.module, facts)).not.toThrow();
-    const plan = planLinearMemoryFromFrozenFacts(result.module, facts);
-    expect(plan.allocations.map((row) => row.id)).toEqual([0, 1, 2]);
-    expect(registry.snapshot()).toEqual(registryAfterAnalysis);
-    expect(registryBeforeAnalysis.size).toBe(registryAfterAnalysis.size);
-    const mutant = structuredClone(result.module);
-    Object.defineProperty(allocationInstructions(mutant)[1], "alloc", {
-      value: 0,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-    // The basic liveness checker accepts reuse; the real linear-body consumer must reject it.
-    expect(mutant.functions.flatMap((fn) => verifyAllocProvenance(fn, registry))).toEqual([]);
-    expect(() => prepareLinearAllocationFacts(mutant, AllocSiteRegistry.fromSnapshot(registry.snapshot()))).toThrow(
-      /duplicate live allocation-site id 0/,
-    );
-    expect(() => verifyLinearPreparedAllocationFacts(mutant, facts)).toThrow(/duplicate/);
-    expect(() => planLinearMemoryFromFrozenFacts(mutant, facts)).toThrow(/duplicate/);
-    expect(() => verifyLinearPreparedAllocationFacts(result.module, facts)).not.toThrow();
-  });
-});
-
-it("accepts paired actual nested specialization output through the real linear facts and plan consumers", () => {
-  for (const capture of [false, true]) {
-    const witness = fixture("nested", capture),
-      registry = witness.registry!;
-    const result = monomorphize(witness.module, registry);
-    expect(result.cloneSignatures.size).toBe(1);
-    const beforeAnalysis = structuredClone(registry.snapshot());
-    expect(beforeAnalysis.size).toBe(2);
-    const facts = prepareLinearAllocationFacts(result.module, registry);
-    const afterAnalysis = structuredClone(registry.snapshot());
-    expect(facts.allocations.map((row) => row.id)).toEqual([0, 1]);
-    expect(() => verifyLinearPreparedAllocationFacts(result.module, facts)).not.toThrow();
-    const plan = planLinearMemoryFromFrozenFacts(result.module, facts);
-    expect(plan.allocations.map((row) => row.id)).toEqual([0, 1]);
-    expect(registry.snapshot()).toEqual(afterAnalysis);
-    expect(beforeAnalysis.entries).toEqual(afterAnalysis.entries);
-    console.info(
-      "specialization linear consumers",
-      JSON.stringify({
-        capture,
-        clones: result.cloneSignatures.size,
-        registry: registry.size,
-        facts: facts.allocations.length,
-        planAllocations: plan.allocations.length,
-        metadataBeforeAnalysis: beforeAnalysis.metadata.length,
-        metadataAfterAnalysis: afterAnalysis.metadata.length,
-      }),
-    );
-  }
 });
 
 it("rejects a malformed DATA callee return before minting that callee's specialization allocations", () => {

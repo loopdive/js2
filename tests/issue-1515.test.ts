@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { compileAndInstantiate } from "../src/runtime.ts";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function runSource(src: string): Promise<number | undefined> {
   const r = await compile(src, { fileName: "test.ts" });
@@ -92,36 +93,37 @@ describe("#1515 DataView spec fidelity", () => {
     `;
     expect(await runSource(src)).toBe(1);
   });
+});
 
-  it("Detached buffer throws TypeError on getInt32", async () => {
-    const src = `
-      function test(): number {
-        const buf = new ArrayBuffer(8);
-        const dv = new DataView(buf, 0);
-        (buf as any).__detached__ = true;
-        try {
-          dv.getInt32(0);
-          return 0;
-        } catch (e: any) { return 1; }
-      }
-      export { test };
-    `;
-    expect(await runSource(src)).toBe(1);
-  });
-
-  it("Detached buffer throws TypeError on setUint32", async () => {
-    const src = `
-      function test(): number {
-        const buf = new ArrayBuffer(8);
-        const dv = new DataView(buf, 0);
-        (buf as any).__detached__ = true;
-        try {
-          dv.setUint32(0, 42);
-          return 0;
-        } catch (e: any) { return 1; }
-      }
-      export { test };
-    `;
-    expect(await runSource(src)).toBe(1);
-  });
+describe("#1515 DataView spec fidelity", () => {
+  itAnswersAsNode([
+    [
+      "Detached buffer throws TypeError on getInt32",
+      `function test(): number {
+  const buf = new ArrayBuffer(8);
+  const dv = new DataView(buf, 0);
+  (buf as any).__detached__ = true;
+  try {
+    dv.getInt32(0);
+    return 0;
+  } catch (e: any) { return 1; }
+}
+export { test };`,
+      { test: [] },
+    ],
+    [
+      "Detached buffer throws TypeError on setUint32",
+      `function test(): number {
+  const buf = new ArrayBuffer(8);
+  const dv = new DataView(buf, 0);
+  (buf as any).__detached__ = true;
+  try {
+    dv.setUint32(0, 42);
+    return 0;
+  } catch (e: any) { return 1; }
+}
+export { test };`,
+      { test: [] },
+    ],
+  ]);
 });

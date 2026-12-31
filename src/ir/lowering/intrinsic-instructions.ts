@@ -65,15 +65,7 @@ export function emitIntrinsicInstr<S>(
   ctx: IrBodyLoweringContext<S>,
   out: S,
 ): void {
-  const {
-    func,
-    resolver,
-    emitter,
-    emitValue,
-    ensureJsBitwiseRhsI32,
-    ensureJsBitwiseI64Scratch,
-    ensureMathMinMaxScratch,
-  } = ctx;
+  const { func, resolver, emitter, emitValue, ensureMathImulRhs, ensureBitwiseScratch, ensureMathMinMaxScratch } = ctx;
 
   emitPreparedIntrinsic(
     instr,
@@ -91,10 +83,10 @@ export function emitIntrinsicInstr<S>(
       }
       switch (operation) {
         case "math.clz32":
-          emitWasmMathClz32(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
+          emitWasmMathClz32(compositeOut as LoweredInstr[], ensureBitwiseScratch());
           return;
         case "math.imul":
-          emitWasmMathImul(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
+          emitWasmMathImul(compositeOut as LoweredInstr[], ensureBitwiseScratch(), ensureMathImulRhs());
           return;
         case "math.max":
         case "math.min":
@@ -105,7 +97,7 @@ export function emitIntrinsicInstr<S>(
           );
           return;
         case "to-uint32":
-          emitWasmInt32Coercion(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
+          emitWasmInt32Coercion(compositeOut as LoweredInstr[], ensureBitwiseScratch());
           return;
       }
       const exhaustive: never = operation;

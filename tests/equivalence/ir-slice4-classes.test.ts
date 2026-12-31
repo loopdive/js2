@@ -1,23 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// Equivalence test for #1169d (IR Phase 4 Slice 4 — class instances).
-//
-// Acceptance criteria call out three scenarios that must be exercised:
-//   (a) class with typed fields, constructor, and one method;
-//   (b) method calling another method on `this`;
-//   (c) instance passed as argument to a function.
-//
-// Each scenario is compiled with `experimentalIR: true` and run; the
-// observed result is compared to the EVALUATED-IN-NODE result of the
-// equivalent JS source (what JS would do natively). This is the
-// stronger variant of the equivalence check than the slice-1c-style
-// dual-compile-and-compare — we're verifying behavioural parity with
-// the JS spec, not just internal consistency between the legacy and IR
-// codegen paths.
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
+import { compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
   it("(a) class with typed fields, constructor, and one method", async () => {
@@ -38,10 +23,8 @@ describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
         return p.sum();
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(7);
-    expect(legacyResult).toBe(7);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(7);
   });
 
   it("(b) method calling another method on `this`", async () => {
@@ -57,10 +40,8 @@ describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
         return c.nextNext();
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(12);
-    expect(legacyResult).toBe(12);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(12);
   });
 
   it("(c) instance passed as argument to a function", async () => {
@@ -77,10 +58,8 @@ describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
         return takeBox(b);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(42);
-    expect(legacyResult).toBe(42);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(42);
   });
 
   it("composition — all three patterns in one program", async () => {
@@ -100,10 +79,8 @@ describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
         return consume(v);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
+    const result = await compileAndRun(source, "run", []);
     // (2 + 5) * 3 = 21
-    expect(irResult).toBe(21);
-    expect(legacyResult).toBe(21);
+    expect(result).toBe(21);
   });
 });

@@ -17,7 +17,6 @@ export {
   RUNTIME_HOST_CAPABILITY_HOST_SELECTION_ENV_VARS,
   RUNTIME_HOST_CAPABILITY_HOST_SELECTIONS,
   HOST_CALLBACK_EXCEPTION_POLICY,
-  isRuntimeHostCapabilityId,
   isRuntimeHostCapabilityFuncId,
   isRuntimeHostCapabilityFuncFamilyId,
   isRuntimeHostCapabilityGlobalId,
@@ -28,9 +27,6 @@ export {
   asCallableRuntimeHostCapabilityRecord,
   canonicalizeRuntimeHostCapabilityCatalog,
   resolveRuntimeHostCapabilityRecord,
-  resolveRuntimeHostCapabilityFuncFamilyRecord,
-  resolveRuntimeHostCapabilityGlobalRecord,
-  resolveRuntimeHostCapabilityExportRecord,
   resolveRuntimeHostCapabilityFuncRecord,
   HOST_CALLBACK_WRAP_CAPABILITY_RECORD,
 } from "./runtime/host-capabilities.js";
@@ -43,7 +39,6 @@ export type {
   RuntimeHostCapabilityValueType,
   RuntimeHostCapabilityFuncModule,
   RuntimeHostCapabilityGlobalModule,
-  RuntimeHostCapabilityKind,
   RuntimeHostCapabilityFieldScheme,
   RuntimeHostCapabilityGlobalField,
   RuntimeHostCapabilityFuncFamilyFieldScheme,
@@ -59,5 +54,4 @@ export type {
   RuntimeHostCapabilityExportRecord,
   RuntimeHostCapabilityRecord,
   HostCallbackExceptionPolicy,
-  ResolvedRuntimeHostCapabilityFuncFamilyRow,
 } from "./runtime/host-capabilities.js";

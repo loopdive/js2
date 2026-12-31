@@ -6,7 +6,7 @@ import { compile, wrapExports } from "../src/index.js";
 
 describe("#1058 nullable vec projection", () => {
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("keeps undefined distinct from a real empty NodeArray", async () => {
+  it("keeps undefined distinct from a real empty NodeArray", async () => {
     const result = await compile(
       `
         interface Node { kind: number; }
@@ -73,7 +73,7 @@ describe("#1058 nullable vec projection", () => {
   });
 
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves undefined and copies present elements into the wider vec carrier", async () => {
+  it("preserves undefined and copies present elements into the wider vec carrier", async () => {
     const result = await compile(
       `
         interface Node { kind: number; }

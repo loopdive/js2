@@ -8,11 +8,8 @@ import * as oldVerify from "../src/ir/verify.js";
 import * as verify from "../src/ir/runtime/verify.js";
 import * as oldAlloc from "../src/ir/verify-alloc.js";
 import * as alloc from "../src/ir/analysis/alloc-verification.js";
-import * as oldProgramAlloc from "../src/ir/program-allocations.js";
 import * as programAlloc from "../src/ir/program/allocations.js";
-import * as oldClass from "../src/ir/program-class-layouts.js";
 import * as classes from "../src/ir/program/class-layouts.js";
-import { AllocSiteRegistry as OldRegistry } from "../src/ir/alloc-registry.js";
 import { ALLOC_NAMESPACES, AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { analyzeEncoding, type Encoding } from "../src/ir/analysis/encoding.js";
 import { analyzeOwnership } from "../src/ir/analysis/ownership.js";
@@ -29,7 +26,6 @@ import { preparedIrClassLayoutKey } from "../src/ir/program/abi-signatures.js";
 import type { PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
 import type { PreparedIrFunction } from "../src/ir/runtime/contracts/prepared.js";
 import { createIrCountedStringAppendSiteId } from "../src/shared/contracts/ir-counted-string-site-id.js";
-import { IrInvariantError } from "../src/shared/contracts/ir-preparation-errors.js";
 import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3518-verifier-body-relocation");
@@ -124,51 +120,7 @@ function classProgram() {
   };
 }
 
-const aliases = [
-  ["verifyIrFunction", oldVerify.verifyIrFunction, verify.verifyIrFunction],
-  ["irGlobalReferenceProblem", oldVerify.irGlobalReferenceProblem, verify.irGlobalReferenceProblem],
-  ["irTypeReferenceProblem", oldVerify.irTypeReferenceProblem, verify.irTypeReferenceProblem],
-  ["TYPE_RULE_CATEGORIES", oldVerify.TYPE_RULE_CATEGORIES, verify.TYPE_RULE_CATEGORIES],
-  ["typeRuleCategoryOf", oldVerify.typeRuleCategoryOf, verify.typeRuleCategoryOf],
-  ["TYPE_RULE_STATUS", oldVerify.TYPE_RULE_STATUS, verify.TYPE_RULE_STATUS],
-  ["typeRuleCoverageProblem", oldVerify.typeRuleCoverageProblem, verify.typeRuleCoverageProblem],
-  ["verifyAllocProvenance", oldAlloc.verifyAllocProvenance, alloc.verifyAllocProvenance],
-  ["assertFinalAllocProvenance", oldAlloc.assertFinalAllocProvenance, alloc.assertFinalAllocProvenance],
-  [
-    "analyzeIrRuntimeSupportAllocations",
-    oldProgramAlloc.analyzeIrRuntimeSupportAllocations,
-    programAlloc.analyzeIrRuntimeSupportAllocations,
-  ],
-  [
-    "assertPreparedIrProgramAllocations",
-    oldProgramAlloc.assertPreparedIrProgramAllocations,
-    programAlloc.assertPreparedIrProgramAllocations,
-  ],
-  ["assertPreparedIrClassLayouts", oldClass.assertPreparedIrClassLayouts, classes.assertPreparedIrClassLayouts],
-] as const;
-
 describe("#3518 Phase B canonical verifier bodies", () => {
-  it.each(aliases)("shares the actual %s value at both paths", (_name, oldValue, newValue) => {
-    expect(oldValue).toBe(newValue);
-  });
-
-  it("preserves the exact verifier value-export population and one allocation registry", () => {
-    expect(Object.keys(oldVerify).sort()).toEqual(Object.keys(verify).sort());
-    expect(Object.keys(verify).sort()).toEqual(
-      aliases
-        .slice(0, 7)
-        .map(([name]) => name)
-        .sort(),
-    );
-    expect(OldRegistry).toBe(AllocSiteRegistry);
-    expect(ALLOC_NAMESPACES).toEqual({
-      ownership: "ownership",
-      escape: "escape",
-      encoding: "encoding",
-      lifetime: "lifetime",
-    });
-  });
-
   it.each([
     ["ascii", "hello"],
     ["utf8-guaranteed", "café😀"],
@@ -191,31 +143,6 @@ describe("#3518 Phase B canonical verifier bodies", () => {
       }),
     ).not.toThrow();
   });
-
-  it.each([undefined, "0", "false", "1", "true"])(
-    "keeps optional allocation debug flag %s and unconditional final checking",
-    (flag) => {
-      const previous = process.env.IR_VERIFY_ALLOC;
-      try {
-        if (flag === undefined) Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-        else process.env.IR_VERIFY_ALLOC = flag;
-        const f = stringFunction();
-        expect(() => oldAlloc.assertAllocProvenance(f.fn, f.registry)).not.toThrow();
-        expect(() => alloc.assertFinalAllocProvenance(f.fn, f.registry)).not.toThrow();
-        f.registry.retire(f.id);
-        const enabled = flag === "1" || flag === "true";
-        expect(oldAlloc.allocVerifyEnabled()).toBe(enabled);
-        if (enabled) expect(() => oldAlloc.assertAllocProvenance(f.fn, f.registry)).toThrow(IrInvariantError);
-        else expect(() => oldAlloc.assertAllocProvenance(f.fn, f.registry)).not.toThrow();
-        expect(() => alloc.assertFinalAllocProvenance(f.fn, f.registry)).toThrow(
-          expect.objectContaining({ code: "allocation-provenance-failure", stage: "verify" }),
-        );
-      } finally {
-        if (previous === undefined) Reflect.deleteProperty(process.env, "IR_VERIFY_ALLOC");
-        else process.env.IR_VERIFY_ALLOC = previous;
-      }
-    },
-  );
 
   it.each(["missing", "foreign", "wrong-kind", "retired"] as const)(
     "finds %s provenance inside a real nested instruction buffer",
@@ -467,9 +394,7 @@ import * as oldV from "../../../src/ir/verify.js";
 import * as newV from "../../../src/ir/runtime/verify.js";
 import * as oldA from "../../../src/ir/verify-alloc.js";
 import * as newA from "../../../src/ir/analysis/alloc-verification.js";
-import * as oldP from "../../../src/ir/program-allocations.js";
 import * as newP from "../../../src/ir/program/allocations.js";
-import * as oldC from "../../../src/ir/program-class-layouts.js";
 import * as newC from "../../../src/ir/program/class-layouts.js";
 import type { IrFunction } from "../../../src/ir/core/nodes.js";
 import type { PreparedIrFunction } from "../../../src/ir/runtime/contracts/prepared.js";
@@ -477,8 +402,6 @@ type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
 type Must<T extends true> = T;
 type Errors = Must<Same<oldV.IrVerifyError, newV.IrVerifyError>>;
 type Options = Must<Same<oldV.IrVerificationOptions, newV.IrVerificationOptions>>;
-type Status = Must<Same<oldV.TypeRuleStatus, newV.TypeRuleStatus>>;
-type Category = Must<Same<oldV.TypeRuleCategory, newV.TypeRuleCategory>>;
 type AllocErrors = Must<Same<oldA.AllocVerifyError, newA.AllocVerifyError>>;
 const verifyOld: typeof oldV.verifyIrFunction = newV.verifyIrFunction;
 const verifyNew: typeof newV.verifyIrFunction = oldV.verifyIrFunction;
@@ -486,12 +409,6 @@ const allocOld: typeof oldA.verifyAllocProvenance = newA.verifyAllocProvenance;
 const allocNew: typeof newA.verifyAllocProvenance = oldA.verifyAllocProvenance;
 const finalOld: typeof oldA.assertFinalAllocProvenance = newA.assertFinalAllocProvenance;
 const finalNew: typeof newA.assertFinalAllocProvenance = oldA.assertFinalAllocProvenance;
-const programOld: typeof oldP.assertPreparedIrProgramAllocations = newP.assertPreparedIrProgramAllocations;
-const programNew: typeof newP.assertPreparedIrProgramAllocations = oldP.assertPreparedIrProgramAllocations;
-const supportOld: typeof oldP.analyzeIrRuntimeSupportAllocations = newP.analyzeIrRuntimeSupportAllocations;
-const supportNew: typeof newP.analyzeIrRuntimeSupportAllocations = oldP.analyzeIrRuntimeSupportAllocations;
-const classOld: typeof oldC.assertPreparedIrClassLayouts = newC.assertPreparedIrClassLayouts;
-const classNew: typeof newC.assertPreparedIrClassLayouts = oldC.assertPreparedIrClassLayouts;
 declare const core: IrFunction, prepared: PreparedIrFunction;
 verifyOld(core); verifyNew(prepared);
 function runtimeField(fn: Parameters<typeof newV.verifyIrFunction>[0]) { return fn.asyncRuntime; }

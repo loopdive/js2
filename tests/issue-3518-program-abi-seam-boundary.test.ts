@@ -7,9 +7,13 @@ import { dirname, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const repository = resolve(import.meta.dirname, "..");
-const foundation = ["source-origin.ts", "ir-identity.ts", "identity-values.ts"].map(
-  (name) => `src/shared/contracts/${name}`,
-);
+const foundation = [
+  "source-origin.ts",
+  "ir-identity.ts",
+  "identity-values.ts",
+  "ir-unit-inventory.ts",
+  "ir-preparation-failure.ts",
+].map((name) => `src/shared/contracts/${name}`);
 const core = "src/ir/core/binding-key-primitives.ts";
 const program = ["src/ir/program/abi-inventory.ts", "src/ir/program/abi.ts"];
 const clean = [...foundation, core, ...program];
@@ -54,7 +58,7 @@ function fixture() {
         roots: ["src/shared/contracts"],
         required: true,
         entries: foundation,
-        minModules: 3,
+        minModules: 5,
       },
       { id: "core", status: "active", roots: ["src/ir/core"], required: true, entries: [core], minModules: 1 },
       { id: "program", status: "active", roots: ["src/ir/program"], required: true, entries: program, minModules: 2 },
@@ -166,16 +170,16 @@ describe("program ABI seam boundaries", () => {
     expect(report.visited.every((path: string) => clean.includes(path))).toBe(true);
   });
 
-  it("checks six actual clean modules with D0 while retaining the legacy debt", () => {
+  it("checks eight actual clean modules with D0 while retaining the legacy debt", () => {
     const f = fixture();
     const result = f.run();
     expect(result.status, JSON.stringify(result.report.errors)).toBe(0);
-    expect(result.report.counts.total).toBe(8);
+    expect(result.report.counts.total).toBe(10);
     expect(result.report.resolvedEdgeCount).toBeGreaterThanOrEqual(8);
     expect(result.report.unknownEdges).toEqual([]);
     expect(result.report.unresolvedEdges).toEqual([]);
     expect(result.report.activatedRoots).toEqual([
-      expect.objectContaining({ layer: "foundation", modules: 3, visitedEntries: foundation }),
+      expect.objectContaining({ layer: "foundation", modules: 5, visitedEntries: foundation }),
       expect.objectContaining({ layer: "core", modules: 1, visitedEntries: [core] }),
       expect.objectContaining({ layer: "program", modules: 2, visitedEntries: program }),
     ]);
@@ -193,7 +197,7 @@ describe("program ABI seam boundaries", () => {
     const f = fixture();
     const positive = f.run();
     expect(positive.status, JSON.stringify(positive.report.errors)).toBe(0);
-    expect(positive.report.counts.total).toBe(8);
+    expect(positive.report.counts.total).toBe(10);
     f.append(program[1], edge);
     const negative = f.run();
     expect(negative.status).not.toBe(0);
@@ -211,7 +215,7 @@ describe("program ABI seam boundaries", () => {
     f.append(program[1], 'export { ProgramAbiMap as Hidden } from "./barrel.js";');
     const result = f.run();
     expect(result.status).not.toBe(0);
-    expect(result.report.counts.total).toBe(9);
+    expect(result.report.counts.total).toBe(11);
     expect(result.report.errors.map((error: { code: string }) => error.code)).toContain("forbidden-transitive-path");
   });
 

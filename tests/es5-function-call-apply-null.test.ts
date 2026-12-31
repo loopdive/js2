@@ -13,7 +13,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { instantiateTest262Module } from "../scripts/test262-import-object.mjs";
 import { runTest262File } from "./test262-runner.js";
 
 const ROWS = [
@@ -34,20 +33,12 @@ async function runStandaloneControl(body: string): Promise<number> {
   const result = await compile(`export function test(): number { ${body} }`, {
     allowJs: true,
     fileName: "es5-function-call-apply-null.ts",
-    inferModuleStrictArguments: false,
     skipSemanticDiagnostics: true,
     target: "standalone",
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary), "standalone control failed WebAssembly.validate").toBe(true);
-  const instance = await instantiateTest262Module(
-    result.binary,
-    {},
-    {
-      target: "standalone",
-      providerLabel: "es5-function-call-apply-null-controls",
-    },
-  );
+  const instance = (await WebAssembly.instantiate(result.binary, {})).instance;
   return (instance.exports as { test(): number }).test();
 }
 
@@ -58,27 +49,19 @@ describe("ES5 Function.call/apply constructor-expression semantics", () => {
   });
 
   it("admits the provider callback returned by Function.apply as a native constructor", async () => {
-    const result = await compile(
-      `export function test(): number {
+    expect(
+      await runStandaloneControl(`
         var obj = new(Function("function f(){this.p1=1;};return f").apply());
         return obj.p1;
-      }`,
-      {
-        allowJs: true,
-        emitText: true,
-        fileName: "es5-function-call-apply-null-regression.ts",
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-      },
-    );
-    expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
-    expect(result.wat).toContain("(func $__native_construct_0");
+      `),
+    ).toBe(1);
   });
 
   it("normalizes null for sloppy call but preserves it for strict call", async () => {
     expect(
       await runStandaloneControl(`
-        function sloppy(this: any) { return this === null ? 0 : 1; }
+        // A module is strict; a function that Function() makes is not.
+        var sloppy = Function("return this === null ? 0 : 1;");
         function strict(this: any) { "use strict"; return this === null ? 1 : 0; }
         return sloppy.call(null) * 10 + strict.call(null);
       `),
@@ -88,7 +71,7 @@ describe("ES5 Function.call/apply constructor-expression semantics", () => {
   it("normalizes undefined for sloppy apply but preserves it for strict apply", async () => {
     expect(
       await runStandaloneControl(`
-        function sloppy(this: any) { return this === undefined ? 0 : 1; }
+        var sloppy = Function("return this === undefined ? 0 : 1;");
         function strict(this: any) { "use strict"; return this === undefined ? 1 : 0; }
         return sloppy.apply(undefined, []) * 10 + strict.apply(undefined, []);
       `),

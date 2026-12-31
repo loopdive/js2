@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 const SOURCES = {
@@ -251,7 +250,6 @@ describe("#1058 parenthesizer callable-property identity", () => {
       target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
-      experimentalIR: false,
       resolve: { consumerDrivenBarrels: true },
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -260,7 +258,7 @@ describe("#1058 parenthesizer callable-property identity", () => {
     const imports = result.importObject ?? {};
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = wrapExports(instance, { marshal: "live", signatures: result.exportSignatures }) as unknown as {
+    const exports = wrapExports(instance, { signatures: result.exportSignatures }) as unknown as {
       probe(): number;
       probeNodeArray(): number;
       makeNodeArray(): Array<{ value: number }> & { pos: number; end: number };
@@ -303,7 +301,6 @@ describe("#1058 parser to NodeFactory callable seam", () => {
       target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
-      experimentalIR: false,
       resolve: { consumerDrivenBarrels: true },
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -312,7 +309,7 @@ describe("#1058 parser to NodeFactory callable seam", () => {
     const imports = result.importObject ?? {};
     const { instance } = await WebAssembly.instantiate(result.binary, imports);
     (imports as { __setInstance?: (value: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exports = wrapExports(instance, { marshal: "live", signatures: result.exportSignatures }) as unknown as {
+    const exports = wrapExports(instance, { signatures: result.exportSignatures }) as unknown as {
       parseHeritage(): number;
       parseHeritageWithoutTypeArguments(): number;
     };

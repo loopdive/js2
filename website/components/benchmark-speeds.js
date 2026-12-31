@@ -1,12 +1,28 @@
-// <benchmark-speeds series="acorn|octane|npm|small|wasmtime" view="near-v8|median">
+// <benchmark-speeds series="acorn|octane|npm|small|wasmtime|python" view="near-v8|median" results="./benchmarks/results/">
 //
 // The homepage's summary of a series: speed of compiled programs relative to V8, cold beside warm. All figures come from
-// the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While no program is near V8, the view "near-v8" has nothing to show
-// and the element is `hidden`, so that the page can leave out its group.
+// the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While
+// no program is near V8, the view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave
+// out its group. <benchmark-targets> chooses which lanes it shows, except of a series that always shows all. `results`
+// is the folder of the published files, seen from the page.
 import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
-import { medians, nearV8, SERIES } from "./benchmark-speed-data.js";
+import {
+  comparable,
+  groupBy,
+  lacksChosen,
+  lanesFor,
+  medians,
+  nearV8,
+  notMeasured,
+  SERIES,
+} from "./benchmark-speed-data.js";
+import { whenChosen } from "./benchmark-targets.js";
 
-const VIEWS = { all: (rows) => rows, "near-v8": nearV8, median: medians };
+const VIEWS = {
+  all: (rows) => rows,
+  "near-v8": nearV8,
+  median: (rows) => medians(comparable([...groupBy(rows, ({ program }) => program).values()])),
+};
 
 const SCENARIOS = ["cold", "warm"];
 
@@ -17,74 +33,108 @@ const STYLE = `
   * + th, * + td { padding-left: 24px; }
   thead th { padding-bottom: 0; }
   .title { color: var(--fg-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; }
-  tbody th { color: var(--fg-soft); overflow-wrap: anywhere; }
-  col.program { width: 24%; }
-  .build { display: block; font-size: 11px; color: var(--fg-faint); }
+  tbody th { color: var(--fg-soft); line-height: 20px; overflow-wrap: anywhere; vertical-align: top; }
+  tbody > tr > * { padding-top: 4px; padding-bottom: 4px; }
+  tbody tr:first-child > * { padding-top: 14px; }
+  tbody tr:first-child > th { padding-top: 18px; }
+  col.program { width: 17%; }
+  col.build { width: 15%; }
+  td.build { padding-left: 24px; font-size: 12px; color: var(--fg-faint); }
   .problem { color: var(--fg-faint); font-size: 12px; overflow-wrap: anywhere; }
   .message { margin: 0; color: var(--fg-faint); font-size: 14px; line-height: 1.6; }
   ${BAR_STYLE}
   .track { height: 28px; }
   @media (max-width: 640px) {
     table, thead, tbody { display: block; }
+    colgroup { display: none; }
     tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
     * + th, * + td { padding-left: 0; }
-    thead th:first-child { display: none; }
+    thead th.names { display: none; }
+    :host([series="python"]) .scale span:first-child { transform: translateX(-75%); }
     .problem { grid-column: 1 / -1; }
     tbody th { grid-column: 1 / -1; padding-bottom: 0; }
-    .build { display: inline; margin-left: 1ch; }
+    td.build { grid-column: 1 / -1; padding-left: 0; }
+    tbody tr:first-child > td { padding-top: 4px; }
   }
 `;
 
-const scenarioTitle = (scenario) => element("th", "", element("span", "title", `${scenario} speed`), speedScale("JS"));
+const scenarioTitle = (scenario, baseline) =>
+  element("th", "", element("span", "title", `${scenario} speed`), speedScale(baseline));
 
-function tableRow({ program, build, problem, ...speeds }, showBuild) {
-  const name = element("th", "", program, ...(showBuild ? [element("span", "build", build)] : []));
-  name.scope = "row";
-  if (speeds.warm !== null) {
-    return element("tr", "", name, ...SCENARIOS.map((kind) => element("td", "", speedBar(kind, speeds[kind]))));
-  }
+function speedCells({ problem, ...speeds }) {
+  if (speeds.warm !== null) return SCENARIOS.map((kind) => element("td", "", speedBar(kind, speeds[kind])));
   const reason = element("td", "problem", problem);
   reason.colSpan = SCENARIOS.length;
-  return element("tr", "", name, reason);
+  return [reason];
 }
 
-function table(rows) {
-  const columns = element("colgroup", "", element("col", "program"), element("col"), element("col"));
-  const titles = [element("th", "", element("span", "title", "Program")), ...SCENARIOS.map(scenarioTitle)];
+/** One program with a row for each of its builds. */
+function programBody([program, builds]) {
+  const name = element("th", "", program);
+  name.scope = "rowgroup";
+  name.rowSpan = builds.length;
+  const rows = builds.map((row) => element("tr", "", element("td", "build", row.build), ...speedCells(row)));
+  rows[0].prepend(name);
+  return element("tbody", "", ...rows);
+}
+
+function table(rows, baseline) {
+  const columns = element("colgroup", "", element("col", "program"), element("col", "build"));
+  columns.append(...SCENARIOS.map(() => element("col")));
+  const names = element("th", "names", element("span", "title", "Program"));
+  names.colSpan = 2;
+  const titles = [names, ...SCENARIOS.map((scenario) => scenarioTitle(scenario, baseline))];
   for (const title of titles) title.scope = "col";
-  const showBuild = new Set(rows.map(({ build }) => build)).size > 1;
-  const body = rows.map((row) => tableRow(row, showBuild));
+  const programs = [...groupBy(rows, ({ program }) => program)];
   return element(
     "table",
     "",
     columns,
     element("thead", "", element("tr", "", ...titles)),
-    element("tbody", "", ...body),
+    ...programs.map(programBody),
   );
 }
 
 class BenchmarkSpeeds extends HTMLElement {
-  async connectedCallback() {
+  connectedCallback() {
     if (this.shadowRoot) return;
-    const root = this.attachShadow({ mode: "open" });
-    const content = await this._content();
-    this.hidden = content === null;
-    if (content) root.replaceChildren(element("style", "", STYLE), content);
+    const content = element("div");
+    this.attachShadow({ mode: "open" }).append(element("style", "", STYLE), content);
+    const loaded = this._load();
+    whenChosen(async (choice) => this._show(content, await loaded, choice));
   }
 
-  /** The table or a message; null when the view "near-v8" has no program to show. */
-  async _content() {
-    const view = this.getAttribute("view") ?? "all";
-    const { file, rows: toRows } = SERIES[this.getAttribute("series")];
+  get _series() {
+    return SERIES[this.getAttribute("series")];
+  }
+
+  /** The rows, or a message in their place. */
+  async _load() {
+    const { file, rows } = this._series;
+    const folder = this.getAttribute("results") ?? "./benchmarks/results/";
     try {
-      const response = await fetch(`./benchmarks/results/${file}`, { cache: "no-store" });
-      if (response.status === 404) return view === "near-v8" ? null : element("p", "message", "Not measured yet.");
+      const response = await fetch(folder + file, { cache: "no-store" });
+      if (response.status === 404) return { rows: [] };
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const rows = VIEWS[view](toRows(await response.json()));
-      return rows.length > 0 ? table(rows) : null;
+      return { rows: rows(await response.json()) };
     } catch (error) {
-      return element("p", "message", `The results failed to load: ${error.message}`);
+      return { message: `The results failed to load: ${error.message}` };
     }
+  }
+
+  _show(content, { rows, message }, choice) {
+    const view = this.getAttribute("view") ?? "all";
+    if (!rows?.length) return content.replaceChildren(element("p", "message", message ?? "Not measured yet."));
+    const { baseline = "JS", showsAll = false } = this._series;
+    const measured = showsAll ? rows : lanesFor(choice, rows);
+    const shown = VIEWS[view](measured);
+    // "near-v8" says nothing about a series that has no program there.
+    this.hidden = shown.length === 0 && view === "near-v8" && measured.length > 0;
+    const lacking = !showsAll && (shown.length === 0 || lacksChosen(choice, rows));
+    content.replaceChildren(
+      ...(shown.length > 0 ? [table(shown, baseline)] : []),
+      ...(lacking ? [element("p", "message", `${notMeasured(choice)}.`)] : []),
+    );
   }
 }
 

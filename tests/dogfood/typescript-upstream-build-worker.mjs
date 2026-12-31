@@ -1,4 +1,3 @@
-import "../../scripts/lib/direct-path.mjs";
 import { parentPort, workerData } from "node:worker_threads";
 
 import { register } from "tsx/esm/api";

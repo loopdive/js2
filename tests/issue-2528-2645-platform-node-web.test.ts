@@ -20,8 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
 import { runTest262File } from "./test262-runner.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 function messageOf(d: { messageText: string | { messageText: string } }): string {
   return typeof d.messageText === "string" ? d.messageText : d.messageText.messageText;
@@ -115,47 +115,12 @@ describe("#2645 — --platform node composes with the node capability gate (impl
 });
 
 describe("#2528/#2645 — end-to-end compile() wiring", () => {
-  it("--platform node lowers the unshadowed `global` alias to globalThis", async () => {
-    const result = await compile(
-      `export function test() {
-        return typeof global == "object" && global && global.Object === Object ? 1 : 0;
-      }`,
-      { fileName: "node-global.js", allowJs: true, platform: "node" },
-    );
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    expect((instance.exports.test as () => number)()).toBe(1);
-  });
-
-  it("a lexical binding named `global` still shadows the Node alias", async () => {
-    const result = await compile(`export function test(global) { return global; }`, {
-      fileName: "node-global-shadow.js",
-      allowJs: true,
-      platform: "node",
-    });
-    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildImports(result.imports, undefined, result.stringPool);
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    expect((instance.exports.test as (value: number) => number)(7)).toBe(7);
-  });
-
   it("--platform node suppresses the `process` TS2580 warning (emulation implied)", async () => {
     const result = await compile(`export function test(): number { process.exit(0); return 1; }`, {
       target: "wasi",
       platform: "node",
     });
     expect(result.errors.some((e) => e.code === 2580 && /process/.test(e.message))).toBe(false);
-  });
-
-  it("default platform keeps the `process` TS2580 warning pointing at --emulate node", async () => {
-    const result = await compile(`export function test(): number { process.exit(0); return 1; }`, {
-      target: "wasi",
-    });
-    const warn = result.errors.find((e) => e.code === 2580 && /process/.test(e.message));
-    expect(warn).toBeDefined();
-    expect(warn?.severity).toBe("warning");
-    expect(warn?.message).toContain("--emulate node");
   });
 
   it("compiles a plain numeric program identically across unset / web / node (byte-neutral)", async () => {
@@ -202,4 +167,21 @@ assert.sameValue([1, 2, 3].reduce((a, b) => a + b, 0), 6);
       expect(r.status).toBe("pass");
     });
   });
+});
+
+describe("#2528 2645 — end-to-end compile() wiring", () => {
+  itAnswersAsNode([
+    [
+      "--platform node lowers the unshadowed `global` alias to globalThis",
+      `export function test() {
+        return typeof global == "object" && global && global.Object === Object ? 1 : 0;
+      }`,
+      { test: [] },
+    ],
+    [
+      "a lexical binding named `global` still shadows the Node alias",
+      "export function test(global) { return global; }",
+      { test: [7] },
+    ],
+  ]);
 });

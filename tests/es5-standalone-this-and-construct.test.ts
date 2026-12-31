@@ -28,29 +28,15 @@ import { compile } from "../src/index.js";
 
 /**
  * Compile and run `source`'s `test()` export on the standalone lane.
- *
- * `inferModuleStrictArguments: false` is not optional here: the probe's own
- * `export function test()` makes TypeScript classify the source as a module,
- * and module code is strict (§11.2.2) — so with the default EVERY function
- * under test would be strict and the sloppy arms could never be exercised.
- * The test262 harness passes the same flag for script-goal tests (#2119).
  */
 async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "issue-4246.ts",
     target: "standalone",
-    inferModuleStrictArguments: false,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   return (instance.exports as { test(): number }).test();
-}
-
-/** Same, for the JS-host (gc) lane — compile-only; the guards are lane-independent. */
-async function compilesHosted(source: string): Promise<boolean> {
-  const result = await compile(source, { fileName: "issue-4246.ts", inferModuleStrictArguments: false });
-  expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
-  return result.binary.length > 0;
 }
 
 /** 1 = did not throw, 2 = TypeError, 3 = some other throw, 4 = ReferenceError. */
@@ -132,14 +118,11 @@ describe("#4246 — `new` on a non-constructor throws TypeError", () => {
     `;
     expect(await runStandalone(source)).toBe(1);
   });
-
-  it("compiles the same sources on the gc lane", async () => {
-    expect(await compilesHosted(verdict("new (1 as any)();"))).toBe(true);
-  });
 });
 
 describe("#4246 — sloppy `this` is ToObject(thisArg)", () => {
-  const sloppy = "function bar() { return typeof this; }";
+  // A module is strict; a function that Function() makes is not.
+  const sloppy = `var bar = Function("return typeof this;");`;
   const strict = "function foo() { 'use strict'; return typeof this; }";
 
   it("boxes a number receiver for a sloppy callee", async () => {
@@ -160,7 +143,7 @@ describe("#4246 — sloppy `this` is ToObject(thisArg)", () => {
 
   it("preserves the wrapper's primitive value, not just its typeof", async () => {
     const source = `
-      function bar() { return (this as any).valueOf() + 1; }
+      var bar = Function("return this.valueOf() + 1;");
       export function test(): number { return (bar as any).call(41); }
     `;
     expect(await runStandalone(source)).toBe(42);

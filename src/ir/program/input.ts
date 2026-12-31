@@ -29,25 +29,46 @@ function dense(value: readonly unknown[]): void {
     if (!Object.hasOwn(value, i)) invalid("typed input has a missing population slot");
 }
 
+/** Ambiguity is a miss. A duplicate on an unrelated key must not hide a valid owner. */
+function uniqueBy<T, K>(rows: readonly T[], keyOf: (row: T) => K): ReadonlyMap<K, T | undefined> {
+  const index = new Map<K, T | undefined>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    index.set(key, index.has(key) ? undefined : row);
+  }
+  return index;
+}
+
+type Startup = TypedIrProgramInput["startup"][number];
+function declarationsOf(plan: Startup) {
+  dense(plan.bindings);
+  return uniqueBy(plan.bindings, (entry) => entry.globalBindingId);
+}
+
 /** A string-shaped owner is not evidence of ownership by this source's startup. */
 function assertGlobalStorage(input: TypedIrProgramInput): void {
+  if (!input.globals.length) return;
+  const sources = uniqueBy(input.inventory.sources, (record) => record.id);
+  const startups = uniqueBy(input.startup, (plan) => plan.sourceId);
+  const originals = uniqueBy(input.inventory.allUnits, (unit) => unit.id);
+  const terminals = uniqueBy(input.inventory.terminalUnits, (unit) => unit.id);
+  const declarations = new Map<Startup, ReturnType<typeof declarationsOf>>();
   const storageIds = new Set<string>();
   for (const { binding, identity } of input.globals) {
-    const source = input.inventory.sources.filter((record) => record.id === identity.sourceId);
-    const startup = input.startup.filter((plan) => plan.sourceId === identity.sourceId);
-    const originals = input.inventory.allUnits.filter((unit) => unit.id === identity.storageOwnerUnitId);
-    const terminals = input.inventory.terminalUnits.filter((unit) => unit.id === identity.storageOwnerUnitId);
+    const plan = startups.get(identity.sourceId);
+    const owner = originals.get(identity.storageOwnerUnitId);
+    const terminal = terminals.get(identity.storageOwnerUnitId);
     if (
-      source.length !== 1 ||
-      startup.length !== 1 ||
-      startup[0]!.unitId !== identity.storageOwnerUnitId ||
-      originals.length !== 1 ||
-      terminals.length !== 1 ||
-      originals[0]!.kind !== "module-init" ||
-      originals[0]!.sourceId !== identity.sourceId ||
-      !originals[0]!.terminal ||
-      originals[0]!.terminalOwnerId !== identity.storageOwnerUnitId ||
-      preparedIrDataMismatch(originals[0], terminals[0]) !== undefined
+      !sources.get(identity.sourceId) ||
+      !plan ||
+      plan.unitId !== identity.storageOwnerUnitId ||
+      !owner ||
+      !terminal ||
+      owner.kind !== "module-init" ||
+      owner.sourceId !== identity.sourceId ||
+      !owner.terminal ||
+      owner.terminalOwnerId !== identity.storageOwnerUnitId ||
+      preparedIrDataMismatch(owner, terminal) !== undefined
     )
       invalid("typed global lacks its exact inventoried source storage owner");
     const value = binding.globalRef;
@@ -60,10 +81,13 @@ function assertGlobalStorage(input: TypedIrProgramInput): void {
         (tdz?.kind !== "global" || tdz.binding?.kind !== "source" || typeof tdz.binding.bindingId !== "string"))
     )
       invalid("typed global requires source-owned value/TDZ references");
-    const plan = startup[0]!;
-    dense(plan.bindings);
-    const declarations = plan.bindings.filter((entry) => entry.globalBindingId === value.binding.bindingId);
-    if (declarations.length !== 1 || declarations[0]!.tdzBindingId !== (tdz?.binding.bindingId ?? null))
+    let entries = declarations.get(plan);
+    if (!entries) {
+      entries = declarationsOf(plan);
+      declarations.set(plan, entries);
+    }
+    const declaration = entries.get(value.binding.bindingId);
+    if (!declaration || declaration.tdzBindingId !== (tdz?.binding.bindingId ?? null))
       invalid("typed global value/TDZ pair contradicts its same-source startup binding");
     for (const ref of [value, tdz]) {
       if (ref === null) continue;
@@ -119,12 +143,12 @@ export function admitTypedIrProgramInput(input: TypedIrProgramInput): AllocSiteR
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
   const captured = copyIrPreparationData(options);
-  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime", "ownsFunctions"]);
+  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime", "askedKeys", "ownsFunctions"]);
   const controls = captured.controls;
   fields(
     controls,
     ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"],
-    ["prefer", "checkProofs"],
+    ["prefer", "laneWidth", "threads", "checkProofs"],
   );
   if (
     !["off", "on", "poison"].includes(controls.gvnMode) ||

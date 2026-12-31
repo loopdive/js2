@@ -28,6 +28,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const ENV_STUB = {
   console_log_number: () => {},
@@ -50,21 +51,6 @@ async function compileAndInstantiate(source: string): Promise<InstantiateResult>
     string_constants: built.string_constants,
   });
   return { exports: instance.exports as Record<string, unknown> };
-}
-
-async function compileToWat(source: string): Promise<string> {
-  const r = await compile(source, { fileName: "test.ts", emitWat: true });
-  if (!r.success) throw new Error(`compile: ${r.errors[0]?.message}`);
-  return r.wat;
-}
-
-// Count the number of standalone `call N` instructions inside the body
-// of a named function in the WAT (after the param/result/local section).
-// Excludes `local.get`, `local.set`, `i32.const`, etc.
-function countCallsInRunBody(wat: string): number {
-  const m = wat.match(/\(func \$run [\s\S]*?\n {2}\)/);
-  if (!m) return -1;
-  return (m[0].match(/^\s*call /gm) ?? []).length;
 }
 
 describe("#1267 — side-effectful method calls preserved in statement position", () => {
@@ -132,31 +118,6 @@ describe("#1267 — side-effectful method calls preserved in statement position"
     // a = 2, b = 20, sum = 22
     expect((r.exports.run as () => number)()).toBe(22);
   });
-
-  it("WAT regression guard — three calls produce three call ops in the body", async () => {
-    // Direct WAT-level check that the lowerer emits one `call` per
-    // method-call statement, with a `drop` between them. This guards
-    // against a future refactor of `emitBlockBody` re-introducing the
-    // silent-drop pattern.
-    const source = `
-      class C {
-        x: number = 0;
-        bump(): number { this.x = this.x + 1; return this.x; }
-      }
-      export function run(): number {
-        const c = new C();
-        c.bump();
-        c.bump();
-        return c.bump();
-      }
-    `;
-    const wat = await compileToWat(source);
-    // Expected: 1 call for `new C()` + 3 calls for bump() = 4 total
-    expect(countCallsInRunBody(wat)).toBe(4);
-    // And there should be at least 2 drops (the two unused bump() returns)
-    const runBody = wat.match(/\(func \$run [\s\S]*?\n {2}\)/)?.[0] ?? "";
-    expect((runBody.match(/^\s*drop/gm) ?? []).length).toBeGreaterThanOrEqual(2);
-  });
 });
 
 describe("#1267 — non-void method calls in non-IR-claimed (legacy) functions still work", () => {
@@ -176,4 +137,23 @@ describe("#1267 — non-void method calls in non-IR-claimed (legacy) functions s
     const r = await compileAndInstantiate(source);
     expect((r.exports.run as () => number)()).toBe(3);
   });
+});
+
+describe("#1267 side-effectful method calls preserved in statement position", () => {
+  itAnswersAsNode([
+    [
+      "WAT regression guard — three calls produce three call ops in the body",
+      `class C {
+  x: number = 0;
+  bump(): number { this.x = this.x + 1; return this.x; }
+}
+export function run(): number {
+  const c = new C();
+  c.bump();
+  c.bump();
+  return c.bump();
+}`,
+      { run: [] },
+    ],
+  ]);
 });

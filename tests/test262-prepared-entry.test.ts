@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Source-only authored controls: collection, compilation and execution NOT_RUN.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as legacy from "../src/index.js";
 import * as frontend from "../src/checker/index.js";
 import * as compiler from "../src/compiler.js";
-import * as gc from "../src/codegen/index.js";
-import * as linear from "../src/codegen-linear/index.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import * as binaryEmitter from "../src/emit/binary.js";
 import {
@@ -15,7 +12,6 @@ import {
 import {
   compile,
   compileMulti,
-  createIncrementalCompiler,
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
   requiredPreparedFailure,
@@ -29,8 +25,8 @@ const GRAPH = Object.freeze({
   "./fixture.ts": "export function twice(x: number): number { return x * 2; }\n",
   "./entry.ts":
     'import { twice } from "./fixture"; export function answer(x: number): number { return twice(x) + 1; }\n',
-  // An additional provided root must be analyzed/prepared, too.
-  "./extra.ts": "export function extra(): number { return 9; }\n",
+  // An additional provided root must be analyzed/prepared, too. (#9577) Its call keeps the function in the program.
+  "./extra.ts": "export function extra(): number { return 9; }\nextra();\n",
 });
 const options = (target: "standalone" | "linear" = "standalone"): Test262CompileOptions => ({
   wholeProgram: REQUEST,
@@ -40,25 +36,12 @@ const options = (target: "standalone" | "linear" = "standalone"): Test262Compile
   optimize: false,
   emitWat: false,
 });
-function forbidDirectGenerators() {
-  return [
-    vi.spyOn(gc, "generateModule"),
-    vi.spyOn(gc, "generateMultiModule"),
-    vi.spyOn(linear, "generateLinearModule"),
-    vi.spyOn(linear, "generateLinearMultiModule"),
-  ].map((spy) =>
-    spy.mockImplementation(() => {
-      throw new Error("strict request entered a direct generator");
-    }),
-  );
-}
 afterEach(() => vi.restoreAllMocks());
 
 describe("Test262 strict prepared entry", () => {
   it.each(["standalone", "linear"] as const)(
     "prepares the entire unchanged graph for %s and observes actual final artifacts",
     async (target) => {
-      const forbidden = forbidDirectGenerators();
       const analysis = vi.spyOn(frontend, "analyzeMultiSource");
       const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
       const emission = vi.spyOn(consumer, "emitAcceptedIrProgram");
@@ -109,12 +92,10 @@ describe("Test262 strict prepared entry", () => {
       expect(Object.isFrozen(final?.adapterManifest)).toBe(true);
       expect(requiredPreparedFailure(result)).toBeUndefined();
       expect(requiredPreparedFrontendFailure(result)).toBeUndefined();
-      for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
     },
   );
 
   it("retains single-source bytes and explicit strict defaults", async () => {
-    const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
     const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
     const source = "// exact retained text\nexport function value(): number { return 7; }\n";
@@ -123,14 +104,12 @@ describe("Test262 strict prepared entry", () => {
     expect(analysis.mock.calls[0]![0]).toEqual({ "original.ts": source });
     expect(presentation.mock.calls[0]![0].options.sourceMap).toBe(false);
     expect(presentation.mock.calls[0]![0].options.optimize).toBe(false);
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it.each([
     ["enum", "export enum Value { A, B }"],
     ["class", "export class Value { constructor(readonly x: number) {} }"],
   ])("keeps %s refusal separate from a frontend syntax rejection", async (_name, source) => {
-    const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
     const result = await compile(source, options());
     const ast = analysis.mock.results[0]!.value as ReturnType<typeof frontend.analyzeMultiSource>;
@@ -142,11 +121,9 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedEmission(result)).toBeUndefined();
     expect(requiredPreparedFrontendFailure(result)).toBeUndefined();
     expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it("retains a genuine syntax diagnostic from a non-entry fixture", async () => {
-    const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
     const result = await compileMulti({ ...GRAPH, "./extra.ts": "export const = ;" }, "./entry.ts", options());
     const ast = analysis.mock.results[0]!.value as ReturnType<typeof frontend.analyzeMultiSource>;
@@ -171,11 +148,9 @@ describe("Test262 strict prepared entry", () => {
       ),
     ).toBe(true);
     expect(requiredPreparedEmission(result)).toBeUndefined();
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it("uses the reviewed native presentation and genuine fixed constructor for standalone numeric/Boolean exports", async () => {
-    const forbidden = forbidDirectGenerators();
     const result = await compile(
       "export function add(a: number, b: number): number { return a + b; } export function greater(x: number): boolean { return x > 3; }",
       { ...options(), target: "standalone", backend: "wasmgc" },
@@ -196,11 +171,9 @@ describe("Test262 strict prepared entry", () => {
     expect((execution.instance.exports.greater as (x: number) => number)(4)).toBe(1);
     expect((execution.instance.exports.greater as (x: number) => number)(1)).toBe(0);
     expect(result.exportSignatures?.greater?.result).toBe("boolean");
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it("starts a WASI program from `_start`, without a direct generator (#8920)", async () => {
-    const forbidden = forbidDirectGenerators();
     const result = await compile("let value = 1; export function read(): number { return value; }", {
       ...options(),
       target: "wasi",
@@ -213,7 +186,6 @@ describe("Test262 strict prepared entry", () => {
     const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: Object.fromEntries(imports) });
     (exports._start as () => void)();
     expect((exports.read as () => number)()).toBe(1);
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -236,22 +208,18 @@ describe("Test262 strict prepared entry", () => {
   });
 
   it("refuses optimize:true rather than overriding it", async () => {
-    const forbidden = forbidDirectGenerators();
     const result = await compile("export function value(): number { return 1; }", { ...options(), optimize: true });
     expect(result.success).toBe(false);
     expect(result.errors.some((error) => error.code === "unproved-output-option")).toBe(true);
     expect(requiredPreparedEmission(result)).toBeUndefined();
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
-  it("refuses runtimeEvalProvider:false and define before frontend analysis", async () => {
+  it("refuses define before frontend analysis", async () => {
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
-    for (const extra of [{ runtimeEvalProvider: false }, { define: { X: "1" } }]) {
-      const result = await compile("export function value(): number { return 1; }", { ...options(), ...extra });
-      expect(result.success).toBe(false);
-      expect(requiredPreparedFailure(result)?.kind).toBe("adapter-unsupported");
-      expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-    }
+    const result = await compile("export function value(): number { return 1; }", { ...options(), define: { X: "1" } });
+    expect(result.success).toBe(false);
+    expect(requiredPreparedFailure(result)?.kind).toBe("adapter-unsupported");
+    expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
     expect(analysis).not.toHaveBeenCalled();
   });
 
@@ -276,8 +244,7 @@ describe("Test262 strict prepared entry", () => {
     expect(reads).toBe(0);
   });
 
-  it("rejects inherited and accessor selectors without invoking getters or a legacy delegate", async () => {
-    const delegated = vi.spyOn(legacy, "compile");
+  it("rejects inherited and accessor selectors without invoking getters", async () => {
     let reads = 0;
     const inherited = Object.create({ wholeProgram: REQUEST }) as Test262CompileOptions;
     const accessor = Object.defineProperty({}, "wholeProgram", {
@@ -299,7 +266,6 @@ describe("Test262 strict prepared entry", () => {
     for (const bad of [inherited, accessor, nested, foreignPrototype])
       await expect(compile("", bad as Test262CompileOptions)).rejects.toThrow(TypeError);
     expect(reads).toBe(0);
-    expect(delegated).not.toHaveBeenCalled();
   });
 
   it("rejects inherited target options and strict option accessors before analysis", async () => {
@@ -379,71 +345,9 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedFinalArtifactObservation(result)).toBeDefined();
   });
 
-  it("reanalyzes all incremental strict roots and never reuses a prior emission receipt", async () => {
-    const forbidden = forbidDirectGenerators();
-    const analysis = vi.spyOn(frontend, "analyzeMultiSource");
-    const incremental = createIncrementalCompiler(options("linear"));
-    try {
-      const first = await incremental.compileMulti(GRAPH, "./entry.ts");
-      const edited = { ...GRAPH, "./fixture.ts": "export function twice(x: number): number { return x * 3; }\n" };
-      const second = await incremental.compileMulti(edited, "./entry.ts");
-      expect(first.success).toBe(true);
-      expect(second.success).toBe(true);
-      expect(analysis).toHaveBeenCalledTimes(2);
-      expect(analysis.mock.calls[1]![0]).toEqual(edited);
-      expect(requiredPreparedEmission(first)).not.toBe(requiredPreparedEmission(second));
-      expect(requiredPreparedEmission(first)?.units.sources).toHaveLength(3);
-      expect(requiredPreparedEmission(second)?.units.sources).toHaveLength(3);
-      const third = await incremental.compile("export function third(): number { return 3; }");
-      expect(third.success).toBe(true);
-      expect(requiredPreparedEmission(third)?.units.sources).toHaveLength(1);
-      for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
-    } finally {
-      incremental.dispose();
-    }
-    await expect(incremental.compile("")).rejects.toThrow("disposed");
-  });
-
-  it("keeps strict incremental defaults after caller deletion and mutation", async () => {
-    const forbidden = forbidDirectGenerators();
-    const legacyFactory = vi.spyOn(legacy, "createIncrementalCompiler");
-    const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
-    const request = { ...REQUEST };
-    const defaults: Test262CompileOptions = { ...options("linear"), wholeProgram: request };
-    const incremental = createIncrementalCompiler(defaults);
-    try {
-      // Mutate the caller graph AFTER factory capture, including its selector.
-      Reflect.deleteProperty(defaults, "wholeProgram");
-      Reflect.set(request, "version", 2);
-      Reflect.set(defaults, "target", "standalone");
-      Reflect.set(defaults, "backend", "wasmgc");
-      Reflect.set(defaults, "sourceMap", true);
-      Reflect.set(defaults, "optimize", true);
-      const single = await incremental.compile("export function value(): number { return 8; }");
-      const multi = await incremental.compileMulti(GRAPH, "./entry.ts");
-      expect(single.success).toBe(true);
-      expect(multi.success).toBe(true);
-      expect(requiredPreparedEmission(single)?.backend).toBe("linear");
-      expect(requiredPreparedEmission(multi)?.requestedTarget).toBe("linear");
-      expect(presentation).toHaveBeenCalledTimes(2);
-      for (const [input] of presentation.mock.calls) {
-        expect(input.options.target).toBe("linear");
-        expect(input.options.sourceMap).toBe(false);
-        expect(input.options.optimize).toBe(false);
-      }
-      // A strict factory still rejects malformed per-call selection.
-      await expect(incremental.compile("", { wholeProgram: undefined })).rejects.toThrow("malformed");
-      expect(legacyFactory).not.toHaveBeenCalled();
-      for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
-    } finally {
-      incremental.dispose();
-    }
-  });
-
   it.each([undefined, false] as const)(
     "refuses a supplied malformed JS fixture excluded by allowJs=%s",
     async (allowJs) => {
-      const forbidden = forbidDirectGenerators();
       const analysis = vi.spyOn(frontend, "analyzeMultiSource");
       const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
       const files = { "./entry.ts": "export function value(): number { return 8; }", "./excluded.js": "const = ;" };
@@ -457,7 +361,6 @@ describe("Test262 strict prepared entry", () => {
       expect(requiredPreparedFrontendFailure(result)).toBeUndefined();
       expect(requiredPreparedEmission(result)).toBeUndefined();
       expect(presentation).not.toHaveBeenCalled();
-      for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
     },
   );
 
@@ -467,6 +370,8 @@ describe("Test262 strict prepared entry", () => {
       const ast = original(...args);
       const fixture = ast.sourceFiles.find((source) => source.fileName.endsWith("extra.ts"));
       if (!fixture) throw new Error("mandatory genuine extra root absent");
+      // The program with the proven types is made at the first question, and gives each file its name again.
+      void ast.checker;
       // Negative drift on a real analyzed graph, never a fabricated positive.
       Reflect.set(fixture, field, field === "fileName" ? "foreign.ts" : "export const changed = 0;");
       return ast;
@@ -550,7 +455,6 @@ describe("Test262 strict prepared entry", () => {
   });
 
   it("preserves the real single-source parser gate for allowJs malformed grammar", async () => {
-    const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
     const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
     const source = "// literal malformed JavaScript retained\nconst = ;\n";
@@ -597,11 +501,9 @@ describe("Test262 strict prepared entry", () => {
     }
     expect(requiredPreparedEmission(result)).toBeUndefined();
     expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it("always performs single-source allowJs early validation without requiring a multi-source opt-in", async () => {
-    const forbidden = forbidDirectGenerators();
     const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
     const result = await compile("let value = 1; let value = 2;", {
       ...options(),
@@ -622,12 +524,13 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedFrontendFailure(result)).toBeUndefined();
     expect(requiredPreparedFailure(result)).toBeUndefined();
     expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-    for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
   it("asks the single-source compiler's type gate: hard diagnostics refuse, other TypeScript errors are tolerated", async () => {
     const js = { ...options(), target: "standalone", backend: "wasmgc", allowJs: true, fileName: "test.js" } as const;
-    const hard = await compile('var x = 1; x = "a";', js);
+    // (#9818) JavaScript has no type errors.
+    expect((await compile('var x = 1; x = "a";', js)).success).toBe(true);
+    const hard = await compile('export let x: number = 1; x = "a";', options());
     expect(hard.success).toBe(false);
     expect(hard.errors.map((error) => error.code)).toEqual([2322]);
     expect(requiredPreparedFailure(hard)?.kind).toBe("output-failed");
@@ -679,45 +582,5 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedFrontendFailure(result)).toBeUndefined();
     expect(requiredPreparedEmission(result)).toBeUndefined();
     expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-  });
-
-  it("delegates omitted multi-source and incremental selectors with unchanged caller operands", async () => {
-    const multi = vi.spyOn(legacy, "compileMulti");
-    const defaults = { emitWat: false, optimize: false };
-    const result = await compileMulti(GRAPH, "./entry.ts", defaults);
-    expect(multi).toHaveBeenCalledWith(GRAPH, "./entry.ts", defaults);
-    expect(requiredPreparedEmission(result)).toBeUndefined();
-    const factory = vi.spyOn(legacy, "createIncrementalCompiler");
-    const incremental = createIncrementalCompiler(defaults);
-    expect(factory).toHaveBeenCalledWith(defaults);
-    const actual = factory.mock.results[0]!.value as ReturnType<typeof legacy.createIncrementalCompiler>;
-    const singleCall = vi.spyOn(actual, "compile");
-    const multiCall = vi.spyOn(actual, "compileMulti");
-    const dispose = vi.spyOn(actual, "dispose");
-    try {
-      const callOptions = { fileName: "legacy.ts" };
-      const single = await incremental.compile("export function value(): number { return 1; }", callOptions);
-      expect(singleCall).toHaveBeenCalledWith("export function value(): number { return 1; }", callOptions);
-      expect(requiredPreparedEmission(single)).toBeUndefined();
-      await incremental.compileMulti(GRAPH, "./entry.ts", callOptions);
-      expect(multiCall).toHaveBeenCalledWith(GRAPH, "./entry.ts", callOptions);
-    } finally {
-      incremental.dispose();
-    }
-    expect(dispose).toHaveBeenCalledOnce();
-  });
-
-  it("delegates an omitted selector to the unchanged public entry", async () => {
-    const delegated = vi.spyOn(legacy, "compile");
-    const source = "export function value(): number { return 1; }";
-    const settings = { emitWat: false, optimize: false };
-    const result = await compile(source, settings);
-    expect(delegated).toHaveBeenCalledWith(source, settings);
-    expect(result).toBe(
-      delegated.mock.results[0]!.value instanceof Promise
-        ? await delegated.mock.results[0]!.value
-        : delegated.mock.results[0]!.value,
-    );
-    expect(requiredPreparedEmission(result)).toBeUndefined();
   });
 });

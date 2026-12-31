@@ -17,7 +17,8 @@ const constructorSource = `
 var Sample = function Sample() {
   this.aa = this.ai = this.aq = this.ay = this.aI = -1;
 };
-function create(C) { return new C(); }
+// Keep the receiver dynamic. Direct construction can lower the five writes to typed class fields.
+function create(C) { return Reflect.construct(C, []); }
 `;
 
 async function run(source: string): Promise<string> {

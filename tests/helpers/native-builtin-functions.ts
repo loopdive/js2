@@ -1,11 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { neutralToGc } from "../../src/wasm/physical/neutral-to-gc.js";
-import { planNativeStringLiteral } from "../../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { createEmptyModule } from "../../src/ir/types.js";
-import { emitBinary } from "../../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
-import { buildStandardTryTable } from "../../src/wasm/physical/exception-control.js";
-import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
+import type { ValType } from "../../src/wasm/model/instructions.js";
 import { deriveNativeObjectAccessRequirements } from "../../src/ir/program/native-object-access-requirements.js";
 import { deriveNativeValueResourcePlan } from "../../src/ir/program/native-value-resources.js";
 import {
@@ -24,7 +20,6 @@ import {
 import {
   reserveNativeStringLiteralResources,
   fillNativeStringLiteralResources,
-  requireNativeStringLiteral,
 } from "../../src/backend/wasmgc/resources/native-string-literals.js";
 import {
   reserveNativeStringFlattenResources,
@@ -65,14 +60,12 @@ import {
   reserveNativeErrorResources,
   fillNativeErrorResources,
 } from "../../src/backend/wasmgc/resources/native-errors.js";
-import { buildBuiltinClosureValueInstrs } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import {
   NATIVE_OBJECT_DESCRIPTOR_LITERALS,
   declareNativeObjectDescriptorResources,
   reserveNativeObjectDescriptorResources,
   fillNativeObjectDescriptorResources,
 } from "../../src/backend/wasmgc/resources/native-object-descriptors.js";
-
 import { descriptorSource } from "./native-descriptor-fixture.js";
 import { deriveNativeVectorResourcePlan } from "../../src/ir/program/native-vector-resources.js";
 import { reserveNativeVectorTypes } from "../../src/backend/wasmgc/resources/native-vectors.js";
@@ -104,14 +97,9 @@ import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js"
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { FunctionReservation, PhysicalFunctionSignature } from "../../src/wasm/physical/module-reservations.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
-import {
-  reserveBuiltinTransportControls,
-  fillBuiltinTransportControls,
-} from "./native-builtin-function-transport-controls.js";
-import { reserveBuiltinStringControl, fillBuiltinStringControl } from "./native-builtin-function-string-control.js";
+
 const ext: ValType = { kind: "externref" },
-  i32: ValType = { kind: "i32" },
-  f64: ValType = { kind: "f64" };
+  i32: ValType = { kind: "i32" };
 export const BUILTIN_TEST_KEYS = [
   "x",
   "prototype",
@@ -490,246 +478,4 @@ export interface BuiltinFunctionRuntime {
   stringStoredHas(object: unknown, key: unknown): number;
   stringOwnValue(object: unknown, key: unknown): unknown;
   stringSameValue(a: unknown, b: unknown): number;
-}
-/** Observer exports are test-only; no observer is installed in the intrinsic catalog. */
-export function builtinFunctionRuntime(offset = false, withTransportControls = false, withStringControl = false) {
-  const f = builtinFunctionFixture(offset),
-    { tx } = f,
-    kernel = f.kernel!;
-  const control = (name: string, params: ValType[], results: ValType[]) =>
-    tx.reserveFunction("test-control:" + name, name, { params, results });
-  const keys = ["", "value", "other", "missing", ...BUILTIN_TEST_KEYS];
-  const keySlots = keys.map((_, index) => control("key" + index, [], [ext]));
-  const observers = {
-    hintedKey: control("hintedKey", [], [ext]),
-    undefinedValue: control("undefinedValue", [], [ext]),
-    isUtf8String: control("isUtf8String", [ext], [i32]),
-    vectorLength: control("vectorLength", [ext], [i32]),
-    vectorAt: control("vectorAt", [ext, i32], [ext]),
-    call: control("call", [ext, ext, ext], [ext]),
-    directEntry: control("directEntry", [ext, ext, ext], [ext]),
-    objectProto: control("objectProto", [ext], [ext]),
-    objectFlags: control("objectFlags", [ext], [i32]),
-    clone: control("clone", [ext], [ext]),
-    forge: control("forge", [ext, i32], [ext]),
-    bareMetadata: control("bareMetadata", [], [ext]),
-    header: control("header", [ext], [i32, i32]),
-    sourceValue: control("sourceValue", [], [ext]),
-    sourceCall: control("sourceCall", [ext], [f64]),
-    catchRethrow: control("catchRethrow", [ext, ext, ext], [ext]),
-  };
-  const thrown = tx.reserveGlobal("test-control:thrown", "thrown", ext, true);
-  const controls = withTransportControls ? reserveBuiltinTransportControls(f) : undefined;
-  const stringControl = withStringControl ? reserveBuiltinStringControl(f) : undefined;
-  completeBuiltinFunctionFixture(f);
-  if (controls) fillBuiltinTransportControls(f, controls);
-  if (stringControl) fillBuiltinStringControl(f, stringControl);
-  tx.fillGlobal(thrown, [{ op: "ref.null.extern" }]);
-  const fill = (name: keyof typeof observers, body: Instr[]) => tx.fillFunction(observers[name], { locals: [], body });
-  const cast = (local: number, typeIdx: number): Instr[] => [
-    { op: "local.get", index: local },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx },
-  ];
-  keys.forEach((text, index) => {
-    const binding = requireNativeStringLiteral(tx, f.strings, text);
-    tx.fillFunction(keySlots[index]!, {
-      locals: [],
-      body: [
-        binding.kind === "global"
-          ? { op: "global.get", index: tx.physicalIndex(binding.global) }
-          : { op: "call", funcIdx: binding.function.handle },
-        { op: "extern.convert_any" },
-      ],
-    });
-  });
-  const hintedKey = planNativeStringLiteral(f.strings.layout, false, "added5", "wtf16");
-  if (hintedKey.kind !== "global") throw new Error("expected inline hashed key");
-  fill("hintedKey", [...neutralToGc(hintedKey.init), { op: "extern.convert_any" }]);
-  fill("undefinedValue", [
-    { op: "global.get", index: tx.physicalIndex(f.values.globals.undefined) },
-    { op: "extern.convert_any" },
-  ]);
-  fill(
-    "isUtf8String",
-    offset
-      ? [
-          { op: "local.get", index: 0 },
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: f.strings.layout.utf8StrTypeIdx! },
-        ]
-      : [{ op: "i32.const", value: 0 }],
-  );
-  fill("vectorLength", [
-    ...cast(0, f.argumentsPack.carrier.typeIndex),
-    { op: "struct.get", typeIdx: f.argumentsPack.carrier.typeIndex, fieldIdx: 0 },
-  ]);
-  fill("vectorAt", [
-    ...cast(0, f.argumentsPack.carrier.typeIndex),
-    { op: "struct.get", typeIdx: f.argumentsPack.carrier.typeIndex, fieldIdx: 1 },
-    { op: "local.get", index: 1 },
-    { op: "array.get", typeIdx: f.argumentsPack.array.typeIndex },
-  ]);
-  const callBody: Instr[] = [
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 1 },
-    ...cast(2, f.argumentsPack.carrier.typeIndex),
-    { op: "call", funcIdx: kernel.functions.callVector.handle },
-  ];
-  fill("call", callBody);
-  fill("directEntry", [
-    ...cast(0, f.closures.root.typeIndex),
-    { op: "local.get", index: 1 },
-    ...cast(2, f.argumentsPack.carrier.typeIndex),
-    { op: "call", funcIdx: kernel.entries[0]!.lifted.handle },
-  ]);
-  fill("objectProto", [
-    ...cast(0, f.layouts.object.typeIndex),
-    { op: "struct.get", typeIdx: f.layouts.object.typeIndex, fieldIdx: 0 },
-    { op: "extern.convert_any" },
-  ]);
-  fill("objectFlags", [
-    ...cast(0, f.layouts.object.typeIndex),
-    { op: "struct.get", typeIdx: f.layouts.object.typeIndex, fieldIdx: 4 },
-  ]);
-  const entry = kernel.entries[0]!;
-  fill("clone", [
-    ...Array.from({ length: 8 }, (_, fieldIdx): Instr[] => [
-      ...cast(0, entry.type.typeIndex),
-      { op: "struct.get", typeIdx: entry.type.typeIndex, fieldIdx },
-    ]).flat(),
-    { op: "struct.new", typeIdx: entry.type.typeIndex },
-    { op: "extern.convert_any" },
-  ]);
-  fill(
-    "header",
-    [1, 4].flatMap((fieldIdx): Instr[] => [
-      ...cast(0, entry.type.typeIndex),
-      { op: "struct.get", typeIdx: entry.type.typeIndex, fieldIdx },
-    ]),
-  );
-  const sourceUnit = f.sourceRequirements.units.find(
-    (unit) => f.sourceSignatures.get(unit.unitId)!.results[0]?.kind === "f64",
-  )!;
-  const sourceShape = f.source.types.shapes.find((shape) => shape.id === sourceUnit.shapeId)!;
-  const sourceSlot = f.sourceSlots.get(sourceUnit.unitId)!;
-  // Forged carriers deliberately reuse issued types but have no singleton authority.
-  fill("forge", [
-    { op: "local.get", index: 1 },
-    { op: "i32.const", value: 2 },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "funcref" } },
-      then: [{ op: "ref.func", funcIdx: kernel.entries[1]!.lifted.handle }],
-      else: [
-        { op: "local.get", index: 1 },
-        { op: "i32.const", value: 3 },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "funcref" } },
-          then: [{ op: "ref.func", funcIdx: sourceSlot.handle }],
-          else: [...cast(0, entry.type.typeIndex), { op: "struct.get", typeIdx: entry.type.typeIndex, fieldIdx: 0 }],
-        },
-      ],
-    },
-    ...Array.from({ length: 7 }, (_, index): Instr[] => {
-      const fieldIdx = index + 1;
-      const original: Instr[] = [
-        ...cast(0, entry.type.typeIndex),
-        { op: "struct.get", typeIdx: entry.type.typeIndex, fieldIdx },
-      ];
-      return fieldIdx === 4
-        ? [
-            { op: "local.get", index: 1 },
-            { op: "i32.const", value: 1 },
-            { op: "i32.eq" },
-            {
-              op: "if",
-              blockType: { kind: "val", type: i32 },
-              then: [{ op: "i32.const", value: entry.type.typeIndex }],
-              else: original,
-            },
-          ]
-        : original;
-    }).flat(),
-    { op: "struct.new", typeIdx: entry.type.typeIndex },
-    { op: "extern.convert_any" },
-  ]);
-  fill("bareMetadata", [
-    ...buildBuiltinClosureValueInstrs(entry.metadata.type.typeIndex, entry.lifted.handle, 0, true),
-    { op: "extern.convert_any" },
-  ]);
-  fill("sourceValue", [
-    ...buildBuiltinClosureValueInstrs(sourceShape.type.typeIndex, sourceSlot.handle, 0, false),
-    { op: "extern.convert_any" },
-  ]);
-  fill("sourceCall", [...cast(0, f.closures.root.typeIndex), { op: "call", funcIdx: sourceSlot.handle }]);
-  // A standard try_table like the kernel's own guards: V8 refuses a module that mixes it with a legacy try.
-  fill("catchRethrow", [
-    buildStandardTryTable({ kind: "val", type: ext }, structuredClone(callBody), [
-      {
-        kind: "catch",
-        tagIdx: tx.physicalIndex(kernel.exception),
-        payloadType: ext,
-        body: [
-          { op: "global.set", index: tx.physicalIndex(thrown) },
-          { op: "global.get", index: tx.physicalIndex(thrown) },
-          { op: "throw", tagIdx: tx.physicalIndex(kernel.exception) },
-        ],
-      },
-    ]),
-  ]);
-  const exports = {
-    ...kernel.functions,
-    ...observers,
-    ...Object.fromEntries(keySlots.map((token, index) => ["key" + index, token])),
-    functionPrototype: kernel.entries[0]!.getter,
-    throwTypeError: kernel.entries[1]!.getter,
-    boxNumber: f.values.functions.boxNumber,
-    unboxNumber: f.values.functions.unboxNumber,
-    newVector: f.argumentsPack.newVector,
-    push: f.argumentsPack.push,
-    createNull: f.storage.createNull,
-    createDefault: f.storage.createDefault,
-    symbol: f.symbols.functions.box,
-    ordinaryDefineData: f.pack.defineData,
-    state: kernel.globals.state,
-    realmReady: kernel.globals.realmReady,
-    thrown,
-    exception: kernel.exception,
-  };
-  for (const [name, token] of Object.entries(exports)) tx.defineExport("export:" + name, name, token);
-  if (controls)
-    for (const [name, token] of Object.entries({
-      controlValue: controls.functions.value,
-      controlBag: controls.functions.bag,
-      controlLength: controls.functions.length,
-      controlCall: controls.functions.call,
-      controlMethod0: controls.functions.method0,
-      controlMethod3: controls.functions.method3,
-      controlGet: controls.functions.get,
-      controlCatch: controls.functions.catch,
-      controlMode: controls.globals.mode,
-      controlEntered: controls.globals.entered,
-      controlThrown: controls.globals.thrown,
-      controlReceiver: controls.globals.receiver,
-      controlVector: controls.globals.vector,
-    }))
-      tx.defineExport("export:" + name, name, token);
-  tx.seal();
-  const compiled = new WebAssembly.Module(emitBinary(f.module) as BufferSource);
-  if (WebAssembly.Module.imports(compiled).length !== 0)
-    throw Error("native builtin kernel unexpectedly imports host providers");
-  const instantiate = () => {
-    const exports = new WebAssembly.Instance(compiled).exports;
-    return {
-      ...exports,
-      key(index: number) {
-        return (exports["key" + index] as () => object)();
-      },
-    } as unknown as BuiltinFunctionRuntime;
-  };
-  return { fixture: f, compiled, runtime: instantiate(), instantiate, keyTexts: keys };
 }

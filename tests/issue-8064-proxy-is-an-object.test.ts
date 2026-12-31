@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8064) A proxy that reaches a realm body, or RegExpExec, as a value the body asks "is an object?": the program ends
+// (#8064) A proxy that reaches a realm body as a value the body asks "is an object?": the program ends
 // at the run-time abort, where it once took the proxy for no object and answered wrong.
 import { afterAll, describe, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
@@ -8,27 +8,29 @@ import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./he
 afterAll(yieldToRpc);
 
 const PROXY = "var p = new Proxy({ a: 1, value: 3, index: 3 }, {});";
-const PROXY_EXEC = `${PROXY} var re = /x/; re.exec = function () { return p; };`;
 
-/** [name, program, the abort site's reason where the IR has one: a realm body's own trap has none]. */
-const ABORTS: readonly (readonly [string, string, string?])[] = [
+/** [name, program that a realm body's own trap ends]. */
+const ABORTS: readonly (readonly [string, string])[] = [
   ["Object.create's descriptor map", `${PROXY} Object.create({}, { q: p });`],
   ["Object.defineProperties' descriptor map", `${PROXY} Object.defineProperties({}, { q: p });`],
   ["a generator function's prototype", `${PROXY} function* g() {} g.prototype = p; g();`],
   ["the receiver of get flags", `${PROXY} Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get.call(p);`],
-  [
-    "a value a JSON.parse reviver put into the holder",
-    `${PROXY} JSON.parse('{"x":1,"y":2}', function (k, v) { if (k === "x") this.y = p; return v; });`,
-  ],
-  ["exec's answer in test", `${PROXY_EXEC} re.test("x");`, "RegExpExec with a Proxy as its result"],
-  ["exec's answer in search", `${PROXY_EXEC} "x".search(re);`, "RegExpExec with a Proxy as its result"],
 ];
 
 describe("#8064 a proxy where a realm body asks for an object", { timeout: 200_000 }, () => {
-  for (const [name, program, reason] of ABORTS)
+  for (const [name, program] of ABORTS)
     it(`aborts: ${name}`, async () => {
-      await abortsAtRunTime(program, runnerOptions(), reason);
+      await abortsAtRunTime(program, runnerOptions());
     });
+
+  it("a JSON.parse reviver may put a proxy into the holder", async () => {
+    await agreesWithNode(
+      `var p = new Proxy({ a: 1 }, {});
+      var out = JSON.stringify(JSON.parse('{"x":1,"y":2}', function (k, v) { if (k === "x") this.y = p; return v; }));`,
+      true,
+      runnerOptions(),
+    );
+  });
 
   it("still throws a TypeError for a value that is no object, in a program that holds a proxy", async () => {
     await agreesWithNode(

@@ -2,7 +2,8 @@
 "use strict";
 // One connection of a client: reads its requests one after the other and collects what goes back. To the program it is
 // the `socket` of a request. What comes and goes are byte texts (`bytes.js`).
-const { Emitter, emitError } = requireBuiltin("lean/http/events");
+const { Emitter } = requireBuiltin("lean/http/events");
+const { changed } = requireBuiltin("lean/http/host");
 const { readHead } = requireBuiltin("lean/http/head");
 const { later } = requireBuiltin("lean/http/jobs");
 const { IncomingMessage, abort, addToBody, completeBody, dump } = requireBuiltin("lean/http/request");
@@ -39,12 +40,16 @@ function Connection(server, remoteAddress, remotePort) {
   /** Whether it closes after the current answer. */
   this.isLast = false;
   this.hasEnded = false;
+  /** Whether the last answer has ended, so that no other request counts. */
+  this.isEnding = false;
   /** Whether the host can take more than it has. */
   this.isHostReady = true;
   /** Since when it waits for a request, or for the rest of one. */
   this.waitsSince = Date.now();
   /** Its place in the list of its server. */
   this.index = 0;
+  /** What the host keeps of it. */
+  this.outside = undefined;
 }
 Connection.prototype = Object.create(Emitter.prototype);
 Connection.prototype.constructor = Connection;
@@ -78,24 +83,39 @@ Connection.prototype.take = function () {
   return output;
 };
 
+/** Whether it takes more: the program may be slower than the client. */
+Connection.prototype.hasSpace = function () {
+  return this.input.length < ROOM && (this.request === undefined || this.request.waitingSize < ROOM);
+};
+
+/** Whether no request is on its way. */
+Connection.prototype.isIdle = function () {
+  return this.response === undefined && this.strict === undefined && this.missing === 0 && this.input === "";
+};
+
 // What the answer calls.
 
 Connection.prototype.send = function (bytes) {
   if (this.destroyed) return;
+  if (this.output === "") changed(this);
   this.output = this.output === "" ? bytes : this.output + bytes;
 };
-Connection.prototype.hasRoom = function () {
-  return this.isHostReady && this.output.length < ROOM;
+/** `more`: how much is about to come besides. */
+Connection.prototype.hasRoom = function (more) {
+  return this.isHostReady && this.output.length + more < ROOM;
 };
 Connection.prototype.keepAliveLines = function () {
   return this.server.keepAliveLines();
 };
 Connection.prototype.endAnswer = function () {
-  dump(this.request);
+  dump(this.request, this.missing === 0 && this.strict === undefined);
   this.response = undefined;
   this.waitsSince = Date.now();
-  if (this.isLast) this.destroy();
-  else if (this.input !== "") later(() => advance(this));
+  if (this.isLast) {
+    // The rest of the request may be there already.
+    this.isEnding = true;
+    later(() => this.destroy());
+  } else if (this.input !== "") later(() => advance(this));
 };
 
 // What the program calls.
@@ -103,12 +123,13 @@ Connection.prototype.endAnswer = function () {
 Connection.prototype.destroy = function (error) {
   if (this.destroyed) return this;
   this.destroyed = true;
+  changed(this);
   if (this.request !== undefined && !this.request.complete) abort(this.request);
   if (this.response !== undefined) abandon(this.response);
   this.server.remove(this);
   if (this.entries !== undefined)
     later(() => {
-      if (error) emitError(this, error);
+      if (error) this.emit("error", error);
       this.emit("close", error !== undefined);
     });
   return this;
@@ -125,7 +146,7 @@ function advance(connection) {
   while (!connection.destroyed && connection.input !== "")
     if (connection.strict !== undefined) readStrictly(connection);
     else if (connection.missing > 0) readBody(connection);
-    else if (connection.response !== undefined || !readNext(connection)) return;
+    else if (connection.response !== undefined || connection.isEnding || !readNext(connection)) return;
 }
 
 /** Whether there is a next request; lines between two of them do not count. */
@@ -136,6 +157,8 @@ function readNext(connection) {
   if (start > 0) connection.input = input.slice(start);
   if (connection.input === "") return false;
   const head = readHead(connection.input);
+  // The time for a request starts with its first byte.
+  if (head === undefined || head.length > 0) connection.waitsSince = Date.now();
   if (head === undefined) {
     connection.strict = new StrictReader(
       (found) => begin(connection, found),

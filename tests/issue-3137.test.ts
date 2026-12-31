@@ -13,6 +13,7 @@
 // lazily (ensureSettledAnyCombinators) so all/race-only modules stay
 // byte-identical (prove-emit-identity 39/39 vs main).
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -27,8 +28,8 @@ async function runStandaloneHostFree(source: string): Promise<number> {
   expect(result.success).toBe(true);
   // Host-free: the whole point — no Promise_allSettled/Promise_any/then-chain imports.
   expect((result.imports ?? []).map((i) => i.name)).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary!, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#3137 — native Promise.allSettled (standalone, host-free)", () => {

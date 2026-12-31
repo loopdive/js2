@@ -3,7 +3,7 @@
 // #8462 — `__proto__: value` in an object literal on the Prepared path sets the literal's [[Prototype]]: an object or
 // null links, any other value is ignored, and no property is defined. Its value is evaluated at its place.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,12 +44,13 @@ var out = t.join("~");`),
 );
 
 it(
-  "stops at a named abort where the prototype is no ordinary object",
+  "links a function, below which the literal stays an object that no call reaches",
   async () =>
-    void (await abortsAtRunTime(
-      `var o = { __proto__: function () {} }; if (typeof o !== "object") throw 1;`,
-      runnerOptions(),
-      "an object literal whose prototype is a function",
-    )),
+    agrees(`function F() {} F.held = 7;
+function kinds(v) { return [typeof v, typeof v === "object", typeof v !== "object", typeof v === "function"].join("|"); }
+var o = { __proto__: F, own: 1 }, thrown = "";
+try { o(); } catch (e) { thrown = e.name; }
+var out = [kinds(o), kinds(F), kinds(null), kinds(new Proxy(o, {})), kinds(new Proxy(F, {})), kinds(new Proxy({}, {})),
+  Object.getPrototypeOf(o) === F, o.held, Object.keys(o).join(), o instanceof Function, thrown].join();`),
   SLOW,
 );

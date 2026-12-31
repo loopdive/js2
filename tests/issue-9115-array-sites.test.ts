@@ -215,7 +215,7 @@ describe("#9115 arrays of numbers as Wasm arrays", { timeout: 240_000 }, () => {
 
   it("leaves arrays alone that are more than numbers", async () => {
     const source = `function V(a) { this.a = a; } V.prototype.at = function (i) { return this.a[i]; };
-      function test() { var v = new V([1, "x"]), w = new V([1, 2]); w.a.push(3); return [v.at(1), w.at(2), v.at(5)].join(); }`;
+      function test() { var v = new V([1, "x"]), w = new V([1, 2]); w.a.push(3); return v.at(1) + "," + w.at(2) + "," + v.at(5); }`;
     expect(checkArrays(`${source}\ntest();`).makers).toEqual([]);
     await check(source, ["V"]);
   });

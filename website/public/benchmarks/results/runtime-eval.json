@@ -1,0 +1,86 @@
+{
+  "generatedAt": "2026-12-28T06:21:30.463Z",
+  "environment": {
+    "node": "v22.24.0",
+    "v8": "12.4.254.21-node.57",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpus": 4
+  },
+  "turns": 10000,
+  "programs": [
+    {
+      "id": "known",
+      "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < n; i++) h = (h * 31 + i) | 0; h\");\n}\n",
+      "coldJsUs": 1422.241999999997,
+      "jsUs": 57.753279999960796,
+      "lanes": [
+        {
+          "target": "standalone",
+          "coldUs": 2734.5070000000005,
+          "warmUs": 91.01264000004448,
+          "bytes": 122695
+        },
+        {
+          "target": "linear",
+          "coldUs": 1281.1170000000018,
+          "warmUs": 30.992980000009993,
+          "bytes": 255334
+        },
+        {
+          "target": "native",
+          "coldUs": 34.49,
+          "warmUs": 10.03775,
+          "bytes": 113304
+        }
+      ]
+    },
+    {
+      "id": "run-time",
+      "source": "export function run(n: number): number {\n  return eval(\"let h = 0; for (let i = 0; i < \" + n + \"; i++) h = (h * 31 + i) | 0; h\");\n}\n",
+      "coldJsUs": 1334.1289999999972,
+      "jsUs": 55.17194000072777,
+      "lanes": [
+        {
+          "target": "standalone",
+          "coldUs": 64332.29499999999,
+          "warmUs": 809.1192199999932,
+          "bytes": 1540834
+        },
+        {
+          "target": "linear",
+          "coldUs": 47912.001000000004,
+          "warmUs": 849.6604999998817,
+          "bytes": 2138862
+        },
+        {
+          "target": "native",
+          "coldUs": 2713.719,
+          "warmUs": 484.768844,
+          "bytes": 3124864
+        }
+      ]
+    },
+    {
+      "id": "side-module",
+      "source": "export function run(n: number): number {\n  return Number(prompt(\"let h = 0; for (let i = 0; i < \" + n + \"; i++) h = (h * 31 + i) | 0; h\"));\n}\n",
+      "coldJsUs": 1334.1289999999972,
+      "jsUs": 55.17194000072777,
+      "lanes": [
+        {
+          "target": "standalone",
+          "compileMs": 1404.2458730000071,
+          "coldUs": 10339.615000000002,
+          "warmUs": 44.17886000010185,
+          "bytes": 353464
+        },
+        {
+          "target": "linear",
+          "compileMs": 1630.6236350000254,
+          "coldUs": 8828.031999999994,
+          "warmUs": 70.19174000015482,
+          "bytes": 486687
+        }
+      ]
+    }
+  ]
+}

@@ -8,7 +8,7 @@
 // observable protocol and standalone must remain host-import free.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Lane = "host" | "standalone";
 
@@ -28,12 +28,12 @@ async function run(source: string, lane: Lane, fileName: string): Promise<{ resu
     lane === "host"
       ? buildImports(result.imports, undefined, result.stringPool)
       : ({} as ReturnType<typeof buildImports>);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
   imports.setInstance?.(instance);
   const moduleImports = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map(
     (entry) => `${entry.module}::${entry.name}`,
   );
-  return { result: instance.exports, imports: moduleImports };
+  return { result: wrapCompiledExports(result, instance), imports: moduleImports };
 }
 
 const MATRIX_SOURCE = `

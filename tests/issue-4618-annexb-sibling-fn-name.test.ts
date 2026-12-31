@@ -14,7 +14,6 @@ import { compile, instantiateWithRuntime } from "./equivalence/standalone-helper
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4618-annexb-sibling.ts",
     skipSemanticDiagnostics: true,
   });

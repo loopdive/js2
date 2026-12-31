@@ -9,7 +9,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { expectAnswersAsNode } from "./helpers/answers-as-node.js";
+import { buildImports, wrapCompiledExports } from "../src/runtime.js";
 
 type Target = "standalone" | "gc";
 
@@ -20,9 +21,9 @@ async function stringifiesTo(target: Target, body: string, want: string): Promis
   );
   expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
   const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
   (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return (instance.exports.test as () => number)();
+  return (wrapCompiledExports(r, instance).test as () => number)();
 }
 
 const ROWS: [string, string, string][] = [
@@ -63,9 +64,9 @@ describe.each<Target>(["standalone"])("#7862 JSON.stringify of a tuple (%s)", (t
     );
     expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
     const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+    const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
     (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-    expect((instance.exports.test as () => number)()).toBe(1);
+    expect((wrapCompiledExports(r, instance).test as () => number)()).toBe(1);
   });
 
   // The awaited value is #7869's (null today), so this row pins only that the tuple-typed result compiles.
@@ -80,7 +81,7 @@ describe.each<Target>(["standalone"])("#7862 JSON.stringify of a tuple (%s)", (t
     expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
   });
 
-  // A refusal, not a wrong answer: these tuple-typed values are not a closed tuple of their static length.
+  // Tuples whose length or elements are not those of a closed tuple.
   it.each([
     ["an optional element", `const t: [number, string?] = [1]; return JSON.stringify(t);`],
     ["a rest element", `const t: [number, ...string[]] = [1, "a", "b"]; return JSON.stringify(t);`],
@@ -152,13 +153,11 @@ describe.each<Target>(["standalone"])("#7862 JSON.stringify of a tuple (%s)", (t
       "a tuple-typed value not stored as a tuple",
       `const o: any = { a: 1 }; return JSON.stringify(Object.entries(o)[0] as [string, number]);`,
     ],
-  ])("refuses %s", async (_name, body) => {
-    const r = await compile(`export function test(): string { ${body} }`, {
-      fileName: "t.ts",
-      target,
-      skipSemanticDiagnostics: true,
-    });
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join(" ")).toContain("#7862");
-  });
+  ])("%s", (_name, body) =>
+    expectAnswersAsNode(
+      `export function test() { try { return (() => { ${body} })(); } catch (e) { return String(e instanceof TypeError); } }`,
+      { test: [] },
+      { target, skipSemanticDiagnostics: true },
+    ),
+  );
 });

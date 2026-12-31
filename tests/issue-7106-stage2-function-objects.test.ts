@@ -53,26 +53,9 @@ export function shadowed(): number {
 let compiled: CompileResult;
 let exports: Record<string, (...args: number[]) => number>;
 
-function requireEmitted(name: string): void {
-  const outcome = compiled.irOutcomes?.find((entry) => entry.displayName === name);
-  expect(outcome, JSON.stringify(compiled.irOutcomes)).toMatchObject({
-    kind: "emitted",
-    irBodyEmitted: true,
-    legacyBodyEmitted: false,
-    directBodyEmissions: 0,
-    preparedComponentId: expect.any(String),
-  });
-  expect(outcome).not.toHaveProperty("r2Withdrawal");
-}
-
 describe("#7106 stage 2 canonical function-object receivers", () => {
   beforeAll(async () => {
-    compiled = await compile(SOURCE, {
-      target: "standalone",
-      skipSemanticDiagnostics: true,
-      trackIrOutcomes: true,
-      deferTopLevelInit: true,
-    });
+    compiled = await compile(SOURCE, { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true });
     expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.Module.imports(new WebAssembly.Module(compiled.binary))).toEqual([]);
     const { instance } = await WebAssembly.instantiate(compiled.binary, {});
@@ -82,41 +65,35 @@ describe("#7106 stage 2 canonical function-object receivers", () => {
   }, 35_000);
 
   it("uses the legacy-installed property and the original receiver", () => {
-    requireEmitted("invokeMember");
     exports.invoke!();
     expect(exports.readResult!()).toBe(42);
     expect(exports.readTrace!()).toBe(3);
   });
 
   it("gets a callable once before evaluating arguments", () => {
-    requireEmitted("orderedMember");
     exports.ordered!();
     expect(exports.readTrace!()).toBe(123);
     expect(exports.readResult!()).toBe(42);
   });
 
   it("propagates a getter throw before argument side effects", () => {
-    requireEmitted("getterThrowMember");
     exports.getterThrows!();
     expect(exports.readTrace!()).toBe(1);
     expect(exports.readResult!()).toBe(1);
   });
 
   it("throws a real TypeError for a noncallable after argument evaluation", () => {
-    requireEmitted("nonCallableMember");
     exports.nonCallable!();
     expect(exports.readTrace!()).toBe(2);
     expect(exports.readResult!()).toBe(2);
   });
 
   it("shares property identity between an IR writer and a direct reader", () => {
-    requireEmitted("install");
     exports.install!();
     expect(exports.legacyRead!()).toBe(41);
   });
 
   it("does not capture a same-named local as the top-level function", () => {
-    requireEmitted("shadowed");
     expect(exports.shadowed!()).toBe(42);
   });
 });
@@ -130,10 +107,9 @@ describe("#7106 stage 2 mutable binding refusal", () => {
       changed.method = function(): number { return 42; };
       export function run(): number { return changed.method(); }
     `,
-      { target: "standalone", skipSemanticDiagnostics: true, trackIrOutcomes: true, deferTopLevelInit: true },
+      { target: "standalone", skipSemanticDiagnostics: true, deferTopLevelInit: true },
     );
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    expect(result.irOutcomes?.find((outcome) => outcome.displayName === "run")?.irBodyEmitted).not.toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect(typeof instance.exports.__module_init).toBe("function");
     (instance.exports.__module_init as () => void)();

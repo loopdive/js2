@@ -13,6 +13,8 @@
 // under Node. Both perf lanes compile the package and its driver on the
 // Prepared whole-program path (#8054); Wasm owns the repeated-call loop, and
 // the static and runtime-dynamic lanes differ in when the input is known.
+// The native executable runs the dynamic driver with the same seed or text.
+// Dynamic timings share one preparation. The native executable consumes the measured linear module.
 //
 // Scope: only packages with a real, committed, reproducible dogfood harness.
 // mustache/diff/dayjs were probed
@@ -30,9 +32,17 @@ import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
-import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
-import { acornDriverProgram, packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
-import { optimizeBinaryAsync } from "../src/optimize.ts";
+import {
+  compilePreparedBenchmark,
+  compileSharedBenchmark,
+  PREPARED_COMPILER_PATH,
+} from "../src/benchmarks/prepared-compile.ts";
+import {
+  acornDriverProgram,
+  packageDriverProgram,
+  packagePerfEntry,
+  resolvedDriverProgram,
+} from "./lib/npm-compat-driver-program.mjs";
 
 import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
@@ -55,9 +65,9 @@ import { runHarness as runJsdomUpstreamSuite } from "../tests/dogfood/jsdom-upst
 import { runHarness as runPrettier } from "../tests/dogfood/prettier-harness.mjs";
 import { runHarness as runPrettierUpstreamSuite } from "../tests/dogfood/prettier-upstream-suite.mjs";
 import { runHarness as runReact } from "../tests/dogfood/react-harness.mjs";
-import { runHarness as runReactUpstreamSuite } from "../tests/dogfood/react-upstream-suite.mjs";
+import { reactSuiteTests, runReactDomSuite, runReactSuite } from "../tests/dogfood/react-jest-suite.mjs";
+import { runHarness as runLinkedomUpstreamSuite } from "../tests/dogfood/linkedom-upstream-suite.mjs";
 import { runHarness as runLitUpstreamSuite } from "../tests/dogfood/lit-upstream-suite.mjs";
-import { runHarness as runReactDomUpstreamSuite } from "../tests/dogfood/react-dom-upstream-suite.mjs";
 import { runHarness as runHonoUpstreamSuite } from "../tests/dogfood/hono-upstream-suite.mjs";
 import { runHarness as runLodashUpstreamSuite } from "../tests/dogfood/lodash-upstream-suite.mjs";
 import { runHarness as runUuidUpstreamSuite } from "../tests/dogfood/uuid-upstream-suite.mjs";
@@ -70,6 +80,7 @@ import { runHarness as runWebpackUpstreamSuite } from "../tests/dogfood/webpack-
 import { runHarness as runJestUpstreamSuite } from "../tests/dogfood/jest-upstream-suite.mjs";
 import { runHarness as runTailwindcssUpstreamSuite } from "../tests/dogfood/tailwindcss-upstream-suite.mjs";
 import { runHarness as runTypescriptUpstreamSuite } from "../tests/dogfood/typescript-upstream-suite.mjs";
+import { packagePerfLimits } from "./lib/npm-compat-limits.mjs";
 import { NPM_COMPAT_ALL_PACKAGE_NAMES, NPM_COMPAT_CATALOG } from "../tests/dogfood/npm-compat-catalog.mjs";
 import { runNpmCompatCatalogHarness } from "../tests/dogfood/npm-compat-catalog-harness.mjs";
 import { NPM_COMPAT_UPSTREAM_SOURCES } from "../tests/dogfood/npm-compat-upstream-sources.mjs";
@@ -86,11 +97,13 @@ import { setupNpmCompatCatalogPackage } from "../tests/dogfood/npm-compat-catalo
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
+  withProbeEnvironment,
   labelDriverShapeRefusal,
   NPM_COMPAT_PERF_BENCHMARK_EXPORT,
 } from "../tests/dogfood/npm-compat-perf-specs.mjs";
 import { COOKIE_OPS } from "../tests/dogfood/cookie-ops.mjs";
 import {
+  checksumMismatch,
   failedPerfLane,
   measureStandalonePerf,
   mergeNpmPerfHistory,
@@ -98,11 +111,17 @@ import {
   npmPerfRows,
   packagePerfRecord,
   resolveStandalonePerfLanes,
+  dynamicTargets,
+  nativeOnlyTargets,
+  measureSharedTargets,
   skippedPerfLane,
   STANDALONE_PERF_LANES,
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
 import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
+import { compileInOwnProcess } from "./lib/npm-compat-codegen.mjs";
+import { trainingSeed } from "./lib/npm-compat-training.mjs";
+import { measureNativePackage } from "./lib/npm-compat-native.mjs";
 import {
   laneBudgetOverrun,
   optimizationReceiptHolds,
@@ -110,8 +129,29 @@ import {
   takeLanePhase,
   writeLanePhase,
 } from "./lib/npm-compat-opt-budget.mjs";
-import { summarizePlaygroundFiles } from "./lib/npm-compat-playground.mjs";
-import { abortSiteOf, renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+import {
+  summarizePlaygroundFiles,
+  buildNpmSuitePlayground,
+  upstreamSuiteEvidence,
+  withTestAccounting,
+} from "./lib/npm-compat-playground.mjs";
+import { renderHarnessThrownText } from "./lib/wasm-exn-render.mjs";
+
+import {
+  downloads as NPM_DOWNLOADS_SNAPSHOT,
+  popularNames,
+  setupPopular,
+  hasPopularEntry,
+  declarationsOnly,
+} from "../tests/dogfood/popular/setup.mjs";
+import {
+  checkDeclarations,
+  compareModuleSamples,
+  laneRuntimeError,
+  replaySampleErrors,
+  sampleEvidence,
+} from "../tests/dogfood/popular/evidence.mjs";
+import { createPackageEntryHarness } from "../tests/dogfood/package-entry-harness.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PACKAGE_NAMES = [...NPM_COMPAT_ALL_PACKAGE_NAMES];
@@ -130,8 +170,8 @@ const UPSTREAM_SUITE_RUNNERS = new Map([
   ["marked", runMarkedUpstreamSuite],
   ["moment", runMomentUpstreamSuite],
   ["prettier", runPrettierUpstreamSuite],
-  ["react", runReactUpstreamSuite],
-  ["react-dom", runReactDomUpstreamSuite],
+  ["react", runReactSuite],
+  ["react-dom", runReactDomSuite],
   ["redux", runReduxUpstreamSuite],
   ["styled-components", runStyledComponentsUpstreamSuite],
   ["stylelint", runStylelintUpstreamSuite],
@@ -140,6 +180,7 @@ const UPSTREAM_SUITE_RUNNERS = new Map([
   ["typescript", runTypescriptUpstreamSuite],
   ["uuid", runUuidUpstreamSuite],
   ["webpack", runWebpackUpstreamSuite],
+  ["linkedom", runLinkedomUpstreamSuite],
 ]);
 
 const CONFIGURED_UPSTREAM_NAMES = NPM_COMPAT_UPSTREAM_SOURCES.filter((entry) => entry.suiteScript)
@@ -157,39 +198,6 @@ function runConfiguredUpstreamSuite(name, options) {
   if (!runner) throw new Error(`npm-compat has no upstream suite runner for ${name}`);
   return runner(options);
 }
-// Committed npm API snapshot keeps report generation deterministic and offline.
-// Refresh these together from:
-// https://api.npmjs.org/downloads/point/last-week/{package}
-const NPM_DOWNLOADS_SNAPSHOT = {
-  start: "2026-07-23",
-  end: "2026-07-29",
-  packages: {
-    acorn: 240_886_853,
-    cookie: 173_435_452,
-    react: 162_687_688,
-    eslint: 152_308_132,
-    prettier: 117_242_232,
-    tailwindcss: 117_155_768,
-    axios: 112_353_408,
-    clsx: 104_930_549,
-    jsdom: 89_317_829,
-    marked: 60_496_071,
-    webpack: 55_617_769,
-    hono: 53_123_258,
-    jest: 46_631_732,
-    redux: 40_344_956,
-    moment: 34_294_671,
-    three: 12_487_515,
-    "styled-components": 11_029_759,
-    stylelint: 10_427_988,
-    lit: 6_829_692,
-    uuid: 275_892_096,
-    typescript: 250_686_863,
-    lodash: 164_859_858,
-    "lodash-es": 42_294_984,
-    "react-dom": 139_740_993,
-  },
-};
 const cliArgs = process.argv.slice(2);
 
 function optionValue(name) {
@@ -227,6 +235,8 @@ const inspectBinaryPath = optionValue("--inspect-binary");
 // minus a reserve for instantiation, the checksum and the timed rounds.
 const laneBudgetMs = Number(optionValue("--lane-budget-ms") ?? NaN);
 const LANE_MEASUREMENT_RESERVE_FRACTION = 0.25;
+/** A codegen at the end of the budget stops this much earlier, so that the lane itself still reports it. */
+const CODEGEN_REPORT_MS = 5_000;
 function standaloneOptimizationDeadline() {
   if (!Number.isFinite(laneBudgetMs)) return undefined;
   return laneBudgetMs * (1 - LANE_MEASUREMENT_RESERVE_FRACTION);
@@ -254,13 +264,19 @@ const profileIterations = Number(optionValue("--profile-iterations") ?? 40);
 const perfOnly = cliArgs.includes("--perf-only");
 const selectedLane = optionValue("--lane") ?? "both";
 // (#8054) `both` is the two standalone lanes. The JS-host lane ended: CI measures the Prepared path only.
-const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic"];
+const NATIVE_LANE = "native-dynamic";
+const diagnosticRun = !!(inspectBinaryPath || reuseStandaloneBinaryPath || profileRuntime);
+const NPM_COMPAT_LANES = ["both", "standalone", "standalone-static", "standalone-dynamic", NATIVE_LANE];
+if (selectedLane === NATIVE_LANE && (!perfOnly || diagnosticRun))
+  throw new Error("--lane native-dynamic requires --perf-only and a fresh build without Wasm diagnostics");
+const trainSeed = trainingSeed(cliArgs, { native: selectedLane === NATIVE_LANE, partial: !!partialOutputPath });
 if (!NPM_COMPAT_LANES.includes(selectedLane)) {
   throw new Error(`--lane expects one of ${NPM_COMPAT_LANES.join(", ")}`);
 }
 const runStandaloneLane =
   selectedLane === "both" || selectedLane === "standalone" || selectedLane === "standalone-static";
-const runStandaloneDynamicLane = selectedLane === "both" || selectedLane === "standalone-dynamic";
+const runStandaloneDynamicLane =
+  selectedLane === "both" || selectedLane === "standalone-dynamic" || selectedLane === NATIVE_LANE;
 if (perfOnly && selectedPackages.size !== 1) {
   throw new Error("--perf-only requires exactly one package via --only");
 }
@@ -430,12 +446,6 @@ function renderModuleInitThrow(error, instance) {
   return `${text}: the module publishes no __exn_render_* exports (see #6666)`;
 }
 
-/** A trap at a run-time abort site names the dynamic operation the Prepared path could not perform (#7486). */
-function laneRuntimeError(error, instance, abortSites) {
-  const site = abortSiteOf(instance, abortSites);
-  return renderHarnessThrownText(error, instance) + (site ? ` (abort site in ${site.name}: ${site.detail})` : "");
-}
-
 function refusalRecord(build) {
   return {
     status: build.stage === "host-import" ? "host-import-error" : "compile-error",
@@ -443,8 +453,16 @@ function refusalRecord(build) {
   };
 }
 
+/** (#10484) A bounded lane compiles in a process of its own, so that the optimizer behind it has the memory. */
+function compileLane(program, options) {
+  if (!Number.isFinite(laneBudgetMs))
+    return options.shared ? compileSharedBenchmark(program) : compilePreparedBenchmark(program, options);
+  const timeoutMs = laneBudgetMs - performance.now() - CODEGEN_REPORT_MS;
+  return compileInOwnProcess(program, options, { lane: selectedLane, timeoutMs });
+}
+
 /** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
-async function buildPreparedLaneBinary(lane, fail) {
+async function buildPreparedLaneBinary(lane, fail, target = "standalone") {
   if (reuseStandaloneBinaryPath) {
     return {
       binary: readFileSync(reuseStandaloneBinaryPath),
@@ -456,7 +474,11 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compilePreparedBenchmark(lane.program, { target: lane.target ?? "standalone" });
+  const build = await compileLane(lane.program, { target, unsupportedCode: "throw" });
+  return finishLaneBinary(build, fail, elapsed);
+}
+
+async function finishLaneBinary(build, fail, elapsed) {
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {
@@ -467,7 +489,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   }
   writeUnoptimizedInspectBinary(build.binary);
   const optimized = await optimizeStandaloneLaneBinary(build.binary, {
-    optimize: optimizeBinaryAsync,
+    target: build.target,
     requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
     deadline: standaloneOptimizationDeadline(),
     preserveNames: preserveDebugNames,
@@ -487,15 +509,52 @@ async function buildPreparedLaneBinary(lane, fail) {
  * Compile, instantiate host-free, check the checksum against native Node, and time one lane.
  *
  * @param {{ inputMode: string, sampleOp: string, program: object,
- *   prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
+ *   sampleCount?: number, prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
+ *   inputForSeed?: (seed: number,index:number) => string,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
  *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
  *   `prepareRuntimeInput` leaves in the program
  */
 async function measurePreparedLane(lane) {
-  const { inputMode, runtimeArgument, target: placement = "standalone" } = lane;
+  const { inputMode } = lane;
+  const fail = (status, diagnostic, extra) => failedLane(inputMode, status, diagnostic, extra);
+  if (inputMode !== "runtime-dynamic" || diagnosticRun)
+    return measureBuilt(lane, "standalone", await buildPreparedLaneBinary(lane, fail));
+
+  // A native-only probe needs the Linear module. Avoid retaining both
+  // emissions or running either Wasm harness in this process.
+  if (selectedLane === NATIVE_LANE) {
+    let built;
+    try {
+      built = await buildPreparedLaneBinary(lane, fail, "linear");
+    } catch (error) {
+      return fail("compile-error", errorText(error));
+    }
+    try {
+      return await measureBuilt(lane, "native", built);
+    } catch (error) {
+      return fail("runtime-error", errorText(error));
+    }
+  }
+
+  markLanePhase("shared codegen");
+  let group;
+  try {
+    group = await compileLane(lane.program, { shared: true });
+    if (group.ok === false) return fail("compile-error", group.error);
+  } catch (error) {
+    return fail("compile-error", errorText(error));
+  }
+  return measureSharedTargets(group, {
+    optimize: async (build) => finishLaneBinary(build, fail, () => group.sharedCompileMs),
+    measure: (placement, built) => measureBuilt(lane, placement, built),
+    fail,
+  });
+}
+
+async function measureBuilt(lane, placement, built) {
+  const { inputMode, runtimeArgument } = lane;
   const fail = (status, diagnostic, extra = {}) => failedLane(inputMode, status, diagnostic, { placement, ...extra });
-  const built = await buildPreparedLaneBinary(lane, fail);
   if (built.failure) return built.failure;
   const { binary, abortSites } = built;
   const receipt = {
@@ -506,6 +565,11 @@ async function measurePreparedLane(lane) {
     binaryBytes: binary.length,
     ...built.optimizationMetadata,
   };
+  if (placement === "native") {
+    markLanePhase("build and run native executable");
+    const result = await measureNativePackage(lane, binary, trainSeed);
+    return { ...receipt, compilerPath: PREPARED_COMPILER_PATH, ...result };
+  }
   if (inspectBinaryPath) {
     writeFileSync(inspectBinaryPath, binary);
     console.log(`[npm-compat] wrote standalone binary to ${inspectBinaryPath}`);
@@ -588,22 +652,35 @@ async function measurePreparedLane(lane) {
       phase: "checksum",
       ...timings,
       firstBatchDurationMs,
+      ...(lane.sampleCount && Number.isFinite(expectedChecksum)
+        ? { apiTests: compareModuleSamples(lane, module, undefined, abortSites) }
+        : {}),
     });
   }
   const checked = { ...timings, firstBatchDurationMs, expectedChecksum, actualChecksum };
-  if (!Object.is(actualChecksum, expectedChecksum)) {
-    return fail(
-      "result-mismatch",
-      `checksum mismatch: Wasm ${String(actualChecksum)}, Node ${String(expectedChecksum)}`,
-      { phase: "checksum", ...checked },
-    );
+  if (lane.sampleCount) {
+    checked.apiTests = compareModuleSamples(lane, module, instance, abortSites);
+    const tests = checked.apiTests;
+    if (tests.status === "blocked") {
+      const status = tests.phase === "setup" ? "runtime-error" : "oracle-unavailable";
+      return fail(status, tests.reason, { phase: "api", ...checked });
+    }
+    const thrown = tests.cases.find((test) => test.error !== undefined);
+    if (thrown)
+      return fail("runtime-error", `Input ${thrown.seed} threw ${thrown.error}`, { phase: "api", ...checked });
+    if (tests.passed !== tests.total)
+      return fail("result-mismatch", "One or more API inputs differed from Node", { phase: "api", ...checked });
   }
+  const mismatch = checksumMismatch(actualChecksum, expectedChecksum);
+  if (mismatch) return fail("result-mismatch", mismatch, { phase: "checksum", ...checked });
 
   try {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
+    const result = measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode });
+    if (result.status !== "measured") return { ...checked, compilerPath: PREPARED_COMPILER_PATH, ...result };
     return {
-      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode }),
+      ...result,
       ...(await measureLaneCold(lane, binary)),
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
@@ -614,6 +691,12 @@ async function measurePreparedLane(lane) {
   }
 }
 
+function selectedTargets(lanes) {
+  if (selectedLane === NATIVE_LANE) return nativeOnlyTargets(lanes);
+  if (runStandaloneDynamicLane && !diagnosticRun) Object.assign(lanes, dynamicTargets(lanes));
+  return lanes;
+}
+
 /** The selected standalone lanes of one package, measured in process. */
 async function selectedPerfRecord(sampleOp, measureLane) {
   const lanes = await resolveStandalonePerfLanes({
@@ -621,7 +704,7 @@ async function selectedPerfRecord(sampleOp, measureLane) {
     selected: SELECTED_PERF_LANES,
     inProcess: measureLane,
   });
-  return packagePerfRecord(sampleOp, lanes);
+  return packagePerfRecord(sampleOp, selectedTargets(lanes));
 }
 
 // ---------------------------------------------------------------------------
@@ -634,11 +717,10 @@ async function perfAcorn() {
   const { entryModulePath } = setupAcorn();
   const source = readFileSync(entryModulePath, "utf-8");
   const sampleOp = "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length";
-  const measureTarget = async (target) => {
+  const measureTarget = async () => {
     const { parse } = await import(pathToFileURL(entryModulePath).href);
     const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
     return measurePreparedLane({
-      target,
       inputMode: "runtime-dynamic",
       sampleOp,
       program: acornDriverProgram(source),
@@ -660,18 +742,14 @@ async function perfAcorn() {
       nodeOperation: () => parse(source, parseOptions).body.length,
     });
   };
-  const record = await selectedPerfRecord(sampleOp, (lane) =>
+  return selectedPerfRecord(sampleOp, (lane) =>
     lane === "standalone-static"
       ? {
           ...skippedPerfLane("standalone", "compile-time-static"),
           reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
         }
-      : measureTarget("standalone"),
+      : measureTarget(),
   );
-  // The diagnostic flags name one binary and one profile, so they stay with the standalone lane.
-  const diagnosticRun = inspectBinaryPath || reuseStandaloneBinaryPath || profileRuntime;
-  if (runStandaloneDynamicLane && !diagnosticRun) record.lanes.linearDynamic = await measureTarget("linear");
-  return record;
 }
 
 async function perfClsx() {
@@ -725,6 +803,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
           [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
         ),
         runtimeArgument: 3748,
+        inputForSeed: (runtimeSeed, index) => `foo-${runtimeSeed}-${index}`,
         nodeOperation: (runtimeSeed, index) => nativeClsx(`foo-${runtimeSeed}-${index}`, "bar").length,
       }),
   };
@@ -784,6 +863,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
           [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
         ),
         runtimeArgument: 3751,
+        inputForSeed: (runtimeSeed, index) => String(runtimeSeed + index),
         nodeOperation: (runtimeSeed, index) => {
           const first = String(runtimeSeed + index);
           const parsed = nativeModule.parseCookie(`a=${first}; b=2; c=3; d=4; e=5; f=6; g=7; h=8`);
@@ -807,21 +887,10 @@ function packagePerfFailure(spec, diagnostic) {
       ? failedLane(inputMode, "compile-error", diagnostic, { phase: "setup" })
       : skippedPerfLane("standalone", inputMode);
   }
-  return packagePerfRecord(spec.sampleOp, lanes);
-}
-
-function packageSpecifierFor(setup) {
-  const entry = relative(setup.root, setup.entryModulePath).split("\\").join("/");
-  return `./${entry.replace(/^\.\//, "")}`;
+  return packagePerfRecord(spec.sampleOp, selectedTargets(lanes), spec.workloadId);
 }
 
 const NPM_COMPAT_REPORT_SCRIPT = join(ROOT, "scripts", "generate-npm-compat-report.mjs");
-/**
- * Wall-clock budget of one generic package lane's child: its Prepared compile, wasm-opt and measurement. The child's
- * fixed cost (tsx start, resolve, a refusing Prepared compile) measured at most 33 s (#8054); raise it per package from
- * a measured child time once a graph compiles and overruns.
- */
-const PERF_LANE_BUDGET_MS = 120_000;
 
 /**
  * (#6661, #6660, #6851) Measure one package's lane (`standalone-static` or
@@ -832,10 +901,14 @@ const PERF_LANE_BUDGET_MS = 120_000;
  * record verbatim, or a failed lane naming the budget overrun / heap
  * exhaustion / child failure.
  */
-function perfLaneInChild(name, lane, budgetMs) {
+function perfLaneInChild(name, lane) {
+  const { timeoutMs, nodeArgs } = packagePerfLimits(name);
   const { key, inputMode } = STANDALONE_PERF_LANES.find((entry) => entry.lane === lane);
-  const partial = join(ROOT, ".tmp", "npm-compat-lane", `${name}-${lane}-${process.pid}.json`);
-  const args = ["--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
+  const dynamic = inputMode === "runtime-dynamic";
+  // Allow for lowering the second module, optimizing it and building the executable.
+  const budgetMs = dynamic ? 2 * timeoutMs + 300_000 : timeoutMs;
+  const partial = join(ROOT, ".tmp", "npm-compat-lane", `${encodeURIComponent(name)}-${lane}-${process.pid}.json`);
+  const args = [...nodeArgs, "--import", "tsx", NPM_COMPAT_REPORT_SCRIPT, "--only", name, "--no-write", "--perf-only"];
   args.push("--lane", lane, "--partial-output", partial, "--lane-budget-ms", String(budgetMs));
   if (preserveDebugNames) args.push("--preserve-debug-names");
   const started = performance.now();
@@ -846,7 +919,12 @@ function perfLaneInChild(name, lane, budgetMs) {
     timeout: budgetMs,
     killSignal: "SIGKILL",
   });
-  const extra = { compileDurationMs: performance.now() - started };
+  const extra = {
+    ...(dynamic
+      ? { childDurationMs: performance.now() - started }
+      : { compileDurationMs: performance.now() - started }),
+    placement: "standalone",
+  };
   const marker = takeLanePhase(partial);
   if (child.error?.code === "ETIMEDOUT") {
     rmSync(partial, { force: true });
@@ -854,9 +932,9 @@ function perfLaneInChild(name, lane, budgetMs) {
     return failedLane(inputMode, "compile-error", overrun.diagnostic, { ...extra, phase: overrun.phase });
   }
   try {
-    const record = JSON.parse(readFileSync(partial, "utf-8")).packages?.find((entry) => entry.name === name)?.perf
-      ?.lanes?.[key];
-    if (record) return record;
+    const lanes = JSON.parse(readFileSync(partial, "utf-8")).packages?.find((entry) => entry.name === name)?.perf
+      ?.lanes;
+    if (lanes?.[key] && child.status === 0) return dynamic ? dynamicTargets(lanes) : lanes[key];
   } catch {
     // Fall through to the child's own failure text.
   } finally {
@@ -873,9 +951,11 @@ function perfLaneInChild(name, lane, budgetMs) {
 async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const spec = getNpmCompatPerfSpec(name);
 
-  let setup;
+  let entry, privateFs;
   try {
-    setup = setupFactory();
+    const setup = setupFactory();
+    privateFs = setup.privateFs ?? spec.privateFs;
+    entry = packagePerfEntry(setup, hasPopularEntry(name) ? { importPath: setup.pin.entryModule } : spec);
   } catch (error) {
     return packagePerfFailure(spec, errorText(error));
   }
@@ -884,7 +964,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   let nativeModule;
   let oracleFailure;
   try {
-    nativeModule = await import(pathToFileURL(setup.entryModulePath).href);
+    nativeModule = await import(entry.url);
   } catch (error) {
     oracleFailure = `native package import failed: ${errorText(error)}`;
   }
@@ -895,23 +975,48 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     let program;
     try {
       program = await resolvedDriverProgram(
-        setup.root,
+        entry.driverRoot,
         lane,
-        buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
+        buildNpmCompatPerfDriver(spec, entry.specifier, lane),
+        {
+          observeFunctions: spec.observeFunctions && !reuseStandaloneBinaryPath && !oracleFailure,
+          privateFs,
+          platform: spec.platform,
+        },
       );
     } catch (error) {
-      return failedLane(inputMode, "compile-error", errorText(error), { phase: "resolve" });
+      return failedLane(inputMode, "compile-error", errorText(error), {
+        phase: "resolve",
+        placement: "standalone",
+      });
     }
-    const record = await measurePreparedLane({
+    const probe = {
       inputMode,
       sampleOp: spec.sampleOp,
       program,
-      ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED } : {}),
+      ...(dynamic ? { runtimeArgument: GENERIC_PERF_RUNTIME_SEED, sampleCount: spec.samples?.length } : {}),
+      ...(trainSeed !== undefined && dynamic
+        ? { inputForSeed: (seed, index) => spec.dynamicInput(spec.staticInput, seed, index) }
+        : {}),
       ...(oracleFailure ? { oracleFailure } : {}),
       nodeOperation: dynamic
         ? (seed, index) => spec.nativeOperation(nativeModule, spec.dynamicInput(spec.staticInput, seed, index))
         : () => spec.nativeOperation(nativeModule, spec.staticInput),
-    });
+    };
+    const record = await measurePreparedLane(probe);
+    if (perfOnly && inspectRuntimeErrors) {
+      try {
+        for (const { seed, reason } of await replaySampleErrors(
+          probe,
+          (record.standaloneDynamic ?? record).apiTests,
+          compilePreparedBenchmark,
+        )) {
+          console.error(`[npm-compat] diagnostic replay only, input ${seed} — ${reason}`);
+        }
+      } catch (error) {
+        console.error("[npm-compat] diagnostic replay failed", errorText(error));
+      }
+    }
     return record.status === "compile-error"
       ? { ...record, diagnostic: labelDriverShapeRefusal(spec, record.diagnostic) }
       : record;
@@ -923,210 +1028,19 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
   const lanes = await resolveStandalonePerfLanes({
     bounded: !perfOnly,
     selected: SELECTED_PERF_LANES,
-    inProcess: measureLane,
-    inChild: (lane) => perfLaneInChild(name, lane, PERF_LANE_BUDGET_MS),
+    inProcess: (lane) => withProbeEnvironment(spec, () => measureLane(lane)),
+    inChild: (lane) => perfLaneInChild(name, lane),
   });
-  return packagePerfRecord(spec.sampleOp, lanes);
+  return packagePerfRecord(spec.sampleOp, selectedTargets(lanes), spec.workloadId);
 }
 
 // ---------------------------------------------------------------------------
 // Assemble
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
-  const map = {
-    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
-    marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
-    clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
-    cookie: [
-      {
-        issue: 3750,
-        summary: "a property assigned dynamically inside a loop/switch onto an object is silently dropped",
-      },
-    ],
-    eslint: [
-      {
-        issue: 3672,
-        summary:
-          "the real multi-file Linter graph is still beyond the bounded mainline compile/runtime integration frontier",
-      },
-    ],
-  };
-  return map[name] ?? [];
-}
-
-// Upstream adapters deliberately keep tests that require browser, DOM, Jest,
-// or other host facilities out of the compiler score. Preserve the original
-// `harnessIncompatible` field for compatibility, but expose the user-facing
-// meaning explicitly so the card can distinguish unavailable infrastructure
-// from compiler-quarantined or invalid-module tests. A native-oracle failure is
-// not automatically unavailable infrastructure: those tests did run, but
-// their expected renderer/oracle behavior could not be reproduced.
-function countUnavailableInfrastructure(report) {
-  const explicit = report?.extraction?.unavailableInfra;
-  if (Number.isFinite(explicit)) return Math.max(0, explicit);
-  const counts = report?.extraction?.rejectionCounts;
-  if (!counts || typeof counts !== "object") return 0;
-  return Object.entries(counts).reduce(
-    (total, [reason, count]) => (reason.startsWith("needs-") ? total + (Number.isFinite(count) ? count : 0) : total),
-    0,
-  );
-}
-
-function annotateUnavailableInfra(tests) {
-  if (!tests || typeof tests !== "object") return tests;
-  const unavailableInfra = Number.isFinite(tests.unavailableInfra) ? tests.unavailableInfra : 0;
-  return { ...tests, unavailableInfra };
-}
-
-function githubRawSource(source, filePath) {
-  if (!source?.repo || !source?.ref || !filePath) return null;
-  const match = source.repo.match(/github\.com\/([^/]+)\/([^/#]+?)(?:\.git)?$/);
-  if (!match) return null;
-  const normalizedFilePath = filePath.replace(/\\/g, "/");
-  const path = [source.root && !normalizedFilePath.startsWith(`${source.root}/`) ? source.root : "", normalizedFilePath]
-    .filter(Boolean)
-    .join("/")
-    .split("/")
-    .filter(Boolean)
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${encodeURIComponent(source.ref)}/${path}`;
-}
-
-function suiteSourceFromReport(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  if (!suite?.repo || !suite?.tag) return null;
-  return {
-    repo: suite.repo,
-    ref: suite.commit ?? suite.tag,
-    root: options.sourceRoot ?? suite.testDirectory ?? "",
-  };
-}
-
-function suiteFilePaths(report, options = {}) {
-  const suite = report?.upstreamSuite ?? report?.testSuite ?? null;
-  const candidates = [
-    suite?.testFilePaths,
-    suite?.testFiles,
-    suite?.selectedFiles,
-    report?.compile?.details?.map((entry) => entry.file),
-    report?.compile?.files?.map((entry) => entry.file),
-    [...new Set((report?.results?.tests ?? []).map((entry) => entry.file))],
-  ];
-  const paths = candidates.find((value) => Array.isArray(value) && value.length > 0) ?? [];
-  const root = options.sourceRoot ?? suite?.testDirectory ?? "";
-  return [...new Set(paths.filter((value) => typeof value === "string").map((value) => value.replace(/\\/g, "/")))]
-    .map((value) => (root && !value.startsWith(`${root}/`) ? `${root}/${value}` : value))
-    .sort();
-}
-
-function fileMatches(resultFile, sourceFile) {
-  const resultPath = String(resultFile ?? "").replace(/\\/g, "/");
-  const sourcePath = String(sourceFile ?? "").replace(/\\/g, "/");
-  return resultPath === sourcePath || resultPath.endsWith(`/${sourcePath}`) || sourcePath.endsWith(`/${resultPath}`);
-}
-
-function firstResultError(results, compile) {
-  for (const result of results.filter((entry) => entry.status !== "harness-incompatible")) {
-    const error =
-      result.wasmError ??
-      result.compiledError ??
-      result.compiledMessage ??
-      result.runtimeError ??
-      result.nativeError ??
-      result.nativeMessage ??
-      result.skippedReason ??
-      result.error;
-    if (error) return String(error);
-  }
-  const compileError =
-    compile?.errors?.[0]?.message ??
-    compile?.validationError ??
-    compile?.runtimeError ??
-    compile?.nativeError ??
-    compile?.error ??
-    compile?.threw;
-  return compileError ? String(compileError) : null;
-}
-
-function buildSuiteFile(report, sourceFile, source, { singleFile = false } = {}) {
-  const tests = (report?.results?.tests ?? []).filter((entry) => fileMatches(entry.file, sourceFile));
-  const compile = [...(report?.compile?.details ?? []), ...(report?.compile?.files ?? [])].find((entry) =>
-    fileMatches(entry.file, sourceFile),
-  );
-  const scored = tests.filter((entry) => entry.status !== "harness-incompatible").length;
-  const passed = tests.filter((entry) => entry.status === "passed" || entry.status === "pass").length;
-  const failed = tests.filter((entry) =>
-    [
-      "failed",
-      "fail",
-      "runtime-failed",
-      "runtime-shape-failed",
-      "trapped",
-      "compiled-threw",
-      "compiled-parse-threw",
-      "compile-failed",
-      "divergent",
-    ].includes(entry.status),
-  ).length;
-  const compileFailed = tests.some((entry) => entry.status === "compile-failed");
-  const aggregatePassed = Number(report?.results?.passed ?? 0);
-  const aggregateTotal = Number(report?.results?.scored ?? report?.results?.total ?? 0);
-  const aggregateFailed = Math.max(0, aggregateTotal - aggregatePassed);
-  const hasAggregate = singleFile && tests.length === 0 && (aggregateTotal > 0 || aggregateFailed > 0);
-  const filePassed = hasAggregate ? aggregatePassed : passed;
-  const fileTotal = hasAggregate ? aggregateTotal : scored;
-  const fileFailed = hasAggregate ? aggregateFailed : failed;
-  const status =
-    compile?.success === false || compileFailed
-      ? "compile_error"
-      : fileFailed > 0
-        ? "fail"
-        : filePassed > 0
-          ? "pass"
-          : "skip";
-  const error = firstResultError(tests, compile) ?? (hasAggregate ? report?.results?.runtimeError : null);
-  const sourceUrl = githubRawSource(source, sourceFile);
-  return {
-    path: sourceFile,
-    status,
-    ...(tests.length > 0 || hasAggregate || compile?.success === false
-      ? { passed: filePassed, total: fileTotal || (compile?.success === false ? 1 : 0) }
-      : {}),
-    ...(error ? { error } : {}),
-    ...(tests.length > 0 ? { tests: tests.map((entry) => ({ name: entry.name, status: entry.status })) } : {}),
-    ...(sourceUrl ? { sourceUrl } : {}),
-  };
-}
-
-function buildNpmSuitePlayground(report, options = {}) {
-  const source = suiteSourceFromReport(report, options);
-  const sourceFiles = suiteFilePaths(report, options);
-  if (!source || sourceFiles.length === 0) return null;
-  const files = sourceFiles.map((sourceFile) =>
-    buildSuiteFile(report, sourceFile, source, { singleFile: sourceFiles.length === 1 }),
-  );
-  const hasPerTestResults = files.some((file) => file.tests?.length || file.total != null);
-  const summary = hasPerTestResults
-    ? summarizePlaygroundFiles(files)
-    : {
-        pass: Number(report?.results?.passed ?? 0),
-        fail: Math.max(
-          0,
-          Number(report?.results?.scored ?? report?.results?.total ?? 0) - Number(report?.results?.passed ?? 0),
-        ),
-        compile_error: report?.compile?.success === false ? files.length : 0,
-        skip: 0,
-        total: Number(report?.results?.scored ?? report?.results?.total ?? 0),
-      };
-  return {
-    kind: options.kind ?? "upstream-suite",
-    label: options.label ?? "original upstream unit tests",
-    source: { repo: source.repo, ref: source.ref },
-    files,
-    summary,
-    ...(options.note ? { note: options.note } : {}),
-  };
+  // Cards label these as open issues. Current compile, API and benchmark failures
+  // come from the measurement itself, including runs where only one axis fails.
+  return name === "acorn" ? [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }] : [];
 }
 
 function buildDifferentialPlayground(report, options = {}) {
@@ -1200,7 +1114,7 @@ async function buildPackageEntry({
     // barrel rather than the package's code. Consumers must not present that
     // as evidence the package compiles (#3977).
     ...(entryIsBarrel ? { entryIsBarrel: true } : {}),
-    tests: annotateUnavailableInfra(tests),
+    tests: withTestAccounting(tests),
     playground: playground ?? {
       kind: "unavailable",
       label: "package tests",
@@ -1245,6 +1159,7 @@ const packages = new MeasuredPackageList();
 
 if (perfOnly) {
   const name = [...selectedPackages][0];
+  if (declarationsOnly(name)) throw new Error(name + " contains only declarations and has no runtime benchmark");
   const catalogEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === name);
   let setupFactory;
   let perf;
@@ -1284,6 +1199,7 @@ if (perfOnly) {
     else if (name === "eslint") setupFactory = setupEslint;
     else if (name === "prettier") setupFactory = setupPrettier;
     else if (name === "react") setupFactory = setupReact;
+    else if (hasPopularEntry(name)) setupFactory = () => setupPopular(name);
     else setupFactory = () => setupNpmCompatCatalogPackage(name);
     perf = await perfNpmCompatPackage(name, {
       setupFactory,
@@ -1291,7 +1207,8 @@ if (perfOnly) {
     setup = setupFactory();
     version = setup.version;
     entryFile = relative(setup.root, setup.entryModulePath).replace(/\\/g, "/");
-    shape = catalogEntry?.shape ?? "esm-project";
+    shape = catalogEntry?.shape ?? setup.pin.shape ?? "esm-project";
+    if (hasPopularEntry(name)) issue = 10244;
   }
 
   if (setup) {
@@ -1585,25 +1502,7 @@ if (!perfOnly && selectedPackages.has("prettier")) {
       entryFile: prettierReport.prettier.entryModule.replace(/^package\//, ""),
       shape: "esm-project",
       report: prettierReport,
-      tests: {
-        kind: "upstream-suite",
-        passed: prettierSuite.results?.passed ?? null,
-        total: prettierSuite.results?.scored ?? null,
-        passRatePct:
-          prettierSuite.results?.scored > 0
-            ? Number(((prettierSuite.results.passed / prettierSuite.results.scored) * 100).toFixed(1))
-            : null,
-        admitted: prettierSuite.extraction?.testsRegistered ?? null,
-        executed: prettierSuite.results?.scored ?? null,
-        upstreamTestsSeen: prettierSuite.upstreamSuite?.registrationSites ?? null,
-        harnessIncompatible: prettierSuite.extraction?.nativeFailed ?? null,
-        sourceIssue: 3995,
-        upstreamPin: {
-          repo: prettierSuite.upstreamSuite?.repo ?? null,
-          tag: prettierSuite.upstreamSuite?.tag ?? null,
-          commit: prettierSuite.upstreamSuite?.commit ?? null,
-        },
-      },
+      ...upstreamSuiteEvidence(prettierSuite, "Prettier upstream unit tests", 3995),
       perf: await perfNpmCompatPackage("prettier", {
         setupFactory: setupPrettier,
       }),
@@ -1623,26 +1522,7 @@ if (!perfOnly && selectedPackages.has("react")) {
       entryFile: reactReport.react.entryModule.replace(/^package\//, ""),
       shape: "cjs-project",
       report: reactReport,
-      // (#3958) These are React's REAL upstream tests now, not the five
-      // hand-transcribed vectors this card used to report. The denominator is
-      // `scored`, NOT the admitted count: a test the harness cannot reproduce
-      // natively says nothing about the compiler and is excluded from the
-      // score. `admitted` / `upstreamTestsSeen` ride along so the card can say
-      // out loud that this is a slice of React's suite — 20% of it — rather
-      // than letting "39/53" read as the whole thing.
-      tests: {
-        kind: "upstream-suite",
-        passed: reactSuite.results?.passed ?? null,
-        total: reactSuite.results?.scored ?? null,
-        passRatePct: reactSuite.summary?.passRatePct ?? null,
-        admitted: reactSuite.extraction?.admitted ?? null,
-        executed: reactSuite.results?.executed ?? null,
-        upstreamTestsSeen: reactSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactSuite),
-        quarantined: reactSuite.compile?.quarantined?.length ?? null,
-        sourceIssue: 3958,
-      },
+      tests: reactSuiteTests(reactSuite, 3958),
       playground: buildNpmSuitePlayground(reactSuite, {
         label: "React upstream unit tests",
       }),
@@ -1687,24 +1567,7 @@ if (!perfOnly && selectedPackages.has("lit")) {
         // so the card can say that out loud rather than letting the two numbers
         // be read as being about the same thing.
         entryIsBarrel: true,
-        tests: {
-          kind: "upstream-suite",
-          passed: litSuite.results?.passed ?? null,
-          total: litSuite.results?.scored ?? null,
-          passRatePct: litSuite.summary?.passRatePct ?? null,
-          admitted: litSuite.extraction?.admitted ?? null,
-          upstreamTestsSeen: litSuite.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: litSuite.results?.harnessIncompatible ?? null,
-          unavailableInfra: countUnavailableInfrastructure(litSuite),
-          // The headline finding, and the reason the pass rate is low: most of
-          // lit's corpus sits behind an implementation module the validator
-          // rejects (#3978), so those tests never ran against Wasm at all.
-          implementationInvalidTests: litSuite.summary?.implementationInvalidTests ?? null,
-          sourceIssue: 3977,
-        },
-        playground: buildNpmSuitePlayground(litSuite, {
-          label: "Lit upstream unit tests",
-        }),
+        ...upstreamSuiteEvidence(litSuite, "Lit upstream unit tests", 3977),
         perf: await perfNpmCompatPackage("lit", {
           setupFactory: () => setupNpmCompatCatalogPackage("lit"),
         }),
@@ -1717,151 +1580,20 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
   console.log("[npm-compat] react-dom — package entry + react-dom's own upstream unit tests...");
   const reactDomEntry = NPM_COMPAT_CATALOG.find((entry) => entry.name === "react-dom");
   const reactDomReport = await runNpmCompatCatalogHarness("react-dom", { quiet: true });
-  // (#4604) react-dom is the roster's largest suite by an order of magnitude
-  // and has twice burned a whole CI run with `quiet: true` hiding all
-  // progress — a 350-min timeout and a genuine hang produce the same
-  // single-line log. NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml)
-  // keeps its per-batch [dogfood] lines so the job log shows which lane and
-  // batch the clock went to.
+  // Hours of work: NPM_COMPAT_SUITE_LOGS=1 (set by npm-compat-refresh.yml) keeps a line per program, so that the job's
+  // log shows where the time went (#4604).
   const reactDomSuite = await runConfiguredUpstreamSuite("react-dom", {
     quiet: process.env.NPM_COMPAT_SUITE_LOGS !== "1",
   });
-  const reactDomImplementationReport = {
-    ...reactDomReport,
-    // The package-entry probe only compiles the small environment selector.
-    // The compatibility verdict must come from the real shared + client
-    // production renderer that the upstream tests execute.
-    compile: {
-      ...reactDomReport.compile,
-      success: reactDomSuite.compile?.success ?? false,
-      durationMs: reactDomSuite.compile?.durationMs ?? reactDomReport.compile?.durationMs,
-      binaryBytes: reactDomSuite.compile?.binaryBytes ?? 0,
-      error: reactDomSuite.summary?.implementationError ?? null,
-    },
-    validation: reactDomSuite.validation,
-  };
   packages.push(
     await buildPackageEntry({
       name: "react-dom",
       version: reactDomEntry.version,
       issue: 3982,
-      // The card reports the real renderer result, so link the renderer rather
-      // than the tiny environment-selecting package entry.
-      entryFile: reactDomSuite.reactDom.modules[1].replace(/^package\//, ""),
+      entryFile: reactDomEntry.entryModule.replace(/^package\//, ""),
       shape: reactDomEntry.shape,
-      report: reactDomImplementationReport,
-      // (#3982) The suite landed in PR #4079 but this card kept saying
-      // "not-integrated" — the same failure mode as lit/#3977: a suite that
-      // exists in tests/dogfood/ is invisible to the dashboard until THIS
-      // generator runs it, because the refresh workflow regenerates from this
-      // file alone. Denominator is `scored`, not the admitted count, matching
-      // the react card: a test the harness cannot reproduce natively says
-      // nothing about the compiler.
-      tests: {
-        kind: "upstream-suite",
-        status: reactDomSuite.summary?.implementationInvalid ? "blocked" : "measured",
-        reason: reactDomSuite.summary?.implementationInvalid
-          ? "react-dom implementation did not produce a valid Wasm module; no upstream test executed in Wasm"
-          : null,
-        passed: reactDomSuite.results?.passed ?? null,
-        total: reactDomSuite.results?.scored ?? null,
-        passRatePct: reactDomSuite.summary?.passRatePct ?? null,
-        admitted: reactDomSuite.extraction?.admitted ?? null,
-        upstreamTestsSeen: reactDomSuite.extraction?.upstreamTestsSeen ?? null,
-        harnessIncompatible: reactDomSuite.results?.harnessIncompatible ?? null,
-        unavailableInfra: countUnavailableInfrastructure(reactDomSuite),
-        // Why 0 can be scored while 1,942 are admitted: while #3982 is open the
-        // implementation module itself may be rejected, and the suite's OWN
-        // test file pins that this is REPORTED with the compiler's message,
-        // never a silent zero. Carry that explanation onto the card (the lit
-        // card does the same via implementationInvalidTests, #3977/#3978).
-        implementationInvalidTests: reactDomSuite.summary?.implementationInvalidTests ?? null,
-        implementationError: reactDomSuite.summary?.implementationError ?? null,
-        // Server-renderer tests run in a separate published browser bundle.
-        // Keep the lane visible in the committed artifact instead of folding
-        // its failures into the client renderer's denominator.
-        server: {
-          passed: reactDomSuite.server?.results?.passed ?? null,
-          total: reactDomSuite.server?.results?.scored ?? null,
-          passRatePct: reactDomSuite.server?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.server?.extraction?.admitted ?? null,
-          selected: reactDomSuite.server?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.server?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.server?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.server?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.server?.compile
-            ? {
-                success: reactDomSuite.server.compile.success ?? false,
-                durationMs: reactDomSuite.server.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.server.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.server.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.server?.validation ?? null,
-        },
-        // Browser Fizz is a third, independently published renderer graph.
-        // Keep its denominator separate from both the client and legacy SSR
-        // lanes: a Fizz test never ran against the client module merely
-        // because it came from the same upstream test directory.
-        fizz: {
-          passed: reactDomSuite.fizz?.results?.passed ?? null,
-          total: reactDomSuite.fizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.fizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.fizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.fizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.fizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.fizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.fizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.fizz?.compile
-            ? {
-                success: reactDomSuite.fizz.compile.success ?? false,
-                durationMs: reactDomSuite.fizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.fizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.fizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.fizz?.validation ?? null,
-        },
-        nodeFizz: {
-          passed: reactDomSuite.nodeFizz?.results?.passed ?? null,
-          total: reactDomSuite.nodeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.nodeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.nodeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.nodeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.nodeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.nodeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.nodeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.nodeFizz?.compile
-            ? {
-                success: reactDomSuite.nodeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.nodeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.nodeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.nodeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.nodeFizz?.validation ?? null,
-        },
-        edgeFizz: {
-          passed: reactDomSuite.edgeFizz?.results?.passed ?? null,
-          total: reactDomSuite.edgeFizz?.results?.scored ?? null,
-          passRatePct: reactDomSuite.edgeFizz?.summary?.passRatePct ?? null,
-          admitted: reactDomSuite.edgeFizz?.extraction?.admitted ?? null,
-          selected: reactDomSuite.edgeFizz?.extraction?.selected ?? null,
-          upstreamTestsSeen: reactDomSuite.edgeFizz?.extraction?.upstreamTestsSeen ?? null,
-          harnessIncompatible: reactDomSuite.edgeFizz?.results?.harnessIncompatible ?? null,
-          implementationInvalidTests: reactDomSuite.edgeFizz?.results?.implementationInvalidTests ?? null,
-          compile: reactDomSuite.edgeFizz?.compile
-            ? {
-                success: reactDomSuite.edgeFizz.compile.success ?? false,
-                durationMs: reactDomSuite.edgeFizz.compile.durationMs ?? null,
-                binaryBytes: reactDomSuite.edgeFizz.compile.binaryBytes ?? null,
-                invalidBatches: reactDomSuite.edgeFizz.compile.invalidBatches ?? null,
-              }
-            : null,
-          validation: reactDomSuite.edgeFizz?.validation ?? null,
-        },
-        sourceIssue: 3982,
-      },
+      report: reactDomReport,
+      tests: reactSuiteTests(reactDomSuite, 3982),
       playground: buildNpmSuitePlayground(reactDomSuite, {
         label: "React DOM upstream unit tests",
       }),
@@ -1870,6 +1602,26 @@ if (!perfOnly && selectedPackages.has("react-dom")) {
       }),
     }),
   );
+}
+
+// These inputs are compared directly with Node, separately from original upstream suites.
+for (const name of popularNames) {
+  if (perfOnly || !selectedPackages.has(name)) continue;
+  const setup = setupPopular(name);
+  const {
+    version,
+    pin: { entryModule: entryFile, shape },
+  } = setup;
+  const identity = { name, version, issue: 10244, entryFile, shape };
+  if (declarationsOnly(name)) {
+    const tests = await checkDeclarations(name, setup.driverRoot);
+    packages.push({ ...identity, compile: { status: "declarations-only" }, validation: {}, tests, knownBugs: [] });
+    continue;
+  }
+  const setupFactory = () => setup;
+  const report = await createPackageEntryHarness({ name, issue: 10244, setup: setupFactory })({ quiet: true });
+  const perf = await perfNpmCompatPackage(name, { setupFactory });
+  packages.push(await buildPackageEntry({ ...identity, report, perf, tests: sampleEvidence(perf) }));
 }
 
 for (const entry of NPM_COMPAT_CATALOG) {
@@ -1917,33 +1669,15 @@ for (const entry of NPM_COMPAT_CATALOG) {
         },
       }
     : null;
+  const evidence = catalogUpstreamReport
+    ? upstreamSuiteEvidence(catalogUpstreamReport, `${entry.name} upstream unit tests`, 3995)
+    : null;
   const tests =
-    (catalogUpstreamReport
+    (evidence
       ? {
-          kind: "upstream-suite",
-          passed: catalogUpstreamReport.results?.passed ?? null,
-          total: catalogUpstreamReport.results?.scored ?? null,
-          passRatePct:
-            catalogUpstreamReport.results?.scored > 0
-              ? Number(((catalogUpstreamReport.results.passed / catalogUpstreamReport.results.scored) * 100).toFixed(1))
-              : null,
-          admitted: catalogUpstreamReport.extraction?.testsRegistered ?? null,
-          executed: catalogUpstreamReport.results?.scored ?? null,
-          upstreamTestsSeen:
-            catalogUpstreamReport.upstreamSuite?.registrationSites ??
-            catalogUpstreamReport.extraction?.upstreamTestsSeen ??
-            catalogUpstreamReport.results?.scored ??
-            null,
-          harnessIncompatible: catalogUpstreamReport.extraction?.nativeFailed ?? 0,
+          ...evidence.tests,
           quarantined: 0,
-          sourceIssue: 3995,
-          upstreamPin: {
-            repo: catalogUpstreamReport.upstreamSuite?.repo ?? null,
-            tag: catalogUpstreamReport.upstreamSuite?.tag ?? null,
-            commit: catalogUpstreamReport.upstreamSuite?.commit ?? null,
-          },
           packageApiWorkload: workload?.tests ?? undefined,
-          unavailableInfra: countUnavailableInfrastructure(catalogUpstreamReport),
         }
       : null) ??
     workload?.tests ??
@@ -1970,9 +1704,7 @@ for (const entry of NPM_COMPAT_CATALOG) {
       shape: entry.shape,
       report,
       tests,
-      playground: buildNpmSuitePlayground(catalogUpstreamReport, {
-        label: `${entry.name} upstream unit tests`,
-      }),
+      playground: evidence?.playground,
       perf: await perfNpmCompatPackage(entry.name, {
         setupFactory: () => setupNpmCompatCatalogPackage(entry.name),
       }),
@@ -2017,26 +1749,33 @@ const summary = {
   // ordered as a timeline, so "what must the compiler support to run real npm
   // code" is answerable from the artifact rather than by reading bundles.
   esEditions: esEditionRollup(packages),
-  note: "Only packages with a committed, reproducible tests/dogfood harness are listed. Original upstream tests are preferred; when npm omits them, the card says so instead of substituting harness-authored tests.",
+  note: "Only packages with a committed, reproducible tests/dogfood harness are listed. Upstream unit tests, API comparisons against Node and declaration checks are labeled separately.",
   popularity: {
     metric: "weekly npm downloads",
     start: NPM_DOWNLOADS_SNAPSHOT.start,
     end: NPM_DOWNLOADS_SNAPSHOT.end,
-    source: "https://api.npmjs.org/downloads/point/last-week/{package}",
+    source: NPM_DOWNLOADS_SNAPSHOT.source,
   },
   performanceMethodology: {
     baseline: "same pinned package, inputs, and result observation in native Node",
     // (#8054) Every lane compiles on the Prepared whole-program path; earlier history points did not.
     compilerPath: PREPARED_COMPILER_PATH,
-    optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL },
+    optimizationLevels: {
+      standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+      linear: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+      native: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL,
+    },
     optimizationPassPolicy:
-      "Binaryen O4 is requested. Standardized-EH modules may omit only the unsupported Flatten pass; the omission is recorded on each affected lane. " +
-      "Standalone lanes lower the level when the raw module is too large or the lane budget too small for it, or when a level fails; " +
-      "the level that produced the measured artifact is recorded as optimizationLevel, with optimizationLevelRequested, optimizationLevelReason and optimizationAttempts beside it (#6742).",
+      "The report requests Binaryen O4 and the compiler's static branch hints for WasmGC. " +
+      (trainSeed === undefined
+        ? "No branch profile is used. "
+        : "Native clang uses a separate seed for LLVM profile training. ") +
+      "Dynamic targets share one Prepared IR. Native runs use the measured linear memory module followed by clang -O3. " +
+      "Each lane records any omission of the unsupported Flatten pass. Size, time or optimizer failures can lower the level. " +
+      "See optimizationLevel for the measured build and optimizationLevelRequested, optimizationLevelReason and optimizationAttempts for the budget decisions (#6742).",
     inputModes: {
       "compile-time-static": "package, test driver, and fixed inputs are visible to the Wasm compiler",
-      "runtime-dynamic":
-        "an input or input-selecting value is supplied by the JavaScript host only after Wasm compilation",
+      "runtime-dynamic": "the host supplies the input or its seed after compilation, including for native executables",
     },
   },
   packages,
@@ -2094,14 +1833,18 @@ if (!reuseStandaloneBinaryPath) assertMeasuredOptimizationReceipts(packages);
 // skipped placements remain visible in the package JSON/cards and are never
 // converted to misleading zero-duration bars.
 const perfRows = npmPerfRows(packages);
-const perfHistory = mergeNpmPerfHistory(
-  readHistoryArtifact(),
-  [
-    ...committedHistoryPoints(),
-    npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
-  ],
-  { preserveDistinctMeasurements: true },
-);
+// Only the coordinator or a full report consumes the chart. A worker that already
+// wrote its partial can time out reading past revisions from a shallow checkout.
+const perfHistory = partialOutputPath
+  ? undefined
+  : mergeNpmPerfHistory(
+      readHistoryArtifact(),
+      [
+        ...committedHistoryPoints(),
+        npmPerfHistoryPoint(packages, summary.generatedAt, currentRevision(), summary.performanceMethodology),
+      ],
+      { preserveDistinctMeasurements: true },
+    );
 
 if (writeArtifacts) {
   mkdirSync(dirname(RESULTS_PATH), { recursive: true });

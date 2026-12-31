@@ -36,6 +36,7 @@
 // and the shape whose slot the fix widens; the same code inside a function body
 // exercises a different (function-local) slot typer, which this slice
 // deliberately does not touch — see the `it.fails` residuals at the end.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -56,8 +57,8 @@ async function runModule(pre: string, expr: string): Promise<number> {
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   // Host-free: a standalone module must instantiate against an empty import
   // object. If this ever needs a bridge, an arm leaked a host import.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, () => number>;
   if (typeof exports.__module_init === "function") exports.__module_init();
   return exports.test!();
 }
@@ -195,7 +196,7 @@ describe("#4506 S2 — a chain walk is a DYNAMIC consumer", () => {
     ).toBe(1);
   });
 
-  it.fails("does not report an inherited key as an OWN property", async () => {
+  it("does not report an inherited key as an OWN property", async () => {
     // `in`'s companion assertion in `S8.12.6_A2_T2` CHECK#3, and a residual
     // this slice does NOT fix — recorded here rather than left unstated
     // because it is a WRONG answer, not a missing one.
@@ -316,7 +317,7 @@ describe("#4506 — measured residuals", () => {
     ).toBe(1);
   });
 
-  it.fails("enumerates an inherited enumerable property in `for-in`", async () => {
+  it("enumerates an inherited enumerable property in `for-in`", async () => {
     // §14.7.5.6 EnumerateObjectProperties walks the chain. Measured 0 on BOTH
     // arms for a fnctor prototype, while the `Object.create` control below
     // answers 1 on both — so this is the same auto-minted-prototype defect

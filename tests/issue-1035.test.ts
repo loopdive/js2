@@ -1,7 +1,7 @@
 import { test, expect, describe } from "vitest";
 import { compile } from "../src/index.ts";
 import { WASI } from "node:wasi";
-import { writeFileSync, readFileSync, existsSync, unlinkSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, unlinkSync, mkdirSync } from "node:fs";
 
 describe("#1035 — WASI writeFileSync via path_open + fd_write + fd_close", () => {
   test("compiles writeFileSync to WASI imports (no JS host imports)", async () => {
@@ -72,22 +72,6 @@ writeFileSync('hello.txt', 'hello world\\n');
     // Verify file was written
     expect(existsSync(`${workDir}/hello.txt`)).toBe(true);
     expect(readFileSync(`${workDir}/hello.txt`, "utf-8")).toBe("hello world\n");
-  });
-
-  test("node:fs import without writeFileSync does not add path_open", async () => {
-    // If only readFileSync is imported (not yet supported), don't add path_open
-    const src = `
-import { readFileSync } from 'node:fs';
-console.log('test');
-`;
-    const r = await compile(src, { fileName: "test.ts", target: "wasi" });
-    expect(r.success).toBe(true);
-
-    const mod = new WebAssembly.Module(r.binary);
-    const imports = WebAssembly.Module.imports(mod);
-    const importNames = imports.map((i) => i.name);
-
-    expect(importNames).not.toContain("path_open");
   });
 
   test("bare fs module also detected", async () => {

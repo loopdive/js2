@@ -62,18 +62,19 @@ export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "
 
 interface PrototypeUse {
   readonly writes: Set<PatchableIntrinsic>;
-  readonly mayPatch: Set<PatchableIntrinsic>;
+  /** The places that may patch each prototype. */
+  readonly mayPatch: Map<PatchableIntrinsic, ts.Node[]>;
   /** (#7580) Intrinsics a use other than an inert one hands on (an alias, an argument, a stored value). */
   readonly escapes: Set<PatchableIntrinsic>;
   /** (#8624) What the source does with an intrinsic besides what runs no code of the program ({@link constructorUse}). */
-  readonly constructorMembers: Map<PatchableIntrinsic, Set<string | undefined>>;
+  readonly constructorMembers: Map<PatchableIntrinsic, Map<string | undefined, ts.Node[]>>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
   readonly writtenMemberNames: Set<string>;
-  /** The source names a {@link REFLECTIVE_NAMES} route or has a `with` statement. */
-  reflective: boolean;
-  /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
-  globalObjectEscapes: boolean;
+  /** Where the source names a {@link REFLECTIVE_NAMES} route or has a `with` statement. */
+  readonly reflective: ts.Node[];
+  /** Each use of the global object (`this`, `globalThis`, `self`, `window`, `global`) other than an inert one. */
+  readonly globalObjectEscapes: ts.Node[];
   /** The same names have a use other than as the operand of `typeof`. */
   namesGlobalObject: boolean;
   /**
@@ -89,7 +90,7 @@ interface PrototypeUse {
   readonly computedStoreKeys: ts.Expression[];
   /** A member of an object which exists may be written, defined or removed under such a name. */
   unspelledChange: boolean;
-  /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
+  /** Names a member access may spell: of `x.k`, but for those of `objectIterationStatic`, and every string's text. */
   readonly memberNames: Set<string>;
   /** `Object.keys`, `.values` or `.entries` is named, of an `Object` the file does not declare. */
   objectIterationStatic: boolean;
@@ -110,7 +111,7 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 ]);
 
 /** Names the global object goes by: the standard one and the hosts' (`$262.global` included). */
-const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
+export const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
 export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
@@ -146,10 +147,6 @@ const afterUnseenCode = new WeakSet<ts.SourceFile>();
 export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
 export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
 
-export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).writes.has(intrinsic);
-}
-
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
 }
@@ -159,11 +156,11 @@ export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: Pa
  * {@link REFLECTIVE_NAMES} name (an observed `constructor` aside) or `with`.
  */
 export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).reflective;
+  return prototypeUse(sourceFile).reflective.length > 0;
 }
 
 /**
- * (#8624) The members the source reads off the constructor `intrinsic` by name, `undefined` among them if a use of it
+ * (#8624) The members the source reads off the constructor `intrinsic` by name, with the places, `undefined` among them if a use of it
  * may hand it to code of the program ({@link constructorUse}). A member the realm does not define is the program's own, or
  * one of `Function.prototype`: called there, or as a getter, it sees the constructor as its `this`
  * (`String.patch = function () { this.prototype.trim = f; }; String.patch()`).
@@ -171,13 +168,31 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
 export function sourceConstructorMembers(
   sourceFile: ts.SourceFile,
   intrinsic: PatchableIntrinsic,
-): ReadonlySet<string | undefined> {
-  return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Set();
+): ReadonlyMap<string | undefined, readonly ts.Node[]> {
+  return prototypeUse(sourceFile).constructorMembers.get(intrinsic) ?? new Map();
+}
+
+/**
+ * (#9864) The places for which {@link sourceMayPatchPrototype} of one of `intrinsics`, {@link sourceNamesReflectiveRoute},
+ * {@link sourceMayWriteGlobalObject} or {@link sourceRunsDynamicCode} holds: none where none of them does.
+ */
+export function sourcePrototypeRoutes(
+  sourceFile: ts.SourceFile,
+  intrinsics: readonly PatchableIntrinsic[],
+): readonly ts.Node[] {
+  const { mayPatch, reflective, globalObjectEscapes, dynamicCodeReferences } = prototypeUse(sourceFile);
+  return [
+    ...(runsAfterUnseenCode(sourceFile) ? [sourceFile] : []),
+    ...intrinsics.flatMap((intrinsic) => mayPatch.get(intrinsic) ?? []),
+    ...reflective,
+    ...globalObjectEscapes,
+    ...dynamicCodeReferences,
+  ];
 }
 
 /** Whether the global object escapes, so a global property may be written under a computed name. */
 export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).globalObjectEscapes;
+  return prototypeUse(sourceFile).globalObjectEscapes.length > 0;
 }
 
 /**
@@ -190,8 +205,12 @@ export function sourceNamesGlobalObject(sourceFile: ts.SourceFile): boolean {
 
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
+  return sourceDynamicCodeReferences(sourceFile).length > 0;
 }
+
+/** The {@link PrototypeUse.dynamicCodeReferences}, through which it may. */
+export const sourceDynamicCodeReferences = (sourceFile: ts.SourceFile): readonly ts.Expression[] =>
+  prototypeUse(sourceFile).dynamicCodeReferences;
 
 /** Whether the source may run code no source of the program holds: dynamic code other than that of `closedSites`. */
 export const sourceRunsUnseenCode = (sourceFile: ts.SourceFile, closedSites?: ReadonlySet<ts.Node>): boolean =>
@@ -222,7 +241,21 @@ export function sourceMayWriteBindingUnseen(
 ): boolean {
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
-  return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
+  return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective.length > 0 || writes.has(name);
+}
+
+/** Whether a member access or a text of the source spells `name`. */
+export const sourceNamesMember = (sourceFile: ts.SourceFile, name: string): boolean =>
+  prototypeUse(sourceFile).memberNames.has(name);
+
+/**
+ * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
+ * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
+ * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
+ */
+export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
+  const { globalObjectEscapes } = prototypeUse(sourceFile);
+  return sourceRunsDynamicCode(sourceFile) || globalObjectEscapes.length > 0 || sourceNamesMember(sourceFile, name);
 }
 
 /**
@@ -282,6 +315,17 @@ export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string)
   return prototypeUse(sourceFile).writtenNames.has(name);
 }
 
+/** Whether code gives `Object.prototype` a property `name`: `Object.prototype.x`, or both as arguments of one call. */
+export function definesOnObjectPrototype(node: ts.Node, name: string): boolean {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype" && node.expression.getText() === "Object") {
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent) && parent.name.text === name) return true;
+    if (ts.isCallExpression(parent) && parent.arguments.some((key) => ts.isStringLiteralLike(key) && key.text === name))
+      return true;
+  }
+  return ts.forEachChild(node, (child) => definesOnObjectPrototype(child, name)) === true;
+}
+
 /** Names that give a program a symbol key it does not make itself. */
 const SYMBOL_KEY_ROUTES = ["Symbol", "Proxy", "getOwnPropertySymbols", "getOwnPropertyDescriptors", "ownKeys"];
 /** The methods that make an array iterator. */
@@ -303,6 +347,17 @@ const ARRAY_ITERATOR_ROUTES = [
 /** Names that copy the members of a literal onto an object which exists. */
 const MEMBER_COPIERS = ["assign", "defineProperties"];
 
+/** Whether the source spells one of `routes`, as a member's name or otherwise. */
+const spellsOneOf = ({ memberNames, spelledNames }: PrototypeUse, routes: readonly string[]): boolean =>
+  routes.some((name) => spelledNames.has(name) || memberNames.has(name));
+
+/**
+ * (#9598) Whether the source names a route to what iterates an array: a symbol key, under which an array, a class or a
+ * prototype gets an iterator, or `Iterator`, whose `prototype` every array iterator inherits from.
+ */
+export const sourceNamesIterationRoute = (sourceFile: ts.SourceFile): boolean =>
+  spellsOneOf(prototypeUse(sourceFile), [...SYMBOL_KEY_ROUTES, "Iterator"]);
+
 /**
  * (#8532) Whether the source may replace what a spread takes an array's elements from: the
  * `Symbol.iterator` member of `Array.prototype`, or `next` of `%ArrayIteratorPrototype%`, which only a
@@ -316,8 +371,8 @@ export function sourceMayReplaceArrayIterator(
   readsByKey: (names: ReadonlySet<string>) => boolean,
 ): boolean {
   const use = prototypeUse(sourceFile);
-  const names = (routes: readonly string[]): boolean =>
-    routes.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
+  const names = (routes: readonly string[]): boolean => spellsOneOf(use, routes);
+  const isReflective = use.reflective.length > 0;
   const copies = names(MEMBER_COPIERS);
   const ownIterator = (use.unspelledChange || (copies && use.unspelledWrite)) && names(SYMBOL_KEY_ROUTES);
   const next = use.writtenNames.has("next") || (copies && use.spelledNames.has("next")) || use.unspelledChange;
@@ -328,9 +383,15 @@ export function sourceMayReplaceArrayIterator(
     readsByKey(ARRAY_ITERATOR_METHODS);
   return (
     runsAfterUnseenCode(sourceFile) ||
-    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) ||
-    (next && use.reflective && reachesIterator())
+    (ownIterator && (isReflective || use.mayPatch.has("Array"))) ||
+    (next && isReflective && reachesIterator())
   );
+}
+
+function addPlace<Key>(places: Map<Key, ts.Node[]>, key: Key, at: ts.Node): void {
+  const listed = places.get(key);
+  if (listed) listed.push(at);
+  else places.set(key, [at]);
 }
 
 function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
@@ -338,13 +399,13 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
   if (!use) {
     use = {
       writes: new Set(),
-      mayPatch: new Set(),
+      mayPatch: new Map(),
       escapes: new Set(),
       constructorMembers: new Map(),
       writtenNames: new Set(),
       writtenMemberNames: new Set(),
-      reflective: false,
-      globalObjectEscapes: false,
+      reflective: [],
+      globalObjectEscapes: [],
       namesGlobalObject: false,
       dynamicCodeReferences: [],
       computedGlobalReads: [],
@@ -358,12 +419,13 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
     };
     const found = use;
     const ownNames = ownLexicalNames(sourceFile);
-    const callbacks: { readonly intrinsic: PatchableIntrinsic; readonly method: string }[] = [];
+    const callbacks: { readonly at: ts.Node; readonly intrinsic: PatchableIntrinsic; readonly method: string }[] = [];
+    const mayPatch = (intrinsic: PatchableIntrinsic, at: ts.Node): void => addPlace(found.mayPatch, intrinsic, at);
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
         const owner = prototypeOwner(node);
         if (owner && !owner.qualified && isLegacyWrite(node)) found.writes.add(owner.intrinsic);
-        if (owner && !isPlainMemberRead(node)) found.mayPatch.add(owner.intrinsic);
+        if (owner && !isPlainMemberRead(node)) mayPatch(owner.intrinsic, node);
       }
       const name = referencedName(node);
       if (name !== undefined) {
@@ -371,20 +433,20 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (PATCHABLE.has(name) && !isInertIntrinsicUse(reference)) {
           found.escapes.add(name as PatchableIntrinsic);
           const method = name === "String" ? arrayCallbackMethod(reference) : undefined;
-          if (method === undefined) found.mayPatch.add(name as PatchableIntrinsic);
-          else callbacks.push({ intrinsic: "String", method });
+          if (method === undefined) mayPatch(name as PatchableIntrinsic, node);
+          else callbacks.push({ at: node, intrinsic: "String", method });
         }
         if (PATCHABLE.has(name)) {
           const intrinsic = name as PatchableIntrinsic;
-          const members = found.constructorMembers.get(intrinsic) ?? new Set<string | undefined>();
+          const members = found.constructorMembers.get(intrinsic) ?? new Map<string | undefined, ts.Node[]>();
           found.constructorMembers.set(intrinsic, members);
-          constructorUse(reference).forEach((member) => members.add(member));
+          constructorUse(reference).forEach((member) => addPlace(members, member, node));
         }
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);
           for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
             found.escapes.add(intrinsic);
-            found.mayPatch.add(intrinsic);
+            mayPatch(intrinsic, node);
           }
         }
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
@@ -394,7 +456,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         name !== undefined && GLOBAL_OBJECT_NAMES.has(name) && !(ts.isIdentifier(node) && ownNames.has(name));
       if (node.kind === ts.SyntaxKind.ThisKeyword || namesGlobalObject) {
         const reference = node as ts.Expression;
-        found.globalObjectEscapes ||= !isInertIntrinsicUse(reference);
+        if (!isInertIntrinsicUse(reference)) found.globalObjectEscapes.push(node);
         found.namesGlobalObject ||= !ts.isTypeOfExpression(outermost(reference).parent);
       }
       const written = writtenName(node);
@@ -411,9 +473,9 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (ofObject) found.objectIterationStatic = true;
         else found.memberNames.add(node.name.text);
       }
-      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
+      if (ts.isStringLiteralLike(node)) found.memberNames.add(node.text);
+      if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node)))
         found.spelledNames.add(node.text);
-      }
       const created = createdFrom(node);
       if (created !== undefined) found.createPrototypes.push(created);
       const text = nameText(node);
@@ -421,7 +483,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         ts.isWithStatement(node) ||
         (text !== undefined && REFLECTIVE_NAMES.has(text) && !isObservedConstructor(node))
       ) {
-        found.reflective = true;
+        found.reflective.push(node);
       }
       forEachChild(node, visit);
     };
@@ -432,7 +494,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       found.mayPatch.has("Function") ||
       found.writtenNames.has(method) ||
       found.writtenNames.has("call");
-    for (const { intrinsic, method } of callbacks) if (handedOn(method)) found.mayPatch.add(intrinsic);
+    for (const { at, intrinsic, method } of callbacks) if (handedOn(method)) mayPatch(intrinsic, at);
     cache.set(sourceFile, use);
   }
   return use;
@@ -810,7 +872,9 @@ function outermost(node: ts.Expression): ts.Expression {
 }
 
 /** The member access whose object is `prototype` (through wrappers), if any. */
-function memberOn(prototype: ts.Expression): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
+export function memberOn(
+  prototype: ts.Expression,
+): ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined {
   const object = outermost(prototype);
   const member = object.parent;
   return member &&

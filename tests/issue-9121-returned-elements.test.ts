@@ -33,6 +33,10 @@ const MEMORY: Readonly<Record<string, Program>> = {
     "function get(k) { if (k > 5) return get(k - 2); return Y[k & 15]; }",
     "return (get(7) | 0) * 10 + (get(1) | 0);",
   ],
+  "functions that call each other": [
+    "function get(k) { return k > 5 ? other(k) : Y[k & 15]; } function other(k) { return get(k - 2); }",
+    "return (get(7) | 0) * 10 + (get(1) | 0);",
+  ],
   "an answer nobody takes": [GET, "get(o); return get(2) | 0;"],
   "the key of a read": [GET, "return (X[get(2)] | 0) * 10 + (X[get(o)] | 0);"],
   "the key of a store": [GET, "X[get(o)] = 50; X[get(2)] = 60; return X[get(o)] * 100 + X[5];"],
@@ -99,6 +103,41 @@ const EITHER: Readonly<Record<string, Program>> = {
   "a function that may answer nothing": [
     "function get(k) { if (k < 8) return Y[k & 15]; }",
     "return (get(2) | 0) * 10 + (get(o) === undefined ? 1 : 2);",
+  ],
+  "functions that call each other, and one may answer nothing": [
+    "function get(k) { return k > 8 ? other(k) : Y[k & 15]; } function other(k) { if (k !== 9) return get(k - 2); }",
+    "return (get(11) === undefined ? 1 : 2) * 100 + (get(10) === undefined ? 1 : 2) * 10 + (get(2) | 0);",
+  ],
+  "one of two functions": [
+    `${GET} const other = (k) => X[k & 15];`,
+    "let s = 0; for (let i = 0; i < 4; i++) { const read = i % 2 ? get : other; s = s * 10 + read(i); } return s;",
+  ],
+  "a function that may return without a value": [
+    "function get(k) { if (k > 8) return; return k < 3 ? 4 : 0.5; }",
+    "return (get(2) ?? 7) * 100 + (get(4) ?? 7) * 10 + (get(9) ?? 7);",
+  ],
+  "a `var` that starts with itself": [
+    "function get(k) { var v = v; if (k !== 3) v = Y[k & 15]; return v; }",
+    "return (get(2) | 0) * 100 + (get(3) === undefined ? 1 : 2) * 10 + (get(o) === undefined ? 1 : 2);",
+  ],
+  "an answer that a pattern takes apart": [
+    "const pairs = [[1], [2, 3]]; function get(k) { return pairs[k]; }",
+    "const [a, b = 7] = get(0); const [c, d = 7] = get(1); return a * 1000 + b * 100 + c * 10 + d;",
+  ],
+  "a function that is replaced": [
+    `${GET} function nothing() {}`,
+    "const before = get(2); get = nothing; return before * 10 + (get(2) === undefined ? 1 : 2);",
+  ],
+  "a number that becomes undefined": [
+    "function get(k) { let v = Y[k & 7]; if (k === 3) v = undefined; return v; }",
+    "return (get(2) | 0) * 10 + (get(3) === undefined ? 1 : 2);",
+  ],
+  "a parameter given an element and undefined": [
+    `function get(k) {
+      let held = Y[1]; const hold = (v) => { held = v; };
+      hold(Y[k & 15]); if (k === 3) hold(undefined); return held;
+    }`,
+    "return (get(2) | 0) * 100 + (get(3) === undefined ? 1 : 2) * 10 + (get(o) === undefined ? 1 : 2);",
   ],
   "a function handed on": [GET, "return [8].map(get)[0] === undefined ? 1 : 2;"],
 };

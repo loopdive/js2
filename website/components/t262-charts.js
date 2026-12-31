@@ -546,7 +546,12 @@ class T262Donut extends HTMLElement {
       pct: this._displayState?.pct ?? 0,
       passCount: this._displayState?.passCount ?? 0,
     };
-    this._applyGaugeState({ tick, valueEl, wrap, glow, passCountEl }, startState, targetState);
+    const elements = { tick, valueEl, wrap, glow, passCountEl };
+    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this._applyGaugeState(elements, targetState, targetState);
+      return;
+    }
+    this._applyGaugeState(elements, startState, targetState);
 
     const INTRO_DURATION_MS = 3293;
     const angleDelta = Math.abs(targetState.deg - startState.deg);
@@ -567,7 +572,7 @@ class T262Donut extends HTMLElement {
         pct: startState.pct + (targetState.pct - startState.pct) * t,
         passCount: startState.passCount + (targetState.passCount - startState.passCount) * t,
       };
-      this._applyGaugeState({ tick, valueEl, wrap, glow, passCountEl }, currentState, targetState);
+      this._applyGaugeState(elements, currentState, targetState);
 
       if (progress < 1) {
         this._raf = requestAnimationFrame(animate);
@@ -585,7 +590,7 @@ class T262Donut extends HTMLElement {
       Math.abs(targetState.pct - startState.pct) < 0.01 &&
       Math.abs(targetState.passCount - startState.passCount) < 0.5
     ) {
-      this._applyGaugeState({ tick, valueEl, wrap, glow, passCountEl }, targetState, targetState);
+      this._applyGaugeState(elements, targetState, targetState);
       return;
     }
 

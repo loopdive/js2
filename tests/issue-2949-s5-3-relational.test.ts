@@ -32,191 +32,21 @@
 // host strategies, asserting numeric relational semantics incl. bool→0/1,
 // null→0, undefined→NaN→false, and NaN → false.
 
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { ensureAnyHelpers } from "../src/codegen/any-helpers.js";
 // Side-effect import: registers the `flushLateImportShifts` codegen delegate
 // that `addUnionImports` requires (same pattern as the S5.0–S5.2 tests).
-import "../src/codegen/expressions.js";
-import { addUnionImports, createCodegenContext } from "../src/codegen/index.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
-import type { CodegenContext, FunctionContext } from "../src/codegen/context/types.js";
-import { emitToNumber as legacyEmitToNumber } from "../src/codegen/coercion-engine.js";
+
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
-import { emitBinary } from "../src/emit/binary.js";
-import { repairStructTypeMismatches } from "../src/codegen/fixups.js";
-import { peepholeOptimize } from "../src/codegen/peephole.js";
-import { stackBalance } from "../src/codegen/stack-balance.js";
-import {
-  IrFunctionBuilder,
-  irDynamic,
-  irVal,
-  lowerIrFunctionToWasm,
-  verifyIrFunction,
-  type IrBinop,
-  type IrFunction,
-  type IrLowerResolver,
-  type IrType,
-} from "../src/ir/index.js";
-import { makeDynamicLowering } from "../src/legacy/ir-bridge/integration.js";
-import { createEmptyModule } from "../src/ir/types.js";
-import type { FuncTypeDef } from "../src/ir/types.js";
+import { IrFunctionBuilder } from "../src/ir/builder.js";
+import { irDynamic, irVal, type IrFunction, type IrType } from "../src/ir/nodes.js";
+import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-2949-s5-3-relational");
 const F64: IrType = irVal({ kind: "f64" });
-const I32: IrType = irVal({ kind: "i32" });
 const DYN: IrType = irDynamic();
-
-// ---------------------------------------------------------------------------
-// Harness — real context, production handle, production encoder (S5.2 style)
-// ---------------------------------------------------------------------------
-
-function makeGcCtx(): CodegenContext {
-  const ctx = createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker, {
-    fast: true,
-  });
-  ensureAnyHelpers(ctx); // what preregisterDynamicSupport does for gc (registers __any_to_f64)
-  return ctx;
-}
-
-function makeHostCtx(): CodegenContext {
-  const ctx = createCodegenContext(createEmptyModule(), {} as unknown as ts.TypeChecker, {});
-  // What preregisterDynamicSupport does for a host module carrying dyn.to_number:
-  // the classifier/box/__unbox_number import family (dyn.to_number needs NO extra
-  // host-eq imports — its host ToNumber is `__unbox_number`, already in the union
-  // family, unlike S5.2's __host_eq).
-  addUnionImports(ctx);
-  return ctx;
-}
-
-function resolverFor(ctx: CodegenContext): IrLowerResolver {
-  const dyn = makeDynamicLowering(ctx);
-  return {
-    resolveFunc: (ref) => {
-      const idx = ctx.funcMap.get(ref.name);
-      if (idx === undefined) throw new Error(`test resolver: unknown func ${ref.name}`);
-      return idx;
-    },
-    resolveGlobal: () => {
-      throw new Error("test resolver: no globals");
-    },
-    resolveType: () => {
-      throw new Error("test resolver: no type refs");
-    },
-    internFuncType: (t: FuncTypeDef) => addFuncType(ctx, t.params, t.results, t.name),
-    resolveDynamic: () => (dyn ? dyn.carrier : { kind: "externref" }),
-    resolveDynamicLowering: () => dyn,
-  };
-}
-
-function install(ctx: CodegenContext, fns: IrFunction[]): void {
-  const resolver = resolverFor(ctx);
-  for (const f of fns) {
-    const { func } = lowerIrFunctionToWasm(f, resolver);
-    const handle = mintDefinedFunc(ctx);
-    pushDefinedFunc(ctx, handle, func);
-    ctx.mod.exports.push({ name: f.name, desc: { kind: "func", index: handle } });
-  }
-}
-
-async function instantiateCtx(
-  ctx: CodegenContext,
-  env: Record<string, unknown> = {},
-): Promise<Record<string, (...args: unknown[]) => unknown>> {
-  repairStructTypeMismatches(ctx.mod);
-  peepholeOptimize(ctx.mod);
-  stackBalance(ctx.mod);
-  const binary = emitBinary(ctx.mod);
-  const jsString: Record<string, unknown> = {
-    concat: (a: string, b: string) => `${a}${b}`,
-    length: (s: string) => s.length,
-    equals: (a: unknown, b: unknown) => (a === b ? 1 : 0),
-    substring: (s: string, a: number, b: number) => s.substring(a, b),
-    charCodeAt: (s: string, i: number) => s.charCodeAt(i),
-    fromCharCode: (c: number) => String.fromCharCode(c),
-  };
-  const { instance } = await WebAssembly.instantiate(binary as BufferSource, {
-    env,
-    "wasm:js-string": jsString,
-  });
-  return instance.exports as Record<string, (...args: unknown[]) => unknown>;
-}
-
-// Realistic host import stubs — dyn.to_number reaches `__unbox_number`, which
-// MUST mean `Number(v)` (a `() => 0` fallback would silently answer 0 for
-// everything and hide the ToNumber semantics under test).
-function hostEnvFor(ctx: CodegenContext): Record<string, unknown> {
-  const stub = (name: string): unknown => {
-    if (name.startsWith("__typeof_")) {
-      const t = name.slice("__typeof_".length);
-      // biome-ignore lint/suspicious/useValidTypeof: t derives from the import name.
-      return (v: unknown) => (typeof v === t ? 1 : 0);
-    }
-    switch (name) {
-      case "__box_number":
-        return (v: number) => v;
-      case "__box_boolean":
-        return (v: number) => Boolean(v);
-      case "__unbox_number":
-        return (v: unknown) => Number(v);
-      case "__unbox_boolean":
-        return (v: unknown) => (v ? 1 : 0);
-      case "__is_truthy":
-        return (v: unknown) => (v ? 1 : 0);
-      default:
-        return () => 0;
-    }
-  };
-  const env: Record<string, unknown> = {};
-  for (const imp of ctx.mod.imports) {
-    if (imp.module === "env" && imp.desc.kind === "func") env[imp.name] = stub(imp.name);
-  }
-  return env;
-}
-
-// ---------------------------------------------------------------------------
-// IR builders — hand-built dyn.to_number relational functions
-// ---------------------------------------------------------------------------
-
-const RELOP: Record<string, IrBinop> = {
-  "<": "f64.lt",
-  "<=": "f64.le",
-  ">": "f64.gt",
-  ">=": "f64.ge",
-};
-
-/**
- * host: `f(a: dynamic, b: f64): i32` — ToNumber the dynamic `a`, compare against
- * concrete f64 `b`. `a` is an externref (a real JS value passed from the test).
- * Exercises `dyn(<any JS value>) <rel> numericLiteral`.
- */
-function hostRelDynConc(name: string, op: keyof typeof RELOP): IrFunction {
-  const b = new IrFunctionBuilder(identities.next(name), [I32], true);
-  const a = b.addParam("a", DYN);
-  const c = b.addParam("c", F64);
-  b.openBlock();
-  const na = b.emitDynToNumber(a);
-  const r = b.emitBinary(RELOP[op], na, c, I32);
-  b.terminate({ kind: "return", values: [r] });
-  return b.finish();
-}
-
-/** host: `f(a: dynamic, b: dynamic): i32` — ToNumber BOTH, compare. */
-function hostRelDynDyn(name: string, op: keyof typeof RELOP): IrFunction {
-  const b = new IrFunctionBuilder(identities.next(name), [I32], true);
-  const a = b.addParam("a", DYN);
-  const c = b.addParam("c", DYN);
-  b.openBlock();
-  const na = b.emitDynToNumber(a);
-  const nc = b.emitDynToNumber(c);
-  const r = b.emitBinary(RELOP[op], na, nc, I32);
-  b.terminate({ kind: "return", values: [r] });
-  return b.finish();
-}
 
 // ---------------------------------------------------------------------------
 // Node shape + result type + construction-time operand guard
@@ -259,37 +89,7 @@ describe("#2949 S5.3 — emitDynToNumber emits a verifier-clean f64 dyn.to_numbe
       ],
     };
     const errs = verifyIrFunction(bad);
-    expect(errs.some((e) => /dyn\.to_number operand must be a dynamic/.test(e.message))).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Handle → helper routing (D4): one ToNumber engine, both strategies
-// ---------------------------------------------------------------------------
-
-describe("#2949 S5.3 — IrDynamicLowering.emitToNumber routes to the canonical ToNumber helper", () => {
-  it("gc: emitToNumber calls __any_to_f64 (the boxed-any→f64 helper legacy __any_lt uses)", () => {
-    const ctx = makeGcCtx();
-    const dyn = makeDynamicLowering(ctx);
-    expect(dyn).not.toBeNull();
-    const idx = ctx.funcMap.get("__any_to_f64");
-    expect(idx).toBeDefined();
-    expect(dyn!.emitToNumber()).toEqual([{ op: "call", funcIdx: idx }]);
-  });
-
-  // (#6979 S7-a) Re-pinned: the externref carrier no longer calls the host
-  // `Number(v)` import; it lowers through the SAME canonical legacy ToNumber
-  // ladder (`emitToNumber` in coercion-engine.ts) every other externref
-  // ToNumber uses.
-  it("externref carrier: emitToNumber is the canonical legacy externref ToNumber", () => {
-    // Two identical fresh contexts, so the lazy helper registration the first
-    // emission performs cannot make the second one look different.
-    const dyn = makeDynamicLowering(makeHostCtx());
-    expect(dyn).not.toBeNull();
-    const shim = { body: [], savedBodies: [] } as unknown as FunctionContext;
-    legacyEmitToNumber(makeHostCtx(), shim, { kind: "externref" });
-    expect(shim.body.length).toBeGreaterThan(0);
-    expect(dyn!.emitToNumber()).toEqual(shim.body);
+    expect(errs.some((e) => /dyn\.to_number value must be dynamic/.test(e.message))).toBe(true);
   });
 });
 

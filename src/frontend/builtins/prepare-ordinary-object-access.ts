@@ -81,6 +81,8 @@ export interface OrdinaryObjectAccessLane {
   readonly realmOwnsLiterals: boolean;
   /** (#8369) Whether `literal` is laid out as a number vector, which the realm does not own. */
   readonly isNumberVector: (literal: ts.ArrayLiteralExpression) => boolean;
+  /** (#9433) Whether `literal` is a struct, whose members only the sealed sites read. */
+  readonly isStruct: (literal: ts.ObjectLiteralExpression) => boolean;
 }
 
 export interface OrdinaryObjectAccess {
@@ -95,7 +97,14 @@ export interface OrdinaryObjectAccess {
 export function prepareOrdinaryObjectAccessResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  { carries, returnsDynamic, needsDynamicCarrier, realmOwnsLiterals, isNumberVector }: OrdinaryObjectAccessLane,
+  {
+    carries,
+    returnsDynamic,
+    needsDynamicCarrier,
+    realmOwnsLiterals,
+    isNumberVector,
+    isStruct,
+  }: OrdinaryObjectAccessLane,
 ): OrdinaryObjectAccess {
   // (#8668) A key an object lacks may be a getter's on Object.prototype, which gets the object as `this`.
   const inheritsGetters = sourceFiles.some(
@@ -202,8 +211,8 @@ export function prepareOrdinaryObjectAccessResolver(
       if (questionDotToken || !ts.isIdentifier(name) || !sourceFiles.includes(expression.getSourceFile()))
         return undefined;
       const literal = ordinaryLiteral(expression.expression);
-      const property = literal && definitionOf(literal, name.text);
-      const result = property && resultType(expression, property);
+      const property = literal && !isStruct(literal) && definitionOf(literal, name.text);
+      const result = property ? resultType(expression, property) : undefined;
       return result && Object.freeze({ key: name.text, resultType: result });
     },
     // (#7354 O1, #7579) The Prepared backend has no closed object struct and no vec: every literal it owns is the

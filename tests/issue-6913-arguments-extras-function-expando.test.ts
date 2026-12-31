@@ -7,38 +7,14 @@
 // assigns `assert._isSameValue = function (a, b) {…}`), and `[1, 2].map(d)`
 // spliced in another function's body.
 
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
-type Lane = "gc" | "standalone" | "native-first";
-
-const previous = process.env.JS2WASM_NATIVE_REGIME_JS;
-afterAll(() => {
-  if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_NATIVE_REGIME_JS");
-  else process.env.JS2WASM_NATIVE_REGIME_JS = previous;
-});
-
-async function run(source: string, lane: Lane, fileName = "issue-6913.js"): Promise<unknown> {
-  const options =
-    lane === "standalone"
-      ? { target: "standalone" as const }
-      : lane === "native-first"
-        ? { semanticProviders: "native-first" as const }
-        : {};
-  // The regime env flag is scoped to the native-first lane only.
-  if (lane === "native-first") process.env.JS2WASM_NATIVE_REGIME_JS = "1";
-  else Reflect.deleteProperty(process.env, "JS2WASM_NATIVE_REGIME_JS");
-  const result = await compile(source, { fileName, ...options });
+async function run(source: string, fileName = "issue-6913.js"): Promise<unknown> {
+  const result = await compile(source, { fileName });
   expect(result.success, result.errors.map((error) => error.message).join("; ")).toBe(true);
-  if (lane === "standalone") {
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    return (instance.exports as { test: () => unknown }).test();
-  }
-  const imports = buildCompiledImports(result);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  return (wrapCompiledExports(result, instance) as { test: () => unknown }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  return (instance.exports as { test: () => unknown }).test();
 }
 
 const EXPANDO = "assert._isSameValue = function (a, b) { return a === b; };";
@@ -51,29 +27,27 @@ export function test() { return result; }
 `;
 
 describe("#6913 arguments beyond the formals with a function expando in the module", () => {
-  for (const lane of ["standalone", "native-first"] as const) {
-    it(`filter callback sees arguments[2] (${lane})`, async () => {
-      expect(await run(program(true, "[11].filter(callbackfn).length"), lane)).toBe(1);
-      expect(await run(program(false, "[11].filter(callbackfn).length"), lane)).toBe(1);
-    });
+  it(`filter callback sees arguments[2]`, async () => {
+    expect(await run(program(true, "[11].filter(callbackfn).length"))).toBe(1);
+    expect(await run(program(false, "[11].filter(callbackfn).length"))).toBe(1);
+  });
 
-    it(`map callback sees arguments[2] (${lane})`, async () => {
-      expect(await run(program(true, "[11].map(callbackfn)[0] ? 1 : 0"), lane)).toBe(1);
-    });
+  it(`map callback sees arguments[2]`, async () => {
+    expect(await run(program(true, "[11].map(callbackfn)[0] ? 1 : 0"))).toBe(1);
+  });
 
-    it(`direct call passes the extra argument (${lane})`, async () => {
-      expect(await run(program(true, "callbackfn(11, 0, [11]) ? 1 : 0"), lane)).toBe(1);
-    });
+  it(`direct call passes the extra argument`, async () => {
+    expect(await run(program(true, "callbackfn(11, 0, [11]) ? 1 : 0"))).toBe(1);
+  });
 
-    it(`a same-signature function expression's body is not inlined for a declaration (${lane})`, async () => {
-      const source = `
+  it(`a same-signature function expression's body is not inlined for a declaration`, async () => {
+    const source = `
         const o: any = {};
         o.f = function (x: number): number { return x * 2; };
         function d(x: number): number { return x + 100; }
         const r = [1, 2].map(d);
         export function test(): number { return r[0] + r[1] + o.f(1); }
       `;
-      expect(await run(source, lane, "issue-6913.ts")).toBe(205);
-    });
-  }
+    expect(await run(source, "issue-6913.ts")).toBe(205);
+  });
 });

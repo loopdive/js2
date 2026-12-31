@@ -16,6 +16,7 @@
 // inert.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runWasi(body: string, reads: string[]): Promise<Record<string, number>> {
   const src = `
@@ -32,7 +33,7 @@ export function getVal(): number { return val; }
   // The carrier is host-free under wasi: the native combinators must request no imports.
   expect((r.imports ?? []).map((i) => `${i.module}.${i.name}`)).toEqual([]);
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   const ex = instance.exports as Record<string, CallableFunction>;
   ex.run!();
   ex.__drain_microtasks?.();

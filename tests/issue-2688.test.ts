@@ -16,9 +16,15 @@
 // `.map` receivers through `compileArrayMap` (gate widening) with typeIdx-aware
 // result-element reconciliation.
 import { describe, it, expect } from "vitest";
-import { compile, compileProject } from "../src/index.js";
+import { compile } from "../src/index.js";
 import { instantiateWithRuntime } from "./equivalence/helpers.js";
-import { ESLINT_DEV_DEPENDENCY_SKIP, requireEslintFile, resolveEslintFile } from "./helpers/eslint.js";
+import {
+  ESLINT_DEV_DEPENDENCY_SKIP,
+  ESLINT_FILE_MS,
+  expectProjectCompiles,
+  requireEslintFile,
+  resolveEslintFile,
+} from "./helpers/eslint.js";
 
 const ESLINT_APPLY_DISABLE_DIRECTIVES = resolveEslintFile("lib/linter/apply-disable-directives.js");
 
@@ -80,11 +86,8 @@ describe("#2688 — struct-element .map result-array element type", () => {
     `eslint apply-disable-directives.js compiles AND validates (Linter.verify path) ${ESLINT_DEV_DEPENDENCY_SKIP}`,
     async () => {
       const entry = requireEslintFile(ESLINT_APPLY_DISABLE_DIRECTIVES, "lib/linter/apply-disable-directives.js");
-      const r = await compileProject(entry, {
-        allowJs: true,
-      } as Parameters<typeof compileProject>[1]);
-      expect(r.success, JSON.stringify(r.errors?.slice?.(0, 2))).toBe(true);
-      expect(WebAssembly.validate(r.binary), "apply-disable-directives.js binary must validate").toBe(true);
+      await expectProjectCompiles(entry);
     },
+    ESLINT_FILE_MS,
   );
 });

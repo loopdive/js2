@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Exceptions that the evaluated program raises at compile time. */
+import type { Node } from "../syntax.js";
+import type { Instance, Value } from "./values.js";
+
+/** Control surely ends here with this exception. */
+export class Raised extends Error {
+  constructor(
+    readonly exception: string,
+    readonly text: string,
+    readonly at: Node,
+    /** The exception itself, if a `raise` of the program or the library made it. */
+    readonly value?: Instance,
+    /** What it is made with, if that is not the text. */
+    readonly args?: readonly Value[],
+  ) {
+    super(`${exception}: ${text}`);
+  }
+}
+
+export function raise(exception: string, text: string, at: Node): never {
+  throw new Raised(exception, text, at);
+}
+
+/** What only a pass of `loop` sets is used behind it: evaluated again, the first pass has to run ahead of the loop. */
+export class NeedsFirstPass extends Error {
+  constructor(readonly loop: Node) {
+    super();
+  }
+}
+
+/** The residual program raises where control gets to, so nothing behind this point runs. */
+export class Ended extends Error {}

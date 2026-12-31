@@ -1,21 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #4616 (jest deepCyclicCopy cluster) — `options = { ...defaults, ...options }`
-// with `options` an OPTIONAL param:
-// 1. The contextual type of the literal is `Opts | undefined`; the union's
-//    empty getProperties() mis-read the shape as "non-specific" and routed the
-//    literal to the host path, whose result null-casted back into the
-//    struct-typed slot — every later member read threw.
-// 2. On the struct path, the spread-source `struct.get` had no null guard, so
-//    a runtime-undefined source trapped un-catchably ("dereferencing a null
-//    pointer"). §13.2.5.5 CopyDataProperties SKIPS a nullish source.
-
+// (#4616) `options = { ...defaults, ...options }` where `options` may be missing (from jest's deepCyclicCopy).
 import { describe, expect, it } from "vitest";
 
 import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string) {
   const result = await compile(source, {
-    testRuntime: true,
     fileName: "issue-4616-nullish-spread.ts",
     skipSemanticDiagnostics: true,
   });

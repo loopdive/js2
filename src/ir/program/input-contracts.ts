@@ -11,6 +11,7 @@ import type { ProgramAbiDerivedUnitRecord } from "./abi.js";
 import type { IrProgramCallableBindingRecord } from "./callable-bindings.js";
 import type { IrPreparationControls } from "./controls.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { AskedKeys } from "./prepared-contracts.js";
 import type { IrRuntimeSupport } from "./runtime-support.js";
 
 /** Only semantic storage facts cross the frontend boundary, never declarations. */
@@ -50,6 +51,8 @@ export interface TypedIrProgramOptions {
   readonly controls: IrPreparationControls;
   /** `PreparedIrProgram.wholeRuntime`. */
   readonly wholeRuntime?: true;
+  /** `PreparedIrProgram.askedKeys`. */
+  readonly askedKeys?: AskedKeys;
   /** The caller gives the input's functions away: they are frozen in place, not copied. Every compile does. */
   readonly ownsFunctions?: true;
 }

@@ -20,7 +20,7 @@ function fixture(oversized = false) {
   const b = join.addParam("b", STRING);
   join.openBlock();
   let value = join.emitStringConcat(a, b);
-  if (oversized) for (let i = 0; i < 12; i++) value = join.emitStringConcat(value, b);
+  if (oversized) for (let i = 0; i < 16; i++) value = join.emitStringConcat(value, b);
   join.terminate({ kind: "return", values: [value] });
   const callee = join.finish();
   const run = new IrFunctionBuilder(identities.next("run"), [STRING], true, registry);

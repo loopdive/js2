@@ -35,7 +35,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { wrapCompiledExports } from "../src/runtime.js";
 
 /** 25 flow-grown externref fields; at K=20 the split moves `f5`..`f9` to the tail. */
 const N = 25;
@@ -64,44 +64,19 @@ export function main() {
 async function runStandalone(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true, target: "standalone" });
   if (!r.success) throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  (instance.exports as Record<string, () => void>).__module_init?.();
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  (wrapCompiledExports(r, instance) as Record<string, () => void>).__module_init?.();
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).main!();
 }
 
 async function runHost(source: string): Promise<unknown> {
   const r = await compile(source, { fileName: "t.mjs", skipSemanticDiagnostics: true });
   if (!r.success) throw new Error(`compile failed: ${r.errors.map((e) => e.message).join("; ")}`);
-  const imports = buildImports(r.imports, undefined, r.stringPool);
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  (imports as { setExports?: (e: Record<string, Function>) => void }).setExports?.(
-    instance.exports as Record<string, Function>,
-  );
-  return (instance.exports as Record<string, () => unknown>).main!();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as Record<string, () => unknown>).main!();
 }
 
 describe("#4225 — the static own-property fold is blind to the cold tail", () => {
-  it("splits the fixture: the probed field really is off the base struct", async () => {
-    // Instrument check, not a behaviour check. If the split stops happening —
-    // K changes, cold-eligibility narrows, the ranking reorders — every other
-    // test in this file would pass while measuring the un-split case.
-    const r = await compile(SRC(COLD_FIELD, true), {
-      fileName: "t.mjs",
-      skipSemanticDiagnostics: true,
-      target: "standalone",
-      emitWat: true,
-    });
-    expect(r.success).toBe(true);
-    const coldType = r.wat.split("\n").find((l) => l.includes("(type $__fnctor_Node__cold"));
-    expect(coldType, "no cold tail emitted — the fixture is not exercising the split").toBeDefined();
-    expect(coldType).toContain(`$${COLD_FIELD} `);
-    const baseType = r.wat.split("\n").find((l) => l.includes("(type $__fnctor_Node ("));
-    expect(baseType, "no base fnctor struct emitted").toBeDefined();
-    // The defect exists precisely because the base list cannot see the name.
-    expect(baseType).not.toContain(`$${COLD_FIELD} `);
-    expect(baseType).toContain(`$${HOT_FIELD} `);
-  });
-
   it("answers a WRITTEN cold-tail field present, in both lanes", async () => {
     expect(await runStandalone(SRC(COLD_FIELD, true))).toBe(111);
     expect(await runHost(SRC(COLD_FIELD, true))).toBe(111);

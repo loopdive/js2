@@ -172,6 +172,12 @@ svg {
 .second.dot {
   fill: var(--fg);
 }
+.third {
+  stroke: #e3b341;
+}
+.third.dot {
+  fill: #e3b341;
+}
 .baseline {
   stroke: rgba(255, 255, 255, 0.5);
   stroke-dasharray: 2 3;
@@ -198,6 +204,9 @@ text {
 }
 .readout i.second {
   border-color: var(--fg);
+}
+.readout i.third {
+  border-color: #e3b341;
 }
 
 /* Details of a program */
@@ -273,6 +282,7 @@ pre {
     display: none;
   }
   td.trend {
+    width: auto;
     grid-column: 1 / -1;
   }
   .trend:empty {

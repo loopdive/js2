@@ -1,5 +1,8 @@
 # Direct Porffor / JS2 source-to-native A/B (#3482)
 
+> The commands and tests named here left the repository with the older compiler (2026-12-26, #8896). The text stays as
+> the record of the measurement.
+
 This benchmark sends one exact checked-in TypeScript byte sequence through
 direct pinned Porffor and through JS2's source-derived typed SSA/shared-plan
 Porffor-IR route. It is an engineering measurement with explicit confounders,

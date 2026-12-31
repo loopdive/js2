@@ -57,15 +57,13 @@ const PROGRAM = `
     return [back.join(), new Uint8Array(page.echo(sent.buffer)).join(), page.echo(sent.buffer).byteLength].join(" ");
   }
   export function givenAway() {
-    try {
-      indexedDB.deleteDatabase(new Uint8Array(3));
-    } catch (error) {
-      return error.name + ", " + page.echo("after");
-    }
+    const bytes = new Uint8Array(3);
+    indexedDB.deleteDatabase(bytes);
+    return bytes.length + ", " + page.echo("after");
   }
-  export function big() {
+  export function unreadable() {
     try {
-      page.echo([1, 2n]);
+      page.echo([1, { get x() { throw new TypeError("no x"); } }]);
     } catch (error) {
       return error.name + ", " + page.echo("after");
     }
@@ -126,11 +124,11 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
 
   it("sends nothing of a request whose values cannot be read", () => {
     expect(api.interrupted!()).toBe("RangeError: inside, after");
-    expect(api.big!()).toBe("TypeError, after");
+    expect(api.unreadable!()).toBe("TypeError, after");
   });
 
-  it("throws in the program when the page gave the bytes away", () => {
-    expect(api.givenAway!()).toBe("TypeError, after");
+  it("leaves the program no bytes when the page gave them away", () => {
+    expect(api.givenAway!()).toBe("0, after");
   });
 
   describe("without bytes", () => {
@@ -176,7 +174,7 @@ describe.each<Target>(["standalone", "linear"])("#9449 the line between a progra
   it("belongs to one instance", async () => {
     const result = await build(PLAIN_PROGRAM, target, { allowJs: true, fileName: "program.js" });
     const { document } = new JSDOM("<p></p>").window;
-    const imports = buildCompiledImports(result, {}, { domRoot: document });
+    const imports = buildCompiledImports(result, {}, { pageAccess: "trusted", domRoot: document });
     const module = new WebAssembly.Module(result.binary as BufferSource);
     const start = () => {
       const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);

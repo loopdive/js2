@@ -287,6 +287,11 @@ export interface IrClassShape {
    * `super`-free instance methods, never its constructor or accessors.
    */
   readonly rootStructHeritage?: true;
+  /**
+   * (#9480) Present only where an instance is no struct but a fixed number of such elements, which nothing stores to
+   * once `vec.new_fixed` has made it. It has no fields, no parent and no `class.new`; `vec.len` and `vec.get` read it.
+   */
+  readonly elements?: IrType;
 }
 
 export type IrType =
@@ -430,9 +435,23 @@ export type IrType =
   // knowledge only.
   | { readonly kind: "dynamic"; readonly tag?: TagId };
 
+/** The type of a string. */
+export const irString: IrType = Object.freeze({ kind: "string" });
+/** (#4503) An `i32` that is known to be a Boolean. */
+export const irBoolean: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+
+/** The types that a kind alone describes. Each is one object, which the passes recognize without reading it. */
+const plainVals = new Map<ValType["kind"], IrType>();
+
 /** Wrap a plain ValType as an IrType — the common path for Phase 1/2 callers. */
 export function irVal(v: ValType): IrType {
-  return { kind: "val", val: v };
+  const fields = Object.keys(v).length;
+  if (fields === 2 && v.kind === "i32" && v.boolean) return irBoolean;
+  if (fields > 1) return { kind: "val", val: v };
+  let type = plainVals.get(v.kind);
+  if (type === undefined)
+    plainVals.set(v.kind, (type = Object.freeze({ kind: "val", val: Object.freeze({ kind: v.kind } as ValType) })));
+  return type;
 }
 
 /** Construct a backend-neutral dense-vector type. */
@@ -454,6 +473,11 @@ export function asVal(t: IrType): ValType | null {
   return t.kind === "val" ? t.val : null;
 }
 
+/** Whether a local of `type` holds a number that arithmetic takes as it is. */
+export const isNumberVal = ({ kind }: ValType): boolean => kind === "i32" || kind === "i64" || kind === "f64";
+
+const dynamicTypes = new Map<TagId | undefined, IrType>();
+
 /**
  * #2949 slice 1 — construct a dynamic IrType, optionally refined with a
  * statically-proven partition. `irDynamic()` is the lattice top (partition
@@ -467,7 +491,25 @@ export function asVal(t: IrType): ValType | null {
  * NOT assignable: only a domain can mint one.
  */
 export function irDynamic(tag?: TagId): IrType {
-  return tag === undefined ? { kind: "dynamic" } : { kind: "dynamic", tag };
+  let type = dynamicTypes.get(tag);
+  if (type === undefined)
+    dynamicTypes.set(tag, (type = Object.freeze(tag === undefined ? { kind: "dynamic" } : { kind: "dynamic", tag })));
+  return type;
+}
+
+/**
+ * Whether `value`, any data, has the dynamic type in it. A class shape may refer to itself, so what is `seen` is not
+ * asked again.
+ */
+export function containsDynamic(value: unknown, seen = new Set<object>()): boolean {
+  if (value === null || typeof value !== "object" || seen.has(value)) return false;
+  seen.add(value);
+  if ((value as { kind?: unknown }).kind === "dynamic") return true;
+  const fields = value as Record<string, unknown>;
+  for (const key in fields) {
+    if (Object.hasOwn(fields, key) && containsDynamic(fields[key], seen)) return true;
+  }
+  return false;
 }
 
 /** (#4503) Is this the boolean-branded `i32` carrier (`boolean-brand.ts`)? */

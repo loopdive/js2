@@ -30,6 +30,14 @@ export const readLibrary = (path: string): StoredLibrary => ({
 const SELF = fileURLToPath(import.meta.url);
 const MEMORY_MB = 14_000;
 
+/** Share a script goal and the host's random source. The test runner drains timers before returning. */
+export const NODE_SCRIPT_OPTIONS = { fileName: "test.js", scriptGoal: true, hostServices: "random" } as const;
+
+/** Only Node's implementation is privileged to use the compiler's internal calls. Keep the test in its own script. */
+export function compileNodeLibrary(library: NodeLibrary, builtins: readonly string[]): Promise<Uint8Array> {
+  return compileRealmLibrary(nodeLibraryScript(library, builtins, library.checkout), NODE_SCRIPT_OPTIONS);
+}
+
 /**
  * Compiles Node's modules for the tests of the file `list` to `path`, unless that was done with the same `compiler` for
  * the same tests. What it was done with is written last, so that a run that was stopped leaves nothing to take.
@@ -49,8 +57,9 @@ function builtinsOf(library: NodeLibrary, files: readonly string[]): string[] {
   const builtins = new Set<string>();
   const add = ({ builtins: asked }: NodeParts): void => asked.forEach((id) => builtins.add(id));
   for (const file of files) {
-    const { missingModules, script } = loadTestGraph(join(CHECKOUT, "test", file), CHECKOUT, library);
-    if (script && missingModules.length === 0) add(script.parts);
+    const { missingModules, script, modules } = loadTestGraph(join(CHECKOUT, "test", file), CHECKOUT, library);
+    const program = script ?? modules;
+    if (program && !program.parts.vm && missingModules.length === 0) add(program.parts);
   }
   return [...builtins].sort();
 }
@@ -59,8 +68,6 @@ if (process.argv[1] === SELF) {
   const [out, list] = process.argv.slice(2) as [string, string];
   const library = new NodeLibrary(CHECKOUT);
   const builtins = builtinsOf(library, readFileSync(list, "utf8").split("\n").filter(Boolean));
-  // A program on it is a script with this name, too (`compileOnLibrary`).
-  const names = { fileName: "test.js", scriptGoal: true };
-  writeFileSync(out, await compileRealmLibrary(nodeLibraryScript(library, builtins, CHECKOUT), names));
+  writeFileSync(out, await compileNodeLibrary(library, builtins));
   writeFileSync(`${out}.json`, JSON.stringify(builtins));
 }

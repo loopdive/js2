@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { prepareNumberFormatRuntimeSupport } from "../src/frontend/builtins/prepare-number-format.js";
@@ -13,22 +12,19 @@ import {
 } from "../src/ir/program/runtime-support.js";
 import { numberFormatRadixSupportDeclarations } from "../src/ir/program/formatter-support.js";
 import { preparedIrTypeKey, preparedIrDataKey } from "../src/ir/prepared-program/program-abi-contracts.js";
-import { assertPreparedIrRuntimeSupportDependencies } from "../src/ir/prepared-program/prepared-component-dependencies.js";
+import { assertPreparedIrRuntimeSupportDependencies } from "../src/ir/program/runtime-support-dependencies.js";
 import { irSupportTypeRef } from "../src/ir/core/type-references.js";
+import { preparedPresentationPolicy } from "../src/compiler/prepared-provider-census.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
-const policy = {
-  backend: "wasmgc",
-  target: "standalone",
-  stringConst: { storage: "native" },
-  stringConcat: { concat: "native" },
-} as const;
-const original = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");
+const policy = preparedPresentationPolicy("wasmgc", "standalone");
+const original = `
+  function half(value: number): number { return value / 2; }
+  export function main(): number { const text = "half = " + half(3).toString(); return text.length; }
+`;
 const request = () => ({
   ...sourceInput({ "./entry.ts": original }),
   policy,
-  promiseDelayProjection: "standalone-native" as const,
-  asyncFamilyProjection: "standalone-native" as const,
 });
 const options = { ...typedOptions, policy, runtimePolicies: [policy] };
 
@@ -47,14 +43,14 @@ describe("real source-to-program formatter support transport", () => {
     const input = packet();
     const support = input.runtimeSupport!;
     const batch = support.batches[0]!;
-    expect(input.ir.functions).toHaveLength(5);
+    expect(input.ir.functions).toHaveLength(6);
     expect(irNumberFormatDemandOwners(input.ir.functions)).toEqual(batch.demandOwners);
     expect(batch.demandOwners.length).toBeGreaterThan(0);
     expect(irRuntimeSupportFunctions(support)).toEqual([batch.implementation.body]);
     expect(input.ir.functions.some((fn) => fn.unitId === batch.implementation.body.unitId)).toBe(false);
     expect(input.derivedUnits.some((unit) => unit.id === batch.implementation.body.unitId)).toBe(false);
     expect(input.startup.some((plan) => plan.unitId === batch.implementation.body.unitId)).toBe(false);
-    expect(batch.kernels.map((kernel) => kernel.role)).toEqual(["new", "get", "set", "fin", "trap"]);
+    expect(batch.kernels.map((kernel) => kernel.role)).toEqual(["new", "get", "set", "fin"]);
     expect(batch.calls.length).toBeGreaterThan(0);
     expect(batch.literals.length).toBeGreaterThan(0);
     for (const literal of batch.literals) expect(input.allocations.entries[literal.alloc]?.state).toBe("live");
@@ -117,7 +113,7 @@ describe("real source-to-program formatter support transport", () => {
         controls: { ...options.controls, gvnMode },
       }),
     );
-    expect(program.ir.functions).toHaveLength(16);
+    expect(program.ir.functions).toHaveLength(6);
     expect(program.runtimeSupport?.batches).toHaveLength(1);
     assertIrRuntimeSupport(program, program.runtimeSupport);
     expect(Object.isFrozen(program.runtimeSupport)).toBe(true);

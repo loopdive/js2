@@ -30,6 +30,8 @@ export type {
 export {
   IR_CLASS_SHAPE_CELL,
   irVal,
+  irString,
+  irBoolean,
   irVec,
   irFnctor,
   asVal,
@@ -78,6 +80,7 @@ export type {
   IrInstrObjectNew,
   IrInstrObjectGet,
   IrInstrObjectSet,
+  IrInstrObjectTemporary,
   IrInstrClosureNew,
   IrInstrClosureCap,
   IrInstrClosureCall,
@@ -192,7 +195,7 @@ export { mapDirectUses } from "./core/instruction-fields.js";
 export type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "./async-plan.js";
 
 /** (#7339) The two `Object.prototype` own-property tests `dyn.own_property` answers. */
-export type OwnPropertyTest = import("./core/nodes.js").IrInstrDynOwnProperty["test"];
+export type { OwnPropertyTest } from "./core/own-property-tests.js";
 
 /**
  * Wrap a ValType as an IrType with an explicit signedness fact (#1126 Stage 1).

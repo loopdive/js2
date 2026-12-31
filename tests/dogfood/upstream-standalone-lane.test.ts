@@ -65,8 +65,12 @@ test("an interval fires until it is cleared", async () => {
   });
   assert.strictEqual(ticks, 3);
 });
+test("random bits", () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  assert.ok(bytes.some((byte) => byte !== 0));
+});
 ${UPSTREAM_TEST_EXPORTS}`;
-const EXPECTED = [...CORE_EXPECTED, true, false, true, true];
+const EXPECTED = [...CORE_EXPECTED, true, false, true, true, true];
 
 // A worker timeout or crash leaves compile/wasm partial; name it in the failure.
 function describeResult(result: unknown): string {
@@ -83,7 +87,7 @@ describe("#7013 standalone upstream unit lane", () => {
     expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
-  it("runs the suite in a standalone binary with the harness, a clock and timers", async () => {
+  it("runs the suite in a standalone binary with the harness, a clock, timers and random bits", async () => {
     const { result, written } = await runUpstreamLane(SUITE);
     expect(written.endsWith(UPSTREAM_TEST_STANDALONE_EXPORTS)).toBe(true);
     expect(written).toContain("standalone-node-assert.js");

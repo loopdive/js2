@@ -7,7 +7,7 @@ import {
   lengthOfArrayLike,
   setLength,
   stringMutation,
-  unlessRemovedByRealm,
+  unlessAnsweredByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -50,11 +50,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
         ),
       ];
     };
-  return unlessRemovedByRealm(
-    b,
-    call,
-    "js.object.try-array-pop",
-    (r) => arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
-    result,
-  );
+  return unlessAnsweredByRealm(b, "js.object.try-array-pop", call.receiver, (r) =>
+    arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
+  )(result);
 }

@@ -9,18 +9,6 @@ import { ts } from "../../ts-api.js";
 const MARKER = "//|";
 const MAX_CODE_COLUMN = 60;
 
-/** `annotateSource` undone, but for spaces at the end of an annotated line. */
-export function stripAnnotations(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith(MARKER))
-    .map((line) => {
-      const start = line.indexOf(MARKER);
-      return start < 0 ? line : line.slice(0, start).trimEnd();
-    })
-    .join("\n");
-}
-
 /** The 1-based line behind which a note of each line stands: a line that ends inside a template literal has none. */
 function noteLines(source: string): (line: number) => number {
   const file = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest);

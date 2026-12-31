@@ -9,7 +9,6 @@ async function runTopLevel(source: string): Promise<void> {
     allowJs: true,
     fileName: "issue-3365.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

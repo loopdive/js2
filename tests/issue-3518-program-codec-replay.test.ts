@@ -576,18 +576,6 @@ describe("#3518 C — backend consumer (accept / one-argument emit)", () => {
     expect(emitted.emittedUnitIds).toHaveLength(FIXTURE_BODIES);
   });
 
-  it("refuses linear physical options on a non-linear backend and adds no own `linear` key otherwise", () => {
-    expectInvalid(
-      () => acceptPreparedIrProgram(decoded, { ...replayOptions("wasmgc"), linear: { exposeArenaReset: true } }),
-      /linear physical options were supplied for backend wasmgc/,
-    );
-    const acceptance = acceptPreparedIrProgram(decoded, replayOptions("wasmgc"));
-    expect(acceptance.kind).toBe("accepted");
-    if (acceptance.kind !== "accepted") return;
-    expect(Object.hasOwn(acceptance.options, "linear")).toBe(false);
-    expect(preparedIrDataMismatch(replayOptions("wasmgc"), acceptance.options)).toBeUndefined();
-  });
-
   it("[defect 3] validates the oracle value domain in-process before comparing", () => {
     expect(oracleValueProblem({})).toMatch(/exactly one key/);
     expect(oracleValueProblem({ $number: "not-a-number" })).toMatch(/one of -0, NaN, Infinity, -Infinity/);

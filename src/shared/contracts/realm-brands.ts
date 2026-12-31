@@ -86,6 +86,17 @@ export const REALM_BRAND = {
   builtIn: numbered(20),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
+/**
+ * (#9795) The numbered brands that an object keeps where its prototype becomes a proxy, which makes it a value of the
+ * proxy kind. One with any other brand's slots cannot get such a prototype (`proxy-link-bodies.ts`).
+ */
+export const BRANDS_BELOW_PROXY: readonly RealmBrand[] = [
+  REALM_BRAND.Map,
+  REALM_BRAND.Set,
+  REALM_BRAND.WeakMap,
+  REALM_BRAND.WeakSet,
+];
+
 const FIRST_FUNCTION_REALM = 64;
 /** The bits of a brand's number that hold the copy {@link functionRealm} names, 0 for a function of the module's realm. */
 export const FUNCTION_REALM_MASK = FIRST_FUNCTION_REALM - 1;

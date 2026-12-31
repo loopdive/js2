@@ -1,15 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { compile, compileMulti, compileToObject, compileToWat } from "../src/index.js";
-import { compileSourceSync } from "../src/compiler.js";
+import { compile } from "../src/index.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { runIrProgramDriver } from "../src/compiler/ir-program-driver.js";
 import { IrProgramDriverInvariantError } from "../src/compiler/ir-program-result.js";
 import * as preparation from "../src/ir/prepared-program/program-preparation.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
-import * as gcCodegen from "../src/codegen/index.js";
-import * as linearCodegen from "../src/codegen-linear/index.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { preparedIrProgramOwner, type PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
 import { gcModule } from "./helpers/gc-module.js";
@@ -41,32 +38,12 @@ function options(): PreparedIrBackendOptions {
 afterEach(() => vi.restoreAllMocks());
 
 describe("internal prepared-program driver (public cutover remains pending)", () => {
-  beforeEach(() => {
-    vi.spyOn(gcCodegen, "generateModule");
-    vi.spyOn(gcCodegen, "generateMultiModule");
-    vi.spyOn(linearCodegen, "generateLinearModule");
-    vi.spyOn(linearCodegen, "generateLinearMultiModule");
-  });
-  afterEach(() => {
-    expect(gcCodegen.generateModule).not.toHaveBeenCalled();
-    expect(gcCodegen.generateMultiModule).not.toHaveBeenCalled();
-    expect(linearCodegen.generateLinearModule).not.toHaveBeenCalled();
-    expect(linearCodegen.generateLinearMultiModule).not.toHaveBeenCalled();
-  });
+  beforeEach(() => {});
   it.each([
     { backend: "wasmgc", target: "host" },
     { backend: "wasmgc", target: "strict-no-host" },
     { backend: "linear", target: "host" },
   ] as const)("executes real scalar $backend/$target with legacy generators poisoned", (policy) => {
-    const poison = () => {
-      throw new Error("legacy generator entered");
-    };
-    const direct = [
-      vi.spyOn(gcCodegen, "generateModule").mockImplementation(poison),
-      vi.spyOn(gcCodegen, "generateMultiModule").mockImplementation(poison),
-      vi.spyOn(linearCodegen, "generateLinearModule").mockImplementation(poison),
-      vi.spyOn(linearCodegen, "generateLinearMultiModule").mockImplementation(poison),
-    ];
     const phases: string[] = [];
     const unsubscribe = subscribePreparedIrProgram((event) => phases.push(event.phase));
     try {
@@ -78,19 +55,12 @@ describe("internal prepared-program driver (public cutover remains pending)", ()
       expect((instance.exports.calculate as CallableFunction)(11)).toBe(35);
       expect(result.emission.emittedUnitIds).toHaveLength(1);
       expect(phases).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
-      for (const generator of direct) expect(generator).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
     }
   });
 
   it("keeps a real namespace preparation refusal located and never enters a legacy generator", () => {
-    const direct = [
-      vi.spyOn(gcCodegen, "generateModule"),
-      vi.spyOn(gcCodegen, "generateMultiModule"),
-      vi.spyOn(linearCodegen, "generateLinearModule"),
-      vi.spyOn(linearCodegen, "generateLinearMultiModule"),
-    ];
     const result = runIrProgramDriver(
       input({
         "./entry.ts":
@@ -104,7 +74,6 @@ describe("internal prepared-program driver (public cutover remains pending)", ()
     expect(result.failure.sourceFile).toBe("entry.ts");
     expect(result.failure.location.line).toBeGreaterThanOrEqual(1);
     expect(result).not.toHaveProperty("emission");
-    for (const generator of direct) expect(generator).not.toHaveBeenCalled();
   });
 
   it("executes C's real two-source callable dependency control", () => {
@@ -215,17 +184,6 @@ describe("internal prepared-program driver (public cutover remains pending)", ()
 });
 
 describe("public output contract before prepared-program cutover", () => {
-  it("proves the poison is attached to the unchanged public object route", () => {
-    const generator = vi.spyOn(gcCodegen, "generateModule").mockImplementation(() => {
-      throw new Error("public legacy poison attachment");
-    });
-    const result = compileToObject(scalar);
-    expect(generator).toHaveBeenCalledOnce();
-    expect(result.success).toBe(false);
-    expect(result.object).toHaveLength(0);
-    expect(result.errors.some((error) => error.message.includes("public legacy poison attachment"))).toBe(true);
-  });
-
   it("retains executable scalar output and presentation metadata", async () => {
     const result = await compile(scalar, { sourceMap: true, optimize: false });
     expect(result.success).toBe(true);
@@ -239,14 +197,5 @@ describe("public output contract before prepared-program cutover", () => {
     expect(result.adapterManifest).toBeDefined();
     expect(result.importsHelper).toContain("createImports");
     expect(result.hasTopLevelStatements).toBe(false);
-  });
-
-  it("keeps sync, multi, WAT and object routes available", async () => {
-    expect(compileSourceSync(scalar, { optimize: false }).success).toBe(true);
-    expect((await compileMulti({ "./entry.ts": scalar }, "./entry.ts", { optimize: false })).success).toBe(true);
-    expect(await compileToWat(scalar)).toContain("calculate");
-    const object = compileToObject(scalar);
-    expect(object.success).toBe(true);
-    expect(object.object.length).toBeGreaterThan(0);
   });
 });

@@ -1,43 +1,8 @@
-// IR-path equivalence for if/else control flow.
-//
-// Widening from straight-line/ternary to real multi-block CFG: the selector
-// now claims functions whose tail is `if (<cond>) <tail> else <tail>` where
-// every path terminates with `return`. The IR represents this with a `br_if`
-// terminator on the entry block and two successor blocks that each end in a
-// `return` terminator — a shape that maps 1:1 onto structured Wasm
-// `if/else/end` without needing a dominator tree.
-//
-// Byte-identity with the legacy emitter is NOT asserted for if/else —
-// legacy uses block-form `if <T>` to produce a value, while the IR path
-// uses structured-if with `return` inside each arm. Both produce equivalent
-// runtime behavior for Phase 1 pure expressions.
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// If and else: js2 answers what Node answers.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-
-async function dualRun(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<number | boolean>,
-): Promise<{ legacy: unknown; ir: unknown }> {
-  const legacy = await compile(source, { nativeStrings: true });
-  if (!legacy.success) {
-    throw new Error(`legacy compile failed:\n${legacy.errors.map((e) => e.message).join("\n")}`);
-  }
-  const ir = await compile(source, { nativeStrings: true, experimentalIR: true });
-  if (!ir.success) {
-    throw new Error(`ir compile failed:\n${ir.errors.map((e) => e.message).join("\n")}`);
-  }
-  const [{ instance: lInst }, { instance: rInst }] = await Promise.all([
-    WebAssembly.instantiate(legacy.binary, buildImports(legacy.imports, undefined, legacy.stringPool)),
-    WebAssembly.instantiate(ir.binary, buildImports(ir.imports, undefined, ir.stringPool)),
-  ]);
-  const lFn = lInst.exports[fnName] as (...a: unknown[]) => unknown;
-  const rFn = rInst.exports[fnName] as (...a: unknown[]) => unknown;
-  return { legacy: lFn(...args), ir: rFn(...args) };
-}
+import { bothAnswers } from "./helpers/both-answers.js";
 
 const CASES: {
   name: string;
@@ -253,11 +218,11 @@ const CASES: {
   },
 ];
 
-describe("IR path — if/else equivalence with legacy", () => {
+describe("if and else: js2 answers what Node answers", () => {
   for (const c of CASES) {
     it(c.name, async () => {
-      const { legacy, ir } = await dualRun(c.source, c.fn, c.args);
-      expect(ir).toStrictEqual(legacy);
+      const { js2, node } = await bothAnswers(c.source, c.fn, c.args);
+      expect(js2).toEqual(node);
     });
   }
 });

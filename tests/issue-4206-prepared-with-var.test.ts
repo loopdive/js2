@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runPrepared,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -117,9 +111,8 @@ describe("Prepared with update references", () => {
     ],
   ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
 
-  it("keeps masked array names outside HasProperty-only resolution", async () => {
-    expect(await refusal("var values=1; with([]){values++;}", runnerOptions())).toContain("with statement in");
-  });
+  it("keeps masked array names in the outer scope", () =>
+    agreesWithNode("var values=1; with([]){values++;}var out=String(values);", true, runnerOptions()));
 });
 
 describe("Prepared with literal assignments and abrupt completions", () => {
@@ -195,12 +188,12 @@ describe("Prepared with literal assignments and abrupt completions", () => {
   ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), 180_000);
 
   it.each([
-    "var values=1;with([]){values=3;}",
-    "var values=1;with([]){throw values;}",
-    "with([]){var values=1;}",
-    "with([]){for(var values of [1]);}",
-    "with([]){var {values}={values:1};}",
-  ])("refuses an array as the target of %s", async (source) =>
-    expect(await refusal(source, runnerOptions())).toContain("with statement in"),
+    "var values=1;with([]){values=3;}var out=String(values);",
+    "var values=1,out;try{with([]){throw values;}}catch(e){out=String(e);}",
+    "with([]){var values=1;}var out=String(values);",
+    "with([]){for(var values of [1]);}var out=String(values);",
+    "with([]){var {values}={values:1};}var out=String(values);",
+  ])("leaves the names an array masks to the outer scope: %s", (source) =>
+    agreesWithNode(source, true, runnerOptions()),
   );
 });

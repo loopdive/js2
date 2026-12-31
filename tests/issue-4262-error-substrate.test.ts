@@ -40,6 +40,7 @@
  * because `__new_TypeError` is an `env` import there, and registering an import
  * from inside a half-built instruction array is the #1839 index-shift trap).
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -67,7 +68,7 @@ async function runProbes(source: string, target?: "standalone"): Promise<Record<
   expect(compiled.success, compiled.errors.map((e) => `L${e.line}: ${e.message}`).join("; ")).toBe(true);
   const importObject = (compiled as unknown as { importObject?: WebAssembly.Imports }).importObject ?? {};
   const { instance } = await WebAssembly.instantiate(compiled.binary, importObject);
-  const exports = instance.exports as Record<string, unknown>;
+  const exports = wrapCompiledExports(compiled, instance) as Record<string, unknown>;
   (exports._start as (() => void) | undefined)?.();
   (exports.__module_init as (() => void) | undefined)?.();
   const out: Record<string, number> = {};

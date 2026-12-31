@@ -18,6 +18,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { buildWasiPolyfill } from "../src/runtime.js";
 
 async function compileWasi(source: string): Promise<Uint8Array> {
   const result = await compile(source, { fileName: "test.ts", target: "wasi" });
@@ -53,10 +54,12 @@ async function runWasiMain(binary: Uint8Array): Promise<number[]> {
       throw new Error("__proc_exit");
     },
   };
-  const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi });
+  const instance = await WebAssembly.instantiate(module, {
+    wasi_snapshot_preview1: { ...buildWasiPolyfill(), ...wasi },
+  });
   const exports = instance.exports as Record<string, unknown>;
   memRef.value = exports.memory as WebAssembly.Memory;
-  const entry = (exports.main ?? exports._start) as undefined | (() => void);
+  const entry = (exports._start ?? exports.main) as undefined | (() => void);
   if (!entry) throw new Error("no main/_start export");
   entry();
   return out;

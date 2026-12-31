@@ -8,7 +8,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as binaryEmitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import {
   compileMulti,
@@ -17,6 +17,7 @@ import {
 } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 // Primitive reads keep the general property-read continuation available.
 // A wide prototype and repeated receiver reads select the typed receiver path.
@@ -125,7 +126,6 @@ const withLaterLocals = [
 }, source);
 
 async function build(propertyReadProfiling?: PropertyReadProfiling, checker = source) {
-  await new Promise<void>((ready) => setImmediate(ready));
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileMulti(
@@ -155,7 +155,7 @@ async function build(propertyReadProfiling?: PropertyReadProfiling, checker = so
     const instance = new WebAssembly.Instance(mod);
     (instance.exports.__module_init as () => void)();
     const actual = (instance.exports.test as () => number)();
-    const captured = emission.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(emission);
     if (!captured) throw new Error("Missing prepared Wasm emission");
     return {
       instance,

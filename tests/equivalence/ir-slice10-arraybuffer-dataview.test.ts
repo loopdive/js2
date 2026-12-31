@@ -1,22 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-//
-// Equivalence test for #1169k (IR Phase 4 Slice 10 — ArrayBuffer + DataView).
-//
-// Step C coverage: `new ArrayBuffer(N)`, `new DataView(buf)`, and the
-// `.getXxx` / `.setXxx` accessor methods. Verifies that the IR path
-// produces the same observable behaviour as the legacy compiler — i.e.
-// the function is claimed by the IR (not falling back to legacy via
-// `safeSelection`) and the resulting Wasm module computes the same
-// result JS would.
-//
-// Method calls use `(view as any).setXxx(...)` because the legacy
-// compiler routes DataView setter/getter dispatch through
-// `__extern_method_call` (see runtime.ts:2618 — a fallback that
-// materializes a real DataView over the i32_byte vec struct's
-// backing store). Direct typed `view.setUint32(...)` would attempt to
-// call a method that doesn't exist on the vec struct's TS type,
-// which short-circuits at type-check time. The `as any` matches the
-// established pattern used by `tests/issue-1064.test.ts`.
 
 import { describe, expect, it } from "vitest";
 
@@ -35,9 +17,8 @@ async function compileAndRun(
   source: string,
   fnName: string,
   args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
 ): Promise<unknown> {
-  const r = await compile(source, { experimentalIR, skipSemanticDiagnostics: true });
+  const r = await compile(source, { skipSemanticDiagnostics: true });
   if (!r.success) {
     throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
   }
@@ -60,10 +41,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getUint32(0, true);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(1);
-    expect(legacyResult).toBe(1);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(1);
   });
 
   it("(b) DataView little-endian round-trip: setUint32 → getUint32", async () => {
@@ -75,10 +54,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getUint32(0, true);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(42);
-    expect(legacyResult).toBe(42);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(42);
   });
 
   it("(c) DataView big-endian round-trip differs from little-endian byte order", async () => {
@@ -93,10 +70,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getUint32(0, true);     // re-read as little-endian
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(67305985); // 0x04030201
-    expect(legacyResult).toBe(67305985);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(67305985);
   });
 
   it("(d) DataView setInt32/getInt32 round-trip with negative value", async () => {
@@ -108,10 +83,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getInt32(0, true);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(-1);
-    expect(legacyResult).toBe(-1);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(-1);
   });
 
   it("(e) DataView setFloat64/getFloat64 round-trip preserves precision", async () => {
@@ -123,10 +96,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getFloat64(0, true);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBeCloseTo(3.14159265358979, 14);
-    expect(legacyResult).toBeCloseTo(3.14159265358979, 14);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBeCloseTo(3.14159265358979, 14);
   });
 
   it("(f) DataView setUint8/getUint8 covers the no-endianness branch", async () => {
@@ -141,10 +112,8 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return a + b;
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(256);
-    expect(legacyResult).toBe(256);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(256);
   });
 
   it("(g) DataView with byteOffset arg constructs and reads from offset", async () => {
@@ -158,9 +127,7 @@ describe("IR slice 10 — ArrayBuffer + DataView through IR (#1169k, step C)", (
         return (view as any).getUint32(0, true);
       }
     `;
-    const irResult = await compileAndRun(source, "run", [], true);
-    const legacyResult = await compileAndRun(source, "run", [], false);
-    expect(irResult).toBe(7);
-    expect(legacyResult).toBe(7);
+    const result = await compileAndRun(source, "run", []);
+    expect(result).toBe(7);
   });
 });

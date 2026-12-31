@@ -234,7 +234,10 @@ describe("#8369 number vectors", () => {
     const body = `const a: number[] = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`;
     const result = await compile(`export function run(): number { ${body} }`, { target: "standalone" });
     expect(result.success).toBe(true);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+    const { exports } = new WebAssembly.Instance(
+      new WebAssembly.Module(result.binary as BufferSource),
+      result.importObject,
+    );
     expect((exports.run as () => number)()).toBe(5);
   });
 

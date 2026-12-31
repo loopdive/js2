@@ -75,7 +75,7 @@ function staticNamedProperties(literal: ts.Expression): readonly DataDescriptorF
  * object nor callable, so ToPropertyDescriptor of it throws (§6.2.5.5 step 1)
  * and, as a `get` / `set`, it is undefined or not callable.
  */
-function isPrimitiveValue(expr: ts.Expression): boolean {
+export function isPrimitiveValue(expr: ts.Expression): boolean {
   const e = stripParens(expr);
   if (isPrimitiveLiteral(e) || e.kind === ts.SyntaxKind.NullKeyword || isUnshadowedUndefined(e)) return true;
   return (
@@ -183,22 +183,5 @@ export function isPrimitiveLiteral(expr: ts.Expression): boolean {
     ts.isStringLiteral(expr) ||
     expr.kind === ts.SyntaxKind.TrueKeyword ||
     expr.kind === ts.SyntaxKind.FalseKeyword
-  );
-}
-
-/**
- * #7128's U1 define: a define that does not throw, every key is a literal and
- * every descriptor a data descriptor whose values are primitive literals, so
- * it installs known keys that hold no callable.
- */
-export function definesLiteralsOnly({ definitions, throws }: DescriptorDefinitions): boolean {
-  return (
-    throws === undefined &&
-    definitions.length > 0 &&
-    definitions.every(
-      ({ key, fields }) =>
-        typeof key === "string" &&
-        fields.every(({ name, initializer }) => DATA_DESCRIPTOR_FIELDS.has(name) && isPrimitiveLiteral(initializer)),
-    )
   );
 }

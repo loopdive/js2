@@ -99,6 +99,22 @@ export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Id
     : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
+/** Whether a declaration stands in a library's declaration file, not in the program. */
+const isLibraryDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
+
+/**
+ * What the program declares a name as. A Script's `function parseInt(s) { … }` hides the global function, but TypeScript
+ * merges the two into one symbol, whose value declaration is the library's.
+ */
+export function ownValueDeclaration({ valueDeclaration, declarations }: ts.Symbol): ts.Declaration | undefined {
+  const hidden = valueDeclaration !== undefined && isLibraryDeclaration(valueDeclaration);
+  return (hidden && declarations?.find((declaration) => !isLibraryDeclaration(declaration))) || valueDeclaration;
+}
+
+/** The function declarations that the program gives a name, without a hidden library one. */
+export const ownFunctionDeclarations = ({ declarations = [] }: ts.Symbol): ts.FunctionDeclaration[] =>
+  declarations.filter(ts.isFunctionDeclaration).filter((declaration) => !isLibraryDeclaration(declaration));
+
 /** `symbol`, or the one that it imports. */
 export const importedSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined =>
   symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
@@ -131,7 +147,10 @@ function dynamicScopeOf(root: ts.Node): { readonly withStatement: boolean; reado
   const visit = (n: ts.Node): void => {
     if (withStatement && directEval) return;
     if (ts.isWithStatement(n)) withStatement = true;
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "eval") directEval = true;
+    if (ts.isCallExpression(n)) {
+      const callee = stripParens(n.expression);
+      directEval ||= ts.isIdentifier(callee) && callee.text === "eval";
+    }
     ts.forEachChild(n, visit);
   };
   visit(root);
@@ -140,7 +159,7 @@ function dynamicScopeOf(root: ts.Node): { readonly withStatement: boolean; reado
   return scope;
 }
 
-/** `with` anywhere, or a direct `eval(...)` identifier call, in the subtree: names resolve outside checker identity. */
+/** `with` anywhere, or a direct `eval(...)` call, in the subtree: names resolve outside checker identity. */
 export function hasDynamicScope(root: ts.Node): boolean {
   const scope = dynamicScopeOf(root);
   return scope.withStatement || scope.directEval;
@@ -214,6 +233,9 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
     return true;
   return isDeclaredLocalName(id) || ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
 }
+
+/** `node` stands for a variable, where it is declared or used. Like {@link isNonReferenceName} it counts too many. */
+export const namesVariable = (node: ts.Identifier): boolean => isDeclaredLocalName(node) || !isNonReferenceName(node);
 
 /**
  * A node in a type position, which the emitted program erases: it reads no binding at run time. That is a type
@@ -545,10 +567,10 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
   }
 }
 
-/** Whether code under `node` stores into an identifier `name`, whichever binding that is. */
-export const isStoredInto = (node: ts.Node, name: string): boolean =>
-  identifierWritesOf(node).some(({ target }) => target.text === name) ||
-  ts.forEachChild(node, (child) => isStoredInto(child, name)) === true;
+/** Whether code under `node` stores into an identifier `name`, whichever binding that is, apart from `declared`. */
+export const isStoredInto = (node: ts.Node, name: string, declared?: ts.Node): boolean =>
+  identifierWritesOf(node).some(({ target }) => target.text === name && target !== declared) ||
+  ts.forEachChild(node, (child) => isStoredInto(child, name, declared)) === true;
 
 /**
  * True when `target` — any expression, a member access included — is stored

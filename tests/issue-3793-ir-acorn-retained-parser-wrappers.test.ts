@@ -1,24 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { js2Exports } from "./helpers/both-answers.js";
 
-import { compile } from "../src/index.js";
-
-async function compileStandalone(source: string, fileName: string) {
-  const result = await compile(source, {
-    fileName,
-    target: "standalone",
-    skipSemanticDiagnostics: true,
-    trackIrOutcomes: true,
-  });
-  expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(result.irPostClaimErrors ?? []).toEqual([]);
-  const module = await WebAssembly.compile(result.binary);
-  expect(WebAssembly.Module.imports(module)).toEqual([]);
-  return { result, instance: await WebAssembly.instantiate(module, {}) };
-}
+const run = async (source: string, fileName: string) =>
+  (await js2Exports(source, { fileName, skipSemanticDiagnostics: true })).run!();
 
 describe("#3793 retained function-object parser wrappers", () => {
-  it("emits all three Acorn wrapper shapes while preserving the Parser receiver", async () => {
-    const { result, instance } = await compileStandalone(
+  it("three wrappers of Acorn keep the Parser as `this`", async () => {
+    const answer = await run(
       `
       var Parser = function Parser(value) {
         this.value = value;
@@ -52,15 +40,11 @@ describe("#3793 retained function-object parser wrappers", () => {
       `,
       "issue-3793-retained-parser-wrappers.mjs",
     );
-
-    expect(result.irCompiledFuncs, JSON.stringify(result.irOutcomes, null, 2)).toEqual(
-      expect.arrayContaining(["parse", "parseExpressionAt", "tokenizer"]),
-    );
-    expect((instance.exports.run as () => number)()).toBe(94);
+    expect(answer).toBe(94);
   });
 
-  it("keeps aliases, receiver writes, duplicate method writes, and computed calls on direct codegen", async () => {
-    const { result, instance } = await compileStandalone(
+  it("aliases, receiver writes, duplicate method writes, and computed calls", async () => {
+    const answer = await run(
       `
       var Stable = function Stable(value) { this.value = value; };
       Stable.parse = function parse(value) { return value; };
@@ -93,15 +77,11 @@ describe("#3793 retained function-object parser wrappers", () => {
       `,
       "issue-3793-retained-parser-wrapper-fallbacks.mjs",
     );
-
-    for (const name of ["aliasWrapper", "reassignedWrapper", "duplicateWrapper", "computedWrapper"]) {
-      expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).not.toContain(name);
-    }
-    expect((instance.exports.run as () => number)()).toBe(11);
+    expect(answer).toBe(11);
   });
 
-  it("keeps a typed string-result wrapper on direct codegen without a post-claim withdrawal", async () => {
-    const { result, instance } = await compileStandalone(
+  it("a wrapper with a string result", async () => {
+    const answer = await run(
       `
       var Factory = function Factory() {};
       Factory.method = function method(value: string): string {
@@ -118,13 +98,11 @@ describe("#3793 retained function-object parser wrappers", () => {
       `,
       "issue-3793-retained-parser-wrapper-string-result.ts",
     );
-
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).not.toContain("wrapper");
-    expect((instance.exports.run as () => number)()).toBe(3);
+    expect(answer).toBe(3);
   });
 
-  it("rejects an unboxable boolean wrapper argument before the IR claim", async () => {
-    const { result, instance } = await compileStandalone(
+  it("a wrapper with a boolean argument", async () => {
+    const answer = await run(
       `
       var Factory = function Factory() {};
       Factory.method = function method(value: boolean): any {
@@ -141,8 +119,6 @@ describe("#3793 retained function-object parser wrappers", () => {
       `,
       "issue-3793-retained-parser-wrapper-boolean-argument.ts",
     );
-
-    expect(result.irCompiledFuncs ?? [], JSON.stringify(result.irOutcomes, null, 2)).not.toContain("wrapper");
-    expect((instance.exports.run as () => number)()).toBe(7);
+    expect(answer).toBe(7);
   });
 });

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AllocSiteId, IrClosureSignature, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { adjacentStores } from "../analysis/adjacent-stores.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
@@ -11,27 +12,37 @@ import {
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { takesIndex } from "../../shared/contracts/index-operations.js";
+import { calledIntrinsic } from "../core/node-questions.js";
+import { IR_ASYNC_NUMBER_TO_STRING_FN } from "../core/async-callables.js";
 import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { WHOLE_KEY_LIST_CONTRACTS, type OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   occurrenceAt,
-  occurrenceRows,
+  occurrencesOfKind,
   borrowsSameObjects,
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
   type NativeStringValueBuffer,
   type NativeStringValueBufferPath,
   type NativeStringValueDemands,
+  type NativeStringValueOwner,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import { checkUnlessSettled, settledAtIssue, settledChecks, type PreparedIrSettlement } from "./settled-verdict.js";
+import {
+  isIssuedTypedIrProgram,
+  checkUnlessSettled,
+  settledAtIssue,
+  settledChecks,
+  type PreparedIrSettlement,
+} from "./settled-verdict.js";
 
 import {
   indexNativeValueDefinitions,
+  type NativeValueDefinitions,
   nativeValueBufferSelected,
   type NativeValueRepresentation,
   nativeValueOriginal,
@@ -48,6 +59,8 @@ export interface NativeObjectAccessUse {
   readonly descriptorMask?: number;
   /** (#7354 P1) The property key, when the program spells it as a string constant. */
   readonly constantKey?: string;
+  /** (#10221) The key is the text of a number, in a program whose other keys are spelled. */
+  readonly isNumberKey?: true;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
   /** Direct realm intrinsic receiver of a potential `prototype` read or a constant write/delete of it. */
@@ -92,7 +105,7 @@ function fail(detail: string): never {
 function same(left: unknown, right: unknown, detail: string): void {
   if (preparedIrDataMismatch(left, right) !== undefined) fail(detail);
 }
-function original(value: IrValueId, definitions: ReadonlyMap<IrValueId, Definition>): Definition | undefined {
+function original(value: IrValueId, definitions: NativeValueDefinitions): Definition | undefined {
   return nativeValueOriginal(value, definitions, () => fail("cyclic representation-only SSA alias"));
 }
 function createFeature(row: Definition | undefined): OrdinaryObjectRuntimeFeature | undefined {
@@ -105,14 +118,14 @@ function createFeature(row: Definition | undefined): OrdinaryObjectRuntimeFeatur
     ? feature
     : undefined;
 }
-function mask(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): number | undefined {
+function mask(call: IrInstrCall, definitions: NativeValueDefinitions): number | undefined {
   const row = definitions.get(call.args[call.args.length - 1]!);
   if (row?.instruction.kind !== "const" || row.instruction.value.kind !== "f64") return undefined;
   const value = row.instruction.value.value;
   return Number.isInteger(value) && value >= 0 && value <= 1023 ? value : undefined;
 }
 
-function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): number | undefined {
+function selectorOf(call: IrInstrCall, definitions: NativeValueDefinitions): number | undefined {
   const operand = call.args.at(-1);
   const last = operand === undefined ? undefined : original(operand, definitions)?.instruction;
   return last?.kind === "const" && last.value.kind === "i32" ? last.value.value : undefined;
@@ -121,7 +134,7 @@ function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Defin
 /** Read the assignment order and verify that the packed slots agree with its literal keys. */
 function requireFreshRecordKeys(
   call: IrInstrCall,
-  definitions: ReadonlyMap<IrValueId, Definition>,
+  definitions: NativeValueDefinitions,
   initializer: FreshRecordInitializer,
 ): string[] {
   const keys = call.args.slice(1, FRESH_RECORD_VALUES[initializer].length + 1).map((value) => {
@@ -149,13 +162,13 @@ function definitionsFor(
     view,
     () => fail("ambiguous prepared SSA definition"),
     representation,
-  ).definitions;
+  );
 }
 
 function descriptorHalfIdentity(
   demands: NativeStringValueDemands,
   value: IrValueId,
-  definitions: ReadonlyMap<IrValueId, Definition>,
+  definitions: NativeValueDefinitions,
 ) {
   const row = original(value, definitions)?.instruction;
   if (row?.kind === "const") return { kind: "constant", value: row.value };
@@ -179,19 +192,14 @@ function operationRows(
   view: "program" | "projection",
   representation: NativeValueRepresentation,
 ) {
-  return index.occurrences.get(unitId)!.flatMap((occurrence) => {
-    const row = occurrenceAt(demands, occurrence)!;
-    const buffer = demands.buffers[row.bufferIndex]!;
-    if (
-      buffer.view !== view ||
-      row.instruction.kind !== "call" ||
-      !nativeValueBufferSelected(index, buffer, representation)
-    )
-      return [];
-    const declaration = irOrdinaryObjectCallableDeclaration(row.instruction.target);
-    if (!declaration) return [];
-    return [{ occurrence, call: row.instruction, feature: declaration.feature, buffer }];
-  });
+  const rows = [];
+  for (const { occurrence, bufferIndex, instruction: call } of occurrencesOfKind(demands, ["call"], unitId, index)) {
+    const buffer = demands.buffers[bufferIndex]!;
+    if (buffer.view !== view || !nativeValueBufferSelected(index, buffer, representation)) continue;
+    const declaration = irOrdinaryObjectCallableDeclaration(call.target);
+    if (declaration) rows.push({ occurrence, call, feature: declaration.feature, declaration, buffer });
+  }
+  return rows;
 }
 
 /** The root of a buffer, with an async runtime body named as the plan it projects. */
@@ -221,9 +229,9 @@ function pairOperations(
   demands: NativeStringValueDemands,
   semantic: ReturnType<typeof operationRows>,
   projected: ReturnType<typeof operationRows>,
-  semanticDefs: ReadonlyMap<IrValueId, Definition>,
-  projectedDefs: ReadonlyMap<IrValueId, Definition>,
-): readonly (readonly [number, number])[] {
+  semanticDefs: NativeValueDefinitions,
+  projectedDefs: NativeValueDefinitions,
+) {
   if (semantic.length !== projected.length) fail("semantic/projection property operation population differs");
   const compared = new Map<NativeStringValueBuffer, NativeStringValueBuffer>();
   const equalPaths = new Map<NativeStringValueBufferPath, NativeStringValueBufferPath>();
@@ -240,7 +248,7 @@ function pairOperations(
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
     if (row.feature === "js.object.bind-argument") {
-      const indexKey = (call: IrInstrCall, defs: ReadonlyMap<IrValueId, Definition>): string => {
+      const indexKey = (call: IrInstrCall, defs: NativeValueDefinitions): string => {
         const owner = nativeValueOriginal(call.args[0]!, defs, () => fail("cyclic arguments object"));
         const key = nativeValueOriginal(call.args[1]!, defs, () => fail("cyclic arguments index"))?.instruction;
         if (createFeature(owner) !== "js.object.create-arguments" || key?.kind !== "string.const")
@@ -281,7 +289,7 @@ function pairOperations(
         }
       }
     }
-    return [row.occurrence, original.occurrence] as const;
+    return [row, original.occurrence] as const;
   });
 }
 
@@ -290,7 +298,7 @@ function pairOwnerOperations(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
   unitId: IrUnitId,
-  executionDefs: ReadonlyMap<IrValueId, Definition>,
+  executionDefs: NativeValueDefinitions,
 ) {
   const semanticDefs = definitionsFor(demands, index, unitId, "program", "semantic");
   const semantic = operationRows(demands, index, unitId, "program", "semantic");
@@ -312,7 +320,7 @@ function getterAllocation(
   index: NativeStringValueOwnerIndex,
   ownerUnitId: IrUnitId,
   getterValue: IrValueId,
-  definitions: ReadonlyMap<IrValueId, Definition>,
+  definitions: NativeValueDefinitions,
 ) {
   const row = original(getterValue, definitions);
   if (!row || row.instruction.kind !== "closure.new") return undefined;
@@ -330,8 +338,7 @@ function getterAllocation(
   const site = demands.allocations.entries[allocation.id];
   if (site?.state !== "live" || site.site.id !== allocation.id) fail("getter canonical allocation row differs");
   same(site.site.type, instruction.resultType, "getter registry/occurrence type differs");
-  const aliases = index.occurrences.get(ownerUnitId)!.filter((occurrence) => {
-    const candidate = occurrenceAt(demands, occurrence)!;
+  const aliases = [...occurrencesOfKind(demands, ["closure.new"], ownerUnitId, index)].filter((candidate) => {
     const buffer = demands.buffers[candidate.bufferIndex]!;
     return (
       buffer.view === "projection" && nativeValueBufferSelected(index, buffer) && candidate.instruction === instruction
@@ -355,30 +362,43 @@ const GET_RECEIVER: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, number
   "js.object.get-index": 0,
 };
 
+interface ObjectRows {
+  readonly uses: NativeObjectAccessUse[];
+  readonly getters: NativeObjectGetterDemand[];
+  readonly gaps: NativeObjectAccessRequirements["gaps"][number][];
+  readonly getterGaps: NativeObjectAccessRequirements["gaps"][number][];
+}
+
 function calculate(demands: NativeStringValueDemands) {
-  const uses: NativeObjectAccessUse[] = [],
-    getters: NativeObjectGetterDemand[] = [],
-    gaps: NativeObjectAccessRequirements["gaps"][number][] = [];
   const index = indexNativeStringValueOwners(demands);
-  const paired = new Map<number, number>();
-  const ownerData = new Map<
-    IrUnitId,
-    { definitions: Map<IrValueId, Definition>; types: ReadonlyMap<IrValueId, IrType> }
-  >();
+  const typed = isIssuedTypedIrProgram(demands.program);
+  const rows: ObjectRows = { uses: [], getters: [], gaps: [], getterGaps: [] };
   for (const owner of demands.owners) {
-    const definitions = definitionsFor(demands, index, owner.unitId, "projection", "execution");
-    for (const [current, original] of pairOwnerOperations(demands, index, owner.unitId, definitions))
-      paired.set(current, original);
-    ownerData.set(owner.unitId, { definitions, types: preparedValueTypes(owner.projectedFunction) });
+    // Both views have unique definitions and no operation to pair.
+    if (typed && adjacentStores(owner.programFunction) && adjacentStores(owner.projectedFunction)) continue;
+    readOwner(demands, index, owner, rows);
   }
-  for (const { occurrence, bufferIndex, instruction: call } of occurrenceRows(demands)) {
-    const buffer = demands.buffers[bufferIndex]!;
-    if (buffer.view !== "projection" || call.kind !== "call" || !nativeValueBufferSelected(index, buffer)) continue;
-    const declaration = irOrdinaryObjectCallableDeclaration(call.target);
-    if (!declaration) continue;
-    const feature = declaration.feature as OrdinaryObjectRuntimeFeature,
-      unitId = buffer.ownerUnitId;
-    const { definitions, types } = ownerData.get(unitId)!;
+
+  // Getter diagnostics follow the ordinary gaps of every owner, just as in the two whole-program walks.
+  for (const gap of rows.getterGaps) rows.gaps.push(gap);
+  return { uses: rows.uses, getters: rows.getters, gaps: rows.gaps };
+}
+
+function readOwner(
+  demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
+  { unitId, projectedFunction }: NativeStringValueOwner,
+  { uses, getters, gaps, getterGaps }: ObjectRows,
+): void {
+  const start = uses.length;
+  const definitions = definitionsFor(demands, index, unitId, "projection", "execution");
+  const pairs = pairOwnerOperations(demands, index, unitId, definitions);
+  // Descriptive inputs still need the conflicting-SSA-type check, even for an owner without object operations.
+  if (!pairs.length && isIssuedTypedIrProgram(demands.program)) return;
+  const types = preparedValueTypes(projectedFunction);
+  const descriptors: (NativeObjectAccessUse & { creationOccurrence: number })[] = [];
+  for (const [{ occurrence, call, declaration }, semanticOccurrence] of pairs) {
+    const feature = declaration.feature as OrdinaryObjectRuntimeFeature;
     const gap = (detail: string) => gaps.push({ occurrence, unitId, detail });
     const mismatch = nativeAsyncCallMismatch(call, declaration, types);
     if (mismatch) fail("ordinary callable differs from canonical declaration: " + mismatch);
@@ -398,12 +418,15 @@ function calculate(demands: NativeStringValueDemands) {
         fail("accessor descriptor has no explicit getter/setter presence");
     }
     let constantKey: string | undefined;
+    let isNumberKey = false;
     // An element index is its own canonical key.
     if (!createsObject(feature) && !takesIndex(feature)) {
       const binding = feature === "js.object.global-binding-object";
       const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
       if (key?.kind === "string.const") constantKey = key.value;
+      isNumberKey =
+        Array.isArray(demands.program.askedKeys) && !!key && calledIntrinsic(key) === IR_ASYNC_NUMBER_TO_STRING_FN;
       const keyType = key?.resultType;
       if (
         key?.kind !== "string.const" &&
@@ -421,35 +444,33 @@ function calculate(demands: NativeStringValueDemands) {
         : undefined;
     const receiverIntrinsicSelector =
       WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
+      feature === "js.object.test-integrity" ||
       (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
       ((constantKey === "prototype" || constantKey === undefined) &&
         (feature === "js.object.get" || feature === "js.object.own-descriptor"))
         ? receiverSelector
         : undefined;
-    uses.push({
+    const use = {
       occurrence,
-      semanticOccurrence: paired.get(occurrence)!,
+      semanticOccurrence,
       ownerUnitId: unitId,
       feature,
       ...(creationOccurrence === undefined ? {} : { creationOccurrence }),
       ...(descriptorMask === undefined ? {} : { descriptorMask }),
       ...(constantKey === undefined ? {} : { constantKey }),
+      ...(isNumberKey ? { isNumberKey } : {}),
       ...(selector === undefined ? {} : { selector }),
       ...(receiverIntrinsicSelector === undefined ? {} : { receiverIntrinsicSelector }),
-    });
+    };
+    uses.push(use);
+    if (feature === "js.object.define-accessor" && creationOccurrence !== undefined)
+      descriptors.push({ ...use, creationOccurrence });
   }
-  const descriptorsByOwner = new Map<IrUnitId, (NativeObjectAccessUse & { creationOccurrence: number })[]>();
-  for (const descriptor of uses) {
-    if (descriptor.feature !== "js.object.define-accessor" || descriptor.creationOccurrence === undefined) continue;
-    const items = descriptorsByOwner.get(descriptor.ownerUnitId) ?? [];
-    items.push({ ...descriptor, creationOccurrence: descriptor.creationOccurrence });
-    descriptorsByOwner.set(descriptor.ownerUnitId, items);
-  }
-  for (const use of uses) {
+  for (let i = start; i < uses.length; i++) {
+    const use = uses[i]!;
     const receiver = GET_RECEIVER[use.feature];
     if (receiver === undefined || use.creationOccurrence === undefined) continue;
     const call = occurrenceAt(demands, use.occurrence)!.instruction as IrInstrCall;
-    const { definitions } = ownerData.get(use.ownerUnitId)!;
     const roots = new Set<number>();
     let current: number | undefined = use.creationOccurrence;
     while (current !== undefined) {
@@ -460,8 +481,6 @@ function calculate(demands: NativeStringValueDemands) {
       const parent = original(creation.args[0]!, definitions);
       current = createFeature(parent) ? parent!.occurrence : undefined;
     }
-    const descriptors = descriptorsByOwner.get(use.ownerUnitId);
-    if (descriptors === undefined) continue;
     for (const descriptor of descriptors) {
       if (!roots.has(descriptor.creationOccurrence) || !((descriptor.descriptorMask ?? 0) & 256)) continue;
       const definition = occurrenceAt(demands, descriptor.occurrence)!.instruction as IrInstrCall,
@@ -470,7 +489,7 @@ function calculate(demands: NativeStringValueDemands) {
       if (!allocation) {
         const value = original(getterValue, definitions)?.instruction;
         if (value?.kind === "const" && value.value.kind === "undefined") continue;
-        gaps.push({
+        getterGaps.push({
           occurrence: descriptor.occurrence,
           unitId: use.ownerUnitId,
           detail: "getter needs its actual selected source closure allocation/undefined provenance",
@@ -489,7 +508,13 @@ function calculate(demands: NativeStringValueDemands) {
       });
     }
   }
-  return { uses, getters, gaps };
+}
+
+/** These arrays are private until issue. Replace each row with its detached snapshot as we go, including any
+ * borrowed getter signatures and captures, so we never hold two complete populations of rows. */
+function snapshotRows<T>(rows: T[]): readonly T[] {
+  for (let index = 0; index < rows.length; index++) rows[index] = freezePreparedIrValue(rows[index]) as T;
+  return Object.freeze(rows);
 }
 
 /** Issued descriptive demands; the parent still must close every receiver/provider gap. */
@@ -501,9 +526,12 @@ export function deriveNativeObjectAccessRequirements(
   return packs.check(demands, () => issueRequirements(demands));
 }
 function issueRequirements(demands: NativeStringValueDemands): NativeObjectAccessRequirements {
-  const { program } = demands,
-    data = calculate(demands);
-  const snapshot = freezePreparedIrValue(data) as typeof data;
+  const data = calculate(demands);
+  const snapshot = Object.freeze({
+    uses: snapshotRows(data.uses),
+    getters: snapshotRows(data.getters),
+    gaps: snapshotRows(data.gaps),
+  });
   const pack = Object.freeze({
     key: "native-object-access",
     demands,

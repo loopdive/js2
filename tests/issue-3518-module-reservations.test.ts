@@ -1,27 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import type * as Historical from "../src/ir/types.js";
 import type * as Canonical from "../src/wasm/model/module-records.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import { createEmptyModule } from "../src/ir/types.js";
-import {
-  PhysicalModuleReservations,
-  appendPhysicalImport,
-  type FunctionReservation,
-} from "../src/wasm/physical/module-reservations.js";
+import { PhysicalModuleReservations, type FunctionReservation } from "../src/wasm/physical/module-reservations.js";
 import {
   appendDefinedFunc,
   commitDefinedFuncOrdinal,
   mintDefinedFunc,
   STABLE_FUNC_BASE,
 } from "../src/wasm/physical/function-handles.js";
-import { funcTypeKey, internFunctionType, sameValTypes } from "../src/wasm/physical/function-types.js";
-import { mintDefinedFunc as legacyMint, pushDefinedFunc as legacyPush } from "../src/codegen/func-space.js";
-import { createCodegenContext } from "../src/codegen/context/create-context.js";
-import { addFuncType } from "../src/codegen/registry/types.js";
-import { addImport } from "../src/codegen/registry/physical-imports.js";
+import { sameValTypes } from "../src/wasm/physical/function-types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { WasmEncoder } from "../src/emit/encoder.js";
 
@@ -36,51 +27,12 @@ function fixture() {
   const fn = transaction.reserveFunction("unit:main", "main", voidSignature);
   return { module, transaction, fn };
 }
-function context() {
-  return createCodegenContext(createEmptyModule(), ts.createProgram([], { noLib: true }).getTypeChecker(), {
-    target: "standalone",
-  });
-}
 
 function nanPayload(bits: bigint): number {
   const view = new DataView(new ArrayBuffer(8));
   view.setBigUint64(0, bits, true);
   return view.getFloat64(0, true);
 }
-
-it("retains all four collection brands after importing the low-level context first", async () => {
-  // Keep the original eager import order above: collection must succeed before
-  // this test imports the brand helpers, so the cold import cycle stays covered.
-  const { COLLECTION_KIND, MAP_LAYOUT, ensureMapRuntimeTypes } = await import("../src/codegen/map-runtime.js");
-  const { collectionBrandSpec } = await import("../src/codegen/collections-brand.js");
-  const { COLLECTION_KIND: canonicalCollectionKind } = await import("../src/codegen/builtin-brands.js");
-  const { STANDALONE_COLLECTION_BUILTIN_PARENTS } = await import("../src/codegen/standalone-subclass-ctors.js");
-  expect(COLLECTION_KIND).toBe(canonicalCollectionKind);
-  expect(STANDALONE_COLLECTION_BUILTIN_PARENTS).toBeInstanceOf(Map);
-  expect([...STANDALONE_COLLECTION_BUILTIN_PARENTS]).toEqual([
-    ["Map", 0],
-    ["Set", 1],
-    ["WeakMap", 2],
-    ["WeakSet", 3],
-  ]);
-  const ctx = context();
-  ensureMapRuntimeTypes(ctx);
-  expect(ctx.mapTypeIdx).toBeGreaterThanOrEqual(0);
-  expect(MAP_LAYOUT.M_KIND).toBe(4);
-  for (const [cls, key, value] of [
-    ["Map", "MAP", 0],
-    ["Set", "SET", 1],
-    ["WeakMap", "WEAKMAP", 2],
-    ["WeakSet", "WEAKSET", 3],
-  ] as const) {
-    expect(COLLECTION_KIND[key]).toBe(value);
-    expect(collectionBrandSpec(ctx, cls)).toEqual({
-      message: `TypeError: Method ${cls}.prototype.* called on incompatible receiver`,
-      structTypeIdx: ctx.mapTypeIdx,
-      kindField: { fieldIdx: 4, accept: [value] },
-    });
-  }
-});
 
 describe("explicit-rec grouping admission", () => {
   const forms = ["params", "results", "field", "array", "struct-super", "sub-super"] as const;
@@ -515,24 +467,6 @@ describe("review controls — exact emitter-affecting state", () => {
 });
 
 describe("physical record relocation — fifteen complete declarations", () => {
-  it("retains all fifteen type identities", () => {
-    expectTypeOf<Historical.TypeDef>().toEqualTypeOf<Canonical.TypeDef>();
-    expectTypeOf<Historical.FuncTypeDef>().toEqualTypeOf<Canonical.FuncTypeDef>();
-    expectTypeOf<Historical.StructTypeDef>().toEqualTypeOf<Canonical.StructTypeDef>();
-    expectTypeOf<Historical.ArrayTypeDef>().toEqualTypeOf<Canonical.ArrayTypeDef>();
-    expectTypeOf<Historical.RecGroupDef>().toEqualTypeOf<Canonical.RecGroupDef>();
-    expectTypeOf<Historical.SubTypeDef>().toEqualTypeOf<Canonical.SubTypeDef>();
-    expectTypeOf<Historical.FieldDef>().toEqualTypeOf<Canonical.FieldDef>();
-    expectTypeOf<Historical.WasmFunction>().toEqualTypeOf<Canonical.WasmFunction>();
-    expectTypeOf<Historical.TagDef>().toEqualTypeOf<Canonical.TagDef>();
-    expectTypeOf<Historical.Import>().toEqualTypeOf<Canonical.Import>();
-    expectTypeOf<Historical.ImportDesc>().toEqualTypeOf<Canonical.ImportDesc>();
-    expectTypeOf<Historical.WasmExport>().toEqualTypeOf<Canonical.WasmExport>();
-    expectTypeOf<Historical.Table>().toEqualTypeOf<Canonical.Table>();
-    expectTypeOf<Historical.Element>().toEqualTypeOf<Canonical.Element>();
-    expectTypeOf<Historical.GlobalDef>().toEqualTypeOf<Canonical.GlobalDef>();
-  });
-
   it("keeps the new kernel's dependencies entirely inside canonical Wasm modules", () => {
     for (const path of [
       "src/wasm/model/module-records.ts",
@@ -572,62 +506,6 @@ describe("shared existing allocator authority", () => {
     expect(() => commitDefinedFuncOrdinal(module, first)).toThrow("already pushed");
     expect(() => commitDefinedFuncOrdinal(module, STABLE_FUNC_BASE + 2)).toThrow("never minted");
     expect(() => commitDefinedFuncOrdinal(module, 0)).toThrow("not a stable-regime handle");
-  });
-
-  it("retains legacy trace failure ordering: ordinal commit, trace, then append", () => {
-    const ctx = context();
-    const handle = legacyMint(ctx);
-    const slot: Canonical.WasmFunction = { name: "traced", typeIdx: 0, locals: [], body: [], exported: false };
-    vi.stubEnv("JS2WASM_TRACE_SLOT", "0");
-    const failure = new Error("trace sentinel");
-    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => {
-      expect(ctx.mod.funcOrdinalToPosition).toEqual([0]);
-      expect(ctx.mod.functions).toHaveLength(0);
-      throw failure;
-    });
-    try {
-      expect(() => legacyPush(ctx, handle, slot)).toThrow(failure);
-      expect(write).toHaveBeenCalledOnce();
-      expect(ctx.mod.functions).toHaveLength(0);
-      expect(() => legacyPush(ctx, handle, slot)).toThrow("already pushed");
-    } finally {
-      write.mockRestore();
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("shares function-type key/interner, cache-hit naming and exact descriptor references", () => {
-    const ctx = context();
-    const params: ValType[] = [{ kind: "ref_null", typeIdx: 12 }];
-    const results: ValType[] = [{ kind: "i32", boolean: true }];
-    const index = addFuncType(ctx, params, results, "first");
-    expect(internFunctionType(ctx.mod.types, ctx.funcTypeCache, params, results, "second")).toBe(index);
-    expect(ctx.funcTypeCache.get(funcTypeKey(params, results))).toBe(index);
-    const type = ctx.mod.types[index]!;
-    expect(type.kind).toBe("func");
-    if (type.kind !== "func") throw new Error("not a function");
-    expect(type.name).toBe("first");
-    expect(type.params).toBe(params);
-    expect(type.results).toBe(results);
-    expect(() => internFunctionType(ctx.mod.types, ctx.funcTypeCache, [], [], undefined, true)).toThrow("not reserved");
-  });
-
-  it("shares the exact import append while legacy policy/counters stay authoritative", () => {
-    const ctx = context();
-    const index = addFuncType(ctx, [], []);
-    const direct = appendPhysicalImport(ctx.mod, "env", "tag", { kind: "tag", typeIdx: index });
-    expect(ctx.mod.imports[0]).toBe(direct);
-    const imported = addImport(ctx, "env", "call", { kind: "func", typeIdx: index });
-    expect(imported).toBeDefined();
-    expect(ctx.mod.imports[1]).toBe(imported);
-    expect(ctx.numImportFuncs).toBe(1);
-    expect(ctx.funcMap.get("call")).toBe(0);
-    const global = addImport(ctx, "env", "g", { kind: "global", type: { kind: "i32" }, mutable: true });
-    expect(ctx.mod.imports[2]).toBe(global);
-    expect(ctx.numImportGlobals).toBe(1);
-    ctx.indexSpaceFrozen = true;
-    expect(() => addImport(ctx, "env", "late", { kind: "func", typeIdx: index })).toThrow("import space frozen");
-    expect(ctx.mod.imports).toHaveLength(3);
   });
 });
 

@@ -16,10 +16,11 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
+import { isNonPropertyIdentifier } from "../../shared/identifier-positions.js";
 import { runInitializer } from "../classes/class-initializer-units.js";
 import { defaultDerivedConstruction, derivedConstruction, parentSource } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
-import { identifierValueSymbol } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isInertDefaultExport } from "../modules/inert-default-export.js";
@@ -64,12 +65,14 @@ import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
+export type FunctionLocalDeclaration = ts.FunctionDeclaration & { readonly body: ts.FunctionBody };
+
 /**
  * (#7354 L0c) A function declaration with a body inside a function, not a script's: on the Prepared lane it is a
- * function value its function makes at entry (from-ast hoists one with the all-dynamic contract), so the program may
- * create function objects.
+ * function value its function makes at entry (from-ast hoists one that has a `dynamicClosureSignature`), so the program
+ * may create function objects.
  */
-export function isFunctionLocalDeclaration(node: ts.Node): node is ts.FunctionDeclaration {
+export function isFunctionLocalDeclaration(node: ts.Node): node is FunctionLocalDeclaration {
   return ts.isFunctionDeclaration(node) && node.body !== undefined && !ts.isSourceFile(node.parent);
 }
 
@@ -115,11 +118,10 @@ export function exportsAsValue(
   declaration: ts.FunctionDeclaration,
   program: CarrierExportProgram | undefined,
 ): boolean {
-  return (
-    exportsCarriers(declaration, program) &&
-    !(isAsyncFunction(declaration) && syntacticAnnotation(declaration) !== undefined) &&
-    primitiveSignature(checker, declaration) === undefined
-  );
+  if (!exportsCarriers(declaration, program)) return false;
+  // (#9735) No host takes the promise of an async function without a written result.
+  if (isAsyncFunction(declaration)) return syntacticAnnotation(declaration) === undefined;
+  return primitiveSignature(checker, declaration) === undefined;
 }
 
 /**
@@ -161,7 +163,7 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 /** What {@link declarationsReadAsValues} asks about the declarations of one part of the program (`programParts`). */
 export interface DeclarationValueFacts {
   /** The declarations some call of the part names (`declarationsCalledByName`). */
-  readonly calledByName: ReadonlySet<ts.Node>;
+  readonly calledByName: () => ReadonlySet<ts.Node>;
   readonly moduleExports: ModuleExports;
   readonly isStrict: (declaration: ts.FunctionDeclaration) => boolean;
   /** The declaration's parameters let it have a home where none is required. */
@@ -211,16 +213,26 @@ export function declarationsReadAsValues(
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
-  // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
-  // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
-  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
-    materializesStableArguments(declaration, true) &&
-    canHaveHome(declaration) &&
-    !hasSecondDeclaration(checker, declaration);
   const read = new Set<ts.Declaration>(startupSources.filter((source) => namespaces.has(source)));
   const called = new Set<ts.Declaration>();
   const calledWithSpread = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
+  const record = (node: ts.Expression, declaration: ts.Declaration, underWith = false): void => {
+    const call = node.parent;
+    // (#8135, #8587) A `with` reference and an optional callee need the binding's value first.
+    if (
+      underWith ||
+      !ts.isCallExpression(call) ||
+      call.expression !== node ||
+      call.questionDotToken ||
+      (ts.isFunctionDeclaration(declaration) && callReadsBinding(checker, declaration))
+    ) {
+      read.add(declaration);
+    } else {
+      called.add(declaration);
+      if (!hasCountedArguments(call)) calledWithSpread.add(declaration);
+    }
+  };
   const visit = (node: ts.Node): void => {
     if (
       ((ts.isFunctionDeclaration(node) && node.body) || isClassValueDeclaration(node)) &&
@@ -230,27 +242,22 @@ export function declarationsReadAsValues(
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
       if (declaration) exported.add(declaration);
-    } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
-      if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
-        // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
-        // Reference: no direct call.
+    } else if (ts.isIdentifier(node) && referencesBinding(node)) {
+      // Script properties can name global functions. Modules resolve namespace members separately below.
+      if (!modules || (isNonPropertyIdentifier(node) && isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         const withSymbol = withBodyReferenceSymbol(node, checker);
-        let symbol = withSymbol ?? identifierValueSymbol(checker, node);
-        if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        const value = symbol?.valueDeclaration;
-        const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
-        const declaration = fn ?? value;
-        const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
+        const symbol = withSymbol ?? identifierValueSymbol(checker, node);
+        const imported = modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
+        const value = imported ? moduleExports.importedDeclaration(symbol) : symbol && ownValueDeclaration(symbol);
+        const declaration = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : value;
         if (declaration && ts.isSourceFile(declaration) && !moduleExports.readsNamespaceObject(node)) return;
-        if (declaration) (callee ? called : read).add(declaration);
-        if (declaration && callee && !hasCountedArguments(node.parent as ts.CallExpression))
-          calledWithSpread.add(declaration);
+        if (declaration) record(node, declaration, withSymbol !== undefined);
       }
     }
     // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
     if (modules && ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
-      if (member && isResolvedBinding(member)) (isCallee(node) ? called : read).add(member);
+      if (member && isResolvedBinding(member)) record(node, member);
     }
     ts.forEachChild(node, visit);
   };
@@ -268,24 +275,25 @@ export function declarationsReadAsValues(
     (read.has(declaration) ||
       globalProperties.has(declaration) ||
       isGeneratorDeclaration(declaration) ||
-      (declaration.name !== undefined &&
-        (declarationsStoreInto(declaration.name) ||
-          buildsArgumentsWithHome(declaration) ||
-          (calledWithSpread.has(declaration) &&
-            canHaveHome(declaration) &&
-            !hasSecondDeclaration(checker, declaration)))) ||
+      (declaration.name !== undefined && declarationsStoreInto(declaration.name)) ||
+      // (#8151, #8620) The arguments object's callee and the spread dispatcher both need the function value.
+      ((calledWithSpread.has(declaration) || (declaration.name && materializesStableArguments(declaration, true))) &&
+        canHaveHome(declaration) &&
+        !hasSecondDeclaration(checker, declaration)) ||
       (exported.has(declaration) && exportedAsValue(declaration)));
   // (#8813) A call by name needs the dispatcher to bind the declaration's `this`. A nested one always has a value.
   const bindsReceiver = (node: ts.Node): node is ts.FunctionDeclaration =>
     ts.isFunctionDeclaration(node) &&
     ts.isSourceFile(node.parent) &&
-    calledByName.has(node) &&
     readsAmbientThisGlobal(node) &&
-    !hasUndefinedReceiver(node, isStrict(node));
+    !hasUndefinedReceiver(node, isStrict(node)) &&
+    calledByName().has(node);
   // In a module such a home is optional, and each such declaration or none has one: with one the program holds
   // function values, and then a direct call of another refuses.
-  const bindsReceivers =
-    !modules || [...calledByName].every((node) => !bindsReceiver(node) || canHaveHome(node) || hasOwnHome(node));
+  let allowed: boolean | undefined;
+  const bindsReceivers = () =>
+    (allowed ??=
+      !modules || [...calledByName()].every((node) => !bindsReceiver(node) || canHaveHome(node) || hasOwnHome(node)));
   // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
   // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
@@ -302,7 +310,7 @@ export function declarationsReadAsValues(
           (read.has(statement) || called.has(statement) || !isInertDefaultExport(checker, moduleExports, statement))) ||
         (ts.isFunctionDeclaration(statement) &&
           liveFunctionDeclaration(statement) === statement &&
-          (hasOwnHome(statement) || (bindsReceivers && bindsReceiver(statement)))),
+          (hasOwnHome(statement) || (bindsReceiver(statement) && bindsReceivers()))),
     );
     const importMeta = importMetaDeclaration(source);
     return [
@@ -315,23 +323,16 @@ export function declarationsReadAsValues(
 }
 
 /**
- * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
- * call), not a meta property's name (`new.target`), and not an export specifier (`export { f }` names the unit, the
- * export join's question).
+ * A declaration's own name, a meta property's name and an export specifier do not read or call a binding.
  */
-function readsValue(identifier: ts.Identifier): boolean {
+function referencesBinding(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === identifier) ||
-    isCallee(identifier) ||
     isMetaPropertyName(identifier) ||
     ts.isExportSpecifier(parent)
   );
 }
-
-/** (#8587) The callee of `f?.()` is read as a value first, to be tested. */
-const isCallee = (callee: ts.Expression): boolean =>
-  ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
@@ -554,7 +555,7 @@ export function declarationValues(
  */
 function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
   if (!declaration.name) return false;
-  const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
+  const declarations = ownFunctionDeclarations(checker.getSymbolAtLocation(declaration.name)!);
   return (
     declarations.filter((other) => annexBDeclaringRange(other) === null && liveFunctionDeclaration(other) === other)
       .length > 1

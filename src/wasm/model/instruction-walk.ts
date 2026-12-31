@@ -6,11 +6,11 @@
  * block/loop/if/try sub-bodies. This module provides a single implementation
  * so callers don't each duplicate the recursion logic.
  */
-import type { CatchClause, Instr } from "./instructions.js";
-import type { NeutralInstr } from "./neutral-instructions.js";
+import { type CatchClause, type Instr, SOURCE_POS } from "./instructions.js";
+import type { LoweredInstr, NeutralInstr } from "./neutral-instructions.js";
 
-/** What a body is written in. Both have the same nesting. */
-export type AnyInstr = Instr | NeutralInstr;
+/** What a body is written in. All have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr | LoweredInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
 type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
@@ -79,6 +79,41 @@ export function walkInstructionDag<I extends AnyInstr>(
 }
 
 /**
+ * Distinguish a single encoded occurrence from repeated ones. The encoder
+ * copies a shared array at every use, so a second visit must reach all its
+ * descendants. Saturating each array at two keeps the walk linear. The same
+ * instruction in different arrays still reaches the visitor at each site.
+ */
+export function walkInstructionMultiplicity<I extends AnyInstr>(
+  roots: readonly (readonly I[])[],
+  visitor?: (instr: I) => void,
+): ReadonlyMap<readonly I[], 1 | 2> {
+  const visits = new Map<readonly I[], 1 | 2>();
+  const pending = [...roots];
+  const enqueue = (child: I[]) => void pending.push(child);
+  while (pending.length) {
+    const ops = pending.pop()!;
+    const seen = visits.get(ops);
+    if (seen === 2) continue;
+    visits.set(ops, seen === 1 ? 2 : 1);
+    for (const op of ops) {
+      walkChildren(op, enqueue);
+      visitor?.(op);
+    }
+  }
+  return visits;
+}
+
+/** Whether `test` holds for an instruction of the graph. */
+export function someInstruction<I extends AnyInstr>(instrs: readonly I[], test: (instr: I) => boolean): boolean {
+  let found = false;
+  walkInstructionDag(instrs, (instr) => {
+    found ||= test(instr);
+  });
+  return found;
+}
+
+/**
  * Invoke `fn` on every nested instruction array (body, then, else, catches, catchAll)
  * found on a single instruction. Does NOT recurse -- the caller is responsible for
  * driving recursion (e.g. by calling walkChildren again inside fn).
@@ -108,7 +143,8 @@ export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) =
 }
 
 /** Whether a call gives up its caller's frame: nothing of the caller runs behind it. */
-export const isTailCall = (op: NeutralInstr): boolean => op.op === "return_call" || op.op === "function.tail_call";
+export const isTailCall = (op: NeutralInstr): boolean =>
+  op.op === "return_call" || op.op === "return_call_indirect" || op.op === "function.tail_call";
 
 /** local.get, local.set and local.tee: the instructions that name a local by index. */
 export function isLocalAccess<I extends AnyInstr>(
@@ -126,9 +162,54 @@ type NestingOp<I extends AnyInstr> = I extends AnyInstr
 /** A new kind with nested lists fails to type-check where a `switch` over the nesting kinds ends with this. */
 type LeafInstr = { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
 
-/** Map the immediate instruction buffers without changing the producer. */
+/** `next`, or `list` itself where both hold the same elements. `next` must be complete. */
+export function keptList<T>(list: T[], next: T[]): T[] {
+  if (next.length !== list.length) return next;
+  for (let at = 0; at < list.length; at++) if (next[at] !== list[at]) return next;
+  return list;
+}
+
+/** `fn` with the body `next`: `fn` itself where that holds the same instructions. */
+export function withBody<F extends { body: AnyInstr[] }>(fn: F, next: F["body"]): F {
+  const body = keptList(fn.body, next);
+  return body === fn.body ? fn : { ...fn, body };
+}
+
+/** Whether instructions of this kind hold nested lists. Most do not, and a pass asks for each of them. */
+export function nests({ op }: AnyInstr): boolean {
+  switch (op) {
+    case "block":
+    case "loop":
+    case "if":
+    case "try":
+    case "try_table":
+    case "sequence.scan":
+      return true;
+    default:
+      op satisfies LeafInstr["op"];
+      return false;
+  }
+}
+
+/** Map the immediate instruction buffers without changing the producer. An instruction whose buffers stay is itself.
+ * `rewrite` must give back finished buffers: a pass that fills them later needs `replaceChildren`. */
 export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
-  const child = rewrite as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
+  if (!nests(op)) return op;
+  let kept = true;
+  const next = replaceChildren(op, (body) => {
+    const mapped = keptList(body, rewrite(body));
+    if (mapped !== body) kept = false;
+    return mapped;
+  });
+  return kept ? op : next;
+}
+
+/**
+ * `op` with what `replace` makes of each immediate instruction buffer. It is a new instruction even where the buffers
+ * hold what they held: for a pass that gives a shared buffer one version for each place it is in, or fills it later.
+ */
+export function replaceChildren<I extends AnyInstr>(op: I, replace: (instructions: I[]) => I[]): I {
+  const child = replace as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
   const instr: AnyInstr = op;
   switch (instr.op) {
     case "block":
@@ -150,3 +231,15 @@ export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instruction
       return op;
   }
 }
+
+/** Code for several places to share, which comes from none of them: new instructions without a position. */
+export const withoutOrigin = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
+  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, withoutOrigin));
+
+/** A text that is equal for code with the same instructions, whatever their source positions. */
+export const codeText = (code: unknown): string =>
+  JSON.stringify(code, (_, value) => {
+    if (typeof value === "bigint") return { bigint: String(value) };
+    if (typeof value !== "number" || (Number.isFinite(value) && !Object.is(value, -0))) return value;
+    return { number: Object.is(value, -0) ? "-0" : String(value) };
+  });

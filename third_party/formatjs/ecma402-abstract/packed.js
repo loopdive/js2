@@ -1,5 +1,6 @@
 // js2: the reading of the packed tables in data/.
 import {setDataProperty} from '#packages/ecma262-abstract/intrinsics.js'
+import {FIRST_PAIR, SEPARATOR} from '#packages/ecma402-abstract/pair-codes.js'
 
 const apply = Reflect.apply
 const charCodeAt = String.prototype.charCodeAt
@@ -23,4 +24,19 @@ export function numbers(text) {
     else value = value * 36 + (code <= NINE ? code - 48 : code - 87)
   }
   return values
+}
+
+/** The text that `packText` packed: pairs of characters, each made of those before it, and the text written with them. */
+export function unpackText(packed) {
+  const pairs = []
+  const read = index => {
+    const code = apply(charCodeAt, packed, [index])
+    return code >= FIRST_PAIR && code < SEPARATOR ? pairs[code - FIRST_PAIR] : packed[index]
+  }
+  let index = 0
+  for (; apply(charCodeAt, packed, [index]) !== SEPARATOR; index += 2)
+    setDataProperty(pairs, pairs.length, read(index) + read(index + 1))
+  let text = ''
+  while (++index < packed.length) text += read(index)
+  return text
 }

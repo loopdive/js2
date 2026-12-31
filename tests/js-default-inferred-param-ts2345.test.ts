@@ -48,7 +48,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
     expect(WebAssembly.validate(result.binary)).toBe(true);
   });
 
-  it("stays hard when the JS parameter carries a JSDoc type tag", async () => {
+  it("a JSDoc type tag refuses nothing: the value counts", async () => {
     const result = await compile(
       `
       /**
@@ -60,8 +60,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
       { allowJs: true, fileName: "jsdoc.js" },
     );
 
-    expect(result.success).toBe(false);
-    expect(result.errors.some((e) => e.code === 2345)).toBe(true);
+    expect(result.success).toBe(true);
   });
 
   it("stays hard for an annotated parameter in a TypeScript file", async () => {
@@ -70,7 +69,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
       function tag(prerelease: string = ""): string { return prerelease; }
       export function run(): string { return tag(["0"]); }
     `,
-      { fileName: "annotated.ts" },
+      { fileName: "annotated.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);
@@ -85,7 +84,7 @@ describe("TS2345 on a JS parameter typed from its default value", () => {
       function tag(prerelease = "") { return prerelease; }
       export function run() { return tag(["0"]); }
     `,
-      { fileName: "inferred.ts" },
+      { fileName: "inferred.ts", checkTypes: true },
     );
 
     expect(result.success).toBe(false);

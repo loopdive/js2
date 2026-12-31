@@ -45,6 +45,15 @@ export function sealedClasses(
   return [...found.values()];
 }
 
+/** Whether a body has a reference to an instance, which can also be of a class that no body names. */
+function hasReferences(functions: readonly PreparedIrFunction[]): boolean {
+  let isFound = false;
+  forEachInstr(functions, ({ resultType: type }) => {
+    isFound ||= type?.kind === "val" && type.typeRef?.binding.kind === "class";
+  });
+  return isFound;
+}
+
 /** The places that make an instance of a constructor. One without a prototype is undefined (`sealed-values.ts`). */
 export function sealedAllocations(functions: readonly PreparedIrFunction[]): number {
   let count = 0;
@@ -72,45 +81,48 @@ export interface SealedClassTypes {
 }
 
 /**
- * Wasm compares types by structure, so a cast could not tell two classes of equal fields apart that extend the same one.
- * The second of them extends a copy of the parent that extends the parent, the third one a copy of that copy. The key
- * ignores which class a reference holds, because two groups of classes that refer to each other alike are equal too.
+ * Whether two of the classes extend the same one and have fields of the same types. It ignores which class a reference
+ * holds, because two groups of classes that refer to each other alike are equal too.
  */
-function twinDepths(shapes: readonly IrClassShape[]): ReadonlyMap<IrClassId, number> {
-  const seen = new Map<string, number>();
-  return new Map(
-    shapes.map(({ classId, fields, parent }) => {
-      const types = fields.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind));
-      const key = [parent?.classId, ...types].join();
-      const depth = seen.get(key) ?? 0;
-      seen.set(key, depth + 1);
-      return [classId, depth];
-    }),
-  );
+function hasTwins(shapes: readonly IrClassShape[]): boolean {
+  // Arrays have a type for each kind of element, and no two of them are alike.
+  const structures = shapes
+    .filter(({ elements }) => !elements)
+    .map(({ fields, parent }) =>
+      [parent?.classId, ...fields.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind))].join(),
+    );
+  return new Set(structures).size < structures.length;
 }
 
 export function reserveSealedClasses(
   tx: PhysicalModuleReservations,
   types: readonly TypeDef[],
   classes: readonly PhysicalSealedClass[],
+  functions: readonly PreparedIrFunction[],
   stringType: ValType | undefined,
   vectorType: (type: IrType) => ValType | undefined,
-): SealedClassTypes | undefined {
-  if (!classes.length) return undefined;
+): SealedClassTypes {
   const shapes = classes.map((row) => row.shape);
-  const depthOf = twinDepths(shapes);
-  const copiesOf = new Map<IrClassId | undefined, number>();
-  for (const { classId, parent } of shapes)
-    copiesOf.set(parent?.classId, Math.max(copiesOf.get(parent?.classId) ?? 0, depthOf.get(classId)!));
-  const root = indexPhysicalTypes(types).entries.length;
-  const indexOf = new Map<IrClassId, number>();
-  let next = root;
-  for (const { classId } of shapes) {
-    indexOf.set(classId, next);
-    next += 1 + (copiesOf.get(classId) ?? 0);
+  const nextIndex = (): number => indexPhysicalTypes(types).entries.length;
+  // Wasm compares types by structure, but one recursive group has no two equal members. A type before the classes that
+  // refers to the last of them puts all into one, so a test can tell twins apart.
+  if (hasTwins(shapes)) {
+    const last = nextIndex() + shapes.length;
+    const fields = [{ name: "last", type: { kind: "ref_null" as const, typeIdx: last }, mutable: false }];
+    tx.reserveType("physical:sealed-classes:group", { kind: "struct", name: "SealedClasses", fields });
   }
-  /** That of a class no body names is the header's: it has no instance, so a slot of it only ever holds null. */
-  const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? root;
+  const root = nextIndex();
+  const indexOf = new Map(shapes.map(({ classId }, member) => [classId, root + member]));
+  /** The struct for a class no body names, which has no instance: a slot of it only ever holds null. */
+  let empty = shapes.length ? root : undefined;
+  const reserveEmpty = (): number => {
+    const index = nextIndex();
+    tx.reserveType("physical:sealed-class:none", { kind: "struct", name: "none", fields: [] });
+    return index;
+  };
+  const structOf = (classId: IrClassId): number => indexOf.get(classId) ?? (empty ??= reserveEmpty());
+  // Without any class, a signature can be the first to ask, which is too late for a new type; else a field is.
+  if (!shapes.length && hasReferences(functions)) empty = reserveEmpty();
   const fieldType = (type: IrType): ValType => {
     if (type.kind === "string" && stringType) return stringType;
     const vector = vectorType(type);
@@ -120,27 +132,20 @@ export function reserveSealedClasses(
       return { kind: "ref_null", typeIdx: structOf(type.typeRef.binding.classId) };
     return { kind: type.val.kind } as ValType;
   };
-  const reserve = (name: string, shape: IrClassShape, superTypeIdx: number, final?: true): void => {
-    const fields = shape.fields.map((field) => ({
-      name: field.name,
-      type: fieldType(field.type),
-      mutable: field.type.kind !== "vec",
-    }));
-    tx.reserveType(`physical:sealed-class:${name}`, {
+  const parents = new Set(shapes.map(({ parent }) => parent?.classId));
+  for (const { classId, className, fields, elements, parent } of shapes) {
+    const key = `physical:sealed-class:${classId}`;
+    if (elements) {
+      tx.reserveType(key, { kind: "array", name: className, element: fieldType(elements), mutable: false });
+      continue;
+    }
+    tx.reserveType(key, {
       kind: "struct",
-      name: shape.className,
-      fields,
-      superTypeIdx,
-      ...(final && { final }),
+      name: className,
+      fields: fields.map(({ name, type }) => ({ name, type: fieldType(type), mutable: type.kind !== "vec" })),
+      superTypeIdx: parent ? structOf(parent.classId) : -1,
+      ...(parent && !parents.has(classId) && { final: true }),
     });
-  };
-  for (const shape of shapes) {
-    const { classId, parent } = shape;
-    const above = parent ? structOf(parent.classId) + depthOf.get(classId)! : -1;
-    const copies = copiesOf.get(classId);
-    reserve(classId, shape, above, (parent && copies === undefined) || undefined);
-    for (let copy = 1; copy <= (copies ?? 0); copy++)
-      reserve(`${classId}:${copy}`, shape, structOf(classId) + copy - 1);
   }
   return {
     indices: new Map(classes.map(({ bindingId, shape }) => [bindingId, structOf(shape.classId)])),

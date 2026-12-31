@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
-import { isNonReferenceName } from "../../shared/binding-writes.js";
+import { hasDynamicScope, isNonReferenceName } from "../../shared/binding-writes.js";
 import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isReceiverBindingFunction,
@@ -17,11 +17,12 @@ import {
   scriptThisEscapes,
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
-import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
+import { runsAfterUnseenCode, sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import {
+  functionSources,
   literalDynamicCodeCallees,
   literalEvalSites,
   type LiteralDynamicCodeSites,
@@ -33,10 +34,15 @@ import { usesSuperProperty } from "../objects/super-syntax.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import { WHOLE_RUNTIME_OBJECTS } from "../program/whole-runtime-objects.js";
-import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import {
+  foldsBuiltinMember,
+  mayWriteGlobalKey,
+  pristineBuiltinGlobal,
+  replacesGlobalFunction,
+} from "../realm/builtin-global-binding.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
-import type { RealmGlobals } from "../realm/realm-static-call.js";
-import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
+import type { SurveyedGlobals } from "../realm/realm-static-call.js";
+import { isCompiledAhead, isLibrarySource, perPart, standsApart } from "../realm-library/program-parts.js";
 
 export interface ProgramFacts {
   /**
@@ -80,8 +86,31 @@ const WHOLE_RUNTIME_COSTS: ProgramCosts = {
   closuresReadArgumentsEntry: true,
 };
 
+/** The startup Script installs its global properties. Eval and function texts share its realm. */
+export function globalObjectPlan(
+  ownStartup: readonly ts.SourceFile[],
+  beside: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+  literalCode: LiteralDynamicCodeSites,
+  native: boolean,
+) {
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(functionSources(literalCode));
+  const entry = ownStartup[0];
+  const isScript = entry !== undefined && sourceGoal(entry) === "script";
+  const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
+    beside.every((source) => source === entry || sources.has(source));
+  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  const scriptReceiverWrites = isScript && onlyFunctionTexts;
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
+  const ownsGlobalObject =
+    native && (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || onlyFunctionTexts)));
+  return { entry, isScript, literalFunctions, scriptReceiverWrites, ownsGlobalObject };
+}
+
 interface ProgramAbsences {
-  readonly globals: RealmGlobals;
+  readonly globals: SurveyedGlobals;
   /** (#7773, #7713) The identifier is the primordial `Symbol` ({@link programIsolatesSymbol}). */
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
@@ -96,14 +125,35 @@ export function programAbsences(
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
   repeatedGlobals: RepeatedGlobals,
+  keepsObjectKeys: boolean | undefined,
+  realmConsole?: { readonly keepsMethods: boolean },
 ): ProgramAbsences {
-  const globals: RealmGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+  const pristine = pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals);
+  const folds = foldsBuiltinMember(checker, sourceFiles, repeatedGlobals, keepsObjectKeys);
+  // A library can install its own console for formatting objects. Its writes are analyzed apart from the program.
+  // Never apply the program's proof across that boundary or across code made from text.
+  let seesAll: boolean | undefined;
+  const foldsMember = (node: ts.Identifier) => {
+    if (node.text !== "console") return folds(node);
+    if (!realmConsole) return false;
+    seesAll ??= !sourceFiles.some(
+      (file) =>
+        standsApart(file) ||
+        isCompiledAhead(file) ||
+        runsAfterUnseenCode(file) ||
+        sourceRunsDynamicCode(file) ||
+        hasDynamicScope(file),
+    );
+    return seesAll && (folds(node) || (realmConsole.keepsMethods && pristine(node)));
+  };
+  const globals: SurveyedGlobals = {
+    isPristineGlobal: pristine,
+    foldsBuiltinMember: foldsMember,
+    replacesFunction: (name) => replacesGlobalFunction(checker, sourceFiles, name),
   };
   const symbolIsIsolated = perPart(sourceFiles, (part) => {
-    let isolated: boolean | undefined;
-    return () => (isolated ??= programIsolatesSymbol(checker, part, sourceGoal));
+    const isolated = programIsolatesSymbol(checker, part, sourceGoal);
+    return () => isolated;
   });
   return {
     globals,
@@ -176,7 +226,8 @@ export function programFacts({
   );
   if (wholeRuntime)
     return {
-      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS },
+      // (#9595) The library holds promises that wait, so the host of each program on it is asked to wake that.
+      held: { ...spelled, ...WHOLE_RUNTIME_OBJECTS, ...(lane.yieldsToHost ? { yieldsToHost: true } : {}) },
       costs: WHOLE_RUNTIME_COSTS,
       absent: { ...absent, ambientThisMayBeGlobal: true },
     };

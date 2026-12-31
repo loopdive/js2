@@ -37,6 +37,10 @@ describeVectorPrograms(
       `const m = n | 0, d = new Array(m).fill(3).map((x, i) => i).slice(-2); for (let i = 0; i < d.length; i++) d[i] += i; ${TELL}`,
       "6",
     ),
+    "the chosen elements of one, stored into as far as the whole": calls(
+      `const m = n | 0, d = new Array(m).fill(1).filter((x, i) => i > 3); for (let i = 0; i < m; i++) d[i] = i; ${TELL}`,
+      "6",
+    ),
     "one as long as another one": calls(
       `const a = new Array(n).fill(3), d = new Array(a.length + 1).fill(0); for (let i = 0; i < a.length; i++) d[i + 1] = d[i] + a[i]; ${TELL}`,
       "6",
@@ -77,8 +81,9 @@ describeVectorPrograms(
       `const d = new Array(n).fill(undefined); return d[1] === undefined ? 1 : 2;`,
       "4",
     ),
+    // Without the `concat`, the array would be a Wasm array of values (#9383).
     "an Array of the program": calls(
-      `const Array = function () { this.length = 3; }; Array.prototype.fill = () => [1, "a"]; const d = new Array(n).fill(0); return typeof d[1] === "string" ? 1 : 2;`,
+      `const Array = function () { this.length = 3; }; Array.prototype.fill = () => [1, "a"].concat(); const d = new Array(n).fill(0); return typeof d[1] === "string" ? 1 : 2;`,
       "4",
     ),
     "a fill of the program": calls(
@@ -89,16 +94,16 @@ describeVectorPrograms(
       `const m = n | 0, d = new Array(m).fill(4).slice(2); for (let i = 0; i < m; i++) if (d[i] === undefined) return i; return -1;`,
       "6",
     ),
-    "the chosen elements of one, stored into as far as the whole": calls(
-      `const m = n | 0, d = new Array(m).fill(1).filter((x, i) => i > 3); for (let i = 0; i < m; i++) d[i] = i; ${TELL}`,
-      "6",
-    ),
     "one filled with strings afterwards": calls(
       `const d = new Array(n).fill(0).fill("x"), t = d[1]; return typeof t === "string" ? 1 : 2;`,
       "6",
     ),
     "one filled from a start that a list holds": calls(
       `const d = new Array(n).fill(...[4, 2]); return d[0] === undefined ? d[2] : 1;`,
+      "6",
+    ),
+    "one as long as an array of strings that a function lengthens": calls(
+      `const grow = (x) => { x.push("a", "b"); }; const a = ["x", "yy"], d = new Array(a.length).fill(1); grow(a); let r = 0; for (let i = 0; i < a.length; i++) r = r * 10 + (d[i] === undefined ? 7 : d[i]); return r + n;`,
       "6",
     ),
     "one as long as an array of strings": calls(

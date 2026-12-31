@@ -8,7 +8,7 @@ import { emitBinary } from "../src/emit/binary.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
-import { wasmValueTypeConverter } from "../src/ir/index.js";
+import { wasmValueTypeConverter } from "../src/ir/lower.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
 import { lowerIrFunctionBody } from "../src/ir/lower-generic.js";
 import { irVal } from "../src/ir/nodes.js";

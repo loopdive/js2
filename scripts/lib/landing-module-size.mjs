@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { transform } from "esbuild";
+import { MODULE_SIZE_LANES } from "./landing-benchmark-corpus.mjs";
 
 export async function minifiedJavaScriptByteLength(source) {
   const result = await transform(source, {
@@ -19,34 +20,14 @@ export function formatModuleByteSize(bytes) {
   return `${(bytes / 1_000).toFixed(1)} kB`;
 }
 
-export function buildLandingModuleSizeRows({ programId, jsBytes, aotBytes, interpreterBytes, engineBytes }) {
+export function buildLandingModuleSizeRows({ programId, jsBytes, ...sizes }) {
   if (typeof programId !== "string" || !programId) throw new Error("programId must be a non-empty string");
-  for (const [name, value] of Object.entries({ jsBytes, aotBytes, interpreterBytes, engineBytes })) {
-    assertPositiveInteger(value, name);
-  }
-  return [
-    {
-      name: "AOT compiled",
-      path: programId,
-      value: aotBytes,
-      label: formatModuleByteSize(aotBytes),
-      jsUs: jsBytes,
-    },
-    {
-      name: "Interpreter",
-      path: programId,
-      value: interpreterBytes,
-      label: formatModuleByteSize(interpreterBytes),
-      jsUs: jsBytes,
-    },
-    {
-      name: "Engine",
-      path: programId,
-      value: engineBytes,
-      label: formatModuleByteSize(engineBytes),
-      jsUs: jsBytes,
-    },
-  ];
+  assertPositiveInteger(jsBytes, "jsBytes");
+  return Object.entries(MODULE_SIZE_LANES).map(([name, key]) => {
+    const value = sizes[key];
+    assertPositiveInteger(value, key);
+    return { name, path: programId, value, label: formatModuleByteSize(value), jsUs: jsBytes };
+  });
 }
 
 function assertPositiveInteger(value, name) {

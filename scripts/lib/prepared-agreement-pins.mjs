@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MANIFEST = join(ROOT, "scripts", "prepared-agreement-pins.json");
 
-/** The manifest: `triggers` (a path, or a directory ending in `/`) and `files` ({ path, seconds }). */
+/** A pin may supply its own triggers instead of the shared IR list. Directories end in `/`. */
 function readPins() {
   return JSON.parse(readFileSync(MANIFEST, "utf8"));
 }
@@ -36,16 +36,19 @@ function readStdinPaths() {
   return readFileSync(0, "utf8").split("\n").filter(Boolean);
 }
 
-/** The pinned test paths when any of `changed` matches a trigger, else none. */
+/** Select each suite once, even when several of its triggers changed. */
 export function pinsFor(changed, manifest = readPins()) {
-  const triggers = (path) =>
-    manifest.triggers.some((trigger) => (trigger.endsWith("/") ? path.startsWith(trigger) : path === trigger));
-  return changed.some(triggers) ? pinnedPaths(manifest) : [];
+  const matches = (trigger) =>
+    trigger.endsWith("/") ? changed.some((path) => path.startsWith(trigger)) : changed.includes(trigger);
+  const shared = manifest.triggers.some(matches);
+  const files = manifest.files.filter(({ triggers }) => triggers?.some(matches) ?? shared);
+  return pinnedPaths({ files });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const manifest = readPins();
-  const missing = [...pinnedPaths(manifest), ...manifest.triggers.filter((trigger) => !trigger.endsWith("/"))].filter(
+  const triggers = [...manifest.triggers, ...manifest.files.flatMap((pin) => pin.triggers ?? [])];
+  const missing = [...pinnedPaths(manifest), ...triggers.filter((trigger) => !trigger.endsWith("/"))].filter(
     (path) => !existsSync(join(ROOT, path)),
   );
   if (missing.length) {

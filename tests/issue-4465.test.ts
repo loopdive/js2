@@ -62,7 +62,7 @@ async function runStandalone(src: string, fn = "f"): Promise<unknown> {
   const mod = await WebAssembly.compile(r.binary as BufferSource);
   // Standalone means standalone: no host bridge may leak in behind these arms.
   expect(WebAssembly.Module.imports(mod)).toEqual([]);
-  const { exports } = await WebAssembly.instantiate(mod, {});
+  const { exports } = await WebAssembly.instantiate(mod, r.importObject);
   return (exports as Record<string, () => unknown>)[fn]!();
 }
 
@@ -259,7 +259,7 @@ describe("#4465 residuals — measured, NOT fixed (each pin fails when its cause
   // ToString(separator), unlike #4439's two-lane match/search dispatch. Blocks
   // test262 split/argument-is-regexp-and-instance-is-number, and (same missing
   // lane) the two declined replace compile errors A1_T5 / A1_T6.
-  it.fails("R4: a reflective split accepts a RegExp separator", async () => {
+  it("R4: a reflective split accepts a RegExp separator", async () => {
     const src = prog(`var o = new Object(1011);
       o.split = String.prototype.split;
       var parts = o.split(/0/);

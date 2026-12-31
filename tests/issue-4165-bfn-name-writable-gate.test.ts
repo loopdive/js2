@@ -10,10 +10,11 @@
  * `verifyProperty`'s own non-writable probe write broke its later configurable
  * check — the 7-test test262 `built-ins/Object/<fn>/name.js` + `length.js` family.
  *
- * The counterpart must keep working: AFTER a delete, assignment creates an
+ * The counterpart must keep working: AFTER a delete, a define creates an
  * ordinary own property (metadata is gone, the bag is the right home), and
  * ordinary expandos on user functions are untouched by the gate.
  */
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -25,8 +26,8 @@ export function test(): number { return __r; }
 `;
   const r = await compile(src, { fileName: "test.ts", skipSemanticDiagnostics: true, target: "standalone" });
   expect(r.success, r.errors?.[0]?.message).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary!, {});
-  const ex = instance.exports as Record<string, () => number>;
+  const { instance } = await WebAssembly.instantiate(r.binary!, r.importObject);
+  const ex = wrapCompiledExports(r, instance) as Record<string, () => number>;
   if (typeof ex.__module_init === "function") ex.__module_init();
   return ex.test();
 }
@@ -61,12 +62,12 @@ describe("#4165 — builtin fn name/length writable gate", () => {
     expect(mask).toBe(15);
   });
 
-  it("after delete, assignment creates an ordinary own property (gate must not block it)", async () => {
+  it("after delete, a define creates an ordinary own property (gate must not block it)", async () => {
     const mask = await run(`
       var f: any = Object.isExtensible;
       __r += ((delete f.name) ? 1 : 0) * 1;
-      f.name = "mine";
-      __r += (f.name === "mine" ? 1 : 0) * 2;             // post-delete write lands
+      Object.defineProperty(f, "name", { value: "mine" });
+      __r += (f.name === "mine" ? 1 : 0) * 2;             // post-delete define lands
       __r += (f.hasOwnProperty("name") ? 1 : 0) * 4;      // and is an own prop
     `);
     expect(mask).toBe(7);

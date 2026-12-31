@@ -1,0 +1,223 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9683, #10353) Literal reads from an ordinary table on the object, its prototype or a function.
+import {
+  i32Const as n,
+  i32Local,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  localSlotTable,
+  localTee as tee,
+  nullableRef,
+  objectAs,
+  objectIs,
+  recordGet,
+  eqz,
+  miss,
+  block,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import { guardOrdinaryObject } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
+import { advanceObjectPropertyProbe, searchByIdentity } from "../../../runtime/wasmgc/values/object-key-bodies.js";
+import { OBJECT_FIELD as O, PROP_ENTRY_FIELD as E } from "../../../runtime/wasmgc/values/object-layouts.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  PLAIN_MARKS,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { hintedPropertyCell, liveField, propertyCollision } from "./literal-field-tests.js";
+import { hashOf, PLACE, type WideLayout } from "./wide-record-layout.js";
+
+const and = { op: "i32.and" } as const;
+const [OBJECT, KEY] = [0, 1];
+
+export const tableLocals = (d: WideLayout) => ({
+  owner: { name: "tableOwner", type: nullableRef(d.object) },
+  map: { name: "map", type: nullableRef(d.propMap) },
+  mask: i32Local("mask"),
+  slot: i32Local("tableSlot"),
+  entry: { name: "entry", type: nullableRef(d.propEntry) },
+});
+export type TableLocals = Record<keyof ReturnType<typeof tableLocals>, number>;
+
+/** Leaves where the object in `owner` has no table. */
+const loadMap = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+  get(at.owner),
+  recordGet(d.object, O.props),
+  tee(at.map),
+  { op: "object.is_null" },
+  miss,
+];
+
+export const loadTable = (d: WideLayout, at: TableLocals): NeutralInstr[] => [
+  ...loadMap(d, at),
+  get(at.map),
+  { op: "sequence.length" },
+  n(1),
+  { op: "i32.sub" },
+  set(at.mask),
+];
+export const searchTable = (
+  d: WideLayout,
+  at: TableLocals,
+  hit: NeutralInstr[],
+  other?: NeutralInstr[],
+): NeutralInstr =>
+  searchByIdentity(
+    { ...at, entryType: d.propEntry, mapType: d.propMap },
+    [get(KEY), objectAs(d.hashedString)],
+    hit,
+    other,
+  );
+/** Leaves unless the entry's `asked` flags are the `wanted` ones. */
+export const flagsAre = (
+  d: WideLayout,
+  at: TableLocals,
+  asked: number,
+  wanted: number,
+  depth: number,
+): NeutralInstr[] => [
+  get(at.entry),
+  recordGet(d.propEntry, E.flags),
+  n(asked),
+  and,
+  n(wanted),
+  { op: "i32.ne" },
+  { op: "br_if", depth },
+];
+
+/** The block's end is the general operation: out of `hit`, the loop, its block and the block around them. */
+export const GENERAL = 3;
+
+/** An absent own key can use its last slot in the prototype. A hint miss proves nothing. */
+function inheritedData(d: WideLayout, at: TableLocals) {
+  return {
+    parent: at.owner,
+    probe: block([
+      ...guardOrdinaryObject({ objectType: d.object, stringWrapperType: d.stringWrapper }, at.owner, miss),
+      ...loadMap(d, at),
+      ...liveField(d, { map: at.map, cell: at.entry }, KEY),
+      { op: "return" },
+    ]),
+  };
+}
+
+const firstSlot = (at: TableLocals, hash: NeutralInstr[]): NeutralInstr[] => [...hash, get(at.mask), and];
+
+const dataRead = (d: WideLayout, at: TableLocals, leave = GENERAL): NeutralInstr[] => [
+  ...flagsAre(d, at, flags.accessor | flags.tombstone, 0, leave),
+  get(at.entry),
+  recordGet(d.propEntry, E.value),
+  { op: "return" },
+];
+
+function readEntry(d: WideLayout, at: TableLocals) {
+  return searchTable(d, at, dataRead(d, at));
+}
+
+/** An array counts its permanent length entry. Map and Set entries live outside the property table.
+ * Only method names reach this probe. A missed identity check alone cannot exclude equal string keys.
+ * After selecting the immediate prototype, leave to the original getter on every failed guard. */
+function collectionParent(d: WideLayout, at: TableLocals): NeutralInstr[] {
+  const field = (index: number) => [get(at.owner), recordGet(d.object, index)];
+  const brand = (mark: number): NeutralInstr[] => [...field(O.flags), n(mark), { op: "i32.eq" }];
+  const decline = { op: "br_if", depth: 1 } as const;
+  return [
+    ...brand(REALM_BRAND.array),
+    ifEmpty<NeutralInstr>(
+      [...field(O.count), n(1), { op: "i32.ne" }, decline],
+      [
+        ...field(O.count),
+        decline,
+        ...brand(REALM_BRAND.Map),
+        ...brand(REALM_BRAND.Set),
+        { op: "i32.or" },
+        eqz,
+        decline,
+      ],
+    ),
+    ...field(O.proto),
+    tee(at.owner),
+    { op: "object.is_null" },
+    miss,
+    ...guardOrdinaryObject(
+      { objectType: d.object, stringWrapperType: d.stringWrapper },
+      at.owner,
+      miss,
+      PLAIN_MARKS | flags.arrayExotic,
+    ),
+  ];
+}
+
+/** A wide record publishes its table only after retiring its shape. A miss can
+ * still be a live record, a collision or an accessor, so leave all inputs alone. */
+export function firstTableRead(d: WideLayout, place: number, method = false) {
+  const { at, locals } = localSlotTable(3, tableLocals(d));
+  const index = firstSlot(at, [get(place), recordGet(d.place, PLACE.hash)]);
+  const cell = { map: at.map, cell: at.entry };
+  const direct: NeutralInstr[] = [
+    ...loadTable(d, at),
+    // Check the descriptor once, after matching either of the first two buckets.
+    ...propertyCollision(d, cell, KEY, miss, [...index, tee(at.slot)]),
+    ifEmpty<NeutralInstr>([
+      ...advanceObjectPropertyProbe(at.slot, at.mask),
+      ...hintedPropertyCell(d, cell, KEY, { op: "br_if", depth: 1 }, [get(at.slot)]),
+    ]),
+    ...dataRead(d, at, 0),
+  ];
+  const probe: NeutralInstr[] = method
+    ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), readEntry(d, at)]
+    : direct;
+  const body = block([
+    get(OBJECT),
+    objectIs(d.object),
+    eqz,
+    miss,
+    get(OBJECT),
+    objectAs(d.object),
+    set(at.owner),
+    ...probe,
+  ]);
+  return { locals, body };
+}
+
+/** The two alternatives in the literal reader share the same scratch locals. */
+export function tableKeyRead(d: WideLayout, first: number) {
+  const { at, locals } = localSlotTable(first, tableLocals(d));
+  const root = d.records?.closure?.root;
+  const functionTable: NeutralInstr[] =
+    root === undefined
+      ? [{ op: "br", depth: 1 }]
+      : [
+          get(OBJECT),
+          objectIs(root),
+          eqz,
+          { op: "br_if", depth: 1 },
+          get(OBJECT),
+          objectAs(root),
+          recordGet(root, CLOSURE_BAG_FIELD_IDX),
+          objectIs(d.object),
+          eqz,
+          { op: "br_if", depth: 1 },
+          get(OBJECT),
+          objectAs(root),
+          recordGet(root, CLOSURE_BAG_FIELD_IDX),
+          objectAs(d.object),
+          set(at.owner),
+        ];
+  return {
+    locals,
+    inherited: inheritedData(d, at),
+    body: block([
+      get(OBJECT),
+      objectIs(d.object),
+      ifEmpty<NeutralInstr>([get(OBJECT), objectAs(d.object), set(at.owner)], functionTable),
+      ...loadTable(d, at),
+      ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
+      set(at.slot),
+      readEntry(d, at),
+    ]),
+  };
+}

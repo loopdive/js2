@@ -3,7 +3,7 @@ import { ts } from "../../ts-api.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
 import { neverCompletes } from "../control-flow/endless-loops.js";
 import { alwaysEndsIn } from "../control-flow/jumps.js";
-import { everyReturn, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
+import { everyReturn, someReturnedValue, statementsThroughReturn } from "../../shared/function-returns.js";
 
 /**
  * (#7106 S1b) Does control always leave `body` through a `return` / `throw`?
@@ -111,27 +111,4 @@ function breaksOut(node: ts.Node): boolean {
   if (ts.isBreakStatement(node)) return node.label === undefined;
   if (ts.isSwitchStatement(node) || ts.isIterationStatement(node, false)) return false;
   return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, breaksOut) === true;
-}
-
-/**
- * (#2857 static-method slice) True if a `super` keyword appears anywhere in the
- * subtree. A whole-subtree scan is deliberately conservative: a `super`
- * reference inside a nested function still binds to the enclosing method's home
- * object, so descending into nested boundaries never misses one. Used to keep a
- * `super`-using static method on the legacy path (its inheritance substrate is
- * the Phase E slice's job), while a plain static method is claimable even under
- * `extends`.
- */
-export function referencesSuper(node: ts.Node): boolean {
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (n.kind === ts.SyntaxKind.SuperKeyword) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(node);
-  return found;
 }

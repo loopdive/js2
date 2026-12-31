@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# #7537 — the verdict of an edition-scope measurement, shared by the IR queue
-# gate and the legacy lane's completed-edition check:
+# #7537 — the verdict of an edition-scope measurement, shared by the merge
+# queue's gate and the protected lane (#8864):
 #   1. report the run against its baseline;
 #   2. re-check, once, the rows the report would act on (every regression still
 #      in the run, and every watched compile_timeout that repeated, under a
@@ -13,8 +13,7 @@
 #
 # Writes <out-dir>/edition-report.{json,md} and <out-dir>/timeout-watch.json.
 # Exit: the final report's (0 ok · 3 regression · other = crash). The caller's
-# environment must be the shard's (target, oracle mode, eval engine,
-# proposals): only the pool size, the path list and, for watched rows, the
+# environment must be the shard's (target, oracle mode, proposals): only the pool size, the path list and, for watched rows, the
 # compile timeout differ in the re-check.
 set -euo pipefail
 

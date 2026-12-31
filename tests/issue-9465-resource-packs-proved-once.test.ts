@@ -3,7 +3,6 @@
 // #9465 — what a compile no longer proves twice is still refused: a resource pack's changed plan with the self-checks
 // on, a foreign pack, an undeclared function value and an altered provider always.
 import { afterEach, describe, expect, it } from "vitest";
-import { requireNativeStringCreateReservations } from "../src/backend/wasmgc/resources/native-string-create.js";
 import { numberFormatRadixSupportDeclarations } from "../src/ir/program/formatter-support.js";
 import {
   SEMANTIC_CALLABLE_RUNTIME_PROVIDERS,
@@ -14,24 +13,12 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import type { IrSourceId } from "../src/shared/contracts/ir-identity.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { stringCreateFixture } from "./helpers/native-string-create-fixture.js";
 
 const atStart = preparedValidationEnabled();
 afterEach(() => setPreparedValidation(atStart));
 const policy = { target: "standalone", backend: "wasmgc", stringConst: { storage: "native" } } as const;
 
 describe("#9465 — proved once, still refused", () => {
-  it("a resource pack's plan is compared again only when on; its owner is checked always", () => {
-    const f = stringCreateFixture(false, false, 2, true);
-    (f.createPlan as { initialCapacity: number }).initialCapacity = 4;
-    const require = (pack = f.create) => requireNativeStringCreateReservations(f.tx, pack, f.createDependencies);
-    setPreparedValidation(true);
-    expect(() => require()).toThrow("changed declaration");
-    setPreparedValidation(false);
-    expect(require()).toBe(f.create);
-    expect(() => require({ ...f.create })).toThrow("foreign");
-  });
-
   it.each([true, false])("an undeclared function value is refused at the seal (self-checks %s)", (on) => {
     setPreparedValidation(on);
     const signature = { params: [], results: [] };

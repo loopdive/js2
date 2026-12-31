@@ -5,6 +5,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { copyRegExp, initializeRegExp } from "./dynamic-regexp-construction.js";
 import { namedKey, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { isRealmRegExp } from "./is-regexp.js";
 import { requireRegExp } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -14,7 +15,8 @@ const METHOD = "RegExp.prototype.compile";
 
 /**
  * The initialized RegExp is a new one, whose matcher the receiver takes when nothing can throw any more but the write
- * of `lastIndex`.
+ * of `lastIndex`. (#9735) A receiver made for a subclass or by another realm is refused, as one without
+ * [[LegacyFeaturesEnabled]] (the legacy RegExp features proposal, which engines ship).
  */
 export function regexpCompile(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
@@ -56,5 +58,9 @@ export function regexpCompile(b: ObjectStaticBuilders, call: BuiltinCall, result
       carried(adopted, r),
     ];
   };
-  return requireRegExp(b, instr, receiver, recompile, incompatible("requires a RegExp receiver"), result);
+  const recompiles = b.fresh();
+  return [
+    ...isRealmRegExp(b, instr, receiver, recompiles, "js.object.regexp-recompiles"),
+    b.branch(recompiles, recompile, incompatible("requires a RegExp that the realm's RegExp made"), result, CARRIER),
+  ];
 }

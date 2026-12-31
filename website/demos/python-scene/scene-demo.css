@@ -1,0 +1,36 @@
+@import "./scene-view.css";
+@import "../../public/shared/code-editor.css";
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  height: clamp(420px, 68vh, 860px);
+  margin-top: 16px;
+}
+scene-view {
+  border: 1px solid var(--line);
+}
+.stage + .error {
+  margin-top: 16px;
+}
+.status {
+  min-height: 20px;
+  margin-top: 12px;
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+}
+.edits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+@media (max-width: 900px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 380px 380px;
+    height: auto;
+  }
+}

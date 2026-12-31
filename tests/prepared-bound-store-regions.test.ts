@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 import { compileFixture, scanner } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
@@ -67,6 +68,9 @@ function probe(row) {
 }
 function read(value) { return value.tag; }
 read(new Number(1)); read(new Boolean(false)); read(new String("s"));
+// Regions of stores are for programs with compact records; those with wide records write fields another way (#9685).
+function Small() { this.a = 1; this.b = 2; this.c = 3; this.d = 4; }
+new Small();
 ${Array.from({ length: 130 }, (_, i) => `methods.slot${i} = ${i};`).join("\n")}
 `;
 
@@ -83,7 +87,7 @@ it("combines the own copy and pair only across a benign false field, preserving 
   try {
     const result = await compileFixture(program + checks.join("\n"), driver);
     if (!result.success) throw new Error(JSON.stringify(result.errors));
-    const mod = structuredClone(spy.mock.calls.at(-1)![0]);
+    const mod = structuredClone(lastEmitted(spy)!);
     const fn = mod.functions.find((fn) => fn.locals.some((local) => local.name === "storeCursor"));
     if (!fn) throw new Error("Missing guarded store region");
     const descriptor = fn.locals.find((local) => local.name === "storeCell")?.type;

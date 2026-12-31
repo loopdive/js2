@@ -3,13 +3,14 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import type { WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 const mutations = [
   "compact numeric data",
@@ -181,7 +182,7 @@ async function checkRows(subject: string, cases: readonly string[], compact: boo
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
     const binary = new WebAssembly.Module(result.binary as BufferSource);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
-    const captured = spy.mock.calls.at(-1)?.[0];
+    const captured = lastEmitted(spy);
     if (!captured) throw new Error("Missing Wasm emission");
 
     const observed = instrument(captured, compact);

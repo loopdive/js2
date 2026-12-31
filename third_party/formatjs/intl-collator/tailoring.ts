@@ -18,8 +18,14 @@ type Reset = readonly ['reset', string, (1 | 2 | 3)?]
 type Relation = readonly ['relation', string, string, string?, string?]
 /** The rules of a collation of a language, as LDML has them. */
 export type Rules = readonly PackedRule[]
-/** The collations of the languages that the program has, by the language and the name of the collation. */
-export const collationRules: Record<string, Record<string, () => Rules>> = {__proto__: null} as never
+/** The collations of the locales that the program has, by the locale's tag and the name of the collation. */
+export const collationRules: Record<string, Record<string, Rules>> = {__proto__: null} as never
+
+/** The data of a locale with `tags`, whose `rules` go where the tailoring finds them. */
+export function takeRules<Data extends {rules?: Record<string, Rules>}>(tags: readonly string[], data: Data): Data {
+  if (data.rules) for (let index = 0; index < tags.length; index++) collationRules[tags[index]] = data.rules
+  return data
+}
 
 const COLLATION_EXTENSION = '-u-co-'
 const REORDERING_STRIDE = 0x100000000 * PRIMARY_SCALE
@@ -337,7 +343,7 @@ function applyTailoring(
   const key = locale + '|' + collation
   if (apply(setHas, active, [key])) return
   apply(setAdd, active, [key])
-  const rules = ownValue(ownValue(collationRules, locale) ?? {}, collation)?.() ?? []
+  const rules = ownValue(ownValue(collationRules, locale) ?? {}, collation) ?? []
   let reset: Reset | undefined
   let relations: Relation[] = []
 

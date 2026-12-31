@@ -10,7 +10,10 @@ export const HOST_RANDOM = "js.object.host-random";
 /** The IR path lowers a call of this name as {@link HOST_RANDOM}. */
 export const RANDOM_CALL = `${VALUE_BRIDGE_PREFIX}random_bits`;
 
-/** The capability `randomness@1` as an embedder provides it: the signature of {@link HOST_RANDOM}. */
+/**
+ * The capability `randomness@1` as an embedder provides it: the signature of {@link HOST_RANDOM}. It may not call the
+ * program: on linear memory its objects could move (#9441).
+ */
 export const EMBEDDER_RANDOM = {
   capabilityId: "randomness",
   providerId: "embedder",

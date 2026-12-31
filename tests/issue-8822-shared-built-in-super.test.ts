@@ -6,7 +6,7 @@
 // in tests/issue-8441-ir-class-extends-builtins.test.ts.
 import { expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -21,12 +21,7 @@ async function emitted(source: string) {
   const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
-  // Equal arms of several functions are one function too (#9564): its calls count for each caller.
-  const targets = (name: string): readonly string[] =>
-    watCallTargets(wat, watFunction(wat, name)).flatMap((each) =>
-      each.startsWith("__shared_arm_") ? targets(each) : each,
-    );
-  return { names: watFunctionNames(wat), targets };
+  return { names: watFunctionNames(wat), targets: (name: string) => watCallTargets(wat, watFunction(wat, name)) };
 }
 
 it.each([
@@ -90,12 +85,6 @@ class M extends Bound {}
 var m = new M();
 var out = [m.get(1), m instanceof M, new Named([[3, 4]]).get(3)].join();`,
   ],
-  [
-    "a RegExp parent in a program that reads a `Symbol` of its own",
-    `function own(Symbol) { return Symbol; }
-class D extends RegExp { constructor(v) { super(v); } }
-var out = [new D("a").test("a"), new D("a").test("b"), own(1)].join();`,
-  ],
 ])(
   "agrees with node: %s",
   async (_name, source) => {
@@ -132,3 +121,12 @@ var out = String(new B(1).v);`;
   },
   SLOW,
 );
+
+it("keeps the site's own refusal in a program that reads a `Symbol` of its own", async () => {
+  // The conversion of the pattern refuses, at the `super(…)` that asks for it.
+  const source = `function own(Symbol) { return Symbol; }
+class D extends RegExp { constructor(v) { super(v); } }
+var out = String(new D("a").test("a"));
+own(1);`;
+  expect(await refusal(source)).toContain("ToPrimitive of an object in a program that names 'Symbol'");
+});

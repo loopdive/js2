@@ -6,6 +6,7 @@ import type {
   GlobalReservation,
   FunctionReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   createStringDataType,
@@ -447,6 +448,15 @@ export function nativeStringLiteralInstrs(
       ? { op: "global.get", index: tx.physicalIndex(token.global) }
       : { op: "call", funcIdx: token.function.handle },
   ];
+}
+
+/** The functions that build the oversized texts of `pack`, with the texts. */
+export function oversizedNativeTexts(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringLiteralReservations,
+): readonly { readonly make: FuncHandle; readonly text: string }[] {
+  const { functions } = authenticateLiteralOwner(tx, pack);
+  return functions.map(({ token, chunks }) => ({ make: token.handle, text: chunks.join("") }));
 }
 
 /** Attest actual canonical fills through this owner's existing ledger, not a body-name heuristic. */

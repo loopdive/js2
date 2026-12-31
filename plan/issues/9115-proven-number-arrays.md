@@ -130,3 +130,9 @@ needs range facts, not a small change.
   calls run (#9045) counted as a flow of a dynamic value into `Node`. The result of such a method has the type of the
   facts, so the comment says nothing about it. A type that TypeScript itself reads is still checked. Test in
   `tests/issue-9045-sealed-calls.test.ts`.
+
+## A function that hides a number (2026-12-26)
+
+`hoistedVarStorage` looked the name up from the body and passed over a function there with the name of a `var` around it, whose number type the
+cell then had: an invalid module for `var n = 5; … (function () { function n() {} … })()`. Only a `var` of the body itself counts now. Found by
+random programs. Test in `tests/issue-9115-array-surroundings.test.ts`.

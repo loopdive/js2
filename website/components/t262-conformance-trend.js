@@ -15,11 +15,11 @@
  * The last scope (all of test262, #9306) has a line of its own: it starts at
  * the first run that measured staging and Intl, so no line mixes two totals.
  *
- * The main series is the backend the page shows (WasmGC or linear memory, see
- * t262-view-state.js): the thick white line with the gradient fill, the point
- * dots and the peak label. Three lanes are drawn behind it, without a link,
+ * The main series is the backend the page shows (WasmGC, linear memory
+ * or native, see t262-view-state.js): the thick white line with the gradient fill, the point
+ * dots and the peak label. The other lanes are drawn behind it, without a link,
  * because no view shows them in detail (#9212):
- *   - the other backend, a long-dashed line;
+ *   - the two other backends, dashed lines;
  *   - direct codegen, the older compiler path;
  *   - the JS host, retired on 2026-10-12 (#6979 S7-e). It ends there.
  * A lane is never substituted for another — a host curve under another label is
@@ -51,7 +51,7 @@ const BACKGROUND_LABEL = {
 };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
-// still published (scripts/preserve-frozen-host-baseline.mjs), but no run
+// still published, but no run
 // after this date measured it, so the background series stops here instead of
 // being carried forward to "now" as if it were still being measured.
 export const T262_HOST_LANE_RETIRED_AT = new Date("2026-10-12T23:59:59Z");
@@ -376,6 +376,11 @@ class T262ConformanceTrend extends HTMLElement {
           border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.75);
         }
+        .item[data-lane="thirdBackend"] .swatch {
+          border-top-width: 1.5px;
+          border-top-style: dashed;
+          border-top-color: rgba(255, 255, 255, 0.6);
+        }
         .item[data-lane="direct"] .swatch {
           border-top-width: 1.5px;
           border-top-style: dotted;
@@ -394,7 +399,7 @@ class T262ConformanceTrend extends HTMLElement {
       <trend-chart class="chart" mode="step" x-key="time"></trend-chart>
       <div class="empty" hidden>No measurement is available yet.</div>
       <div class="legend">
-        ${["selected", "otherBackend", "direct", "host"]
+        ${["selected", "otherBackend", "thirdBackend", "direct", "host"]
           .map(
             (lane) =>
               `<span class="item" data-lane="${lane}"><span class="swatch"></span><span class="label"></span><span class="note"></span></span>`,
@@ -424,7 +429,7 @@ class T262ConformanceTrend extends HTMLElement {
     // One document shows one backend: the switch loads a new page.
     const { BACKENDS, DIRECT, read } = globalThis.t262ViewState;
     const selected = read().backend;
-    const other = Object.keys(BACKENDS).find((backend) => backend !== selected);
+    const [second, third] = Object.keys(BACKENDS).filter((backend) => backend !== selected);
     const extractFor = (runs) =>
       isAllScope
         ? t262AllTestsExtract
@@ -445,9 +450,10 @@ class T262ConformanceTrend extends HTMLElement {
       loadLane(files.standalone, backend, BACKENDS[backend].label, (runs, extract) =>
         t262BackendHistory(runs, extract, scope, backend),
       );
-    const [selectedLane, otherBackend, direct, host] = await Promise.all([
+    const [selectedLane, otherBackend, thirdBackend, direct, host] = await Promise.all([
       loadBackend(selected),
-      loadBackend(other),
+      loadBackend(second),
+      loadBackend(third),
       loadLane(files.standalone, DIRECT, BACKGROUND_LABEL.direct, (runs, extract) =>
         t262BuildHistoryPoints(runs, extract, FROM_FIRST_RUN),
       ),
@@ -457,7 +463,7 @@ class T262ConformanceTrend extends HTMLElement {
     ]);
     if (token !== this._renderToken) return;
 
-    const lanes = { selected: selectedLane, otherBackend, direct, host };
+    const lanes = { selected: selectedLane, otherBackend, thirdBackend, direct, host };
     const points = t262MergeConformanceLanes(
       Object.fromEntries(Object.entries(lanes).map(([lane, { points }]) => [lane, points])),
       { endsAt: { host: T262_HOST_LANE_RETIRED_AT } },
@@ -492,6 +498,7 @@ class T262ConformanceTrend extends HTMLElement {
     const series = [
       { key: "selected", color: "#ffffff", fill: true },
       { key: "otherBackend", color: "#ffffff", lineWidth: 2, lineOpacity: 0.75, dasharray: "8 4" },
+      { key: "thirdBackend", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.6, dasharray: "12 3 2 3" },
       { key: "direct", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "2 3" },
       { key: "host", color: "#ffffff", lineWidth: 1, lineOpacity: 0.5, dasharray: "3 3", background: true },
     ];

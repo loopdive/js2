@@ -7,6 +7,8 @@ import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 
 const empty = { kind: "empty" } as const;
+/** How far behind the slot of its hash a key may sit before the proof gives up. */
+const LAST_OFFSET = 8;
 
 export interface HashedProbeLocals {
   readonly entry: number;
@@ -17,62 +19,59 @@ export interface HashedProbeLocals {
   readonly probe: number;
 }
 
-/** A null slot proves absence after a bounded run of unequal known hashes. An uncertain slot takes the full lookup. */
-export function proveHashedOwnAbsence(
-  d: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "mapTypeIdx" | "hashedStringType">,
-  { entry, map, hash, occupiedKey, occupiedHash, probe }: HashedProbeLocals,
-  uncertainDepth: number,
-  lastOffset = 8,
-): NeutralInstr {
-  const { hashedStringType } = d;
-  const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
-  const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
-  const load = (index: NeutralInstr[]): NeutralInstr[] => [
+/** Leaves to `depth` unless the key of `entry` is surely another text than the one with `hash`: both know their hashes. */
+export const unequalKeyHash = (
+  { entryTypeIdx, hashedStringType }: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "hashedStringType">,
+  {
+    entry,
+    hash,
+    occupiedKey,
+    occupiedHash,
+  }: Pick<HashedProbeLocals, "entry" | "hash" | "occupiedKey" | "occupiedHash">,
+  depth: number,
+): NeutralInstr[] => {
+  const uncertain: PlainInstr = { op: "br_if", depth };
+  return [
+    ...entryField({ entryTypeIdx }, entry, PROP_ENTRY_FIELD.key),
+    { op: "local.tee", index: occupiedKey },
+    { op: "object.is", type: hashedStringType },
+    { op: "i32.eqz" },
+    uncertain,
+    get(occupiedKey),
+    { op: "object.as", type: hashedStringType },
+    { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
+    { op: "local.tee", index: occupiedHash },
+    { op: "i32.eqz" },
+    uncertain,
+    get(hash),
+    get(occupiedHash),
+    { op: "i32.eq" },
+    uncertain,
+  ];
+};
+
+/** Read the current slot for a full hash or a subsequent linear probe. */
+export function hashedBucket(mapType: number, map: number, probe: number): NeutralInstr[] {
+  return [
     get(map),
-    ...index,
+    get(probe),
     get(map),
     { op: "sequence.length" },
     n(1),
     { op: "i32.sub" },
     { op: "i32.and" },
-    { op: "sequence.get", type: d.mapTypeIdx },
-    localTee(entry),
-    { op: "object.is_null" },
+    { op: "sequence.get", type: mapType },
   ];
-  const unequalHash = (depth: number): NeutralInstr[] => [
-    ...entryField(d, entry, PROP_ENTRY_FIELD.key),
-    localTee(occupiedKey),
-    { op: "object.is", type: hashedStringType },
-    { op: "i32.eqz" },
-    uncertain(depth),
-    get(occupiedKey),
-    { op: "object.as", type: hashedStringType },
-    { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
-    localTee(occupiedHash),
-    { op: "i32.eqz" },
-    uncertain(depth),
-    get(hash),
-    get(occupiedHash),
-    { op: "i32.eq" },
-    uncertain(depth),
-  ];
-  if (lastOffset === 1) {
-    // The caller starts at the key hash. With no loop label, a miss is one
-    // level closer. A second occupied slot is always uncertain.
-    const miss = uncertainDepth - 1;
-    return {
-      op: "block",
-      blockType: empty,
-      body: [
-        ...load([get(probe)]),
-        { op: "br_if", depth: 0 },
-        ...unequalHash(miss),
-        ...load([get(probe), n(1), { op: "i32.add" }, localTee(probe)]),
-        { op: "i32.eqz" },
-        uncertain(miss),
-      ],
-    };
-  }
+}
+
+/** A null slot proves absence after a bounded run of unequal known hashes. An uncertain slot takes the full lookup. */
+export function proveHashedOwnAbsence(
+  d: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "mapTypeIdx" | "hashedStringType">,
+  { entry, map, hash, occupiedKey, occupiedHash, probe }: HashedProbeLocals,
+  uncertainDepth: number,
+): NeutralInstr {
+  const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
+  const uncertain: PlainInstr = { op: "br_if", depth: uncertainDepth };
   return {
     op: "block",
     blockType: empty,
@@ -81,15 +80,17 @@ export function proveHashedOwnAbsence(
         op: "loop",
         blockType: empty,
         body: [
-          ...load([get(probe)]),
+          ...hashedBucket(d.mapTypeIdx, map, probe),
+          localTee(entry),
+          { op: "object.is_null" },
           { op: "br_if", depth: 1 },
           get(probe),
           get(hash),
-          n(lastOffset),
+          n(LAST_OFFSET),
           { op: "i32.add" },
           { op: "i32.eq" },
-          uncertain(uncertainDepth),
-          ...unequalHash(uncertainDepth),
+          uncertain,
+          ...unequalKeyHash(d, { entry, hash, occupiedKey, occupiedHash }, uncertainDepth),
           get(probe),
           n(1),
           { op: "i32.add" },

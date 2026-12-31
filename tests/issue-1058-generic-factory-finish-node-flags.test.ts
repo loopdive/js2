@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compileMulti, wrapExports } from "../src/index.js";
 
 const SOURCES = {
@@ -185,19 +184,19 @@ const SOURCES = {
 } as const;
 
 describe("#1058 generic factory and finishNode flag carrier", () => {
-  // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
-  it.fails("preserves physical flags through an open generic identity boundary", async () => {
+  it("preserves physical flags through an open generic identity boundary", async () => {
     const result = await compileMulti(SOURCES, "./src/compiler/entry.ts", {
       target: "standalone",
       platform: "node",
       skipSemanticDiagnostics: true,
-      experimentalIR: false,
       emitWat: true,
     });
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    const finishNodeWat = result.wat.match(/\(func \$finishNode\b[\s\S]*?(?=\n {2}\(func |\n {2}\(export |\n\))/)?.[0];
+    const finishNodeWat = result.wat.match(
+      /\(func \$finishNode__body_0\b[\s\S]*?(?=\n {2}\(func |\n {2}\(export |\n\))/,
+    )?.[0];
     expect(finishNodeWat).toContain("ref.test (ref");
     expect(finishNodeWat).toContain("struct.set");
     const imports = result.importObject ?? {};

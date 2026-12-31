@@ -2,8 +2,8 @@
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { copied } from "../../../wasm/model/instruction-builders.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
 import { asEq } from "./emit-idioms.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
@@ -80,139 +80,6 @@ export function buildClosureFuncrefExtraction(
     });
   }
   return out;
-}
-
-export function buildClosureArityProbe(
-  layout: ClosureInvocationLayout,
-  entries: readonly ClosureInvocationArityEntry[],
-  valueLocal: number,
-  anyLocal: number,
-  funcLocal: number,
-): NeutralInstr[] | undefined {
-  if (entries.length === 0) return undefined;
-  // (#3673) Root fast path: every closure struct in the wrapper hierarchy
-  // carries its declared arity as field CLOSURE_ARITY_FIELD_IDX, so ONE
-  // `ref.test <root>` + `struct.get` answers the probe — the per-func-type
-  // `ref.test` chain (90 arms on compiled acorn) survives only for closure
-  // shapes OUTSIDE the hierarchy (e.g. fnctor ctor closures).
-  const rootIdx = layout.rootTypeIdx;
-  const isRootDescendant = (typeIdx: number): boolean => {
-    if (rootIdx === undefined) return false;
-    let cur: number | undefined = typeIdx;
-    let guard = 0;
-    while (cur !== undefined && cur >= 0 && guard++ < 64) {
-      if (cur === rootIdx) return true;
-      const t: { kind: string; superTypeIdx?: number } | undefined = layout.types[cur];
-      cur = t && t.kind === "struct" ? t.superTypeIdx : undefined;
-    }
-    return false;
-  };
-  const ladderEntries = entries.filter((e) => !isRootDescendant(e.selfTypeIdx));
-  // Nested if/else so exactly ONE arm wins (the export twin uses early `return`,
-  // which is unavailable mid-body).
-  let chain: NeutralInstr[] = [{ op: "i32.const", value: -1 }];
-  for (let i = ladderEntries.length - 1; i >= 0; i--) {
-    chain = [
-      { op: "local.get", index: funcLocal },
-      { op: "object.is", type: ladderEntries[i]!.funcTypeIdx },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [{ op: "i32.const", value: ladderEntries[i]!.closureArity }],
-        else: chain,
-      },
-    ];
-  }
-  const slowPath: NeutralInstr[] = [
-    { op: "function.null" },
-    { op: "local.set", index: funcLocal },
-    ...buildClosureFuncrefExtraction(layout, ladderEntries, anyLocal, funcLocal),
-    ...chain,
-  ];
-  if (rootIdx === undefined) {
-    return [
-      { op: "local.get", index: valueLocal },
-      { op: "value.to_object" },
-      { op: "local.set", index: anyLocal },
-      ...slowPath,
-    ];
-  }
-  return [
-    { op: "local.get", index: valueLocal },
-    { op: "value.to_object" },
-    { op: "local.tee", index: anyLocal },
-    { op: "object.is", type: rootIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: anyLocal },
-        { op: "object.as", type: rootIdx },
-        { op: "record.get", type: rootIdx, field: CLOSURE_ARITY_FIELD_IDX },
-      ],
-      else: slowPath,
-    },
-  ];
-}
-
-/** The actual legacy export body, shared by ledger-owned native invocation. */
-export function buildClosureArityBody(
-  layout: ClosureInvocationLayout,
-  entries: readonly ClosureInvocationArityEntry[],
-): NeutralInstr[] {
-  // Locals: 0 = value externref (param), 1 = anyref, 2 = funcref.
-  const anyLocal = 1;
-  const funcLocal = 2;
-  // (#3673) Root fast path — mirror of buildClosureArityProbe: one
-  // struct.get on the wrapper root answers every in-hierarchy closure; the
-  // per-func-type chain survives only for shapes outside the hierarchy.
-  const rootIdxForExport = layout.rootTypeIdx;
-  const isRootDescendantExport = (typeIdx: number): boolean => {
-    if (rootIdxForExport === undefined) return false;
-    let cur: number | undefined = typeIdx;
-    let guard = 0;
-    while (cur !== undefined && cur >= 0 && guard++ < 64) {
-      if (cur === rootIdxForExport) return true;
-      const t: { kind: string; superTypeIdx?: number } | undefined = layout.types[cur];
-      cur = t && t.kind === "struct" ? t.superTypeIdx : undefined;
-    }
-    return false;
-  };
-  const ladderEntriesExport = entries.filter((e) => !isRootDescendantExport(e.selfTypeIdx));
-  const body: NeutralInstr[] = [
-    { op: "local.get", index: 0 },
-    { op: "value.to_object" },
-    { op: "local.set", index: anyLocal },
-  ];
-  if (rootIdxForExport !== undefined) {
-    body.push(
-      { op: "local.get", index: anyLocal },
-      { op: "object.is", type: rootIdxForExport },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: anyLocal },
-          { op: "object.as", type: rootIdxForExport },
-          { op: "record.get", type: rootIdxForExport, field: CLOSURE_ARITY_FIELD_IDX },
-          { op: "return" },
-        ],
-      },
-    );
-  }
-  body.push(...buildClosureFuncrefExtraction(layout, ladderEntriesExport, anyLocal, funcLocal));
-  for (const entry of ladderEntriesExport) {
-    body.push({ op: "local.get", index: funcLocal });
-    body.push({ op: "object.is", type: entry.funcTypeIdx });
-    body.push({
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "i32.const", value: entry.closureArity }, { op: "return" }],
-    });
-  }
-  body.push({ op: "i32.const", value: -1 });
-
-  return body;
 }
 
 export interface ClosureArgumentState {
@@ -437,38 +304,6 @@ export function buildTakeNewTargetBody(state: NewTargetState): NeutralInstr[] {
   ];
 }
 
-export function orderClosureDispatchEntries<T extends { funcTypeIdx: number; rest?: unknown }>(
-  types: readonly TypeDef[],
-  entries: T[],
-): T[] {
-  const breadth = (type: ValType | undefined): number =>
-    type?.kind === "externref" || type?.kind === "anyref" ? 1 : 0;
-  const score = (entry: T) => {
-    const def = types[entry.funcTypeIdx];
-    if (!def || def.kind !== "func") return { params: 0, results: 0 };
-    // Skip the lifted self parameter. Host dispatch only converts user args.
-    const params = def.params.slice(1).reduce((sum, type) => sum + breadth(type), 0);
-    const results = def.results.reduce((sum, type) => sum + breadth(type), 0);
-    return { params, results };
-  };
-  const ordered = entries
-    .map((entry, index) => ({ entry, index, score: score(entry) }))
-    .sort((a, b) => {
-      // Shape-qualified rest entries must win over a same-signature ordinary
-      // vec entry.  The stable index tie-break preserves deterministic output.
-      const restOrder = Number(Boolean(b.entry.rest)) - Number(Boolean(a.entry.rest));
-      if (restOrder !== 0) return restOrder;
-      // Function-parameter contravariance: broad host-facing parameters first.
-      if (a.score.params !== b.score.params) return b.score.params - a.score.params;
-      // Function-result covariance: concrete results first, broad externref
-      // results last, so a broad result arm cannot claim a narrower closure.
-      if (a.score.results !== b.score.results) return a.score.results - b.score.results;
-      return a.index - b.index;
-    })
-    .map(({ entry }) => entry);
-  return ordered;
-}
-
 /** Shared executable call core; conversion and state inputs are explicit operand sequences. */
 export function buildClosureMethodCallBody(
   entry: Pick<ClosureInvocationArityEntry, "selfTypeIdx" | "funcTypeIdx">,
@@ -478,10 +313,10 @@ export function buildClosureMethodCallBody(
   argumentInstrs: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return [
-    ...structuredClone([...setupInstrs]),
+    ...copied(setupInstrs),
     { op: "local.get", index: anyLocal },
     { op: "object.as", type: entry.selfTypeIdx },
-    ...structuredClone([...argumentInstrs]),
+    ...copied(argumentInstrs),
     { op: "local.get", index: funcLocal },
     { op: "object.as", type: entry.funcTypeIdx },
     { op: "function.call", type: entry.funcTypeIdx },

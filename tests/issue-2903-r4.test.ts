@@ -33,7 +33,7 @@
 // reads on the dynamic substrate needs a per-signedness carrier type (deferred).
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, wrapCompiledExports } from "../src/index.js";
 
 async function compileStandalone(source: string) {
   const result = await compile(source, {
@@ -52,8 +52,8 @@ function importNames(result: { imports?: { name: string }[] }): string[] {
 async function runStandalone(source: string): Promise<number> {
   const result = await compileStandalone(source);
   expect(importNames(result)).toEqual([]); // host-free: no __make_callback
-  const { instance } = await WebAssembly.instantiate(result.binary!, {}); // zero imports
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary!, result.importObject); // zero imports
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 describe("#2903 R4 — standalone TypedArray scalar callback HOFs are native + host-free", () => {
@@ -153,15 +153,11 @@ describe("#2903 R4 — standalone TypedArray scalar callback HOFs are native + h
     ).toBe(1);
   });
 
-  it("SIGNEDNESS BOUNDARY: negative Int8 elements read unsigned (documented, was a leak before)", async () => {
-    // `-5` stored as packed i8 reads back as 251 (unsigned bit-pattern), so the
-    // `x < 0` predicate never matches → undefined. On main this module leaked
-    // `env.__make_callback` and failed to instantiate, so this is not a
-    // regression — it is a host-free (if signedness-lossy) improvement.
+  it("finds a negative element of an Int8Array", async () => {
     expect(
       await runStandalone(
         `export function test(): number { const a = new Int8Array([-5, 10, -20]); const r = a.find((x: number) => x < 0); return r === undefined ? 1 : 0; }`,
       ),
-    ).toBe(1);
+    ).toBe(0);
   });
 });

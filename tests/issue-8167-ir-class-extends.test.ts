@@ -169,26 +169,17 @@ it(
   SLOW,
 );
 
-// The ordinary pipeline's derived constructor keeps its legacy `_init` ABI: its unit takes no derived frame, so it
-// still emits through the IR (the merge queue's hybrid floor; website/playground/examples/js/classes.ts).
 it(
-  "keeps the ordinary pipeline's derived constructor on the IR",
+  "a derived constructor and its method answer in a TypeScript module",
   async () => {
     const source = `class A { #n: string; constructor(n: string) { this.#n = n; } speak(): string { return this.#n; } }
 class D extends A { #b: string; constructor(n: string, b: string) { super(n); this.#b = b; }
   speak(): string { return super.speak() + this.#b; } }
 export function test(): number { return new D("a", "b").speak().length; }`;
-    const result = await compile(source, { target: "standalone", trackIrOutcomes: true });
+    const result = await compile(source, { target: "standalone" });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports as { test(): number }).test()).toBe(2);
-    for (const unit of ["D_new", "D_speak"])
-      expect(
-        result.irOutcomes?.find((outcome) => outcome.displayName === unit),
-        unit,
-      ).toMatchObject({
-        kind: "emitted",
-      });
   },
   SLOW,
 );

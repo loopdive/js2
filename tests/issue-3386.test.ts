@@ -230,16 +230,14 @@ describe("#3386 — sync-generator pattern params (standalone, host-free)", () =
     expect((instance.exports as { test(): number }).test()).toBe(42);
   });
 
-  it("GENERATOR-valued element default is still NOT admitted (refuses in standalone)", async () => {
-    // (#3952) The half of #3386's exclusion that survived measurement: admitting
-    // a `function*` default makes the object-literal lane trap at runtime. A loud
-    // host_import_leak compile_error is the correct outcome, not a native
-    // miscompile.
+  it("a generator function is an element default as well", async () => {
     const result = await compile(
       `function* f([g = function* () { yield 1; }]: unknown[]) { yield 1; }
        export function test(): number { return f([]).next().value as number; }`,
       { fileName: "test.ts", target: "standalone" },
     );
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    expect((instance.exports as { test(): number }).test()).toBe(1);
   });
 });

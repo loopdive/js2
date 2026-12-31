@@ -11,8 +11,8 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
-import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { DETACHED_BUFFER_MESSAGE, IMMUTABLE_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
+import { MEMBER_ACCESS_ARM, type CarrierKind, holdsFamily, madeObjectKinds } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -26,10 +26,20 @@ import {
   typeError,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
-import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { forEachArgument, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { convertingSet, createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  booleanOf,
+  carried,
+  difference,
+  numberConst,
+  statementIf,
+  sum,
+} from "./dynamic-value-types.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
 
 /**
@@ -177,9 +187,24 @@ export type ReceiverCheck = (
 export const requireTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
   requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
 
-/** ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds. */
-export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
-  requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
+/** (#9725) The methods, and the functions of Atomics, that validate the TypedArray they are given for write access. */
+const WRITING_METHODS: ReadonlySet<string> = new Set([
+  ...["copyWithin", "fill", "reverse", "sort", "setFromBase64", "setFromHex"],
+  ...["add", "and", "compareExchange", "exchange", "or", "store", "sub", "xor"],
+]);
+
+/**
+ * ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds,
+ * (#9725) or immutable for a method that writes.
+ */
+export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) => {
+  const valid: Arm = (r) => [
+    ...requireInBounds(b, call.receiver),
+    ...requireWriteAccess(b, call.receiver, method),
+    ...whole(r),
+  ];
+  return requireTypedArray(b, call, method, valid, result);
+};
 
 /**
  * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. (#8098) map
@@ -210,6 +235,32 @@ export function requireInBounds(b: ObjectStaticBuilders, object: IrValueId): IrI
     statementIf(outOfBounds, typeError({ ...b, carrier: CARRIER }, DETACHED_BUFFER_MESSAGE)),
   ];
 }
+
+/** (#9725) The TypeError where the buffer `object`, or the one that the view `object` is on, is immutable. */
+export function requireMutable(b: ObjectStaticBuilders, object: IrValueId): IrInstr[] {
+  if (!b.program.objects.immutableBuffers) return [];
+  const immutable = b.fresh();
+  return [
+    realmCall("js.object.buffer-is-immutable", [object], immutable),
+    statementIf(immutable, typeError({ ...b, carrier: CARRIER }, IMMUTABLE_BUFFER_MESSAGE)),
+  ];
+}
+
+/** (#9725) {@link requireMutable} of the TypedArray `object` for a `method` that writes. */
+export const requireWriteAccess = (b: ObjectStaticBuilders, object: IrValueId, method: string): IrInstr[] =>
+  WRITING_METHODS.has(method) ? requireMutable(b, object) : [];
+
+/** (#9725) The Boolean of `constant` where the view `object` is on an immutable buffer, else of `mutable`. */
+export const whereImmutable =
+  (b: ObjectStaticBuilders, object: IrValueId, constant: Arm, mutable: Arm): Arm =>
+  (r) => {
+    if (!b.program.objects.immutableBuffers) return mutable(r);
+    const immutable = b.fresh();
+    return [
+      realmCall("js.object.buffer-is-immutable", [object], immutable),
+      b.branch(immutable, constant, mutable, r, BOOLEAN),
+    ];
+  };
 
 /** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
 export interface LengthRead {
@@ -353,7 +404,7 @@ export function argumentArray(
 /** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
 export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
-  b.kinds.learn(instr.result!, ["object"]);
+  b.kinds.learn(instr.result!, madeObjectKinds(b.program));
   return argumentArray(b, vector, from, instr.result!);
 }
 
@@ -385,44 +436,76 @@ export function appendAt(
 }
 
 /**
- * {@link presentElement} of `source` at `index`, `define`d on `target` at `index` shifted by `shift` (`index - from`
- * for slice, `index + start` for concat): their copy of one element.
+ * What the realm answers at once for the usual `value`, or `null` before any change, where `ordinary` runs the specified
+ * steps: pop and (#8512) shift of a dense array without a hole, the removed value, and (#9968) `Object.values` and `Object.entries`.
  */
-export function copyPresent(
+export function unlessAnsweredByRealm(
   b: ObjectStaticBuilders,
-  source: IrValueId,
-  index: IrValueId,
-  target: IrValueId,
-  shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
-  define: ElementDefine,
-): IrInstr[] {
-  return presentElement(b, source, index, (value) => {
-    const at = b.fresh();
+  attempt:
+    | "js.object.try-array-pop"
+    | "js.object.try-array-shift"
+    | "js.object.try-own-values"
+    | "js.object.try-own-entries",
+  value: IrValueId,
+  ordinary: Arm,
+): Arm {
+  if (forcesMiss()) return ordinary;
+  return (result) => {
+    const [answer, missed] = [b.fresh(), b.fresh()];
     return [
-      { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
-      ...define(target, at, value),
+      realmCall(attempt, [value], answer),
+      { kind: "unary", op: "ref.is_null", rand: answer, result: missed, resultType: BOOLEAN },
+      b.branch(missed, ordinary, (r) => [carried(answer, r)], result, CARRIER),
     ];
-  });
+  };
 }
 
 /**
- * pop and (#8512) shift of a dense array without a hole: `remove` answers the
- * removed value, or `null` before any change, where `ordinary` runs the specified steps.
+ * `steps`, unless the realm did the same at once, then `after`: it answers false before it does anything these steps
+ * would not do again in the same order.
  */
-export function unlessRemovedByRealm(
+export function unlessDoneByRealm(
   b: ObjectStaticBuilders,
-  call: InPlaceCall,
-  remove: "js.object.try-array-pop" | "js.object.try-array-shift",
-  ordinary: Arm,
-  result: IrValueId,
+  attempt: "js.object.try-copy-own" | "js.object.try-assign-own" | "js.object.try-append-range",
+  args: IrValueId[],
+  steps: IrInstr[],
+  after: IrInstr[] = [],
 ): IrInstr[] {
-  if (forcesMiss()) return ordinary(result);
-  const [removed, missed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall(remove, [call.receiver], removed),
-    { kind: "unary", op: "ref.is_null", rand: removed, result: missed, resultType: BOOLEAN },
-    b.branch(missed, ordinary, (r) => [carried(removed, r)], result, CARRIER),
-  ];
+  if (forcesMiss()) return steps;
+  const done = b.fresh();
+  return [realmCall(attempt, args, done), statementIf(done, after, steps)];
+}
+
+/** (#10025) The elements of `source` from the index `from` before `to`, and the index of the first one on `target`. */
+export interface ElementRange {
+  readonly source: IrValueId;
+  readonly from: IrValueId;
+  readonly to: IrValueId;
+  readonly target: IrValueId;
+  readonly at: IrValueId;
+}
+
+/** (#10025) `steps`, which define `range` on its target one by one, unless the realm appended it at once, then `after`. */
+export const unlessAppendedAtOnce = (
+  b: ObjectStaticBuilders,
+  { target, at, source, from, to }: ElementRange,
+  steps: IrInstr[],
+  after?: IrInstr[],
+): IrInstr[] => unlessDoneByRealm(b, "js.object.try-append-range", [target, at, source, from, to], steps, after);
+
+/**
+ * The present elements of `range` defined on its target by {@link speciesElement}, a hole as a hole: slice's and concat's
+ * copy. The loop's index has the slot `name`.
+ */
+export function copyElements(b: ObjectStaticBuilders, instr: IrInstr, name: string, range: ElementRange): IrInstr[] {
+  const define = speciesElement(b, instr);
+  const steps = indexLoop(b, name, range.from, range.to, (index) =>
+    presentElement(b, range.source, index, (value) => {
+      const [offset, at] = [b.fresh(), b.fresh()];
+      return [difference(index, range.from, offset), sum(range.at, offset, at), ...define(range.target, at, value)];
+    }),
+  );
+  return unlessAppendedAtOnce(b, range, steps);
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
@@ -468,7 +551,10 @@ export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: I
   ];
 }
 
-/** Set(`object`, "length", `length`, true) by Array.prototype.<method>, under the "length" key `key`. */
+/**
+ * Set(`object`, "length", `length`, true) by Array.prototype.<method>, under the "length" key `key`. (#10025) Nothing for
+ * a dense array, whose `length` is writable, where it is that number already.
+ */
 export function setLength(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -477,12 +563,14 @@ export function setLength(
   key: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const [boxed, ok] = [b.fresh(), b.fresh()];
-  return [
+  const [boxed, ok, holds] = [b.fresh(), b.fresh(), b.fresh()];
+  const set = [
     b.intrinsic(instr, "js.number.box", [length], boxed),
     objectOperation(b, "set", [object, key, boxed, object], ok),
     requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
   ];
+  if (forcesMiss()) return set;
+  return withDenseLength(b, object, (held) => [booleanOf("f64.eq", held, length, holds), statementIf(holds, [], set)]);
 }
 
 /** The length an array iterator's `next` reads of what it iterates on each step (§23.1.5.2.1), into the Number `result`. */
@@ -490,6 +578,48 @@ type IteratedLength = (object: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The default iterators, whose `next` walks the indices of what they iterate. */
 export type IndexedFamily = "array" | "typedArray";
+
+/** The length of a dense array into the i32 `length`, -1 for any other object, and that as a Number. */
+function denseLengthRead(object: IrValueId, length: IrValueId) {
+  const asNumber = (result: IrValueId): IrInstr => ({
+    kind: "unary",
+    op: "f64.convert_i32_s",
+    rand: length,
+    result,
+    resultType: F64,
+  });
+  return { read: realmCall("js.object.dense-length", [object], length), asNumber };
+}
+
+/** (#10025) `then` of the length of the array `object` as a Number, which is -1 where it is not a dense one. */
+export function withDenseLength(
+  b: ObjectStaticBuilders,
+  object: IrValueId,
+  then: (length: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const length = b.fresh();
+  const { read, asNumber } = denseLengthRead(object, b.fresh());
+  return [read, asNumber(length), ...then(length)];
+}
+
+/** (#9968) LengthOfArrayLike(`object`), which a dense array holds as a number: a test instead of a property's search. */
+function lengthOfUsualArray(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
+  if (forcesMiss()) return lengthOfArrayLike(b, instr, object, result).instrs;
+  const [dense, zero, isDense] = [b.fresh(), b.fresh(), b.fresh()];
+  const { read, asNumber } = denseLengthRead(object, dense);
+  return [
+    read,
+    i32Const(0, zero),
+    booleanOf("i32.ge_s", dense, zero, isDense),
+    b.branch(
+      isDense,
+      (r) => [asNumber(r)],
+      (r) => lengthOfArrayLike(b, instr, object, r).instrs,
+      result,
+      F64,
+    ),
+  ];
+}
 
 /**
  * The length `family`'s iterator reads: an Array's LengthOfArrayLike, a TypedArray's own length, (#8168) the TypeError
@@ -499,7 +629,7 @@ export const iteratedLength =
   (b: ObjectStaticBuilders, instr: IrInstr, family: IndexedFamily): IteratedLength =>
   (object, result) =>
     family === "array"
-      ? lengthOfArrayLike(b, instr, object, result).instrs
+      ? lengthOfUsualArray(b, instr, object, result)
       : [...requireInBounds(b, object), arrayLength(object, result)];
 
 /**

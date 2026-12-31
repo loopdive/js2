@@ -6,6 +6,7 @@
 // the authoritative source/unit inventory and is consumed by later planning
 // layers as an immutable projection.
 
+import { grouped } from "../analysis/grouped.js";
 import { ts } from "../../ts-api.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } from "../identity.js";
@@ -15,6 +16,7 @@ import type { IrProgramCallableBindingRecord } from "../program/callable-binding
 import type { IrModuleInitPlan } from "../program/startup.js";
 import { createModuleExports, symbolAt, type ModuleExports } from "../modules/module-export-resolution.js";
 import { resolveNamespaceMemberFunctionTarget } from "../modules/imported-functions.js";
+import { ownFunctionDeclarations, ownValueDeclaration } from "../../shared/binding-writes.js";
 export type { IrProgramCallableBindingKind, IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 
 /** One direct fixed-target call admitted by the whole-program graph. */
@@ -117,6 +119,14 @@ function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
 }
 
+/** (#8620) An anonymous default has no identifier to query. Only its module's own default names that declaration. */
+function functionSymbol(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): ts.Symbol | undefined {
+  if (fn.name) return symbolAt(checker, fn.name);
+  return moduleExports(checker, fn.getSourceFile()).find(
+    (item) => item.name === "default" && item.valueDeclaration === fn,
+  );
+}
+
 function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
   const sourceOrder =
     a.sourceFile.fileName < b.sourceFile.fileName ? -1 : a.sourceFile.fileName > b.sourceFile.fileName ? 1 : 0;
@@ -127,9 +137,12 @@ function compareAliasDraft(a: AliasDraft, b: AliasDraft): number {
   return a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0;
 }
 
-function moduleExports(checker: ts.TypeChecker, moduleSpecifier: ts.Expression | undefined): readonly ts.Symbol[] {
-  if (!moduleSpecifier) return [];
-  const moduleSymbol = symbolAt(checker, moduleSpecifier);
+function moduleExports(
+  checker: ts.TypeChecker,
+  module: ts.Expression | ts.SourceFile | undefined,
+): readonly ts.Symbol[] {
+  if (!module) return [];
+  const moduleSymbol = symbolAt(checker, module);
   if (!moduleSymbol) return [];
   try {
     return checker.getExportsOfModule(moduleSymbol);
@@ -339,8 +352,7 @@ function collectCallableGraphPopulation(
       callableByDeclaration.set(statement, callable);
       callableByUnitId.set(unitId, callable);
 
-      const declarationSymbol = symbolAt(checker, statement.name ?? statement);
-      const deAliasedDeclarationSymbol = deAlias(declarationSymbol);
+      const deAliasedDeclarationSymbol = deAlias(functionSymbol(checker, statement));
       if (deAliasedDeclarationSymbol) sourceFunctionSymbols.set(deAliasedDeclarationSymbol, callable);
     }
   }
@@ -441,14 +453,14 @@ function makeCallableForSymbol(
   return (symbol) => {
     const targetSymbol = deAlias(symbol);
     if (!targetSymbol) return undefined;
-    const declarations = (targetSymbol.declarations ?? []).filter(ts.isFunctionDeclaration);
+    const declarations = ownFunctionDeclarations(targetSymbol);
     if (declarations.length !== 1) return undefined;
     const declaration = declarations[0]!;
     const callable = callableByDeclaration.get(declaration);
     if (!callable || !declaration.body || declaration.getSourceFile() !== sourceFileBySourceId.get(callable.sourceId)) {
       return undefined;
     }
-    if (targetSymbol.valueDeclaration && targetSymbol.valueDeclaration !== declaration) return undefined;
+    if (ownValueDeclaration(targetSymbol) !== declaration) return undefined;
     if (mutableFunctionSymbols.has(targetSymbol)) return undefined;
     return callable;
   };
@@ -543,7 +555,7 @@ function collectCallableAliasDrafts(
             declarationOrdinal: statementIndex,
             syntaxStart: statement.getStart(sourceFile),
             tieBreak: "export-function:" + exportedName,
-            targetSymbol: symbolAt(checker, statement.name ?? statement),
+            targetSymbol: functionSymbol(checker, statement),
             targetModuleExportName: undefined,
             fromExportStar: false,
           });
@@ -808,14 +820,13 @@ function collectCallableGraphUses(
     visit(root.declaration);
   };
 
+  const bySource = grouped(callableByUnitId.values(), (callable) => callable.sourceId);
   for (const source of identityContext.inventory.sources) {
-    const callables = [...callableByUnitId.values()]
-      .filter((callable) => callable.sourceId === source.id)
-      .sort(
-        (a, b) =>
-          a.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!) -
-          b.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!),
-      );
+    const callables = [...bySource(source.id)].sort(
+      (a, b) =>
+        a.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!) -
+        b.declaration.getStart(maps.sourceFileBySourceId.get(source.id)!),
+    );
     for (const callable of callables) visitCalls(callable);
   }
   uses.sort((a, b) => {

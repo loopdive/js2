@@ -169,23 +169,6 @@ main();
 `;
 
 describe("#2752 — type-stripped process.stdin program compiles + runs", () => {
-  // ── Compile-only invariants (always run, no runtime needed) ──────────────
-
-  it("the esbuild-transpiled (type-stripped) nm_js2wasm_node_process.ts compiles to a pure-WASI module", async () => {
-    // The reporter's exact pipeline: strip TS types, then compile the `.js`.
-    const tsSrc = readFileSync(join(NM_DIR, "nm_js2wasm_node_process.ts"), "utf-8");
-    const { code } = await esbuild.transform(tsSrc, { loader: "ts", format: "esm" });
-    expect(code).toContain("process.stdin");
-    expect(code).not.toContain(": string"); // types really are stripped
-    const r = await compile(code, { fileName: "nm_js2wasm_node_process.js", target: "wasi" });
-    expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);
-    expect(WebAssembly.validate(r.binary!)).toBe(true);
-    // No `env::*` host-import leak; pure WASI P1 — same module shape as the `.ts`.
-    expect([...importModules(r.wat!)]).toEqual(["wasi_snapshot_preview1"]);
-    // The reactor IS wired (the program uses process.stdin).
-    expect(r.wat!.includes("__run_event_loop")).toBe(true);
-  });
-
   it("a hand-written TYPE-STRIPPED process.stdin echo (.js) compiles to pure WASI", async () => {
     const r = await compile(STRIPPED_STDIN_ECHO, { fileName: "echo.js", target: "wasi" });
     expect(r.success, r.success ? "" : `compile error: ${r.errors?.[0]?.message}`).toBe(true);

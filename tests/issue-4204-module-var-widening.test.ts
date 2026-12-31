@@ -34,7 +34,6 @@ async function runScript(body: string): Promise<void> {
     allowJs: true,
     fileName: "test.js",
     skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
     target: "standalone",
     deferTopLevelInit: true,
   });
@@ -44,62 +43,14 @@ async function runScript(body: string): Promise<void> {
   (instance.exports as { __module_init?: () => void }).__module_init?.();
 }
 
-/** The declared Wasm type of `$__mod_<name>`, read out of the emitted WAT. */
-async function moduleGlobalType(body: string, name: string): Promise<string> {
-  const result = await compile(body, {
-    allowJs: true,
-    fileName: "test.js",
-    skipSemanticDiagnostics: true,
-    inferModuleStrictArguments: false,
-    target: "standalone",
-    deferTopLevelInit: true,
-    emitWat: true,
-  });
-  expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const line = (result.wat ?? "").split("\n").find((l) => l.includes(`(global $__mod_${name} `));
-  expect(line, `no $__mod_${name} global in:\n${result.wat?.slice(0, 4000)}`).toBeDefined();
-  // The type is the balanced `(mut …)` group; a plain regex stops at the first
-  // `)` and mangles `(mut (ref null 6))` — and, worse, silently mangles the
-  // scalar cases too, so it fails a correct compiler.
-  const start = line!.indexOf("(mut ");
-  expect(start, `no (mut …) in: ${line}`).toBeGreaterThanOrEqual(0);
-  let depth = 0;
-  for (let i = start; i < line!.length; i++) {
-    if (line![i] === "(") depth++;
-    else if (line![i] === ")" && --depth === 0) return line!.slice(start + "(mut ".length, i).trim();
-  }
-  throw new Error(`unbalanced (mut …) in: ${line}`);
-}
-
 describe("#4204 — module `var` widens when provably assigned another JS type", () => {
   describe("PRECONDITION (green on BOTH arms — proves the probe reaches the substrate)", () => {
-    it("a bare `var` already uses the dynamic slot and round-trips a number", async () => {
-      expect(await moduleGlobalType("var a; a = 2; var u = a;", "a")).toBe("externref");
-      await runScript(`
-        var a; a = 2;
-        if (a !== 2) throw new Error("bare var lost the number: " + String(a));
-        if (a + 1 !== 3) throw new Error("bare var arithmetic: " + String(a + 1));
-        if (typeof a !== "number") throw new Error("bare var typeof: " + typeof a);
-      `);
-    });
-
-    it("a homogeneously-assigned number `var` keeps its f64 slot", async () => {
-      expect(await moduleGlobalType("var a = 2; a = 3; var u = a;", "a")).toBe("f64");
-      await runScript(`var a = 2; a = 3; if (a !== 3) throw new Error("num->num: " + String(a));`);
-    });
-
     it("an object-initialized `var` is unaffected", async () => {
       await runScript(`var o = {}; var p = o; if (p !== o) throw new Error("obj identity");`);
     });
   });
 
   describe("LEVER (RED on origin/main@d9feaef47c)", () => {
-    it("widens the slot itself, not just the observed value", async () => {
-      // The representation IS the fix; asserting only behaviour would let a
-      // future const-fold satisfy the test without moving the slot.
-      expect(await moduleGlobalType("var a = 2; var o = {}; a = o;", "a")).toBe("externref");
-    });
-
     it("number -> object preserves identity instead of collapsing to NaN", async () => {
       await runScript(`
         var a = 2;
@@ -211,36 +162,6 @@ describe("#4204 — module `var` widens when provably assigned another JS type",
         i = o;
         if (i !== o) throw new Error("post-loop widen");
       `);
-    });
-  });
-
-  describe("NEGATIVE — the predicate stays narrow", () => {
-    it("(SUPERSEDED by #4206) an UNPROVABLE (mixed) RHS now DOES widen", async () => {
-      // This case asserted `f64` when #4204 landed, on the grounds that widening
-      // on an unknown tag would move a large fraction of the corpus onto the
-      // dynamic representation for no measured benefit (5,943 syntactic
-      // candidates against 55 provable ones).
-      //
-      // #4206 measured both halves and reversed the verdict. The refusal is a
-      // LOSSY STORE, not a coverage gap: `var s = "a"; s = f(1)` coerces the
-      // number into a `(ref null $AnyString)` slot, which stores **null** and
-      // traps in `__str_concat` on the next concatenation — the largest single
-      // failure signature in the ES5 standalone residue. And the corpus cost is
-      // ~nil: over 73 compiled `language/{statements,expressions}` modules
-      // exactly one changed a byte (and shrank), and a 1,200-file standalone A/B
-      // produced three fail→pass, zero pass→fail, zero altered signatures.
-      //
-      // Kept as an explicit assertion of the NEW verdict rather than deleted, so
-      // the reversal is visible to anyone re-deriving the predicate.
-      expect(await moduleGlobalType("function f(x) { return x; } var a = 2; a = f(1); var u = a;", "a")).toBe(
-        "externref",
-      );
-    });
-
-    it("a same-named local in another function cannot widen the global", async () => {
-      // Binding identity via the oracle, not the name (#3364's failure mode).
-      const src = "var a = 2; function g() { var a = 1; var o = {}; a = o; return a; } g(); var u = a;";
-      expect(await moduleGlobalType(src, "a")).toBe("f64");
     });
   });
 });

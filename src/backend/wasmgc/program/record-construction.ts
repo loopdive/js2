@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { NOT_CONSTRUCTOR } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { BUILTIN_REALM_INITIALIZED, NOT_CONSTRUCTOR } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import {
   i32Const as n,
@@ -7,9 +12,13 @@ import {
   localSet as set,
   localTee as tee,
   recordGet,
+  objectIs,
+  objectAs,
+  globalGet,
+  globalSet,
   nullableRef,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { SHARED_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import {
@@ -19,6 +28,7 @@ import {
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -26,6 +36,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { allocateRecord, type RecordLayout } from "./compact-record-storage.js";
+import { installConstructorCell } from "./source-closure-call-proof.js";
 import { checkedMap, liveField } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { guardedBridge, remapReceiverLocals } from "./receiver-arguments.js";
@@ -68,7 +79,7 @@ function undefinedResult(mod: PhysicalModuleStorage<NeutralInstr>, fn: WasmFunct
         isTailCall(op) ||
         op.op === "br_table" ||
         op.op === "try_table" ||
-        ((op.op === "br" || op.op === "br_if") && op.depth >= depth)
+        ((op.op === "br" || op.op === "br_if" || op.op === "br_on_non_null") && op.depth >= depth)
       )
         return false;
       walkChildren(op, (child) => pending.push({ ops: child, depth: depth + 1 }));
@@ -189,6 +200,110 @@ function initializedEntry(
   return { plan, suffix, cache, guard };
 }
 
+type ConstructorCell = ReturnType<typeof installConstructorCell>;
+
+function readConstructorPrototype(
+  s: RecordLayout,
+  bag: number,
+  map: number,
+  cell: number,
+  key: number,
+  slot: ConstructorCell,
+): NeutralInstr[] {
+  if (!slot)
+    return [
+      ...checkedMap(s, bag, map),
+      get(bag),
+      objectAs(s.object),
+      recordGet(s.object, OBJECT_FIELD.flags),
+      n(NOT_CONSTRUCTOR),
+      { op: "i32.and" },
+      miss,
+      globalGet(s.records!.prototypeKey),
+      set(key),
+      ...liveField(s, { map, cell }, key),
+    ];
+  const { typeIdx, field } = slot;
+  return [
+    get(bag),
+    objectIs(typeIdx),
+    { op: "i32.eqz" },
+    miss,
+    globalGet(s.state),
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+    get(bag),
+    objectAs(typeIdx),
+    recordGet(s.object, OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG | NOT_CONSTRUCTOR),
+    { op: "i32.and" },
+    miss,
+    get(bag),
+    objectAs(typeIdx),
+    recordGet(typeIdx, field),
+    tee(cell),
+    { op: "object.is_null" },
+    miss,
+    ...maskOwnDataEntryFlags(s.propEntry, cell),
+    miss,
+    get(cell),
+    recordGet(s.propEntry, PROP_ENTRY_FIELD.value),
+  ];
+}
+
+// A hit identifies the checked bag and the current chain, not a value
+// of the mutable prototype property. Reload its live data every time.
+function checkedConstructor(
+  s: RecordLayout,
+  slot: NonNullable<ConstructorCell>,
+  witness: NonNullable<ReturnType<ParentAbsence["constructorWitness"]>>,
+  bag: number,
+  proto: number,
+  row: number,
+): NeutralInstr[] {
+  const reject = { op: "i32.eqz" } as const;
+  const same = { op: "object.same" } as const;
+  return [
+    globalGet(s.state),
+    n(BUILTIN_REALM_INITIALIZED),
+    { op: "i32.ne" },
+    miss,
+    get(bag),
+    objectIs(COMPARABLE_OBJECT),
+    reject,
+    miss,
+    get(bag),
+    objectAs(COMPARABLE_OBJECT),
+    globalGet(witness.bag),
+    same,
+    reject,
+    miss,
+    globalGet(witness.bag),
+    objectAs(slot.typeIdx),
+    // The slot has one writer during bag initialization. A published
+    // non-configurable own data cell cannot be removed or become an accessor.
+    recordGet(slot.typeIdx, slot.field),
+    recordGet(s.propEntry, PROP_ENTRY_FIELD.value),
+    tee(proto),
+    objectIs(COMPARABLE_OBJECT),
+    reject,
+    miss,
+    get(proto),
+    objectAs(COMPARABLE_OBJECT),
+    globalGet(witness.first),
+    same,
+    reject,
+    miss,
+    globalGet(witness.shape),
+    tee(row),
+    globalGet(witness.proof),
+    same,
+    reject,
+    miss,
+  ];
+}
+
 // Keep the original bridge's private immutable tag test, actual arguments,
 // closure environment and hidden parameters. No JS runs before the last miss.
 // The bag slot and the descriptor value are reloaded on every construction.
@@ -201,6 +316,7 @@ function buildHelper(
   count: number,
   self: number,
   initialized?: Initialized,
+  slot?: ConstructorCell,
 ): WasmFunction<NeutralInstr> {
   const bag = count,
     map = count + 1,
@@ -246,66 +362,80 @@ function buildHelper(
     } else finish.push(...plan.inputs.flat(), ...plan.live.flatMap(({ ops }) => ops));
     finish.push({ op: "call", funcIdx: suffix }, { op: "drop" }, get(0));
   }
+  const lookup: NeutralInstr[] = [
+    ...readConstructorPrototype(s, bag, map, cell, key, slot),
+    tee(proto),
+    objectIs(s.object),
+    { op: "i32.eqz" },
+    miss,
+  ];
+  const fallback: NeutralInstr[] = [
+    get(proto),
+    { op: "call", funcIdx: factory },
+    set(0),
+    ...block.body.slice(10, -1),
+    { op: "drop" },
+    get(0),
+    { op: "return" },
+  ];
+  const body: NeutralInstr[] = [
+    ...block.body.slice(0, 10),
+    get(1),
+    objectAs(self),
+    recordGet(self, CLOSURE_BAG_FIELD_IDX),
+    set(bag),
+  ];
+  const group = (body: NeutralInstr[]): Block => ({ op: "block", blockType: { kind: "empty" }, body });
+  if (!initialized) body.push(...lookup, ...fallback);
+  else {
+    const { plan, cache } = initialized;
+    const validate: NeutralInstr[] = [
+      get(proto),
+      objectAs(s.object),
+      recordGet(s.object, OBJECT_FIELD.count),
+      n(MIN_PROTOTYPE_SIZE),
+      { op: "i32.ge_u" },
+      miss,
+      ...cache.constructorRow(plan.mode, proto, row, plan.keys),
+    ];
+    const allocate: NeutralInstr[] = [
+      ...allocateRecord(s, proto, { shape: row, values: plan.values }),
+      ...finish,
+      { op: "return" },
+    ];
+    const witness = slot && cache.constructorWitness(plan.mode, plan.keys);
+    if (slot && witness) {
+      // The fast and cold paths reach the same allocation and suffix.
+      // Failed lookup still returns the miss sentinel; a valid but different
+      // prototype still constructs normally, including any inherited setters.
+      body.push(
+        group([
+          group([...checkedConstructor(s, slot, witness, bag, proto, row), { op: "br", depth: 1 }]),
+          ...oneBlockDeeper(lookup),
+          group([
+            ...validate,
+            get(cell),
+            recordGet(s.propEntry, PROP_ENTRY_FIELD.flags),
+            n(flags.configurable),
+            { op: "i32.and" },
+            miss,
+            get(bag),
+            objectAs(s.object),
+            globalSet(witness.bag),
+            { op: "br", depth: 1 },
+          ]),
+          ...fallback,
+        ]),
+        ...allocate,
+      );
+    } else body.push(...lookup, group([...validate, ...allocate]), ...fallback);
+  }
   return {
     name: "__try_construct_record_" + entry + "_" + (count - 2),
     typeIdx: wrapper.typeIdx,
     exported: false,
     locals,
-    body: [
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          ...block.body.slice(0, 10),
-          get(1),
-          { op: "object.as", type: self },
-          recordGet(self, CLOSURE_BAG_FIELD_IDX),
-          set(bag),
-          ...checkedMap(s, bag, map),
-          get(bag),
-          { op: "object.as", type: s.object },
-          recordGet(s.object, OBJECT_FIELD.flags),
-          n(NOT_CONSTRUCTOR),
-          { op: "i32.and" },
-          miss,
-          { op: "global.get", index: s.records!.prototypeKey },
-          set(key),
-          ...liveField(s, { map, cell }, key),
-          tee(proto),
-          { op: "object.is", type: s.object },
-          { op: "i32.eqz" },
-          miss,
-          ...(initialized
-            ? [
-                {
-                  op: "block",
-                  blockType: { kind: "empty" },
-                  body: [
-                    get(proto),
-                    { op: "object.as", type: s.object },
-                    recordGet(s.object, OBJECT_FIELD.count),
-                    n(MIN_PROTOTYPE_SIZE),
-                    { op: "i32.ge_u" },
-                    miss,
-                    ...initialized.cache.constructorRow(initialized.plan.mode, proto, row, initialized.plan.keys),
-                    ...allocateRecord(s, proto, { shape: row, values: initialized.plan.values }),
-                    ...finish,
-                    { op: "return" },
-                  ],
-                } satisfies NeutralInstr,
-              ]
-            : []),
-          get(proto),
-          { op: "call", funcIdx: factory },
-          set(0),
-          ...block.body.slice(10, -1),
-          { op: "drop" },
-          get(0),
-          { op: "return" },
-        ],
-      },
-      nil,
-    ],
+    body: [group(body), nil],
   };
 }
 
@@ -487,6 +617,7 @@ export function specializeConstructors(
         ? sites.factory
         : physicalFunctionIndex(mod, op.funcIdx)
       : undefined;
+  let slot: ConstructorCell;
   const handlers = new Map<number, { helper: number; shared: boolean }>();
   const suffixes = new Map<number, { original: WasmFunction<NeutralInstr>; suffix: number; guarded: boolean }>();
   const returns = new Map<number, boolean>();
@@ -546,9 +677,20 @@ export function specializeConstructors(
       );
     const shared = initialized?.plan.mode === SHARED_RECORD_INITIALIZER;
     if (requireShared && !shared) return;
+    if (initialized && slots.retireBeforeFlags) slot ??= installConstructorCell(slots, types, functions);
     const helper = functions.length;
     functions.push(
-      buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.type, initialized),
+      buildHelper(
+        slots,
+        wrapper,
+        block,
+        entry,
+        sites.factory,
+        type.params.length,
+        self.type,
+        initialized,
+        initialized && slot,
+      ),
     );
     handlers.set(bridge, { helper, shared });
     return helper;

@@ -48,7 +48,6 @@ async function runLines(body: string): Promise<string[]> {
     skipSemanticDiagnostics: true,
     target: "standalone",
     nativeStrings: true,
-    hostBridge: "always",
     deferTopLevelInit: true,
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);

@@ -181,6 +181,10 @@ export function resolveNativeVectorForElement(
   element: ValType,
 ): NativeVectorLayout | undefined {
   validateTypes(types);
+  return layoutForElement(types, element);
+}
+
+function layoutForElement(types: NativeVectorTypeReservations, element: ValType): NativeVectorLayout | undefined {
   return types.layouts.find((row) => preparedIrDataMismatch(row.layout.elementValType, element) === undefined)?.layout;
 }
 export function resolveNativeVector(
@@ -197,7 +201,7 @@ export function nativeVectorPhysicalType(types: NativeVectorTypeReservations, ty
   if (type.kind === "val") return type.typeRef ? undefined : type.val;
   if (type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
     return undefined;
-  const layout = resolveNativeVectorForElement(types, type.elementType.val);
+  const layout = layoutForElement(types, type.elementType.val);
   return layout ? { kind: type.nullable ? "ref_null" : "ref", typeIdx: layout.vecStructTypeIdx } : undefined;
 }
 export function nativeVectorPhysicalSignature(
@@ -297,6 +301,7 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
     case "append.f64":
       return vectorAppendBody(types);
     case "slice.f64":
+    case "slice.externref":
       return vectorSliceBody(types);
     case "fill.f64":
     case "fill.externref":

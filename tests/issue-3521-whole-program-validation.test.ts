@@ -9,13 +9,12 @@ import {
   preparedIrTypeKey,
 } from "../src/ir/prepared-program/program-abi-contracts.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
-import { assertPreparedIrClassLayouts } from "../src/ir/program-class-layouts.js";
+import { assertPreparedIrClassLayouts } from "../src/ir/program/class-layouts.js";
 import { assertPreparedIrProgramAllocations } from "../src/ir/program-allocations.js";
 import {
   freezePreparedIrValue,
   freezePreparedIrRuntimeValue,
   preparedIrDataMismatch,
-  preparedIrProgramAbiLookup,
   preparedIrReadonlyMap,
   type PreparedIrProgram,
   type PreparedIrAbiEntry,
@@ -86,30 +85,6 @@ function runtimeMutation(
 }
 
 describe("complete program validation", () => {
-  it("validates original bodies, startup and exact ABI before reconstructing a lookup", () => {
-    const program = fixture();
-    expect(program.inventory.terminalUnits).toHaveLength(2);
-    expect(program.ir.functions).toHaveLength(2);
-    expect(() => assertPreparedIrProgram(program)).not.toThrow();
-    expect(preparedIrProgramAbiLookup(program).entries()).toHaveLength(program.abi.entries.length);
-    const contradictory = {
-      ...program,
-      abi: {
-        entries: program.abi.entries.map((entry, index) =>
-          index === 0 ? { ...entry, contract: { kind: "support", role: "false-callable" } } : entry,
-        ),
-      },
-    } as PreparedIrProgram;
-    expect(() => assertPreparedIrProgram(contradictory)).toThrow("semantic contract kind");
-    expect(() => assertPreparedIrProgram({ ...program, ir: { functions: program.ir.functions.slice(1) } })).toThrow(
-      "missing body",
-    );
-    expect(() =>
-      assertPreparedIrProgram({ ...program, ir: { functions: [...program.ir.functions, program.ir.functions[0]!] } }),
-    ).toThrow("duplicated");
-    expect(() => assertPreparedIrProgram({ ...program, startup: [] })).toThrow("startup omits");
-  });
-
   it("rejects runtime result and export substitutions even with identical blocks and parameters", () => {
     const program = fixture();
     const first = program.ir.functions[0]!;

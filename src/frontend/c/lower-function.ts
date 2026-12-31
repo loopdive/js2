@@ -2,17 +2,18 @@
 /** Translates the body of a C function. */
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFunction, IrLabelId, IrValueId } from "../../ir/core/nodes.js";
-import { Code, type CValue, irTypeOf } from "./code.js";
+import { STACK_ALIGNMENT } from "../addressed-module.js";
+import { alignedTo, I32, irTypeOf } from "../machine-code.js";
+import { Code, type CValue } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { completeType, type Frame, frameOf } from "./frame.js";
 import { lowerStatements, returnedValue } from "./lower-statement.js";
 import type { CModule } from "./module.js";
 import { type Place, write } from "./places.js";
+import { resolveJumps } from "./jumps.js";
 import { spreadArrays } from "./spread-arrays.js";
-import type { FunctionDefinition, NameExpression, TranslationUnit, Variable } from "./syntax.js";
-import { type CType, describe, isScalar, kindOf, sizeOf } from "./types.js";
-
-const I32 = irTypeOf("i32");
+import type { CallExpression, FunctionDefinition, NameExpression, TranslationUnit, Variable } from "./syntax.js";
+import { type CType, describe, type FunctionType, isScalar, kindOf, sizeOf } from "./types.js";
 
 /** What a statement or an expression of a function is translated with. */
 export class FunctionBody {
@@ -32,6 +33,7 @@ export class FunctionBody {
     readonly returns: CType,
     builder: IrFunctionBuilder,
     private readonly frame: Frame,
+    readonly destination?: IrValueId,
   ) {
     this.code = new Code(builder);
   }
@@ -42,12 +44,21 @@ export class FunctionBody {
   }
 
   enter(): void {
-    const { size } = this.frame;
-    if (size === 0) return;
+    if (!this.frame.bytes.value && !this.frame.mayReturnStruct) return;
     const { builder } = this.code;
     this.stackBefore = builder.emitGlobalGet(this.module.stackPointer, I32);
-    this.base = this.code.words("i32.sub", this.stackBefore, this.code.word(size));
+    this.base = this.code.words("i32.sub", this.stackBefore, builder.emitConst(this.frame.bytes, I32));
     builder.emitGlobalSet(this.module.stackPointer, this.base);
+  }
+
+  /** Each call site owns its result until the full expression is done.
+   * Finalize the frame-size constant as we discover the callees' types. */
+  resultStorage(type: CType, at: CallExpression): IrValueId {
+    const size = sizeOf(type) ?? refuse("incomplete result type", at);
+    if (this.base === undefined) refuse("no caller frame for a struct result", at);
+    const offset = this.frame.bytes.value;
+    this.frame.bytes.value = alignedTo(STACK_ALIGNMENT, offset + size);
+    return this.code.words("i32.add", this.frameBase, this.code.word(offset));
   }
 
   leave(): void {
@@ -65,6 +76,8 @@ export class FunctionBody {
 
   declare(variable: Variable): Place {
     const { local, storage } = variable;
+    const existing = this.places.get(local!);
+    if (this.frame.hoisted.length && existing) return existing;
     if (storage === "extern") refuse("declare this outside of the function", variable);
     const place = storage === "static" ? this.fixed(this.module.place(variable, this.unit)) : this.automatic(variable);
     this.places.set(local!, place);
@@ -85,7 +98,8 @@ export class FunctionBody {
   find({ name, local, position }: NameExpression): Place {
     const known = local === undefined ? undefined : this.places.get(local);
     if (known) return known;
-    const variable = this.module.variable(name, this.unit);
+    const variable =
+      this.module.variable(name, this.unit) ?? this.module.functionAddress(name, this.unit, { position });
     if (!variable) refuse(`${name} is not declared`, { position });
     return this.fixed(variable);
   }
@@ -95,27 +109,37 @@ export class FunctionBody {
   }
 }
 
+/** The dispatcher and the functions it calls must agree on both hidden
+ * arguments, including when a variadic function returns a struct. */
+export function addParameters(builder: IrFunctionBuilder, type: FunctionType, names?: readonly Variable[]) {
+  const destination = type.returns.kind === "struct" ? builder.addParam("result", I32) : undefined;
+  const given = type.parameters.map((own, i) =>
+    builder.addParam(names?.[i]?.name ?? "arg" + i, isScalar(own) ? irTypeOf(kindOf(own)) : I32),
+  );
+  const rest = type.variadic ? builder.addParam("...", I32) : undefined;
+  return { destination, given, rest };
+}
+
 export function lowerFunction(
   module: CModule,
   unit: TranslationUnit,
   written: FunctionDefinition,
   builder: IrFunctionBuilder,
 ): IrFunction {
-  const definition = spreadArrays(written);
-  const { type, parameters, name } = definition;
-  if (type.returns.kind === "struct") refuse(`${name} returns a struct, which is not supported yet`, definition);
-  const frame = frameOf(definition, (called) => {
-    const callee = module.functionType(called, unit);
-    return callee?.variadic ? callee.parameters.length : undefined;
-  });
-  const given = parameters.map(({ name: parameter, type: own }) =>
-    builder.addParam(parameter, isScalar(own) ? irTypeOf(kindOf(own)) : I32),
+  const jumps = resolveJumps(written);
+  const definition = jumps ?? spreadArrays(written);
+  const { type, parameters } = definition;
+  const frame = frameOf(
+    definition,
+    (called) => (unit.variables.has(called) ? undefined : module.functionType(called, unit)),
+    !!jumps,
   );
-  const rest = type.variadic ? builder.addParam("...", I32) : undefined;
+  const { destination, given, rest } = addParameters(builder, type, parameters);
   builder.openBlock();
-  const body = new FunctionBody(module, unit, type.returns, builder, frame);
+  const body = new FunctionBody(module, unit, type.returns, builder, frame, destination);
   body.rest = rest;
   body.enter();
+  for (const variable of frame.hoisted) body.declare(variable);
   const values = lowerBody(body, definition, given);
   builder.terminate(values ? { kind: "return", values } : { kind: "unreachable" });
   return builder.finish();

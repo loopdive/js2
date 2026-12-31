@@ -150,29 +150,6 @@ const PREFIX_OP_CAPABILITY: ReadonlyMap<ts.PrefixUnaryOperator, IrOpCapability> 
   [ts.SyntaxKind.TildeToken, "claim-partial"],
 ]);
 
-// ── Host-extern member access (#2856 — document/console et al.) ────────────
-//
-// Host ambient globals (`document`, `window`, …) and their member
-// reads/writes/calls lower through the legacy extern-class per-member import
-// surface (`global_<name>`, `<Class>_get_<prop>`, `<Class>_<method>`,
-// `console_<method>_<variant>`), which only a JS host can satisfy. The
-// capability is therefore MODE-GATED:
-//
-//   - JS-host mode → "claim-partial": the selector accepts host-global
-//     identifiers and member shapes on them; from-ast lowers the subset whose
-//     members resolve in the extern registry (chain walk). Residuals (an
-//     unregistered member, an unbranded chained receiver) demote via the
-//     metered irPostClaimErrors channel. Tracking issue: #2856.
-//   - standalone / wasi / strictNoHostImports → "defer": there is no host;
-//     the selector rejects up-front and the function stays on the legacy
-//     path, which routes `document.*` to the existing #1472/#2907 refusal.
-//     from-ast guards with `assertNotDeferred` — a host-extern node arriving
-//     post-claim in a host-free mode is a capability violation, not a
-//     fallback.
-export function hostExternCapability(jsHost: boolean): IrOpCapability {
-  return jsHost ? "claim-partial" : "defer";
-}
-
 // ── Exact standalone DOM provider (#4576) ─────────────────────────────────
 //
 // A standalone embedder can explicitly supply one authenticated DOM subtree
@@ -203,18 +180,6 @@ export function domSurfaceCapability(exactStandaloneProvider: boolean): IrOpCapa
 // (#6979) The host's per-arg-variant `console_<m>_<variant>` imports are gone.
 export function consoleSurfaceCapability(hostFreeSink: boolean): IrOpCapability {
   return hostFreeSink ? "claim-partial" : "defer";
-}
-
-// ── The native ArrayBuffer sub-surface (#7274) ─────────────────────────────
-//
-// Like the console row above: on a host-free lane `ArrayBuffer` has a native
-// lowering (legacy's own `$__vec_i32_byte` providers, wrapped as externref-ABI
-// adapters), so the plan-certified constructions and members get their own
-// row instead of `hostExternCapability`'s flat `defer`. The parameter is "can
-// the backend mint the adapters", answered from the backend, never from a
-// target name.
-export function nativeBufferSurfaceCapability(providersAvailable: boolean): IrOpCapability {
-  return providersAvailable ? "claim" : "defer";
 }
 
 /** Capability of a BinaryExpression operator token. Unknown ops → "defer". */

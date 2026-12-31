@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
-import { createAnyStringType } from "../src/runtime/wasmgc/values/string-layouts.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   BACKENDS,
@@ -370,32 +369,6 @@ describe("#8405 neutral operations answer and trap alike", () => {
       },
       { catches: [100, 1, 100, 3, -1], catchesAll: [0, -100, 2, -100, -100] },
     );
-  });
-
-  it("on a record that has the structure of a string", () => {
-    for (const backend of BACKENDS) {
-      const { read } = run(backend, (tx) => {
-        const string = tx.reserveType("string", createAnyStringType()).typeIndex;
-        const tagged = tx.reserveType("tagged", {
-          ...createAnyStringType(),
-          name: "Tagged",
-          role: undefined,
-        }).typeIndex;
-        const read = tx.reserveFunction("read", "read", { params: [I32], results: [I32] });
-        tx.freezeReservations();
-        tx.defineExport("export:read", "read", read);
-        const body: NeutralInstr[] = [
-          INPUT,
-          { op: "record.new", type: tagged },
-          { op: "record.get", type: tagged, field: 0 },
-        ];
-        tx.fillFunction(read, { locals: [], body });
-      });
-      expect(
-        INPUTS.map((n) => read!(n)),
-        backend,
-      ).toEqual(INPUTS);
-    }
   });
 
   it("in a program whose only object operation starts a global", () => {

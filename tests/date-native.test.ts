@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { buildCompiledImports } from "../src/runtime.js";
 import { buildImports } from "./equivalence/helpers.js";
 
 async function run(source: string, fn: string, args: unknown[] = []): Promise<unknown> {
@@ -141,17 +142,13 @@ describe("Issue #665: Native Wasm Date implementation", () => {
     ).toBe(123);
   });
 
-  it("Date.now() returns a number", async () => {
-    expect(
-      await run(
-        `
-        export function test(): number {
-          return Date.now();
-        }
-        `,
-        "test",
-      ),
-    ).toBe(0); // Pure Wasm: no clock, always 0
+  it("Date.now() asks the host's clock", async () => {
+    const result = await compile(`export function test(): number { return Date.now(); }`);
+    const { instance } = await WebAssembly.instantiate(
+      result.binary,
+      buildCompiledImports(result, { dateNow: () => 5 }),
+    );
+    expect((instance.exports as { test(): number }).test()).toBe(5);
   });
 
   it("Date.UTC computes correct timestamp", async () => {

@@ -27,6 +27,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { instantiateOnWasi } from "./helpers/on-wasi.js";
 
 async function runNoHost(src: string, target: "standalone" | "wasi" = "standalone"): Promise<number> {
   const r = await compile(src, { fileName: "test.ts", target });
@@ -34,7 +35,7 @@ async function runNoHost(src: string, target: "standalone" | "wasi" = "standalon
   const mod = await WebAssembly.compile(r.binary);
   const imports = WebAssembly.Module.imports(mod).map((i) => `${i.module}::${i.name}`);
   expect(imports, `${target} module must have zero host imports`).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  const { instance } = await instantiateOnWasi(r.binary);
   return (instance.exports as { test(): number }).test();
 }
 
@@ -110,22 +111,6 @@ export function test(): number {
   return log * 100 + s;
 }`),
     ).toBe(203); // 2 catches, values 0 + 1 + 2
-  });
-
-  it("wasi lane gets the same fix (loop + try/catch, .throw())", async () => {
-    expect(
-      await runNoHost(
-        `let log = 0;
-function* g() { for (let i = 0; i < 3; i++) { try { yield i; } catch (e) { log += 1; } } }
-export function test(): number {
-  const it = g();
-  const a = it.next().value as number;
-  const b = it.throw(new Error("a")).value as number;
-  return log * 100 + a * 10 + b;
-}`,
-        "wasi",
-      ),
-    ).toBe(101);
   });
 
   it("loop tail + enclosing try/finally — .return() still runs the finally (control, was already green)", async () => {

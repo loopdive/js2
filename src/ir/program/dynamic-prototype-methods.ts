@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
+import { builtinOfCandidate } from "../../shared/contracts/method-candidates.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { throwTypeError } from "../../runtime/contracts/realm-catalog-rows.js";
@@ -26,6 +27,8 @@ import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-ob
 import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
+import { functionToString } from "./dynamic-function-methods.js";
+import { sharedNamedCall, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { REVOKER_ID } from "../../shared/contracts/proxy.js";
 import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
@@ -33,7 +36,7 @@ import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
-import { bufferSlice } from "./dynamic-buffer-slice.js";
+import { bufferSlice, immutableSlice } from "./dynamic-buffer-slice.js";
 import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
@@ -54,19 +57,23 @@ import { DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
  * tests the rungs named `m` at its site, as it did before a built-in could be called through a value: the callee it
  * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value
  * can be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
- * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, and any other callee
- * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
+ * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, (#10031) one whose
+ * spelling tells the method's name calls the shared function that tests that name's rungs, and any other callee is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  COLLECTION_DEFAULT_ITERATION,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   LAZY_ITERATOR_METHODS,
   lazyIteratorMethodId,
   HAS_INSTANCE_ID,
   DATE_TO_PRIMITIVE_ID,
+  SYMBOL_TO_PRIMITIVE_ID,
+  ITERATOR_DISPOSE_ID,
+  ASYNC_ITERATOR_DISPOSE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -78,7 +85,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   BUFFER_RESIZE_METHODS,
-  BUFFER_TRANSFER_METHODS,
+  BUFFER_TRANSFER_MODE,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -97,6 +104,7 @@ import {
   wrapperMethodId,
   type NativeObjectPrototypeMethod,
   heldGlobalFunction,
+  type BufferTransferMethod,
 } from "./builtin-prototype-keys.js";
 import {
   functionHasInstance,
@@ -128,7 +136,14 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
+import {
+  heldSpelledValues,
+  spelledValuesRead,
+  symbolFor,
+  symbolKeyFor,
+  symbolOf,
+  symbolToPrimitive,
+} from "./dynamic-symbol.js";
 import { consoleMethod } from "./dynamic-console.js";
 import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
@@ -152,7 +167,8 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
-  mayReplaceSymbolMethod,
+  madeObjectKinds,
+  reachesSymbol,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
   reachesIteratorSetters,
@@ -185,6 +201,7 @@ import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
 import { regexpInputRungs, spelledLegacyGetters } from "./regexp-legacy-statics.js";
+import { asyncIteratorDispose, iteratorDispose } from "./iterator-disposers.js";
 import { dateToPrimitive } from "./date-to-primitive.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
@@ -209,7 +226,6 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
@@ -217,7 +233,9 @@ import {
   MAP_GROUP_BY_ID,
   REGEXP_ESCAPE_ID,
   REGEXP_ESCAPE_METHOD,
+  regexpGetterId,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { flagsThroughProxy } from "./proxy-regexp-flags.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -362,7 +380,10 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
     }
   }
-  return [identityRung(ids, nativeGetter, { key: "native-getter" })];
+  const nativeRung = identityRung(ids, nativeGetter, { key: "native-getter" });
+  const flags = regexpGetterId("flags");
+  if (!holdsFamily(program, "proxy") || !ids.includes(flags)) return [nativeRung];
+  return [identityRung(flags, flagsThroughProxy(nativeGetter), { key: "proxy-regexp-flags" }), nativeRung];
 }
 
 const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {
@@ -436,11 +457,14 @@ const ARRAY_ALGORITHMS = {
 const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
   bufferSliceRung("ArrayBuffer"),
   bufferResizeRung("ArrayBuffer"),
-  ...BUFFER_TRANSFER_METHODS.map((name) =>
+  ...(Object.keys(BUFFER_TRANSFER_MODE) as BufferTransferMethod[]).map((name) =>
     identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
       name,
     }),
   ),
+  identityRung(realmMethodId("ArrayBuffer.prototype", "sliceToImmutable"), immutableSlice, {
+    name: "sliceToImmutable",
+  }),
   identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
     name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
     thisless: true,
@@ -473,14 +497,22 @@ const typedArrayRungs = (): BuiltinRung[] => [
   ),
 ];
 
-/** (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. */
-const collectionRungs = (): BuiltinRung[] => [
+const defaultIteration: Partial<Record<string, string>> = COLLECTION_DEFAULT_ITERATION;
+
+/**
+ * (#7933) The methods of the keyed collections, and (#9201) Map.groupBy. (#9795) An iteration of a collection below a proxy
+ * calls the default one through the value that the proxy answers.
+ */
+const collectionRungs = (program: LegalizationProgram): BuiltinRung[] => [
   ...KEYED_COLLECTIONS.flatMap((collection) =>
     nativeCollectionMembers(collection).map(([name, method]) =>
       identityRung(
         realmMethodId(`${collection.name}.prototype`, method),
         (b, call, r) => collectionMethod(b, collection, method, call, r),
-        { name },
+        {
+          name,
+          realmCalls: madeObjectKinds(program).includes("proxy") && method === defaultIteration[collection.name],
+        },
       ),
     ),
   ),
@@ -500,6 +532,21 @@ const dateRungs = (): BuiltinRung[] => [
   ),
 ];
 
+/** (#8589) The algorithm of each function under a well-known symbol that a realm holds where the source reads its key. */
+const SPELLED_VALUE_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [HAS_INSTANCE_ID, functionHasInstance],
+  [DATE_TO_PRIMITIVE_ID, dateToPrimitive],
+  [ITERATOR_DISPOSE_ID, iteratorDispose],
+  [ASYNC_ITERATOR_DISPOSE_ID, asyncIteratorDispose],
+]);
+
+/** A rung asks for a callee, so the program has functions (`heldSpelledValues`). */
+const spelledValueRungs = (program: LegalizationProgram): BuiltinRung[] =>
+  spelledValuesRead(heldSpelledValues(program, ["function"]), program.objects).flatMap((id) => {
+    const algorithm = SPELLED_VALUE_ALGORITHMS.get(id);
+    return algorithm === undefined ? [] : [identityRung(id, algorithm, {})];
+  });
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -509,7 +556,8 @@ const dateRungs = (): BuiltinRung[] => [
  * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
  * the Function family.
  */
-export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
+export function heldBuiltinRungs(program: LegalizationProgram): readonly BuiltinRung[] {
+  if (program.sourceBuiltins) return program.sourceBuiltins().rungs;
   const { objects } = program;
   // An algorithm that converts objects is refused in a program that names `Symbol` without holding the realm's: such a
   // program has no rung for it, whose refusal in the realm's built-in caller no function would own.
@@ -518,9 +566,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
       .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
-    ...(objects.methodValues.has(PROTO_KEY)
-      ? [identityRung(PROTO_GETTER_ID, protoGetter, {}), identityRung(PROTO_SETTER_ID, protoSetter, {})]
+    ...(objects.methodValues.has(PROTO_KEY) || objects.readsListedNames
+      ? [identityRung(PROTO_GETTER_ID, protoGetter, {})]
       : []),
+    ...(objects.methodValues.has(PROTO_KEY) ? [identityRung(PROTO_SETTER_ID, protoSetter, {})] : []),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -612,8 +661,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
-          // (#8994) The conversion of a Symbol object calls it.
-          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
+          // (#8994) The conversion of a Symbol object calls it, (#9723) or what reads its key.
+          ...(canMakeWrapper(objects, "Symbol") || readsSymbolKey(objects, "toPrimitive")
+            ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})]
+            : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,
@@ -652,7 +703,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => reachesSymbol(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
           identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
@@ -662,7 +713,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...regexpInputRungs(objects),
         ]
       : []),
-    ...(holdsFamily(program, "collection") ? collectionRungs() : []),
+    ...(holdsFamily(program, "collection") ? collectionRungs(program) : []),
     ...(holdsFamily(program, "weakHolder")
       ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
           methods.map(([name]) =>
@@ -713,13 +764,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
-    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
-    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
-    // (#8903) Date.prototype's @@toPrimitive alike.
-    ...(holdsFamily(program, "date") && readsSymbolKey(objects, "toPrimitive")
-      ? [identityRung(DATE_TO_PRIMITIVE_ID, dateToPrimitive, {})]
-      : []),
-    // (#8129) String.prototype[@@iterator] alike.
+    ...spelledValueRungs(program),
+    // (#8129) String.prototype[@@iterator], where the source spells its key.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
@@ -804,7 +850,55 @@ const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId)
 };
 
 /**
- * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
+ * Methods whose algorithm is short, or needs what only the site knows: a call of them stays at the site, however often the
+ * program calls them. Those that look an entry up are longer, and share from more calls on (`objects/shared-names.ts`).
+ */
+const SITE_METHODS: ReadonlySet<string> = new Set([
+  ...["apply", "bind", "call"],
+  ...["charAt", "charCodeAt", "get", "includes", "indexOf", "isArray", "push", "test"],
+]);
+
+const rungsNamed = (program: LegalizationProgram, name: string): BuiltinRung[] =>
+  heldBuiltinRungs(program).filter((rung) => rung.name === name);
+
+/** (#9600) Whether the calls of a method `name` share a function: a built-in has it, and the program calls it repeatedly. */
+const sharesMethod = (program: LegalizationProgram, name: string): boolean =>
+  program.sharedNames?.methods.has(name) === true &&
+  program.objects.functions &&
+  !SITE_METHODS.has(name) &&
+  rungsNamed(program, name).length > 0;
+
+/** (#9600) The body of the shared function whose own call is `instr`: a method's or (#10031) a borrowed method's. */
+export function sharedMethodCall(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  { name, access }: Pick<NamedAccess, "name" | "access">,
+): IrInstr[] {
+  const call = { ...instr, target: irClosureMethodReference(instr.args.length - 2) };
+  return methodCallByName(b, call, { name, detached: access === "borrowed" }, definitions, false, undefined) ?? [call];
+}
+
+/**
+ * (#10031) The call of a value that is probably the built-in method `name`, by the function that the program's calls of
+ * the borrowed method share: it asks the callee, and leaves any other to the dispatcher. `undefined` where no value of
+ * the program can be such a method.
+ */
+function borrowedMethodCall(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: string | undefined,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr | undefined {
+  if (name === undefined || !b.program.objects.functions) return undefined;
+  if (!rungsNamed(b.program, name).some((rung) => heldAsValue(b.program, rung))) return undefined;
+  return sharedNamedCall(instr, { access: "borrowed", name, arity: args.length - 2 }, args, result);
+}
+
+/**
+ * The legalized dispatcher call, where its callee may be a built-in the realm holds: (#9600) the call of the function
+ * that the program's calls of the method share, or the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
  * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */
@@ -817,14 +911,51 @@ export function dynamicPrototypeMethodCall(
 ): IrInstr[] | undefined {
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
+  const arity = instr.args.length - 2;
+  if (name !== undefined && sharesMethod(b.program, name)) {
+    const shared = sharedNamedCall(instr, { access: "call", name, arity }, instr.args, instr.result!);
+    // Only the call site knows its source candidates. Keep the shared function as the miss path.
+    return guardSourceEntries && instr.prototypeMethod
+      ? [{ ...shared, prototypeMethod: instr.prototypeMethod, sharedMethodArity: arity }]
+      : [shared];
+  }
+  const creation = arity === 2 ? ownArguments.get(instr.args[3]!) : undefined;
+  const borrowed = builtinOfCandidate(instr.prototypeMethod);
+  const method = { name, detached: name === undefined, borrowed };
+  if (borrowed === undefined) return methodCallByName(b, instr, method, definitions, guardSourceEntries, creation);
+  // Later passes look for the source functions a hint names, so a built-in's ends here.
+  const call = { ...instr, prototypeMethod: undefined };
+  const direct = method.detached ? borrowedMethodCall(b, call, borrowed, call.args, call.result!) : undefined;
+  if (direct) return [direct];
+  return (
+    methodCallByName(b, call, method, definitions, guardSourceEntries, creation) ??
+    (b.program.objects.functions ? [call] : undefined)
+  );
+}
+
+/** The method a call names, if it names one; `detached`: not as a member of its receiver; `borrowed`: what `call` calls. */
+interface CalledMethod {
+  readonly name: string | undefined;
+  readonly detached: boolean;
+  readonly borrowed?: string;
+}
+
+/** The rungs a call of `method` may meet, tested one after the other, before the dispatcher. */
+function methodCallByName(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  { name, detached, borrowed }: CalledMethod,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  guardSourceEntries: boolean,
+  creation: Call | undefined,
+): IrInstr[] | undefined {
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  const creation = args.length === 2 ? ownArguments.get(args[1]!) : undefined;
   // The dispatcher reaches the installed built-in caller, which answers what no name selects.
   if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
-  const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
+  const call: BuiltinCall = { instr, callee, receiver, args, radix, detached };
   const atSite = (rung: BuiltinRung): boolean =>
-    call.detached ? rung.thisless === true && heldAsValue(b.program, rung) : rung.name === name;
+    (name === undefined ? rung.thisless === true : rung.name === name) && (!detached || heldAsValue(b.program, rung));
   // (#8624) A direct string call leaves the site to the receivers that are no string.
   const readsStringMethod =
     b.program.stringMethodsArePristine !== true ||
@@ -837,13 +968,17 @@ export function dynamicPrototypeMethodCall(
       .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
       .map((rung) => () => rung.test(b, call)),
   ];
+  // (#10031) The realm's caller holds this one apart from the rungs, as no site that calls a member by the name tests it.
+  // Packages borrow it as often as Object.prototype's, so it goes before the `toString` of every kind of object.
+  if (detached && name === "toString")
+    tests.unshift(() => functionMethodTest(b, instr, name, callee, (result) => functionToString(b, call, result)));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
     const [thisArg, ...forwarded] = args as [IrValueId, ...IrValueId[]];
     tests.push(() =>
       functionMethodTest(b, instr, "call", callee, (result) => [
-        {
+        borrowedMethodCall(b, instr, borrowed, [thisArg, receiver, ...forwarded], result) ?? {
           ...instr,
           target: irClosureMethodReference(forwarded.length),
           args: [thisArg, receiver, ...forwarded],

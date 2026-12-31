@@ -6,12 +6,12 @@
  * Two grammars fill the same field locals, and one tail validates and composes them:
  *   - the Date Time String Format (§21.4.1.32): `YYYY[-MM[-DD]]` (or a ±YYYYYY expanded year), then optionally
  *     `THH:mm[:ss[.sss]]` and `Z` or `±HH:mm`;
- *   - a string that starts with a letter or (#9345) with a day: the RFC 2822 / toString / toDateString forms the
- *     formatters write (`date-format-body.ts`, `src/stdlib/date/text.ts`) and the RFC 850 form of cookies: an optional
- *     weekday, `DD Mon YYYY` or `Mon DD YYYY`, with spaces or `-` between them, an optional `HH:mm[:ss]` with `AM` /
- *     `PM`, an optional zone by name (`ZONE_WORDS`) and, after a time or a name, by `±HHMM`, and an optional
- *     comment in parentheses (a `(Coordinated Universal Time)` suffix). Any other text is no date: skipping it would
- *     give a wrong time.
+ *   - for a string that is not of this format, the forms the specification leaves open, read as Node reads them: an
+ *     optional weekday; up to three numbers and a month's name in any order (`Mon DD YYYY`, `12/25/1995`,
+ *     `1997-3-8`; `calendarFields` says which number is what) with spaces, `-`, `/`, `,` or `.` between them; an
+ *     optional `HH:mm[:ss[.sss]]` with `AM` / `PM`; an optional zone by name (`ZONE_WORDS`) and, after a time or a name,
+ *     by `±HH[:]MM` or `±HH`; and an optional comment in parentheses (a `(Coordinated Universal Time)` suffix). Any
+ *     other text is no date: skipping it would give a wrong time.
  * Without a host there is no timezone database, so local time is UTC (offset 0).
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
@@ -24,6 +24,7 @@ import type { NativeStringLayout } from "./string-layouts.js";
 const C_PLUS = 43;
 const C_MINUS = 45;
 const C_DOT = 46;
+const C_SLASH = 47;
 const C_COLON = 58;
 const C_T = 84; // 'T'
 const C_t = 116; // 't' (lenient; spec is 'T' but some impls accept ' ' / 't')
@@ -83,8 +84,11 @@ const L_DAYS = 19;
 const L_M0 = 20;
 const L_M1 = 21;
 const L_M2 = 22;
-// Where a word starts that may belong to the next stage.
+// Where a word or number starts that may belong to the next stage.
 const L_WORD = 23;
+// The numbers of a date in the order they stand, and how many were read.
+const L_NUMBERS = [24, 25, 26] as const;
+const L_COUNT = 27;
 
 const getI = (l: number): PlainInstr => ({ op: "local.get", index: l });
 const setI = (l: number): PlainInstr => ({ op: "local.set", index: l });
@@ -136,15 +140,6 @@ function scanner(dataTypeIdx: number) {
   const loadC = (): NeutralInstr[] => [
     getI(L_DATA),
     getI(L_I),
-    { op: "sequence.get_unsigned", type: dataTypeIdx },
-    setI(L_C),
-  ];
-  // c = data[i+k]  (no advance; callers guard the bound)
-  const loadAt = (k: number): NeutralInstr[] => [
-    getI(L_DATA),
-    getI(L_I),
-    i32c(k),
-    { op: "i32.add" },
     { op: "sequence.get_unsigned", type: dataTypeIdx },
     setI(L_C),
   ];
@@ -232,7 +227,6 @@ function scanner(dataTypeIdx: number) {
       fail(),
     );
   return {
-    loadAt,
     peekIs,
     peekSign,
     peekLetter,
@@ -249,12 +243,25 @@ function scanner(dataTypeIdx: number) {
 }
 type Scanner = ReturnType<typeof scanner>;
 
-/** The flattened string's code units, the scan's bounds and the fields' defaults (month and day 1, UTC). */
-function prelude(layout: ParseLayout, flatten: FuncHandle): NeutralInstr[] {
-  const field = (index: number): NeutralInstr[] => [
-    getI(L_FLAT),
-    { op: "record.get", type: layout.nativeStrTypeIdx, field: index },
-  ];
+const stringField = (layout: ParseLayout, index: number): NeutralInstr[] => [
+  getI(L_FLAT),
+  { op: "record.get", type: layout.nativeStrTypeIdx, field: index },
+];
+
+/** The flattened string's code units and their end. */
+const prelude = (layout: ParseLayout, flatten: FuncHandle): NeutralInstr[] => [
+  ...flattenStringParam(layout.anyStrTypeIdx, flatten),
+  setI(L_FLAT),
+  ...stringField(layout, 2),
+  setI(L_DATA),
+  ...stringField(layout, 0),
+  ...stringField(layout, 1),
+  { op: "i32.add" },
+  setI(L_LEN), // len = off + len
+];
+
+/** The scan at the string's start and the fields' defaults (month and day 1, UTC). */
+function start(layout: ParseLayout): NeutralInstr[] {
   const defaults: [number, bigint][] = [
     [L_SIGN, 1n],
     [L_MONTH, 1n],
@@ -269,16 +276,8 @@ function prelude(layout: ParseLayout, flatten: FuncHandle): NeutralInstr[] {
     [L_TZM, 0n],
   ];
   return [
-    ...flattenStringParam(layout.anyStrTypeIdx, flatten),
-    setI(L_FLAT),
-    ...field(2),
-    setI(L_DATA),
-    ...field(1),
+    ...stringField(layout, 1),
     setI(L_I), // i = off
-    ...field(0),
-    getI(L_I),
-    { op: "i32.add" },
-    setI(L_LEN), // len = off + len
     ...defaults.flatMap(([local, value]) => [i64c(value), setI(local)]),
     i32c(0),
     setI(L_FAIL),
@@ -318,42 +317,30 @@ const milliseconds = (s: Scanner): NeutralInstr[] => [
   s.skipDigits(),
 ];
 
+/** An expanded year: a sign and six digits. -000000 is none (§21.4.1.32.1). */
+const signedYear = (s: Scanner): NeutralInstr[] => [
+  ...s.ifNext(C_PLUS),
+  ...s.ifNext(C_MINUS, [i64c(-1n), setI(L_SIGN)]),
+  ...s.readDigits(6, L_YEAR),
+  getI(L_YEAR),
+  { op: "i64.eqz" },
+  getI(L_SIGN),
+  i64c(0n),
+  { op: "i64.lt_s" },
+  { op: "i32.and" },
+  { op: "if", blockType: { kind: "empty" }, then: fail() },
+  getI(L_YEAR),
+  getI(L_SIGN),
+  { op: "i64.mul" },
+  setI(L_YEAR),
+];
+
 /** The Date Time String Format's fields (§21.4.1.32). */
 function isoFields(s: Scanner): NeutralInstr[] {
-  // An expanded year's six digits, times its sign.
-  const expandedYear = (): NeutralInstr[] => [
-    ...s.readDigits(6, L_YEAR),
-    getI(L_YEAR),
-    getI(L_SIGN),
-    { op: "i64.mul" },
-    setI(L_YEAR),
-  ];
   return [
     // Year: an optional sign and 6 digits (expanded), or 4 digits.
-    ...s.peekIs(C_PLUS),
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [...advance(1), ...expandedYear()],
-      else: [
-        ...s.peekIs(C_MINUS),
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          // -000000 is not a year (§21.4.1.32.1).
-          then: [
-            ...advance(1),
-            i64c(-1n),
-            setI(L_SIGN),
-            ...expandedYear(),
-            getI(L_YEAR),
-            { op: "i64.eqz" },
-            { op: "if", blockType: { kind: "empty" }, then: fail() },
-          ],
-          else: s.readDigits(4, L_YEAR),
-        },
-      ],
-    },
+    ...s.peekSign(),
+    { op: "if", blockType: { kind: "empty" }, then: signedYear(s), else: s.readDigits(4, L_YEAR) },
     // -MM[-DD]
     ...guarded(s.ifNext(C_MINUS, [...s.readDigits(2, L_MONTH), ...s.ifNext(C_MINUS, s.readDigits(2, L_DAY))])),
     // THH:mm[:ss[.sss]] and a zone: Z | ±HH:mm
@@ -419,16 +406,21 @@ const byWord = (words: readonly (readonly [string, NeutralInstr[]])[], otherwise
     otherwise,
   );
 
-/** The month whose name starts the word at `i` (any case) into `month`; any other word sets `fail`. */
-const monthName = (s: Scanner): NeutralInstr[] =>
-  guarded([
-    ...readWord(s),
-    s.skipWhile(s.peekLetter()),
-    ...byWord(
-      DATE_MONTH_ABBR.map((name, index) => [name, [i64c(BigInt(index + 1)), setI(L_MONTH)]]),
-      fail(),
-    ),
-  ]);
+/** Leaves the word that `optionalWord` read for the next stage. */
+const LEAVE_WORD: readonly NeutralInstr[] = [getI(L_WORD), setI(L_I)];
+
+/** Reads the word at `i` whole and does what `words` has for it, else `otherwise`. */
+const optionalWord = (
+  s: Scanner,
+  words: Parameters<typeof byWord>[0],
+  otherwise: NeutralInstr[] = [...LEAVE_WORD],
+): NeutralInstr[] => [
+  getI(L_I),
+  setI(L_WORD),
+  ...readWord(s),
+  s.skipWhile(s.peekLetter()),
+  ...byWord(words, otherwise),
+];
 
 /** The zone `hours` from UTC. */
 const zoneOf = (hours: number): NeutralInstr[] => [
@@ -452,20 +444,88 @@ const halfDay = (offset: bigint): NeutralInstr[] => [
   setI(L_HOUR),
 ];
 
-/** Any word but a month's name, a weekday's above all, with its comma; a month's is left for the date. */
+/** Any word but a month's name, a weekday's above all, with its comma; a month's is left for the date. No digit follows directly. */
 const weekday = (s: Scanner): NeutralInstr[] => [
-  getI(L_I),
-  setI(L_WORD),
-  ...readWord(s),
-  s.skipWhile(s.peekLetter()),
-  ...byWord(
-    DATE_MONTH_ABBR.map((name) => [name, [getI(L_WORD), setI(L_I)]]),
-    [...s.ifNext(C_COMMA), s.skipSpaces()],
-  ),
+  ...s.peekLetter(),
+  {
+    op: "if",
+    blockType: { kind: "empty" },
+    then: optionalWord(
+      s,
+      DATE_MONTH_ABBR.map((name) => [name, [...LEAVE_WORD]]),
+      [...s.ifDigitNext(fail()), ...s.ifNext(C_COMMA), s.skipSpaces()],
+    ),
+  },
 ];
 
-/** (#9345) What stands between day, month and year: one `-`, as in a cookie's `24-Jun-2026`, or spaces. */
-const dateSeparator = (s: Scanner): NeutralInstr[] => [...s.ifNext(C_MINUS), s.skipSpaces()];
+/** What stands behind a part of a date: one `-`, as in a cookie's `24-Jun-2026`, then spaces and punctuation. */
+const dateSeparator = (s: Scanner): NeutralInstr[] => [
+  ...s.ifNext(C_MINUS),
+  s.skipWhile([
+    ...s.peekSpace(),
+    ...[C_COMMA, C_SLASH, C_DOT].flatMap((code): NeutralInstr[] => [...s.peekIs(code), { op: "i32.or" }]),
+  ]),
+];
+
+/** The number just read is the date's next one; a fourth sets `fail`. */
+const nextNumber = (): NeutralInstr[] => [
+  ...L_NUMBERS.reduceRight<NeutralInstr[]>(
+    (rest, local, index) => [
+      getI(L_COUNT),
+      i32c(index),
+      { op: "i32.eq" },
+      { op: "if", blockType: { kind: "empty" }, then: [getI(L_ACC), setI(local)], else: rest },
+    ],
+    fail(),
+  ),
+  getI(L_COUNT),
+  i32c(1),
+  { op: "i32.add" },
+  setI(L_COUNT),
+];
+
+/** An optional signed year or weekday, then the date's numbers, and `month` by its name (0 without one), up to a time, another word or the end. */
+const dateParts = (s: Scanner): NeutralInstr[] => [
+  ...L_NUMBERS.flatMap((local) => [i64c(1n), setI(local)]),
+  i32c(0),
+  setI(L_COUNT),
+  i64c(0n),
+  setI(L_MONTH),
+  ...s.peekSign(),
+  {
+    op: "if",
+    blockType: { kind: "empty" },
+    then: [...signedYear(s), getI(L_YEAR), setI(L_ACC), ...nextNumber(), ...dateSeparator(s)],
+    else: weekday(s),
+  },
+  {
+    op: "loop",
+    blockType: { kind: "empty" },
+    body: [
+      getI(L_I),
+      setI(L_WORD),
+      ...s.ifDigitNext([
+        ...s.readDigitRun(1, 6, L_ACC),
+        ...s.peekIs(C_COLON),
+        { op: "if", blockType: { kind: "empty" }, then: [getI(L_WORD), setI(L_I)], else: nextNumber() },
+      ]),
+      ...s.peekLetter(),
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        // A month's name starts the word.
+        then: optionalWord(
+          s,
+          DATE_MONTH_ABBR.map((name, index) => [name, [i64c(BigInt(index + 1)), setI(L_MONTH)]]),
+        ),
+      },
+      getI(L_I),
+      getI(L_WORD),
+      { op: "i32.ne" },
+      { op: "if", blockType: { kind: "empty" }, then: [...dateSeparator(s), { op: "br", depth: 1 }] },
+    ],
+  },
+];
 
 /** The i64 `then` leaves where the year is below `limit`, else what `otherwise` leaves. */
 const belowYear = (limit: bigint, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
@@ -475,32 +535,44 @@ const belowYear = (limit: bigint, then: NeutralInstr[], otherwise: NeutralInstr[
   { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then, else: otherwise },
 ];
 
-/** A year of one to six digits; (#9345) one below 50 is of this century, any other below 100 of the last, as in Node. */
-const calendarYear = (s: Scanner): NeutralInstr[] => [
-  ...s.readDigitRun(1, 6, L_YEAR),
-  getI(L_YEAR),
-  ...belowYear(50n, [i64c(2000n)], belowYear(100n, [i64c(1900n)], [i64c(0n)])),
-  { op: "i64.add" },
-  setI(L_YEAR),
-];
-
-/** `Mon DD YYYY` (letter first) or `DD Mon YYYY` (digit first). */
-const calendarDate = (s: Scanner): NeutralInstr[] => {
-  const day = (): NeutralInstr[] => guarded(s.readDigitRun(1, 2, L_DAY));
-  return guarded([
-    ...s.peekLetter(),
+/**
+ * Which of the date's numbers is the day, the month and the year, as in Node: a first number that can be no day is the
+ * year. A month without a name stands before the day. A number that is missing is 1.
+ */
+const calendarFields = (): NeutralInstr[] => {
+  const [first, second, third] = L_NUMBERS;
+  const assign = (...fields: readonly [field: number, number: number][]): NeutralInstr[] =>
+    fields.flatMap(([field, number]) => [getI(number), setI(field)]);
+  const byFirst = (day: NeutralInstr[], year: NeutralInstr[]): NeutralInstr[] => [
+    getI(first),
+    i64c(1n),
+    { op: "i64.ge_s" },
+    getI(first),
+    i64c(31n),
+    { op: "i64.le_s" },
+    { op: "i32.and" },
+    { op: "if", blockType: { kind: "empty" }, then: day, else: year },
+  ];
+  return [
+    getI(L_COUNT),
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: fail() },
+    getI(L_MONTH),
+    { op: "i64.eqz" },
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...monthName(s), ...dateSeparator(s), ...day()],
-      else: [...day(), ...dateSeparator(s), ...monthName(s)],
+      then: byFirst(
+        assign([L_MONTH, first], [L_DAY, second], [L_YEAR, third]),
+        assign([L_YEAR, first], [L_MONTH, second], [L_DAY, third]),
+      ),
+      else: byFirst(assign([L_DAY, first], [L_YEAR, second]), assign([L_YEAR, first], [L_DAY, second])),
     },
-    ...s.ifNext(C_COMMA),
-    ...dateSeparator(s),
-    ...guarded(calendarYear(s)),
-    ...s.ifNext(C_COMMA),
-    s.skipSpaces(),
-  ]);
+    getI(L_YEAR),
+    ...belowYear(0n, [i64c(0n)], belowYear(50n, [i64c(2000n)], belowYear(100n, [i64c(1900n)], [i64c(0n)]))),
+    { op: "i64.add" },
+    setI(L_YEAR),
+  ];
 };
 
 /** Fails for a sign: an offset stands after a time or a zone's name, as in Node. */
@@ -518,28 +590,25 @@ const noAttachedWord = (s: Scanner): NeutralInstr[] => [
   { op: "if", blockType: { kind: "empty" }, then: fail() },
 ];
 
-/** An optional HH:mm[:ss], with an optional AM or PM. Any other word is left for the zone. */
+/** An optional HH:mm[:ss[.sss]], with an optional AM or PM. Any other word is left for the zone. */
 const clockTime = (s: Scanner): NeutralInstr[] =>
   guarded([
     ...noOffset(s),
     ...s.ifDigitNext([
       ...s.readDigitRun(1, 2, L_HOUR),
       ...s.expectChar(C_COLON),
-      ...s.readDigits(2, L_MIN),
-      ...guarded(s.ifNext(C_COLON, s.readDigits(2, L_SEC))),
+      ...s.readDigitRun(1, 2, L_MIN),
+      ...guarded(s.ifNext(C_COLON, [...s.readDigitRun(1, 2, L_SEC), ...guarded(s.ifNext(C_DOT, milliseconds(s)))])),
       ...noAttachedWord(s),
       s.skipSpaces(),
-      getI(L_I),
-      setI(L_WORD),
-      ...readWord(s),
-      ...byWord(
+      ...optionalWord(
+        s,
         HALF_DAYS.map(([word, start]) => [word, halfDay(start)]),
-        [getI(L_WORD), setI(L_I)],
       ),
     ]),
   ]);
 
-/** An optional zone: a word, ±HH[:]MM, or both (`GMT+0100`), where the number counts. */
+/** An optional zone: a word, ±HH[[:]MM], or both (`GMT+0100`), where the number counts. */
 const zone = (s: Scanner): NeutralInstr[] =>
   guarded([
     s.skipSpaces(),
@@ -551,7 +620,7 @@ const zone = (s: Scanner): NeutralInstr[] =>
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...zoneHours(s), ...guarded(s.ifNext(C_COLON)), ...s.readDigits(2, L_TZM)],
+        then: [...zoneHours(s), ...guarded(s.ifNext(C_COLON)), ...s.ifDigitNext(s.readDigits(2, L_TZM))],
       },
     ]),
   ]);
@@ -563,31 +632,24 @@ const comments = (s: Scanner): NeutralInstr[] =>
     s.skipWhile(s.peekIs(C_OPEN), [s.skipWhile(s.peekIs(C_CLOSE, "i32.ne")), ...s.ifNext(C_CLOSE), s.skipSpaces()]),
   ]);
 
-/** Leaves an i32 bool: a digit that starts no run of three, where the ISO format has a year or a sign. */
-const startsWithDay = (s: Scanner): NeutralInstr[] => {
-  const digitAt = (k: number): NeutralInstr[] => [...s.loadAt(k), ...cInRange(C_ZERO, C_NINE)];
-  return [
-    getI(L_I),
-    i32c(2),
-    { op: "i32.add" },
-    getI(L_LEN),
-    { op: "i32.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [...digitAt(0), ...digitAt(1), ...digitAt(2), { op: "i32.and" }, { op: "i32.eqz" }, { op: "i32.and" }],
-      else: [i32c(0)],
-    },
-  ];
-};
-
-/** The RFC 2822 / RFC 850 / toString / toDateString forms' fields. */
-const rfcFields = (s: Scanner): NeutralInstr[] => [
-  ...weekday(s),
-  ...calendarDate(s),
+/** The fields of the forms the specification leaves open. */
+const calendarText = (s: Scanner): NeutralInstr[] => [
+  s.skipSpaces(),
+  ...dateParts(s),
+  ...guarded(calendarFields()),
   ...clockTime(s),
   ...zone(s),
   ...comments(s),
+];
+
+/** `then` where the scan failed or left code units over. */
+const unlessWhole = (then: NeutralInstr[]): NeutralInstr[] => [
+  getI(L_FAIL),
+  getI(L_I),
+  getI(L_LEN),
+  { op: "i32.ne" },
+  { op: "i32.or" },
+  { op: "if", blockType: { kind: "empty" }, then },
 ];
 
 /** A value outside of [lo, hi] sets `fail`. */
@@ -605,7 +667,7 @@ const outside = (l: number, lo: bigint, hi: bigint): NeutralInstr[] => [
 /** The whole string consumed, and every field in range: else `fail`. */
 function validated(): NeutralInstr[] {
   return [
-    ...guarded([getI(L_I), getI(L_LEN), { op: "i32.ne" }, { op: "if", blockType: { kind: "empty" }, then: fail() }]),
+    ...unlessWhole(fail()),
     ...guarded([
       ...outside(L_MONTH, 1n, 12n),
       ...outside(L_DAY, 1n, 31n),
@@ -693,6 +755,8 @@ function parseLocals(layout: ParseLayout): LocalDef[] {
     { name: "m1", type: i32 },
     { name: "m2", type: i32 },
     { name: "word", type: i32 },
+    ...L_NUMBERS.map((_, index) => ({ name: `number${index}`, type: i64 })),
+    { name: "count", type: i32 },
   ];
 }
 
@@ -707,10 +771,15 @@ export function buildDateParse(
     locals: parseLocals(layout),
     body: [
       ...prelude(layout, flatten),
-      ...s.peekLetter(),
-      ...startsWithDay(s),
-      { op: "i32.or" },
-      { op: "if", blockType: { kind: "empty" }, then: rfcFields(s), else: isoFields(s) },
+      ...start(layout),
+      ...isoFields(s),
+      // A `-` behind a whole ISO date ends no other form: what is left over makes the text no date.
+      ...unlessWhole([
+        getI(L_FAIL),
+        ...s.peekIs(C_MINUS, "i32.ne"),
+        { op: "i32.or" },
+        { op: "if", blockType: { kind: "empty" }, then: [...start(layout), ...calendarText(s)] },
+      ]),
       ...validated(),
       ...composed(daysFromCivil),
     ],

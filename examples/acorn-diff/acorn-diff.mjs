@@ -32,7 +32,6 @@
 //
 // Pure tooling: fixes nothing, measures.
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

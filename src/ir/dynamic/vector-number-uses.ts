@@ -10,7 +10,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
-import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import { handedOnOperands, yieldsOperandOrSum } from "../analysis/carrier-expression.js";
 import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import {
   isEqualityOperator,
@@ -20,7 +20,7 @@ import {
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
-import { everyReturn } from "../functions/function-returns.js";
+import { everyReturn } from "../../shared/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
 import { isNumberFact } from "./proven-numbers.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
@@ -102,9 +102,7 @@ function vectorNumberFlow({
   const sourcesOf = (node: ts.Expression): readonly (Source | undefined)[] => {
     if (ts.isIdentifier(node)) return [oracle.variableDeclarationOf(node)];
     if (ts.isCallExpression(node)) return [calleeOf(node)];
-    if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
-    if (yieldsRight(node)) return [node.right];
-    return yieldsOperandOrSum(node) ? [node.left, node.right] : [];
+    return handedOnOperands(node);
   };
   return (expression) => {
     // Everything met, with what led to it. The map grows while it is walked: a flow may pass through any number of

@@ -1,18 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9059) Writes objects into the initial values of globals. An initial value can contain other objects and name globals
-// before it. (#9565) A long array of numbers begins empty, and the start function copies its numbers from a data segment.
+// before it.
 
 import { constant } from "../../../wasm/model/constants.js";
+import { i32 } from "../../../wasm/model/instruction-builders.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
-import { comesFromData, converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
+import { literalLength } from "../texts/literal-texts.js";
+import { converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
 
 /** An object inside another one inside another one: engines limit how deep this goes. */
 const MAX_DEPTH = 16;
 /** Engines take no longer list of operands. */
-const MAX_LENGTH = 10_000;
+export const MAX_FIXED_LENGTH = 10_000;
 
 /** The code for a reference to an object: its global, or the object itself where there is one user. */
 interface Reference {
@@ -23,23 +25,27 @@ interface Reference {
 
 export class ConstantObjects {
   readonly globals: GlobalDef[] = [];
-  /** The arrays that begin empty, for the start function to fill. */
-  readonly empty: { readonly object: number; readonly reference: readonly Instr[] }[] = [];
+  /** Arrays of numbers that are too long for their elements to be in the code: they hold zeros so far. */
+  readonly unfilled = new Set<number>();
   readonly #heap: StartedHeap;
-  readonly #program: readonly GlobalDef[];
+  readonly #program: readonly GlobalDef<unknown>[];
   readonly #types: ObjectTypes;
   readonly #references = new Map<number, Reference>();
 
-  constructor(heap: StartedHeap, program: readonly GlobalDef[], types: ObjectTypes) {
+  /** The loader can also take a source descriptor from the text store. */
+  fromGlobal(object: number, global: number): void {
+    this.#references.set(object, { code: [{ op: "global.get", index: global }], depth: 0, global });
+  }
+
+  constructor(heap: StartedHeap, program: readonly GlobalDef<unknown>[], types: ObjectTypes) {
     this.#heap = heap;
     this.#program = program;
     this.#types = types;
   }
 
   /**
-   * Writes the objects of `order`, each after the ones it refers to. One that `isShared`, and one in {@link empty}, gets
-   * a global of its own. A reference to an object that is not there yet is null. False when a constant expression cannot
-   * make an object.
+   * Writes the objects of `order`, each after the ones it refers to. One that `isShared` gets a global of its own.
+   * A reference to an object that is not there yet is null. False when a constant expression cannot make an object.
    */
   write(order: readonly number[], isShared: (object: number) => boolean): boolean {
     const names = new Map(
@@ -48,14 +54,14 @@ export class ConstantObjects {
       ),
     );
     return order.every((object) => {
-      const { type, values } = this.#heap.objects[object]!;
-      const isEmpty = comesFromData(this.#types.get(type)!, values.length);
-      const made = isEmpty ? emptyArray(type, values.length) : this.#object(object);
+      const made = this.#object(object);
       if (!made) return false;
-      const isGlobal = isEmpty || isShared(object) || made.depth > MAX_DEPTH;
-      const reference = isGlobal ? this.#inGlobal(object, made, names.get(object)) : made;
-      this.#references.set(object, reference);
-      if (isEmpty) this.empty.push({ object, reference: reference.code });
+      this.#references.set(
+        object,
+        isShared(object) || made.depth > MAX_DEPTH || this.unfilled.has(object)
+          ? this.#inGlobal(object, made, names.get(object))
+          : made,
+      );
       return true;
     });
   }
@@ -86,12 +92,23 @@ export class ConstantObjects {
 
   #object(object: number): Reference | undefined {
     const { type: typeIdx, values } = this.#heap.objects[object]!;
-    if (values.length > MAX_LENGTH) return undefined;
     const definition = this.#types.get(typeIdx)!;
+    if (values.length > MAX_FIXED_LENGTH) {
+      if (nullOf(slotAt(definition, 0).type) || !slotAt(definition, 0).mutable) return undefined;
+      this.unfilled.add(object);
+      return { code: [i32(values.length), { op: "array.new_default", typeIdx }], depth: 0 };
+    }
     const code: Instr[] = [];
     let depth = 0;
     for (const [position, value] of values.entries()) {
-      const slot = this.value(slotAt(definition, position).type, value);
+      const field = slotAt(definition, position);
+      // The text store can move a source only while its initializer is separate.
+      if (field.keepsSourceText && value.kind === "object") {
+        const source = this.#references.get(value.object);
+        if (source && literalLength(source.code, "kept") !== undefined)
+          this.#references.set(value.object, this.#inGlobal(value.object, source));
+      }
+      const slot = this.value(field.type, value);
       if (!slot) return undefined;
       code.push(...slot.code);
       depth = Math.max(depth, slot.depth + 1);
@@ -116,14 +133,6 @@ export class ConstantObjects {
     return !mutable && !isExternal(type);
   }
 }
-
-const emptyArray = (typeIdx: number, length: number): Reference => ({
-  code: [
-    { op: "i32.const", value: length },
-    { op: "array.new_default", typeIdx },
-  ],
-  depth: 0,
-});
 
 const INFINITY_BITS = 0x7ff0000000000000n;
 const NAN_BITS = 0x7ff8000000000000n;

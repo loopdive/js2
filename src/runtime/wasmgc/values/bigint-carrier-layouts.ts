@@ -12,8 +12,6 @@ export function buildBigIntLimbsType(): ArrayTypeDef {
   return { kind: "array", name: "$BigIntLimbs", element: { kind: "i32" }, mutable: true };
 }
 
-/** Field indices of `$BigIntWide`, in the order `wideFields` lays them out. */
-export const WIDE_FIELD_VALUE = 0;
 export const WIDE_FIELD_SIGN = 1;
 export const WIDE_FIELD_MAG = 2;
 

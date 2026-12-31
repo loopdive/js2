@@ -6,6 +6,7 @@
  */
 import { ts } from "../ts-api.js";
 import type { CompileOptions } from "../index.js";
+import { type BuildChoices, buildChoices } from "../shared/contracts/build-preference.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { hasUseStrictPrologue, isModuleSourceFile } from "../shared/is-strict-function.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
@@ -59,36 +60,23 @@ export function preparedEntrySourceGoal({
  * carrier-export projection of the options on `lane` (`exportCarrierProjection`), which the presentation checks.
  */
 export function preparedSourceOptions(
-  {
-    scriptGoal,
-    inferModuleStrictArguments,
-    wit,
-    omitFunctionSource,
-    guardKeys,
-    freezeBuiltIns,
-    prefer,
-  }: Pick<
-    CompileOptions,
-    | "scriptGoal"
-    | "inferModuleStrictArguments"
-    | "wit"
-    | "omitFunctionSource"
-    | "guardKeys"
-    | "freezeBuiltIns"
-    | "prefer"
-  >,
+  options: BuildChoices &
+    Pick<
+      CompileOptions,
+      "scriptGoal" | "inferModuleStrictArguments" | "wit" | "omitFunctionSource" | "guardKeys" | "freezeBuiltIns"
+    >,
   lane: Parameters<typeof exportCarrierProjection>[0],
   entry?: ts.SourceFile,
 ) {
-  const entrySourceGoal = preparedEntrySourceGoal({ scriptGoal, inferModuleStrictArguments });
-  const exportCarriers = exportCarrierProjection(lane, wit);
+  const entrySourceGoal = preparedEntrySourceGoal(options);
+  const exportCarriers = exportCarrierProjection(lane, options.wit);
   return {
     entrySourceGoal,
-    codeStrictness: preparedCodeStrictness(inferModuleStrictArguments, entry),
-    omitsFunctionSource: omitFunctionSource === true,
-    guardsKeys: Boolean(guardKeys),
-    freezesBuiltIns: Boolean(freezeBuiltIns),
-    prefer,
+    codeStrictness: preparedCodeStrictness(options.inferModuleStrictArguments, entry),
+    omitsFunctionSource: options.omitFunctionSource === true,
+    guardsKeys: Boolean(options.guardKeys),
+    freezesBuiltIns: Boolean(options.freezeBuiltIns),
+    ...buildChoices(options),
     ...(exportCarriers ? { exportCarrierProjection: exportCarriers } : {}),
   };
 }

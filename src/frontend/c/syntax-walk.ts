@@ -29,6 +29,8 @@ function partsOf(node: SyntaxNode): readonly SyntaxNode[] {
 export function mapParts<Whole extends SyntaxNode>(node: Whole, map: SyntaxMap): Whole;
 export function mapParts(node: SyntaxNode, { statement, initializer, expression }: SyntaxMap): SyntaxNode {
   switch (node.kind) {
+    case "label":
+      return { ...node, body: statement(node.body) };
     case "block":
       return { ...node, statements: node.statements.map(statement) };
     case "declaration":
@@ -88,7 +90,7 @@ export function mapParts(node: SyntaxNode, { statement, initializer, expression 
     case "member":
       return { ...node, base: expression(node.base) };
     case "call":
-      return { ...node, arguments: node.arguments.map(expression) };
+      return { ...node, callee: expression(node.callee), arguments: node.arguments.map(expression) };
     case "next-argument":
       return { ...node, list: expression(node.list) };
     case "size":

@@ -216,12 +216,12 @@ describe("#6984 — the yield* expression's value is the delegate's return value
     );
   });
 
-  it("CONTROL: a nested yield* the planner cannot order (inside a loop body) refuses, never miscompiles", async () => {
-    const src = `${HEAD}
+  it("a yield* inside an operand in a loop runs", async () => {
+    await expectBothLanes(
+      `
       function* g() { let i = 0; while (i < 1) { yield "x" + (yield* inner()); i++; } }
-      export function test(): number { return [...g()].length; }`;
-    const r = await compile(src, { fileName: "test.ts", target: "standalone" });
-    expect(r.success).toBe(false);
-    expect(r.errors.some((e) => /#680/.test(e.message))).toBe(true);
+      export function test(): string { return [...g()].join(); }`,
+      "1,xr",
+    );
   });
 });

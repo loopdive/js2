@@ -2,17 +2,12 @@
 // #7694: Array.prototype.push on the Prepared standalone path, through the array-method table.
 import { afterEach, expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { absoluteFuncIndex } from "./helpers/absolute-func-index.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  runnerOptions,
-  throwsAsNode,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { lastEmitted } from "./helpers/emitted-module.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -100,8 +95,6 @@ it("throws the TypeError for String, nullish, oversized and read-only receivers"
     try { push.call(fixed); } catch (e) { out += String(e instanceof TypeError); }
   `));
 
-// Apart from the String receivers above: a program holding String objects aborts any index read (a gap of member
-// access, not of push).
 it("keeps the elements Set before a failing Set or a read-only length", () =>
   agrees(`
     var push = Array.prototype.push;
@@ -117,14 +110,20 @@ it("keeps the elements Set before a failing Set or a read-only length", () =>
 it("throws out of an uncaught push without arguments onto a String", () =>
   throwsAsNode(`Array.prototype.push.call("ab");`));
 
-it("aborts push with arguments on a String object: it would define an index property first", () =>
-  abortsAtRunTime(
-    `var s = new String("ab");
-    try { [].push.call(s, 1); } catch (e) {}
-    var out = s[2];`,
-    runnerOptions(),
-    "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length",
-  ));
+it("keeps the new index when push on a boxed String fails to set its length", () =>
+  agrees(`
+    var s = new String("ab");
+    var before = Object.getOwnPropertyDescriptor(s, "length");
+    var out = String(s.length) + ":" + String(before.value) + ":" + String(before.writable);
+    out += ":" + String(s[2]) + ":" + String(Object.getOwnPropertyDescriptor(s, "2") === undefined);
+    var typeError = false;
+    try { [].push.call(s, 1); } catch (e) { typeError = e instanceof TypeError && e.constructor === TypeError; }
+    var index = Object.getOwnPropertyDescriptor(s, "2");
+    var after = Object.getOwnPropertyDescriptor(s, "length");
+    out += ":" + String(typeError) + ":" + String(s[2]) + ":" + String(s.length);
+    out += ":" + String(index.value) + ":" + String(index.writable) + ":" + String(index.enumerable);
+    out += ":" + String(index.configurable) + ":" + String(after.value) + ":" + String(after.writable);
+    `));
 
 it("keeps live lengths across table growth and observes inherited index descriptors", () =>
   agrees(`
@@ -200,6 +199,16 @@ it("makes an array with its length and stores a pushed element without a propert
     try { sealed.push(29); } catch (e) { out += ":" + String(e.constructor === TypeError); }
     out += ":" + sealed.length + ":" + sealed[0];
     var aliased = [];
+    function emptyArray(again) { return again ? emptyArray() : []; }
+    function fourHoles(again) { return again ? fourHoles() : new Array(4); }
+    var untouched = emptyArray(), left = emptyArray(true), right = new Array(-0);
+    out += ":" + fourHoles().length + ":" + String(Object.getPrototypeOf(left) === Array.prototype);
+    left.push(17);
+    right[2] = 23;
+    out += ":" + String(left !== untouched && left !== right) + ":" + String(left[0]);
+    out += ":" + untouched.length + ":" + right.length + ":" + String(right[2]) + ":" + String(0 in right);
+    Object.defineProperty(untouched, "length", { writable: false });
+    out += ":" + left.push(31) + ":" + untouched.length;
     function lockLength() {
       Object.defineProperty(aliased, "length", { writable: false });
       return 31;
@@ -220,7 +229,7 @@ it("makes an array with its length and stores a pushed element without a propert
     expect(result.errors.map(({ message }) => message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = spy.mock.calls.at(-1)![0];
+    const mod = lastEmitted(spy)!;
     const callsOf = (name: string) => {
       const calls = new Set<string>();
       walkInstructionDag(mod.functions.find((fn) => fn.name.endsWith(name))!.body, (op) => {
@@ -231,6 +240,31 @@ it("makes an array with its length and stores a pushed element without a propert
     // Neither a new array's `length` nor a pushed element goes through a define.
     const definesProperty = (name: string) => /^__ordinary_object_(insert|define|data)/.test(name);
     expect(callsOf(":array-create").filter(definesProperty)).toEqual([]);
+    const empty = mod.globals.findIndex((g) => g.name === "emptyDenseElements");
+    expect(empty).toBeGreaterThanOrEqual(0);
+    expect(mod.globals[empty]!.mutable).toBe(false);
+    const factory = mod.functions.find((fn) => fn.name.endsWith(":array-create"))!;
+    let shared = 0;
+    walkInstructionDag(factory.body, (op) => {
+      if (op.op === "global.get" && op.index === empty) shared++;
+    });
+    expect(shared).toBe(1);
+    const specialized = mod.functions.find((fn) => fn.name === "__create_empty_array");
+    if (!specialized) throw new Error("Missing specialized empty array creation");
+    expect(callsOf("emptyArray")).toContain(specialized.name);
+    expect(callsOf("fourHoles")).toContain(factory.name);
+    expect(callsOf("fourHoles")).not.toContain(specialized.name);
+    expect(callsOf(specialized.name)).not.toContain("__box_number");
+    const sharedReads: number[] = [];
+    let records = 0;
+    walkInstructionDag(specialized.body, (op) => {
+      if (op.op === "global.get" && op.index === empty) sharedReads.push(op.index);
+      if (op.op === "struct.new") records++;
+      expect(op.op.startsWith("f64.")).toBe(false);
+    });
+    expect(sharedReads).toEqual([empty]);
+    // The array itself and its writable length descriptor stay fresh.
+    expect(records).toBe(2);
     expect(callsOf("js.object.try-array-push-one")).toEqual([
       expect.stringMatching(/:dense:index-free-chain$/),
       expect.stringMatching(/:dense:append$/),

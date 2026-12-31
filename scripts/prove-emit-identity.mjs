@@ -32,7 +32,6 @@
 //   <apply refactor edits>
 //   npx tsx scripts/prove-emit-identity.mjs check  # must print "IDENTICAL" and exit 0
 
-import "./lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve, relative } from "node:path";
@@ -42,8 +41,7 @@ import { compile } from "../src/index.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
 
-// The canonical, curated, known-compilable corpus — the same root
-// `check-ir-fallbacks.ts` walks. Extra roots may be added with `--root <dir>`.
+// The canonical, curated, known-compilable corpus. Extra roots may be added with `--root <dir>`.
 //
 // `scripts/emit-identity-corpus` (#3105 slice 1) holds small programs that
 // compile under the `linear` target too — every website/playground example is
@@ -59,7 +57,7 @@ const DEFAULT_CORPUS_ROOTS = [
 // `gc` target left main with #8057). `standalone`/`wasi` exercise the
 // late-import + string-constant-global paths that are exactly the index-shift
 // bug surface; `linear` (#3105 slice 1) covers the separate linear-memory
-// backend (`src/codegen-linear/`) — its runtime scaffolds (map/set
+// backend: its runtime scaffolds (map/set
 // open-addressing, counter loops) are a distinct emit-idiom dedup surface that
 // standalone/wasi never exercise, so it must be proven independently.
 const TARGETS = /** @type {const} */ (["standalone", "wasi", "linear"]);

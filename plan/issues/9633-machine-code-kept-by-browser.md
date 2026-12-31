@@ -14,7 +14,7 @@ reasoning_effort: medium
 task_type: performance
 area: website
 goal: performance
-related: [9462, 9564, 9565]
+related: [9462, 9564]
 assignee: "ttraenkler/cold-start"
 ---
 

@@ -70,6 +70,7 @@ export function createOpenObjectDeclaration({
   return {
     kind: "struct",
     name: "$Object",
+    role: "js-object",
     fields: [
       { name: "proto", type: { kind: "ref_null", typeKey: objectKey }, mutable: true },
       { name: "props", type: { kind: "ref", typeKey: mapKey }, mutable: true },

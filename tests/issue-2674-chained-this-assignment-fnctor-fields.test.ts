@@ -20,15 +20,17 @@
 // this-assignment), not acorn-specific.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { wrapExports, wrapCompiledExports } from "../src/runtime.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 async function run(src: string): Promise<{ exp: any; wat: string }> {
   const r: any = await compile(src, { fileName: "probe.ts" });
   expect(r.success).toBe(true);
-  const io: any = r.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(r.binary, io);
-  io.__setExports?.(instance.exports);
-  return { exp: wrapExports(instance.exports, { signatures: r.exportSignatures }), wat: r.wat as string };
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return {
+    exp: wrapExports(wrapCompiledExports(r, instance), { signatures: r.exportSignatures }),
+    wat: r.wat as string,
+  };
 }
 
 describe("#2674 — chained `this` assignment fnctor field collection", () => {
@@ -42,20 +44,6 @@ describe("#2674 — chained `this` assignment fnctor field collection", () => {
     `);
     // a+b+c+x+y = 5+5+5+0+0 = 15 (pre-fix dropped b/c/y → wrong sum / undefined reads)
     expect(exp.probe()).toBe(15);
-  });
-
-  it("the chained inner targets are real struct fields (not sidecar-only)", async () => {
-    const { wat } = await run(`
-      // @ts-nocheck
-      var P = function P() { this.start = this.end = 7; };
-      var pp = P.prototype;
-      pp.readEnd = function () { return this.end; };
-      export function probe() { var p = new P(); return p.readEnd(); }
-    `);
-    // Both `start` and `end` must appear as fields on the $__fnctor_P struct.
-    expect(/\$__fnctor_P\b/.test(wat)).toBe(true);
-    expect(/field \$start\b/.test(wat)).toBe(true);
-    expect(/field \$end\b/.test(wat)).toBe(true);
   });
 
   it("the inner chained target reads back the assigned value (not undefined)", async () => {
@@ -89,4 +77,18 @@ describe("#2674 — chained `this` assignment fnctor field collection", () => {
     `);
     expect(exp.probe()).toBe(3);
   });
+});
+
+describe("#2674 chained `this` assignment fnctor field collection", () => {
+  itAnswersAsNode([
+    [
+      "the chained inner targets are real struct fields (not sidecar-only)",
+      `// @ts-nocheck
+var P = function P() { this.start = this.end = 7; };
+var pp = P.prototype;
+pp.readEnd = function () { return this.end; };
+export function probe() { var p = new P(); return p.readEnd(); }`,
+      { probe: [] },
+    ],
+  ]);
 });

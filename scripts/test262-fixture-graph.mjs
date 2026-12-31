@@ -7,7 +7,13 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
+import { frontmatterList } from "./test262-frontmatter.mjs";
+import {
+  moduleBesideScript,
+  typedModuleEncoding,
+  typedModuleName,
+  typedModuleSource,
+} from "../src/shared/contracts/typed-module.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
@@ -155,15 +161,15 @@ function maskText(source, quotes) {
 export function staticFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
   const declaration =
-    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1(?!\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(?:json|text)\3)/gms;
+    /(?:^|[;\r\n])\s*(?:import(?:\s+(?!\s*[.(])|(?=[*{]))(?:(?:(?!;).)*?\bfrom\s*)?|export\s+(?:(?!;).)*?\bfrom\s*)(['"])([^'"]*_FIXTURE\.js)\1(?!\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(?:json|text|bytes)\3)/gms;
   const specifiers = [];
   let match;
   while ((match = declaration.exec(masked)) !== null) specifiers.push(match[2]);
   return [...new Set(specifiers)];
 }
 
-/** An `import(` up to its specifier, (#9323) in any phase. */
-const IMPORT_CALL = String.raw`\bimport(?:\s*\.\s*(?:defer|source))?\s*\(\s*`;
+/** An `import(` up to its specifier, (#9323) in any phase, or (#10175) a ShadowRealm's `importValue(`. */
+const IMPORT_CALL = String.raw`(?:\bimport(?:\s*\.\s*(?:defer|source))?|\.\s*importValue)\s*\(\s*`;
 
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded
@@ -184,10 +190,10 @@ export function typedFixtureRequests(source) {
   const masked = maskCommentsAndTemplates(source);
   const requests = [];
   for (const [, , specifier, , type] of masked.matchAll(
-    /\b(?:from|import)\s*(['"])(\.\.?\/[^'"]*)\1\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(json|text)\3/g,
+    /\b(?:from|import)\s*(['"])(\.\.?\/[^'"]*)\1\s*with\s*\{\s*(?:type|"type"|'type')\s*:\s*(['"])(json|text|bytes)\3/g,
   ))
     requests.push({ specifier, type, dynamic: false });
-  const spelled = new Set([...masked.matchAll(/(['"])(json|text)\1/g)].map((match) => match[2]));
+  const spelled = new Set([...masked.matchAll(/(['"])(json|text|bytes)\1/g)].map((match) => match[2]));
   for (const [, , specifier] of masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*_FIXTURE(?:\.(?!js\b)\w+)?)\1\s*,/g))
     for (const type of spelled) requests.push({ specifier, type, dynamic: true });
   return requests;
@@ -296,6 +302,12 @@ function resolveFixture(testRoot, importerPath, specifier, { required = true, ty
   return { absolute, fixturePath, exists, type };
 }
 
+/** A test file as a module beside the entry, behind the harness files that a host runs as scripts before it. */
+function testFileModule(test262Root, text) {
+  const harness = ["assert.js", "sta.js", ...(frontmatterList(text, "includes") ?? [])];
+  return [...harness.map((name) => fs.readFileSync(join(test262Root, "harness", name), "utf8")), text].join("\n");
+}
+
 /**
  * Read the reachable static Test262 fixture graph for one entry and separately
  * inventory the literal dynamic fixture imports, each with the fixtures it
@@ -316,23 +328,29 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
   // because evaluation must never be reached. Preserve the edge for
   // standalone's honest #3494 verdict, but do not let an unevaluated target
   // abort discovery of the whole corpus.
-  const read = ({ absolute, fixturePath, exists, type }, files) => {
+  const read = ({ absolute, fixturePath, exists, type, isTestFile }, files) => {
     const name = type === undefined ? fixturePath : typedModuleName(fixturePath, type);
     if (visited.has(name)) return;
     visited.add(name);
-    const text = exists ? fs.readFileSync(absolute, "utf8") : null;
+    const source = exists ? fs.readFileSync(absolute, typedModuleEncoding(type)) : null;
+    const text = isTestFile ? testFileModule(test262Root, source) : source;
     files[`./${name}`] = exists && type !== undefined ? typedModuleSource(fixturePath, text, type) : text;
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
-  // (#9199) A fixture may import a test file: the entry, which is in the graph, or another one.
+  // (#9199) A module may import a test file: the entry, which is in the graph, or another one.
   const testFiles = (importerPath, source) =>
     staticRelativeModuleSpecifiers(source)
       .map((specifier) => resolve(testRoot, dirname(importerPath), specifier))
       .filter((absolute) => absolute.endsWith(".js") && !absolute.endsWith("_FIXTURE.js") && fs.existsSync(absolute))
-      .map((absolute) => ({ absolute, fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"), exists: true }))
+      .map((absolute) => ({
+        absolute,
+        fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"),
+        exists: true,
+        isTestFile: true,
+      }))
       .filter(({ fixturePath }) => fixturePath !== normalizedEntry);
   const visit = (importerPath, source, files) => {
-    if (importerPath !== normalizedEntry) for (const testFile of testFiles(importerPath, source)) read(testFile, files);
+    for (const testFile of testFiles(importerPath, source)) read(testFile, files);
     const siblings = () => fs.readdirSync(join(testRoot, dirname(importerPath)));
     for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source, siblings)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, { required: false }));

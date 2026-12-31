@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileAndInstantiate } from "../src/runtime-instantiate.js";
+import { compileAndInstantiate } from "../src/runtime.js";
 
 async function run(source: string): Promise<unknown> {
   const exp = (await compileAndInstantiate(source)) as { test?: () => unknown };

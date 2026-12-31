@@ -10,21 +10,11 @@
 //   - the analysis leaves the IR unchanged (advisory only)
 
 import { describe, expect, it } from "vitest";
-
-import {
-  ALLOC_NAMESPACES,
-  AllocSiteRegistry,
-  IrFunctionBuilder,
-  analyzeEncoding,
-  classifyLiteral,
-  irImportFuncRef,
-  irRuntimeFuncRef,
-  irUnitFuncRef,
-  joinEncoding,
-  irVal,
-  type Encoding,
-  type IrType,
-} from "../../src/ir/index.js";
+import { ALLOC_NAMESPACES, AllocSiteRegistry } from "../../src/ir/alloc-registry.js";
+import { IrFunctionBuilder } from "../../src/ir/builder.js";
+import { analyzeEncoding, classifyLiteral, joinEncoding, type Encoding } from "../../src/ir/analysis/encoding.js";
+import { irImportFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../../src/ir/callable-bindings.js";
+import { irVal, type IrType } from "../../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("ir/encoding-analysis");

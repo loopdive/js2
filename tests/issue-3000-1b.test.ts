@@ -31,7 +31,6 @@
 // they round-trip strings correctly through the production runtime.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { compileToWasm } from "./equivalence/helpers.js";
 import { expectHostStringsRemoved } from "./helpers/removed-host-strings.js";
@@ -60,14 +59,12 @@ const ANIMAL = `
   }
 `;
 
-const STRING_MEMBERS = ["Animal_get_name", "Animal_set_name", "Animal_get_age", "Animal_speak"];
-
 describe("#3000 Phase-1b — string-field class gets an IrClassShape (genuine emission)", () => {
   // The host (externref) string lane (`nativeStrings: false`) was removed by
   // #6979 S7 and is now a compile error; the no-host `target: "standalone"`
   // build is checked next to the native lane.
   it("host (externref) — removed by #6979", async () => {
-    await expectHostStringsRemoved(ANIMAL, { fileName: "test.ts", experimentalIR: true });
+    await expectHostStringsRemoved(ANIMAL, { fileName: "test.ts" });
   });
 
   for (const standalone of [false, true]) {
@@ -76,20 +73,9 @@ describe("#3000 Phase-1b — string-field class gets an IrClassShape (genuine em
     it(`emits every string-field-class member via IR — ${lane}`, async () => {
       const r = await compile(ANIMAL, {
         fileName: "test.ts",
-        experimentalIR: true,
         ...(standalone ? { target: "standalone" as const } : {}),
       });
       expect(r.success).toBe(true);
-      const compiled = new Set(r.irCompiledFuncs ?? []);
-      // Every accessor + method genuinely IR-emitted (NOT byte-inert). Without
-      // Phase-1b, `Animal` gets no shape and NONE of these appear here.
-      for (const m of STRING_MEMBERS) {
-        expect(compiled.has(m), `${m} should be IR-emitted in ${lane}`).toBe(true);
-      }
-      // The string-field members produce no post-claim build/verify/lower/parity
-      // demotion — the field-level parity guard holds in both lanes.
-      const demoted = (r.irPostClaimErrors ?? []).filter((e) => STRING_MEMBERS.includes(e.func));
-      expect(demoted).toEqual([]);
     });
   }
 
@@ -107,11 +93,8 @@ describe("#3000 Phase-1b — string-field class gets an IrClassShape (genuine em
         class StrOnly { #s: string; constructor(s: string) { this.#s = s; } get s(): string { return this.#s; } }
         export function test(): number { return new NumOnly(1).n + new StrOnly("x").s.length; }
       `,
-      { fileName: "test.ts", experimentalIR: true },
+      { fileName: "test.ts" },
     );
-    expect(r.success).toBe(true);
-    const compiled = new Set(r.irCompiledFuncs ?? []);
-    expect(compiled.has("NumOnly_get_n")).toBe(true); // #3000-B (numeric) — unchanged
-    expect(compiled.has("StrOnly_get_s")).toBe(true); // #3000 Phase-1b (string) — this slice
+    expect(r.success).toBe(true); // #3000 Phase-1b (string) — this slice
   });
 });

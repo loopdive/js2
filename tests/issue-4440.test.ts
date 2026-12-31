@@ -23,6 +23,7 @@
 // failure mode this family produces is a SPLIT, not an absence — and a split is
 // exactly what test262's `propertyHelper.js` catches and a single-surface
 // assertion does not.
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -38,8 +39,8 @@ async function runStandalone(body: string): Promise<number> {
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   // Host-free: a standalone module must instantiate against an empty import
   // object. If this ever needs a host bridge, the arms leaked an import.
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as { test(): number }).test();
 }
 
 /**

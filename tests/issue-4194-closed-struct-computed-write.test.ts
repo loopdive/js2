@@ -158,24 +158,16 @@ export function residComputedWrite() {
          (a.alpha === 11 ? 10000 : 0);
 }
 `;
-    const saved = process.env.JS2WASM_FNCTOR_LAYOUT_EMIT;
-    process.env.JS2WASM_FNCTOR_LAYOUT_EMIT = "1";
-    try {
-      const result = await compile(LAYOUT_FIXTURE, {
-        fileName: "t.mjs",
-        skipSemanticDiagnostics: true,
-        target: "standalone",
-        optimize: 0,
-      });
-      if (!result.success) throw new Error(result.errors.map((e) => String(e.message ?? e)).join("; "));
-      const { instance } = await WebAssembly.instantiate(result.binary, {});
-      (instance.exports as Record<string, () => void>).__module_init?.();
-      expect((instance.exports as Exports).residComputedWrite!()).toBe(11111);
-    } finally {
-      // biome-ignore lint/performance/noDelete: only `delete` truly unsets an env var
-      if (saved === undefined) delete process.env.JS2WASM_FNCTOR_LAYOUT_EMIT;
-      else process.env.JS2WASM_FNCTOR_LAYOUT_EMIT = saved;
-    }
+    const result = await compile(LAYOUT_FIXTURE, {
+      fileName: "t.mjs",
+      skipSemanticDiagnostics: true,
+      target: "standalone",
+      optimize: 0,
+    });
+    if (!result.success) throw new Error(result.errors.map((e) => String(e.message ?? e)).join("; "));
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    (instance.exports as Record<string, () => void>).__module_init?.();
+    expect((instance.exports as Exports).residComputedWrite!()).toBe(11111);
   });
 
   it("expando writes on a closed struct are retained (the instance-props bag substrate)", async () => {

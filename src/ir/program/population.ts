@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import type { IrBindingId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
@@ -10,9 +11,14 @@ import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { functionContents } from "../analysis/function-contents.js";
 import type { ProgramAbiDerivedUnitRecord } from "./abi.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
-import type { PreparedIrAbiSnapshot, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
+import type {
+  PreparedIrAbiEntry,
+  PreparedIrAbiSnapshot,
+  PreparedIrProgramProducerInput,
+} from "./prepared-contracts.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
 import { preparedIrProgramCallableResults } from "./callable-results.js";
+import { settledChecks } from "./settled-verdict.js";
 import { preparedIrDataMismatch } from "./data.js";
 
 type Population = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
@@ -44,16 +50,22 @@ function assertLiftedSourceBody(fn: IrFunction, unit: IrUnitRecord, units: Reado
 }
 
 /** The ABI is not yet present at the initial typed-input population boundary. */
-function assertLiftedSourceAbi(fn: IrFunction, abi: PreparedIrAbiSnapshot): void {
-  const id = irUnitCallableBindingId(fn.unitId);
-  const rows = abi.entries.filter((entry) => entry.plan.id === id);
-  const own = rows[0];
+function indexAbi(abi: PreparedIrAbiSnapshot) {
+  // A duplicate is not an authoritative answer, even when both contracts agree.
+  const entries = new Map<IrBindingId, PreparedIrAbiEntry | undefined>();
+  for (const entry of abi.entries) {
+    const id = entry.plan.id;
+    entries.set(id, entries.has(id) ? undefined : entry);
+  }
+  return entries;
+}
+
+function assertLiftedSourceAbi(fn: IrFunction, own: PreparedIrAbiEntry | undefined): void {
   const signature = preparedIrCallableSignature(
     fn.params.map((param) => param.type),
     preparedIrProgramCallableResults(fn),
   );
   if (
-    rows.length !== 1 ||
     !own ||
     own.plan.slotPolicy !== "required" ||
     own.plan.slotSpace !== "function" ||
@@ -71,18 +83,28 @@ function assertLiftedSourceAbi(fn: IrFunction, abi: PreparedIrAbiSnapshot): void
     invalid(`body ${fn.unitId} lacks its exact declared source ABI`);
 }
 
-/**
- * One population check shared by preparation, semantic producers and replay.
- * These indexes are local verification state, not another ownership ledger.
- */
-export function assertPreparedIrProgramPopulation(input: Population, abi?: PreparedIrAbiSnapshot): void {
-  const sources = new Map(input.inventory.sources.map((source) => [source.id, source]));
-  const units = new Map(input.inventory.allUnits.map((unit) => [unit.id, unit]));
-  const terminals = new Map(input.inventory.terminalUnits.map((unit) => [unit.id, unit]));
-  if (sources.size !== input.inventory.sources.length || units.size !== input.inventory.allUnits.length) {
+type Inventory = Population["inventory"];
+const indexed = settledChecks<Inventory, ReturnType<typeof checkInventory>>();
+
+/** The scanner freezes the inventory bottom up. A draft can also supply mutable
+ * records, even under a frozen root. Never retain indexes for those or during
+ * the compiler's self-checks. Only the original units are shared between passes. */
+function originalUnits(inventory: Inventory) {
+  if (preparedValidationEnabled() || !Object.isFrozen(inventory)) return checkInventory(inventory);
+  for (const rows of [inventory.sources, inventory.allUnits, inventory.terminalUnits]) {
+    if (!Object.isFrozen(rows) || !rows.every(Object.isFrozen)) return checkInventory(inventory);
+  }
+  return indexed.check(inventory, () => checkInventory(inventory));
+}
+
+function checkInventory(inventory: Inventory) {
+  const sources = new Set(inventory.sources.map((source) => source.id));
+  const units = new Map(inventory.allUnits.map((unit) => [unit.id, unit]));
+  const terminals = new Map(inventory.terminalUnits.map((unit) => [unit.id, unit]));
+  if (sources.size !== inventory.sources.length || units.size !== inventory.allUnits.length) {
     invalid("program inventory contains duplicate source or unit identities");
   }
-  if (terminals.size !== input.inventory.terminalUnits.length) invalid("program inventory duplicates a terminal");
+  if (terminals.size !== inventory.terminalUnits.length) invalid("program inventory duplicates a terminal");
   for (const unit of units.values()) {
     if (!sources.has(unit.sourceId)) invalid(`unit ${unit.id} has no source record`);
     if (unit.terminal !== terminals.has(unit.id)) invalid(`unit ${unit.id} has inconsistent terminal membership`);
@@ -105,6 +127,42 @@ export function assertPreparedIrProgramPopulation(input: Population, abi?: Prepa
     }
   }
 
+  return { units, terminals };
+}
+
+/** When the two lists match, the inventory has already proved uniqueness, ownership
+ * and completeness. Still check every reference in the current bodies. */
+function inTerminalOrder(input: Population) {
+  const bodies = input.ir.functions;
+  const terminals = input.inventory.terminalUnits;
+  if (input.derivedUnits.length || bodies.length !== terminals.length) return false;
+  for (let i = 0; i < bodies.length; i++) {
+    const fn = bodies[i]!;
+    if (fn.asyncPlan || fn.unitId !== terminals[i]!.id) return false;
+  }
+  return true;
+}
+
+function checkReferences(bodies: readonly IrFunction[], functions: ReadonlyMap<IrUnitId, unknown>) {
+  const checkReference = (owner: IrUnitId, reference: IrFuncRef): void => {
+    if (reference.binding.kind === "unit" && !functions.has(reference.binding.unitId)) {
+      invalid(`body ${owner} references missing body ${reference.binding.unitId}`);
+    }
+  };
+  for (const fn of bodies) for (const { ref } of functionContents(fn).callables) checkReference(fn.unitId, ref);
+}
+
+/**
+ * One population check shared by preparation, semantic producers and replay.
+ * These indexes are local verification state, not another ownership ledger.
+ */
+export function assertPreparedIrProgramPopulation(input: Population, abi?: PreparedIrAbiSnapshot): void {
+  const { units, terminals } = originalUnits(input.inventory);
+  if (!preparedValidationEnabled() && inTerminalOrder(input)) {
+    checkReferences(input.ir.functions, terminals);
+    return;
+  }
+  let entries: ReturnType<typeof indexAbi> | undefined;
   const derived = new Map<IrUnitId, ProgramAbiDerivedUnitRecord>();
   for (const record of input.derivedUnits) {
     if (units.has(record.id) || derived.has(record.id)) invalid(`derived unit ${record.id} is duplicated`);
@@ -127,12 +185,12 @@ export function assertPreparedIrProgramPopulation(input: Population, abi?: Prepa
   const functions = new Map<IrUnitId, IrFunction>();
   for (const fn of input.ir.functions) {
     if (functions.has(fn.unitId)) invalid(`program body ${fn.unitId} is duplicated`);
-    const owner = units.get(fn.unitId) ?? derived.get(fn.unitId);
-    if (!owner || owner.terminalOwnerId === null) invalid(`program body ${fn.unitId} has no original owner`);
     const original = units.get(fn.unitId);
+    const owner = original ?? derived.get(fn.unitId);
+    if (!owner || owner.terminalOwnerId === null) invalid(`program body ${fn.unitId} has no original owner`);
     if (original && !original.terminal) {
       assertLiftedSourceBody(fn, original, units);
-      if (abi) assertLiftedSourceAbi(fn, abi);
+      if (abi) assertLiftedSourceAbi(fn, (entries ??= indexAbi(abi)).get(irUnitCallableBindingId(fn.unitId)));
     }
     functions.set(fn.unitId, fn);
     if (fn.asyncPlan) {
@@ -141,14 +199,9 @@ export function assertPreparedIrProgramPopulation(input: Population, abi?: Prepa
       if (errors.length > 0) invalid(`async plan ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
     }
   }
-  for (const unitId of [...terminals.keys(), ...derived.keys()]) {
-    if (!functions.has(unitId)) invalid(`complete program is missing body ${unitId}`);
-  }
-  const checkReference = (owner: IrUnitId, reference: IrFuncRef): void => {
-    if (reference.binding.kind === "unit" && !functions.has(reference.binding.unitId)) {
-      invalid(`body ${owner} references missing body ${reference.binding.unitId}`);
+  for (const required of [terminals, derived])
+    for (const unitId of required.keys()) {
+      if (!functions.has(unitId)) invalid(`complete program is missing body ${unitId}`);
     }
-  };
-  for (const fn of functions.values())
-    for (const { ref } of functionContents(fn).callables) checkReference(fn.unitId, ref);
+  checkReferences(input.ir.functions, functions);
 }

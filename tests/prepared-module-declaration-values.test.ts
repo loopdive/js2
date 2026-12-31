@@ -55,7 +55,7 @@ it("uses the source identity for equal-span function bindings of two dependencie
   expect(init).not.toThrow();
 }, 240_000);
 
-it("keeps a cycle outside the leaf module initialization contract", async () => {
+it("gives a module of a cycle the function of the other one", async () => {
   const result = await compileMulti(
     {
       "a.mjs": `import "./b.mjs"; function line() { return 7; } export { line };`,
@@ -64,8 +64,8 @@ it("keeps a cycle outside the leaf module initialization contract", async () => 
     "b.mjs",
     options(),
   );
-  expect(result.success).toBe(false);
-  expect(result.errors.some((error) => error.message.includes('identifier "line" is not in scope'))).toBe(true);
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  expect(instantiatePreparedArtifact(result).instance.exports.__module_init as () => void).not.toThrow();
 });
 
 it("reads the live imported function after reassignment and preserves an earlier reference", async () => {
@@ -85,21 +85,22 @@ it("reads the live imported function after reassignment and preserves an earlier
   expect(init).not.toThrow();
 }, 240_000);
 
-it("preserves typed direct calls and a callable export beside an unsupported function-value read", async () => {
+it("calls an imported function by its name and as a value", async () => {
   const result = await compileMulti(
     {
       "leaf.ts": "export function plus(x: number): number { return x + 1; }",
       "entry.ts": `import { plus } from "./leaf";
-      export function supported(x: number): number { return plus(x); }
-      export function unsupported(x: number): number { const alias = plus; return alias(x); }`,
+      export function direct(x: number): number { return plus(x); }
+      export function asValue(x: number): number { const alias = plus; return alias(x); }`,
     },
     "entry.ts",
     { ...options(), fileName: "entry.ts" },
   );
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
-  expect((exports.supported as (x: number) => number)(3)).toBe(4);
-  expect(() => (exports.unsupported as (x: number) => number)(3)).toThrow();
+  (exports.__module_init as () => void)();
+  expect((exports.direct as (x: number) => number)(3)).toBe(4);
+  expect((exports.asValue as (x: number) => number)(3)).toBe(4);
 }, 240_000);
 
 it("handles an anonymous default declaration read through a self-import", async () => {

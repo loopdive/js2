@@ -12,6 +12,7 @@
 // The pins below are the reduction (both halves of the split: the read is
 // right, the call was not) and two of the upstream rows.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,8 +59,8 @@ async function runStandalone(source: string, exportName: string, fileName: strin
   });
   expect(result.success, result.errors.map((error) => `L${error.line}: ${error.message}`).join("\n")).toBe(true);
   expect(result.imports, "#5383 standalone controls must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  return (instance.exports as Record<string, () => unknown>)[exportName]!();
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  return (wrapCompiledExports(result, instance) as Record<string, () => unknown>)[exportName]!();
 }
 
 describe("#5383 S2i regression — a computed static field survives the fused call form", () => {

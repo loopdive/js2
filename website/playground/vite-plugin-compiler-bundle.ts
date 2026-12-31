@@ -19,17 +19,24 @@ import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 
 const SHIM_ID = "\0compiler-bundle-shim";
+const BINARYEN_URL = "\0binaryen-url";
 
 /** What a browser has in place of the modules that the bundle leaves out. */
 const STUBS: Readonly<Record<string, string>> = {
-  typescript: "typescript-reexport",
   path: "path-shim",
   fs: "node-fs-stub",
   module: "node-module-stub",
 };
 
 // Imports from src/ that should be redirected to the pre-built bundle.
-const REDIRECTED_SOURCES = new Set(["../../src/index.js", "../../src/optimize.js", "../../src/runtime.js"]);
+const REDIRECTED_SOURCES = new Set([
+  "../../src/index.js",
+  "../../src/optimize.js",
+  "../../src/runtime.js",
+  "../../src/runtime/console-output.js",
+  "../../src/compiler/python-modules.js",
+  "../../src/compiler/python-session.js",
+]);
 
 /** The values that the playground's files import from the compiler. */
 export function playgroundImports(): string[] {
@@ -54,12 +61,14 @@ export function compilerBundlePlugin(): Plugin {
     resolveId(source, importer) {
       // Only intercept imports from playground files
       if (!importer || !importer.includes("/playground/")) return;
+      if (source === "binaryen/index.js?url") return BINARYEN_URL;
       if (REDIRECTED_SOURCES.has(source)) {
         return SHIM_ID;
       }
     },
 
     load(id) {
+      if (id === BINARYEN_URL) return 'export default "/@binaryen.mjs"';
       if (id !== SHIM_ID) return;
 
       // Return a tiny shim that dynamically imports the pre-built bundle.
@@ -80,6 +89,12 @@ ${playgroundImports()
       // Serve the compiler bundle as raw JS, bypassing Vite's transform pipeline.
       server.middlewares.use((req, res, next) => {
         const pathname = req.url?.split("?")[0];
+        // Binaryen embeds a large Wasm binary. Transforming it as JavaScript overflows Vite's parser.
+        if (pathname === "/@binaryen.mjs") {
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+          res.end(readFileSync(resolve(import.meta.dirname, "../../node_modules/binaryen/index.js")));
+          return;
+        }
         if (pathname !== "/@compiler-bundle.mjs") return next();
 
         if (!bundleCache) {

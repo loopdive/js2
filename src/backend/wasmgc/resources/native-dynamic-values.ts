@@ -50,7 +50,7 @@ import {
   type NativeValueDependencies,
   type NativeValueReservations,
 } from "./native-values.js";
-import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Which of the functions the projection's intrinsics demand. */
 export interface NativeDynamicValueSelection {
@@ -68,6 +68,9 @@ export interface NativeDynamicValueSelection {
   /** (#7354 Str2) The native string of a string-kinded value (ToString's string arm). */
   readonly asString: boolean;
   readonly isFunction: boolean;
+  /** (#9722) The program makes the object that emulates `undefined`: a global keeps it, and ToBoolean takes its arm. */
+  readonly emulateUndefined: boolean;
+  readonly emulatesUndefined: boolean;
   /** (#7354 F1) The run-time abort of a conversion the realm cannot answer yet. */
   readonly unsupported: boolean;
   /** (#7486) The run-time abort that records its site's id in the exported global `__js_value_unsupported_site`. */
@@ -100,6 +103,7 @@ export function selectNativeDynamicValues(
 ): NativeDynamicValueSelection | undefined {
   const has = (id: string) => wholeRuntime || intrinsics.some((instruction) => instruction.id === id);
   const toBoolean = realm.toBoolean || has("js.value.to_boolean");
+  const emulateUndefined = has("js.value.emulate_undefined");
   const selection = {
     strictEq: has("js.value.strict_eq"),
     strictEqStrings: (wholeRuntime || stringsCarried) && has("js.value.strict_eq"),
@@ -118,6 +122,8 @@ export function selectNativeDynamicValues(
     isString: has("js.value.is_string"),
     asString: has("js.value.as_string"),
     isFunction: has("js.value.is_function"),
+    emulateUndefined,
+    emulatesUndefined: emulateUndefined || has("js.value.emulates_undefined"),
     unsupported: has("js.value.unsupported"),
     unsupportedAt: has("js.value.unsupported_at"),
     bigInts: realm.bigInts && (has("js.value.strict_eq") || toBoolean),
@@ -138,6 +144,8 @@ const ROWS = [
   // (#7354 Str2) The result is the string owner's AnyString type, resolved by key.
   ["asString", "as-string", "__js_as_string", { params: [EXTERNREF], results: ["any-string"] }],
   ["isFunction", "typeof-function", "__typeof_function", { params: [EXTERNREF], results: [I32] }],
+  ["emulateUndefined", "emulate-undefined", "__js_emulate_undefined", { params: [EXTERNREF], results: [EXTERNREF] }],
+  ["emulatesUndefined", "emulates-undefined", "__js_emulates_undefined", { params: [EXTERNREF], results: [I32] }],
   ["unsupported", "unsupported", "__js_value_unsupported", { params: [], results: ["any-string"] }],
   ["unsupportedAt", "unsupported-at", "__js_value_unsupported_at", { params: [I32], results: ["any-string"] }],
 ] as const;
@@ -172,6 +180,15 @@ export function declareNativeDynamicValueResources(
       valueType: I32,
       mutable: true,
     });
+  if (selection.emulatesUndefined)
+    declarations.push({
+      key: key + ":undefined-emulation",
+      role: ["values", "undefined-emulation"],
+      space: "global",
+      name: "__js_undefined_emulation",
+      valueType: { kind: "eqref" },
+      mutable: true,
+    });
   return freezeNativeResourceRecipe({
     declarations,
     reservationSteps: declarations.map((row) => ({
@@ -195,6 +212,9 @@ export interface NativeDynamicValueReservations {
   readonly unsupported?: FunctionReservation;
   readonly unsupportedAt?: FunctionReservation;
   readonly unsupportedSite?: GlobalReservation;
+  readonly emulateUndefined?: FunctionReservation;
+  readonly emulatesUndefined?: FunctionReservation;
+  readonly undefinedEmulation?: GlobalReservation;
 }
 /** Issued native string resources. Ordering uses flatten directly; strict equality delegates to equals,
  * which is issued when native strings can reach the carrier and strict equality is selected. */
@@ -270,6 +290,9 @@ export function reserveNativeDynamicValueResources(
     ),
     ...(selection.unsupportedAt
       ? { unsupportedSite: requireNativeDeclaredReservation(records, key + ":unsupported-site", "global") }
+      : {}),
+    ...(selection.emulatesUndefined
+      ? { undefinedEmulation: requireNativeDeclaredReservation(records, key + ":undefined-emulation", "global") }
       : {}),
   });
   owners.set(pack, {
@@ -382,6 +405,7 @@ export function fillNativeDynamicValueResources(
         ...(bigIntArms ? { wideBigIntTypeIdx: bigIntArms.wide.typeIndex } : {}),
         anyStringTypeIdx:
           carrierStrings.kind === "native-string" ? carrierStrings.stringPack.layout.anyStrTypeIdx : undefined,
+        ...(pack.emulatesUndefined && { emulatesUndefinedIdx: pack.emulatesUndefined.handle }),
       }),
     );
   if (pack.undefinedValue)
@@ -415,6 +439,7 @@ export function fillNativeDynamicValueResources(
       locals: [],
       body: closureRoot ? buildClosureRootTest(0, tx.physicalIndex(closureRoot)) : [{ op: "i32.const", value: 0 }],
     });
+  fillUndefinedEmulation(tx, pack);
   if (pack.unsupported) tx.fillFunction(pack.unsupported, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.unsupportedAt) {
     const site = tx.physicalIndex(pack.unsupportedSite!);
@@ -425,6 +450,41 @@ export function fillNativeDynamicValueResources(
     });
   }
   owner.filled = true;
+}
+
+/** (#9722) The global of the object that emulates `undefined` (null: none yet), its setter, which keeps the first and answers it, and its test by identity. */
+function fillUndefinedEmulation(tx: PhysicalModuleReservations, pack: NativeDynamicValueReservations): void {
+  if (!pack.undefinedEmulation) return;
+  const object = tx.physicalIndex(pack.undefinedEmulation);
+  const comparable: NeutralInstr[] = [
+    localGet(0),
+    { op: "value.to_object" },
+    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+  ];
+  tx.fillGlobal(pack.undefinedEmulation, [{ op: "object.null", type: COMPARABLE_OBJECT }]);
+  if (pack.emulateUndefined)
+    tx.fillFunction(pack.emulateUndefined, {
+      locals: [],
+      body: [
+        { op: "global.get", index: object },
+        { op: "object.is_null" },
+        { op: "if", blockType: { kind: "empty" }, then: [...comparable, { op: "global.set", index: object }] },
+        { op: "global.get", index: object },
+        { op: "value.from_object" },
+      ],
+    });
+  tx.fillFunction(pack.emulatesUndefined!, {
+    locals: [],
+    body: [
+      ...comparable,
+      { op: "global.get", index: object },
+      { op: "object.same" },
+      localGet(0),
+      { op: "object.is_null" },
+      { op: "i32.eqz" },
+      { op: "i32.and" },
+    ],
+  });
 }
 
 /** (#7486) Export the site-naming abort's global, where the program has one. */

@@ -18,6 +18,7 @@
 // (#7011) Real single-agent Atomics semantics now exist (atomics/atomics-native.ts);
 // these rows keep pinning the TypeError paths that remain spec-required.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -28,8 +29,8 @@ async function runStandalone(body: string): Promise<number> {
     skipSemanticDiagnostics: true,
   });
   expect(r.success, r.errors?.map((e) => e.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(r.binary, {});
-  return (instance.exports as { test(): number }).test();
+  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
+  return (wrapCompiledExports(r, instance) as { test(): number }).test();
 }
 
 // Each value-mutating / accessing Atomics op, called on a non-atomics-friendly

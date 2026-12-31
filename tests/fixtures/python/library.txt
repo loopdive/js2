@@ -1,0 +1,26 @@
+[43, 269, 895, 298, 533, 898, 902, 776, 620, 1006, 964, 1004]
+43 50 [3, 269, 895, 298, 533, 898, 902, 776, 620, 1006, 964, 1004]
+[-0.0, 2.5, 1e+300] -1.5 0.0
+ Fig apple pear fig é 
+True Fig apple
+True False False True True
+[task:533!, task:620!, task:898!, task:895!, task:776!, task:1004!]
+[task:533!, task:620!, task:776!, task:895!, task:898!, task:1004!] []
+[first:1, new:400, task:533!, task:620!, task:776!, task:895!, task:898!, task:1004!] 2
+True False
+key of 5
+key of 5
+key of 9
+key of 5
+1 3
+key of 7
+key of 5
+key of 5
+key of 9
+[9, 7, 5, 5, 1] 3 1
+fig ccc pear é 
+2 1 [2, 3, 4, 1] 4 -3 24
+[2, 10, 3, 4, 20, 1, 30] 2
+lo must be non-negative
+False
+'<' not supported between instances of 'NoneType' and 'Task'

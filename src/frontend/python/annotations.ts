@@ -9,12 +9,29 @@ export function requireBound(body: PythonBody, annotation: Annotation, members?:
   if (body.module.defersAnnotations) return;
   const requireName = (name: string): void => {
     if (members?.has(name)) refuse(`'${name}' can be the method of the class here`, annotation);
-    if (body.module.class(name)) body.useOfModule(name, annotation);
+    if (body.module.class(name) || (name === "Any" && body.module.knowsAny)) body.useOfModule(name, annotation);
   };
   if (annotation.kind === "name") requireName(annotation.name);
   else if (annotation.kind === "list") {
     requireName("list");
     requireBound(body, annotation.element, members);
+  } else if (annotation.kind === "set") {
+    requireName(annotation.name);
+    requireBound(body, annotation.element, members);
+  } else if (annotation.kind === "dict") {
+    requireName("dict");
+    requireBound(body, annotation.key, members);
+    requireBound(body, annotation.value, members);
+  } else if (annotation.kind === "iterator") {
+    body.useOfModule(annotation.name, annotation);
+    requireBound(body, annotation.element, members);
+  } else if (annotation.kind === "tuple") {
+    requireName("tuple");
+    for (const element of annotation.elements) requireBound(body, element, members);
+  } else if (annotation.kind === "union") {
+    if (annotation.types.some(({ kind }) => kind === "quoted"))
+      refuse("write the quotes around the whole type: 'X | Y'", annotation);
+    for (const type of annotation.types) requireBound(body, type, members);
   } else if (annotation.kind === "optional") {
     if (annotation.type.kind === "quoted") refuse("write the quotes around the whole type: 'X | None'", annotation);
     requireBound(body, annotation.type, members);
@@ -26,7 +43,7 @@ export function requireSignature(
   { parameters, returns }: FunctionDefinition,
   members?: ReadonlySet<string>,
 ): void {
-  for (const { annotation } of parameters) requireBound(body, annotation, members);
+  for (const { annotation } of parameters) if (annotation) requireBound(body, annotation, members);
   if (returns) requireBound(body, returns, members);
 }
 

@@ -7,7 +7,15 @@ import { lookup, splitList } from "../shared/table.js";
 import { toUppercase } from "./intrinsics.js";
 import { likelySubtags } from "./likely-subtags.js";
 import type { LocaleId } from "./locale-id.js";
-import { CALENDARS, DIRECTIONS, HOUR_CYCLES, REGION_TIME_ZONES, WEEKS } from "./locale-info-data.js";
+import {
+  CALENDARS,
+  COLLATIONS,
+  DIRECTIONS,
+  HOUR_CYCLES,
+  NUMBERING_SYSTEMS,
+  REGION_TIME_ZONES,
+  WEEKS,
+} from "./locale-info-data.js";
 import { fieldValue } from "./subtags.js";
 
 const WORLD = "001";
@@ -42,9 +50,24 @@ export function calendarsOf(id: LocaleId): string[] {
   return chosen(id, "ca") ?? splitList(lookup(CALENDARS, usualRegion(id)) || lookup(CALENDARS, WORLD), " ");
 }
 
-/** CollationsOfLocale. The library has a collator for English alone, which orders as the root does. */
+/**
+ * The entry of `table` for the longest tag that starts as the locale's (LookupMatchingLocaleByPrefix), or the empty text.
+ * A tag stands for the one with its likely script: `pa-PK` for `pa-Arab-PK`, and `ar-Arab-BH` for `ar-BH`.
+ */
+function byPrefix(table: string, { languageId: { language, script, region } }: LocaleId): string {
+  const usual = likelySubtags({ language, script: "", region })?.script ?? "";
+  const written = `${language}-${script || usual}`;
+  return (
+    lookup(table, `${written}-${region}`) ||
+    (script === "" || script === usual ? lookup(table, `${language}-${region}`) : "") ||
+    lookup(table, written) ||
+    lookup(table, language)
+  );
+}
+
+/** CollationsOfLocale. */
 export function collationsOf(id: LocaleId): string[] {
-  return chosen(id, "co") ?? ["emoji", "eor"];
+  return chosen(id, "co") ?? splitList(byPrefix(COLLATIONS, id) || lookup(COLLATIONS, "und"), " ");
 }
 
 /** HourCyclesOfLocale. */
@@ -57,9 +80,9 @@ export function hourCyclesOf(id: LocaleId): string[] {
   return chosen(id, "hc") ?? [usual];
 }
 
-/** NumberingSystemsOfLocale. The library has the numbers of English alone. */
+/** NumberingSystemsOfLocale. */
 export function numberingSystemsOf(id: LocaleId): string[] {
-  return chosen(id, "nu") ?? ["latn"];
+  return chosen(id, "nu") ?? splitList(byPrefix(NUMBERING_SYSTEMS, id) || "latn", " ");
 }
 
 /** TimeZonesOfLocale: undefined for a tag without a region. */
@@ -67,9 +90,9 @@ export function timeZonesOf({ languageId: { region } }: LocaleId): string[] | un
   return region === "" ? undefined : splitList(lookup(REGION_TIME_ZONES, region), " ");
 }
 
-/** TextDirectionOfLocale. */
-export function textDirectionOf({ languageId }: LocaleId): string {
-  return lookup(DIRECTIONS, languageId.script || likelySubtags(languageId)?.script || "") || "ltr";
+/** TextDirectionOfLocale: undefined for a script whose direction CLDR does not know. */
+export function textDirectionOf({ languageId }: LocaleId): string | undefined {
+  return lookup(DIRECTIONS, languageId.script || likelySubtags(languageId)?.script || "") || undefined;
 }
 
 /** WeekInfoOfLocale, Monday being day 1. */

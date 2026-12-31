@@ -1,6 +1,7 @@
 import {
   createFromConstructor,
   nullClassBase,
+  objectCreate,
   RangeErrorConstructor,
   setDataProperty,
 } from '#packages/ecma262-abstract/intrinsics.js'
@@ -148,9 +149,14 @@ function initializeDurationFormat(slots: any, locales: unknown, options: unknown
   slots.fractionalDigits = GetNumberOption(opts, 'fractionalDigits', 0, 9, undefined)
 }
 
-const durationParts = (receiver: unknown, duration: unknown) => {
-  const slots = slotMap.require(receiver)
-  return PartitionDurationFormatPattern(slots, ToTemporalDurationRecord(duration))
+const durationParts = (slots: any, duration: unknown) =>
+  PartitionDurationFormatPattern(slots, ToTemporalDurationRecord(duration))
+
+/** The text of `duration`, for Temporal.Duration.prototype.toLocaleString. */
+export function formatDuration(duration: unknown, locales: unknown, options: unknown): string {
+  const slots = objectCreate(null)
+  initializeDurationFormat(slots, locales, options)
+  return joinParts(durationParts(slots, duration))
 }
 
 // ECMA-402 §13.1 https://tc39.es/ecma402/#sec-intl-durationformat-constructor
@@ -164,12 +170,12 @@ export class DurationFormat extends nullClassBase {
 
   // ECMA-402 §13.3.3 https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.format
   format(duration: unknown): string {
-    return joinParts(durationParts(this, duration))
+    return joinParts(durationParts(slotMap.require(this), duration))
   }
 
   // ECMA-402 §13.3.4 https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.formatToParts
   formatToParts(duration: unknown): object[] {
-    const parts = durationParts(this, duration)
+    const parts = durationParts(slotMap.require(this), duration)
     const result: object[] = []
     for (let index = 0; index < parts.length; index++) {
       const {type, unit, value} = parts[index]

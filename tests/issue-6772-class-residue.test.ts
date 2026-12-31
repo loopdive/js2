@@ -8,6 +8,7 @@
 // Probes run standalone (`imports: []`) with the top-level code deferred into
 // `__module_init`, then read the module's `__r` accumulator.
 
+import { wrapCompiledExports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
@@ -22,8 +23,8 @@ async function runProbe(body: string): Promise<unknown> {
   });
   expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
   expect(result.imports ?? [], "#6772 probes must stay host-free").toEqual([]);
-  const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exports = instance.exports as { __module_init?: () => void; readResult: () => unknown };
+  const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as { __module_init?: () => void; readResult: () => unknown };
   exports.__module_init?.();
   return exports.readResult();
 }
@@ -168,8 +169,8 @@ describe("#6772 S1b — derived-constructor GetThisBinding / BindThisValue", () 
     );
     expect(result.success).toBe(true);
     expect(Buffer.from(result.binary).includes(Buffer.from("__js2_super_done"))).toBe(false);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports as { probe: () => number }).probe()).toBe(2);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    expect((wrapCompiledExports(result, instance) as { probe: () => number }).probe()).toBe(2);
   });
 });
 
@@ -599,7 +600,7 @@ describe("#6772 S4 — a member named `new` / `init` does not take the allocator
       const result = await compile(source, { ...(target ? { target } : {}), fileName: "probe.ts" });
       expect(result.success, result.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
       const { instance } = await WebAssembly.instantiate(result.binary, result.importObject ?? {});
-      expect((instance.exports as { test: () => number }).test()).toBe(50);
+      expect((wrapCompiledExports(result, instance) as { test: () => number }).test()).toBe(50);
     }
   });
 });

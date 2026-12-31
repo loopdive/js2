@@ -9,6 +9,7 @@ import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prep
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
+  occurrencesOfKind,
 } from "../src/ir/program/native-string-value-demands.js";
 import { indexNativeValueDefinitions } from "../src/ir/program/native-value-definitions.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
@@ -103,14 +104,14 @@ describe("native SSA definitions retain async representation boundaries", () => 
       const index = indexNativeStringValueOwners(demands);
       const semantic = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "semantic");
       const execution = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "execution");
-      const clocks = [...semantic.definitions.values()].filter(
+      const clocks = [...occurrencesOfKind(demands, ["call"], owner.unitId)].filter(
         (row) =>
-          row.instruction.kind === "call" &&
+          semantic.get(row.instruction.result!)?.occurrence === row.occurrence &&
           irNativeAsyncCallableDeclaration(row.instruction.target)?.feature === "async.native.clock-zero",
       );
       expect(clocks).toHaveLength(4);
       for (const row of clocks) {
-        const current = execution.definitions.get(row.instruction.result!)!;
+        const current = execution.get(row.instruction.result!)!;
         expect(current.instruction.kind).toBe("const");
         expect(current.instruction).toMatchObject({ value: { kind: "f64", value: 0 }, result: row.instruction.result });
         expect(occurrenceBuffer(demands, row.occurrence).root.kind).toBe("async-plan");

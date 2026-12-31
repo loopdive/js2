@@ -363,18 +363,3 @@ export function objectIntegrityCallFold(
     ? undefined
     : { kind: "operand", operand, family: operandClass };
 }
-
-/**
- * Recognise the ES5 initial-realm invariant
- * `Object.isFrozen(%IntrinsicObject%) === false` under #3776's rule: legacy's
- * module-init adapter for the original harness folds exactly this call, and
- * keeps that rule so its bytes do not move. {@link objectIntegrityCallFold}
- * is the stricter IR admission.
- */
-export function isPristineEs5IntrinsicIsFrozenCall(
-  expr: ts.CallExpression,
-  isAmbientBinding: (node: ts.Identifier) => boolean,
-): boolean {
-  const call = integrityCall(expr, isAmbientBinding);
-  return call?.name === "isFrozen" && call.operandClass === "intrinsic" && !call.facts.isFrozenRebound;
-}

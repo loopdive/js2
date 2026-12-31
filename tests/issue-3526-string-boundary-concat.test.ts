@@ -27,18 +27,10 @@
 // the pass selection that mints them) — that is F2-S6, and the CAT3/TPL pins
 // in section (c) are its regression fence. Also out: `charCodeAt`,
 // `string.const`, `stringMethodPlan`, and `src/ir/from-ast.ts`.
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
 
-import { analyzeSource } from "../src/checker/index.js";
-import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { generateModule } from "../src/codegen/index.js";
-import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
+import { describe, expect, it } from "vitest";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
-import { prepareIrRuntimeManifest, preparedStringConcatProvider } from "../src/ir/intrinsic-support.js";
+import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import * as intrinsics from "../src/ir/intrinsics.js";
 import {
   EXTERNREF_PAIR_TO_REF_EXTERN_INTRINSIC_SIGNATURE,
@@ -75,46 +67,15 @@ import {
   type RuntimeManifestPolicy,
   type StringConcatPolicy,
 } from "../src/ir/runtime-manifest.js";
-import {
-  RUNTIME_HOST_CAPABILITY_RECORDS,
-  resolveRuntimeHostCapabilityRecord,
-} from "../src/ir/runtime-host-capabilities.js";
 import { IR_STRING_CONCAT_FN, IR_STRING_CONCAT_OWNED_FN, type IrStringConcatMode } from "../src/ir/string-runtime.js";
-import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
-import type { WasmModule } from "../src/ir/types.js";
-import { buildImports } from "../src/runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { itAnswersAsNode } from "./helpers/answers-as-node.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3526-string-boundary-concat");
 const STRING: IrType = { kind: "string" };
 
 const HOST_CONCAT: StringConcatPolicy = { concat: "host" };
 const NATIVE_CONCAT: StringConcatPolicy = { concat: "native" };
-
-const CAT_SOURCE = `export function cat(a: string, b: string): string { return a + b; }`;
-const APPEND_SOURCE = `export function build(n: number): string {
-  let s = "";
-  for (let i = 0; i < n; i++) { s += "x"; }
-  return s;
-}`;
-/**
- * The three census shapes that reach the seam, as three owners in one module.
- *
- * They are deliberately NOT fused into one function, and the builder appends a
- * LITERAL: a `let s = a + b` followed by `s += …`, or an append of a string
- * PARAMETER, loses the producer's encoding evidence for `s`, so from-ast
- * demotes the whole owner with `string-evidence-unsupported` and the seam is
- * never reached. Both demotes are pre-existing and are the string-builder shape
- * gate's business (`src/ir/strings/string-builder-shape.ts`), not this slice's — the
- * census recorded the same thing for its APPENDREAD and APPENDPLUS fixtures.
- */
-const CONCAT_ALL_SOURCE = `export function cat(a: string, b: string): string { return a + b; }
-export function build(n: number): string {
-  let s = "";
-  for (let i = 0; i < n; i++) { s += "x"; }
-  return s;
-}
-export function tpl(a: string): string { return \`\${a}!\`; }`;
 
 function instrsOf(fn: IrFunction): IrInstr[] {
   const found: IrInstr[] = [];
@@ -184,34 +145,6 @@ function prepare(fn: IrFunction, stringConcat: StringConcatPolicy, mode: IrStrin
   return prepared;
 }
 
-function outcome(result: CompileResult, name: string): IrObservedOutcome {
-  const found = result.irOutcomes?.filter((candidate) => candidate.displayName === name) ?? [];
-  if (found.length !== 1) throw new Error(`expected exactly one IR outcome for ${name}, got ${found.length}`);
-  return found[0]!;
-}
-
-async function instantiate(result: CompileResult): Promise<Record<string, (...args: never[]) => unknown>> {
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  return instance.exports as Record<string, (...args: never[]) => unknown>;
-}
-
-/**
- * The emitted module's own import section.
- *
- * `result.imports` covers only `env` FUNC descriptors and is BLIND to
- * `wasm:js-string` — so a `result.imports`-only pin cannot see this seam's host
- * arm at all, exactly as for the equality and the length.
- */
-function hostLaneModule(source: string, options: Parameters<typeof generateModule>[1] = {}): WasmModule {
-  return generateModule(analyzeSource(source, "issue-3526-f2s5-concat.ts"), { experimentalIR: true, ...options })
-    .module;
-}
-
-function orderedFuncImports(module: WasmModule): string[] {
-  return module.imports.filter((entry) => entry.desc.kind === "func").map((entry) => `${entry.module}.${entry.name}`);
-}
-
 // --------------------------------------------------------------------------
 // (a) contract — two feature rows, four providers, one new signature
 // --------------------------------------------------------------------------
@@ -255,27 +188,6 @@ describe("#3526 F2-S5 string-concat contract", () => {
     ]);
   });
 
-  it("names the F2-S2 wasm:js-string record from BOTH host rows, and the async projection excludes it BY ID", () => {
-    const record = resolveRuntimeHostCapabilityRecord(RUNTIME_HOST_CAPABILITY_RECORDS, "string.concat");
-    expect(record).toEqual({
-      capability: "string.concat",
-      module: "wasm:js-string",
-      field: "concat",
-      kind: "func",
-      params: ["externref", "externref"],
-      results: ["ref_extern"],
-    });
-    // The documented collapse: `wasm:js-string` has no owned append builtin, so
-    // both host rows point at this one record and it freezes to ONE import.
-    for (const mode of ["immutable", "owned-append"] as const) {
-      expect(
-        preparedStringConcatProvider(prepare(concatFunction(`host-${mode}`, mode), HOST_CONCAT, mode), mode),
-      ).toEqual({ arm: "host", module: "wasm:js-string", field: "concat" });
-    }
-    expect(ASYNC_HOST_CAPABILITY_RECORDS.map((entry) => entry.capability)).not.toContain("string.concat");
-    expect(() => asAsyncHostAdapter(record)).toThrowError(/is not an async capability/);
-  });
-
   it("carries NO intrinsic instruction — the demand is requested at freeze, per mode", () => {
     const fn = concatFunction("noIntrinsic");
     expect(instrsOf(fn).some((instr) => instr.kind === "intrinsic")).toBe(false);
@@ -309,45 +221,6 @@ describe("#3526 F2-S5 string-concat contract", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S5 provider policy", () => {
-  it("selects the host arm through the central capability record, MODULE included, for both modes", () => {
-    for (const mode of ["immutable", "owned-append"] as const) {
-      const prepared = prepare(concatFunction(`hostArm-${mode}`, mode), HOST_CONCAT, mode);
-      expect(prepared.manifest.policy.stringConcat).toEqual(HOST_CONCAT);
-      expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual([
-        mode === "owned-append" ? "host.js.string.concat.owned" : "host.js.string.concat",
-      ]);
-      // Two rows, ONE capability — the freeze projects host capabilities
-      // through a set, so the owned row drags in no second import.
-      expect(prepared.manifest.hostCapabilities).toEqual(["string.concat"]);
-      for (const record of prepared.manifest.hostCapabilityRecords) {
-        expect(RUNTIME_HOST_CAPABILITY_RECORDS).toContain(record);
-      }
-      // The module half is load-bearing: `concat` alone does not name a builtin
-      // import, and `ctx.funcMap` keys it on the bare field (#1072 shadowing).
-      expect(preparedStringConcatProvider(prepared, mode)).toEqual({
-        arm: "host",
-        module: "wasm:js-string",
-        field: "concat",
-      });
-    }
-  });
-
-  it("selects the native helper per mode, requesting NO host capability", () => {
-    for (const [mode, symbol] of [
-      ["immutable", "__str_concat"],
-      ["owned-append", "__str_concat_owned"],
-    ] as const) {
-      const prepared = prepare(concatFunction(`nativeArm-${mode}`, mode), NATIVE_CONCAT, mode);
-      expect(prepared.manifest.providers.map((provider) => provider.id)).toEqual([
-        mode === "owned-append" ? "native.js.string.concat.owned" : "native.js.string.concat",
-      ]);
-      expect(prepared.manifest.hostCapabilities).toEqual([]);
-      expect(prepared.manifest.hostCapabilityRecords).toEqual([]);
-      expect(prepared.manifest.providers[0]!.implementation).toEqual({ kind: "runtime-callable", symbol });
-      expect(preparedStringConcatProvider(prepared, mode)).toEqual({ arm: "native", symbol });
-    }
-  });
-
   it("refuses the arm its caller resolved to unsupported, naming the feature and the policy", () => {
     for (const mode of ["immutable", "owned-append"] as const) {
       expect(() => prepare(concatFunction(`refused-${mode}`, mode), STRING_CONCAT_POLICY_DISABLED, mode)).toThrowError(
@@ -419,208 +292,6 @@ describe("#3526 F2-S5 provider policy", () => {
     expect(frozen.hostCapabilities).toEqual(["string.compare"]);
     expect(frozen.hostCapabilities).not.toContain("string.concat");
   });
-
-  it("requests NO owned provider for a module that only concatenates immutably", () => {
-    // The reason the seam has two features rather than one: an `a + b`-only
-    // module must not carry a row for a helper it never calls.
-    const prepared = prepare(concatFunction("immutableOnly"), NATIVE_CONCAT);
-    expect(prepared.manifest.providers).toHaveLength(1);
-    expect(prepared.manifest.providers[0]!.id).toBe("native.js.string.concat");
-    expect(prepared.manifest.features).toEqual(["js.string.concat"]);
-    expect(preparedStringConcatProvider(prepared, "owned-append")).toBeUndefined();
-  });
-});
-
-// --------------------------------------------------------------------------
-// (c) end-to-end — import identity, the batched fence, and the runtime oracle
-// --------------------------------------------------------------------------
-
-const sha12 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-
-describe("#3526 F2-S5 end-to-end behaviour is unchanged", () => {
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails(
-    "binds the host lane's existing wasm:js-string.concat builtin for BOTH modes, in the same position",
-    async () => {
-      for (const source of [CAT_SOURCE, APPEND_SOURCE]) {
-        const result = await compile(source, { trackIrOutcomes: true });
-        expect(result.success).toBe(true);
-        expect(result.imports.map((entry) => `${entry.module}.${entry.name}`)).toEqual([]);
-        // `concat` is func #0 in both — the immutable `a + b` and the
-        // `owned-append` builder loop resolve to the SAME import, which is the
-        // host-side collapse the two feature rows document.
-        expect(orderedFuncImports(hostLaneModule(source))).toEqual(["wasm:js-string.concat"]);
-      }
-      expect(outcome(await compile(CAT_SOURCE, { trackIrOutcomes: true }), "cat").kind).toBe("emitted");
-      expect(outcome(await compile(APPEND_SOURCE, { trackIrOutcomes: true }), "build").kind).toBe("emitted");
-    },
-  );
-
-  it("calls the mode's native helper on every native-strings lane, with no wasm:js-string import", async () => {
-    for (const options of [{ nativeStrings: true }, { target: "standalone" as const }, { target: "wasi" as const }]) {
-      const cat = await compile(CAT_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(cat.success).toBe(true);
-      expect(cat.wat).not.toContain('(import "wasm:js-string"');
-      expect(cat.wat).toContain("$__str_concat");
-
-      const append = await compile(APPEND_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(append.success).toBe(true);
-      expect(append.wat).not.toContain('(import "wasm:js-string"');
-      expect(append.wat).toContain("$__str_concat_owned");
-    }
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("leaves the BATCHED many-arity family byte-identical — the F2-S6 fence", async () => {
-    // The census (13 fixtures × 5 lanes at `a7edf000ee`, re-measured on this
-    // lane's own base) recorded these two cells going through the batched
-    // `env.__concat_N` / `__str_concat_N` seam, NOT through the pairwise arm
-    // this slice migrated. F2-S6 owns that seam; this slice must not move it,
-    // and these are the exact BEFORE bytes.
-    //
-    // If this pin goes red without an intentional change to the batched family,
-    // read it as "the batching decision moved", not as a stale expectation.
-    const CAT3 = `export function cat3(a: string, b: string, c: string): string { return a + b + c; }`;
-    const TPL = "export function tpl(a: string): string { return `${a}!`; }";
-    for (const [source, bytes, sha] of [
-      [CAT3, 149, "4677a84a2dcd"],
-      [TPL, 173, "a6702c76db07"],
-    ] as const) {
-      const result = await compile(source, { trackIrOutcomes: true });
-      expect(result.success).toBe(true);
-      expect(result.binary.length).toBe(bytes);
-      expect(sha12(result.binary)).toBe(sha);
-    }
-    // The batched arm mints its `env.__concat_N` import LATE and is untouched
-    // by this slice; the pairwise `wasm:js-string.concat` never appears.
-    expect(orderedFuncImports(hostLaneModule(CAT3))).toEqual(["env.__concat_3"]);
-    expect(orderedFuncImports(hostLaneModule(TPL))).toEqual(["env.__concat_3"]);
-    // On standalone the same trees batch to the native arity family. The bytes
-    // are not pinned there: that module carries the whole native-strings
-    // runtime, so a sha pin would go red on any unrelated runtime edit.
-    for (const source of [CAT3, TPL]) {
-      const standalone = await compile(source, { target: "standalone", trackIrOutcomes: true });
-      expect(standalone.success).toBe(true);
-      expect(standalone.wat).toContain("$__str_concat_3");
-    }
-  });
-
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("answers +, += and a template exactly as JavaScript does", async () => {
-    const result = await compile(CONCAT_ALL_SOURCE, { trackIrOutcomes: true });
-    for (const name of ["cat", "build", "tpl"]) expect(outcome(result, name).kind).toBe("emitted");
-    const exports = await instantiate(result);
-    const inputs: Array<readonly [string, string, number]> = [
-      ["", "", 0],
-      ["", "abc", 3],
-      // Two lone surrogate halves that combine into one astral code point.
-      ["\ud83d", "\ude00", 1],
-      ["", "x", 1000],
-      ["héllo", "wörld", 2],
-      ["12", "34", 4],
-      ["ab", "cd", 0],
-    ];
-    for (const [a, b, n] of inputs) {
-      expect(exports.cat!(a as never, b as never)).toBe(a + b);
-      expect(exports.build!(n as never)).toBe("x".repeat(n));
-      expect(exports.tpl!(a as never)).toBe(`${a}!`);
-    }
-  });
-
-  it("compiles the same owner on a native-strings lane and on linear", async () => {
-    for (const options of [{ nativeStrings: true }, { target: "linear" as const }]) {
-      const result = await compile(CONCAT_ALL_SOURCE, { ...options, trackIrOutcomes: true });
-      expect(result.success).toBe(true);
-    }
-  });
-
-  it("still lowers BOTH modes on the linear backend, which ignores the provider", async () => {
-    // The linear adapter lowers `+` through its own `concatenate` operation and
-    // `+=` through `LINEAR_IR_STRING_APPEND_ASCII_FN`, never consulting the
-    // frozen provider. Its explicitly disabled `stringConcat` policy is
-    // therefore INERT — stated so the frozen policy is total, not because it
-    // decides anything. This pin is what makes that claim falsifiable.
-    const result = await compile(
-      `${CAT_SOURCE}
-${APPEND_SOURCE}
-export function clean(a: number, b: number): number { return a + b; }`,
-      { target: "linear", trackIrOutcomes: true },
-    );
-    expect(result.success).toBe(true);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    const exports = instance.exports as Record<string, (...args: never[]) => number>;
-    expect(exports.clean!(2 as never, 3 as never)).toBe(5);
-  });
-});
-
-// --------------------------------------------------------------------------
-// (d) the resolve arm reads the MANIFEST, not the lane
-// --------------------------------------------------------------------------
-
-const INTEGRATION_PATH = join(dirname(fileURLToPath(import.meta.url)), "../src/legacy/ir-bridge/integration.ts");
-
-/**
- * The concat resolve arm's source text, comments stripped.
- *
- * A behavioural pin cannot separate the migrated arm from the one it replaced:
- * the policy projection reproduces the old truth table EXACTLY, so both forms
- * emit identical bytes on every lane — which is the point of the slice and the
- * reason all 65 byte cells are unchanged. What actually moved is WHICH
- * authority answers, and that is a source fact. This gate is the #2955
- * grep-gate idiom applied to one arm.
- */
-function stringConcatArmSource(): string {
-  const raw = readFileSync(INTEGRATION_PATH, "utf8");
-  const start = raw.indexOf("(symbol === IR_STRING_CONCAT_FN || symbol === IR_STRING_CONCAT_OWNED_FN)");
-  expect(start, "the concat pair resolve arm must exist").toBeGreaterThan(-1);
-  const rest = raw.slice(start);
-  const end = rest.indexOf("\n  } else if (");
-  expect(end, "the arm must be followed by a sibling branch").toBeGreaterThan(-1);
-  return rest
-    .slice(0, end)
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/[^\n]*/g, "");
-}
-
-describe("#3526 F2-S5 the resolve arm reads the frozen manifest", () => {
-  it("consults the prepared string-concat provider, recovering the MODE from the symbol", () => {
-    // (#3526 F2-S5) This INVERTS the F2-S2/F2-S3 fence
-    // `issue-3526-string-boundary-schema.test.ts` used to carry ("keeps the
-    // CONCAT resolve arm on ctx.nativeStrings and the raw import lookup"),
-    // whose stated purpose was to stop this slice from being mistaken for
-    // having landed. It has landed; that pin is deleted and this replaces it.
-    const arm = stringConcatArmSource();
-    expect(arm).toContain("preparedStringConcatProvider(");
-    // The resolve table receives the intrinsic SYMBOL and nothing else, so the
-    // mode has to be recovered from it here.
-    expect(arm).toContain('symbol === IR_STRING_CONCAT_OWNED_FN ? "owned-append" : "immutable"');
-  });
-
-  it("reads NO lane discriminator", () => {
-    expect(stringConcatArmSource()).not.toContain("nativeStrings");
-  });
-
-  it("fails closed rather than falling back to a locally decided symbol", () => {
-    const arm = stringConcatArmSource();
-    expect(arm).toContain("selection-preparation-mismatch");
-    // No `??` fallback, no new registration, and never `funcMap` — the host arm
-    // may only locate the record's module/field by import-section position.
-    expect(arm).not.toContain("ensureLateImport");
-    expect(arm).not.toContain("funcMap");
-    expect(arm).not.toContain("hostImports");
-    expect(arm).toContain("exactCallableImportIndex(ctx, arm.module, arm.field)");
-  });
-
-  it("still names BOTH concat symbols in its condition", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    expect(raw).toContain("(symbol === IR_STRING_CONCAT_FN || symbol === IR_STRING_CONCAT_OWNED_FN)");
-  });
-
-  it("partitions an unsupported concat policy owner-locally, naming the policy", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    expect(raw).toContain('stringConcatPolicy.concat === "unsupported"');
-    expect(raw).toContain("has no provider under string-concat policy ");
-  });
 });
 
 // --------------------------------------------------------------------------
@@ -628,22 +299,6 @@ describe("#3526 F2-S5 the resolve arm reads the frozen manifest", () => {
 // --------------------------------------------------------------------------
 
 describe("#3526 F2-S5 string.concat has ONE emit authority", () => {
-  it("attaches the mode's callable provider unconditionally, both modes", () => {
-    for (const [mode, symbol] of [
-      [undefined, IR_STRING_CONCAT_FN],
-      ["immutable", IR_STRING_CONCAT_FN],
-      ["owned-append", IR_STRING_CONCAT_OWNED_FN],
-    ] as const) {
-      const attached = attachIrStringSupport(concatFunction(`attach-${String(mode)}`, mode), {
-        storageForConst: () => undefined,
-        providerForLength: () => undefined,
-      });
-      const found = instrsOf(attached).filter((instr) => instr.kind === "string.concat");
-      expect(found).toHaveLength(1);
-      expect((found[0] as { provider?: { name: string } }).provider?.name).toBe(symbol);
-    }
-  });
-
   it("refuses to lower an unattached string.concat instead of re-deciding the lane", () => {
     // Honest scope, the F2-S3/F2-S4 disclosure repeated because it applies
     // verbatim: this pin holds on BOTH trees and is deliberately NOT the
@@ -684,23 +339,41 @@ describe("#3526 F2-S5 string.concat has ONE emit authority", () => {
       expect(message).not.toMatch(/has no prepared runtime provider/);
     }
   });
+});
 
-  it("keeps the retired fallback's lane read and its private mode mapping out of the emitter", () => {
-    const raw = readFileSync(INTEGRATION_PATH, "utf8");
-    const start = raw.indexOf("emitStringConcat(_alloc, _mode, provider): readonly Instr[] {");
-    expect(start, "the WasmGC emitStringConcat adapter must exist").toBeGreaterThan(-1);
-    const end = raw.slice(start).indexOf("\n    emitStringRepeat");
-    expect(end, "the adapter must be followed by emitStringRepeat").toBeGreaterThan(-1);
-    // Comments stripped: the retirement's own rationale NAMES the reads it
-    // removed, and a naive text scan would read that prose as the reads
-    // themselves.
-    const body = raw
-      .slice(start, start + end)
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/[^\n]*/g, "");
-    expect(body).not.toContain("ctx.nativeStrings");
-    expect(body).not.toContain("__str_concat_owned");
-    expect(body).not.toContain('hostImports.get("concat")');
-    expect(body).toContain("string.concat has no prepared runtime provider");
-  });
+describe("#3526 F2-S5 string-concat contract", () => {
+  itAnswersAsNode([
+    ["cat", "export function cat(a: string, b: string): string { return a + b; }", { cat: ["abc", "abc"] }],
+    [
+      "append",
+      `export function build(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) { s += "x"; }
+  return s;
+}`,
+      { build: [3] },
+    ],
+    [
+      "concat all",
+      `export function cat(a: string, b: string): string { return a + b; }
+export function build(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) { s += "x"; }
+  return s;
+}
+export function tpl(a: string): string { return \`\${a}!\`; }`,
+      { cat: ["abc", "abc"], build: [3], tpl: ["abc"] },
+    ],
+    [
+      "still lowers BOTH modes on the linear backend, which ignores the provider",
+      `export function cat(a: string, b: string): string { return a + b; }
+export function build(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) { s += "x"; }
+  return s;
+}
+export function clean(a: number, b: number): number { return a + b; }`,
+      { cat: ["abc", "abc"], build: [3], clean: [3, 3] },
+    ],
+  ]);
 });

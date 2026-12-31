@@ -23,13 +23,14 @@
  */
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
+import { isPrivateAccess } from "../../shared/private-names.js";
 
 export function staticPrivateThisCallClassName(
   expr: ts.CallExpression,
   expectedClassName?: string | null,
 ): string | undefined {
   const callee = expr.expression;
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isPrivateIdentifier(callee.name)) return undefined;
+  if (!isPrivateAccess(callee)) return undefined;
   if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
   let cursor: ts.Node | undefined = expr.parent;
   while (cursor && !ts.isFunctionLike(cursor) && !ts.isClassStaticBlockDeclaration(cursor)) cursor = cursor.parent;
@@ -50,26 +51,6 @@ export function staticPrivateThisCallClassName(
   );
   if (!ownsStaticMethod || classNameIsAmbiguous(owner, owner.name.text)) return undefined;
   return expectedClassName === undefined || expectedClassName === owner.name.text ? owner.name.text : undefined;
-}
-
-/**
- * (#7227) Does the private name read by `<recv>.#x` resolve to a METHOD or an
- * ACCESSOR rather than a field? The lowerer reads a private name only as the
- * `class.get` of a `__priv_x` struct slot; a private method/accessor has no
- * slot ("class C has no field __priv_x"), so the selector refuses the read
- * instead of claiming a body the lowerer must demote. The declaring class is
- * the nearest enclosing class that declares `#x` — private names resolve
- * lexically and are never inherited.
- */
-export function privateNameReadsNonField(name: ts.PrivateIdentifier): boolean {
-  for (let cursor: ts.Node | undefined = name.parent; cursor; cursor = cursor.parent) {
-    if (!ts.isClassLike(cursor)) continue;
-    const declaration = cursor.members.find(
-      (member) => member.name !== undefined && ts.isPrivateIdentifier(member.name) && member.name.text === name.text,
-    );
-    if (declaration) return !ts.isPropertyDeclaration(declaration);
-  }
-  return false;
 }
 
 /**

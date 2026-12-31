@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /**
- * The two ends of a connection within the program (`LibuvStreamWrap` in `src/stream_wrap.cc`): what one writes the
- * other reads, in the order of a system whose sockets hold `CAPACITY` bytes.
+ * An end of a connection that the program has (`LibuvStreamWrap` in `src/stream_wrap.cc`). The other end is one too:
+ * what one writes the other reads, in the order of a system whose sockets hold `CAPACITY` bytes. Or it is a socket of
+ * the host (`net/outside.js`). What an end calls of the other: `isClosing`, `receive`, `finish`, `flush`, `fail`.
  */
 const { library } = requireBuiltin;
 const { HandleWrap } = library.internalBinding("handle_wrap");
@@ -36,10 +37,9 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
   /** Writes that wait until the other end has room, and the request to end after them; each with its `complete`. */
   #waiting = [];
 
-  /** Connects this handle and `other`. */
+  /** Makes `other` the other end of this one. */
   join(other) {
     this.#peer = other;
-    other.#peer = this;
   }
   /** For the classes below this one: what else keeps it active. */
   isBusy() {
@@ -86,7 +86,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     }
     const bytes = this.#take(Math.min(this.#receivedSize, this.#userBuffer?.byteLength ?? LONGEST_READ));
     this.bytesRead += bytes.length;
-    this.#peer?.#flush();
+    this.#peer?.flush();
     // The program can stop reading while it looks at these.
     this.#pump();
     if (this.#userBuffer === undefined) this.#report(bytes.length, bytes.buffer);
@@ -115,36 +115,48 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     return bytes;
   }
 
-  #receive(bytes) {
+  get hasRoom() {
+    return this.#receivedSize < CAPACITY;
+  }
+  /** Takes of the bytes what it has room for; answers how many, or an error. `flush` of the other end follows for the rest. */
+  receive(bytes) {
+    if (bytes.length === 0 || !this.hasRoom) return 0;
     this.#received.push(bytes);
     this.#receivedSize += bytes.length;
     this.#pump();
+    return bytes.length;
   }
   /** Nothing comes any more: the other end is done, or it is gone with an error. */
-  #finish(outcome) {
+  finish(outcome) {
     this.#outcome = outcome;
     if (outcome !== uv.UV_EOF) {
       this.#received = [];
       this.#receivedSize = 0;
-      this.#fail(outcome);
+      this.fail(outcome);
     }
     this.#pump();
   }
 
-  /** Hands on what waits, as far as the other end has room. */
-  #flush() {
-    while (this.#waiting.length > 0 && this.#peer.#receivedSize < CAPACITY) {
-      const { bytes, request, complete } = this.#waiting.shift();
+  /** Hands on what waits, as far as the other end takes it. */
+  flush() {
+    while (this.#waiting.length > 0) {
+      const [first] = this.#waiting;
+      const { bytes, request, complete } = first;
       if (bytes === undefined) this.#endPeer(uv.UV_EOF);
       else {
-        this.writeQueueSize -= bytes.length;
-        this.#peer.#receive(bytes);
+        const taken = this.#peer.receive(bytes);
+        if (taken < 0) return this.fail(taken);
+        this.writeQueueSize -= taken;
+        first.bytes = bytes.subarray(taken);
+        if (first.bytes.length > 0) break;
       }
+      this.#waiting.shift();
       complete(() => this.#settle(request, 0));
     }
     this.update();
   }
-  #fail(error) {
+  /** The connection is gone: what waits to be written fails. */
+  fail(error) {
     for (const { request, complete } of this.#waiting.splice(0)) complete(() => this.#settle(request, error));
     this.writeQueueSize = 0;
     this.update();
@@ -164,7 +176,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     if (this.#peer.isClosing) {
       // The system learns only from the first write that nobody is there.
       this.#isEnded = true;
-      this.#finish(uv.UV_ECONNRESET);
+      this.finish(uv.UV_ECONNRESET);
       return 0;
     }
     this.bytesWritten += size;
@@ -175,13 +187,12 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
       bytes.set(new Uint8Array(buffer, byteOffset, byteLength), at);
       at += byteLength;
     }
-    if (this.#waiting.length === 0 && this.#peer.#receivedSize < CAPACITY) {
-      if (size > 0) this.#peer.#receive(bytes);
-      return 0;
-    }
+    const taken = this.#waiting.length === 0 ? this.#peer.receive(bytes) : 0;
+    if (taken < 0) return taken;
+    if (taken === size) return 0;
     const request = new stream.WriteWrap();
-    this.#waiting.push({ bytes, request, complete: completer() });
-    this.writeQueueSize += size;
+    this.#waiting.push({ bytes: bytes.subarray(taken), request, complete: completer() });
+    this.writeQueueSize += size - taken;
     streamBaseState[stream.kLastWriteWasAsync] = 1;
     this.update();
     return request;
@@ -219,7 +230,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     if (this.#peer === undefined || this.#isEnded) return uv.UV_ENOTCONN;
     this.#isEnded = true;
     this.#waiting.push({ request, complete: completer() });
-    this.#flush();
+    this.flush();
     return 0;
   }
   setBlocking() {
@@ -239,14 +250,14 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
   }
   #endPeer(outcome) {
     this.#hasEndedPeer = true;
-    this.#peer.#finish(outcome);
+    this.#peer.finish(outcome);
   }
   #leave(outcome) {
-    this.#fail(uv.UV_ECANCELED);
+    this.fail(uv.UV_ECANCELED);
     const peer = this.#peer;
     if (peer === undefined || peer.isClosing) return;
     if (outcome !== uv.UV_EOF || !this.#hasEndedPeer) this.#endPeer(outcome);
-    peer.#fail(uv.UV_ECONNRESET);
+    peer.fail(uv.UV_ECONNRESET);
   }
 };
 
@@ -262,6 +273,10 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
     this.#isListening = true;
     this.update();
     return 0;
+  }
+  /** Gives the program its end of a new connection. */
+  accept(socket) {
+    this.complete(() => (this.isClosing ? socket.reset() : this.onconnection(0, socket)));
   }
   get isListening() {
     return this.#isListening && !this.isClosing;
@@ -279,7 +294,8 @@ module.exports.ListeningHandle = class ListeningHandle extends module.exports.St
         status = 0;
         const other = makeOther(server);
         this.join(other);
-        server.complete(() => (server.isClosing ? other.reset() : server.onconnection(0, other)));
+        other.join(this);
+        server.accept(other);
       }
       if (!this.isClosing) this.update();
       // A server hears of the connection before its client does, which may have closed its end by then.

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -27,17 +26,11 @@ describe("#2856 — inline-small with nested buffers in the caller", () => {
           return total;
         }
       `,
-      {
-        fileName: "issue-2856-inline-small-buffer-caller.ts",
-        experimentalIR: true,
-        trackFallbacks: true,
-      },
+      { fileName: "issue-2856-inline-small-buffer-caller.ts" },
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
     expect(WebAssembly.validate(result.binary)).toBe(true);
-    expect(result.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["leaf", "run"]));
-    expect(result.irPostClaimErrors ?? []).toEqual([]);
 
     const runStart = result.wat.indexOf("  (func $run");
     const nextFunction = result.wat.indexOf("\n  (func $", runStart + 1);

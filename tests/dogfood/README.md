@@ -1,5 +1,10 @@
 # Dogfood harnesses — pinned real-package differential testing
 
+Check each harness's compiler path before comparing results. For example,
+[the Acorn harness](acorn-harness.mjs) loads the direct compiler by default.
+[The Prepared corpus](acorn-prepared-standalone-corpus.mjs) uses the whole-program
+entry point. Compare results with the same source, options and test cases.
+
 Committed, reproducible harnesses that compile a real, pinned npm package
 with js2wasm and validate the resulting Wasm. Packages with a callable API
 harness also run it and differentially compare its output with the SAME
@@ -7,7 +12,7 @@ package running natively under Node (zero version skew — any divergence is a
 compiler bug, never an oracle mismatch). Runtime results remain explicitly
 unavailable for package entries that do not yet have that API-level proof.
 
-The npm-compat catalog adds another seventeen packages through one data-driven,
+The npm-compat catalog adds the following packages through one data-driven,
 bounded package-entry harness:
 
 `hono`, `lodash`, `lodash-es`, `axios`, `react`, `react-dom`, `jsdom`, `webpack`, `uuid`, `typescript`,
@@ -17,7 +22,7 @@ bounded package-entry harness:
 Every catalog entry pins the canonical npm tarball sha1/integrity and the exact
 published entry file. The package's locked dependency graph is installed so a
 compile failure is not manufactured by omitting declared dependencies. None of
-these seventeen npm tarballs ships its upstream unit-test sources. A package
+these npm tarballs ships its upstream unit-test sources. A package
 without a matching source adapter says “upstream suite — not shipped; adapter
 pending”; UUID and the separately listed packages below pin immutable matching
 source revisions instead. Neither lane substitutes harness-authored smoke
@@ -479,113 +484,27 @@ upstream-suite lane compiles three self-contained original unit modules from the
 pinned GitHub release. All 8 selected callbacks pass in Node; 1/8 currently
 passes in Wasm. The full 20-file inventory and 17 deferred files remain visible
 in the report. React's package entry compiles to valid Wasm, but that alone is
-not reported as runtime correctness — `react-upstream-suite.mjs` is what actually
-tests it, by running **React's own unit tests**.
+not reported as runtime correctness — `react-jest-suite.mjs` is what actually
+tests it.
 
-### How React's suite is reached
+### How React's suites are reached
 
-React's npm tarball omits its unit-test sources, so the harness clones React's
-matching pinned tag and verifies the immutable commit before anything is
-attributed to upstream React. Unlike acorn — whose `test/driver.js` is
-deliberately decoupled from any acorn build — React's suite is welded to Jest,
-`internal-test-utils`, ReactDOM and a jsdom document, and there is no upstream
-entry point that can be handed a `React` and asked to run. So
-`react-upstream-extract.mjs` reads the upstream test FILES verbatim, transpiles
-their JSX with the classic runtime (`<div/>` → `React.createElement('div',
-null)`, exactly what React's own jest transform does), and lifts each `it(...)`
-out with its enclosing `describe` scope and `beforeEach` prelude. Test names,
-bodies and assertions are upstream's — nothing is transcribed or reworded.
+`react-jest-suite.mjs` runs **React's and ReactDOM's own unit tests** as React's CI does with published builds
+(`scripts/jest/config.build.js` in its repository): `react`, `react-dom`, `scheduler` and the other packages come from
+npm's tarballs, `internal-test-utils` and the feature flags from the tag they were built from. The test files are
+upstream's, whole. `react-jest-program.mjs` applies the transforms of React's own Jest setup (JSX, `// @gate`
+comments, `__DEV__`) and joins many test files to one program, in which every module is a function in a registry,
+because most of these tests call `jest.resetModules()` and require the packages again. `react-jest-shim.mjs` holds what
+they take from Jest. The same source runs in Node and compiled by js2, both on a page of jsdom.
 
-Three rules keep the number honest:
-
-1. **Everything is accounted for; the SCORE is what is guarded.** All 272
-   upstream tests that upstream does not itself `.skip` are admitted, including
-   the ones reaching for ReactDOM, `act`, `jest.*` or a `document`. Those are
-   expected to fail — a failure that is run and counted is more honest than a
-   test filtered out before it runs. What they are not is _compiler evidence_:
-   the native oracle fails them too, so they land in `harness-incompatible` and
-   sit outside the pass rate. Any compile-quarantined test is reported by name
-   rather than described as executed. The report prints selected, executed,
-   scored, infra-blocked and quarantined counts so none can hide another.
-2. **The `expect` shim implements only the matchers the admitted tests use**
-   (`SUPPORTED_MATCHERS`); a test using anything else is rejected rather than
-   scored against an approximation of Jest. The same shim source runs on both
-   sides, so a divergence is always the compiler.
-3. **A test the harness cannot reproduce natively is not evidence about the
-   compiler.** It is excluded from the score under its own
-   `harness-incompatible` bucket instead of being counted as a compiler bug.
-
-Both React harnesses install the same explicit jsdom browser-global set for
-their native oracle. `react-upstream-infrastructure.mjs` supplies the
-cross-package host half required by the original tests: ReactDOM client/server,
-the test renderer and noop renderer, `prop-types`, `create-react-class`, web
-streams, Jest spies/mocks, and `internal-test-utils` assertions. The published
-ReactDOM/client/server and test-renderer entries are resolved with
-`NODE_ENV=production` and aliased to the exact pinned React object; this avoids
-the real dev-renderer/production-React peer mismatch that otherwise fails in
-React's internal `actQueue` path. Production test-renderer has no `act` or
-committed tree, so the noop adapter uses a jsdom ReactDOM root and
-`flushSync`, including a test-renderer-shaped JSON/ref view. The setup also
-unrefs scheduler `MessagePort`s and restores the CommonJS module cache during
-cleanup, so a finished suite exits cleanly.
-
-The test-only dependencies are pinned in `devDependencies`:
-`react-test-renderer`, `create-react-class`, `prop-types`, and
-`web-streams-polyfill`. A compile-stuck large integration file is split into
-one upstream test per module; a per-test/compile watchdog records a timeout
-instead of blocking the rest of the corpus. Native-oracle failures still stay
-in the explicit `harness-incompatible` bucket and are never turned into
-compiler evidence.
-
-The shared upstream runner and the React shim both expose Node's `global`
-spelling as an alias of `globalThis`; this is required by React and Redux's
-original polyfill and console-warning tests and is installed identically in
-the native and Wasm lanes.
-
-Failures stay in the corpus. The vitest wrapper enforces a pass FLOOR, not a
-target, so a regression is caught while the remaining frontier stays visible.
-
-Current exact result (2026-08-20): **92/178** natively scoreable upstream tests
-pass against compiled Wasm. The harness admits and executes 272 of React's
-273 tests (one is upstream-skipped), reports 94 native-oracle-incompatible
-tests, and has zero compile-quarantined batches across 44 valid Wasm batches.
-The production `__DEV__ = false` constant is embedded in the shared native/Wasm
-source because that is the transform React itself applies to
-`react.production.js`; it does not precompute a test result. The remaining
-incompatible cases are recorded as infrastructure/behavior mismatches (mostly
-production warning expectations, renderer semantics, and compiled component
-closures crossing the Wasm/host boundary), not silently skipped package
-lookups.
-
-### ReactDOM's platform lanes
-
-`react-dom-upstream-suite.mjs` uses the same pinned React checkout, extractor,
-jsdom host, and native oracle, but keeps each published renderer graph
-independent. The 2,001 admitted ReactDOM tests are split into the client graph,
-legacy browser SSR, browser Fizz (60 tests), Node Fizz (35), and Edge Fizz (2).
-Each lane records its own compile, validation, native-oracle, and Wasm result
-counts in the report and on the npm-compat card. The Node lane exposes the real
-Node `stream.PassThrough` through a named host capability; browser and Edge use
-the standard Web Streams, messaging, encoder, headers, abort, and async-hooks
-host surface.
-
-To keep a local iteration bounded, use separate limits rather than silently
-dropping a platform:
+A test that fails in Node needs what this setup lacks and does not count: a window of its own (`jsdom` required by the
+test), a second process, or packages that React does not publish (`react-noop-renderer`). The report lists each of them
+as `harness-incompatible`.
 
 ```bash
-DOGFOOD_REACT_DOM_TEST_LIMIT=1 \
-DOGFOOD_REACT_DOM_SERVER_TEST_LIMIT=1 \
-DOGFOOD_REACT_DOM_FIZZ_TEST_LIMIT=1 \
-DOGFOOD_REACT_DOM_NODE_FIZZ_TEST_LIMIT=1 \
-DOGFOOD_REACT_DOM_EDGE_FIZZ_TEST_LIMIT=1 \
-node --import tsx tests/dogfood/react-dom-upstream-suite.mjs --json
+pnpm run dogfood:react-upstream-suite -- --file=ReactChildren
+pnpm run dogfood:react-dom-upstream-suite
 ```
-
-Concise upstream arrows are lifted as expression statements, so the full
-corpus is now admitted except for the two tests upstream marks `.skip`.
-Compiler/runtime failures remain failures; host-incompatible native tests and
-private test scaffolding are reported separately rather than converted into
-passes.
 
 ## lit upstream suite (#3977)
 

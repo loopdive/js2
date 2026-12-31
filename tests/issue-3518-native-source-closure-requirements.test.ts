@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { occurrenceAt } from "../src/ir/program/native-string-value-demands.js";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
@@ -12,6 +12,7 @@ import { irUnitCallableBindingId } from "../src/ir/core/callable-bindings.js";
 import { assertPreparedIrProgramPopulation } from "../src/ir/program/population.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
+import * as cells from "../src/ir/program/native-ref-cell-requirements.js";
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
@@ -114,6 +115,29 @@ function makeFunctions(data: ReturnType<typeof editable>) {
 }
 
 describe("complete source closure requirements and output owner reconciliation", () => {
+  it("shares the absence of closures only within one issued projection", () => {
+    const scan = vi.spyOn(cells, "collectNativeRefCellRequirements");
+    try {
+      const first = requireProgram(prepareWholeIrProgram(sourceInput()));
+      const second = requireProgram(prepareWholeIrProgram(sourceInput()));
+      scan.mockClear();
+      for (const program of [first, first, second, second])
+        expect(planNativeSourceClosureRequirements(program, program.runtime[0]!)).toBeUndefined();
+      expect(scan).toHaveBeenCalledTimes(2);
+      expect(() => planNativeSourceClosureRequirements(first, second.runtime[0]!)).toThrow("foreign");
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it("shares a frozen closure plan and keeps decoded programs separate", () => {
+    const plan = requirements(original);
+    expect(requirements(original)).toBe(plan);
+    expect(Object.isFrozen(plan)).toBe(true);
+    const decoded = decodePreparedIrProgram(encodePreparedIrProgram(original));
+    expect(requirements(decoded)).not.toBe(plan);
+  });
+
   it.each([false, true])("admits the actual lifted original source owner, decoded=%s", (decoded) => {
     const program = decoded ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
     const plan = requirements(program);

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { anyValueTruth } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -22,6 +23,7 @@ export interface TruthinessProfile {
     readonly samples: number;
     readonly booleanSamples: number;
     readonly ordinarySamples?: number;
+    readonly anyValueSamples?: number;
     readonly nullSamples?: number;
     readonly i31Samples?: number;
   })[];
@@ -31,8 +33,15 @@ export type TruthinessProfiling =
   | { readonly mode: "use"; readonly profile: TruthinessProfile };
 
 type Sources = ReadonlyMap<string, Pick<TruthinessProfileSite, "sourceId" | "sourceSha256">>;
-type Carrier = { readonly check: FuncHandle; readonly boxedBoolean: number; readonly ordinaryObject?: number };
-type TruthPath = "boolean" | "ordinary" | "i31";
+type Carrier = {
+  readonly check: FuncHandle;
+  readonly boxedBoolean: number;
+  readonly ordinaryObject?: number;
+  readonly anyValue?: number;
+};
+type FastCase = "boolean" | "ordinary" | "i31" | "anyValue";
+type TruthPath = readonly [FastCase] | readonly ["ordinary", "anyValue"] | readonly ["anyValue", "ordinary"];
+type Carriers = Readonly<Record<FastCase, number | undefined>>;
 type RankedSite = { readonly unitId: string; readonly value: number; readonly hits: number; readonly path: TruthPath };
 type Options = { readonly sources: Sources; readonly ranked?: readonly RankedSite[] };
 type Types = PhysicalModuleStorage<NeutralInstr>["types"];
@@ -64,11 +73,11 @@ export function registerTruthinessProfile(types: Types, request: TruthinessProfi
     if (!Number.isSafeInteger(row.value) || row.value < 0 || !Number.isSafeInteger(row.samples) || row.samples < 0)
       throw new Error("Invalid Prepared truthiness sample");
     const { booleanSamples } = row;
-    const { ordinarySamples = 0, nullSamples = 0, i31Samples = 0 } = row;
+    const { anyValueSamples = 0, ordinarySamples = 0, nullSamples = 0, i31Samples = 0 } = row;
     // The tests classify disjoint carriers. Subtraction checks the total
     // without ever adding counts beyond the safe integer range.
     let remaining = row.samples;
-    for (const count of [booleanSamples, ordinarySamples, nullSamples, i31Samples]) {
+    for (const count of [booleanSamples, ordinarySamples, nullSamples, i31Samples, anyValueSamples]) {
       if (!Number.isSafeInteger(count) || count < 0 || count > remaining)
         throw new Error("Invalid Prepared truthiness sample");
       remaining -= count;
@@ -78,13 +87,19 @@ export function registerTruthinessProfile(types: Types, request: TruthinessProfi
     let path: TruthPath;
     let hits: number;
     if (booleanSamples >= minimumHits) {
-      path = "boolean";
+      path = ["boolean"];
       hits = booleanSamples;
+    } else if (anyValueSamples >= minimumHits) {
+      path = ["anyValue"];
+      hits = anyValueSamples;
     } else if (ordinarySamples + nullSamples >= minimumHits && ordinarySamples > row.samples / 2) {
-      path = "ordinary";
+      path = ["ordinary"];
       hits = ordinarySamples;
+    } else if (ordinarySamples + anyValueSamples >= minimumHits) {
+      path = anyValueSamples >= ordinarySamples ? ["anyValue", "ordinary"] : ["ordinary", "anyValue"];
+      hits = anyValueSamples + ordinarySamples;
     } else if (i31Samples >= minimumHits) {
-      path = "i31";
+      path = ["i31"];
       hits = i31Samples;
     } else continue;
 
@@ -93,8 +108,8 @@ export function registerTruthinessProfile(types: Types, request: TruthinessProfi
     const old = rows.get(key);
     // Keep an eligible Boolean's established selection when several profile
     // rows describe the same site.
-    if (old?.path === "boolean" && path !== "boolean") continue;
-    if (!old || (path === "boolean" && old.path !== "boolean") || old.hits < hits)
+    if (old?.path[0] === "boolean" && path[0] !== "boolean") continue;
+    if (!old || (path[0] === "boolean" && old.path[0] !== "boolean") || old.hits < hits)
       rows.set(key, { unitId, value, hits, path });
   }
   const ranked = [...rows.values()].sort(
@@ -110,12 +125,40 @@ function wrapperName(site: TruthinessProfileSite): string {
   );
 }
 
+function requestFor(types: PhysicalModuleStorage<unknown>["types"]) {
+  const carrier = carriers.get(types);
+  const options = configurations.get(types);
+  return carrier && options && options.ranked?.length !== 0 ? { carrier, options } : undefined;
+}
+
+/** Whether {@link applyTruthinessProfile} has something to do for a module with these types. */
+export const hasTruthinessProfile = (types: PhysicalModuleStorage<unknown>["types"]): boolean =>
+  requestFor(types) !== undefined;
+
+// The operand is already on the stack. Reload only its saved value on a
+// successful payload check or when trying the next carrier.
+function guard(types: Carriers, kind: FastCase | "null", get: NeutralInstr, miss: NeutralInstr[]): NeutralInstr[] {
+  const type = kind === "null" ? undefined : types[kind];
+  const hit: NeutralInstr[] = [];
+  if (kind === "ordinary" || kind === "null") hit.push({ op: "i32.const", value: Number(kind === "ordinary") });
+  else {
+    hit.push(get, { op: "object.as", type: type! });
+    if (kind === "anyValue") hit.push(...anyValueTruth(type!));
+    else if (kind === "boolean") hit.push({ op: "record.get", type: type!, field: 0 });
+    else hit.push({ op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" });
+  }
+  return [
+    kind === "null" ? { op: "object.is_null" } : { op: "object.is", type: type! },
+    { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: hit, else: miss },
+  ];
+}
+
 /** Map or specialize remaining physical calls to the authenticated native
  * ToBoolean helper. A request changes only these uses, never the SSA value. */
 export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, mod: M): M {
-  const carrier = carriers.get(original.types);
-  const options = configurations.get(original.types);
-  if (!carrier || !options || options.ranked?.length === 0) return mod;
+  const request = requestFor(original.types);
+  if (!request) return mod;
+  const { carrier, options } = request;
   const check = physicalFunctionIndex(mod, carrier.check);
   const matcher = directCallMatcher(mod);
   const signatures = indexPhysicalTypes(mod.types).entries;
@@ -150,17 +193,25 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
   }
   // Optimizing the Prepared program can remove or retarget truth calls.
   // Reserve the budget only for profiled operands that still reach ToBoolean.
-  const ordinaryDefinition =
-    carrier.ordinaryObject === undefined ? undefined : signatures[carrier.ordinaryObject]?.definition;
-  const ordinaryType = ordinaryDefinition?.kind === "sub" ? ordinaryDefinition.type : ordinaryDefinition;
-  const ordinary = ordinaryType?.kind === "struct" ? carrier.ordinaryObject : undefined;
+  function structure(index?: number) {
+    if (index === undefined) return;
+    const def = signatures[index]?.definition;
+    const type = def?.kind === "sub" ? def.type : def;
+    return type?.kind === "struct" ? index : undefined;
+  }
+  const types: Carriers = {
+    boolean: carrier.boxedBoolean,
+    ordinary: structure(carrier.ordinaryObject),
+    anyValue: structure(carrier.anyValue),
+    i31: SMALL_INTEGER,
+  };
   const selected = options.ranked && new Map<string, Map<number, TruthPath>>();
   if (selected) {
     let booleans = 0;
     let other = 0;
     for (const { unitId, value, path } of options.ranked!) {
-      if (!present!.get(unitId)?.has(value) || (path === "ordinary" && ordinary === undefined)) continue;
-      if (path === "boolean") {
+      if (!present!.get(unitId)?.has(value) || path.some((kind) => types[kind] === undefined)) continue;
+      if (path[0] === "boolean") {
         if (booleans >= 64) continue;
         booleans++;
       } else {
@@ -180,21 +231,27 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
     const name = wrapperName(site);
     const previous = wrappers.get(name);
     if (previous !== undefined) return previous;
+    // recordIfEdges visits the outer if first. Keep the optional
+    // ordinary-object check fourth. Only append a fifth probe after all four.
+    const get: NeutralInstr = { op: "local.get", index: 0 };
+    const probes: (FastCase | "null")[] = ["i31", "null", "boolean"];
+    if (types.ordinary !== undefined) {
+      probes.unshift("ordinary");
+      if (types.anyValue !== undefined) probes.unshift("anyValue");
+    }
+    let body: NeutralInstr[] = [get, { op: "call", funcIdx: carrier.check }];
+    for (const kind of probes) body = [get, ...guard(types, kind, get, body)];
     const index =
       functions.push({
         name,
         typeIdx: toBoolean.typeIdx,
         exported: false,
         locals: [],
-        body: [
-          { op: "local.get", index: 0 },
-          { op: "call", funcIdx: carrier.check },
-        ],
+        body,
       }) - 1;
     wrappers.set(name, index);
     return index;
   };
-  const i32: ValType = { kind: "i32" };
   let changed = false;
   for (const [i, arity] of candidates) {
     const fn = mod.functions[i]!;
@@ -210,7 +267,7 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
       for (const op of ops) {
         if (op.op === "call" && op.truthProfile && matcher(op, check)) {
           const { unitId, value } = op.truthProfile;
-          const source = options!.sources.get(unitId);
+          const source = options.sources.get(unitId);
           const path = selected?.get(unitId)?.get(value);
           if (source && (!selected || path !== undefined)) {
             rewritten = true;
@@ -226,19 +283,9 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralIn
                 next.push({ op: "local.tee", index: scratch });
               }
               const get: NeutralInstr = { op: "local.get", index: local };
-              const typeIdx =
-                path === "boolean" ? carrier!.boxedBoolean : path === "ordinary" ? ordinary! : SMALL_INTEGER;
-              const cast: NeutralInstr[] = [get, { op: "object.as", type: typeIdx }];
-              const hit: NeutralInstr[] =
-                path === "ordinary"
-                  ? [{ op: "i32.const", value: 1 }]
-                  : path === "boolean"
-                    ? [...cast, { op: "record.get", type: typeIdx, field: 0 }]
-                    : [...cast, { op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }];
-              next.push(
-                { op: "object.is", type: typeIdx },
-                { op: "if", blockType: { kind: "val", type: i32 }, then: hit, else: [get, op] },
-              );
+              const fallback = [get, op];
+              const miss = path[1] ? [get, ...guard(types, path[1], get, fallback)] : fallback;
+              next.push(...guard(types, path[0], get, miss));
             }
             continue;
           }

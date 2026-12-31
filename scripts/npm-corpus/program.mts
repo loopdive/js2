@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The program of one row of the corpus, in Node and on js2: a function that gives the text of one call's result. */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -22,10 +22,13 @@ export const packageNames = (): string[] => [...ROWS.keys()];
 export const corpusVersion = (name: string): string =>
   JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).dependencies[name];
 
+/** The calls of `name`. */
+export const corpusCalls = (name: string): readonly string[] => ROWS.get(name)![2];
+
 /** The pinned version of `name` and how many calls its row has. */
 export const corpusFacts = (name: string): { version: string; total: number } => ({
   version: corpusVersion(name),
-  total: ROWS.get(name)![2].length,
+  total: corpusCalls(name).length,
 });
 
 /** What is wrong with the installed packages, if anything. */
@@ -57,6 +60,17 @@ export function at(index) { return text.charCodeAt(index); }
 `,
   );
   return { calls, path };
+}
+
+/** The file of a program that prints the results of the calls of `name`, as a user would write it. */
+export function writePrintingProgram(name: string): string {
+  const [, clause, calls, specifier = name] = ROWS.get(name)!;
+  const directory = join(INSTALL, "command-line", name);
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, "main.mjs");
+  const prints = calls.map((call) => `console.log(JSON.stringify(${call}));`);
+  writeFileSync(path, `import ${clause} from ${JSON.stringify(specifier)};\n${prints.join("\n")}\n`);
+  return path;
 }
 
 /** The text Node gives for each call; one that throws is a mistake in the corpus. */

@@ -148,3 +148,107 @@ export function dataText(data: unknown, omit?: string): string {
   };
   return encode(data);
 }
+
+/** The 32-bit rounds of MurmurHash3, in two lanes, because hashing the {@link dataText} of a value takes ten times longer. */
+class DataDigest {
+  #first = 0x84222325 | 0;
+  #second = 0xcbf29ce4 | 0;
+  readonly #bits = new DataView(new ArrayBuffer(8));
+
+  word(value: number): void {
+    let mixed = Math.imul(value, 0xcc9e2d51);
+    mixed = Math.imul((mixed << 15) | (mixed >>> 17), 0x1b873593);
+    this.#first ^= mixed;
+    this.#first = (Math.imul((this.#first << 13) | (this.#first >>> 19), 5) + 0xe6546b64) | 0;
+    mixed = Math.imul(value, 0x85ebca6b);
+    mixed = Math.imul((mixed << 16) | (mixed >>> 16), 0xc2b2ae35);
+    this.#second ^= mixed;
+    this.#second = (Math.imul((this.#second << 19) | (this.#second >>> 13), 5) + 0x52dce729) | 0;
+  }
+
+  text(value: string): void {
+    this.word(value.length);
+    for (let index = 0; index < value.length; index++) this.word(value.charCodeAt(index));
+  }
+
+  float(value: number): void {
+    this.#bits.setFloat64(0, value);
+    this.word(this.#bits.getInt32(0));
+    this.word(this.#bits.getInt32(4));
+  }
+
+  finish(): string {
+    return [this.#first, this.#second]
+      .map((lane) => {
+        let half = Math.imul(lane ^ (lane >>> 16), 0x85ebca6b);
+        half = Math.imul(half ^ (half >>> 13), 0xc2b2ae35);
+        return ((half ^ (half >>> 16)) >>> 0).toString(16).padStart(8, "0");
+      })
+      .join("");
+  }
+}
+
+/** Begins each value in a digest, so that no two kinds read alike. */
+const DIGEST_KINDS = {
+  null: 1,
+  undefined: 2,
+  string: 3,
+  true: 4,
+  false: 5,
+  bigint: 6,
+  number: 7,
+  array: 8,
+  bytes: 9,
+  object: 10,
+};
+
+/** Deeper than any body, so what gets here contains itself. */
+const DIGEST_DEPTH = 2_000;
+
+/** 64 bits of what {@link dataText} writes: equal for equal texts. */
+export function dataDigest(data: unknown): string {
+  const digest = new DataDigest();
+  const addObject = (value: object, depth: number): void => {
+    if (depth > DIGEST_DEPTH) throw new Error("cyclic physical descriptor");
+    const keys = Object.keys(value);
+    if (Array.isArray(value)) {
+      digest.word(DIGEST_KINDS.array);
+      digest.word(value.length);
+    } else digest.word(value instanceof Uint8Array ? DIGEST_KINDS.bytes : DIGEST_KINDS.object);
+    digest.word(keys.length);
+    for (const key of keys) {
+      digest.text(key);
+      add((value as Record<string, unknown>)[key], depth + 1);
+    }
+  };
+  const add = (value: unknown, depth: number): void => {
+    switch (typeof value) {
+      case "undefined":
+        digest.word(DIGEST_KINDS.undefined);
+        break;
+      case "string":
+        digest.word(DIGEST_KINDS.string);
+        digest.text(value);
+        break;
+      case "boolean":
+        digest.word(value ? DIGEST_KINDS.true : DIGEST_KINDS.false);
+        break;
+      case "bigint":
+        digest.word(DIGEST_KINDS.bigint);
+        digest.text(String(value));
+        break;
+      case "number":
+        digest.word(DIGEST_KINDS.number);
+        digest.float(value);
+        break;
+      case "object":
+        if (value === null) digest.word(DIGEST_KINDS.null);
+        else addObject(value, depth);
+        break;
+      default:
+        throw new Error("unsupported physical descriptor value");
+    }
+  };
+  add(data, 0);
+  return digest.finish();
+}

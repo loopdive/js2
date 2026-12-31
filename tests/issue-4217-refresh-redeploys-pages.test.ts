@@ -21,9 +21,10 @@
 // property that actually keeps the page fresh: the landing commit is visible to
 // `deploy-pages`'s push trigger.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { workflowStep } from "./helpers/workflow-step.js";
+import { workflowStep, workflowStepScript } from "./helpers/workflow-step.js";
 
 const workflow = readFileSync(new URL("../.github/workflows/npm-compat-refresh.yml", import.meta.url), "utf-8");
 const deployPages = readFileSync(new URL("../.github/workflows/deploy-pages.yml", import.meta.url), "utf-8");
@@ -62,6 +63,29 @@ describe("#4217 — the site serves the artifact the refresh publishes", () => {
     expect(jobs).toEqual(["\n  build:\n"]);
     expect(deployPages).toContain("uses: actions/deploy-pages@");
     expect(deployPages).toMatch(/\n {4}environment:\n {6}name: github-pages\n/);
+  });
+
+  it("waits for the uploaded Pages ID before deploying and stops on a stale or missing ID", () => {
+    const verify = workflowStep(deployPages, "Verify the Pages upload is listed");
+    expect(verify).toContain("steps.upload.outputs.artifact_id");
+    expect(deployPages.indexOf(verify)).toBeGreaterThan(deployPages.indexOf("uses: actions/upload-pages-artifact@"));
+    expect(deployPages.indexOf(verify)).toBeLessThan(deployPages.indexOf("uses: actions/deploy-pages@"));
+    const script = `
+      sleep() { delay=$1; }
+      gh() {
+        [ "$2" = "repos/o/r/actions/runs/42/artifacts?name=github-pages" ] || exit 2
+        if [ "$delay" = 1 ]; then return 0; fi
+        echo 123
+      }
+      ${workflowStepScript(verify)}
+    `;
+    const run = (id: string) =>
+      spawnSync("bash", ["-e", "-c", script], {
+        env: { GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "42", ARTIFACT_ID: id },
+      }).status;
+    expect(run("123")).toBe(0);
+    expect(run("456")).toBe(1);
+    expect(run("")).not.toBe(0);
   });
 
   it("does not dispatch deploy-pages from the refresh run itself", () => {

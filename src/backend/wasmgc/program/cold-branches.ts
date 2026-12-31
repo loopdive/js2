@@ -1,40 +1,52 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import {
-  isLocalAccess,
-  rewriteChildren,
-  walkChildren,
-  walkInstructionDag,
-} from "../../../wasm/model/instruction-walk.js";
-import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
-import { codeKey, codeUses, firstPosition, replaceLists, withoutPositions } from "../../../wasm/model/movable-code.js";
+import { codeText, withoutOrigin } from "../../../wasm/model/instruction-walk.js";
+import { atPosition, type Instr, type ValType } from "../../../wasm/model/instructions.js";
+import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
+import type {
+  CodeEntry,
+  Packed,
+  PackedCode,
+  PackedFunction,
+  PackedStorage,
+} from "../../../wasm/physical/packed-code.js";
+import { accessedLocal, firstPosition, listRewriter } from "../../../wasm/physical/packed-lists.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
-type Choice = Extract<NeutralInstr, { op: "if" }>;
 interface Arm {
   args: NeutralInstr[];
   params: ValType[];
   body: NeutralInstr[];
 }
+/** The place of the `else` arm among the lists nested in the row of an `if`. */
+const ELSE = 1;
+/** An `if` with an `else` arm to share, and what the call in its place takes. */
 interface Site {
-  index: number;
-  branch: Choice;
-  args: NeutralInstr[];
+  readonly functionIndex: number;
+  readonly row: number;
+  readonly args: readonly NeutralInstr[];
 }
+type Groups = Map<string, { readonly arm: Arm; readonly sites: Site[] }>;
+
+/** The kind of the only result of the `if` in a row. */
+function resultOfIf(code: PackedCode, row: number): ValType["kind"] | undefined {
+  const part = code.part(row);
+  return part?.op === "if" && part.blockType.kind === "val" ? part.blockType.type.kind : undefined;
+}
+
+const count = (counts: Map<number, number>, key: number) => void counts.set(key, (counts.get(key) ?? 0) + 1);
 
 // A primitive fallback can initialize the realm and inspect a prototype before
 // throwing. Only locals, immutable messages and site numbers can move before
 // those effects. A typed, parameterless if arm has its own operand stack.
 function candidate(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  fn: WasmFunction<NeutralInstr>,
+  mod: PackedStorage,
+  fn: PackedFunction,
   sig: FuncTypeDef,
-  uses: ReadonlyMap<number, number>,
+  uses: Map<number, number>,
   arm: NeutralInstr[],
 ): Arm | undefined {
   const params: ValType[] = [];
@@ -113,35 +125,41 @@ function candidate(
   }
 
   const body = lower(arm, 0);
-  if (body && throws >= 3 && size >= 42 && params.length <= 16) return { args, params, body };
+  if (body && throws >= 3 && size >= 42 && params.length <= 16) return { args, params, body: withoutOrigin(body) };
 }
 
-function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<typeof indexPhysicalTypes>["entries"]) {
-  const groups = new Map<string, { arm: Arm; sites: Site[] }>();
+/** Arms are the same where only what the calls pass differs. */
+function addSite(groups: Groups, arm: Arm, functionIndex: number, row: number): void {
+  const key = codeText([arm.params, arm.body]);
+  const group = groups.get(key) ?? { arm, sites: [] };
+  group.sites.push({ functionIndex, row, args: arm.args });
+  groups.set(key, group);
+}
+
+function failureArms(mod: PackedStorage, entries: ReturnType<typeof indexPhysicalTypes>["entries"]): Groups {
+  const { code } = mod;
+  const groups: Groups = new Map();
+  const throws = code.holding((row) => code.is(row, "throw"));
+  const lists = new Map<number, Instr[]>();
   for (const [index, fn] of mod.functions.entries()) {
     const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
-    const choices = new Set<Choice>();
-    const uses = codeUses(fn.body);
-    walkInstructionDag(fn.body, (op) => {
-      if (
-        op.op === "if" &&
-        op.blockType.kind === "val" &&
-        op.blockType.type.kind === "anyref" &&
-        op.else?.[0]?.op === "local.get" &&
-        op.else[1]?.op === "call" &&
-        op.else[2]?.op === "if" &&
-        uses.lists.get(op.else) === 1
-      )
-        choices.add(op);
+    // An arm is only moved if it throws.
+    if (sig?.kind !== "func" || !throws(fn.list)) continue;
+    const choices: { readonly row: number; readonly arm: number }[] = [];
+    const uses = new Map<number, number>();
+    code.walk(fn.list, (row) => {
+      const local = accessedLocal(code, row);
+      if (local !== undefined) count(uses, local);
+      if (resultOfIf(code, row) !== "anyref") return;
+      const arm = code.nestedIn(row)[ELSE];
+      if (arm === undefined || code.end(arm) - code.start(arm) < 3) return;
+      const first = code.start(arm);
+      if (code.is(first, "local.get") && code.is(first + 1, "call") && code.is(first + 2, "if"))
+        choices.push({ row, arm });
     });
-    for (const branch of choices) {
-      const arm = candidate(mod, fn, sig, uses.locals, branch.else!);
-      if (!arm) continue;
-      const key = codeKey([arm.params, arm.body]);
-      const group = groups.get(key) ?? { arm, sites: [] };
-      group.sites.push({ index, branch, args: arm.args });
-      groups.set(key, group);
+    for (const { row, arm: list } of choices) {
+      const arm = candidate(mod, fn, sig, uses, code.unpack(list, lists) as NeutralInstr[]);
+      if (arm) addSite(groups, arm, index, row);
     }
   }
   return groups;
@@ -150,42 +168,47 @@ function collect(mod: PhysicalModuleStorage<NeutralInstr>, entries: ReturnType<t
 // Count only sites that survive replacement of outer arms. A shared subtree
 // can still be reached from another parent. If a group then drops below two
 // sites, conservatively leave its whole arm in place.
-function survivingSites(mod: PhysicalModuleStorage<NeutralInstr>, groups: ReturnType<typeof collect>) {
-  const pending = new Map<number, Map<Choice, Site>>();
+function survivingSites({ code, functions }: PackedStorage, groups: Groups) {
+  const pending = new Map<number, Map<number, Site>>();
   for (const { sites } of groups.values()) {
     if (sites.length < 2) continue;
     for (const site of sites) {
-      const byBranch = pending.get(site.index) ?? new Map<Choice, Site>();
-      byBranch.set(site.branch, site);
-      pending.set(site.index, byBranch);
+      const byRow = pending.get(site.functionIndex) ?? new Map<number, Site>();
+      pending.set(site.functionIndex, byRow.set(site.row, site));
     }
   }
   const live = new Set<Site>();
-  for (const [index, byBranch] of pending) {
-    const lists = new Set([mod.functions[index]!.body]);
-    for (const ops of lists) {
-      for (const op of ops) {
-        const site = op.op === "if" && byBranch.get(op);
-        if (site) {
-          live.add(site);
-          lists.add(site.branch.then);
-        } else walkChildren(op, (child) => lists.add(child));
+  for (const [index, byRow] of pending) {
+    const lists = new Set([functions[index]!.list]);
+    for (const list of lists)
+      for (let row = code.start(list); row < code.end(list); row++) {
+        const site = byRow.get(row);
+        if (site) live.add(site);
+        let at = 0;
+        for (const inner of code.nestedIn(row)) if (at++ !== ELSE || !site) lists.add(inner);
       }
-    }
   }
   return live;
 }
 
 /** Share only repeated throw-heavy arms. The caller retains the original
  * conditional, success path and exception handler around each call. */
-export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
+export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>>(mod: Packed<M>): Packed<M> {
   if (mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
-  const groups = collect(mod, entries);
-  let nextType = entries.length;
+  return outlineGroups(mod, failureArms(mod, entries), entries.length);
+}
+
+function outlineGroups<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: Packed<M>,
+  groups: Groups,
+  nextType: number,
+): Packed<M> {
+  const { code } = mod;
   const types = [...mod.types];
   const functions = [...mod.functions];
-  const edits = new Map<number, Map<NeutralInstr[], NeutralInstr[]>>();
+  /** By function, what stands in the place of the arm of each site. */
+  const edits = new Map<number, Map<number, number>>();
   const live = survivingSites(mod, groups);
   for (const { arm, sites: candidates } of groups.values()) {
     const sites = candidates.filter((site) => live.has(site));
@@ -197,233 +220,28 @@ export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>
       locals: [],
       typeIdx: nextType++,
       exported: false,
-      body: withoutPositions(arm.body),
+      list: code.pack(arm.body),
     });
-    for (const { index, branch, args } of sites) {
-      const changes = edits.get(index) ?? new Map<NeutralInstr[], NeutralInstr[]>();
-      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, firstPosition(branch.else!));
-      changes.set(branch.else!, [...args, call]);
-      edits.set(index, changes);
-    }
-  }
-  if (!edits.size) return mod;
-  for (const [index, calls] of edits) {
-    const fn = functions[index]!;
-    functions[index] = { ...fn, body: replaceLists(fn.body, calls) };
-  }
-  return { ...mod, functions, types };
-}
-
-interface ThrowSite {
-  readonly functionIndex: number;
-  readonly ops: NeutralInstr[];
-  readonly from: number;
-  readonly end: number;
-  readonly args: NeutralInstr[];
-}
-interface ThrowGroups {
-  readonly params: ValType[];
-  readonly expression: NeutralInstr[];
-  bytesRemoved: number;
-  readonly sites: ThrowSite[];
-}
-const indexBytes = (i: number) => (i < 128 ? 1 : i < 16384 ? 2 : i < 2097152 ? 3 : i < 268435456 ? 4 : 5);
-
-const immutableMessage = (
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  op: NeutralInstr | undefined,
-): op is Extract<NeutralInstr, { op: "global.get" }> =>
-  op?.op === "global.get" && mod.globals[op.index]?.mutable === false;
-
-function branchMessage(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  ops: NeutralInstr[] | undefined,
-  construct: (op: NeutralInstr | undefined) => boolean,
-  tag: number,
-) {
-  if (!ops) return;
-  const [message, call, raise, padding] = ops;
-  if (
-    immutableMessage(mod, message) &&
-    construct(call) &&
-    raise?.op === "throw" &&
-    raise.tagIdx === tag &&
-    (ops.length === 3 ||
-      (ops.length === 4 && (padding?.op === "unreachable" || padding?.op === "call" || padding?.op === "object.null")))
-  )
-    return message;
-}
-
-function throwMessage(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  sig: FuncTypeDef,
-  fn: WasmFunction<NeutralInstr>,
-  ops: NeutralInstr[],
-  end: number,
-) {
-  const immutable = (op: NeutralInstr | undefined) => immutableMessage(mod, op);
-  const flag = (op: NeutralInstr | undefined): op is Extract<NeutralInstr, { op: "local.get" }> =>
-    op?.op === "local.get" && (sig.params[op.index] ?? fn.locals[op.index - sig.params.length]?.type)?.kind === "i32";
-  const message = ops[end - 1];
-  if (immutable(message)) {
-    return { from: end - 1, args: [], params: [], expression: [message], bytes: 1 + indexBytes(message.index) };
-  }
-  // Before Binaryen, reference selection is still commonly a typed if.
-  const read = ops[end - 2];
-  if (
-    message?.op === "if" &&
-    message.blockType.kind === "val" &&
-    flag(read) &&
-    message.then.length === 1 &&
-    message.else?.length === 1 &&
-    immutable(message.then[0]) &&
-    immutable(message.else[0])
-  ) {
-    return {
-      from: end - 2,
-      args: [read],
-      params: [{ kind: "i32" } as const],
-      expression: [get(0), message],
-      bytes: 9 + indexBytes(message.then[0].index) + indexBytes(message.else[0].index) + indexBytes(read.index),
-    };
-  }
-  const [yes, no, condition] = ops.slice(end - 4, end - 1);
-  if (message?.op === "select" && immutable(yes) && immutable(no) && flag(condition)) {
-    return {
-      from: end - 4,
-      args: [condition],
-      params: [{ kind: "i32" } as const],
-      expression: [yes, no, get(0), message],
-      bytes: 4 + indexBytes(yes.index) + indexBytes(no.index) + indexBytes(condition.index),
-    };
-  }
-}
-
-/** A call stays beneath the original handler, with the original constructor,
- * payload and tag. In the general case even the message evaluation stays in
- * the caller. Only immutable reads may move through the new call boundary. */
-export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralInstr>>(
-  mod: M,
-  resource: InvocationContextSlots["typeError"],
-): M {
-  if (!resource || mod.imports.length) return mod;
-  const entries = indexPhysicalTypes(mod.types).entries;
-  const ctor = physicalFunctionIndex(mod, resource.construct);
-  const ctorType = entries[mod.functions[ctor]?.typeIdx ?? -1]?.definition;
-  if (ctorType?.kind !== "func" || ctorType.params.length !== 1 || ctorType.results.length !== 1) return mod;
-  const match = directCallMatcher(mod);
-  const groups = new Map<string, ThrowGroups>();
-  function record(site: ThrowSite, params: ValType[], expression: NeutralInstr[], fullBytes: number) {
-    const key = JSON.stringify(expression);
-    let group = groups.get(key);
-    if (!group) {
-      group = { params, expression, sites: [], bytesRemoved: 0 };
-      groups.set(key, group);
-    }
-    const argumentBytes = site.args.reduce(
-      (sum, op) => sum + (op.op === "local.get" || op.op === "global.get" ? 1 + indexBytes(op.index) : 0),
-      0,
-    );
-    group.bytesRemoved += fullBytes - argumentBytes;
-    group.sites.push(site);
-  }
-  const constructs = (op: NeutralInstr | undefined) => match(op, ctor);
-  const callAndThrow = 2 + indexBytes(ctor) + indexBytes(resource.tag);
-  for (const [functionIndex, fn] of mod.functions.entries()) {
-    const sig = entries[fn.typeIdx]?.definition;
-    if (sig?.kind !== "func") continue;
-    const lists = new Set([fn.body]);
-    for (const ops of lists) {
-      for (const [end, op] of ops.entries()) {
-        // Binaryen typically combines these sibling throws into a single
-        // reference select. Share them before that rewrite, passing only
-        // immutable messages after the caller has evaluated the condition.
-        if (op.op === "if" && op.blockType.kind !== "type") {
-          const yes = branchMessage(mod, op.then, constructs, resource.tag);
-          const no = branchMessage(mod, op.else, constructs, resource.tag);
-          if (yes && no) {
-            const messageType = ctorType.params[0]!;
-            const condition = { kind: "i32" } as const;
-            record(
-              { functionIndex, ops, from: end, end: end + 1, args: [yes, no] },
-              [condition, messageType, messageType],
-              [get(0), { op: "if", blockType: { kind: "val", type: messageType }, then: [get(1)], else: [get(2)] }],
-              6 + 2 * callAndThrow + indexBytes(yes.index) + indexBytes(no.index),
-            );
-            continue;
-          }
-        }
-        walkChildren(op, (child) => lists.add(child));
-        const construct = ops[end - 1];
-        if (op.op !== "throw" || op.tagIdx !== resource.tag || !match(construct, ctor)) continue;
-        const message = throwMessage(mod, sig, fn, ops, end - 1);
-        const expression = message?.expression ?? [get(0)];
-        const params = message?.params ?? ctorType.params;
-        const args = message?.args ?? [];
-        record(
-          { functionIndex, ops, from: message?.from ?? end - 1, end: end + 1, args },
-          params,
-          expression,
-          callAndThrow + (message?.bytes ?? 0),
-        );
-      }
-    }
-  }
-  const functions = [...mod.functions];
-  const types = [...mod.types];
-  let nextType = entries.length;
-  const signatures = new Map<string, number>();
-  const edits = new Map<number, Map<NeutralInstr[], Map<number, { end: number; body: NeutralInstr[] }>>>();
-  for (const { expression, params, sites, bytesRemoved } of groups.values()) {
-    const funcIdx = functions.length;
-    // Account for the new call and unreachable at every site and leave a
-    // conservative margin for helper/type/code records and instruction bytes.
-    if (sites.length < 2 || bytesRemoved - sites.length * (2 + indexBytes(funcIdx)) < 18 + expression.length * 3)
-      continue;
-    const key = JSON.stringify(params);
-    let typeIdx = signatures.get(key);
-    if (typeIdx === undefined) {
-      typeIdx = nextType++;
-      signatures.set(key, typeIdx);
-      types.push({ kind: "func", params, results: [] });
-    }
-    functions.push({
-      name: "__module_cold_chunk_throw_" + (funcIdx - mod.functions.length),
-      typeIdx,
-      exported: false,
-      locals: [],
-      body: [...withoutPositions(expression), { op: "call", funcIdx: ctor }, { op: "throw", tagIdx: resource.tag }],
-    });
-    for (const { functionIndex, ops, from, end, args } of sites) {
-      const lists = edits.get(functionIndex) ?? new Map();
-      const offsets = lists.get(ops) ?? new Map();
-      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, ops[end - 1]![SOURCE_POS]);
-      offsets.set(from, { end, body: [...args, call, { op: "unreachable" }] });
-      lists.set(ops, offsets);
-      edits.set(functionIndex, lists);
+    for (const { functionIndex, row, args } of sites) {
+      const changes = edits.get(functionIndex) ?? new Map<number, number>();
+      const position = firstPosition(code, code.nestedIn(row)[ELSE]!);
+      changes.set(row, code.add([...args, atPosition<NeutralInstr>({ op: "call", funcIdx }, position)]));
+      edits.set(functionIndex, changes);
     }
   }
   if (!edits.size) return mod;
   for (const [index, changes] of edits) {
+    const replaceArms = listRewriter(
+      code,
+      (row) => changes.has(row),
+      (list, child) =>
+        code.rowsOf(list).map((row): CodeEntry => {
+          const call = changes.get(row);
+          return code.withNested(row, (inner, at) => (call !== undefined && at === ELSE ? call : child(inner)));
+        }),
+    );
     const fn = functions[index]!;
-    const lists = new Map<NeutralInstr[], NeutralInstr[]>();
-    function visit(ops: NeutralInstr[]) {
-      let out = lists.get(ops);
-      if (!out) lists.set(ops, (out = []));
-      return out;
-    }
-    const body = visit(fn.body);
-    for (const [ops, out] of lists) {
-      const offsets = changes.get(ops);
-      for (let i = 0; i < ops.length; ) {
-        const edit = offsets?.get(i);
-        if (edit) {
-          out.push(...edit.body);
-          i = edit.end;
-        } else out.push(rewriteChildren(ops[i++]!, visit));
-      }
-    }
-    functions[index] = { ...fn, body };
+    functions[index] = { ...fn, list: replaceArms(fn.list) };
   }
   return { ...mod, functions, types };
 }

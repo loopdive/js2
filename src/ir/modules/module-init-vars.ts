@@ -20,6 +20,7 @@ import {
   isConstantDeclarationList,
   isModuleInitVarList,
   isTopLevelStatementDeclaration,
+  isTopLevelStatementList,
   moduleInitVarLists,
   type ScriptVarModel,
 } from "../../shared/var-declaration-lists.js";
@@ -40,14 +41,6 @@ export function isGlobalConstantVar(declaration: ts.VariableDeclaration | ts.Bin
     ts.isIdentifier(declaration.name) &&
     immutableBindingOf(declaration.name) === "global constant"
   );
-}
-
-/** The modelled `var` lists ({@link moduleInitVarLists}) of every module-init statement. */
-export function collectIrSafeModuleVarDeclarationLists(
-  statements: readonly ts.Statement[],
-  model: ScriptVarModel,
-): ReadonlySet<ts.VariableDeclarationList> {
-  return new Set(statements.flatMap((statement) => moduleInitVarLists(statement, model)));
 }
 
 /** A name a module-init statement binds to a module global, or a pattern with no one-to-one global. */
@@ -83,9 +76,7 @@ export function listBindsModuleInitGlobals(
   model: ScriptVarModel,
 ): boolean {
   if (isModuleInitVarList(list, model)) return true;
-  return (
-    model === "with-for-in-of-heads" && list !== undefined && isTopLevelStatementDeclaration(list.declarations[0]!)
-  );
+  return model === "with-for-in-of-heads" && list !== undefined && isTopLevelStatementList(list);
 }
 
 /** The `let`/`const` flag of a module binding declaration, a resource's `const`; a leaf's is its declaration list's. */

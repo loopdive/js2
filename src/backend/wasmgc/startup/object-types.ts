@@ -4,14 +4,11 @@
 // list of slots with one type each.
 
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
+import type { FieldDef, TypeDef } from "../../../wasm/model/module-records.js";
 import { ANY_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
-export interface Slot {
-  readonly type: ValType;
-  readonly mutable: boolean;
-}
+export type Slot = Readonly<Pick<FieldDef, "type" | "mutable" | "weakCollectionList" | "keepsSourceText">>;
 export interface ObjectType {
   readonly kind: "struct" | "array";
   /** An array has one slot here for all its elements. */
@@ -42,6 +39,10 @@ export function objectTypes(types: readonly TypeDef[]): ObjectTypes {
 
 export const slotAt = ({ kind, slots }: ObjectType, position: number): Slot => slots[kind === "array" ? 0 : position]!;
 
+const NUMBER_BYTES: Partial<Record<ValType["kind"], number>> = { i8: 1, i16: 2, i32: 4, i64: 8, f64: 8 };
+/** What a number takes in an array, or nothing for a reference. */
+export const numberBytes = ({ kind }: ValType): number | undefined => NUMBER_BYTES[kind];
+
 /** The null of a reference type, or nothing for a number. */
 export function nullOf(type: ValType): Instr | undefined {
   switch (type.kind) {
@@ -65,15 +66,6 @@ export function nullOf(type: ValType): Instr | undefined {
 /** Whether a slot can start as null and get its value later. */
 export const canWait = ({ type, mutable }: Slot): boolean =>
   mutable && nullOf(type) !== undefined && type.kind !== "ref" && type.kind !== "ref_extern";
-export const isNumberArray = ({ kind, slots }: ObjectType): boolean => kind === "array" && !nullOf(slots[0]!.type);
-/** From how many numbers on a data segment pays. Below it a text would bring a start function into a small module. */
-const LONG_ARRAY = 100;
-/**
- * Whether a constant array begins empty and gets its numbers from a data segment. In an initial value each number is an
- * instruction that an engine reads before the program starts: most of the module for a parser with its source texts.
- */
-export const comesFromData = (type: ObjectType, length: number): boolean =>
-  length >= LONG_ARRAY && isNumberArray(type) && type.slots[0]!.mutable;
 /** What is outside the hierarchy of the module's objects. */
 export const isExternal = ({ kind }: ValType): boolean => kind === "externref" || kind === "ref_extern";
 /** `code` for a reference to an object, for a slot of `type`. */

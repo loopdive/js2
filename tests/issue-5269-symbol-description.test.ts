@@ -1,20 +1,12 @@
 // #5269 A2 — standalone Symbol(description) must implement §20.4.1.1 step 2
 // before allocating the resulting symbol id. Each source is isolated so an
 // abrupt completion or a trap in one control cannot hide the others.
-//
-// Compilation, instantiation, execution, and the zero-host-import invariant are
-// ordinary assertions. ES2015 semantic assertions remain ordinary; the
-// separately measured later-edition accessor residual is inverted only at its
-// value assertion, never around compilation or instantiation.
-import { beforeAll, describe, expect, it } from "vitest";
+
+import { wrapCompiledExports } from "../src/runtime.js";
+import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-type StandaloneResult = {
-  hostImports: string[];
-  value: number;
-};
-
-async function runStandalone(source: string): Promise<StandaloneResult> {
+async function runStandalone(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "issue-5269-symbol-description.ts",
     target: "standalone",
@@ -28,15 +20,15 @@ async function runStandalone(source: string): Promise<StandaloneResult> {
   const module = await WebAssembly.compile(result.binary);
   const hostImports = WebAssembly.Module.imports(module).map((entry) => `${entry.module}::${entry.name}`);
   expect(hostImports, "standalone Symbol(description) must have zero host imports").toEqual([]);
-  const instance = await WebAssembly.instantiate(module, {});
-  const exports = instance.exports as Record<string, unknown>;
+  const instance = await WebAssembly.instantiate(module, result.importObject);
+  const exports = wrapCompiledExports(result, instance) as Record<string, unknown>;
   (exports.__module_init as (() => void) | undefined)?.();
-  return { hostImports, value: (exports.test as () => number)() };
+  return (exports.test as () => number)();
 }
 
-type Control = { expected: number; expectedFailure?: true; name: string; source: string };
+type Control = { expected: number; name: string; source: string };
 
-const es2015Controls: readonly Control[] = [
+const controls: readonly Control[] = [
   {
     name: "distinguishes omitted from dynamic undefined with ES2015 toString",
     expected: 3,
@@ -323,13 +315,7 @@ const es2015Controls: readonly Control[] = [
       }
     `,
   },
-];
-
-// `Symbol.prototype.description` postdates ES2015. Keep the original measured
-// observations as ordinary assertions, separately from the ES2015 acceptance
-// controls above: an existing accessor/substrate gap must remain visible, but
-// must not decide whether this Symbol(description) lowering is correct.
-const supplementaryDescriptionObservations: readonly Control[] = [
+  // The accessor arrived after the ES2015 controls above.
   {
     name: "supplementary description observation for omitted and dynamic undefined",
     expected: 7,
@@ -349,7 +335,6 @@ const supplementaryDescriptionObservations: readonly Control[] = [
   {
     name: "supplementary description observation after object fallback",
     expected: 3,
-    expectedFailure: true,
     source: `
       export function test(): number {
         let calls = "";
@@ -373,7 +358,6 @@ const supplementaryDescriptionObservations: readonly Control[] = [
   {
     name: "supplementary description observation for nested object conversion",
     expected: 7,
-    expectedFailure: true,
     source: `
       export function test(): number {
         let inner: any;
@@ -394,7 +378,6 @@ const supplementaryDescriptionObservations: readonly Control[] = [
   {
     name: "supplementary description observation for direct argument reentrancy",
     expected: 127,
-    expectedFailure: true,
     source: `
       let inner: any;
 
@@ -421,22 +404,10 @@ const supplementaryDescriptionObservations: readonly Control[] = [
 ];
 
 describe("#5269 — standalone Symbol(description) coercion", () => {
-  for (const control of [...es2015Controls, ...supplementaryDescriptionObservations]) {
-    describe(control.name, () => {
-      let observed: StandaloneResult;
-
-      beforeAll(async () => {
-        observed = await runStandalone(control.source);
-      });
-
-      const assertion = () => {
-        expect(observed.value).toBe(control.expected);
-      };
-      if (control.expectedFailure) {
-        it.fails("retains the separately tracked accessor residual", assertion);
-      } else {
-        it("matches the specified result", assertion);
-      }
+  // Vitest truncates interpolated names, giving four accessor cases the same title in CI.
+  for (const { name, source, expected } of controls) {
+    it(name, async () => {
+      expect(await runStandalone(source)).toBe(expected);
     });
   }
 });

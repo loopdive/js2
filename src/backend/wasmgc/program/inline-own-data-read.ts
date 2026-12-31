@@ -32,8 +32,25 @@ const pureProbeOps = new Set([
   "sequence.length",
 ]);
 
+/** Get must reject a non-ordinary base before reading the property table. */
+export function guardsOrdinaryBase(fast: Block, objectType: number): boolean {
+  const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
+  return (
+    realmMiss?.op === "br_if" &&
+    realmMiss.depth === 0 &&
+    base?.op === "local.get" &&
+    base.index === 0 &&
+    stash?.op === "local.tee" &&
+    test?.op === "object.is" &&
+    test.type === objectType &&
+    invert?.op === "i32.eqz" &&
+    objectMiss?.op === "br_if" &&
+    objectMiss.depth === 0
+  );
+}
+
 /** Borrow the authenticated reader through its first successful own-data return. */
-function ownDataProbe(fast: Block, getter: WasmFunction<NeutralInstr>) {
+export function ownDataProbe(fast: Block, getter: WasmFunction<NeutralInstr>) {
   // The copied br_if exits move into an empty block, so the original target must be one too.
   if (fast.blockType.kind !== "empty") return;
   const pos = fast.body.findIndex((op) => op.op === "block");
@@ -46,28 +63,59 @@ function ownDataProbe(fast: Block, getter: WasmFunction<NeutralInstr>) {
     if (isLocalAccess(op)) {
       if (op.op === "local.get" && (op.index === 0 || op.index === 1)) continue;
       const slot = getter.locals[op.index - 3];
-      if (!slot) return;
+      // A caller can reuse scratch slots across sites and iterations. A fresh
+      // invocation of Get would see zero, not the previous probe's value.
+      if (!slot || (op.op === "local.get" && !scratches.has(op.index))) return;
       scratches.set(op.index, slot);
     } else if (!(op.op === "br_if" && op.depth === 0) && !pureProbeOps.has(op.op)) return;
   }
   return { prefix, successfulRead, scratches };
 }
 
-/** Reuse only the live data hit. Both miss exits now lead to the same slow
- * continuation. An accessor must still receive the original receiver. */
-export function normalizedOwnRead(fast: Block, getter: WasmFunction<NeutralInstr>): NeutralInstr[] {
-  const probe = ownDataProbe(fast, getter);
-  if (!probe) return [];
-  return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [...probe.prefix, ...probe.successfulRead, { op: "return" }],
-    },
-  ];
-}
-
 type Probe = NonNullable<ReturnType<typeof ownDataProbe>>;
+
+/** Allocate private locals only for actual hits in the caller's instruction tree.
+ * Neither miss exit may repeat the computation that supplied the receiver. */
+export function ownDataInliner(probe: Probe, allocate: (slot: LocalDef) => number) {
+  const scratchLocal = new Map<number, number>();
+  return (
+    base: NeutralInstr[],
+    key: NeutralInstr,
+    fallback: NeutralInstr[],
+    hit: NeutralInstr[] = [],
+  ): NeutralInstr => {
+    if (!scratchLocal.size) {
+      for (const [index, slot] of probe.scratches) {
+        scratchLocal.set(index, allocate({ ...slot, name: "ownData_" + slot.name }));
+      }
+    }
+    const remap = (op: NeutralInstr): NeutralInstr[] => {
+      if (!isLocalAccess(op)) return [op];
+      if (op.index === 0) return base;
+      if (op.index === 1) return [key];
+      return [{ ...op, index: scratchLocal.get(op.index)! }];
+    };
+    return {
+      op: "block",
+      blockType: { kind: "val", type: { kind: "anyref" } },
+      body: [
+        {
+          op: "block",
+          blockType: { kind: "empty" },
+          body: [
+            ...probe.prefix.flatMap(remap),
+            {
+              op: "block",
+              blockType: { kind: "empty" },
+              body: [...probe.successfulRead.flatMap(remap), ...hit, { op: "br", depth: 2 }],
+            },
+          ],
+        },
+        ...fallback,
+      ],
+    };
+  };
+}
 
 function inlineOwnDataReads(
   fn: WasmFunction<NeutralInstr>,
@@ -80,7 +128,7 @@ function inlineOwnDataReads(
   counter: (slot: number) => NeutralInstr[],
 ): WasmFunction<NeutralInstr> {
   const locals: LocalDef[] = [];
-  const scratchLocal = new Map<number, number>();
+  const inline = ownDataInliner(probe, (slot) => parameterCount + fn.locals.length + locals.push(slot) - 1);
   let inlined = false;
   const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
@@ -109,43 +157,8 @@ function inlineOwnDataReads(
         i += 3;
         continue;
       }
-      if (!inlined) {
-        inlined = true;
-        for (const [index, slot] of probe.scratches) {
-          scratchLocal.set(index, parameterCount + fn.locals.length + locals.length);
-          locals.push({ ...slot, name: "ownData_" + slot.name });
-        }
-      }
-      const remap = (op: NeutralInstr): NeutralInstr => {
-        if (!isLocalAccess(op)) return op;
-        if (op.index === 0) return receiver;
-        if (op.index === 1) return key;
-        return { ...op, index: scratchLocal.get(op.index)! };
-      };
-      // The success branch bypasses normalization and the complete read. Both miss paths
-      // reach that original call with the original receiver, key and diagnostics.
-      out.push(...counter(2 * site), {
-        op: "block",
-        blockType: { kind: "val", type: { kind: "anyref" } },
-        body: [
-          {
-            op: "block",
-            blockType: { kind: "empty" },
-            body: [
-              ...probe.prefix.map(remap),
-              {
-                op: "block",
-                blockType: { kind: "empty" },
-                body: [...probe.successfulRead.map(remap), ...counter(2 * site + 1), { op: "br", depth: 2 }],
-              },
-            ],
-          },
-          receiver,
-          key,
-          diag,
-          call,
-        ],
-      });
+      inlined = true;
+      out.push(...counter(2 * site), inline([receiver], key, [receiver, key, diag, call], counter(2 * site + 1)));
       i += 3;
     }
     return out;

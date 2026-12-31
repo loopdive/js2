@@ -1,5 +1,7 @@
 import { builtinModules } from "node:module";
+import { DiagnosticCategory } from "typescript";
 import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from "vite";
+import { compilerChunk } from "./scripts/build/compiler-chunk";
 import { separateLibraryDeclarations } from "./scripts/build/library-phases";
 import dts from "vite-plugin-dts";
 
@@ -17,22 +19,30 @@ const declarationSources = {
 export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, declarationOnly = false } = {}) {
   const jsrBuild = mode === "jsr";
 
+  const plugins: Plugin[] = declarations
+    ? [
+        dts({
+          ...(declarationOnly ? { declarationOnly: true } : {}),
+          entryRoot: "src",
+          ...declarationSources,
+          rollupTypes: false,
+          // The declarations of the copied parser (src/frontend/typescript-syntax), which the public ones refer to.
+          copyDtsFiles: true,
+          // Don't ship .d.ts.map: the published tarball has no src/, so their
+          // "../src/*.ts" sources are dead references that just double the file
+          // count. tsconfig keeps declarationMap on for in-repo editor
+          // go-to-definition; this overrides it for the published lib build only.
+          compilerOptions: { declarationMap: false },
+          afterDiagnostic(diagnostics) {
+            const errors = diagnostics.filter((entry) => entry.category === DiagnosticCategory.Error);
+            if (errors.length) throw new Error(`Library declarations failed with ${errors.length} TypeScript error(s)`);
+          },
+        }),
+      ]
+    : [];
+  if (!jsrBuild && !declarationOnly) plugins.push(compilerChunk());
   return {
-    plugins: (declarations
-      ? [
-          dts({
-            ...(declarationOnly ? { declarationOnly: true } : {}),
-            entryRoot: "src",
-            ...declarationSources,
-            rollupTypes: false,
-            // Don't ship .d.ts.map: the published tarball has no src/, so their
-            // "../src/*.ts" sources are dead references that just double the file
-            // count. tsconfig keeps declarationMap on for in-repo editor
-            // go-to-definition; this overrides it for the published lib build only.
-            compilerOptions: { declarationMap: false },
-          }),
-        ]
-      : []) as Plugin[],
+    plugins,
     publicDir: false,
     // #6782 — the library must load and compile without a global `process`
     // (browser bundles, `delete globalThis.process`). `src/` reads its switches
@@ -56,9 +66,10 @@ export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, 
           index: "src/index.ts",
           cli: "src/cli.ts",
           runtime: "src/runtime.ts",
-          "runtime-isolated-evaluator": "src/runtime-isolated-evaluator.ts",
-          "runtime-node-eval-worker": "src/runtime-node-eval-worker.ts",
           optimize: "src/optimize.ts",
+          threads: "src/threads.ts",
+          "part-worker": "src/part-worker.ts",
+          "test262-compiler": "src/test262/worker-compiler.ts",
         },
         formats: ["es"],
         fileName: (_format, entry) => `${entry}.js`,

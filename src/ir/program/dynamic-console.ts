@@ -17,7 +17,7 @@ import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
-import type { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { CONSOLE_METHODS, FORMAT_DIRECTIVES, holdsFormatDirective } from "../../shared/contracts/console-output.js";
 import { STREAM, type Stream } from "../../shared/contracts/host-io.js";
 import { printLine } from "./dynamic-console-line.js";
 
@@ -34,14 +34,41 @@ type Formats = boolean | IrValueId;
 /** The streams of node's console: `warn` and `error` write to the second one. */
 const ERROR_METHODS: ReadonlySet<string> = new Set(["warn", "error"] satisfies (typeof CONSOLE_METHODS)[number][]);
 
+/** A direct call proven by the whole program keeps the same formatting and stream as a call through the object. */
+export const consoleHelper = (name: (typeof CONSOLE_METHODS)[number]): string => `__ir_console_write:${name}`;
+const DIRECT_METHODS = new Map(CONSOLE_METHODS.map((name) => [consoleHelper(name), name]));
+
+export function directConsoleCall(b: ObjectStaticBuilders, instr: BuiltinCall["instr"], symbol: string) {
+  const name = DIRECT_METHODS.get(symbol);
+  return name && consoleWrite(b, streamOf(name), { instr, args: instr.args }, instr.result!);
+}
+
+const streamOf = (name: string) => (ERROR_METHODS.has(name) ? STREAM.error : STREAM.output);
+
 /** The console's method `name`. */
 export const consoleMethod =
   (name: (typeof CONSOLE_METHODS)[number]): Algorithm =>
   (b, call, result) =>
-    consoleWrite(b, ERROR_METHODS.has(name) ? STREAM.error : STREAM.output, call, result);
+    consoleWrite(b, streamOf(name), call, result);
 
-function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall, result: IrValueId): IrInstr[] {
+function consoleWrite(
+  b: ObjectStaticBuilders,
+  stream: Stream,
+  call: Pick<BuiltinCall, "instr" | "args" | "argumentVector">,
+  result: IrValueId,
+): IrInstr[] {
   const { instr, args, argumentVector } = call;
+  // A fixed single argument needs no separator, format scan, or accumulator.
+  if (argumentVector === undefined && args.length === 1) {
+    const [text, newline, line] = Array.from({ length: 3 }, b.fresh);
+    return [
+      ...consoleText(b, instr, args[0]!, text, false),
+      b.text("\n", newline),
+      b.concat(text, newline, line),
+      ...printLine(b, stream, line),
+      b.intrinsic(instr, "js.value.undefined", [], result),
+    ];
+  }
   const output = b.slot("console line", { kind: "externref" });
   const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);
   const append = (value: IrValueId, formats: Formats): IrInstr[] => {
@@ -78,7 +105,7 @@ function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall
 function formatsFirst(b: ObjectStaticBuilders, args: readonly IrValueId[]): boolean {
   if (args.length < 2) return false;
   const text = constantArgumentOf(b.definitions, args[0]!);
-  return text === undefined || FORMAT_DIRECTIVES.some((directive) => text.includes(directive));
+  return text === undefined || holdsFormatDirective(text);
 }
 
 /** Every argument the built-in caller's `vector` holds, through `append`, `separate` before all but the first. */
@@ -106,7 +133,7 @@ function vectorArguments(
   ];
 }
 
-/** How node's console prints `value` (ToString of a primitive, but `-0`); anything else aborts (the module doc). */
+/** How node's console prints `value` (ToString, but `-0` and `1n`); anything else aborts (the module doc). */
 function consoleText(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -121,17 +148,16 @@ function consoleText(
     (kind, r) =>
       kind === "number"
         ? numberText(b, instr, value, r)
-        : kind === "string" && formats !== false
-          ? unlessFormat(b, instr, value, r, formats)
-          : TO_STRING_ARM[kind] === "to-primitive"
-            ? b.abortText(instr, `${CONSOLE_ABORT_PREFIX}${article(kind)}: node prints it by inspection`, r)
-            : b.stringOf(instr, value, r, [kind]),
+        : kind === "bigint"
+          ? bigintText(b, instr, value, r)
+          : kind === "string" && formats !== false
+            ? unlessFormat(b, instr, value, r, formats)
+            : TO_STRING_ARM[kind] === "to-primitive"
+              ? b.abortText(instr, `${CONSOLE_ABORT_PREFIX}${article(kind)}: node prints it by inspection`, r)
+              : b.stringOf(instr, value, r, [kind]),
     b.kinds.kindsOf(value),
   );
 }
-
-/** The directives node's `util.format` replaces; any other `%` prints as it is. */
-const FORMAT_DIRECTIVES = ["%s", "%d", "%i", "%f", "%j", "%o", "%O", "%c", "%%"];
 
 /**
  * The string `value`, unless `formats` and it holds a directive. `formats` is tested first, so only the first of several
@@ -165,6 +191,12 @@ function unlessFormat(
     ];
   };
   return formats === true ? formatted(result) : [b.branch(formats, formatted, plain, result)];
+}
+
+/** A BigInt prints with its suffix, `1n`. */
+function bigintText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [digits, suffix] = [b.fresh(), b.fresh()];
+  return [...b.stringOf(instr, value, digits, ["bigint"]), b.text("n", suffix), b.concat(digits, suffix, result)];
 }
 
 function numberText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {

@@ -1,40 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { CompilerPool } from "../scripts/compiler-pool.js";
 import { compile } from "../src/index.js";
-import { buildNegativeCompileSource } from "./test262-runner.js";
 
 describe("Issue #990 — negative test pipeline", () => {
-  it("keeps script-goal negatives as scripts", () => {
-    const src = "switch (0) { case 0: using x = null; }";
-    const built = buildNegativeCompileSource(
-      src,
-      { negative: { phase: "parse", type: "SyntaxError" } },
-      "language/statements",
-    );
-    expect(built).not.toContain("export {}");
-    expect(built).toContain("using x = null");
-  });
-
-  it("keeps module-goal negatives as modules", () => {
-    const src = "await 0;";
-    const built = buildNegativeCompileSource(
-      src,
-      { negative: { phase: "parse", type: "SyntaxError" } },
-      "language/module-code",
-    );
-    expect(built).toContain("export {}");
-  });
-
   it("treats warning-only parse negatives as pass in the unified worker", async () => {
-    const pool = new CompilerPool(1, "unified");
+    const pool = new CompilerPool(1);
     await pool.ready();
     try {
-      const source = buildNegativeCompileSource(
-        ";-->",
-        { negative: { phase: "parse", type: "SyntaxError" } },
-        "language/comments",
+      const source = ";-->";
+      const result = await pool.runTest(
+        source,
+        {
+          isNegative: true,
+          negativePhase: "parse",
+          expectedErrorType: "SyntaxError",
+          label: "issue-990-warning-pass",
+        },
+        10_000,
       );
-      const result = await pool.runTest(source, { isNegative: true, label: "issue-990-warning-pass" }, 10_000);
       expect(result.status).toBe("pass");
     } finally {
       pool.shutdown();

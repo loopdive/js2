@@ -53,7 +53,7 @@ var seen = [];
 class Counts { constructor(n) { seen.push(this); this.n = n; } }
 class Twice extends Counts { constructor() { super(1); try { super(2); } catch (e) { put(e.name); } this.end = 3; } }
 show(new Twice()); put(seen.length); put(seen[0] === seen[1]); show(seen[1]);
-class Loops extends Counts { constructor(k) { for (var i = 0; i < k; i++) super(i); } }
+class Never extends Shape { constructor() {} } fails(() => new Never()); class Loops extends Counts { constructor(k) { for (var i = 0; i < k; i++) super(i); } }
 show(new Loops(1)); fails(() => new Loops(2)); fails(() => new Loops(0));`,
   ],
   [

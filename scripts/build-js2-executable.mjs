@@ -6,12 +6,11 @@
 //
 //   node scripts/build-js2-executable.mjs [output file, default dist/js2]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { inlineRealmLibraries } from "./lib/inline-realm-libraries.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(process.argv[2] ?? join(ROOT, "dist", "js2"));
@@ -19,30 +18,6 @@ const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 25 || (major === 25 && minor < 5)) {
   throw new Error(`Node 25.5 or newer is needed for --build-sea, this is ${process.version}`);
 }
-
-/** The executable compiles on the IR path only, and the old path cannot start while Node stores the program. */
-const withoutOldPath = {
-  name: "without-old-path",
-  setup(buildApi) {
-    buildApi.onResolve({ filter: /^\.\.\/index\.js$/ }, ({ importer }) =>
-      /[\\/]src[\\/]test262[\\/]test262-prepared-entry\.ts$/.test(importer)
-        ? { path: "old-path", namespace: "without-old-path" }
-        : undefined,
-    );
-    buildApi.onLoad({ filter: /.*/, namespace: "without-old-path" }, () => ({
-      contents: ["compile", "compileMulti", "createIncrementalCompiler"]
-        .map((name) => `export const ${name} = () => { throw new Error("js2 runs programs on the IR path only"); };`)
-        .join("\n"),
-    }));
-  },
-};
-
-const libraryFolder = join(ROOT, "node_modules", "typescript", "lib");
-const typescriptLibrary = Object.fromEntries(
-  readdirSync(libraryFolder)
-    .filter((name) => /^lib\.es.*\.d\.ts$/.test(name))
-    .map((name) => [name, readFileSync(join(libraryFolder, name), "utf8")]),
-);
 
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const work = mkdtempSync(join(tmpdir(), "js2-executable-"));
@@ -56,11 +31,9 @@ try {
     platform: "node",
     format: "cjs",
     target: `node${major}`,
-    external: ["binaryen", "typescript7", "typescript7/*"],
-    plugins: [inlineRealmLibraries, withoutOldPath],
+    external: ["binaryen", "typescript", "typescript7", "typescript7/*"],
     define: {
       JS2_VERSION: JSON.stringify(process.env.JS2_BUILD_VERSION ?? version),
-      TYPESCRIPT_LIBRARY: JSON.stringify(typescriptLibrary),
       "import.meta.url": "__fileUrl",
     },
     banner: { js: 'const __fileUrl = require("node:url").pathToFileURL(__filename).href;' },

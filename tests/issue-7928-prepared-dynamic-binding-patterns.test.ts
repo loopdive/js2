@@ -58,9 +58,9 @@ out = obj(null) + obj(undefined) + obj(1) + arr(null) + arr(undefined) + arr([1]
 );
 
 it(
-  "a pattern default reading a later parameter is refused by name",
+  "a pattern default reading a later pattern's name is refused by name",
   async () => {
-    expect(await refusal(`function g({ a = b }, b) { return a; } var out = g({});`)).toContain(
+    expect(await refusal(`function g({ a = b }, { b }) { return a; } var out = g({}, {});`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (g)",
     );
   },

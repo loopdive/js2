@@ -16,7 +16,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { normalizeSandboxValue, snapshotSandboxIntrinsics } from "../src/runtime/wasm-struct-host-semantics.js";
 
 type Target = "host" | "standalone";
 
@@ -65,21 +64,4 @@ describe("#6651 — top-level assignment to an expression-rooted target runs", (
       expect(await run("o.p = 7; ++f(o).n;", "o.p === 7 && o.n === 2 && calls === 1", target)).toBe(1);
     });
   }
-});
-
-describe("#6651 — `x.constructor` maps to the sandbox's intrinsic, not its live binding", () => {
-  it("a rebound sandbox global does not leak into `.constructor`", () => {
-    const replacement = function replacement() {};
-    const sandbox: Record<string, any> = { Promise, Array: class SandboxArray {} };
-    snapshotSandboxIntrinsics(sandbox);
-    sandbox.Promise = replacement;
-    Reflect.deleteProperty(sandbox, "Array");
-    const identity = (v: unknown) => v;
-    expect(normalizeSandboxValue({}, Promise, "constructor", sandbox, undefined, identity)).toBe(Promise);
-    const arrayCtor = normalizeSandboxValue([], Array, "constructor", sandbox, undefined, identity);
-    expect(arrayCtor).not.toBe(Array);
-    expect((arrayCtor as { name: string }).name).toBe("SandboxArray");
-    // Not a `constructor` read: the live value passes through untouched.
-    expect(normalizeSandboxValue({}, Promise, "other", sandbox, undefined, identity)).toBe(Promise);
-  });
 });

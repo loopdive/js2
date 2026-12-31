@@ -52,3 +52,27 @@ const acornProgram = (backend) => ({
 export const PROGRAMS = [acornProgram("wasmgc"), acornProgram("linear"), ...OCTANE.map(octaneProgram)];
 
 export const programNamed = (name) => PROGRAMS.find((program) => program.name === name);
+
+/** Reject a typo even if another name in the list would have matched. */
+export function selectPrograms(only) {
+  if (only === undefined) return PROGRAMS;
+  const names = new Set(only.split(",").map((name) => name.trim()));
+  for (const name of names)
+    if (!programNamed(name))
+      throw new Error(
+        `Invalid --only program: ${name || "(empty)"}. Choose from ${PROGRAMS.map((p) => p.name).join(", ")}.`,
+      );
+  return PROGRAMS.filter((program) => names.has(program.name));
+}
+
+/** The Octane driver reads base.js and the files of its own benchmark, not those of any other benchmark. */
+export function missingSources(programs, { cached, fetched }) {
+  const verified = new Set([...cached, ...fetched]);
+  const missing = new Map();
+  for (const { name, octane } of programs) {
+    if (!octane) continue;
+    const files = ["base.js", ...MANIFEST.benchmarks[name].files].filter((file) => !verified.has(file));
+    if (files.length) missing.set(name, files.join(", "));
+  }
+  return missing;
+}

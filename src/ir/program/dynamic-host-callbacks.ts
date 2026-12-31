@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The functions that the code around a program hands the realm: (#4365) the scheduler of the Test262 host's agents and
- * (#9327) the watcher of rejections (HostPromiseRejectionTracker, §27.2.1.9). The realm keeps each in an element of one of
- * its records, null until the host sets it, and calls it only in a program that names its private entry.
+ * Functions registered by the embedding: the agent scheduler, rejection watcher and Promise hooks.
+ * Each callback has a slot in a realm record, null until the host sets it. Only programs naming the corresponding
+ * private entry emit the calls.
  */
-import { PROMISE_STATE, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
+import { PROMISE_HOOKS_ENTRY, PROMISE_STATE, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, callbackCall, realmRecord, setElement } from "./dynamic-realm-calls.js";
+import { argumentOf, callbackCall, realmCall, realmRecord, setElement } from "./dynamic-realm-calls.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -38,31 +38,78 @@ export function callHostFunction(
   ];
 }
 
-/** The watcher's record, whose one element is the function. */
+/** The rejection watcher occupies slot zero. Only hook-aware programs need the other slots. */
+const HOOK = { init: 1, before: 2, after: 3, settled: 4 } as const;
 function watcherRecord(b: ObjectStaticBuilders, record: IrValueId): IrInstr[] {
   const none = b.fresh();
-  return [nullConst(none), ...realmRecord(b, "js.object.rejection-watcher", [none], record)];
+  const slots = Array<IrValueId>(b.program.objects.tracksPromiseHooks ? HOOK.settled + 1 : 1).fill(none);
+  return [nullConst(none), ...realmRecord(b, "js.object.rejection-watcher", slots, record)];
 }
 
-/** The legalized `__js2wasm_track_rejections(watcher)`; it answers undefined. A program without promises rejects none. */
-export function trackRejections(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const record = b.fresh();
+/** Install only the requested slots. An omitted listener clears its slot, including from inside a job. */
+function install(b: ObjectStaticBuilders, instr: Call, slots: readonly number[]): IrInstr[] {
+  const result = b.intrinsic(instr, "js.value.undefined", [], instr.result!);
+  if (!holdsFamily(b.program, "promise")) return [result];
+  const [record, none] = [b.fresh(), b.fresh()];
+  const hooks = slots.flatMap((slot, i) => {
+    const fn = instr.args[i];
+    const set = (value: IrValueId) => setElement(b, record, slot, value);
+    if (fn === undefined) return set(none);
+    const missing = b.holds(instr, fn, ["undefined"]);
+    return [...missing.instrs, statementIf(missing.cond, set(none), set(fn))];
+  });
+  return [...watcherRecord(b, record), nullConst(none), ...hooks, result];
+}
+
+export const trackRejections = (b: ObjectStaticBuilders, instr: Call) => install(b, instr, [0]);
+export const trackPromiseHooks = (b: ObjectStaticBuilders, instr: Call) => install(b, instr, Object.values(HOOK));
+
+/** Read the existing record without allocating an initial vector on every event. */
+function notify(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  slot: number,
+  args: (absent: IrValueId) => readonly IrValueId[],
+): IrInstr[] {
+  const [none, record, empty] = [b.fresh(), b.fresh(), b.fresh()];
+  const entry = slot === 0 ? TRACK_REJECTIONS_ENTRY : PROMISE_HOOKS_ENTRY;
   return [
-    ...(holdsFamily(b.program, "promise")
-      ? [...watcherRecord(b, record), ...setElement(b, record, 0, instr.args[0]!)]
-      : []),
-    b.intrinsic(instr, "js.value.undefined", [], instr.result!),
+    nullConst(none),
+    realmCall("js.object.rejection-watcher", [none], record),
+    { kind: "unary", op: "ref.is_null", rand: record, result: empty, resultType: BOOLEAN },
+    statementIf(empty, [], callHostFunction(b, instr, entry, record, slot, args)),
   ];
+}
+
+/** Hooks see the actual promise. Only init receives a second argument, the parent of a derived promise. */
+export function promiseHook(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  event: keyof typeof HOOK,
+  promise: IrValueId,
+  parent?: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.tracksPromiseHooks) return [];
+  return notify(b, instr, HOOK[event], (absent) => (event === "init" ? [promise, parent ?? absent] : [promise]));
+}
+
+/** Notify observers after allocation and before the executor runs. */
+export function pendingPromise(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  parent?: IrValueId,
+): IrInstr[] {
+  return [realmCall("js.object.create-promise", [], promise), ...promiseHook(b, instr, "init", promise, parent)];
 }
 
 /** HostPromiseRejectionTracker(`promise`, `handled`): the watcher called with both, `handled` as 0 or 1. */
 function reportRejection(b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, handled: 0 | 1): IrInstr[] {
-  const [record, number, operation] = [b.fresh(), b.fresh(), b.fresh()];
+  const [number, operation] = [b.fresh(), b.fresh()];
   return [
-    ...watcherRecord(b, record),
     numberConst(handled, number),
     b.intrinsic(instr, "js.number.box", [number], operation),
-    ...callHostFunction(b, instr, TRACK_REJECTIONS_ENTRY, record, 0, () => [promise, operation]),
+    ...notify(b, instr, 0, () => [promise, operation]),
   ];
 }
 

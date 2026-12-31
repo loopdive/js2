@@ -19,21 +19,24 @@ async function compile(source: string, target: Backend): Promise<{ binary: Uint8
 }
 
 const START_SECTION = 8;
-/** Only a module with passive data has it: the objects that the start function of a WasmGC program makes. */
+/** The number of data segments of a module with passive data. */
 const DATA_COUNT_SECTION = 12;
-function startsAtRunTime(binary: Uint8Array): boolean {
-  const sections = new Set<number>();
+/** The objects that the start function of a WasmGC program makes. The long texts of a program are one more. */
+const OBJECT_SEGMENTS = 2;
+export function startsAtRunTime(binary: Uint8Array): boolean {
+  const sections = new Map<number, number>();
   for (let at = 8; at < binary.length; ) {
-    sections.add(binary[at++]!);
+    const section = binary[at++]!;
     let size = 0;
     for (let shift = 0; ; shift += 7) {
       const byte = binary[at++]!;
       size += (byte & 0x7f) * 2 ** shift;
       if (byte < 0x80) break;
     }
+    sections.set(section, binary[at]!);
     at += size;
   }
-  return sections.has(START_SECTION) && !sections.has(DATA_COUNT_SECTION);
+  return sections.has(START_SECTION) && (sections.get(DATA_COUNT_SECTION) ?? 0) < OBJECT_SEGMENTS;
 }
 
 const instantiate = (binary: Uint8Array): Run =>
@@ -85,10 +88,21 @@ const PROGRAMS: Record<string, string> = {
     const numbers = Array.from({ length: 1200 }, (_, i) => i * 1.5), sparse = [1, , "three"], bytes = new Uint8Array(11000).fill(7);
     sparse[40] = numbers; bytes[10999] = 9;
     function run() { numbers.push(numbers.length); return sparse[40].length + numbers[1199] + (1 in sparse) + sparse.length * 1e5 + bytes[10999] * bytes[5]; }`,
-  "constant texts and the text of a function": `
-    const long = "${"0123456789\\u00e4".repeat(30)}", again = [long, long + "!"], table = "${"x".repeat(99)}";
-    function described(a, b) { /* ${"a comment that makes the text long ".repeat(5)} */ return a + b; }
-    function run() { const inside = "${"0123456789\\u00e4".repeat(30)}"; again[1] += inside === long; again.push(again[1] + table); return described.toString().length * 1e4 + (again[0] === long) + long.charCodeAt(10) + again.at(-1).length + String(described).charCodeAt(150); }`,
+  "arrays with more numbers than code can list": `
+    const bytes = new Uint8Array(20000), wide = new Float64Array(10500), words = new Int32Array(10500), empty = new Uint16Array(15000);
+    for (let i = 0; i < 20000; i++) bytes[i] = Math.imul(i, i) % 251;
+    for (let i = 0; i < 10490; i++) wide[i] = i % 3 ? -i / 7 : NaN;
+    words[0] = -5; words[10499] = 2 ** 31;
+    let calls = 0;
+    function run() {
+      empty[14999] += ++calls; bytes[300]++;
+      return bytes[19999] + bytes[300] * 2 + wide[10489] + wide[10499] + (wide[3] !== wide[3]) + words[0] + words[10499] + words.length + empty[14999];
+    }`,
+  "a table that takes many steps": `
+    const vowel = /[aeiou\u00e4\u00f6\u00fc\u0400-\u0410]/, table = new Int32Array(2048);
+    for (let c = 0; c < 65536; c++) if (vowel.test(String.fromCharCode(c))) table[c >> 5] |= 1 << (c & 31);
+    let calls = 0;
+    function run() { return table[3] + table[32] * ++calls + table[7]; }`,
   "long strings that are copied often": `
     let sum = 0; const s = "abcdefgh".repeat(1000);
     for (let i = 0; i < 6000; i++) { const t = s + i; sum += t.charCodeAt(8000); }
@@ -151,11 +165,20 @@ export function describeEvaluatedStartup(target: Backend): void {
     });
     it("leaves a string that is larger than the program", async () => {
       const { binary, startsAtRunTime } = await compile(
-        `let a = ""; for (let i = 0; i < 90000; i++) a += String.fromCharCode(97 + (i % 26)); function run() { return a.length; }`,
+        `let a = ""; for (let i = 0; i < 200000; i++) a += String.fromCharCode(97 + (i % 26)); function run() { return a.length; }`,
         target,
       );
       expect(startsAtRunTime).toBe(true);
-      expect(instantiate(binary)()).toBe(90000);
+      expect(instantiate(binary)()).toBe(200000);
+    });
+    it("throws without end", async () => {
+      const began = performance.now();
+      const { startsAtRunTime } = await compile(
+        `const e = new Error("e"); let n = 0; function f() { throw e; } while (n >= 0) { try { f(); } catch (x) { n++; } } function run() { return n; }`,
+        target,
+      );
+      expect(startsAtRunTime).toBe(true);
+      expect(performance.now() - began).toBeLessThan(8000);
     });
     it("copies without end", async () => {
       const { startsAtRunTime } = await compile(

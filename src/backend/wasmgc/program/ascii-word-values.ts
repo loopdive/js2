@@ -9,16 +9,30 @@ import {
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { BUILTIN_GUARDED_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { NATIVE_STR_FIELD_LEN } from "../../../runtime/wasmgc/values/string-layouts.js";
+import {
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  NATIVE_STR_FIELD_DATA,
+  flatStringField,
+} from "../../../runtime/wasmgc/values/string-layouts.js";
+import { ordinaryOwnerBefore } from "./own-layout-read.js";
 import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import {
+  rewriteChildren,
+  walkInstructionDag,
+  walkInstructionMultiplicity,
+} from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import { callersOf, holdersOf } from "../../../wasm/physical/code-columns.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { scannerEffects } from "./ascii-dispatch-parent.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 import type { AsciiWordValueSite } from "./ascii-word-proofs.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
@@ -40,6 +54,15 @@ interface Transport {
   readonly position: NullableRef;
 }
 
+/** Both ends of the private scanner call use the same fields, even on an unproved edge. */
+function wordSlots({ flat, position }: Transport, view?: { units: NullableRef }) {
+  return view ? [view.units, i32, position, i32, i32] : [flat, i32, position];
+}
+
+function absentValues(slots: ReturnType<typeof wordSlots>) {
+  return slots.map((type) => (type.kind === "i32" ? n(0) : nil(type)));
+}
+
 function memoRewrite(ops: NeutralInstr[], replace: (op: NeutralInstr) => NeutralInstr[] | undefined): NeutralInstr[] {
   const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   function visit(body: NeutralInstr[]): NeutralInstr[] {
@@ -55,28 +78,169 @@ function memoRewrite(ops: NeutralInstr[], replace: (op: NeutralInstr) => Neutral
 
 /** Count shared instruction arrays per incoming edge, capping at multiple. */
 function uniqueCall(ops: NeutralInstr[], matches: (op: NeutralInstr) => boolean): boolean {
-  const memo = new WeakMap<NeutralInstr[], number>();
-  function count(buf: NeutralInstr[]): number {
-    const known = memo.get(buf);
-    if (known !== undefined) return known;
-    let hits = 0;
-    for (const op of buf) {
-      if (matches(op)) hits++;
-      walkChildren(op, (child) => {
-        hits += count(child);
-      });
-      if (hits > 1) break;
+  let hits = 0;
+  walkInstructionMultiplicity([ops], (op) => {
+    if (matches(op)) hits++;
+  });
+  return hits === 1;
+}
+
+/** Recognize the pure, seeded String.prototype check after projection.
+ * A local name alone cannot authorize bypassing the property or parent test. */
+function stringGuard(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, slots: NativeReceiverSlots) {
+  const block = fn.body[0];
+  const saved = frameLocal(fn, sig, "originalStringMethods");
+  if (block?.op !== "block" || saved?.type.kind !== "i32") return;
+  const writes = (op: NeutralInstr) => (op.op === "local.set" || op.op === "local.tee") && op.index === saved.index;
+  const at = block.body.findIndex(writes) - 4;
+  if (at < 0 || !uniqueCall(fn.body, writes)) return;
+  const [state, ready, test, check, store] = block.body.slice(at, at + 5);
+  if (
+    state?.op !== "global.get" ||
+    state.index !== slots.state ||
+    ready?.op !== "i32.const" ||
+    ready.value !== BUILTIN_REALM_INITIALIZED ||
+    test?.op !== "i32.eq" ||
+    check?.op !== "if" ||
+    check.blockType.kind !== "val" ||
+    check.blockType.type.kind !== "i32" ||
+    check.else?.length !== 1 ||
+    check.else[0]?.op !== "i32.const" ||
+    check.else[0].value !== 0 ||
+    store?.op !== "local.set"
+  )
+    return;
+  const [base, cast, flags, mask, and, zero, bit, again, cast2, link, parent, cast3, same, both] = check.then;
+  if (
+    check.then.length !== 14 ||
+    base?.op !== "global.get" ||
+    again?.op !== "global.get" ||
+    again.index !== base.index ||
+    parent?.op !== "global.get" ||
+    ![cast, cast2, cast3].every((op) => op?.op === "object.as" && op.type === slots.object && !op.nullable) ||
+    flags?.op !== "record.get" ||
+    flags.type !== slots.object ||
+    flags.field !== OBJECT_FIELD.flags ||
+    mask?.op !== "i32.const" ||
+    mask.value !== BUILTIN_GUARDED_FLAG ||
+    and?.op !== "i32.and" ||
+    zero?.op !== "i32.eqz" ||
+    bit?.op !== "i32.eqz" ||
+    link?.op !== "record.get" ||
+    link.type !== slots.object ||
+    link.field !== OBJECT_FIELD.proto ||
+    same?.op !== "object.same" ||
+    both?.op !== "i32.and"
+  )
+    return;
+  return { at, index: saved.index, base: base.index, parent: parent.index };
+}
+
+interface DispatchView {
+  units: NullableRef;
+  data: number;
+  offset: number;
+  length: number;
+  body: NeutralInstr[];
+}
+
+/** Forward only the exact immutable fields read from the same flat reference.
+ * Preserve the checked length at the original read. On a cold flatten, capture
+ * the resulting length immediately before the existing non-null field reads. */
+function dispatchView(
+  fn: WasmFunction<NeutralInstr>,
+  sig: FuncTypeDef,
+  flat: NullableRef,
+  units: NullableRef,
+): DispatchView | undefined {
+  const block = fn.body[0];
+  const input = frameLocal(fn, sig, "flatString");
+  if (block?.op !== "block" || !input) return;
+  const ops = block.body;
+  const reads = (op: NeutralInstr | undefined, field: number) =>
+    op?.op === "record.get" && op.type === flat.typeIdx && op.field === field;
+  const at = ops.findIndex((op, i) => local(op, input.index) && reads(ops[i + 1], NATIVE_STR_FIELD_DATA));
+  const data = ops[at + 2],
+    offset = ops[at + 5];
+  if (
+    at < 0 ||
+    data?.op !== "local.set" ||
+    !local(ops[at + 3], input.index) ||
+    !reads(ops[at + 4], NATIVE_STR_FIELD_OFF) ||
+    offset?.op !== "local.set"
+  )
+    return;
+  const backing = fn.locals[data.index - sig.params.length]?.type;
+  if (
+    backing?.kind !== "ref_null" ||
+    backing.typeIdx !== units.typeIdx ||
+    fn.locals[offset.index - sig.params.length]?.type.kind !== "i32" ||
+    input.index === data.index
+  )
+    return;
+  const writes = (op: NeutralInstr, index: number) =>
+    (op.op === "local.tee" || op.op === "local.set") && op.index === index;
+  let changed = false;
+  walkInstructionDag(ops.slice(at + 6), (op) => {
+    if (writes(op, input.index) || writes(op, data.index) || writes(op, offset.index)) changed = true;
+  });
+  if (changed) return;
+  const length = sig.params.length + fn.locals.length;
+  const maybeFlatten = ops[at - 1];
+  const cold =
+    maybeFlatten?.op === "if" &&
+    maybeFlatten.blockType.kind === "empty" &&
+    !maybeFlatten.else?.length &&
+    maybeFlatten.then.length === 4 &&
+    maybeFlatten.then[2]?.op === "call" &&
+    maybeFlatten.then[3]?.op === "local.set" &&
+    maybeFlatten.then[3].index === input.index
+      ? maybeFlatten
+      : undefined;
+  // A local write can be shared by multiple incoming instruction paths. Check
+  // its successor in every containing array before consuming that proof.
+  let found = false;
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const capture = (body: NeutralInstr[]): NeutralInstr[] => {
+    const saved = cache.get(body);
+    if (saved) return saved;
+    const next: NeutralInstr[] = [];
+    cache.set(body, next);
+    for (let i = 0; i < body.length; i++) {
+      const op = body[i]!;
+      if (body === ops && i === at - 1 && cold) {
+        if (cold.then[0]?.op !== "local.get" || cold.then[1]?.op !== "object.non_null") changed = true;
+        next.push({
+          ...cold,
+          then: [...cold.then, ...flatStringField(input.index, flat.typeIdx, NATIVE_STR_FIELD_LEN), set(length)],
+        });
+        continue;
+      }
+      next.push(rewriteChildren(op, capture));
+      if (!writes(op, input.index)) continue;
+      if (op.op !== "local.tee" || !reads(body[i + 1], NATIVE_STR_FIELD_LEN)) {
+        changed = true;
+        continue;
+      }
+      next.push(body[++i]!, tee(length));
+      found = true;
     }
-    const bounded = Math.min(hits, 2);
-    memo.set(buf, bounded);
-    return bounded;
-  }
-  return count(ops) === 1;
+    return next;
+  };
+  const body = capture(ops);
+  if (!found || changed) return;
+  return { units, data: data.index, offset: offset.index, length, body };
 }
 
 /** Leave other returns (such as punctuation) without a word proof. The final
  * dispatch return follows the native writes, so the cursor is already visible. */
-function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat, position }: Transport) {
+function dispatchValues(
+  fn: WasmFunction<NeutralInstr>,
+  sig: FuncTypeDef,
+  { flat, position }: Transport,
+  witness?: number,
+  view?: DispatchView,
+) {
   const input = frameLocal(fn, sig, "flatString");
   const cursor = frameLocal(fn, sig, "cursor");
   const descriptor = frameLocal(fn, sig, "positionDescriptor");
@@ -97,15 +261,34 @@ function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat
     miss.value !== -1
   )
     return;
-  const noProof = [nil(flat), n(0), nil(position)];
+  const noProof = absentValues(wordSlots({ flat, position }, view));
+  // A modified String prototype can still pass a separate charCodeAt
+  // check. Withhold the carrier then, since slice was not proved.
+  const carrier = view?.units ?? flat;
+  const value = get(view?.data ?? input.index);
+  const source: NeutralInstr[] =
+    witness === undefined
+      ? [value]
+      : [
+          get(witness),
+          {
+            op: "if",
+            blockType: { kind: "val", type: carrier },
+            then: [value],
+            else: [nil(carrier)],
+          },
+        ];
   return [
     {
       ...whole,
       body: [
-        ...memoRewrite(whole.body.slice(0, -1), (op) => (op.op === "return" ? [...noProof, op] : undefined)),
-        get(input.index),
+        ...memoRewrite((view?.body ?? whole.body).slice(0, -1), (op) =>
+          op.op === "return" ? [...noProof, op] : undefined,
+        ),
+        ...source,
         get(cursor.index),
         get(descriptor.index),
+        ...(view ? [get(view.offset), get(view.length)] : []),
         { op: "return" } as const,
       ],
     },
@@ -117,54 +300,84 @@ function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat
 /** The exact ordinary receiver and initialized realm prefix used by native
  * scanners. The first 14 instructions touch only these two scratch locals. */
 function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
-  const [
-    state,
-    ready,
-    ne,
-    realmExit,
-    arg,
-    raw,
-    objectTest,
-    inverse,
-    typeExit,
-    reload,
-    objectCast,
-    receiver,
-    flags,
-    flagsExit,
-  ] = ops;
+  const [state, ready, ne, realmExit, arg] = ops;
   if (
     state?.op !== "global.get" ||
     state.index !== slots.state ||
     ready?.op !== "i32.const" ||
     ready.value !== BUILTIN_REALM_INITIALIZED ||
     ne?.op !== "i32.ne" ||
-    ![realmExit, typeExit, flagsExit].every((op) => op?.op === "br_if" && op.depth === 0) ||
-    !local(arg, 0) ||
-    raw?.op !== "local.tee" ||
-    objectTest?.op !== "object.is" ||
-    objectTest.type !== slots.object ||
-    inverse?.op !== "i32.eqz" ||
-    !local(reload, raw.index) ||
-    objectCast?.op !== "object.as" ||
-    objectCast.nullable ||
-    objectCast.type !== slots.object ||
-    receiver?.op !== "local.tee" ||
-    flags?.op !== "record.get" ||
-    flags.type !== slots.object ||
-    flags.field !== OBJECT_FIELD.flags ||
-    raw.index === receiver.index
+    realmExit?.op !== "br_if" ||
+    realmExit.depth !== 0 ||
+    !local(arg, 0)
   )
     return;
-  return { end: 14, raw, receiver, objectCast };
+  const prefix = ordinaryOwnerBefore(ops, 14, slots.object);
+  if (!prefix || prefix.miss.depth !== 0 || prefix.reject.depth !== 0 || prefix.raw.index === prefix.save.index) return;
+  return {
+    end: 14,
+    raw: prefix.raw,
+    receiver: prefix.save,
+    objectCast: prefix.cast,
+  };
+}
+
+interface WordView {
+  readonly units: NullableRef;
+  readonly offset: number;
+  readonly data: number;
+}
+
+/** Only decompose the immutable view if the word entry consumes exactly its two
+ * fields at the flatten site. Any other use needs the original flat reference. */
+function viewFields(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, flat: NullableRef, type: number) {
+  const block = fn.body[0];
+  const code = frameLocal(fn, sig, "codeUnits");
+  const off = frameLocal(fn, sig, "offset");
+  const input = frameLocal(fn, sig, "flatString");
+  if (
+    block?.op !== "block" ||
+    !input ||
+    code?.type.kind !== "ref_null" ||
+    code.type.typeIdx !== type ||
+    off?.type.kind !== "i32"
+  )
+    return;
+  const ops = block.body;
+  const at = ops.findIndex((op) => op.op === "local.set" && op.index === input.index);
+  if (at < 0) return;
+  const load = (i: number, field: number, target: number) => {
+    const read = ops[i + 1],
+      save = ops[i + 2];
+    return (
+      local(ops[i], input.index) &&
+      read?.op === "record.get" &&
+      read.type === flat.typeIdx &&
+      read.field === field &&
+      save?.op === "local.set" &&
+      save.index === target
+    );
+  };
+  if (!load(at + 1, NATIVE_STR_FIELD_DATA, code.index) || !load(at + 4, NATIVE_STR_FIELD_OFF, off.index)) return;
+  let accesses = 0;
+  walkInstructionMultiplicity([fn.body], (op) => {
+    if ((op.op === "local.get" || op.op === "local.set" || op.op === "local.tee") && op.index === input.index)
+      accesses++;
+  });
+  if (accesses !== 3) return;
+  return { units: code.type, offset: off.index, data: code.index, at };
 }
 
 function leafValues(
   fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
-  { flat }: Transport,
+  transport: Transport,
+  view: (WordView & { at: number }) | undefined,
+  firstUnitAccepted: boolean,
   slots: NativeReceiverSlots | undefined,
+  stringCheck?: number,
 ): WasmFunction<NeutralInstr> | undefined {
+  const { flat } = transport;
   const [whole, ...tail] = fn.body;
   if (whole?.op !== "block" || whole.blockType.kind !== "empty") return;
   const input = frameLocal(fn, sig, "inputString"),
@@ -222,7 +435,7 @@ function leafValues(
       save.index === localFlat.index
     );
   });
-  if (flatten < 0) return;
+  if (flatten < 0 || (view && flatten + 3 !== view.at)) return;
   // The trusted leaf's original hit arm contains only native probes. Its exit
   // is the unchanged source body, after this private helper declines.
   let supported = true;
@@ -230,10 +443,12 @@ function leafValues(
     if (op.op === "br_table" || op.op === "try_table") supported = false;
   });
   if (!supported) return;
-  const next = remapReceiverLocals(prefix, (index) => (index >= sig.params.length ? index + 3 : index));
+  const width = wordSlots(transport, view).length;
+  const accepted = sig.params.length + width + fn.locals.length;
+  const next = remapReceiverLocals(prefix, (index) => (index >= sig.params.length ? index + width : index));
   const old = next[guard];
   if (old?.op !== "if") return;
-  const remap = (index: number) => index + 3;
+  const remap = (index: number) => index + width;
   const forwardedInput = sig.params.length,
     forwardedCursor = forwardedInput + 1,
     forwardedPosition = forwardedCursor + 1;
@@ -251,18 +466,55 @@ function leafValues(
           // remains the writable destination for the word leaf's position store.
           get(forwardedPosition),
           set(remap(position.index)),
-          get(forwardedInput),
-          tee(remap(localFlat.index)),
-          { op: "record.get", type: flat.typeIdx, field: NATIVE_STR_FIELD_LEN },
+          ...(view
+            ? [n(1), set(accepted), get(forwardedInput + 4)]
+            : [
+                get(forwardedInput),
+                tee(remap(localFlat.index)),
+                {
+                  op: "record.get" as const,
+                  type: flat.typeIdx,
+                  field: NATIVE_STR_FIELD_LEN,
+                },
+              ]),
           set(remap(length.index)),
           get(forwardedCursor),
           tee(remap(start.index)),
+          // Dispatch read the unit at cursor < length <= signed i31 max.
+          // Keep the slice start and the published position unchanged.
+          ...(firstUnitAccepted ? [n(1), { op: "i32.add" } as const] : []),
           set(remap(cursor.index)),
         ],
       },
     ],
   };
-  next.splice(flatten, 4, get(remap(localFlat.index)), isNull, ifEmpty(next.slice(flatten, flatten + 4)));
+  // A non-null argument alone is insufficient. A method lookup on the way
+  // here can run user code and clear the dispatch proof.
+  const unproved: NeutralInstr[] = view ? [get(accepted), { op: "i32.eqz" }] : [get(remap(localFlat.index)), isNull];
+  if (view) {
+    next.splice(flatten, 10, get(accepted), {
+      op: "if",
+      blockType: empty,
+      then: [get(forwardedInput), set(remap(view.data)), get(forwardedInput + 3), set(remap(view.offset))],
+      else: next.slice(flatten, flatten + 10),
+    });
+  } else next.splice(flatten, 4, ...unproved, ifEmpty(next.slice(flatten, flatten + 4)));
+  if (stringCheck !== undefined && stringCheck > guard && stringCheck + 4 < flatten) {
+    // Only the live method proof can install the forwarded flat string.
+    // A getter or a binding miss clears the proof at either bridge. No
+    // other path may populate this local before the native flatten call.
+    let assigned = false;
+    walkInstructionDag(prefix.slice(0, stringCheck), (op) => {
+      if ((op.op === "local.set" || op.op === "local.tee") && op.index === localFlat.index) assigned = true;
+    });
+    if (!assigned)
+      next.splice(stringCheck, 4, ...unproved, {
+        op: "if",
+        blockType: { kind: "val", type: i32 },
+        then: next.slice(stringCheck, stringCheck + 4),
+        else: [n(1)],
+      });
+  }
   const owner = slots && scannerOwnerPrefix(prefix, slots);
   if (owner && owner.end < guard && owner.raw.index >= sig.params.length && owner.receiver.index >= sig.params.length) {
     // Both links authenticate the same receiver and pass the method proof
@@ -285,7 +537,11 @@ function leafValues(
       },
     );
   }
-  return { ...fn, body: [{ ...whole, body: next }, ...tail] };
+  return {
+    ...fn,
+    body: [{ ...whole, body: next }, ...tail],
+    locals: view ? [...fn.locals, { name: "wordViewAccepted", type: i32 }] : fn.locals,
+  };
 }
 
 interface Anchor {
@@ -307,7 +563,8 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
   const table = indexPhysicalTypes(mod.types).entries;
   const signature = (index: number) => {
     const def = table[mod.functions[index]?.typeIdx ?? -1]?.definition;
-    return def?.kind === "func" ? def : undefined;
+    const type = def?.kind === "sub" ? def.type : def;
+    return type?.kind === "func" ? type : undefined;
   };
   const target = (op: NeutralInstr) =>
     op.op === "call" || op.op === "return_call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
@@ -321,8 +578,6 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
   const position = frameLocal(leafFn, leafSig, "positionDescriptor")?.type;
   if (flat?.kind !== "ref_null" || position?.kind !== "ref_null") return mod;
   const transport: Transport = { flat, position };
-  const word = leafValues(leafFn, leafSig, transport, receiverSlots);
-  if (!word) return mod;
   for (const site of sites) {
     if (site.chain.at(-1) !== leaf) continue;
     const caller = mod.functions[site.caller];
@@ -348,12 +603,95 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
     dispatchBodies.set(dispatch, values);
   }
   if (!anchors.length) return mod;
+  // Only these anchors pass a non-null input. A shared leaf must be safe
+  // for every supplying dispatch, even if their word bitmaps differ.
+  const firstUnitAccepted = anchors.every(({ site, dispatch }) => site.firstUnitFrom === dispatch);
+  const leafGuard = receiverSlots && stringGuard(leafFn, leafSig, receiverSlots);
+  // The method proof bridges the two calls. Check the word prefix as
+  // well, so inserting a setter or callback there cannot silently reuse
+  // the dispatch's earlier check. Check the original slow arm too.
+  const root = leafFn.body[0];
+  const effects =
+    leafGuard && receiverSlots && root?.op === "block"
+      ? scannerEffects(
+          mod,
+          receiverSlots,
+          root.body.slice(0, leafGuard.at),
+          canonicalTypes(mod.types, new Map(), { id: 0 }),
+        )
+      : undefined;
+  const witnessed = new Map<number, number>();
+  const shared =
+    leafGuard &&
+    effects &&
+    !effects.globals.has(leafGuard.base) &&
+    !effects.globals.has(leafGuard.parent) &&
+    anchors.every(({ dispatch, site }) => {
+      const realm = site.realm;
+      if (
+        !realm ||
+        realm.dispatch !== dispatch ||
+        realm.writes.has(leafGuard.base) ||
+        realm.writes.has(leafGuard.parent)
+      )
+        return false;
+      const source = stringGuard(mod.functions[dispatch]!, signature(dispatch)!, receiverSlots!);
+      if (!source || source.base !== leafGuard.base || source.parent !== leafGuard.parent) return false;
+      witnessed.set(dispatch, source.index);
+      return true;
+    });
+  const flatDef = table[flat.typeIdx]?.definition;
+  const shape = flatDef?.kind === "sub" ? flatDef.type : flatDef;
+  const fields = shape?.kind === "struct" && shape.role === "flat-string" ? shape.fields : undefined;
+  const dataType = fields?.[NATIVE_STR_FIELD_DATA]?.type;
+  let view =
+    fields &&
+    dataType?.kind === "ref_null" &&
+    fields[NATIVE_STR_FIELD_LEN]?.type.kind === "i32" &&
+    fields[NATIVE_STR_FIELD_OFF]?.type.kind === "i32" &&
+    fields.slice(0, 3).every((field) => field.mutable === false)
+      ? viewFields(leafFn, leafSig, flat, dataType.typeIdx)
+      : undefined;
+  const projections = new Map<number, DispatchView>();
+  if (view) {
+    for (const id of dispatchBodies.keys()) {
+      const projection = dispatchView(mod.functions[id]!, signature(id)!, flat, view.units);
+      if (!projection) {
+        view = undefined;
+        break;
+      }
+      projections.set(id, projection);
+    }
+  }
+  if (shared || view) {
+    for (const id of dispatchBodies.keys()) {
+      const body = dispatchValues(
+        mod.functions[id]!,
+        signature(id)!,
+        transport,
+        shared ? witnessed.get(id) : undefined,
+        view ? projections.get(id) : undefined,
+      );
+      if (!body) return mod;
+      dispatchBodies.set(id, body);
+    }
+  }
+  const word = leafValues(
+    leafFn,
+    leafSig,
+    transport,
+    view,
+    firstUnitAccepted,
+    receiverSlots,
+    shared ? leafGuard?.at : undefined,
+  );
+  if (!word) return mod;
 
   const links = new Map<number, number>();
   const entries = new Set<number>();
   const callers = new Map<number, Anchor>();
   for (const a of anchors) {
-    if (callers.has(a.site.caller)) return mod;
+    if (callers.has(a.site.caller) || new Set(a.site.chain).size !== a.site.chain.length) return mod;
     callers.set(a.site.caller, a);
     for (const [i, id] of a.site.chain.entries()) {
       if (!signature(id) || mod.functions[id]!.exported) return mod;
@@ -367,23 +705,27 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
   for (const owner of callers.keys()) if (entries.has(owner)) return mod;
   // These private entries may only be reached through direct calls that we can
   // extend. The old ABI remains available on their existing adapters.
-  for (const exp of mod.exports) if (exp.desc.kind === "func" && entries.has(exp.desc.index)) return mod;
+  if (mod.startFuncIdx !== undefined && entries.has(physicalFunctionIndex(mod, mod.startFuncIdx))) return mod;
+  for (const exp of mod.exports)
+    if (exp.desc.kind === "func" && entries.has(physicalFunctionIndex(mod, exp.desc.index))) return mod;
   for (const h of mod.declaredFuncRefs) if (entries.has(physicalFunctionIndex(mod, h))) return mod;
   for (const element of mod.elements)
     for (const h of element.funcIndices) if (entries.has(physicalFunctionIndex(mod, h))) return mod;
-  let unsupported = false;
-  for (const body of [...mod.functions.map((fn) => fn.body), ...mod.globals.map((g) => g.init)])
-    walkInstructionDag(body, (op) => {
-      if (op.op === "function.value" && entries.has(physicalFunctionIndex(mod, op.function))) unsupported = true;
-    });
-  if (unsupported) return mod;
+  const holdsEntry = holdersOf(mod, entries);
+  if (mod.functions.some((fn) => holdsEntry(fn.body)) || mod.globals.some((g) => holdsEntry(g.init))) return mod;
   for (const [from, to] of links) if (!uniqueCall(mod.functions[from]!.body, (op) => target(op) === to)) return mod;
+
+  // Dispatch bodies are cloned separately, outside the call-site rewrite.
+  // Never leave an old-arity call in a clone or let it supply its own proof.
+  const callsEntry = callersOf(mod, entries);
+  for (const index of dispatchBodies.keys())
+    if (entries.has(index) || callers.has(index) || callsEntry(mod.functions[index]!.body)) return mod;
 
   const types = [...mod.types];
   const addType = (sig: FuncTypeDef) => table.length + types.push(sig) - mod.types.length - 1;
   const functions = [...mod.functions];
   const dispatchTargets = new Map<number, number>();
-  const slots = [flat, i32, position];
+  const slots = wordSlots(transport, view);
   for (const [index, body] of dispatchBodies) {
     const fn = functions[index]!,
       sig = signature(index)!;
@@ -391,6 +733,7 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
       functions.push({
         ...fn,
         name: fn.name + "__word_values",
+        locals: view ? [...fn.locals, { name: "wordViewLength", type: i32 }] : fn.locals,
         exported: false,
         typeIdx: addType({ ...sig, results: [...sig.results, ...slots] }),
         body,
@@ -402,15 +745,16 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
       body: [...sig.params.map((_, i) => get(i)), call(privateEntry), ...slots.map(() => ({ op: "drop" as const }))],
     };
   }
-  const nullArgs = [nil(flat), n(0), nil(position)];
+  const nullArgs = absentValues(slots);
   for (const [index, fn] of mod.functions.entries()) {
     if (dispatchTargets.has(index)) continue;
-    const sig = signature(index);
-    if (!sig) continue;
     const caller = callers.get(index);
     const extended = entries.has(index);
+    if (!caller && !extended && !callsEntry(fn.body)) continue;
+    const sig = signature(index);
+    if (!sig) return mod;
     const data = caller ? sig.params.length + fn.locals.length : sig.params.length;
-    const passed = slots.map((_, i) => get(data + i));
+    const passed: NeutralInstr[] = slots.map((_, i) => get(data + i));
     const original =
       index === leaf
         ? word.body
@@ -435,11 +779,19 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralIn
       locals: caller
         ? [
             ...fn.locals,
-            { name: "wordInput", type: flat },
+            { name: "wordInput", type: view?.units ?? flat },
             { name: "wordCursor", type: i32 },
             { name: "wordPosition", type: position },
+            ...(view
+              ? [
+                  { name: "wordOffset", type: i32 },
+                  { name: "wordLength", type: i32 },
+                ]
+              : []),
           ]
-        : fn.locals,
+        : index === leaf
+          ? word.locals
+          : fn.locals,
       body: next,
     };
   }

@@ -19,18 +19,6 @@
  *
  * Categories mirror the equivalence corpus seed requested by the issue:
  * numeric kernels, strings, arrays, control flow, objects, closures.
- *
- * `expectLinearUnsupported: true` marks a program that the linear backend does
- * not yet compile (e.g. closures, some object shapes). The harness records it
- * as a skip (NOT a divergence) so the gate "baselines the gap" the way the
- * issue's sprint-62 amendment intended — only programs that compile on BOTH
- * backends are diffed. If such a program later starts compiling on linear, the
- * harness reports it so the flag can be removed (ratchet direction).
- *
- * `expectLinearDivergence` (per call) marks a call that compiles and runs on
- * linear but returns a known-wrong value (#6793: `undefined` is f64 0 on
- * linear). The harness asserts the call STILL diverges rather than skipping it,
- * so the gap is measured; when linear is fixed the flag must be removed.
  */
 
 export interface CrossBackendCall {
@@ -38,15 +26,6 @@ export interface CrossBackendCall {
   readonly fn: string;
   /** Argument tuple (numbers/booleans cross the JS↔Wasm boundary natively). */
   readonly args: readonly (number | boolean)[];
-  /**
-   * #6793 — a KNOWN linear miscompile: the program compiles and runs on linear
-   * but this call returns a different value than WasmGC. The value names the
-   * tracking issue. The harness asserts the divergence STILL exists, so the gap
-   * is measured on main without turning the advisory check red, and the moment
-   * linear agrees the assertion flips and prompts removing the flag (ratchet
-   * direction, same as `expectLinearUnsupported`).
-   */
-  readonly expectLinearDivergence?: string;
 }
 
 export interface CrossBackendProgram {
@@ -58,13 +37,6 @@ export interface CrossBackendProgram {
   readonly source: string;
   /** Functions + args to invoke and diff across backends. */
   readonly calls: readonly CrossBackendCall[];
-  /**
-   * Set when the linear backend does not yet compile this program. The harness
-   * skips it (not a divergence) but asserts it STILL fails to compile on linear
-   * — if linear gains support, the assertion flips and prompts removing the
-   * flag (so the gap baseline ratchets down rather than silently rotting).
-   */
-  readonly expectLinearUnsupported?: boolean;
 }
 
 export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
@@ -379,19 +351,10 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       }
     `,
     calls: [{ fn: "counter", args: [] }],
-    expectLinearUnsupported: true,
   },
 
   // ── builtin surface (#2711) ────────────────────────────────────────────────
-  // Programs below broaden the differential over the builtin-method surface,
-  // which the original seed corpus did not cover. Entries that compile on BOTH
-  // backends are diffed (and currently AGREE); entries the linear/standalone
-  // backend cannot yet lower are flagged expectLinearUnsupported so the gate
-  // ratchets when the gap closes (see child issues #2715-#2721). Known
-  // host↔standalone DIVERGENCES that compile-but-trap/miscompile on linear
-  // (e.g. trapping `i32.trunc_f64_s` on `NaN|0`, #2715) are intentionally NOT
-  // added here yet — they would make the advisory gate red on main; they are
-  // tracked as child issues and become corpus entries once fixed.
+  // Programs over the builtin-method surface.
 
   {
     // % modulo lowers natively on both backends and agrees with host.
@@ -440,19 +403,14 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
     ],
   },
   {
-    // `**` (exponent) is not yet lowered by the linear backend
-    // (Unsupported binary operator: AsteriskAsteriskToken). Ratchet entry.
     name: "numeric/exponent",
     category: "numeric",
     source: `
       export function pw(a: number, b: number): number { return a ** b; }
     `,
     calls: [{ fn: "pw", args: [2, 10] }],
-    expectLinearUnsupported: true,
   },
   {
-    // Math.* static methods are not yet lowered by the linear backend
-    // (Unsupported method call: .max()/.floor()/…). Ratchet entry.
     name: "math/builtins",
     category: "numeric",
     source: `
@@ -465,12 +423,8 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "ab", args: [-5] },
       { fn: "fl", args: [3.7] },
     ],
-    expectLinearUnsupported: true,
   },
   {
-    // Array search methods (indexOf/includes/lastIndexOf) are not lowered by
-    // the linear backend; in standalone the externref-element arm emits an
-    // unsatisfiable host import (#2719). Ratchet entry.
     name: "array/search-methods",
     category: "array",
     source: `
@@ -483,40 +437,27 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "inc", args: [] },
       { fn: "last", args: [] },
     ],
-    expectLinearUnsupported: true,
   },
   {
-    // Array.prototype.flat / flatMap are host-import-only with no standalone
-    // native arm (#2717); the linear backend has no lowering at all. Ratchet.
     name: "array/flat-flatMap",
     category: "array",
     source: `
       export function fl(): number { const a = [[1, 2], [3, 4]]; const b = a.flat(); let t = 0; for (const x of b) t += x; return t; }
     `,
     calls: [{ fn: "fl", args: [] }],
-    expectLinearUnsupported: true,
   },
   {
-    // Higher-order array methods (map/filter/reduce with a closure callback)
-    // are not yet lowered by the linear backend. Ratchet entry.
     name: "array/higher-order",
     category: "array",
     source: `
       export function r(): number { const a = [1, 2, 3, 4]; return a.reduce((s, x) => s + x, 0); }
     `,
     calls: [{ fn: "r", args: [] }],
-    expectLinearUnsupported: true,
   },
 
   // ── dynamic residue (#1852-G5, via #2954) ──────────────────────────────────
   // The `any`/boxed-dynamic surface — typeof, dynamic truthiness, `===` on
-  // boxed values, box→unbox round-trips. WasmGC lowers all of these (the JSValue
-  // externref rep); the linear backend has no dynamic value representation yet,
-  // so each fails to compile OR to instantiate on linear. They are kept
-  // `expectLinearUnsupported` so the parity gap is MEASURED, not silent — the
-  // flag drops when #1852-G4/#2956 give linear a dynamic value rep. (For an
-  // expectLinearUnsupported row the harness only asserts WasmGC compiles+runs and
-  // linear does NOT; the calls are diffed once the flag is removed.)
+  // boxed values, box→unbox round-trips.
   {
     name: "dynamic/typeof-residue",
     category: "dynamic",
@@ -528,7 +469,6 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "isNum", args: [] },
       { fn: "isStr", args: [] },
     ],
-    expectLinearUnsupported: true,
   },
   {
     name: "dynamic/truthiness",
@@ -540,7 +480,6 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "truthy", args: [0] },
       { fn: "truthy", args: [5] },
     ],
-    expectLinearUnsupported: true,
   },
   {
     name: "dynamic/strict-eq-boxed",
@@ -553,7 +492,6 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "eqNum", args: [] },
       { fn: "neNum", args: [] },
     ],
-    expectLinearUnsupported: true,
   },
   {
     name: "dynamic/box-roundtrip",
@@ -562,16 +500,9 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       export function roundtrip(n: number): number { const x: any = n; const y = x as number; return y + 1; }
     `,
     calls: [{ fn: "roundtrip", args: [6] }],
-    expectLinearUnsupported: true,
   },
 
   // ── `undefined` vs `0` (#6793) ─────────────────────────────────────────────
-  // The linear backend represents `undefined` as f64 0 (`__arr_get` returns
-  // 0.0 out of bounds; `f64.const 0` is the undefined sentinel), so every
-  // `undefined`-vs-`0` distinction is wrong by construction. Calls linear gets
-  // right are diffed normally; calls it miscompiles carry
-  // `expectLinearDivergence` so the gap is MEASURED instead of silent. WasmGC
-  // returns the JS value on every call below (checked against Node 2026-10-02).
   {
     name: "undefined/vs-zero",
     category: "undefined",
@@ -590,27 +521,23 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "uninitIsUndef", args: [] },
       { fn: "untypedUninitIsUndef", args: [] },
       { fn: "omittedArgIsUndef", args: [] },
-      { fn: "oobReadIsZero", args: [], expectLinearDivergence: "#6793" },
-      { fn: "zeroIsUndef", args: [], expectLinearDivergence: "#6793" },
-      { fn: "uninitIsZero", args: [], expectLinearDivergence: "#6793" },
-      { fn: "zeroArgIsUndef", args: [], expectLinearDivergence: "#6793" },
-      { fn: "zeroIsNullish", args: [], expectLinearDivergence: "#6793" },
+      { fn: "oobReadIsZero", args: [] },
+      { fn: "zeroIsUndef", args: [] },
+      { fn: "uninitIsZero", args: [] },
+      { fn: "zeroArgIsUndef", args: [] },
+      { fn: "zeroIsNullish", args: [] },
     ],
   },
   {
-    // `typeof` is not lowered by the linear backend (Unsupported expression:
-    // TypeOfExpression). Ratchet entry; once it compiles, the call is diffed.
     name: "undefined/typeof",
     category: "undefined",
     source: `
       export function typeofUninit(): number { let x; return typeof x === "undefined" ? 1 : 0; }
     `,
     calls: [{ fn: "typeofUninit", args: [] }],
-    expectLinearUnsupported: true,
   },
   {
-    // `??` is not lowered by the linear backend (Unsupported binary operator:
-    // QuestionQuestionToken). Ratchet entry; `0 ?? 7` must stay 0 once it does.
+    // `0 ?? 7` is 0.
     name: "undefined/nullish-default",
     category: "undefined",
     source: `
@@ -621,6 +548,5 @@ export const CROSS_BACKEND_CORPUS: readonly CrossBackendProgram[] = [
       { fn: "uninitDefault", args: [] },
       { fn: "zeroKept", args: [] },
     ],
-    expectLinearUnsupported: true,
   },
 ];
