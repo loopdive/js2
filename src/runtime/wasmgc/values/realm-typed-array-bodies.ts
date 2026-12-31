@@ -51,6 +51,7 @@ import {
   type SomeElements,
 } from "./realm-buffer-bodies.js";
 import { whereViewsImmutable } from "./realm-immutable-buffer-bodies.js";
+import { readHeldByte, writeHeldByte } from "./typed-array-held-bytes.js";
 
 type HeldElement = ViewElement | BigIntElement;
 export interface RealmTypedArrayOperands extends RealmBufferOperands {
@@ -271,10 +272,14 @@ export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: nu
 const isValidPlace = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
+  ...isInWindow(d, view, place),
+  { op: "i32.and" },
+];
+/** {@link isValidPlace} on a TypedArray that is not out of bounds. */
+const isInWindow = (d: CarrierOperands, view: NeutralInstr[], place: NeutralInstr[]): NeutralInstr[] => [
   ...place,
   ...elementCount(d, view),
   { op: "i32.lt_u" },
-  { op: "i32.and" },
 ];
 
 /**
@@ -353,7 +358,7 @@ const START: LocalDef = { name: "start", type: I32 };
 const BITS: LocalDef = { name: "bits", type: { kind: "i64" } };
 
 /** Leaves with `answer` where the TypedArray carrier in the local `view` holds BigInts, in a realm that has such. */
-const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
+export const unlessNumbers = (d: RealmTypedArrayOperands, view: number, answer: NeutralInstr): NeutralInstr[] =>
   d.typedArrayPrototypes.size > TYPED_ARRAY_ELEMENTS.length
     ? [...holdsBigInts(d, [get(view)]), { op: "if", blockType: empty, then: [answer, { op: "return" }] }]
     : [];
@@ -372,8 +377,9 @@ const unlessValidPlace = (
   d: RealmTypedArrayOperands,
   { view, place }: Pick<ElementLocals, "view" | "place">,
   invalid: NeutralInstr[],
+  isValid = isValidPlace,
 ): NeutralInstr[] => [
-  ...isValidPlace(d, [get(view)], [get(place)]),
+  ...isValid(d, [get(view)], [get(place)]),
   { op: "i32.eqz" },
   { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
 ];
@@ -498,7 +504,7 @@ export function buildReadNumberContract(d: NumberElementOperands): Definition {
  */
 export function buildWriteNumberDefinition(d: NumberElementOperands): Definition {
   const at = { number: 2, view: 3, place: 4, start: 5, bits: 6 };
-  const { number, view, start, bits } = at;
+  const { view } = at;
   return {
     locals: [carrierLocal(d, "view"), PLACE, START, BITS],
     body: [
@@ -506,12 +512,52 @@ export function buildWriteNumberDefinition(d: NumberElementOperands): Definition
       ...unlessValidPlace(d, at, [i32(0)]),
       ...unlessNumbers(d, view, i32(0)),
       ...whereViewsImmutable(d, [get(view)], [i32(0), { op: "return" }]),
-      ...elementArms(d, at, empty, ({ size, encode }) => [
-        ...encode(number),
-        set(bits),
-        ...writeBits(d, view, start, size, bits, LITTLE_ENDIAN),
-      ]),
+      ...writeElement(d, at),
       i32(1),
+    ],
+  };
+}
+
+/** Writes the Number in the local `number` to the element at the valid index `place`. */
+const writeElement = (
+  d: RealmTypedArrayOperands,
+  at: ElementLocals & { readonly number: number; readonly bits: number },
+): NeutralInstr[] =>
+  elementArms(d, at, empty, ({ size, encode }) => [
+    ...encode(at.number),
+    set(at.bits),
+    ...writeBits(d, at.view, at.start, size, at.bits, LITTLE_ENDIAN),
+  ]);
+
+/**
+ * (#9680) `js.object.typed-array-held-read(elements, index: i32) -> number`: the element of what
+ * `js.object.typed-array-held-elements` answered, NaN where it has none at the index.
+ */
+export function buildHeldReadDefinition(d: RealmTypedArrayOperands): Definition {
+  const at: ElementLocals = { place: 1, view: 2, start: 3 };
+  return {
+    locals: [carrierLocal(d, "view"), START],
+    body: [
+      ...readHeldByte(d),
+      ...carrierOf(d, 0),
+      set(at.view),
+      ...unlessValidPlace(d, at, [f64(NaN)], isInWindow),
+      ...readElement(d, at),
+    ],
+  };
+}
+
+/** (#9680) `js.object.typed-array-held-write(elements, index: i32, number)`: the write of it, if there is one. */
+export function buildHeldWriteDefinition(d: RealmTypedArrayOperands): Definition {
+  const at = { place: 1, number: 2, view: 3, start: 4, bits: 5 };
+  return {
+    locals: [carrierLocal(d, "view"), START, BITS],
+    body: [
+      ...writeHeldByte(d),
+      ...carrierOf(d, 0),
+      set(at.view),
+      ...unlessValidPlace(d, at, [], isInWindow),
+      ...writeElement(d, at),
     ],
   };
 }

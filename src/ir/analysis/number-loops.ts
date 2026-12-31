@@ -13,12 +13,9 @@
 import { directUses, forEachInstrDeep, type IrBinop, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { labelOf } from "../core/labels.js";
 import type { IrType } from "../core/types.js";
-import {
-  IR_DYN_ADD_FN,
-  NUMERIC_OPERATORS,
-  RELATIONAL_OPERATORS,
-} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { stateSlotsOf } from "./effects.js";
+import { lacksUnseen } from "./lacking-elements.js";
+import { convertedToNumber, dynamicOperationOf, isOnNumbers } from "./dynamic-operations.js";
 import { runsUnseen, steadyArraysOf, type SteadyArrays } from "./steady-array-reads.js";
 import { unguarded, type IrLoop, type SlotDef, type SlotSsa, type SlotValue } from "./slot-ssa.js";
 import { numberInBox } from "./value-types.js";
@@ -30,6 +27,8 @@ export interface NumberLoopFacts {
   readonly ssa: SlotSsa;
   /** How often the function reads each slot. */
   readonly slotReads: ReadonlyMap<number, number>;
+  /** Whether the program holds typed arrays. */
+  readonly holdsTypedArrays: boolean;
 }
 
 /** What comes into the loop: `unread` is a value that no pass reads, because each one stores its own first. */
@@ -44,30 +43,8 @@ export interface NumberLoop {
   readonly isNumber: (value: IrValueId) => boolean;
   /** The Numbers that some instruction of the loop needs as a dynamic value. */
   readonly boxed: ReadonlySet<IrValueId>;
-  /** The arrays whose elements are taken as Numbers. With them, the loop may be left and begun again at any point. */
+  /** The arrays whose elements are taken as Numbers. If it writes none, it may be left and begun again at any point. */
   readonly arrays?: SteadyArrays;
-}
-
-/** An operation of two operands of any kind, and what it is on two Numbers. */
-export interface DynamicOperation {
-  readonly number: IrBinop;
-  readonly operands: readonly [IrValueId, IrValueId];
-}
-
-const NUMBER_OPERATIONS: ReadonlyMap<string, IrBinop> = new Map<string, IrBinop>([
-  [IR_DYN_ADD_FN, "f64.add"],
-  ...Object.values(RELATIONAL_OPERATORS).map(({ helper, number }) => [helper, number] as const),
-  // The remainder and the power of two Numbers are calls.
-  ...Object.values(NUMERIC_OPERATORS).flatMap(({ helper, number }) =>
-    number === "remainder" || number === "power" ? [] : [[helper, number] as const],
-  ),
-]);
-
-export function dynamicOperationOf(instr: IrInstr): DynamicOperation | undefined {
-  if (instr.kind === "dyn.eq") return { number: instr.negate ? "f64.ne" : "f64.eq", operands: [instr.lhs, instr.rhs] };
-  if (instr.kind !== "call" || instr.target.binding.kind !== "runtime") return undefined;
-  const number = NUMBER_OPERATIONS.get(instr.target.binding.symbol);
-  return number && { number, operands: [instr.args[0]!, instr.args[1]!] };
 }
 
 /**
@@ -78,13 +55,14 @@ export function numberLoopOf(loop: IrLoop, facts: NumberLoopFacts, takesElements
   const body = new LoopBody(loop, facts);
   if (body.jumpsPastEnd()) return undefined;
   const arrays = takesElements ? steadyArraysOf(body.instrs, facts) : undefined;
-  return (arrays && numbersIn(body, arrays)) ?? numbersIn(body);
+  const canTake = arrays && (arrays.writes.size === 0 || facts.holdsTypedArrays);
+  return (canTake && numbersIn(body, arrays)) || numbersIn(body);
 }
 
 function numbersIn(body: LoopBody, arrays?: SteadyArrays): NumberLoop | undefined {
-  const taken: Taken = { slots: body.incomingSlots(), values: body.incomingValues(), reads: arrays?.reads };
+  const taken: Taken = { slots: body.incomingSlots(), values: body.incomingValues(), arrays };
   const numbers = settle(body, taken);
-  if (arrays && !onlyReads(body, taken, numbers)) return undefined;
+  if (arrays && !runsOnArrays(body, taken, numbers, arrays)) return undefined;
   const { boxed, saved } = boxesOf(body, taken, numbers);
   // A Number that was in its box all along is put in one in each pass.
   const added = [...boxed].filter((value) => !taken.values.has(value) && !body.isBoxedNumber(value)).length;
@@ -104,7 +82,7 @@ function numbersIn(body: LoopBody, arrays?: SteadyArrays): NumberLoop | undefine
 interface Taken {
   readonly slots: Map<number, Incoming>;
   readonly values: Set<IrValueId>;
-  readonly reads?: SteadyArrays["reads"];
+  readonly arrays?: SteadyArrays;
 }
 
 class LoopBody {
@@ -217,7 +195,7 @@ function settle(body: LoopBody, taken: Taken): ReadonlySet<IrValueId> {
 }
 
 /** The values that are Numbers if everything in `taken` holds Numbers. */
-function numbersOf(body: LoopBody, { slots, values, reads }: Taken): ReadonlySet<IrValueId> {
+function numbersOf(body: LoopBody, { slots, values, arrays }: Taken): ReadonlySet<IrValueId> {
   const numbers = new Set(values);
   // An `if` comes before its arms, so what it answers is known one round later.
   for (let size = -1; size !== numbers.size; ) {
@@ -227,7 +205,7 @@ function numbersOf(body: LoopBody, { slots, values, reads }: Taken): ReadonlySet
       const isNumber =
         body.isBoxedNumber(instr.result) ||
         (instr.kind === "slot.read" && slots.has(instr.slotIndex)) ||
-        reads?.has(instr.result) ||
+        arrays?.reads.has(instr.result) ||
         (instr.kind === "if" && numbers.has(instr.thenValue) && numbers.has(instr.elseValue)) ||
         isOnNumbers(dynamicOperationOf(instr), numbers);
       if (isNumber) numbers.add(instr.result);
@@ -236,20 +214,23 @@ function numbersOf(body: LoopBody, { slots, values, reads }: Taken): ReadonlySet
   return numbers;
 }
 
-/** Whether the loop does nothing that anyone could see, and calculates with each element it reads. */
-function onlyReads(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>): boolean {
+/**
+ * Whether the loop calculates with each element it reads, and does nothing that anyone could see but write Numbers to
+ * elements. If it does, no one may tell an element that a typed array lacks from a NaN.
+ */
+function runsOnArrays(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>, arrays: SteadyArrays): boolean {
+  const { reads, writes } = arrays;
+  if (writes.size > 0 && !lacksUnseen(body.instrs, arrays, taken.slots, numbers)) return false;
   const wanted = calculatedWith(body, taken, numbers).values;
   return body.instrs.every(
     (instr) =>
-      (taken.reads?.has(instr.result!) && wanted.has(instr.result!)) ||
-      (instr.kind === "dyn.to_number" && numbers.has(instr.value)) ||
+      (reads.has(instr.result!) && wanted.has(instr.result!)) ||
+      (writes.has(instr) && numbers.has(writes.get(instr)!.value)) ||
+      numbers.has(convertedToNumber(instr)!) ||
       isOnNumbers(dynamicOperationOf(instr), numbers) ||
       runsUnseen(instr),
   );
 }
-
-const isOnNumbers = (operation: DynamicOperation | undefined, numbers: ReadonlySet<IrValueId>): boolean =>
-  operation !== undefined && operation.operands.every((operand) => numbers.has(operand));
 
 /** The slots and values that a Number is calculated from. `s + ""` alone says nothing about `s`. */
 function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrValueId>) {
@@ -267,7 +248,10 @@ function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrVal
     size = values.size + slots.size;
     for (const instr of instrs) {
       const isWanted = instr.result !== null && values.has(instr.result);
-      if (instr.kind === "dyn.to_number") values.add(instr.value);
+      const written = taken.arrays?.writes.get(instr);
+      const converted = convertedToNumber(instr);
+      if (converted !== undefined) values.add(converted);
+      else if (written) values.add(written.value);
       else if (instr.kind === "slot.read" && isWanted) slots.add(instr.slotIndex);
       else if (instr.kind === "slot.write" && slots.has(instr.slotIndex)) values.add(instr.value);
       else if (instr.kind === "if" && isWanted) values.add(instr.thenValue).add(instr.elseValue);
@@ -277,7 +261,7 @@ function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrVal
         values.has(operand) ||
         known.has(operand) ||
         body.isBoxedNumber(operand) ||
-        (!saysNothing(operation.number) && taken.reads?.has(operand) === true);
+        (!saysNothing(operation.number) && taken.arrays?.reads.has(operand) === true);
       if (isWanted || operation.operands.some(isCounted)) operation.operands.forEach((operand) => values.add(operand));
     }
   }
@@ -285,21 +269,22 @@ function calculatedWith(body: LoopBody, taken: Taken, numbers: ReadonlySet<IrVal
 }
 
 /** The Numbers that some instruction needs in a box, and how many tests and boxes the others save. */
-function boxesOf(body: LoopBody, { slots, reads }: Taken, numbers: ReadonlySet<IrValueId>) {
+function boxesOf(body: LoopBody, { slots, arrays }: Taken, numbers: ReadonlySet<IrValueId>) {
   const boxed = new Set<IrValueId>();
   let saved = 0;
   for (const instr of body.instrs) {
     const takesNumbers =
-      instr.kind === "dyn.to_number" ||
+      convertedToNumber(instr) !== undefined ||
       instr.kind === "dyn.truthy" ||
       (instr.kind === "slot.write" && slots.has(instr.slotIndex)) ||
       (instr.kind === "if" && numbers.has(instr.result!)) ||
-      reads?.has(instr.result!) ||
+      arrays?.reads.has(instr.result!) ||
+      arrays?.writes.has(instr) ||
       isOnNumbers(dynamicOperationOf(instr), numbers);
     for (const use of directUses(instr)) {
       if (!numbers.has(use)) continue;
       if (!takesNumbers) boxed.add(use);
-      else if (!body.isBoxedNumber(use) || instr.kind === "slot.write") saved++;
+      else if (!body.isBoxedNumber(use) || instr.kind === "slot.write" || arrays?.writes.has(instr)) saved++;
     }
   }
   return { boxed, saved };

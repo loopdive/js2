@@ -113,6 +113,14 @@ import {
   recordTypedArrayLink,
 } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
+  buildHeldLengthDefinition,
+  buildTypedArrayReadLengthDefinition,
+  type HeldLengthOperands,
+  type TypedArrayLengthOperands,
+} from "../../../runtime/wasmgc/values/typed-array-length-read.js";
+import {
+  buildHeldReadDefinition,
+  buildHeldWriteDefinition,
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
   buildTypedArrayCountDefinition,
@@ -132,6 +140,13 @@ import {
   type NumberElementOperands,
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
+import {
+  buildSteadyElements,
+  buildSteadyLength,
+  buildSteadyNumber,
+  type SteadyArrayOperands,
+} from "../../../runtime/wasmgc/values/steady-array-bodies.js";
+import { buildHeldElementsDefinition } from "../../../runtime/wasmgc/values/typed-array-held-bytes.js";
 import { buildTypedArrayCopyDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-copy.js";
 import { buildTypedArrayFillDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-fill.js";
 import { buildTypedArraySearchDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-search.js";
@@ -212,7 +227,11 @@ const BIGINT_BODIES: Readonly<
   "js.object.data-view-get-bigint": buildDataViewGetBigIntDefinition,
   "js.object.data-view-set-bigint": buildDataViewSetBigIntDefinition,
 };
-type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands & NumberElementOperands;
+type TypedArrayOperands = HeldLengthOperands &
+  TypedArrayKeyOperands &
+  NumberElementOperands &
+  TypedArrayLengthOperands &
+  SteadyArrayOperands;
 const TYPED_ARRAY_BODIES: Readonly<
   Record<TypedArrayContract, (d: TypedArrayOperands) => ReturnType<typeof buildToIndexDefinition>>
 > = {
@@ -232,6 +251,14 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
   "js.object.typed-array-read-number": buildReadNumberContract,
   "js.object.typed-array-write-number": buildWriteNumberContract,
+  "js.object.typed-array-read-length": buildTypedArrayReadLengthDefinition,
+  "js.object.typed-array-held-length": buildHeldLengthDefinition,
+  "js.object.typed-array-held-elements": buildHeldElementsDefinition,
+  "js.object.typed-array-held-read": buildHeldReadDefinition,
+  "js.object.typed-array-held-write": buildHeldWriteDefinition,
+  "js.object.steady-length": buildSteadyLength,
+  "js.object.steady-elements": buildSteadyElements,
+  "js.object.steady-number": buildSteadyNumber,
   "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
   "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
   "js.object.uint8-array-encode": buildUint8ArrayEncodeDefinition,
@@ -566,6 +593,7 @@ export function fillNativeRealmBuffers(
   const typed = buffers.typedArrays;
   if (!typed) return;
   const layout = flatten.stringPack.layout;
+  const contract = (name: TypedArrayContract) => buffers.contracts[name]!.handle;
   const typedOperands: TypedArrayOperands = {
     ...operands,
     typedArrayPrototypes: new Map(
@@ -589,6 +617,15 @@ export function fillNativeRealmBuffers(
       : { abort: typed.undecidedKey.handle },
     readElement: typed.readElement.handle,
     writeNumber: typed.writeNumber.handle,
+    typedArrayPrototype: prototype("TypedArray"),
+    readLength: contract("js.object.typed-array-read-length"),
+    held: {
+      length: contract("js.object.typed-array-held-length"),
+      elements: contract("js.object.typed-array-held-elements"),
+      read: contract("js.object.typed-array-held-read"),
+    },
+    dense: arrays?.dense.types,
+    boxedNumberTypeIdx: values.types.boxedNumber.typeIndex,
     denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
   };
   for (const name of TYPED_ARRAY_CONTRACTS)

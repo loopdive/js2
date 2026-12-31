@@ -12,15 +12,18 @@
  * is left at the first element that is none, and the loop begins again as if that copy had never run. (#10125) The copy
  * writes to variables of its own, so its counter may be an i32 where the general loop's may not:
  *
- *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (done) { other variables = the copy's } else { the loop }
+ *     if (a is dense or typed) { copy, `a[i]` as f64; done = 1 }  if (done) { other variables = the copy's } else { the loop }
+ *
+ * (#9680) A loop that writes elements too cannot begin again. Its one copy runs where every array is a typed array.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { convertedToNumber, dynamicOperationOf } from "../analysis/dynamic-operations.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
 import { CopyBudget, LabelRanges, LoopCopy, OwnSlots, sizeOf } from "../analysis/loop-copies.js";
 import { outlives } from "../analysis/loop-slots.js";
-import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
+import { numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
-import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
+import type { ArrayWrite, SteadySource } from "../analysis/steady-array-reads.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import {
@@ -36,19 +39,30 @@ import {
 } from "../core/nodes.js";
 import { labeledBlock, leave, readSlot, statementIf, writeSlot } from "../core/statements.js";
 import { irDynamic, type IrType } from "../core/types.js";
+import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
 import { booleanOf, F64, I32, numberConst } from "./dynamic-value-types.js";
 import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
 
-export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry): IrFunction {
+export function guardNumberLoops(
+  fn: IrFunction,
+  allocations: AllocSiteRegistry,
+  holdsTypedArrays: boolean,
+): IrFunction {
   const ssa = holdsDynamicLoop(fn) ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
   const slotReads = new Map<number, number>();
   forEachInstr(fn, (instr) => {
     if (instr.kind === "slot.read") slotReads.set(instr.slotIndex, (slotReads.get(instr.slotIndex) ?? 0) + 1);
   });
-  const facts: NumberLoopFacts = { defs: definitionsOf(fn), types: irValueTypes(fn), ssa, slotReads };
+  const facts: NumberLoopFacts = {
+    defs: definitionsOf(fn),
+    types: irValueTypes(fn),
+    ssa,
+    slotReads,
+    holdsTypedArrays,
+  };
   const budget = new CopyBudget();
   const planner = (takesElements: boolean): PlanOf => {
     const plans = new Map<IrLoop, NumberLoop | undefined>();
@@ -73,9 +87,10 @@ export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry)
         !budget.take(sizeOf(plan.loop))
       )
         return mapNestedBuffers(instr, (nested) => rewrite(nested, planOf));
-      if (!plan.arrays) return copies.guarded(plan);
+      if (!plan.arrays) return copies.guarded(plan, () => [plan.loop]);
       // Where an element is no Number, the variables may still be.
-      return copies.startingOver(plan, plan.arrays, () => rewrite([plan.loop], withoutElements));
+      const general = () => rewrite([plan.loop], withoutElements);
+      return plan.arrays.writes.size > 0 ? copies.guarded(plan, general) : copies.startingOver(plan, general);
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs, withElements);
@@ -94,14 +109,16 @@ function loopsIn(root: IrInstr): readonly IrLoop[] {
   return loops;
 }
 
-/** Whether a loop of `fn` may read a dynamic variable or a property. */
+/** Whether a loop of `fn` may read a dynamic variable, or read or write a property. */
 function holdsDynamicLoop(fn: IrFunction): boolean {
-  let [loops, reads] = [false, false];
+  let [loops, accesses] = [false, false];
   forEachInstr(fn, (instr) => {
     loops ||= isIrLoop(instr);
-    reads ||= (instr.kind === "slot.read" || instr.kind === "dyn.member_get") && instr.resultType?.kind === "dynamic";
+    accesses ||=
+      instr.kind === "dyn.member_set" ||
+      ((instr.kind === "slot.read" || instr.kind === "dyn.member_get") && instr.resultType?.kind === "dynamic");
   });
-  return loops && reads;
+  return loops && accesses;
 }
 
 /** Where the parts of a function's copies get their values, slots, labels and allocation sites. */
@@ -120,24 +137,26 @@ class LoopCopies {
     this.labels = new LabelRanges(fn);
   }
 
-  /** `plan`'s loop, on Numbers where its test holds. */
-  guarded(plan: NumberLoop): IrInstr[] {
+  /** `plan`'s loop, on Numbers where its test holds, else `general`. */
+  guarded(plan: NumberLoop, general: () => readonly IrInstr[]): readonly IrInstr[] {
     const tests = new NumberLoopTests(this, plan);
-    const onNumbers = new NumberCopy(this, plan).instrs();
+    const own = this.ownVariables(plan);
+    const copy = new NumberCopy(this, plan, tests.arrays(), own).instrs();
+    const onNumbers = [...own.taken(), ...copy, ...own.handedBack()];
     if (tests.isEmpty) {
       forEachInstrDeep(plan.loop, ({ alloc }) => alloc !== undefined && this.allocations.retire(alloc));
       return onNumbers;
     }
     const all = tests.all();
-    return [...tests.instrs, statementIf(all, onNumbers, [plan.loop])];
+    return [...tests.instrs, statementIf(all, onNumbers, [...general()])];
   }
 
-  /** `plan`'s loop on the elements of `arrays` as Numbers, and where that is left on the way, `general` from the start. */
-  startingOver(plan: NumberLoop, arrays: SteadyArrays, general: () => readonly IrInstr[]): IrInstr[] {
+  /** `plan`'s loop on the elements of its arrays as Numbers, and where that is left on the way, `general` from the start. */
+  startingOver(plan: NumberLoop, general: () => readonly IrInstr[]): IrInstr[] {
     const done = this.newSlot("loop#done", { kind: "i32" });
     const [no, yes, isDone] = [this.fresh(), this.fresh(), this.fresh()];
     const tests = new NumberLoopTests(this, plan);
-    const held = new Map([...arrays.sources].map(([array, source]) => [array, tests.dense(source)]));
+    const held = tests.arrays();
     const all = tests.all();
     const own = this.ownVariables(plan);
     const attempt = new NumberCopy(this, plan, held, own).leavable([i32Const(1, yes), writeSlot(done, yes)]);
@@ -169,6 +188,11 @@ class LoopCopies {
     return own;
   }
 
+  contractsOf({ arrays }: NumberLoop): ArrayContracts {
+    if (arrays?.writes.size) return TYPED;
+    return this.facts.holdsTypedArrays ? DENSE_OR_TYPED : DENSE;
+  }
+
   fresh(): IrValueId {
     return this.valueCount++ as IrValueId;
   }
@@ -195,13 +219,42 @@ class LoopCopies {
   }
 }
 
+/** What the realm tells of the arrays a loop holds. A length is -1 for any other value, an element it lacks NaN. */
+interface ArrayContracts {
+  readonly length: OrdinaryObjectRuntimeFeature;
+  /** What `read` and `write` take for the array. */
+  readonly elements: OrdinaryObjectRuntimeFeature;
+  readonly read: OrdinaryObjectRuntimeFeature;
+  /** For a loop that writes, whose copy cannot be left. */
+  readonly write?: OrdinaryObjectRuntimeFeature;
+}
+const DENSE: ArrayContracts = {
+  length: "js.object.dense-length",
+  elements: "js.object.dense-elements",
+  read: "js.object.dense-number",
+};
+const DENSE_OR_TYPED: ArrayContracts = {
+  length: "js.object.steady-length",
+  elements: "js.object.steady-elements",
+  read: "js.object.steady-number",
+};
+const TYPED: ArrayContracts = {
+  length: "js.object.typed-array-held-length",
+  elements: "js.object.typed-array-held-elements",
+  read: "js.object.typed-array-held-read",
+  write: "js.object.typed-array-held-write",
+};
+
 /** The tests in front of a loop on Numbers. */
 class NumberLoopTests extends EntryTests {
   /** Tests that whatever `plan` takes for a Number is one. */
-  constructor(copies: LoopCopies, { values, slots }: NumberLoop) {
+  constructor(
+    private readonly copies: LoopCopies,
+    private readonly plan: NumberLoop,
+  ) {
     super(() => copies.fresh());
-    for (const [value, incoming] of values) if (incoming === "unknown") this.number(value);
-    for (const [slot, incoming] of slots) {
+    for (const [value, incoming] of plan.values) if (incoming === "unknown") this.number(value);
+    for (const [slot, incoming] of plan.slots) {
       if (incoming !== "unknown") continue;
       const value = this.fresh();
       this.instrs.push(readSlot(slot, value, irDynamic()));
@@ -209,24 +262,21 @@ class NumberLoopTests extends EntryTests {
     }
   }
 
-  /** Tests that `source` is a dense array. */
-  dense(source: SteadySource): HeldArray {
+  /** Tests that the loop can hold each of its arrays. */
+  arrays(): ReadonlyMap<IrValueId, HeldArray> {
+    return new Map([...(this.plan.arrays?.sources ?? [])].map(([array, source]) => [array, this.array(source)]));
+  }
+
+  private array(source: SteadySource): HeldArray {
     const [value, length, none] = [typeof source === "number" ? source : this.fresh(), this.fresh(), this.fresh()];
     if (typeof source !== "number") this.instrs.push({ ...source, result: value });
-    this.instrs.push(realmCall("js.object.dense-length", [value], length), i32Const(0, none));
-    this.instrs.push({
-      kind: "binary",
-      op: "i32.ge_s",
-      lhs: length,
-      rhs: none,
-      result: this.answer(),
-      resultType: I32,
-    });
+    this.instrs.push(realmCall(this.copies.contractsOf(this.plan).length, [value], length), i32Const(0, none));
+    this.instrs.push(booleanOf("i32.ge_s", length, none, this.answer()));
     return { value, length };
   }
 }
 
-/** An array of a loop that was found dense in front of it, and its i32 length. */
+/** An array of a loop that passed the test in front of it, and its i32 length. */
 interface HeldArray {
   readonly value: IrValueId;
   readonly length: IrValueId;
@@ -240,15 +290,17 @@ class NumberCopy extends LoopCopy {
   /** The f64 length of each array, and its elements. */
   private readonly lengths = new Map<IrValueId, IrValueId>();
   private readonly elements = new Map<IrValueId, IrValueId>();
+  private readonly contracts: ArrayContracts;
 
   constructor(
     private readonly copies: LoopCopies,
     private readonly plan: NumberLoop,
-    private readonly held: ReadonlyMap<IrValueId, HeldArray> = new Map(),
+    private readonly held: ReadonlyMap<IrValueId, HeldArray>,
     /** What the copy calls the variables that are no Numbers and that it writes. */
-    private readonly variables?: OwnSlots,
+    private readonly variables: OwnSlots,
   ) {
     super(copies.labels.next(), () => copies.fresh());
+    this.contracts = copies.contractsOf(plan);
   }
 
   /** The copy, with the code that opens the boxes in front of it and fills them behind it. */
@@ -264,7 +316,7 @@ class NumberCopy extends LoopCopy {
     for (const value of values.keys()) this.numbers.set(value, unboxed(value));
     for (const [array, { value, length }] of this.held) {
       const elements = this.fresh();
-      before.push(realmCall("js.object.dense-elements", [value], elements));
+      before.push(realmCall(this.contracts.elements, [value], elements));
       this.elements.set(array, elements);
       const size = this.fresh();
       before.push({ kind: "unary", op: "f64.convert_i32_s", rand: length, result: size, resultType: F64 });
@@ -287,21 +339,54 @@ class NumberCopy extends LoopCopy {
     return labeledBlock(this.labels.exit, [...this.instrs(), ...done]);
   }
 
-  /** The element that `instr` reads. Whatever is no Number in the array itself leaves the copy, and so does a NaN. */
-  private element(instr: IrInstr, array: IrValueId, index: IrValueId): IrInstr[] {
-    const { fresh } = this;
-    const [place, back, isIndex, number, isNumber, isKnown] = [fresh(), fresh(), fresh(), fresh(), fresh(), fresh()];
+  /** The i32 `place` of the Number `index`, and whether it is one: no array has an element at any other. */
+  private placeOf(index: IrValueId) {
+    const [place, back, isPlace] = [this.fresh(), this.fresh(), this.fresh()];
     const at = this.numbers.get(index)!;
-    return [
+    const instrs: IrInstr[] = [
       { kind: "unary", op: "i32.trunc_sat_f64_s", rand: at, result: place, resultType: I32 },
       { kind: "unary", op: "f64.convert_i32_s", rand: place, result: back, resultType: F64 },
-      booleanOf("f64.eq", back, at, isIndex),
-      { ...realmCall("js.object.dense-number", [this.elements.get(array)!, place], number), site: instr.site },
+      booleanOf("f64.eq", back, at, isPlace),
+    ];
+    return { instrs, place, isPlace };
+  }
+
+  /** {@link placeOf} as one i32, which is -1 where the array has no element. */
+  private placeOrNone(index: IrValueId) {
+    const { instrs, place: whenTrue, isPlace: condition } = this.placeOf(index);
+    const [whenFalse, place] = [this.fresh(), this.fresh()];
+    instrs.push(i32Const(-1, whenFalse));
+    instrs.push({ kind: "select", condition, whenTrue, whenFalse, result: place, resultType: I32 });
+    return { instrs, place };
+  }
+
+  private element(instr: IrInstr, array: IrValueId, index: IrValueId): IrInstr[] {
+    const number = this.fresh();
+    const read = (place: IrValueId): IrInstr => ({
+      ...realmCall(this.contracts.read, [this.elements.get(array)!, place], number),
+      site: instr.site,
+    });
+    if (this.contracts.write) {
+      const { instrs, place } = this.placeOrNone(index);
+      return [...instrs, read(place), ...this.named(instr, number)];
+    }
+    // Whatever is no Number in the array itself leaves the copy, and so does a NaN.
+    const { instrs, place, isPlace } = this.placeOf(index);
+    const [isNumber, isKnown] = [this.fresh(), this.fresh()];
+    return [
+      ...instrs,
+      read(place),
       booleanOf("f64.eq", number, number, isNumber),
-      booleanOf("i32.and", isIndex, isNumber, isKnown),
+      booleanOf("i32.and", isPlace, isNumber, isKnown),
       statementIf(isKnown, [], [leave(this.labels.exit)]),
       ...this.named(instr, number),
     ];
+  }
+
+  private write({ array, index, value }: ArrayWrite, { site }: IrInstr): IrInstr[] {
+    const { instrs, place } = this.placeOrNone(index);
+    const operands = [this.elements.get(array)!, place, this.numbers.get(value)!];
+    return [...instrs, { ...realmCall(this.contracts.write!, operands), site }];
   }
 
   protected copied(instr: IrInstr): IrInstr[] {
@@ -332,8 +417,13 @@ class NumberCopy extends LoopCopy {
         const { array, index } = read;
         return index === undefined ? this.named(instr, this.lengths.get(array)!) : this.element(instr, array, index);
       }
+      case "dyn.member_set": {
+        const write = this.plan.arrays?.writes.get(instr);
+        return write && this.write(write, instr);
+      }
+      case "unbox":
       case "dyn.to_number": {
-        const number = this.numbers.get(instr.value);
+        const number = this.numbers.get(convertedToNumber(instr)!);
         if (number === undefined) return undefined;
         this.values.set(instr.result!, number);
         return [];
@@ -371,7 +461,7 @@ class NumberCopy extends LoopCopy {
   protected override renamed(instr: IrInstr): IrInstr {
     const own = this.copies.withOwnAllocation(super.renamed(instr));
     if (own.kind !== "slot.read" && own.kind !== "slot.write") return own;
-    return { ...own, slotIndex: this.variables?.of(own.slotIndex) ?? own.slotIndex };
+    return { ...own, slotIndex: this.variables.of(own.slotIndex) };
   }
 
   /** The instruction that `make` builds answers the Number that `instr` does. */
