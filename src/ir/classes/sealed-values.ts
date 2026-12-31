@@ -14,6 +14,7 @@ import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../c
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
+  BOOLEAN,
   CARRIER,
   F64,
   type HiddenStorage,
@@ -284,6 +285,27 @@ function isUndefinedInstance(builder: IrFunctionBuilder, content: IrValueId, sto
 export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
   const content = optionalNumber(builder, value);
   return content === undefined ? knownNullish(builder, value) : emitF64IsHole(builder, content);
+}
+
+/** Whether the value is `which` alone (`=== undefined`), where that shows without its dynamic value. */
+export function absenceTest(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  which: "null" | "undefined",
+): IrValueId | undefined {
+  const never = () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN);
+  const number = optionalNumber(builder, value);
+  if (number !== undefined)
+    return (nullableNumbers.get(builder, value) === undefined) === (which === "undefined")
+      ? emitF64IsHole(builder, number)
+      : never();
+  const known = referenceOf(builder, value);
+  if (!known || known.storage.absent === "never") return undefined;
+  const { content, storage } = known;
+  const isNull = builder.emitRefIsNull(content);
+  if (storage.absent !== "both") return storage.absent === which ? isNull : never();
+  if (which === "null") return isNull;
+  return builder.emitIfElseValue(isNull, never, () => isUndefinedInstance(builder, content, storage), I32);
 }
 
 /** Whether the value is null or undefined, where it is known as a reference. */

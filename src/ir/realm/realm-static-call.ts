@@ -20,6 +20,7 @@ import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { coerceIrNumeric } from "../numeric/numeric-slot-coercion.js";
 import { coerceIrValueToExternref } from "../dynamic/value-coercion.js";
+import type { IrFunctionBuilder } from "../builder.js";
 import { asVal, irDynamic, irVal, type IrValueId } from "../nodes.js";
 import {
   createsFunctionObjects,
@@ -194,6 +195,32 @@ export function lowerRealmStringFunctionCall(
   const b = host.builder;
   const values = call.arguments.map((argument) => host.lowerExpression(argument));
   const [string, radix] = call.arguments;
+  const answer = () => answerOfStringFunction(name, values, call, host);
+  const isDecimal = radix === undefined || (ts.isNumericLiteral(radix) && radix.text === "10");
+  return name === "parseInt" && string && isDecimal ? parseIntOfNumber(b, values[0]!, answer) : answer();
+}
+
+/** (#9709) `parseInt` of an integer that ToString writes with its digits alone is that integer; `general` answers the rest. */
+function parseIntOfNumber(b: IrFunctionBuilder, value: IrValueId, general: () => IrValueId): IrValueId {
+  const f64 = irVal({ kind: "f64" });
+  const i32 = irVal({ kind: "i32" });
+  const number = asVal(b.typeOf(value))?.kind === "f64" ? value : b.numberContent(value);
+  if (number === undefined) return general();
+  const constant = (of: number) => b.emitConst({ kind: "f64", value: of }, f64);
+  const isInteger = b.emitBinary("f64.eq", b.emitUnary("f64.trunc", number, f64), number, i32);
+  const hasNoExponent = b.emitBinary("f64.lt", b.emitUnary("f64.abs", number, f64), constant(1e21), i32);
+  const isPlain = b.emitBinary("i32.and", isInteger, hasNoExponent, i32);
+  // The text of -0 is "0".
+  return b.emitIfElseValue(isPlain, () => b.emitBinary("f64.add", number, constant(0), f64), general, f64);
+}
+
+function answerOfStringFunction(
+  name: RealmStringFunctionName,
+  values: readonly IrValueId[],
+  { arguments: [string, radix] }: ts.CallExpression,
+  host: FunctionObjectLoweringHost,
+): IrValueId {
+  const b = host.builder;
   const text = string ? host.toStringOf(values[0]!, string) : b.emitStringConst("undefined");
   const f64 = irVal({ kind: "f64" });
   const args = [coerceIrValueToExternref(b, text)];

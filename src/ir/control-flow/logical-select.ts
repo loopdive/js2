@@ -6,11 +6,12 @@
 import ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { irDynamic, irTypeEquals, irTypeIsBoolean, irVal, type IrType } from "../core/types.js";
+import { irDynamic, irTypeEquals, irTypeIsBoolean, irVal } from "../core/types.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { nullishLeftDecides } from "../analysis/operand-admissibility.js";
-import { joinsOnCarrier } from "../dynamic/conditional-carrier-join.js";
+import { joinArms, joinsOnCarrier } from "../dynamic/conditional-carrier-join.js";
+import type { SlotStorage } from "../classes/sealed-shapes.js";
 import { nullishTest } from "../classes/sealed-values.js";
 import type { LaneResolver } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -57,8 +58,8 @@ export interface ShortCircuitHost<Cx> {
 
 /**
  * The value of `left op right`, `left` evaluated already; `right.lower` runs only where the result needs it. A common
- * operand representation stays, but for two raw objects ({@link joinsOnCarrier}), else both become the dynamic value. In
- * a `booleanPosition` the operands' truth stands for them.
+ * operand representation stays, but for two raw objects ({@link joinsOnCarrier}), else both become the dynamic value,
+ * which joins as the content that `held` names. In a "condition" the operands' truth stands for them.
  */
 export function selectShortCircuit<
   Cx extends { readonly builder: IrFunctionBuilder; readonly resolver?: LaneResolver },
@@ -68,9 +69,10 @@ export function selectShortCircuit<
   right: { readonly source: ts.Expression; readonly lower: (arm: Cx) => IrValueId },
   cx: Cx,
   host: ShortCircuitHost<Cx>,
-  booleanPosition = false,
+  held?: "condition" | SlotStorage,
 ): IrValueId {
   const { builder } = cx;
+  const isCondition = held === "condition";
   const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
   const opName = ts.tokenToString(op)!;
   const leftType = builder.typeOf(left.value);
@@ -84,30 +86,17 @@ export function selectShortCircuit<
     const rightType = builder.typeOf(rhs);
     // Decides off the Prepared lane, and on it for a boolean beside an i32 number, which share a value type.
     const unlike = !irTypeEquals(leftType, rightType) || irTypeIsBoolean(leftType) !== irTypeIsBoolean(rightType);
-    if (booleanPosition) rhs = host.truth(rhs, right.source, opName, arm);
+    if (isCondition) rhs = host.truth(rhs, right.source, opName, arm);
     else if (unlike || joinsOnCarrier(cx.resolver, leftType, rightType)) {
       mixed = true;
       rhs = host.carrier(rhs, right.source, "right", opName, arm);
     }
   });
-  const lhs = booleanPosition ? cond : mixed ? leftCarrier() : left.value;
-  const resultType = booleanPosition ? irBool() : mixed ? irDynamic() : leftType;
-  return emitLogicalSelect(builder, op !== ts.SyntaxKind.BarBarToken, { cond, lhs, rhsBody, rhs }, resultType);
-}
-
-/**
- * Select on `cond`, the test of the left operand: its truth for `&&` and `||`, its nullishness for `??`. The right
- * operand is taken when it holds (`rightWhenHeld`: `&&`, `??`), else `lhs`; for `||` the reverse. The empty arm yields
- * the already-materialized `lhs` (the lowerer records it as a cross-block use, like `lowerNullish`'s else arm).
- */
-function emitLogicalSelect(
-  builder: IrFunctionBuilder,
-  rightWhenHeld: boolean,
-  operands: { readonly cond: IrValueId; readonly lhs: IrValueId; readonly rhsBody: IrInstr[]; readonly rhs: IrValueId },
-  resultType: IrType,
-): IrValueId {
-  const { cond, lhs, rhsBody, rhs } = operands;
-  return rightWhenHeld
-    ? builder.emitIfElse({ cond, then: rhsBody, thenValue: rhs, else: [], elseValue: lhs, resultType })
-    : builder.emitIfElse({ cond, then: [], thenValue: lhs, else: rhsBody, elseValue: rhs, resultType });
+  // The left arm yields what is there already (the lowerer records it as a cross-block use).
+  const leftArm = { body: [], value: isCondition ? cond : mixed ? leftCarrier() : left.value };
+  const rightArm = { body: rhsBody, value: rhs };
+  const type = isCondition ? irBool() : mixed ? irDynamic() : leftType;
+  // `cond` is the truth of the left operand, its nullishness for `??`.
+  const arms = op === ts.SyntaxKind.BarBarToken ? ([leftArm, rightArm] as const) : ([rightArm, leftArm] as const);
+  return joinArms(builder, cond, arms, type, isCondition ? undefined : held);
 }

@@ -32,6 +32,7 @@ export const slotOf = (key: string): string => `.${key}`;
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
+export const I64 = irVal({ kind: "i64" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
 export const CARRIER = irVal({ kind: "externref" });

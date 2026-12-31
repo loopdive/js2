@@ -20,19 +20,37 @@ export function localStorage(
   facts: SealedView,
   { storageOf }: SealedShapes,
 ): SlotStorage | undefined {
-  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type) return undefined;
-  const fn = api.findAncestor(local, api.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
-  if (!fn || hasOwnFrame(fn)) return undefined;
+  if (!api.isVariableDeclaration(local) || !api.isIdentifier(local.name) || local.type || !isInPlainFrame(local))
+    return undefined;
   const storage = typed(storageOf(facts.typeOfLocal(local)));
   // `undefined` would be a new instance here, for a name that mostly gets its value later.
   const isCostly = !local.initializer && storage?.kind === "reference" && storage.absent === "both";
   return isCostly ? undefined : storage;
 }
 
+/**
+ * What holds the value that the arms of `expr` join in, or undefined where that is the dynamic value. `undefined` beside
+ * null would be a new instance.
+ */
+export function joinStorage(
+  expr: ts.Expression,
+  { typeOf }: SealedView,
+  { storageOf }: SealedShapes,
+): SlotStorage | undefined {
+  if (!isInPlainFrame(expr)) return undefined;
+  const storage = typed(storageOf(typeOf(expr)));
+  return storage?.kind === "reference" && storage.absent === "both" ? undefined : storage;
+}
+
 /** The frame of an async function or a generator keeps its slots in the types it knows. */
 const hasOwnFrame = (fn: ts.SignatureDeclaration): boolean =>
   (fn as ts.FunctionLikeDeclaration).asteriskToken !== undefined ||
   api.getModifiers(fn as ts.MethodDeclaration)?.length! > 0;
+
+const isInPlainFrame = (node: ts.Node): boolean => {
+  const fn = api.findAncestor(node, api.isFunctionLike);
+  return fn !== undefined && !hasOwnFrame(fn);
+};
 
 /** A string or a dynamic value has a representation of its own already. */
 export const typed = (storage: SlotStorage): SlotStorage | undefined =>

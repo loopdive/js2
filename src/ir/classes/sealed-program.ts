@@ -17,7 +17,7 @@ import { programModules } from "../analysis/object-flow/program-modules.js";
 import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import { nativeDynamicLane, type ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
-import { irDynamic } from "../core/types.js";
+import { irDynamic, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -34,8 +34,9 @@ import type { NameOfOneRun } from "./names-of-one-run.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
-import type { SealedHomes } from "./sealed-members.js";
-import { sealedShapes } from "./sealed-shapes.js";
+import type { KeptHome, SealedHomes } from "./sealed-members.js";
+import type { Access } from "./sealed-places.js";
+import { F64, sealedShapes } from "./sealed-shapes.js";
 
 export interface SealedProgram {
   readonly sites: SealedSites;
@@ -262,15 +263,21 @@ function homesOfProperties(
   facts: SealedFacts,
   identity: IrPlanningIdentityContext,
   storage: SealedProgramStorage,
-): ReadonlyMap<KeptProperty, IrGlobalRef> {
+): ReadonlyMap<KeptProperty, KeptHome> {
   if (storage.sourceMapRequest) return new Map();
-  const read = [facts, ...facts.bodies.values()].flatMap(({ keptReads }) => [...keptReads.values()]);
+  const isNumber = new Map<KeptProperty, boolean>();
+  for (const { keptReads, typeOf } of [facts, ...facts.bodies.values()])
+    for (const [access, property] of keptReads) {
+      const { kind, nullable } = typeOf(access as Access);
+      const readsNumber = (kind === "number" || kind === "int32") && nullable === "never";
+      isNumber.set(property, readsNumber && isNumber.get(property) !== false);
+    }
   return new Map(
-    [...new Set(read)].flatMap((property, ordinal) => {
+    [...isNumber].flatMap(([property, holdsNumber], ordinal) => {
       const [span] = property.stores;
       const spec = { name: property.key, role: "kept-property", ordinal, span: span! };
-      const home = addGlobal(unitAround(span!, identity), spec, identity, storage);
-      return home ? [[property, home.binding.globalRef] as const] : [];
+      const home = addGlobal(unitAround(span!, identity), spec, identity, storage, holdsNumber ? F64 : irDynamic());
+      return home ? [[property, { global: home.binding.globalRef, isNumber: holdsNumber }] as const] : [];
     }),
   );
 }
@@ -311,6 +318,7 @@ function addGlobal(
   { name: key, role, ordinal, span: { pos, end } }: GlobalSpec,
   identity: Pick<IrPlanningIdentityContext, "unitByUnitId">,
   { startup, globalById }: SealedProgramStorage,
+  type: IrType = irDynamic(),
 ): FunctionValueGlobal | undefined {
   const unit = identity.unitByUnitId.get(unitId);
   const row = startup.findIndex((plan) => plan.sourceId === unit?.sourceId);
@@ -318,7 +326,7 @@ function addGlobal(
   if (!unit || !plan?.executable || !plan.unitId) return undefined;
   const name = `${unit.displayName}.${key}`;
   const bindingId = createIrBindingId({ ownerId: unit.id, domain: "global", role, ordinal });
-  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type: irDynamic(), mutable: true });
+  const home = moduleInitDynamicHome(plan.unitId, unit.sourceId, bindingId, name, { type, mutable: true });
   const binding: IrModuleInitPlan["bindings"][number] = {
     declarationOrdinal: plan.bindings.length,
     names: [name],

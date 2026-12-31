@@ -13,11 +13,12 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import { throwUnlessInstance } from "./present-values.js";
 import type { KeptProperty } from "./kept-properties.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
-import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import { F64, I32, PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -46,9 +47,16 @@ const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, 
 export interface SealedHomes {
   prototype(maker: SealedConstructor): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
-  property(property: KeptProperty): IrGlobalRef | undefined;
-  /** The global of the property that the assignment to `access` gives a value. */
-  stored(access: ts.Node): IrGlobalRef | undefined;
+  property(property: KeptProperty): KeptHome | undefined;
+  /** The home of the property that the assignment to `access` gives a value. */
+  stored(access: ts.Node): KeptHome | undefined;
+}
+
+/** The global of a property that the program uses as a variable. */
+export interface KeptHome {
+  readonly global: IrGlobalRef;
+  /** Whether each read finds a number, so that the global is an f64. A store ran before it, and left the hole there. */
+  readonly isNumber: boolean;
 }
 
 /** The value `home` keeps, which the first use makes. Until then the global is null or undefined. */
@@ -58,14 +66,15 @@ export function kept(
   make: () => IrValueId,
   isThere: (value: IrValueId) => IrValueId = (value) =>
     builder.emitDynEq(value, builder.emitDynUndefined(), { loose: true, negate: true }),
+  type: IrType = irDynamic(),
 ): IrValueId {
-  const value = builder.emitGlobalGet(home, irDynamic());
+  const value = builder.emitGlobalGet(home, type);
   const makeOnce = () => {
     const first = make();
     builder.emitGlobalSet(home, first);
     return first;
   };
-  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, irDynamic());
+  return builder.emitIfElseValue(isThere(value), () => value, makeOnce, type);
 }
 
 /** What an access finds on the instances of one constructor. */
@@ -231,11 +240,20 @@ export class SealedMember implements MemberSite {
 export class KeptMember implements MemberSite {
   constructor(
     private readonly key: string,
-    private readonly home: IrGlobalRef,
+    private readonly home: KeptHome,
   ) {}
 
+  /** What the next read looks up again. */
+  static forget(builder: IrFunctionBuilder, { global, isNumber }: KeptHome): void {
+    builder.emitGlobalSet(global, isNumber ? emitF64Hole(builder) : builder.emitDynUndefined());
+  }
+
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
-    return kept(builder, this.home, () => builder.emitDynMemberGet(receiver, namedKey(builder, this.key)));
+    const { global, isNumber } = this.home;
+    const find = () => builder.emitDynMemberGet(receiver, namedKey(builder, this.key));
+    if (!isNumber) return kept(builder, global, find);
+    const isThere = (value: IrValueId) => builder.emitUnary("i32.eqz", emitF64IsHole(builder, value), I32);
+    return kept(builder, global, () => builder.emitQuietNumber(unboxed(builder, find(), F64)), isThere, F64);
   }
 
   readDynamic = this.read;

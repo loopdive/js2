@@ -19,7 +19,7 @@ import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addend
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedAccess, SealedView } from "./sealed-facts.js";
 import { type SealedInstanceTestLowering, sealedInstanceTestLowering } from "./sealed-instance-tests.js";
-import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
+import { hoistedVarStorage, joinStorage, localStorage, parameterStorage } from "./sealed-locals.js";
 import { kept, KeptMember, type MemberSite, namedKey, type SealedHomes, SealedMember } from "./sealed-members.js";
 import { slotOf, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
@@ -136,6 +136,8 @@ export interface SealedSites {
   changesType(local: ts.VariableDeclaration): boolean;
   /** What the slot of a reassigned local holds, where the facts give all its values one type (`sealed-locals.ts`). */
   localStorage(local: ts.VariableDeclaration | ts.BindingElement): SlotStorage | undefined;
+  /** The same for the value of `? :`, `&&`, `||` or `??`. */
+  joinStorage(expr: ts.Expression): SlotStorage | undefined;
   /** (#9115) The same of a parameter, and of a `var` that the entry of the function binds. */
   parameterStorage(parameter: ts.ParameterDeclaration): SlotStorage | undefined;
   hoistedVarStorage(
@@ -189,7 +191,7 @@ export function sealedSites(
     },
     forget(access, builder) {
       const home = homes.stored(access);
-      if (home) builder.emitGlobalSet(home, builder.emitDynUndefined());
+      if (home) KeptMember.forget(builder, home);
     },
     array(expr, builder, source) {
       const array = arrays.madeAt(expr);
@@ -230,6 +232,7 @@ export function sealedSites(
       return first !== undefined && first !== primitiveOf(facts.typeOfLocal(local));
     },
     localStorage: (local) => localStorage(local, facts, shapes),
+    joinStorage: (expr) => joinStorage(expr, facts, shapes),
     parameterStorage: (parameter) => (arrays.exist ? parameterStorage(parameter, facts, shapes) : undefined),
     hoistedVarStorage: (name, body, place, checker) =>
       arrays.exist ? hoistedVarStorage(name, body, place, checker, facts, shapes) : undefined,
