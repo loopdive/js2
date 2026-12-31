@@ -6,6 +6,7 @@
  * operators reads ToNumber, which a BigInt has none of; `+` and equality already take the carrier there. Any other
  * operator, and any other lane, keeps the refusal (`bigint-operand-refusal.ts`).
  */
+import { isDiscardedValue } from "../analysis/i32-slots.js";
 import { ts } from "../../ts-api.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
@@ -180,7 +181,7 @@ export function lowerBigIntCarryingPrefix(
 
 /**
  * `++` / `--` (`token`) of the carrier `current`, the value of `operand`, where it takes the BigInt route: ToNumeric
- * of it and the stepped value, both carriers. `null` off the route.
+ * of it, if anything uses that, and the stepped value, both carriers. `null` off the route.
  */
 export function lowerBigIntCarryingUpdate(
   cx: BigIntRouteContext,
@@ -191,7 +192,10 @@ export function lowerBigIntCarryingUpdate(
 ): { readonly old: IrValueId; readonly updated: IrValueId; readonly stored: IrValueId } | null {
   const step = UPDATE_OPERATORS[token];
   if (step === undefined || !takesBigIntRoute(cx, token, mayBeBigInt(cx, operand), operand)) return null;
-  const old = unaryNumeric("numeric", current, host);
+  // The step converts by itself. Only `x++` whose value is used needs the converted value before it.
+  const update = operand.parent;
+  const old =
+    ts.isPrefixUnaryExpression(update) || isDiscardedValue(update) ? current : unaryNumeric("numeric", current, host);
   const updated = unaryNumeric(step, old, host);
   return { old, updated, stored: updated };
 }
