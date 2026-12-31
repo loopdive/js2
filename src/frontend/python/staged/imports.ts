@@ -2,7 +2,7 @@
 /** `import` and `from … import`: which module a name means, and what of it the importing code gets. */
 import { refuse } from "../diagnostics.js";
 import type { ImportedNames, Node, StatementOf } from "../syntax.js";
-import { findAttribute, requirePresent } from "./attributes.js";
+import { attributeOrNone, findAttribute, requirePresent } from "./attributes.js";
 import type { Call } from "./builtins.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
@@ -38,7 +38,7 @@ export function runFrom(run: Evaluator, scope: Scope, at: ImportedNames): void {
 
 /** What `module` holds under `name`, or else its module of that name. */
 function partOf(run: Evaluator, module: ModuleObject, name: string, at: Node): Value {
-  const found = module.origin === "absent" ? undefined : findAttribute(run, module, name, at);
+  const found = module.origin === "absent" ? undefined : attributeOrNone(run, module, name, at, findAttribute);
   if (found) requirePresent(run, found, at);
   return (
     found ??
@@ -68,8 +68,7 @@ function absolute(name: string, { packageName }: FileScope, at: Node): string {
   return name === dots ? inside : `${inside}.${name.slice(dots.length)}`;
 }
 
-const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
-  run.heap.set(scope.target(name), name, value);
+const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void => scope.assign(run.heap, name, value);
 
 /** __import__ with an absolute name and an optional star fromlist, as used by encodings. */
 export const importByName: Call = (run, [module], at, keywords) => {

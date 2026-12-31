@@ -67,7 +67,11 @@ export function calculated(
   const isText =
     (typeName(left) === "str" && typeName(right) === "str" && operator === "+") ||
     (operator === "*" && (isRepetition(left, right) || isRepetition(right, left)));
-  if (operator === "+" && left.kind === "str" && right.kind === "str") return str(left.value + right.value);
+  if (operator === "+" && left.kind === "str" && right.kind === "str") {
+    if (/[\ud800-\udbff]$/.test(left.value) && /^[\udc00-\udfff]/.test(right.value))
+      return refuse("adjacent surrogate code points cannot share a UTF-16 pair", at);
+    return str(left.value + right.value);
+  }
   if (operator === "*") {
     const [text, count] = left.kind === "str" ? [left, right] : [right, left];
     if (text.kind === "str" && (count.kind === "int" || count.kind === "bool"))
@@ -100,7 +104,7 @@ export function negated(residual: Residual, value: Scalar, at: Node): Scalar {
 }
 
 const COMPARE: Readonly<
-  Partial<Record<ComparisonOperator, (left: number | string, right: number | string) => boolean>>
+  Partial<Record<ComparisonOperator, (left: number | string | bigint, right: number | string | bigint) => boolean>>
 > = {
   "==": (left, right) => left === right,
   "!=": (left, right) => left !== right,
@@ -119,6 +123,21 @@ export function compared(
 ): Scalar | undefined {
   const compare = COMPARE[operator];
   if (!compare) return undefined;
+  if (left.kind === "wide" || right.kind === "wide") {
+    const numeric = (v: Value) =>
+      v.kind === "wide"
+        ? v.value
+        : v.kind === "int" || v.kind === "bool"
+          ? BigInt(v.value)
+          : v.kind === "float"
+            ? Number.isInteger(v.value)
+              ? BigInt(v.value)
+              : v.value
+            : undefined;
+    const a = numeric(left),
+      b = numeric(right);
+    if (a !== undefined && b !== undefined) return bool(compare(a, b));
+  }
   if (left.kind === "bytes" && right.kind === "bytes") return bool(compare(left.value, right.value));
   const areNumbers = isNumber(left) && isNumber(right);
   if (!areNumbers && !(typeName(left) === "str" && typeName(right) === "str")) return undefined;

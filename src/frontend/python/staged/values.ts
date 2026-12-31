@@ -120,8 +120,8 @@ export class DictCells extends Cells {}
 export class DictObject {
   /** The key that each name in `cells` stands for, if that is not the name itself. */
   readonly keys = new Map<string, Value>();
-  /** A set that has lost an element which is no small number: others can be in another place because of it. */
-  hadLarge = false;
+  /** Deleted keys can have displaced the remaining integer hashes. */
+  deletedKey?: "small" | "other";
   readonly cells: DictCells;
   constructor(
     readonly kind: "dict" | "set" | "frozenset" = "dict",
@@ -129,6 +129,8 @@ export class DictObject {
     private readonly ofInstance?: DictCells,
     /** Of an `OrderedDict`, which can have attributes. */
     readonly attributes?: Cells,
+    /** The mutable default_factory descriptor of collections.defaultdict. */
+    readonly factory?: Cells,
   ) {
     this.cells = ofInstance ?? new DictCells();
   }
@@ -161,6 +163,8 @@ export class IteratorObject {
     readonly places?: Places,
     /** The same values at once, for a function that needs them all. */
     readonly all?: (at: Node) => ListObject,
+    /** A sequence iterator keeps the sequence until it first reports exhaustion. */
+    readonly retained?: () => Value | undefined,
   ) {}
 }
 
@@ -192,9 +196,24 @@ export class ClassObject {
   /** The names with an annotation in the class itself. */
   readonly annotated: string[] = [];
   /** Direct descendants, in definition order. */
+  annotationScope?: Scope;
   readonly subclasses = new Cells();
+  /** Physical member names stay fixed if a class later rebinds __slots__. */
+  slots?: ReadonlySet<string>;
+  get variableBase(): ClassObject | undefined {
+    return this.order.find((base) => base.builtin && ["int", "bytes", "tuple"].includes(base.name));
+  }
+  private hasStorage(name: "__dict__" | "__weakref__"): boolean {
+    return this.order.some((cls) => (cls.slots ? cls.slots.has(name) : !!cls.definition));
+  }
   get hasDict(): boolean {
-    return !this.cells.has("__slots__") || this.bases.some((base) => base.hasDict);
+    return this.hasStorage("__dict__");
+  }
+  get hasWeakRef(): boolean {
+    return this.hasStorage("__weakref__") && !this.variableBase;
+  }
+  hasSlot(name: string): boolean {
+    return this.order.some((cls) => cls.slots?.has(name));
   }
   /** Its instances are compared and joined by their attributes, which never change. */
   isValue: boolean;
@@ -254,12 +273,35 @@ export class Instance {
   readonly cells = new DictCells();
   /** `__dict__`, which is the attributes themselves. */
   readonly dict = new DictObject("dict", this.cells);
+  slotValues?: Cells;
+  container?: ListObject | DictObject;
   constructor(
     readonly type: ClassObject,
     readonly tupleValue?: Tuple,
     /** Descriptor subclasses keep their wrapped functions outside __dict__. */
     readonly descriptorSlots?: Cells,
+    readonly scalarValue?: PythonComplex | Exclude<Constant, { kind: "bool" }> | ReturnType<typeof bytes>,
   ) {}
+  get complexValue() {
+    return this.scalarValue && isComplex(this.scalarValue) ? this.scalarValue : undefined;
+  }
+  get sequenceValue() {
+    const v = this.scalarValue;
+    return v?.kind === "str" || v?.kind === "bytes" ? v : undefined;
+  }
+  get strValue() {
+    return this.scalarValue?.kind === "str" ? this.scalarValue : undefined;
+  }
+}
+
+export class Slot extends Instance {
+  constructor(
+    type: ClassObject,
+    readonly owner: ClassObject,
+    readonly member: string,
+  ) {
+    super(type);
+  }
 }
 
 interface BodyFacts {
@@ -272,28 +314,112 @@ interface BodyFacts {
 /** By the body, which many functions can have in common: one that another function defines is new in each call. */
 const bodyFacts = new WeakMap<readonly Statement[], BodyFacts>();
 
+export interface CodeObject {
+  readonly futureFlags: number;
+  readonly sourceMode?: "exec" | "eval" | "single";
+  readonly fileName?: string;
+  readonly kind: "code";
+  readonly name: string;
+  readonly qualifiedName: string;
+  readonly definition: FunctionDefinition | Node;
+  readonly parameters: readonly Parameter[];
+  readonly body: readonly Statement[];
+  readonly free: readonly string[];
+}
+
+export interface ClosureCell {
+  readonly kind: "cell";
+  readonly bindings: Cells;
+  readonly key: string;
+}
+
 export class FunctionObject {
   readonly kind = "function";
   /** The class it is a method of. */
   owner: ClassObject | undefined;
-  /** The attributes that the program gave it. */
-  readonly cells = new Cells();
+  /** Special attributes are descriptors, separate from the user dictionary. */
+  readonly properties = new Cells();
+  private original?: DictObject;
+  get dict(): DictObject {
+    return (this.properties.get("__dict__") as DictObject | undefined) ?? (this.original ??= new DictObject());
+  }
+  get cells(): Cells {
+    return this.dict.cells;
+  }
+
+  private initialDefaults?: Value;
+  get positionalDefaults(): Value {
+    const changed = this.properties.get("__defaults__");
+    if (changed) return changed;
+    if (!this.initialDefaults) {
+      const items = this.parameters.flatMap((p) =>
+        p.only !== "keyword" && p.standard ? [this.originalDefaults.get(p.name)!] : [],
+      );
+      this.initialDefaults = items.length ? tuple(items) : NONE;
+    }
+    return this.initialDefaults;
+  }
+
+  private initialKeywords?: Value;
+  get keywordDefaults(): Value {
+    const changed = this.properties.get("__kwdefaults__");
+    if (changed) return changed;
+    if (!this.initialKeywords) {
+      const dict = new DictObject();
+      for (const p of this.parameters) {
+        if (p.only === "keyword" && p.standard) dict.cells.set(p.name, this.originalDefaults.get(p.name)!);
+      }
+      this.initialKeywords = dict.cells.size ? dict : NONE;
+    }
+    return this.initialKeywords;
+  }
+
+  /** Rebinding a code object keeps the function's defaults, matched to the new parameter list. */
+  defaultsFor(parameters = this.parameters): ReadonlyMap<string, Value> {
+    if (
+      parameters === this.parameters &&
+      !this.initialKeywords &&
+      !this.properties.has("__defaults__") &&
+      !this.properties.has("__kwdefaults__")
+    )
+      return this.originalDefaults;
+    const positional = this.positionalDefaults;
+    const keywords = this.keywordDefaults;
+    const items = positional.kind === "tuple" ? positional.items : [];
+    const result = new Map<string, Value>();
+    let index = items.length;
+    for (let i = parameters.length - 1; i >= 0; i--) {
+      const p = parameters[i]!;
+      if (p.rest) continue;
+      const value =
+        p.only === "keyword" ? (keywords.kind === "dict" ? keywords.cells.get(p.name) : undefined) : items[--index];
+      if (value) result.set(p.name, value);
+    }
+    return result;
+  }
+
   constructor(
     readonly name: string,
     readonly parameters: readonly Parameter[],
-    readonly defaults: ReadonlyMap<string, Value>,
+    private readonly originalDefaults: ReadonlyMap<string, Value>,
     readonly body: readonly Statement[],
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
     readonly qualifiedName: string,
   ) {}
 
+  get isAsync(): boolean {
+    return "isAsync" in this.definition && this.definition.isAsync === true;
+  }
   /** What only a function that runs needs to know. */
   get facts(): BodyFacts {
     const { body } = this;
     let facts = bodyFacts.get(body);
     if (!facts) {
-      facts = { locals: localNames(body), isGenerator: expressionsIn(body, "yield").length > 0 };
+      facts = {
+        locals: new Set([...localNames(body), ...this.parameters.map((p) => p.name)]),
+        isGenerator: expressionsIn(body, "yield").length > 0,
+      };
       bodyFacts.set(body, facts);
     }
     return facts;
@@ -321,7 +447,8 @@ export interface Descriptor {
   /** Of a property that an assignment can change. */
   readonly setter?: Value;
   readonly deleter?: Value;
-  readonly doc?: Value;
+  readonly metadata?: Cells;
+  readonly getterDoc?: boolean;
 }
 
 export interface Arguments {
@@ -340,6 +467,10 @@ export interface Builtin {
 
 export class ModuleObject {
   readonly kind = "module";
+  private namespace?: DictObject;
+  get dict(): DictObject {
+    return (this.namespace ??= new DictObject("dict", this.cells));
+  }
   constructor(
     readonly name: string,
     readonly cells: Cells,
@@ -349,15 +480,55 @@ export class ModuleObject {
   ) {}
 }
 
-/** What stands only for a type: `Any`, `list[int]`, `int | None`. */
+export interface GenericAlias {
+  readonly kind: "generic";
+  readonly origin: Value;
+  readonly args: readonly Value[];
+  readonly unpacked: boolean;
+}
 export interface AnnotationValue {
   readonly kind: "annotation";
+  readonly variable?: "TypeVar" | "TypeVarTuple" | "ParamSpec";
+  readonly declared?: boolean;
+  readonly constraints?: boolean;
+  readonly covariant?: Value;
+  readonly contravariant?: Value;
+  readonly alias?: { readonly params: Tuple; readonly module: Value; readonly value: () => Value };
+  readonly bound?: () => Value;
+  readonly defaultType?: () => Value;
   readonly name: string;
   /** Of a union, as `isinstance` takes it. */
   readonly union?: readonly Value[];
 }
 
+export interface Complex {
+  readonly kind: "complex";
+  readonly real: number;
+  readonly imag: number;
+}
+
+export const complex = (real: number, imag: number): Complex => ({ kind: "complex", real, imag });
+
+export interface LaterComplex {
+  readonly kind: "later complex";
+  readonly real: Scalar;
+  readonly imag: Scalar;
+}
+export type PythonComplex = Complex | LaterComplex;
+export const isComplex = (value: Value): value is PythonComplex =>
+  value.kind === "complex" || value.kind === "later complex";
+export const component = (z: PythonComplex, part: "real" | "imag"): Scalar =>
+  z.kind === "complex" ? float(z[part]) : z[part];
+
+export interface SplitInteger {
+  readonly kind: "split integer";
+  readonly hi: Scalar;
+  readonly lo: Scalar;
+}
 export type Value =
+  | SplitInteger
+  | PythonComplex
+  | { readonly kind: "wide"; readonly value: bigint }
   | ByteArray
   | MemoryView
   | { readonly kind: "bytes"; readonly value: string }
@@ -372,16 +543,17 @@ export type Value =
   | View
   | ClassObject
   | Instance
+  | CodeObject
+  | ClosureCell
   | FunctionObject
   | Method
   | Descriptor
   | Builtin
   | ModuleObject
   | Super
+  | GenericAlias
   | AnnotationValue
   | { readonly kind: "NotImplementedType" }
-  /** An exception's traceback can be passed through a handler. Frame inspection is unsupported. */
-  | { readonly kind: "traceback" }
   | { readonly kind: "ellipsis" };
 
 export const NONE: None = { kind: "none" };
@@ -397,7 +569,8 @@ export function byteUnit(value: number | boolean, noun: "byte" | "bytes", at: No
 }
 
 export const bytes = (value: string): Extract<Value, { kind: "bytes" }> => ({ kind: "bytes", value });
-export const str = (value: string): Constant => ({ kind: "str", value });
+const EMPTY_STRING: Constant = { kind: "str", value: "" };
+export const str = (value: string): Constant => (value === "" ? EMPTY_STRING : { kind: "str", value });
 
 const SCALARS: ReadonlySet<string> = new Set(["int", "float", "bool", "str"]);
 
@@ -407,6 +580,11 @@ export const isScalar = (value: Value): value is Scalar => isConstant(value) || 
 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
+  if (value.kind === "generic") return "GenericAlias";
+  if (value.kind === "annotation")
+    return value.variable ?? (value.alias ? "TypeAliasType" : value.union ? "Union" : "annotation");
+  if (value.kind === "later complex") return "complex";
+  if (value.kind === "wide" || value.kind === "split integer") return "int";
   if (value.kind === "descriptor") return value.role;
   if (value.kind === "dynamic") return value.type;
   if (value.kind === "instance") {
@@ -415,6 +593,7 @@ export function typeName(value: Value): string {
     return module?.kind === "str" ? `${module.value}.${type.name}` : type.name;
   }
   if (value.kind === "iterator" || value.kind === "view") return value.name;
+  if (value.kind === "dict" && value.factory) return "defaultdict";
   if (value.kind === "dict" && value.attributes) return "OrderedDict";
   return value.kind === "none" ? "NoneType" : value.kind;
 }
@@ -423,7 +602,7 @@ export const isSet = (value: Value): value is DictObject & { kind: "set" | "froz
   value.kind === "set" || value.kind === "frozenset";
 
 const TYPES: ReadonlySet<string> = new Set(
-  "NoneType bool bytearray bytes memoryview classmethod dict float frozenset int list property range set slice staticmethod str tuple type".split(
+  "TypeVar TypeVarTuple ParamSpec TypeAliasType Union GenericAlias NoneType cell code defaultdict OrderedDict function method builtin_function_or_method NotImplementedType ellipsis bool bytearray bytes memoryview classmethod complex dict float frozenset int list property range set slice staticmethod str tuple type".split(
     " ",
   ),
 );
@@ -439,6 +618,7 @@ export const isNumber = (value: Value): value is Scalar =>
 export function isSame(left: Value | LaterList, right: Value | LaterList): boolean {
   if (left === right) return true;
   if (left.kind !== right.kind) return false;
+  if (left.kind === "wide" && right.kind === "wide") return left.value === right.value;
   if (left.kind === "later list") return left.name === (right as LaterList).name;
   if (isConstant(left)) return Object.is(left.value, (right as Constant).value);
   if (left.kind === "none" || left.kind === "ellipsis") return true;

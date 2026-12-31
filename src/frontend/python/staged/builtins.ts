@@ -1,46 +1,58 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's built-in functions and the modules of its library that evaluated programs use. */
+import { descriptor } from "./descriptors.js";
+import { classFromNamespace } from "./classes.js";
 import { refuse } from "../diagnostics.js";
 import { bufferConstructor, isBuffer, snapshot, VIEW_CONSTRUCTOR } from "./buffers.js";
+import { numericHash } from "./number-hash.js";
+import { complexAbs } from "./complex-arithmetic.js";
+import { constructComplex } from "./complex.js";
 import { conversion } from "./number-conversions.js";
 import type { Node } from "../syntax.js";
 import {
+  pythonType,
   attributeOf,
   attributeIfAny,
+  attributeOrNone,
   deleteAttribute,
   isInstanceOf,
   isSubclassOf,
   setAttribute,
 } from "./attributes.js";
+import { functionDirectory } from "./function-attributes.js";
+import { compileBuiltin } from "./compile.js";
 import { chosen } from "./branches.js";
 import { type NumberConstant, summed } from "./arithmetic.js";
-import { Ended, raise, Raised } from "./errors.js";
+import { raise } from "./errors.js";
 import { type Evaluator, positional } from "./evaluator.js";
 import { dictOf, enter, enterAll } from "./dicts.js";
 import { importByName } from "./imports.js";
 import { descriptorOf } from "./descriptors.js";
 import { indexOf } from "./items.js";
-import { counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
+import { machineOf } from "./suspension.js";
+import { suspensionDirectory } from "./function-attributes.js";
+import { anext, asyncIterator } from "./resumable.js";
+import { bufferIterator, counting, gathered, iteratorOf, iterValue, nextValue, valuesOf } from "./iteration.js";
 import { comparison, isKnownTrue, lengthOf, operated, truth } from "./operators.js";
 import { commonType, isSequence, itemsOf, knownItems, reducedLater, type Sequence } from "./lists.js";
 import { calledLater } from "./scalars.js";
 import { checkArguments, type Signature, takes } from "./signatures.js";
 import { hasKeyFunction, keyBy, sorted } from "./sorting.js";
-import { fixed, formatted, reprOf, textOf } from "./text.js";
+import { fixed } from "./numeric-text.js";
+import { asciiOf, formatted, reprOf, textOf } from "./text.js";
 import {
   type Arguments,
   bool,
   type Builtin,
-  type Descriptor,
   DictObject,
   float,
   int,
   isConstant,
+  isComplex,
   isNumber,
   isScalar,
   isSet,
-  isType,
-  type IteratorObject,
+  IteratorObject,
   ListObject,
   NONE,
   type Scalar,
@@ -127,16 +139,6 @@ const rounded: Call = (run, [value, digits], at) => {
 const hasLaterFloat = (values: Sequence): boolean =>
   commonType(knownItems(values)!) === "float" && knownItems(values)!.some(({ kind }) => kind === "dynamic");
 
-const descriptor = (role: Descriptor["role"]): Signature<Call> =>
-  takes(role === "property" ? [0, 4] : 1, (_, [callee = NONE, setter, deleter, doc]) => ({
-    kind: "descriptor",
-    role,
-    callee,
-    setter,
-    deleter,
-    doc,
-  }));
-
 const quantified = (stopsAt: boolean): Signature<Call> =>
   takes(1, (run, [values], at) => {
     const iterator = iteratorOf(run, values!, at);
@@ -222,14 +224,56 @@ const setConstructor = (kind: "set" | "frozenset"): Signature<Call> =>
     return set;
   });
 
+function radixText(base: number, prefix: string): Signature<Call> {
+  return takes(1, (run, [arg], at) => {
+    const value = indexOf(run, arg!, at);
+    if (value.kind === "dynamic") return refuse("base conversion needs a known integer", at);
+    if (value.kind !== "wide" && value.kind !== "bool" && value.kind !== "int")
+      return raise("TypeError", `'${typeName(value)}' object cannot be interpreted as an integer`, at);
+    const n = BigInt(value.value);
+    return str(n < 0n ? "-" + prefix + (-n).toString(base) : prefix + n.toString(base));
+  });
+}
+
+/** Like PyFile_WriteObject, look up write for each part. Conversion and
+ * writes can both have side effects or raise after partial output. */
+function printTo(
+  run: Evaluator,
+  file: Value,
+  args: readonly Value[],
+  at: Node,
+  keywords: Arguments["keywords"],
+): Value {
+  const option = (key: string, fallback: string) => {
+    const value = keywords.get(key);
+    if (!value || value.kind === "none") return str(fallback);
+    if (typeName(value) !== "str")
+      return raise("TypeError", `${key} must be None or a string, not ${typeName(value)}`, at);
+    return value;
+  };
+  const flush = isKnownTrue(run, keywords.get("flush") ?? NONE, at);
+  const sep = option("sep", " "),
+    end = option("end", "\n");
+  const write = (value: Value) => run.call(attributeOf(run, file, "write", at), positional(textOf(run, value, at)), at);
+  for (const [index, value] of args.entries()) {
+    if (index) write(sep);
+    write(value);
+  }
+  write(end);
+  if (flush) run.call(attributeOf(run, file, "flush", at), positional(), at);
+  return NONE;
+}
+
 const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   print: takes(
     [0, Infinity],
     (run, args, at, keywords) => {
+      const file = keywords.get("file");
+      if (file && file.kind !== "none") return printTo(run, file, args, at, keywords);
       const { residual, live } = run;
       const written = args.map((value) => textOf(run, value, at));
       const options = [...keywords].flatMap(([key, value]) => {
-        if (key === "flush" || (value.kind === "none" && key !== "file")) return [];
+        if (key === "flush" || value.kind === "none") return [];
         if ((key !== "sep" && key !== "end") || !isScalar(value))
           return refuse(`print with '${key}' is not supported`, at);
         return [{ name: key, value }];
@@ -279,9 +323,7 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   chr: takes(1, (_, [value], at) =>
     value?.kind === "int"
       ? value.value >= 0 && value.value < 0x110000
-        ? value.value >= 0xd800 && value.value < 0xe000
-          ? refuse("half of a character is not supported", at)
-          : str(String.fromCodePoint(value.value))
+        ? str(String.fromCodePoint(value.value))
         : raise("ValueError", "chr() arg not in range(0x110000)", at)
       : refuse("only a number known at compile time is supported here", at),
   ),
@@ -291,13 +333,29 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       raise("TypeError", `ord() expected a character, but string of length ${letters.length} found`, at);
     return int(letters[0]!.codePointAt(0)!);
   }),
+  ascii: takes(1, (run, [value], at) => asciiOf(run, value!, at)),
   repr: takes(1, (run, [value], at) => reprOf(run, value!, at)),
+  bin: radixText(2, "0b"),
+  oct: radixText(8, "0o"),
+  hex: radixText(16, "0x"),
   int: conversion("int"),
+  complex: takes([0, Infinity], constructComplex, "**"),
+  pow: takes([2, 3], (run, [a, b, m], at) => {
+    if (m && m.kind !== "none") {
+      if ((a && isComplex(a)) || (b && isComplex(b))) return raise("ValueError", "complex modulo", at);
+      return refuse("modular exponentiation is not supported", at);
+    }
+    return operated(run, "**", a!, b!, at);
+  }),
   float: conversion("float"),
   bool: takes([0, 1], (run, [value = NONE], at) => truth(run, value, at)),
   abs: takes(
     1,
     orMethod("abs", (run, [value], at) => {
+      if (value?.kind === "none") return raise("TypeError", "bad operand type for abs(): 'NoneType'", at);
+      if (value?.kind === "instance" && value.complexValue) return complexAbs(run, value.complexValue, at);
+      if (value && isComplex(value)) return complexAbs(run, value, at);
+      if (value?.kind === "wide") return value.value < 0n ? { kind: "wide", value: -value.value } : value;
       const given = number("abs()", value, at);
       const isFloat = typeName(given) === "float";
       if (isConstant(given)) return (isFloat ? float : int)(Math.abs(Number(given.value)));
@@ -316,7 +374,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
         return reducedLater(run, "sum", values, at);
       const all = [start ?? keywords.get("start") ?? int(0), ...itemsOf(values, at)];
       if (all[0]!.kind === "str") raise("TypeError", "sum() can't sum strings [use ''.join(seq) instead]", at);
-      if (all.every((value) => isNumber(value) && isConstant(value))) return summed(all as NumberConstant[], at);
+      if (all.some((value) => value.kind === "float") && all.every((value) => isNumber(value) && isConstant(value)))
+        return summed(all as NumberConstant[], at);
       if (all.some((value) => typeName(value) === "float"))
         refuse("sum() of floats known only at run time is not supported", at);
       return all.reduce((total, value) => operated(run, "+", total, value, at));
@@ -331,6 +390,8 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     return new ListObject(values ? run.iterate(values, at) : []);
   }),
   tuple: takes([0, 1], (run, [values], at) => tuple(values ? run.iterate(values, at) : [])),
+  aiter: takes(1, (run, [value], at) => asyncIterator(run, value!, at)),
+  anext: takes([1, 2], (run, [value, otherwise], at) => anext(run, value!, otherwise, at)),
   iter: takes(1, (run, [values], at) => iterValue(run, values!, at)),
   next: takes([1, 2], (run, [iterator, otherwise], at) => nextValue(run, iterator!, at, otherwise)),
   __import__: takes(1, importByName, "fromlist", "level"),
@@ -341,12 +402,15 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
     "reverse",
   ),
   reversed: takes(1, (run, [values], at) => {
+    const custom = run.special(values!, "__reversed__", [], at);
+    if (custom) return custom;
+    if (isBuffer(values!)) return bufferIterator(run, values, at, true);
     if (!isSequence(values!) && values!.kind !== "range")
       return refuse(`reversed() of a ${typeName(values!)} is not supported`, at);
     // The items at that time, which a loop can have changed.
     const itemsAt = (node: Node) => (isSequence(values!) ? itemsOf(values, node) : run.iterate(values!, node));
     const { length } = itemsAt(at);
-    return counting(run, "reversed", (index, node) => itemsAt(node)[length - 1 - index]);
+    return counting(run, "reversed", (index, node) => itemsAt(node)[length - 1 - index], undefined, values);
   }),
   enumerate: takes(
     [1, 2],
@@ -375,6 +439,17 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       overAll(run, "zip", args, at, tuple, isKnownTrue(run, keywords.get("strict") ?? bool(false), at)),
     "strict",
   ),
+  filter: takes(2, (run, [predicate, source], at) => {
+    const iterator = iteratorOf(run, source!, at);
+    const next = (node: Node): Value | undefined => {
+      for (const value of valuesOf(iterator, node)) {
+        const result = predicate!.kind === "none" ? value : run.call(predicate!, positional(value), node);
+        if (isKnownTrue(run, result, node)) return value;
+      }
+      return undefined;
+    };
+    return new IteratorObject("filter", next, undefined, undefined, () => tuple([predicate!, iterator]));
+  }),
   map: takes([2, Infinity], (run, [callee, ...args], at) =>
     overAll(run, "map", args, at, (values, node) => run.call(callee!, positional(...values), node)),
   ),
@@ -390,7 +465,9 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   ),
   set: setConstructor("set"),
   frozenset: setConstructor("frozenset"),
-  slice: takes([1, 3], (_, args) => {
+  slice: takes([0, Infinity], (_, args, at) => {
+    if (!args.length) return raise("TypeError", "slice expected at least 1 argument, got 0", at);
+    if (args.length > 3) return raise("TypeError", `slice expected at most 3 arguments, got ${args.length}`, at);
     const [start = NONE, stop = NONE, step = NONE] = args.length === 1 ? [NONE, args[0]!] : args;
     return { kind: "slice", start, stop, step };
   }),
@@ -416,17 +493,82 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
       descriptorOf(value)?.role === "staticmethod" ||
         (value?.kind === "instance"
           ? value.type.find("__call__") !== undefined
-          : ["function", "method", "builtin", "class"].includes(value!.kind)),
+          : ["function", "method", "builtin", "class", "generic"].includes(value!.kind)),
     ),
   ),
-  type: takes(1, (run, [value], at) =>
-    value?.kind === "instance"
-      ? value.type
-      : value?.kind === "class" && value.metaclass
-        ? value.metaclass
-        : (run.builtins.get(
-            value!.kind === "class" || (value!.kind === "builtin" && isType(value!)) ? "type" : typeName(value!),
-          ) ?? refuse(`type() of a ${typeName(value!)} is not supported`, at)),
+  compile: compileBuiltin,
+  locals: takes(0, (_, __, at) => refuse("locals requires the calling scope", at)),
+  globals: takes(0, (_, __, at) => refuse("globals requires the calling scope", at)),
+  eval: takes(1, (_, [code], at) =>
+    code?.kind === "code" && code.free.length
+      ? raise("TypeError", "code object passed to eval() may not contain free variables", at)
+      : refuse("eval requires the calling scope", at),
+  ),
+  exec: takes([1, 3], (_, [code], at) =>
+    code?.kind === "code" && code.free.length
+      ? raise("TypeError", `code object requires a closure of exactly length ${code.free.length}`, at)
+      : refuse("exec requires supported code and a calling scope", at),
+  ),
+  vars: takes(1, (run, [value], at) => {
+    const attr = attributeIfAny(run, value!, "__dict__", at);
+    return attr ?? raise("TypeError", "vars() argument must have __dict__ attribute", at);
+  }),
+  hash: takes(1, (run, [value], at) => numericHash(run, value!, at)),
+  dir: takes([0, 1], (run, [value], at) => {
+    if (value && machineOf(value)) return suspensionDirectory(typeName(value));
+    if (value?.kind === "function" || value?.kind === "method") return functionDirectory(value, at);
+    if (value?.kind === "module" && value.origin === "program") {
+      const hook = value.cells.get("__dir__");
+      if (hook) return run.call(run.builtins.get("sorted")!, positional(run.call(hook, positional(), at)), at);
+      return new ListObject([...value.cells.keys()].sort().map(str));
+    }
+    if (value?.kind === "class" && value.definition && !value.metaclass?.find("__dir__")) {
+      const names = new Set([
+        "__class__",
+        "__delattr__",
+        "__dir__",
+        "__doc__",
+        "__eq__",
+        "__format__",
+        "__ge__",
+        "__getattribute__",
+        "__getstate__",
+        "__gt__",
+        "__hash__",
+        "__init__",
+        "__init_subclass__",
+        "__le__",
+        "__lt__",
+        "__ne__",
+        "__new__",
+        "__reduce__",
+        "__reduce_ex__",
+        "__repr__",
+        "__setattr__",
+        "__sizeof__",
+        "__str__",
+        "__subclasshook__",
+        "__firstlineno__",
+        "__static_attributes__",
+      ]);
+      if (value.hasDict) names.add("__dict__");
+      if (value.hasWeakRef) names.add("__weakref__");
+      for (const cls of value.order) for (const key of cls.cells.keys()) names.add(key);
+      return new ListObject([...names].sort().map(str));
+    }
+    return refuse("dir requires a known scope or complete module", at);
+  }),
+  id: takes(1, (run, [value], at) => run.identities.id(value!, at)),
+  type: takes(
+    [0, Infinity],
+    (run, values, at, keywords) => {
+      if (values.length === 3) return classFromNamespace(run, [run.builtins.get("type")!, ...values], at, keywords);
+      if (values.length === 1 && keywords.size) return raise("TypeError", "type() takes no keyword arguments", at);
+      if (values.length !== 1) return raise("TypeError", "type() takes 1 or 3 arguments", at);
+      const value = values[0]!;
+      return pythonType(run, value) ?? refuse(`type() of a ${typeName(value)} is not supported`, at);
+    },
+    "**",
   ),
   NoneType: takes(0, () => NONE),
   bytes: bufferConstructor(false),
@@ -441,19 +583,17 @@ const BUILTINS: Readonly<Record<string, Signature<Call>>> = {
   classmethod: descriptor("classmethod"),
   staticmethod: descriptor("staticmethod"),
   round: takes([1, 2], orMethod("round", rounded), "ndigits"),
-  super: takes(0, (_, __, at) => refuse("super() is only supported in a method", at)),
+  super: takes([0, 2], (_, [owner, self], at) => {
+    if (!owner) return refuse("super() is only supported in a method", at);
+    if (!self) return refuse("unbound super is not supported", at);
+    if (owner.kind !== "class")
+      return raise("TypeError", "super() argument 1 must be a type, not " + typeName(owner), at);
+    const type = self.kind === "instance" ? self.type : self.kind === "class" ? self : undefined;
+    if (!type?.order.includes(owner) && !type?.metaclass?.order.includes(owner))
+      return raise("TypeError", "super(type, obj): obj must be an instance or subtype of type", at);
+    return { kind: "super", self, owner };
+  }),
 };
-
-/** An `AttributeError` that the program raises for the name means that there is none. */
-function attributeOrNone(run: Evaluator, object: Value, attribute: string, at: Node): Value | undefined {
-  try {
-    return attributeIfAny(run, object, attribute, at);
-  } catch (error) {
-    if (error instanceof Raised && error.exception === "AttributeError") return undefined;
-    if (error instanceof Ended) refuse("an exception with a text known only at run time is not supported here", at);
-    throw error;
-  }
-}
 
 export const bind = (run: () => Evaluator, calls: Readonly<Record<string, Signature<Call>>>): [string, Value][] =>
   Object.entries(calls).map(([name, signature]) => {

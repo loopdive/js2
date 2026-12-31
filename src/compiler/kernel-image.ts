@@ -21,10 +21,14 @@ export interface CompletedModule {
 
 /** `program` with the image. */
 export function withKernelImage(program: WasmModule, image: KernelImage): CompletedModule {
-  const { compiled, compiledStubs } = image;
+  const { compiled } = image;
   const module = withMemoryAndHosts(program, image);
-  if (compiledStubs.length === 0) return { module };
-  const codes = joinFunctions(module, compiled, compiledStubs, { pointer: STACK_POINTER, size: STACK_SIZE });
+  if (compiled.length === 0) return { module };
+  const codes = new Map<number, Uint8Array>();
+  for (const { functions, stubs } of compiled) {
+    const linked = joinFunctions(module, functions, stubs, { pointer: STACK_POINTER, size: STACK_SIZE });
+    for (const [index, code] of linked) codes.set(index, code);
+  }
   return { module, emit: () => ({ binary: withCode(emitBinary(module), codes) }) };
 }
 
@@ -33,7 +37,11 @@ export const binaryOf = ({ module, emit }: CompletedModule): Uint8Array => emit?
 function withMemoryAndHosts(program: WasmModule, { hosts, segments, memorySize }: KernelImage): WasmModule {
   const module = openModule(program);
   // The backend for linear memory has placed its objects behind the kernels' part.
-  module.memories = module.memories.map((memory) => ({ ...memory, min: Math.max(memory.min, pagesOf(memorySize)) }));
+  const min = pagesOf(memorySize);
+  module.memories =
+    !module.memories.length && segments.length
+      ? [{ min }]
+      : module.memories.map((memory) => ({ ...memory, min: Math.max(memory.min, min) }));
   module.dataSegments = [...module.dataSegments, ...segments];
   if (hosts.length === 0) return module;
   module.platformCapabilityImportProvenance = new Map([

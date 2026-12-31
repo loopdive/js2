@@ -167,7 +167,9 @@ export class PythonModule {
     this.isPlain = !hasAnnotation(statements);
     this.isRewritten = isOwnCode(name) && !name.startsWith("<");
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
-    this.defersAnnotations = statements.some(({ kind }) => kind === "future");
+    this.defersAnnotations = statements.some(
+      (s) => s.kind === "future" && s.names.some((n) => n.name === "annotations"),
+    );
     this.assigned = new Set(assignedNames(statements).locals);
     // `except` has to know what is derived from an exception.
     this.imports.forEach((each) => storage.library(each));
