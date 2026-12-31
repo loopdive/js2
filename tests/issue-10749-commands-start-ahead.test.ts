@@ -62,6 +62,17 @@ describe("#10749 commands that start ahead", () => {
     expect(err).toContain("TypeError: no");
   });
 
+  it("asks for the time origin only when it is read", async () => {
+    const files = {
+      "./library.js": `${LIBRARY} export const origin = () => performance.timeOrigin;`,
+      "./main.js": `import { origin } from "./library.js";
+        console.log(origin() > 1.7e12, origin() === origin());`,
+    };
+    expect((await runBoth(files)).out).toBe("true true\n");
+    // A text that the library's module makes.
+    expect(Buffer.from((await command(files)).binary).includes(Buffer.from("v5997", "utf16le"))).toBe(true);
+  });
+
   it("leaves random numbers to the host", async () => {
     const files = {
       "./library.js": LIBRARY,

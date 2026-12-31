@@ -5,6 +5,6 @@ export const TIMERS =
 export const PERFORMANCE =
   "globalThis.performance = {\n    now() {\n        return __js2wasm_agent_time();\n    },\n};\n";
 export const TIME_ORIGIN =
-  'Object.defineProperty(performance, "timeOrigin", {\n    value: Date.now() - performance.now(),\n    enumerable: true,\n    configurable: true,\n});\n';
+  'let origin;\nObject.defineProperty(performance, "timeOrigin", {\n    get: () => (origin ??= Date.now() - performance.now()),\n    enumerable: true,\n    configurable: true,\n});\n';
 export const MICROTASKS =
   'const settled = Promise.resolve();\nconst { then } = Promise.prototype;\nconst { apply } = Reflect;\nglobalThis.queueMicrotask = function queueMicrotask(callback) {\n    if (typeof callback !== "function")\n        throw new TypeError(\'The "callback" argument must be of type function.\');\n    apply(then, settled, [\n        () => {\n            callback();\n        },\n    ]);\n};\n';

@@ -53,3 +53,8 @@ no program changes. `tsc` gives the same output and files as in Node.
 - Node's own modules ask the host while they load, for the arguments and `performance.timeOrigin`. A module behind them
   does not run while compiling, so a program has to import its preparation first.
 - `process.cwd()` is `/` in a native program, so `tsc` takes the directory from `PWD`.
+
+### Programs that only name the clock
+
+`performance.timeOrigin` asked the host for the date when its library loaded, in front of the program's own modules. TypeScript
+names it for `--extendedDiagnostics`, so nothing of `tsc` ran ahead (12-31). It is an accessor now and asks at the first read.
