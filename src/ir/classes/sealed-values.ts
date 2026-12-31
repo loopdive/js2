@@ -14,6 +14,7 @@ import { irDynamic, irTypeIsBoolean, type IrClassShape, type IrType } from "../c
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitF64Hole, emitF64IsHole } from "../numeric/f64-undefined-marker.js";
 import {
+  BOOLEAN,
   CARRIER,
   F64,
   type HiddenStorage,
@@ -21,7 +22,9 @@ import {
   type OptionalNumberStorage,
   PROTOTYPE_SLOT,
   type ReferenceStorage,
+  referenceTo,
   type SlotStorage,
+  type StructShape,
 } from "./sealed-shapes.js";
 
 /** What a site's value is outside its slot: the slot's own type, a number for an int32, or the dynamic value. */
@@ -307,6 +310,27 @@ export function nullishTest(builder: IrFunctionBuilder, value: IrValueId): IrVal
   return content === undefined ? knownNullish(builder, value) : emitF64IsHole(builder, content);
 }
 
+/** Whether the value is `which` alone (`=== undefined`), where that shows without its dynamic value. */
+export function absenceTest(
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  which: "null" | "undefined",
+): IrValueId | undefined {
+  const never = () => builder.emitConst({ kind: "bool", value: false }, BOOLEAN);
+  const number = optionalNumber(builder, value);
+  if (number !== undefined)
+    return (nullableNumbers.get(builder, value) === undefined) === (which === "undefined")
+      ? emitF64IsHole(builder, number)
+      : never();
+  const known = referenceOf(builder, value);
+  if (!known || known.storage.absent === "never") return undefined;
+  const { content, storage } = known;
+  const isNull = builder.emitRefIsNull(content);
+  if (storage.absent !== "both") return storage.absent === which ? isNull : never();
+  if (which === "null") return isNull;
+  return builder.emitIfElseValue(isNull, never, () => isUndefinedInstance(builder, content, storage), I32);
+}
+
 /** Whether the value is null or undefined, where it is known as a reference. */
 export function knownNullish(builder: IrFunctionBuilder, value: IrValueId): IrValueId | undefined {
   const known = referenceOf(builder, value);
@@ -377,6 +401,12 @@ export function isInstance(builder: IrFunctionBuilder, value: IrValueId, shape: 
 /** `value` as the instance that a test has shown it to be. */
 export const instanceOf = (builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId =>
   builder.emitFrameHeld(referenceOf(builder, value)?.content ?? value, { kind: "class", shape });
+
+/** `value`, which a test has shown to be an instance of `target`, as a reference that later accesses know. */
+export function shownInstance(builder: IrFunctionBuilder, value: IrValueId, target: StructShape): IrValueId {
+  const storage = referenceTo(target.shape.classId, () => target, "never");
+  return fromContent(builder, builder.emitFrameHeld(value, storage.type), storage);
+}
 
 /** `value`, which the facts say is an instance of `shape`. Where it is none, the program ends here. */
 export function provenInstance(builder: IrFunctionBuilder, value: IrValueId, shape: IrClassShape): IrValueId {

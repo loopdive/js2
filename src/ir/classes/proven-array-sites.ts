@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9115, #9151) The accesses of proven arrays and the calls of their methods, site by site (`proven-array-forms.ts`). */
+import { holdsNumber } from "../analysis/object-flow/sealed-layouts.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { irDynamic } from "../core/types.js";
 import { ts } from "../../ts-api.js";
@@ -9,7 +10,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { isSearching, isVisiting } from "../analysis/object-flow/array-methods.js";
 import { i32LiteralValue } from "../analysis/i32-slots.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { throwIfNullish } from "./present-values.js";
+import { throwUnlessInstance } from "./present-values.js";
 import { visitArray } from "./proven-array-callbacks.js";
 import { concatArrays, sliceArray } from "./proven-array-copies.js";
 import { arrayElements } from "./proven-array-elements.js";
@@ -36,8 +37,8 @@ export function readStringChoice(
   if (!ts.isArrayLiteralExpression(expression) || !arrays.accesses.has(access) || !arrays.madeAt(expression)) return;
   const { elements } = expression;
   if (!elements.length || elements.length > 4 || !elements.every(ts.isStringLiteralLike) || forcesMiss()) return;
-  const { kind, nullable } = facts.typeOf(argumentExpression);
-  if ((kind !== "number" && kind !== "int32") || nullable !== "never") return;
+  const type = facts.typeOf(argumentExpression);
+  if (type.nullable !== "never" || !holdsNumber(type)) return;
   const index = numberOf(builder, source.value(argumentExpression), false);
   const select = (i: number): IrValueId =>
     i === elements.length
@@ -75,7 +76,9 @@ export class ProvenArrayMember implements MemberSite {
 
   /** The array, once `generic`, which throws for null and undefined, has seen those. */
   #arrayAt = (builder: IrFunctionBuilder, receiver: IrValueId, generic: () => void): IrValueId =>
-    this.array.mayBeNullish ? throwIfNullish(builder, receiver, generic) : receiver;
+    this.array.mayBeNullish
+      ? throwUnlessInstance(builder, receiver, this.shapes.arrayOf(this.array), generic)
+      : receiver;
 
   /** Null stays what it is, and does not become 0. */
   #genericKey(builder: IrFunctionBuilder, key: IrValueId | undefined): IrValueId {
@@ -129,7 +132,8 @@ export function lowerArrayCall(
 ): IrValueId | undefined {
   const known = arrays.calls.get(call);
   if (!known) return undefined;
-  const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
+  const access = call.expression as ts.PropertyAccessExpression;
+  const receiver = receiverOf(access, known, shapes.arrayOf(known), builder, source);
   const { method } = known;
   if (isVisiting(method)) return visitArray(call, method, builder, receiver, known, shapes, source);
   if (isSearching(method)) return searchArray(call, method, builder, receiver, known, shapes, source);
