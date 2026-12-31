@@ -7,7 +7,8 @@ import { evaluateStartup } from "../src/backend/wasmgc/startup/evaluated-startup
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
 import { packModule, unpackModule } from "../src/wasm/physical/packed-code.js";
-import type { StartModule } from "../src/wasm/physical/started-module.js";
+import type { ModuleStart } from "../src/wasm/physical/started-module.js";
+import { RUNS_NOW } from "./helpers/neutral-programs.js";
 
 /** Its start makes one record with a 7, which `run` reads. */
 const PROGRAM: WasmModule = {
@@ -53,21 +54,7 @@ const PROGRAM: WasmModule = {
 };
 
 /** Starts a module that may take `steps` steps. */
-const startWith =
-  (steps: bigint): StartModule =>
-  (module) => {
-    const globals = module.globals.map((global) =>
-      global.name === "steps" ? { ...global, init: [{ op: "i64.const" as const, value: steps }] } : global,
-    );
-    const binary = emitBinary({ ...createEmptyModule(), ...module, globals });
-    try {
-      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource));
-      return { exports, size: binary.length };
-    } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError) return undefined;
-      throw error;
-    }
-  };
+const startWith = (steps: bigint): ModuleStart => ({ ...RUNS_NOW, steps });
 
 it("reads the objects of a start that took all its steps", () => {
   const program = packModule(PROGRAM, false);
