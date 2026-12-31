@@ -286,7 +286,20 @@ export function instructionReader(payload: Uint8Array, visit: InstructionVisitor
     for (const shape of operands ?? []) operand(shape);
     return op;
   };
-  return { r, out, index, valType, instruction };
+  const skipLocals = () => {
+    for (let groups = r.u32(); groups > 0; groups--) {
+      r.u32();
+      valType();
+    }
+  };
+  return { r, out, index, valType, instruction, skipLocals };
+}
+
+/** A single function body without its size, positioned at the first instruction. */
+export function functionReader(body: Uint8Array) {
+  const reader = instructionReader(body, undefined, false);
+  reader.skipLocals();
+  return reader;
 }
 
 /** Visit the instructions of the initial values of a global section payload; `fn` is the global's place in it. */
@@ -303,15 +316,12 @@ export function visitGlobalValues(payload: Uint8Array, visit: InstructionVisitor
 
 /** Decode every index immediate of a code section payload, in order. */
 export function codeImmediates(payload: Uint8Array, visit?: InstructionVisitor, collect = true): CodeImmediate[] {
-  const { r, out, valType, instruction } = instructionReader(payload, visit, collect);
+  const { r, out, skipLocals, instruction } = instructionReader(payload, visit, collect);
   const count = r.u32();
   for (let f = 0; f < count; f++) {
     const size = r.u32();
     const end = r.pos + size;
-    for (let groups = r.u32(); groups > 0; groups--) {
-      r.u32();
-      valType();
-    }
+    skipLocals();
     while (r.pos < end) instruction(f);
     if (r.pos !== end) throw new Error(`function ${f} body overran its size`);
   }

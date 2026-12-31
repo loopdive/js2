@@ -400,7 +400,7 @@ function definedProgram(files: IrPathProgram["files"], define: CompileOptions["d
   const defined = Object.entries(files).map(
     ([file, original]): FileOrigin => ({
       file,
-      edited: define && !isPythonFile(file) ? defineText(original, define) : undefined,
+      edited: define && !isPythonFile(file) ? defineText(file, original, define) : undefined,
     }),
   );
   return {

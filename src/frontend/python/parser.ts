@@ -558,8 +558,16 @@ class StatementParser extends PatternParser {
     if (this.accept("None")) return { kind: "none", position };
     const name = this.name();
     if (!this.accept("[")) return { kind: "name", name, position };
-    if (name === "tuple")
-      return { kind: "tuple", elements: this.listUntil("]", () => this.typedAnnotation()), position };
+    if (name === "tuple") {
+      const elements: Annotation[] = [];
+      let isLong = false;
+      this.eachUntil("]", () => {
+        if (isLong) refuse("nothing can stand behind '...' here", this.token);
+        isLong = elements.length === 1 && this.accept("...");
+        if (!isLong) elements.push(this.typedAnnotation());
+      });
+      return { kind: "tuple", elements, isLong, position };
+    }
     const element = this.typedAnnotation();
     if (name === "dict") {
       this.expect(",");

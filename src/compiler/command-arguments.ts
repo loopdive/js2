@@ -6,7 +6,7 @@ import { readFunctionNames } from "../emit/name-section.js";
 import { OP, SECTION } from "../emit/opcodes.js";
 import type { WasmSection } from "../emit/wasm-sections.js";
 import { MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
-import { codeImmediates, instructionReader, Reader } from "../wasm/code-immediates.js";
+import { codeImmediates, functionReader, Reader } from "../wasm/code-immediates.js";
 
 /** Consider startup arguments and numeric bounds in lifted closures. A name is a hint, never a proof of semantics. */
 function candidates(names: Uint8Array, imports: number) {
@@ -67,11 +67,7 @@ function lift(
   startup: boolean,
   hints: readonly BranchHint[],
 ) {
-  const { r, valType, instruction } = instructionReader(body, undefined, false);
-  for (let groups = r.u32(); groups; groups--) {
-    r.u32();
-    valType();
-  }
+  const { r, instruction } = functionReader(body);
   let out: WasmEncoder | undefined;
   let start = 0;
   let branch = 0;

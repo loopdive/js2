@@ -15,7 +15,7 @@
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { conversionsFrom, savedConversions, type Conversion } from "../analysis/counter-conversions.js";
 import { instructionsOf } from "../analysis/loop-constants.js";
-import { CopyBudget, valuesReadOutside, sizeOf } from "../analysis/loop-copies.js";
+import { CopyBudget, valuesReadOutside, labelsSetIn, sizeOf } from "../analysis/loop-copies.js";
 import { outlives, slotsWrittenIn } from "../analysis/loop-slots.js";
 import { isIrLoop, slotSsaOf, type IrLoop, type SlotSsa, unguarded } from "../analysis/slot-ssa.js";
 import { stringFillOf } from "../analysis/string-fill.js";
@@ -26,7 +26,6 @@ import {
   type UnprovenBounds,
 } from "../analysis/unproven-bounds.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
-import { labelOf } from "../core/labels.js";
 import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrLabelId, type IrValueId } from "../core/nodes.js";
 import { usersIn } from "../packed/reading.js";
 import { areFinite, areWhole, areWords, fitsString, type EmitCheck } from "./bound-checks.js";
@@ -216,7 +215,7 @@ class LoopChoice {
       return undefined;
     const conversions = conversionsFrom(unproven.counters.keys(), [...contents.inside]);
     if (conversions.length === 0) return undefined;
-    const labels = labelsIn(contents);
+    const labels = labelsSetIn(contents.inside);
     // A handler or a `finally` runs before the copy could hand a variable of its own on.
     const keepsShared = isInTry || leavesThroughFinally(contents, labels);
     return { loop, unproven, conversions, labels, isInTry, variables: this.variablesOf(contents, keepsShared) };
@@ -237,10 +236,4 @@ function leavesThroughFinally({ inside }: LoopContents, labels: ReadonlySet<IrLa
   return [...inside].some(
     (instr) => instr.kind === "try" && instr.finallyBody !== undefined && [...instructionsOf(instr)].some(isWayOut),
   );
-}
-
-/** The labels that a loop sets. */
-function labelsIn({ inside }: LoopContents): ReadonlySet<IrLabelId> {
-  const setting = [...inside].filter(({ kind }) => kind !== "br.label");
-  return new Set(setting.flatMap((instr) => labelOf(instr) ?? []));
 }

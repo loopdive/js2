@@ -57,10 +57,12 @@ export function accessesOf({ outer, inner, counter, innerCounter, written, facts
   const allocationOf = (vec: IrValueId): IrValueId | undefined => {
     const def = defs.get(vec);
     if ((def && allocatesArray(def)) || facts.passes?.arrays.has(vec)) return vec;
+    if (outer.isChecked && !(def && inside.has(def))) return vec;
     const seen = ssa.reaching.get(vec);
     return seen?.kind === "write" ? allocationOf(seen.write.value) : undefined;
   };
-  const formOf = affineForms(facts, termOf);
+  const isSteady = (term: AffineTerm): boolean => term !== counter.header && term !== innerCounter?.header;
+  const formOf = affineForms(facts, termOf, isSteady);
   const accesses: VecAccess[] = [];
   for (const instr of [...outer.cond, ...outer.body]) {
     const inInner = instr === inner;

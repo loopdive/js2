@@ -271,6 +271,8 @@
         "src/ir/analysis/integer-polynomial.ts",
         "src/ir/analysis/number-functions.ts",
         "src/ir/analysis/divisible-loop.ts",
+        "src/ir/analysis/element-tests.ts",
+        "src/ir/analysis/loop-conditions.ts",
         "src/ir/analysis/dynamic-operations.ts",
         "src/ir/analysis/number-loops.ts",
         "src/ir/analysis/steady-array-reads.ts",
