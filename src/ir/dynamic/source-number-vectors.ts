@@ -116,13 +116,15 @@ export interface NumberVectorProgram
     Pick<NumberSources, "carries" | "otherWrites">,
     Omit<ModuleVariables, "ranges">,
     Pick<NumberConsumption, "convertsArguments">,
-    Pick<NumberBufferProgram, "structMemory"> {
+    Pick<NumberBufferProgram, "structMemory" | "isDeadCode"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
   /** The functions all of whose calls the source spells. */
   readonly calls: () => CallsInSight;
   /** The fixpoint `carries` is answered by. */
   readonly solved: FixpointQuestions;
+  /** The checker's type or dead code says that the key names no member that leads to a prototype. */
+  readonly isHarmlessKey: (key: ts.Expression) => boolean;
   /** A `var` that may be read before its declaration stores into it. */
   readonly isHoisted: (declaration: ts.VariableDeclaration) => boolean;
 }
@@ -211,7 +213,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const isInitializedLocal = initializedLocals(isHoisted);
   /** The question of `proven-types.ts` with what is known by now of hoisting and of the order modules run in. */
   const keepsInitializer = (variable: ts.VariableDeclaration): boolean =>
-    (isInitializedLocal(variable) || program.isInitializedInModule(variable)) &&
+    (isInitializedLocal(variable) || program.isInitializedAtTop(variable)) &&
     otherWrites(variable.name as ts.Identifier)?.length === 0;
   const ranges = { oracle, keepsInitializer };
   const { mayBeMissing, mayBeNaN } = missingNumbers({
@@ -253,14 +255,14 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return place !== undefined && isVector(place.receiver);
   };
   const sources = { oracle, carries, otherWrites, isInitializedLocal, solved };
-  const { isTypedNumber, isNumber, onlyHoldsNumbers } = provenNumbers({
+  const { isNumber, onlyHoldsNumbers } = provenNumbers({
     ...sources,
     readsNumber: (read) => readsNumber(read),
   });
   const { isNumber: isNumberOrMissing } = provenNumbers({ ...sources, readsNumber: (read) => readsArrayNumber(read) });
   const mayInheritElements = solved(
     (files: readonly ts.SourceFile[]) =>
-      !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
+      !prototypesArePristine("Array", files, (key) => program.isHarmlessKey(key) || isNumberOrMissing(key)),
   );
   const variables = { ...program, ranges };
   const bufferIn = moduleNumberBuffers(variables);
@@ -283,6 +285,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isNumber,
     isNumberOrMissing,
     isReadAsNumber: (element) => isConsumedAsNumber(element),
+    isDeadCode: program.isDeadCode,
     structMemory: program.structMemory,
     otherWrites,
     mayBeMissing,

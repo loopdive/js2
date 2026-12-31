@@ -10,6 +10,8 @@ import type { AbstractObject } from "./objects.js";
 export interface RealmNeeds {
   /** (#9943) Whether nothing ever runs this function, so that its body needs no code. */
   readonly neverRuns: (fn: ts.Node) => boolean;
+  /** (#10730) Whether `node` stands in the body of such a function. The flow has no types there. */
+  readonly isDeadCode: (node: ts.Node) => boolean;
   /** An unspelled key is read from the Object constructor or the global object. */
   readonly computedObjectStatic: boolean;
   /** {@link mayBeIterator}. */
@@ -19,12 +21,22 @@ export interface RealmNeeds {
 }
 
 /** `sourceFiles` can hold a library that the analysis has not seen, of which it answers what costs more. */
-export const realmNeeds = (known: KnownTypes, sourceFiles: readonly ts.SourceFile[]): RealmNeeds => ({
-  neverRuns: (fn) => known.covers(fn) && !known.flow.functions.isEverReached(fn),
-  computedObjectStatic: known.flow.builtIns.isFoundUnspelled("Object.keys"),
-  mayBeIterator: mayBeIterator(known),
-  mayInheritFromFunction: () => !sourceFiles.every(known.covers) || mayInheritFromFunction(known),
-});
+export const realmNeeds = (known: KnownTypes, sourceFiles: readonly ts.SourceFile[]): RealmNeeds => {
+  const neverRuns = (fn: ts.Node): boolean => known.covers(fn) && !known.flow.functions.isEverReached(fn);
+  const isDeadBody = (node: ts.Node): boolean =>
+    node.parent &&
+    api.isFunctionLike(node.parent) &&
+    "body" in node.parent &&
+    node.parent.body === node &&
+    neverRuns(node.parent);
+  return {
+    neverRuns,
+    isDeadCode: (node) => api.findAncestor(node, isDeadBody) !== undefined,
+    computedObjectStatic: known.flow.builtIns.isFoundUnspelled("Object.keys"),
+    mayBeIterator: mayBeIterator(known),
+    mayInheritFromFunction: () => !sourceFiles.every(known.covers) || mayInheritFromFunction(known),
+  };
+};
 
 /** Whether a type that is no primitive one is such an object, or one that is only known by a name. */
 const mayBe =
