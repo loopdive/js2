@@ -7,7 +7,10 @@ import type { NumberBufferElement } from "../../core/number-buffers.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
 
-/** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
+/**
+ * `number`: the elements are numbers, and undefined. `int32`: (#9480) in a fixed array they are nothing else. (#10720) In a
+ * growing one most of them are, by the operations that give them, and the others have a place of their own.
+ */
 export type ElementKind = "int32" | "number" | "value";
 
 /**
@@ -15,8 +18,8 @@ export type ElementKind = "int32" | "number" | "value";
  * console prints it, which tells undefined from a hole, and undefined is stored in it.
  */
 export type ListKind =
-  | { readonly form: "fixed"; readonly elements: ElementKind }
-  | { readonly form: "growing" | "dense"; readonly elements: Exclude<ElementKind, "int32"> };
+  | { readonly form: "fixed" | "growing"; readonly elements: ElementKind }
+  | { readonly form: "dense"; readonly elements: Exclude<ElementKind, "int32"> };
 
 /** (#10028) `typed`: a typed array, whose length never changes. */
 export type ArrayKind = ListKind | { readonly form: "typed"; readonly elements: NumberBufferElement };
@@ -70,5 +73,7 @@ export function kindOfAll(
   const held = new Set(decided.map((array) => kinds.get(array)!.elements));
   if (held.size === 0) return { elements: "value", form };
   if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
-  return form === "fixed" && held.size === 1 ? kinds.get(decided[0]!) : { elements: "number", form };
+  return held.has("int32") && held.size === 1 && form !== "dense"
+    ? { elements: "int32", form }
+    : { elements: "number", form };
 }
