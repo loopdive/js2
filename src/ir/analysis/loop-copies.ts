@@ -15,6 +15,7 @@ import {
 } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
 import type { IrType } from "../core/types.js";
+import { readingOf, usersIn } from "../packed/reading.js";
 import type { IrLoop } from "./slot-ssa.js";
 
 /** The instructions of the loops that a pass may put into one function a second time, or do anything else with. */
@@ -38,6 +39,24 @@ export function sizeOf(root: IrInstr): number {
   let size = 0;
   forEachInstrDeep(root, () => size++);
   return size;
+}
+
+/**
+ * The values from `inside` a loop that code outside of it uses. The condition of a loop runs in any case, so code behind it
+ * may read what that computed, but not when the loop no longer runs each time. What is `moved` leaves the loop.
+ */
+export function valuesReadOutside(
+  fn: IrFunction,
+  inside: ReadonlySet<IrInstr>,
+  moved: ReadonlySet<IrInstr> = new Set(),
+): readonly IrValueId[] {
+  const { users, isPassedOn } = usersIn(fn);
+  const { sources } = readingOf(fn);
+  const isRead = (value: IrValueId): boolean =>
+    isPassedOn[value] === 1 || [...users.of(value)].some((user) => !inside.has(sources[user]!));
+  return [...inside].flatMap((instr) =>
+    instr.result !== null && !moved.has(instr) && isRead(instr.result) ? [instr.result] : [],
+  );
 }
 
 /** Adds a slot like the one at `index` to `slots`. */
