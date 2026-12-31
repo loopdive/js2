@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// js2 has the names of TLS, for the programs that load them beside HTTP, and no TLS.
-module.exports.HAVE_SSL_TRACE = false;
-absent(module.exports, ["TLSWrap", "wrap"]);
+const { library } = requireBuiltin;
+const classOrRefusal = library.internalBinding("tls/class-or-refusal");
+const TLSWrap = classOrRefusal("tls/wrap", () => library.internalBinding("tls/wrap").TLSWrap);
+
+module.exports = {
+  TLSWrap,
+  wrap: (below, context, isServer, isBelowBusy) => new TLSWrap(below, context, isServer, isBelowBusy),
+  HAVE_SSL_TRACE: false,
+};

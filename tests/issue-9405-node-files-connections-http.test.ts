@@ -394,6 +394,11 @@ describe("#9405 HTTP/1", () => {
     parser.initialize(REQUEST, {});
     parser.maxHeaderPairs = 4;
     expect(parser.execute(Buffer.from(`${GET}${lines}\r\n`)).code).toBe("HPE_HEADER_OVERFLOW");
+    // Of an answer, Node's own file for clients counts them.
+    const answer = Buffer.from(`HTTP/1.1 200 OK\r\ncontent-length: 0\r\n${lines}\r\n`);
+    parser.initialize(RESPONSE, {});
+    parser.maxHeaderPairs = 4;
+    expect(parser.execute(answer)).toBe(answer.length);
   });
 
   it("(#10683) calls the program with the stores of the request, whoever holds the connection", () => {
