@@ -95,11 +95,8 @@ function objectStaticUse(
     !sources.some((file) => anyNode(file, (node) => computedReadKey(node) !== undefined))
   )
     return "absent";
-  const audit = new Audit(assumptions.guardsKeys);
-  if (!knownTypesInTime(entry, checker, { ...assumptions, audit })) return "unknown";
-  return audit.findings.some((f) => f.kind === "change" || f.kind === "code" || f.kind === "pass")
-    ? "unknown"
-    : "stable";
+  const audit = new Audit(assumptions.guardsKeys, undefined, ["change", "code", "pass"]);
+  return knownTypesInTime(entry, checker, { ...assumptions, audit }) ? "stable" : "unknown";
 }
 
 /** The analysis itself, which goes on where layouts turn out to be impossible, as the texts need its end. */

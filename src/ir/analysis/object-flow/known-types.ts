@@ -110,6 +110,7 @@ export function knownTypesWhile(
   const { mostCalls = Number.POSITIVE_INFINITY } = assumptions;
   const run = (goesOn: () => IsUseful, runsDynamicCode: boolean, followsKeys = true): KnownTypes | undefined => {
     const limit = new CallLimit(mostCalls, followsKeys);
+    if (audit) audit.limit = limit;
     const found = knownTypesOf(goesOn(), source, checker, {
       ...assumptions,
       isScript,
