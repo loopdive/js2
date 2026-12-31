@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Dictionaries: what their types are and how they are made. What they do is Python code (`dictionary-code.ts`). */
+import { plainOrNone } from "./mixed-members.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import type { IrType } from "../../ir/core/types.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
@@ -15,7 +16,7 @@ import { isInstance } from "./classes.js";
 import { type InstanceValue, readField } from "./instances.js";
 import { isOptionalValue, mapped, type OptionalValue } from "./optionals.js";
 import { hashOfInteger } from "./objects/integers.js";
-import { eachArm, heldBy, isUnionValue } from "./unions.js";
+import { eachArm, heldBy, isUnionValue, sought } from "./unions.js";
 import type { CollectionType } from "./collection-type.js";
 import type { Node } from "./syntax.js";
 import { elementsOf, isTupleValue, newTuple, type TupleType, type TupleValue } from "./tuples.js";
@@ -213,8 +214,12 @@ const SHOWING: Readonly<Record<DictName, string>> = {
 };
 
 /** `dict[key]` */
-export const itemOf = (body: PythonBody, dict: DictValue, key: PythonValue, at: Node): PythonValue =>
-  askDict(body, READING[dict.type.name], [dict, keyFor(body, dict, key, at)], at);
+export function itemOf(body: PythonBody, dict: DictValue, given: PythonValue, at: Node): PythonValue {
+  const { name } = dict.type;
+  // A missing key becomes one of the `defaultdict`.
+  const key = name === "defaultdict" ? given : sought(body, dict.type.keyType, given);
+  return askDict(body, READING[name], [dict, keyFor(body, dict, key, at)], at);
+}
 
 export const textOfDict = (body: PythonBody, dict: DictValue, at: Node): PythonValue =>
   askDict(body, SHOWING[dict.type.name], [dict], at);
@@ -261,7 +266,8 @@ export const hashOfOptional = (
   );
 
 /** Equal values have the same one, also those of two types. */
-export function hashOf(body: PythonBody, key: PythonValue, at: Node): PythonValue {
+export function hashOf(body: PythonBody, given: PythonValue, at: Node): PythonValue {
+  const key = plainOrNone(body, given);
   if (isTupleValue(key)) {
     const element = elementsOf(body, key);
     const hashes = key.type.elements.map((_, index) => hashOf(body, element(index), at));

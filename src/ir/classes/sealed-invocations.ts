@@ -18,7 +18,7 @@ import { functionAround } from "./general-uses.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
-import { type Access, isAccess } from "./sealed-places.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 
 /** The function that the instances of some of the receivers run. */
 export interface SealedTarget {

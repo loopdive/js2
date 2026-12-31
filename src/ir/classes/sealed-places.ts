@@ -3,12 +3,8 @@
 import type { ts } from "../../ts-api.js";
 import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { type Access, isAccess } from "../analysis/object-flow/source-index.js";
 import { functionAround } from "./general-uses.js";
-
-export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-
-export const isAccess = (node: ts.Node): node is Access =>
-  api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node);
 
 export interface Places {
   readonly accesses: readonly Access[];

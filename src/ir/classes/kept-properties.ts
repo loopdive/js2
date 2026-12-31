@@ -10,7 +10,7 @@ import { type AbstractObject, oneObject } from "../analysis/object-flow/objects.
 import { isAssignmentPatternPart, isPlainAssignment } from "../bindings/assignment-patterns.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { spelledKey } from "./general-uses.js";
-import type { Access } from "./sealed-places.js";
+import type { Access } from "../analysis/object-flow/source-index.js";
 
 export interface KeptProperty {
   readonly key: string;

@@ -42,7 +42,7 @@ export function callDictMethod(
   return callGeneric(body, generic, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return dict;
     const what = `the argument of ${name}()`;
-    if (arg === key) return body.partOf(arg, type, 0, what);
+    if (arg === key) return body.partOf(arg, type, 0, what, name !== "setdefault");
     return name === "setdefault" ? body.partOf(arg, type, 1, what) : body.value(arg, type.value);
   });
 }
