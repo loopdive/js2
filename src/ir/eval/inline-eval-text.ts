@@ -22,15 +22,8 @@ import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript, letsOfScripts } from "./further-script.js";
 import { bodyWithExpected, fitsProgram, whereExpected } from "./expected-texts.js";
-import {
-  ABORT,
-  abortsAtBuiltIn,
-  asksForBuiltInEval,
-  BUILT_IN_EVAL,
-  BUILT_IN_EVAL_CAPTURE,
-  callReplacement,
-  guardedEvalCall,
-} from "./guarded-eval-call.js";
+import { asksForBuiltInEval, BUILT_IN_EVAL, BUILT_IN_EVAL_CAPTURE } from "./captured-eval.js";
+import { ABORT, abortsAtBuiltIn, callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { INVALID_TEXT, thrownSyntaxError } from "./invalid-text.js";
 import { inlinedText, type TextKind } from "./inlined-text.js";
 import {

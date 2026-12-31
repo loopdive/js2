@@ -2,17 +2,17 @@
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
  * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also
- * a function that the program keeps at one place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), and
- * both through `call`, or `apply` with the caller's own arguments.
+ * a function that the program keeps at one place for good (`Vector.prototype.add(a, b)`, or (#9609) `check(node)`), from
+ * the start or (#10736) once the program stores it, and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { objectsOf, present } from "../analysis/object-flow/known.js";
-import type { AbstractObject } from "../analysis/object-flow/objects.js";
+import { type AbstractObject, oneObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { steadyObject } from "../analysis/object-flow/steady.js";
+import { silentValue } from "../analysis/object-flow/steady.js";
 import { functionAround } from "./general-uses.js";
 import type { Callables, SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
@@ -27,7 +27,7 @@ export interface SealedTarget {
 
 /**
  * When the call finds no method and throws: never, or on the receivers that are in none of the targets, or (#9454) also
- * on the others, until the program has stored the method. Only the value that the access finds tells the last.
+ * on the others, until the program has stored the method. Only the value that the call finds tells the last.
  */
 export type MethodAbsence = "never" | "on others" | "until stored";
 
@@ -38,8 +38,10 @@ export interface SealedCall {
    */
   readonly targets: readonly SealedTarget[];
   readonly lacksMethod: MethodAbsence;
-  /** The access of the method on its receiver, or undefined where the one target is there without looking. */
+  /** The access of the method on its receiver, or undefined where the one target is found without a receiver. */
   readonly access: Access | undefined;
+  /** (#10736) Where the program stores the one target, if that has no receiver and the call can come before the store. */
+  readonly place?: ts.Expression;
   readonly mayBeNullish: boolean;
   /**
    * What the function gets as `this`: undefined where it does not look at it and nothing needs it evaluated, "own" for
@@ -148,19 +150,29 @@ export function sealedInvocations(
   };
 
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
-    const fn = steadyObject(callee, known);
+    const value = silentValue(callee, known);
+    const fn = value && oneObject(present(value));
     const callable = fn && functionOf({ types: new Set([fn]) }) && callables.of(fn);
     if (!callable) return undefined;
+    const isStoredLater = !oneObject(value);
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
     return {
       targets: [{ receivers: [], callable }],
-      lacksMethod: "never",
+      lacksMethod: isStoredLater ? "until stored" : "never",
       access: undefined,
+      place: isStoredLater ? callee : undefined,
       mayBeNullish: false,
       self: isNeeded ? self : undefined,
       args,
     };
+  };
+
+  const methodCall = ({ callee, self, args }: Form): SealedCall | undefined => {
+    if (!isAccess(callee) || callee.questionDotToken) return undefined;
+    const access = accessAt(callee);
+    const run = access && targetsOf(access);
+    return run && { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
 
   const callAt = (call: ts.CallExpression): SealedCall | undefined => {
@@ -168,16 +180,10 @@ export function sealedInvocations(
     if (call.expression.kind === api.SyntaxKind.SuperKeyword) return superCall(call);
     const form = formOf(call);
     if (!form) return undefined;
-    const { callee, self, args, isPlain } = form;
-    if (!isPlain && api.isOptionalChain(call.expression)) return undefined;
-    if (!isAccess(callee)) return steadyCall(form);
-    if (callee.questionDotToken) return undefined;
-    const access = accessAt(callee);
-    const run = access && targetsOf(access);
-    if (!run) return steadyCall(form);
+    if (!form.isPlain && api.isOptionalChain(call.expression)) return undefined;
+    const found = methodCall(form) ?? steadyCall(form);
     // `undefined.call(…)` throws before it evaluates its arguments.
-    if (!isPlain && run.lacksMethod !== "never") return undefined;
-    return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
+    return form.isPlain || found?.lacksMethod === "never" ? found : undefined;
   };
   const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
     const instances = objectsOf(known.expression(operand)).filter(
