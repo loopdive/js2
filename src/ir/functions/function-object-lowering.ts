@@ -13,6 +13,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   NATIVE_REALM_CATALOG,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { holdsPrivateState } from "../analysis/object-flow/instance-state.js";
 import { asksOnlyTruth } from "../analysis/condition-position.js";
 import { borrowedMethodCandidate } from "../analysis/borrowed-methods.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
@@ -619,12 +620,7 @@ export function dynamicStoreOperand(
   );
 }
 
-/**
- * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
- * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
- * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. (#8337) With a spread argument, the
- * Prepared lane constructs over the collected Array (`dynamic-reflect.ts`) and the ordinary pipeline refuses.
- */
+/** Evaluate the callee and arguments in order. A spread constructs over the collected array (#8337). */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
   const sealed = cx.sealedSites?.construction(expr);
   if (sealed) return constructSealed(expr, sealed, cx);
@@ -634,7 +630,9 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
   const args = expr.arguments ?? [];
   if (!hasSpreadArgument(expr)) {
     const values = args.map(lower);
-    const made = lowerRegExpFactory(expr, cx, callee, values) ?? cx.builder.emitDynConstruct(callee, values);
+    const made =
+      lowerRegExpFactory(expr, cx, callee, values) ??
+      cx.builder.emitDynConstruct(callee, values, holdsPrivateState(expr));
     if (cx.makesTemporary(expr)) cx.builder.emitObjectTemporary(made);
     return made;
   }

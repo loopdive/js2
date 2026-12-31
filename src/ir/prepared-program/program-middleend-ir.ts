@@ -237,7 +237,13 @@ function specializeFunctions(functions: IrFunction[], pipeline: Pipeline) {
   const truthTells = !functions.some(makesUndefinedEmulation);
   if (nativeNumbers && limits.guessesParameters && truthTells) {
     const tidy = (made: readonly IrFunction[]) => passes.withKnownNumbers(made, unboxesBooleans);
-    const guessed = guessParameters(functions, tidy, allowsDirectSpecialization(pipeline), allocations);
+    const guessed = guessParameters(
+      functions,
+      tidy,
+      allowsDirectSpecialization(pipeline),
+      allocations,
+      pipeline.standalone ? passes.validate : undefined,
+    );
     replaceFunctions(functions, guessed.functions);
     for (const unit of guessed.derivedUnits) derived.add(unit);
     return { truthTells, directStringIdentities: guessed.directStringIdentities };

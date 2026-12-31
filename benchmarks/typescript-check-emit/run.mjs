@@ -165,6 +165,38 @@ export function requireMatchingBuilds(builds) {
   }
 }
 
+// --compile alone bundles a runtime. Bun 1.5's AOT compiler reports a
+// 128-bit build ID and embeds the same bytes in the emitted executable.
+export function bunAotCommand(output) {
+  return ["build", "--compile", "--aot", caller, "--outfile", output];
+}
+
+export function bunBuildId(log, binary) {
+  const ids = [...log.matchAll(/^[ \t]*build id[ \t]+([a-f0-9]{32})[ \t]*$/gm)];
+  assert.equal(ids.length, 1, "expected one Bun AOT build ID");
+  const id = ids[0][1];
+  assert(binary.includes(Buffer.from(id, "hex")), "Bun AOT build ID missing from executable");
+  return id;
+}
+
+export function buildBunAot(dir) {
+  const query = "console.log(JSON.stringify({version:Bun.version,revision:Bun.revision,compiler:process.execPath}))";
+  const tool = JSON.parse(execFileSync("bun", ["-e", query]));
+  assert.match(tool.version, /^\d+\.\d+\.\d+/);
+  assert.match(tool.revision, /^[a-f0-9]{40}$/);
+  const compilerSha256 = hash("sha256", readFileSync(tool.compiler));
+  const output = join(dir, "bun-aot");
+  const argv = bunAotCommand(output);
+  const start = performance.now();
+  const log = execFileSync(tool.compiler, argv, { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+  const bunBuildMs = performance.now() - start;
+  const binary = readFileSync(output);
+  const buildId = bunBuildId(log, binary);
+  assert.equal(hash("sha256", readFileSync(tool.compiler)), compilerSha256, "Bun compiler changed during build");
+  const bun = { "bun-aot": { bytes: binary.length, sha256: hash("sha256", binary) } };
+  return { bun, bunBuildMs, bunVersion: tool.version, bunAot: { ...tool, compilerSha256, argv, buildId } };
+}
+
 function compare(dir, folders) {
   const { text } = reference();
   const sources = fingerprints(here, inputs);
@@ -177,13 +209,10 @@ function compare(dir, folders) {
   });
   requireMatchingBuilds(builds);
   mkdirSync(dir);
-  const bun = join(dir, "bun-aot");
-  const start = performance.now();
-  execFileSync("bun", ["build", "--compile", caller, "--outfile", bun]);
-  const bunBuildMs = performance.now() - start;
+  const referenceBuild = buildBunAot(dir);
   const commands = new Map([
     ["Node", [process.execPath, caller]],
-    ["Bun", [bun]],
+    ["Bun", [join(dir, "bun-aot")]],
   ]);
   folders.forEach((folder, i) => {
     for (const name of ["plain", "trained"]) commands.set(i + "-" + name, [join(folder, name)]);
@@ -193,18 +222,19 @@ function compare(dir, folders) {
   for (let i = 0; i < keys.length * 2; i++) {
     const group = {};
     for (const key of order(keys, i)) group[key] = sample(commands.get(key), key !== "Node" && key !== "Bun", text);
+    assert.equal(group.Node.version, process.version, "unexpected Node runtime");
+    assert.equal(group.Bun.version, referenceBuild.bunVersion, "unexpected Bun runtime");
     writeFileSync(join(dir, "groups.jsonl"), JSON.stringify(group) + "\n", { flag: "a" });
     groups.push(group);
   }
   assert.deepEqual(fingerprints(here, inputs), sources);
+  assert.deepEqual(fingerprints(dir, ["bun-aot"]), referenceBuild.bun, "Bun executable changed during comparison");
   folders.forEach((folder, i) => assert.deepEqual(fingerprints(folder, artifacts), builds[i].artifacts));
   const result = {
     host: host(),
     answer,
     sources,
-    bunVersion: groups[0].Bun.version,
-    bunBuildMs,
-    bun: fingerprints(dir, ["bun-aot"]),
+    ...referenceBuild,
     folders,
     builds,
     summary: summary(groups, keys),

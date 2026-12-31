@@ -4134,6 +4134,14 @@
       "nextBoundary": "Move with src/cli-build-store.ts, which keys finished builds by the same clang."
     },
     {
+      "path": "src/cli/native-options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10652",
+      "nextBoundary": "Keep native command-line parsing with src/cli.ts."
+    },
+    {
       "path": "src/cli/output.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -28,6 +28,17 @@ const SPEEDS = [...DYNAMIC, STATIC];
 const noReport = (pkg) => pkg.tests?.status === "refresh-failed";
 const runtimeReports = (packages) => packages.filter((pkg) => !noReport(pkg) && pkg.shape !== "declarations");
 
+// History is optional.
+async function optionalJson(src) {
+  if (!src) return;
+  try {
+    const response = await fetch(src, { cache: "no-store" });
+    if (response.ok) return await response.json();
+  } catch {
+    return;
+  }
+}
+
 class NpmCompatChart extends HTMLElement {
   static get observedAttributes() {
     return ["src", "history-src"];
@@ -47,13 +58,11 @@ class NpmCompatChart extends HTMLElement {
     if (!src) return;
     this._renderLoading();
     try {
-      const historySrc = this.getAttribute("history-src");
-      const [res, historyRes] = await Promise.all([
+      const [res, history] = await Promise.all([
         fetch(src, { cache: "no-store" }),
-        historySrc ? fetch(historySrc, { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
+        optionalJson(this.getAttribute("history-src")),
       ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const history = historyRes?.ok ? await historyRes.json() : { schemaVersion: 1, runs: [] };
       this._render(await res.json(), history);
     } catch (err) {
       this._renderError(err);
@@ -644,6 +653,8 @@ class NpmCompatChart extends HTMLElement {
   }
 
   _card(pkg, history) {
+    const key = this._esc(`${pkg.name}@${pkg.version}`).replaceAll('"', "&quot;");
+    const sources = `<npm-package-links package-version="${key}"></npm-package-links>`;
     if (noReport(pkg)) {
       return `<div class="card" data-es-edition-index="${this._editionIndex(pkg)}">
         <div class="card-top">
@@ -651,6 +662,7 @@ class NpmCompatChart extends HTMLElement {
           ${this._editionBadge(pkg)}
         </div>
         <div class="rows">${this._row("status", "No measurement report available")}</div>
+        <div class="card-links">${sources}</div>
       </div>`;
     }
     const compiles = pkg.compile?.success;
@@ -830,6 +842,7 @@ class NpmCompatChart extends HTMLElement {
               : `<a class="playground-link" href="${playgroundUrl}"
             title="Open ${this._esc(pkg.name)} test files in the playground">Open tests in playground&nbsp;↗</a>`
           }
+          ${sources}
           <a class="entry mono" href="${npmCodeUrl}" target="_blank" rel="noopener"
             title="View ${this._esc(pkg.entryFile)} in ${this._esc(pkg.name)} ${this._esc(pkg.version)} on npm">${this._esc(pkg.entryFile)}</a>
         </div>
@@ -1356,20 +1369,21 @@ class NpmCompatChart extends HTMLElement {
           border-color: color-mix(in srgb, var(--accent, #7aa2f7) 45%, transparent);
           color: var(--accent, #7aa2f7);
         }
+        npm-package-links { display: contents; }
         .card-links {
           display: flex;
           flex-wrap: wrap;
           align-items: baseline;
           gap: 4px 14px;
         }
-        .playground-link {
+        .playground-link, .source-link {
           display: inline-block;
           margin-top: 10px;
           color: var(--accent, #8ba4ff);
           font-size: 10px;
           text-decoration: none;
         }
-        .playground-link:hover { text-decoration: underline; }
+        .playground-link:hover, .source-link:hover { text-decoration: underline; }
         .note {
           margin-top: 18px;
           font-size: 11px;
