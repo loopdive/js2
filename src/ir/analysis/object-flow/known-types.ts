@@ -4,6 +4,7 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
+import { buildLimits } from "../../../shared/contracts/build-preference.js";
 import { ts as api } from "../../../ts-api.js";
 import type { AnalysisWork } from "./analysis-work.js";
 import type { Audit } from "./audit.js";
@@ -77,11 +78,8 @@ export const contradicts = (type: string, { types, open }: Known): boolean =>
 export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
   knownTypesWhile(() => () => true, source, checker, assumptions)!;
 
-/**
- * (#9554) Of 800 files in npm packages, analysed on their own on 2026-12-26, none took over 730,000 calls, and Acorn's
- * module 620,000 in two seconds. A program takes fewer: Octane's up to 6,000, and Acorn 31,000 (#9445).
- */
-export const MOST_CALLS = 2_000_000;
+/** For who analyses without a build, or finds the types of its exports, which no preference changes (#10686). */
+export const MOST_CALLS = buildLimits(undefined).analyzedCalls;
 
 /** The same; undefined where that takes too long. */
 export const knownTypesInTime = (
@@ -89,7 +87,7 @@ export const knownTypesInTime = (
   checker: ts.TypeChecker,
   assumptions: Assumptions,
 ): KnownTypes | undefined =>
-  knownTypesWhile(() => () => true, source, checker, { ...assumptions, mostCalls: MOST_CALLS });
+  knownTypesWhile(() => () => true, source, checker, { mostCalls: MOST_CALLS, ...assumptions });
 
 /** Whether the analysis goes on: false as soon as it is known that nothing the caller wants will come of it. */
 type IsUseful = (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean;
