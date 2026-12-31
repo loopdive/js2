@@ -2,6 +2,7 @@
 import { strongComponents } from "../../shared/contracts/strong-components.js";
 import type { IrFunction, IrInstr, IrInstrClosureNew, IrValueId } from "../nodes.js";
 import type { LocalFunction } from "./closure-uses.js";
+import { orderCycle } from "./environment-cycle.js";
 
 /** Only allocation moves. The declarations come from the unobservable entry
  * prefix. A consumer can keep its sibling's reference before the sibling's
@@ -38,8 +39,10 @@ export function orderEnvironments(
     if (i.result !== null) available.add(i.result);
   }
   for (const make of targets.keys()) if (make.captures.some((id) => !available.has(id))) return fn;
-  // Dependencies first, but preserve order in cycles. Back edges keep a cell.
-  const sequence = strongComponents(original, (n) => dependencies.get(n) ?? []).flatMap((group) => group.sort(compare));
+  // Dependencies outside a cycle are available before every member.
+  const sequence = strongComponents(original, (n) => dependencies.get(n) ?? []).flatMap((group) =>
+    orderCycle(group.sort(compare), dependencies),
+  );
   if (sequence.every((node, i) => node === original[i])) return fn;
   const instrs: IrInstr[] = [];
   let cursor = 0;

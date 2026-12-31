@@ -2,6 +2,13 @@
 /** The names that statements assign, by the text alone: once for each place that does. */
 import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
+/** Use the lexical class spelling for both attribute tokens and slot declarations. */
+export function privateName(className: string | undefined, name: string): string {
+  if (!className || !name.startsWith("__") || name.endsWith("__") || name.includes(".")) return name;
+  const owner = className.replace(/^_+/, "");
+  return owner ? `_${owner}${name}` : name;
+}
+
 export interface AssignedNames {
   /** Those of `global` statements. */
   readonly globals: readonly string[];
@@ -13,6 +20,7 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
   const locals: string[] = [];
   eachStatement(statements, (statement) => {
     if (statement.kind === "global") globals.push(...statement.names);
+    else if (statement.kind === "match") for (const arm of statement.cases) locals.push(...arm.names);
     else if (statement.kind === "for") locals.push(...namesIn(statement.target));
     else if (statement.kind === "try") locals.push(...handledNames(statement));
     else if (statement.kind === "assign")
@@ -26,7 +34,8 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
 export function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
   for (const statement of statements) {
     visit(statement);
-    if (statement.kind === "if") eachStatement(statement.then, visit);
+    if (statement.kind === "match") for (const arm of statement.cases) eachStatement(arm.body, visit);
+    else if (statement.kind === "if") eachStatement(statement.then, visit);
     else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
       eachStatement(statement.body, visit);
     else if (statement.kind === "try") {
@@ -139,12 +148,16 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
   eachStatement(statements, (statement) => {
     if ("target" in statement) bind(statement.target);
     switch (statement.kind) {
+      case "match":
+        for (const arm of statement.cases) locals.push(...arm.names);
+        return;
       case "global":
       case "nonlocal":
         outer.push(...statement.names);
         return;
       case "function":
       case "class":
+      case "typeAlias":
         locals.push(statement.name);
         return;
       case "from":

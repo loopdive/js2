@@ -4,6 +4,8 @@
 import {
   i32Const as n,
   i32Local,
+  globalGet,
+  unlessSame,
   ifEmpty,
   localGet as get,
   localSet as set,
@@ -113,12 +115,36 @@ const dataRead = (d: WideLayout, at: TableLocals, leave = GENERAL): NeutralInstr
   { op: "return" },
 ];
 
-function readEntry(d: WideLayout, at: TableLocals) {
-  return searchTable(d, at, dataRead(d, at));
+/** Only a live accessor on the verified parent can bypass general Get. Another
+ * realm or a replacement getter misses even if the carrier type is identical. */
+function inheritedEntry(d: WideLayout, at: TableLocals) {
+  const sizes = d.collectionSizes;
+  if (!sizes?.length) return searchTable(d, at, dataRead(d, at));
+  const getter = (): NeutralInstr[] => [get(at.entry), recordGet(d.propEntry, E.get)];
+  return searchTable(d, at, [
+    block(dataRead(d, at, 0)),
+    ...flagsAre(d, at, flags.tombstone, 0, GENERAL),
+    ...sizes.map(({ type, singleton, read }) =>
+      block([
+        ...getter(),
+        objectIs(type),
+        eqz,
+        miss,
+        ...getter(),
+        objectAs(type),
+        globalGet(singleton),
+        ...unlessSame,
+        get(OBJECT),
+        { op: "call", funcIdx: read },
+        { op: "return" },
+      ]),
+    ),
+    { op: "br", depth: GENERAL },
+  ]);
 }
 
 /** An array counts its permanent length entry. Map and Set entries live outside the property table.
- * Only method names reach this probe. A missed identity check alone cannot exclude equal string keys.
+ * Only selected literal names reach this probe. A missed identity check alone cannot exclude equal string keys.
  * After selecting the immediate prototype, leave to the original getter on every failed guard. */
 function collectionParent(d: WideLayout, at: TableLocals): NeutralInstr[] {
   const field = (index: number) => [get(at.owner), recordGet(d.object, index)];
@@ -168,7 +194,7 @@ export function firstTableRead(d: WideLayout, place: number, method = false) {
     ...dataRead(d, at, 0),
   ];
   const probe: NeutralInstr[] = method
-    ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), readEntry(d, at)]
+    ? [block(direct), ...collectionParent(d, at), ...loadTable(d, at), ...index, set(at.slot), inheritedEntry(d, at)]
     : direct;
   const body = block([
     get(OBJECT),
@@ -217,7 +243,7 @@ export function tableKeyRead(d: WideLayout, first: number) {
       ...loadTable(d, at),
       ...firstSlot(at, [get(KEY), objectAs(d.hashedString), hashOf(d)]),
       set(at.slot),
-      readEntry(d, at),
+      searchTable(d, at, dataRead(d, at)),
     ]),
   };
 }

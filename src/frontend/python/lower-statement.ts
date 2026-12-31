@@ -66,8 +66,10 @@ const unsupported =
     refuse(`${what} is not supported`, at);
 
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
+  typeAlias: unsupported("a type alias in the typed subset"),
   assert: unsupported("'assert'"),
   with: unsupported("'with'"),
+  match: unsupported("'match' in the typed subset"),
   nonlocal: unsupported("'nonlocal'"),
   delete: (body, { targets }) => {
     for (const target of targets) {
@@ -456,6 +458,8 @@ function unlessOpen(body: PythonBody, statement: Statement, lower: () => void): 
 
 function blocksOf(statement: Statement): readonly (readonly Statement[])[] {
   switch (statement.kind) {
+    case "match":
+      return statement.cases.map((arm) => arm.body);
     case "if":
       return [statement.then, statement.otherwise];
     case "while":

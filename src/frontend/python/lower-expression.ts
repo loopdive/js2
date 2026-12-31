@@ -116,6 +116,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       ? refuse("a generator expression is only supported in a call such as sum(…)", at)
       : comprehension(body, at, expected),
   lambda: (body, at) => newLambda(body, at),
+  await: unsupported("'await' in typed code is"),
   yield: unsupported("'yield' as a value or outside of a function is"),
   formatted: unsupported("a format outside of an f-string is"),
   int: (body, at) => {
@@ -123,6 +124,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     if (!body.objects || !at.text) return refuse(BEYOND_INT, at);
     return integerConstant(body, BigInt(at.text));
   },
+  imaginary: unsupported("an imaginary literal outside staged evaluation is"),
   float: (body, { value }) => ({ ...numberConstant(body, value), literal: value }),
   bool: (body, { value }) => truthConstant(body, value),
   none: (body, at) => body.objects?.none(body) ?? refuse("None needs a type here: name: int | None = None", at),
@@ -141,7 +143,10 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
     return typeNamed(body, at.name) ?? body.read(at.name, at);
   },
   list: lowerList,
-  format: (body, { parts }) => formattedText(body, parts, (value) => lowerExpression(body, value)),
+  format: (body, at) =>
+    at.template
+      ? refuse("template strings require evaluated Python", at)
+      : formattedText(body, at.parts, (value) => lowerExpression(body, value)),
   plus: unsupported("'+' in front of a value is"),
   invert: (body, at) => {
     const value = lowerExpression(body, at.operand);
@@ -489,15 +494,21 @@ function callNamed(
     if (value.type === OBJECT) return callBuiltin(body, name, objectArguments(body, name, at));
     return { type: "bool", id: isOfType(body, value, test.matches) };
   }
-  const args = builtinArguments(name, at).map((arg) => lowerExpression(body, arg));
   if (name === "print") {
+    // Printing only joins and writes the text. No indexing by UTF-16
+    // units can split a supplementary character in a literal here.
+    const shown = (arg: Expression) =>
+      arg.kind === "str" && !/[\ud800-\udfff]/u.test(arg.value)
+        ? textConstant(body, arg.value)
+        : lowerExpression(body, arg);
+    const args = at.args.map(shown);
     const keywords = at.keywords.map(
-      ({ name, value }) =>
-        [name ?? refuse("'**' in a call is not supported", value), lowerExpression(body, value)] as const,
+      ({ name, value }) => [name ?? refuse("'**' in a call is not supported", value), shown(value)] as const,
     );
     print(body, args, new Map(keywords), at);
     return undefined;
   }
+  const args = builtinArguments(name, at).map((arg) => lowerExpression(body, arg));
   const call = builtin(name);
   if (call) return call(body, args, at);
   const inside = runtimeCall(body, name, args, at);

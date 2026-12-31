@@ -94,4 +94,10 @@ describe("#7917 no workflow depends on pull_request_target", () => {
     expect(record).toContain("actions: write");
     expect(record).toContain("github.rest.actions.reRunWorkflow");
   });
+
+  it("passive-stack-retarget: its GITHUB_TOKEN may label a pull request (#8568)", () => {
+    const [top] = yamlOnly(read("passive-stack-retarget.yml")).split("\njobs:\n");
+    expect(top).toMatch(/\n {2}issues: write\b/);
+    expect(top).toMatch(/\n {2}pull-requests: write\b/);
+  });
 });

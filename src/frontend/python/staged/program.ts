@@ -3,32 +3,44 @@
  * The program that is left of a Python program when all is done that can be done at compile time: classes, dictionaries,
  * the configuration and the calls between modules. It is Python in the types that `code.ts` translates.
  */
+import { importedFlags } from "../future.js";
+import { sourceError } from "./dynamic-source.js";
 import { parsePython } from "../parser.js";
-import { PythonCompileError, refuse } from "../diagnostics.js";
+import { decodeSource } from "./source-decoding.js";
+import { PythonCompileError, PythonSyntaxError, refuse } from "../diagnostics.js";
 import { libraryCode as typedCode, RANDOM_MODULE } from "../library.js";
 import type { Node, Statement } from "../syntax.js";
 import { builtins } from "./builtins.js";
-import { Ended, NeedsFirstPass, Raised } from "./errors.js";
+import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
 import { packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
+import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
+import { installWarnings } from "./standard/warnings.js";
+import { unicodeModule } from "./standard/unicodedata.js";
 import { mathModule } from "./math.js";
+import { structOps } from "./standard/struct-ops.js";
 import { codecModule } from "./standard/codecs.js";
+import { COMPLEX_DECLARATIONS, isComplexKernel } from "./complex-arithmetic.js";
 import { MEMORY_KERNELS } from "./memory-kernels.js";
 import { TEXT_METHODS } from "./standard/text-methods.js";
 import { textPartsModule } from "./text-methods.js";
-import { type Accelerator, KERNELS, kernelModule, stagedModule, typedModule } from "./support.js";
+import { type Accelerator, kernelModule, stagedModule, typedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { OPTIONAL_ACCELERATORS, ORIGINALS } from "./standard/library.js";
 import { isStandard, isStandardCodec } from "./standard/names.js";
 import { runStatements } from "./statements.js";
-import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+import { activeFrame } from "./tracebacks.js";
+import { exceptionOf } from "./exceptions.js";
+import { NONE, Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
   readonly text: string;
+  /** Original octets as a binary string, when the caller has not decoded the file. */
+  readonly sourceBytes?: string;
 }
 
 /** The file of the program that `import name` means. */
@@ -39,6 +51,7 @@ export interface ResidualProgram {
   /** The C of the kernels that it can call. */
   readonly kernels: ReadonlySet<string>;
   readonly callsKernels: boolean;
+  readonly scalarKernelsOnly: boolean;
 }
 
 export interface Evaluation {
@@ -81,6 +94,7 @@ export function evaluation({
 }: Setting): Evaluation {
   const kernels = new Set([MEMORY_KERNELS]);
   const modules = new Cells();
+  const sources = new Map<string, string>();
 
   const open: Evaluation["open"] = (name, fileName, isLibrary) => {
     const packageName = packageOf(name === "__main__" ? "" : name, fileName);
@@ -88,35 +102,65 @@ export function evaluation({
       ["__name__", str(name)],
       ["__package__", str(packageName)],
     ]);
+    if (!isLibrary && fileName && !fileName.startsWith("<")) cells.set("__file__", str(fileName));
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
-    return { module, scope: new FileScope(cells, fileName, isLibrary, packageName) };
+    return { module, scope: new FileScope(cells, fileName, isLibrary, packageName, module) };
   };
 
   const load: Evaluation["load"] = (name, file, isLibrary, at) => {
     const { module, scope } = open(name, file.name, isLibrary);
+    const text = file.sourceBytes === undefined ? file.text : decodeSource(run, file.sourceBytes, at);
+    sources.set(file.name, text);
+    if (file === ORIGINALS.get(name)) {
+      installWarnings(run, module, sources);
+      if (name === "_pyio") module.cells.set("_read_source", readSource(sources));
+    }
     // Before it runs, because another module that it imports can ask for it.
-    run.heap.set(modules, name, module);
+    run.heap.set(run.modules, name, module);
     try {
-      run.inFile(scope, at, () => runStatements(run, scope, (isLibrary ? libraryCode : parse)(file.text)));
+      run.inFile(scope, at, () => {
+        let body: readonly Statement[];
+        try {
+          body = (isLibrary ? libraryCode : parse)(text);
+        } catch (error) {
+          if (!(error instanceof PythonSyntaxError) || isLibrary || name === "__main__") throw error;
+          sourceError(run, error, text, file.name, "exec", at);
+        }
+        scope.futureFlags = importedFlags(body);
+        runStatements(run, scope, body);
+      });
     } catch (error) {
       // A program that goes on without it finds no half of it.
-      run.heap.delete(modules, name);
+      run.heap.delete(run.modules, name);
       throw error;
     }
     return module;
   };
 
   const findModule = (name: string, at: Node): ModuleObject | undefined => {
-    const known = modules.get(name) as ModuleObject | undefined;
+    const known = run.modules.get(name);
+    if (known?.kind === "none")
+      return raise("ModuleNotFoundError", `import of ${name} halted; None in sys.modules`, at);
+    if (known && known.kind !== "module") return refuse("sys.modules must contain modules here", at);
     if (known) return known;
     const parentName = parentOf(name);
     const parent = parentName ? run.importModule(parentName, at) : undefined;
+    if (name === "os.path" && parent) {
+      const path = run.importModule("posixpath", at);
+      run.heap.set(run.modules, name, path);
+      return path;
+    }
     const library = libraryWith(name);
     for (const text of library?.kernels ?? []) kernels.add(text);
     if (accelerator && library?.webgpuKernels) kernels.add(library.webgpuKernels);
     const file = library ? { name, text: library.modules.get(name)! } : find(name);
     const definitionOf = file ? undefined : findForeign?.(name);
     const own = file ?? (definitionOf ? undefined : ORIGINALS.get(name));
+    if (!own && !definitionOf && name === "unicodedata") {
+      const module = unicodeModule();
+      run.heap.set(run.modules, name, module);
+      return module;
+    }
     if (!own && !definitionOf) {
       if (isStandardCodec(name)) refuse(`the codec '${name}' is not supplied`, at);
       if (OPTIONAL_ACCELERATORS.has(name)) return undefined;
@@ -129,7 +173,50 @@ export function evaluation({
       : definitionOf
         ? foreignModule(name, definitionOf, () => run)
         : new ModuleObject(name, new Cells(), "absent");
-    run.heap.set(modules, name, module);
+    run.heap.set(run.modules, name, module);
+    if (name === "types" && library) {
+      run.heap.set(module.cells, "CellType", run.intrinsicType("cell"));
+      run.heap.set(module.cells, "CodeType", run.intrinsicType("code"));
+    }
+    if (name === "sys" && library) {
+      run.heap.set(module.cells, "modules", run.publishModules());
+      for (const field of ["exc_info", "exception"])
+        run.heap.set(module.cells, field, {
+          kind: "builtin",
+          name: field,
+          call: ({ values, keywords }, node) => {
+            if (values.length || keywords.size) return raise("TypeError", field + "() takes no arguments", node);
+            const error = run.handled.at(-1);
+            const instance = error && exceptionOf(run, error);
+            if (field === "exception") return instance ?? NONE;
+            return instance
+              ? tuple([instance.type, instance, instance.cells.get("__traceback__") ?? NONE])
+              : tuple([NONE, NONE, NONE]);
+          },
+        });
+      for (const field of ["_getframe", "_getframemodulename"])
+        run.heap.set(module.cells, field, {
+          kind: "builtin",
+          name: field,
+          call: ({ values, keywords }, node) => {
+            const depth = values[0];
+            if (values.length > 1 || keywords.size || (depth && depth.kind !== "int"))
+              return raise("TypeError", "expected an integer depth", node);
+            return field === "_getframe"
+              ? activeFrame(run, depth?.value ?? 0, node)
+              : run.frameModule(depth?.value ?? 0);
+          },
+        });
+      run.heap.set(module.cells, "intern", {
+        kind: "builtin",
+        name: "intern",
+        call: ({ values, keywords }, node) => {
+          if (values.length !== 1 || keywords.size)
+            return raise("TypeError", "intern() takes exactly one argument", node);
+          return run.identities.intern(values[0]!, node);
+        },
+      });
+    }
     if (parent) run.heap.set(parent.cells, name.slice(parentName.length + 1), module);
     if (library && module.cells.has("_begin_loop")) run.memories.push(loopMemory(run, module));
     return module;
@@ -148,28 +235,21 @@ export function evaluation({
   const run: Evaluator = new Evaluator(
     hasLaterLists,
     names,
+    modules,
     findModule,
     ({ name }, part, at) => (libraryWith(`${name}.${part}`) ? run.importModule(`${name}.${part}`, at) : undefined),
     firstPassAhead,
     live,
   );
+  names.set("Ellipsis", { kind: "ellipsis" });
   names.set("object", run.object);
+  names.set("open", openSource(run));
   names.set("NotImplemented", { kind: "NotImplementedType" });
   const inPython = run.importModule("builtins", START).cells;
   for (const [name, value] of inPython) if (value.kind === "class") names.set(name, value);
   for (const [name, value] of names) if (!inPython.has(name)) inPython.set(name, value);
+  modules.set("_struct_ops", structOps(run));
   modules.set("_codecs", codecModule(run));
-  modules.set(
-    "sys",
-    new ModuleObject(
-      "sys",
-      new Cells([
-        ["byteorder", str("little")],
-        ["platform", str("wasi")],
-      ]),
-      "library",
-    ),
-  );
   modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
@@ -180,10 +260,11 @@ export function evaluation({
     kernelModule("webgpu_", () => run, kernels),
   );
   modules.set("_twister", live ? twister(live) : typedModule(RANDOM_MODULE, () => run));
-  modules.set(
-    "_staged",
-    stagedModule(() => run, accelerator),
-  );
+  const staged = stagedModule(() => run, accelerator);
+  staged.cells.set("source_info", sourceInfo(sources));
+  staged.cells.set("read_source", readSource(sources));
+  staged.cells.set("source_children", sourceChildren(sources));
+  modules.set("_staged", staged);
   modules.set("_text_parts", textPartsModule());
   let textMethods: Cells | undefined;
   run.textMethods = () => {
@@ -232,15 +313,40 @@ function evaluatedWith(main: SourceFile, setting: Setting): ResidualProgram {
     }
 }
 
+function finalize(run: Evaluator): void {
+  const threading = run.modules.get("threading");
+  if (threading?.kind === "module" && threading.fileName === "threading.py") {
+    const shutdown = threading.cells.get("_shutdown");
+    if (shutdown) run.call(shutdown, positional(), START);
+  }
+  const staged = run.modules.get("_staged");
+  if (staged?.kind === "module") {
+    const finish = staged.cells.get("run_exitfuncs");
+    if (finish) run.call(finish, positional(), START);
+  }
+}
+
 function evaluated(main: SourceFile, setting: Setting): ResidualProgram {
   const { run, kernels, load } = evaluation(setting);
   try {
-    load("__main__", main, false, START);
+    try {
+      load("__main__", main, false, START);
+    } catch (error) {
+      if (error instanceof Raised) finalize(run);
+      throw error;
+    }
+    finalize(run);
   } catch (error) {
     if (error instanceof Raised) run.raiseLater(error);
     else if (!(error instanceof Ended)) throw error;
   }
-  return { statements: run.residual.program(), kernels, callsKernels: run.residual.uses(KERNELS) };
+  const names = run.residual.kernelNames;
+  return {
+    statements: run.residual.program(),
+    kernels: names.some(isComplexKernel) ? new Set([...kernels, COMPLEX_DECLARATIONS]) : kernels,
+    callsKernels: names.length > 0,
+    scalarKernelsOnly: names.every(isComplexKernel),
+  };
 }
 
 const parsed = new Map<string, readonly Statement[]>();
