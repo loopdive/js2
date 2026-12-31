@@ -133,6 +133,8 @@ export interface Code {
   readonly start?: Start;
   /** A class: a call without `new` throws. */
   readonly isClass?: boolean;
+  /** (#10700) Whether one call on `self` and other such objects says no less than a call on each. */
+  canShareCall?(self: Known, at: ts.Node): boolean;
 }
 
 /** A property the language gives the object. Only a read supplies `run` to invoke a getter on the receiver. */
