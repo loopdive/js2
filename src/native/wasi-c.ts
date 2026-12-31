@@ -6,6 +6,7 @@
 
 import { THREAD_ERROR_STREAM } from "../shared/contracts/thread-host.js";
 import { HOST_CALL_PARAMETERS, hostParameterType } from "../shared/contracts/system-calls.js";
+import { WAIT_FOR_FILES_C } from "./wait-for-files-c.js";
 
 /** The parameters of every call; all but `proc_exit` answer an error number, an `i32`. */
 export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
@@ -17,7 +18,7 @@ export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<st
   ["sched_yield", []],
 ]);
 
-export const WASI_RUNTIME_C = String.raw`
+export const WASI_RUNTIME_C = String.raw`${WAIT_FOR_FILES_C}
 /* System calls. Every address comes from the program and is tested. */
 enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
@@ -108,7 +109,7 @@ u32 js2_fd_seek(const memory *m, u32 fd, u64 offset, u32 from, u32 at) {
   store_u64(wasi_at(m, at, 8), (u64)reached);
   return WASI_OK;
 }
-u32 js2_fd_close(const memory *m, u32 fd) { (void)m; return close((int)fd) ? wasi_error() : WASI_OK; }
+u32 js2_fd_close(const memory *m, u32 fd) { (void)m; forget_file(fd); return close((int)fd) ? wasi_error() : WASI_OK; }
 /*
  * Files. A program may open what its user may: the granted directories are the root, 3, and the current one, 4. They
  * are numbers only; the descriptors of opened files start above them.
@@ -347,15 +348,11 @@ __attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) {
   if (when_ended) when_ended(code, 0);
   exit((int)code);
 }
-/* Clocks and readable or writable files; one event at least when it returns. */
-u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
-  struct pollfd files[1024];
-  struct { u64 userdata, after; u8 kind; } wanted[1024];
+typedef struct { u64 userdata, after; u8 kind; } wanted_event;
+static u32 wait_for(const memory *m, const u8 *entry, u32 out, u32 count, u32 count_at, wanted_event *wanted, struct pollfd *files) {
   u64 first = UINT64_MAX, begin, now, passed = 0;
-  if (!count || count > 1024) return WASI_INVAL;
   /* All of it is read first: the events may lie in the same place. */
-  for (u32 i = 0; i < count; i++) {
-    const u8 *entry = wasi_at(m, in + 48 * i, 48);
+  for (u32 i = 0; i < count; i++, entry += 48) {
     u8 kind = load_u8(entry + 8);
     u64 after = UINT64_MAX;
     files[i] = (struct pollfd){-1, 0, 0};
@@ -377,7 +374,7 @@ u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
     /* Rounded up, so that a timer is not early. A longer wait comes in parts. */
     u64 left = first - passed;
     int ms = left > 1000000000000000u ? 1000000000 : (int)((left + 999999) / 1000000);
-    ready = poll(files, count, ms);
+    ready = files_ready(files, count, ms);
     if (ready > 0) break;
     if (ready < 0 && errno != EINTR) return wasi_error();
     wasi_clock(1, &now);
@@ -396,5 +393,14 @@ u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
   }
   store_u32(wasi_at(m, count_at, 4), events);
   return WASI_OK;
+}
+/* Clocks and readable or writable files; one event at least when it returns. */
+u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
+  if (!count) return WASI_INVAL;
+  const u8 *entries = wasi_at(m, in, 48 * (u64)count);
+  wanted_event *wanted = room_for(NULL, count, sizeof *wanted + sizeof(struct pollfd));
+  u32 error = wait_for(m, entries, out, count, count_at, wanted, (struct pollfd *)(wanted + count));
+  free(wanted);
+  return error;
 }
 `;

@@ -7,6 +7,10 @@ import { join } from "node:path";
 const FIXTURE_CALL = /\bfixtures\.(path|fileURL|readSync|readKey)\(([^)]*)\)/g;
 const LITERALS = /^[\s,[\]]*(?:(?:'[^']*'|"[^"]*")[\s,[\]]*)+$/;
 const LITERAL = /'([^']*)'|"([^"]*)"/g;
+/** The literals before the first argument that is none, and the folder at the start of a template. */
+const LEADING = /^[\s[]*((?:(?:'[^']*'|"[^"]*")\s*,\s*)*)(?:`([^`$]*)\/)?/;
+
+const textsOf = (list: string): string[] => [...list.matchAll(LITERAL)].map(([, single, double]) => single ?? double!);
 
 /** The folder of the files that Node's tests share. */
 export const fixturesOf = (checkout: string): string => join(checkout, "test/fixtures");
@@ -14,12 +18,17 @@ export const fixturesOf = (checkout: string): string => join(checkout, "test/fix
 /** The paths under `test/fixtures` that `source` names with literals. */
 function fixturesNamed(source: string): string[] {
   const named = [...source.matchAll(FIXTURE_CALL)].flatMap(([, method, list]) => {
-    // Where the test computes the name of a key, it gets the folder.
-    if (!LITERALS.test(list!)) return method === "readKey" ? ["keys"] : [];
+    const start = method === "readKey" ? ["keys"] : [];
+    if (!LITERALS.test(list!)) {
+      // Where the test computes the name of a file, it gets the folder.
+      const [, literals, folder] = LEADING.exec(list!)!;
+      const folders = [...start, ...textsOf(literals!), ...(folder ? [folder] : [])];
+      return folders.length > 0 ? [join(...folders)] : [];
+    }
     // An encoding can follow the path, which then names no file.
-    const parts = [...list!.matchAll(LITERAL)].map(([, single, double]) => single ?? double!);
+    const parts = textsOf(list!);
     const isJoined = method === "path" || method === "fileURL" || list!.trimStart().startsWith("[");
-    return join(method === "readKey" ? "keys" : "", ...(isJoined ? parts : parts.slice(0, 1)));
+    return join(...start, ...(isJoined ? parts : parts.slice(0, 1)));
   });
   return source.includes("utf8TestTextPath") ? [...named, "utf8_test_text.txt"] : named;
 }

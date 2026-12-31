@@ -34,6 +34,8 @@ class Client {
   readonly #stays: boolean;
   /** Whether the client has seen the end. One that stays shows whether the program lets go of the socket too. */
   isClosed = false;
+  /** Whether the program has closed it, and so may not wait for it any more. */
+  isReleased = false;
 
   private readonly steps: ClientStep[];
   /** When it comes, by the clock of this process. */
@@ -117,7 +119,7 @@ export function withClients(
     fd_close(socket) {
       const client = clientAt(socket);
       if (client === undefined) return system.fd_close!(socket);
-      client.isClosed = true;
+      client.isClosed = client.isReleased = true;
       return 0;
     },
     fd_read(socket, vector, count, size) {
@@ -147,6 +149,8 @@ export function withClients(
         const at = subscriptions + 48 * index;
         return { at, kind: view().getUint8(at + 8), socket: view().getUint32(at + 16, true) };
       });
+      const released = asked.find(({ kind, socket }) => kind !== CLOCK && clientAt(socket)?.isReleased);
+      if (released) throw new Error(`the program waits for the socket ${released.socket}, which it has closed`);
       const areReady = () => asked.filter(({ kind, socket }) => kind !== CLOCK && isReady(socket, kind));
       const clock = asked.find(({ kind }) => kind === CLOCK);
       if (clock === undefined) return NO_SYSTEM;

@@ -127,7 +127,8 @@ function lastRun(
     const arePossible = whileLayoutsArePossible();
     hasLayouts = true;
     return (...state: Parameters<typeof arePossible>): boolean => {
-      if (statics === "unknown") state[0].giveKey("constructor", "text");
+      // (#9698) The program can put the text together, which its types tell once somebody may have it whole.
+      if (statics === "unknown") state[0].leadingKeys.give("constructor", "open");
       hasLayouts &&= arePossible(...state);
       return true;
     };

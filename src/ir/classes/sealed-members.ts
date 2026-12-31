@@ -8,6 +8,7 @@
  * in the run-time abort (`js.value.unsupported`): a claim that does not hold gives no wrong answer.
  */
 import type ts from "typescript";
+import { propertySlot } from "../../shared/contracts/property-slots.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
@@ -16,10 +17,10 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { throwUnlessInstance } from "./present-values.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
-import type { SealedCallable } from "./sealed-callables.js";
+import type { SealedCallable, SealedSource } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { Running, SealedAccess } from "./sealed-facts.js";
-import { slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
+import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
 import {
   boxed,
   fromContent,
@@ -45,11 +46,14 @@ export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
 
 /** A slot's content as the site's value. */
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
-  fromContent(builder, builder.emitClassGet(instance, slotOf(key), storage.type), storage);
+  fromContent(builder, builder.emitClassGet(instance, propertySlot(key), storage.type), storage);
+
+/** Who has homes: a constructor of structs, or (#9698) the code of one that `new` runs directly on general objects. */
+export type HomeOwner = SealedConstructor | SealedSource;
 
 /** The globals that keep what no instance can see change: a constructor's `prototype`, a value found on it. */
 export interface SealedHomes {
-  prototype(maker: SealedConstructor): IrGlobalRef | undefined;
+  prototype(maker: HomeOwner): IrGlobalRef | undefined;
   inherited(maker: SealedConstructor, key: string): IrGlobalRef | undefined;
   property(property: KeptProperty): KeptHome | undefined;
   /** The home of the property that the assignment to `access` gives a value. */
@@ -89,6 +93,8 @@ interface Alternative {
 
 /** The operations at an access whose receiver has a struct. An element access always gives the dynamic value of its `key`. */
 export interface MemberSite {
+  /** (#9698) Its read finds the element without the value of the key. */
+  readonly knowsKey?: boolean;
   /** The [[Get]]: a number, a Boolean or a string where every receiver holds one, else the dynamic value. */
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
   readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId;
@@ -205,7 +211,7 @@ export class SealedMember implements MemberSite {
           return;
         }
         const content = intoContent(builder, value, place.storage);
-        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), slotOf(key), content);
+        builder.emitClassSet(this.instanceAt(builder, receiver, place.shape, isLast), propertySlot(key), content);
       };
       if (isLast) {
         own();

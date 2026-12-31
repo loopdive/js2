@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The rows of `system-calls.ts`. Only a command has a host to ask (`runtime/platform/wasi/system-calls.ts`). */
 import {
+  type ByteCopy,
   perSystemContract,
   SHARED_MEMORY_COPIES,
-  type SharedMemoryCopy,
   type SystemContract,
   type SystemParameter,
+  type TextCopy,
 } from "../../../shared/contracts/system-calls.js";
 import {
+  f64Const,
   i32Const,
   increment,
   localGet,
@@ -26,11 +28,15 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { realmBufferCarrier } from "./native-realm-buffers.js";
 import type { NativeSourceObjectRow } from "./native-source-objects.js";
+import { flatString, unitsHelper } from "./native-text-copies.js";
 
 const F64 = { kind: "f64" } as const;
 const I32 = { kind: "i32" } as const;
-const TYPES: Readonly<Record<SystemParameter, ValType>> = { number: F64, bytes: { kind: "externref" } };
+const EXTERNREF = { kind: "externref" } as const;
+const TYPES: Readonly<Record<SystemParameter, ValType>> = { number: F64, bytes: EXTERNREF, text: EXTERNREF };
 const [ARRAY, FROM, ADDRESS, COUNT, COPIED, VIEW, DATA, AT] = [0, 1, 2, 3, 4, 5, 6, 7];
+/** A text's own local, where an array has `VIEW`. */
+const FLAT = 5;
 const TO_INTEGER: NeutralInstr = { op: "i32.trunc_sat_f64_u" };
 
 /** `body` for each index `AT` of the bytes in `DATA`. */
@@ -52,12 +58,24 @@ const toSharedBytes = ({ write }: SharedMemoryAccess, place: NeutralInstr[], typ
     ...[{ op: "i64.extend_i32_u" } as const, { op: "call", funcIdx: write } as const],
   ]);
 
+/** How many of `length` elements a copy has, from `FROM` on: not more than `COUNT`, and none below 0. */
+const copiedCount = (length: NeutralInstr[]): NeutralInstr[] => [
+  ...length,
+  { op: "f64.convert_i32_u" },
+  ...[localGet(FROM), f64Const(0), { op: "f64.max" } as const, { op: "f64.sub" } as const],
+  localGet(COUNT),
+  { op: "f64.min" },
+  TO_INTEGER,
+  localTee(COPIED),
+];
+const ANSWER: NeutralInstr[] = [localGet(COPIED), { op: "f64.convert_i32_u" }];
+
 /**
  * (#9485) Finds an array's data, for the function `copy` that the finished command gives its body. That one tests no
  * bounds, and what the library takes for the array's length may come from the program, so the count is limited here.
  * (#10122) The bytes of an array on memory that programs share go through data of this program.
  */
-const byteCopyRow = (copy: SharedMemoryCopy, params: ValType[]): NativeSourceObjectRow => ({
+const byteCopyRow = (copy: ByteCopy, params: ValType[]): NativeSourceObjectRow => ({
   signature: { params, results: [F64] },
   own: [
     {
@@ -80,17 +98,7 @@ const byteCopyRow = (copy: SharedMemoryCopy, params: ValType[]): NativeSourceObj
       { op: "i32.add" },
     ];
     const address = [localGet(ADDRESS), TO_INTEGER];
-    const count: NeutralInstr[] = [
-      ...liveElementCount(carrier, view),
-      { op: "f64.convert_i32_u" },
-      localGet(FROM),
-      { op: "f64.sub" },
-      localGet(COUNT),
-      { op: "f64.min" },
-      // Below 0 it is 0.
-      TO_INTEGER,
-      localTee(COPIED),
-    ];
+    const count = copiedCount(liveElementCount(carrier, view));
     const call: NeutralInstr = { op: "call", funcIdx: copied! };
     const ownBytes = [...view, slotOf(carrier, "data"), ...start, ...address, ...count, call];
     const type = buffers!.bytes.typeIndex;
@@ -115,8 +123,24 @@ const byteCopyRow = (copy: SharedMemoryCopy, params: ValType[]): NativeSourceObj
       body: [
         ...(carrier.shared === undefined ? [] : [...view, localSet(VIEW)]),
         ...inSharedMemory(carrier, VIEW, { kind: "empty" }, sharedBytes, ownBytes),
-        localGet(COPIED),
-        { op: "f64.convert_i32_u" },
+        ...ANSWER,
+      ],
+    };
+  },
+});
+
+/** (#10728) The same for the units of a text, whose length is limited here too. */
+const textCopyRow = (copy: TextCopy, params: ValType[]): NativeSourceObjectRow => ({
+  signature: { params, results: [F64] },
+  own: [unitsHelper(SHARED_MEMORY_COPIES[copy], [I32, I32, I32])],
+  body: (dependencies, tx, _helpers, [copied]) => {
+    const { local, unitsAndStart, length } = flatString(dependencies, tx, FLAT);
+    return {
+      locals: [{ name: "copied", type: I32 }, local],
+      body: [
+        ...[...unitsAndStart, localGet(FROM), TO_INTEGER, { op: "i32.add" } as const],
+        ...[localGet(ADDRESS), TO_INTEGER, ...copiedCount(length), { op: "call", funcIdx: copied! } as const],
+        ...ANSWER,
       ],
     };
   },
@@ -124,8 +148,9 @@ const byteCopyRow = (copy: SharedMemoryCopy, params: ValType[]): NativeSourceObj
 
 export const SYSTEM_ROWS: Readonly<Record<SystemContract, NativeSourceObjectRow>> = perSystemContract(
   TYPES,
-  (name, params) =>
-    name === "load_bytes" || name === "store_bytes"
-      ? byteCopyRow(name, params)
-      : { signature: { params, results: [F64] }, body: () => ({ locals: [], body: [{ op: "unreachable" }] }) },
+  (name, params) => {
+    if (name === "load_bytes" || name === "store_bytes") return byteCopyRow(name, params);
+    if (name === "load_text" || name === "store_text") return textCopyRow(name, params);
+    return { signature: { params, results: [F64] }, body: () => ({ locals: [], body: [{ op: "unreachable" }] }) };
+  },
 );

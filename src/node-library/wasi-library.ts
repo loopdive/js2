@@ -26,7 +26,8 @@ ${MEMORY}${TEXT}${STREAMS}${PLACES}${ENVIRONMENT}${EXIT_COMMAND}
 ${FUNCTIONS.join("")}const calls = { ${CALL_NAMES} };
 const load = (address) => ${VALUE_BRIDGE_PREFIX}load(address);
 const loadWord = (address) => ${VALUE_BRIDGE_PREFIX}load_word(address);
-module.exports = { calls, ${CALL_NAMES}, load, loadWord, WORDS, BYTES, BYTES_SIZE, loadBytes, storeNumber, storeBytes,
+const [WAITS, MOST_WAITS] = [${HOST_AREA.waits.start}, ${HOST_AREA.waits.most}];
+module.exports = { calls, ${CALL_NAMES}, load, loadWord, WORDS, BYTES, BYTES_SIZE, WAITS, MOST_WAITS, loadBytes, storeNumber, storeBytes,
 loadText, storeText, ERROR, check, locate, storePath, readBytes, writeBytes, decode, encode, Buffer,
 programArguments, programEnvironment, exitCommand,
 CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK };

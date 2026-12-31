@@ -10,10 +10,9 @@ import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { insertion, type TextEdit } from "../../shared/written-over-source.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { UNKNOWN_REALM_CODE } from "../program/dynamic-realm-code.js";
+import { BUILT_IN_EVAL } from "./captured-eval.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
-/** The name that holds the realm's `eval`. */
-export const BUILT_IN_EVAL = `${WRITTEN_NAME_PREFIX}eval`;
 /** The name that a guarded call reads its callee into. */
 export const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
@@ -67,12 +66,6 @@ export function isGuardedCallee(name: ts.Identifier): boolean {
   const guard = skipOuterExpressions(call.expression);
   return ts.isArrowFunction(guard) && guard.parameters[0]?.name.getText() === CALLEE;
 }
-
-/** Whether the written `code` compares a callee with the realm's `eval`. */
-export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN_EVAL);
-
-/** What gives the first script to run the realm's `eval`. */
-export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN_EVAL} = eval; `;
 
 /** `text`, a call expression, in place of `call`. */
 export function callReplacement(call: ts.CallExpression | ts.NewExpression, text: string): TextEdit {

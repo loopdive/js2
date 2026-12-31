@@ -32,11 +32,7 @@ import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { type Assumptions, type KnownTypes, knownTypesInTime } from "../analysis/object-flow/known-types.js";
 import { isFunction } from "../analysis/object-flow/source-index.js";
 import { isToNumericOperation } from "../analysis/operand-admissibility.js";
-import {
-  isInitializedInModule,
-  literalBindingType,
-  preparedOtherWrites,
-} from "../modules/module-binding-script-var.js";
+import { initializedVariables, literalBindingType, preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { irFunctionBodyReturnsValue, returnedExpressions } from "./function-body-shape.js";
 import { isDeclaredNumber } from "./number-parameters.js";
 
@@ -237,11 +233,13 @@ export function moduleTypes(
 function privateLiterals(source: ts.SourceFile, checker: ts.TypeChecker): Map<ts.Declaration, FoundType> {
   const literals = new Map<ts.Declaration, FoundType>();
   const byName = new Map<string, ts.VariableDeclaration>();
+  // `source` is a module, whose variables no other file decides.
+  const isInitializedAtTop = initializedVariables(checker, [source]);
   for (const statement of source.statements) {
     if (!ts.isVariableStatement(statement) || !isLetOrConstDeclarationList(statement.declarationList)) continue;
     for (const declaration of statement.declarationList.declarations) {
       const type = literalBindingType(declaration);
-      if (!type || !ts.isIdentifier(declaration.name) || !isInitializedInModule(declaration, checker)) continue;
+      if (!type || !ts.isIdentifier(declaration.name) || !isInitializedAtTop(declaration)) continue;
       byName.set(declaration.name.text, declaration);
       literals.set(declaration, type);
     }

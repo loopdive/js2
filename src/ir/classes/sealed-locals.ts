@@ -7,13 +7,13 @@
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { returnsCallOf } from "../../shared/function-returns.js";
-import { asVal } from "../core/types.js";
+import { asVal, irDynamic } from "../core/types.js";
 import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import type { SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, fromContent, intoContent, undefinedTest, valueType } from "./sealed-values.js";
+import { emptyContent, fromContent, intoContent, referenceStorage, undefinedTest, valueType } from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -130,6 +130,18 @@ export const writeSealedLocal = (
   content: SlotStorage,
   value: IrValueId,
 ): void => builder.emitSlotWrite(slotIndex, intoContent(builder, value, content));
+
+/** (#9698) Puts a dynamic value in a slot and gives its reads. One made of a reference to an instance stays that. */
+export function keepDynamic(builder: IrFunctionBuilder, name: string, value: IrValueId): () => IrValueId {
+  const content = referenceStorage(builder, value);
+  if (content) {
+    const { slotIndex } = declareSealedLocal(builder, name, content, value);
+    return () => readSealedLocal(builder, slotIndex, content);
+  }
+  const slotIndex = builder.declareSlot(name, { kind: "externref" });
+  builder.emitSlotWrite(slotIndex, value);
+  return () => builder.emitSlotReadAs(slotIndex, irDynamic());
+}
 
 /**
  * (#9115) What the parameter holds, where the facts give it a type of its own. One with a default gets its value from the

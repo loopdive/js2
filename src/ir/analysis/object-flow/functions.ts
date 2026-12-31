@@ -215,7 +215,7 @@ export class Functions {
     const start: Start = { parameters, body };
     const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
     const object: AbstractObject = this.flow.objectAt(fn, "function", {
-      ...this.flow.builtIns.functionShape,
+      ...this.flow.builtIns.functionShape(fn),
       prototype: this.flow.builtIns.prototype(kind),
       code: isConstructor
         ? { call, construct: call, create, start, ignoresThis: !functionLikeReferencesOwnThis(fn) }
@@ -246,7 +246,7 @@ export class Functions {
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),
     };
-    const shape = this.flow.builtIns.functionShape;
+    const shape = this.flow.builtIns.functionShape(node);
     const object: AbstractObject = this.flow.objectAt(node, "function", {
       ...shape,
       prototype: parent ? objectPart(parent) : shape.prototype,
@@ -383,27 +383,25 @@ export class Functions {
 
   /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
   isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {
-    if (api.isNewExpression(at)) return this.#isJust(at.expression, fn);
+    if (api.isNewExpression(at)) return this.isJust(at.expression, fn);
     if (!api.isCallExpression(at) || at.questionDotToken) return false;
     const { expression } = at;
-    if (this.#isJust(expression, fn)) return true;
+    if (this.isJust(expression, fn)) return true;
     return (
       api.isPropertyAccessExpression(expression) &&
-      this.#isJust(expression, "Function.prototype.call") &&
-      this.#isJust(expression.expression, fn)
+      this.isJust(expression, "Function.prototype.call") &&
+      this.isJust(expression.expression, fn)
     );
   }
 
   /** Where the call goes through, the callee is this function, and getting it runs no other code. */
-  #isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
+  isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
     const node = skipOuterExpressions(callee);
     const { types, open: unknown } = this.flow.valueAt(node);
-    const [found, ...others] = [...types].filter((type) => !isNullish(type));
+    const [found, ...others] = [...types].filter((type) => !isPrimitive(type));
     if (unknown || others.length > 0 || typeof found !== "object" || found.origin.at !== fn) return false;
     if (!api.isPropertyAccessExpression(node)) return !api.isElementAccessExpression(node);
-    if (node.questionDotToken) return false;
-    const holders = [...this.flow.valueAt(node.expression).types].filter((type) => !isNullish(type));
-    return holders.every((holder) => typeof holder === "object" && !holder.runsCode(node.name.text));
+    return !node.questionDotToken && !this.flow.runsGetter(this.flow.valueAt(node.expression), node.name.text, node);
   }
 
   /** The functions of the file that a call of `callee` runs at once on the `this` it is given, where it runs no other. */

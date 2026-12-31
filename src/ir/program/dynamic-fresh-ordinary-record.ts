@@ -7,6 +7,7 @@ import {
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrDefinitions as Definitions } from "../analysis/value-ranges.js";
+import { effectsOf, touchesNothing } from "../analysis/effects.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { calledIntrinsic } from "../core/node-questions.js";
 import { literalEdits } from "./literal-edits.js";
@@ -85,7 +86,8 @@ function selectWriteGroup(
     } else if (
       instr.kind === "string.const" ||
       instr.kind === "const" ||
-      (instr.kind === "box" && instr.result !== null && literalValue(instr.result, definitions) !== undefined)
+      (instr.kind === "box" && instr.result !== null && literalValue(instr.result, definitions) !== undefined) ||
+      (!shared && (instr.kind === "box" || touchesNothing(effectsOf(instr))))
     ) {
       prelude.push(instr);
     } else return undefined;

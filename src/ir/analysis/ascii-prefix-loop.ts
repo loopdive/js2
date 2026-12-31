@@ -5,6 +5,7 @@ import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { proveTriviaShape } from "./ascii-trivia-shape.js";
 import { singleStatement, thisRead } from "./property-patterns.js";
+import type { ScanCursor } from "../strings/typed-scan.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -19,6 +20,29 @@ export interface PrefixPlan {
   readonly predicate: string;
   readonly passiveArguments: readonly string[];
   readonly lastFlag?: string;
+  readonly cursor: ScanCursor;
+}
+
+const CHAR_CODE_AT = "String.prototype.charCodeAt";
+/** The callee of every `….charCodeAt(…)` in `node`, which must be the built-in function. */
+function charCodeCallees(node: ts.Node): (readonly [ts.Expression, string])[] {
+  const found: (readonly [ts.Expression, string])[] = [];
+  const visit = (each: ts.Node): void => {
+    if (
+      ts.isCallExpression(each) &&
+      ts.isPropertyAccessExpression(each.expression) &&
+      each.expression.name.text === "charCodeAt"
+    )
+      found.push([each.expression, CHAR_CODE_AT]);
+    ts.forEachChild(each, visit);
+  };
+  visit(node);
+  return found;
+}
+/** `this.pos` and `this.input` of a comparison that `cursorFields` accepts. */
+function cursorNodes(comparison: ts.Expression): Pick<ScanCursor, "position" | "input"> {
+  const { left, right } = stripParens(comparison) as ts.BinaryExpression;
+  return { position: stripParens(left), input: stripParens((right as ts.PropertyAccessExpression).expression) };
 }
 
 const thisMember = (expression: ts.Expression) => thisRead(expression, "read");
@@ -312,7 +336,8 @@ function closedCursor(source: ts.SourceFile, forward: string, position: string, 
   const forwardSource = sourceMethodIdentity(forwarder);
   const readerSource = sourceMethodIdentity(leaf);
   if (!forwardSource || !readerSource || [input, position, forward, reader].includes("length")) return;
-  return { position, input, forward, reader, forwardSource, readerSource };
+  const runs: (readonly [ts.Expression, ts.Node | string])[] = [[next.expression, leaf], ...charCodeCallees(leaf)];
+  return { position, input, forward, reader, forwardSource, readerSource, forwarder, runs };
 }
 
 function returnedMember(stmt: ts.Statement, parameter?: string): ts.PropertyAccessExpression | undefined {
@@ -812,6 +837,7 @@ export interface AsciiTerminatedLoop {
   readonly terminator: string;
   readonly predicate: string;
   readonly bitmap: readonly number[];
+  readonly cursor: ScanCursor;
 }
 
 function readTerminator(stmt: ts.Statement, name: string): string | undefined {
@@ -912,7 +938,11 @@ export function planAsciiTerminatedLoop(loop: ts.ForStatement): AsciiTerminatedL
     if (!guards.every((guard) => typeof guard === "boolean") || stop === undefined) return;
     if (!guards.some(Boolean) && !stop) bitmap[code >>> 5]! |= 1 << (code & 31);
   }
-  if (bitmap.some(Boolean)) return { ...fields, terminator, predicate, bitmap };
+  const cursor = {
+    ...cursorNodes((eof as ts.IfStatement).expression),
+    runs: new Map<ts.Expression, ts.Node | string>([[predicateSite, lexical], ...charCodeCallees(read!)]),
+  };
+  if (bitmap.some(Boolean)) return { ...fields, terminator, predicate, bitmap, cursor };
 }
 
 export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined {
@@ -972,8 +1002,9 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   const name = predicate.expression.text;
   const classify = predicates.get(name);
   if (!classify?.body || writes.has(name) || !fixedParameters(classify) || !classify.parameters.length) return;
-  const cursor = closedCursor(source, forward, position, input);
-  if (!cursor) return;
+  const closed = closedCursor(source, forward, position, input);
+  if (!closed) return;
+  const { forwarder, runs, ...cursor } = closed;
   const bitmap = [0, 0, 0, 0];
   const exit = [0, 0, 0, 0];
   const parameter = (classify.parameters[0]!.name as ts.Identifier).text;
@@ -991,6 +1022,10 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
     predicate: name,
     passiveArguments: passiveArguments.map(({ text }) => text),
     ...(lastFlag && { lastFlag }),
+    cursor: {
+      ...cursorNodes(loop.expression),
+      runs: new Map([[character.value.expression, forwarder], [predicate.expression, classify], ...runs]),
+    },
   };
 }
 
@@ -1324,5 +1359,9 @@ export function planAsciiSwitch(loop: ts.WhileStatement, falsy?: Pick<AsciiToken
           blockSource,
         }
       : undefined;
-  return { position, input, consume, exit, trivia };
+  const cursor = {
+    ...cursorNodes(loop.expression),
+    runs: new Map<ts.Expression, ts.Node | string>(charCodeCallees(first)),
+  };
+  return { position, input, consume, exit, trivia, cursor };
 }

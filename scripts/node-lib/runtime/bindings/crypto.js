@@ -6,7 +6,7 @@
  */
 const { library } = requireBuiltin;
 const { hashNames, requireDigest } = library.internalBinding("crypto/digests");
-const { bytesOf, failure, lacking } = library.internalBinding("crypto/bytes");
+const { bytesOf, failure } = library.internalBinding("crypto/bytes");
 const { Job, ...jobModes } = library.internalBinding("crypto/jobs");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { Hmac } = library.internalBinding("cryptography/hmac");
@@ -57,14 +57,6 @@ function timingSafeEqual(first, second) {
   throw failure(refusal, "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH");
 }
 
-const checkFlag = (name) => `X509_CHECK_FLAG_${name}`;
-
-class NativeX509Certificate {
-  constructor() {
-    lacking("X509Certificate");
-  }
-}
-
 Object.assign(
   module.exports,
   library.internalBinding("crypto/hashes"),
@@ -91,8 +83,6 @@ Object.assign(
     getFipsCryptoGeneration: () => 0,
     getOpenSSLSecLevelCrypto: () => 1,
     isKeyAlgorithmAvailable: (name) => ["Ed25519", "Ed448", "X25519", "X448"].includes(name),
-    isX509Certificate: () => false,
-    createX509CertificateClass: (create) => create(NativeX509Certificate),
     secureHeapUsed: () => undefined,
     secureBuffer: (size) => new Uint8Array(size),
   },
@@ -102,10 +92,14 @@ Object.assign(
   numbered("kKeyVariantRSA_SSA_PKCS1_v1_5", "kKeyVariantRSA_PSS", "kKeyVariantRSA_OAEP"),
   numbered("kSigEncDER", "kSigEncP1363"),
   numbered("kTypeArgon2d", "kTypeArgon2i", "kTypeArgon2id"),
-  numbered(
-    ...["ALWAYS_CHECK_SUBJECT", "NEVER_CHECK_SUBJECT", "NO_WILDCARDS", "NO_PARTIAL_WILDCARDS"].map(checkFlag),
-    ...["MULTI_LABEL_WILDCARDS", "SINGLE_LABEL_SUBDOMAINS"].map(checkFlag),
-  ),
+  {
+    X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT: 0x01,
+    X509_CHECK_FLAG_NO_WILDCARDS: 0x02,
+    X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS: 0x04,
+    X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS: 0x08,
+    X509_CHECK_FLAG_SINGLE_LABEL_SUBDOMAINS: 0x10,
+    X509_CHECK_FLAG_NEVER_CHECK_SUBJECT: 0x20,
+  },
   numbered("OPENSSL_EC_EXPLICIT_CURVE", "OPENSSL_EC_NAMED_CURVE"),
   // As in a Node over an OpenSSL without them, which Node's files ask.
   { Argon2Job: undefined, KmacJob: undefined, setEngine: undefined },
@@ -124,6 +118,11 @@ addLate(
 addLate(() => library.internalBinding("crypto/key-agreement"), "DHBitsJob", "ECDH", "ECDHConvertKey");
 addLate(() => library.internalBinding("crypto/signatures"), "Sign", "SignJob", "Verify");
 addLate(rsaCiphers, "RSACipherJob");
+addLate(() => library.internalBinding("crypto/certificates"), "createX509CertificateClass", "isX509Certificate");
+addLate(
+  () => library.internalBinding("crypto/signed-requests"),
+  ...["certExportChallenge", "certExportPublicKey", "certVerifySpkac"],
+);
 // Those of TLS, which js2 does not have.
 module.exports.startLoadingCertificatesOffThread = () => {};
 absent(module.exports, [
@@ -137,9 +136,6 @@ absent(module.exports, [
   "Mac",
   "SecureContext",
   "TurboShakeJob",
-  "certExportChallenge",
-  "certExportPublicKey",
-  "certVerifySpkac",
   "getBundledRootCertificates",
   "getCertificateCompressionAlgorithms",
   "getExtraCACertificates",

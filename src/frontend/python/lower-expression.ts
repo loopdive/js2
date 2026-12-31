@@ -51,11 +51,13 @@ import {
 import { factsWhere, isOfType, typeTest } from "./narrowing.js";
 import { asLongTuple, joinedTuples } from "./tuple-operations.js";
 import { adapted, heldBy, isAny } from "./unions.js";
-import { callDictMethod } from "./dictionary-methods.js";
-import { callDequeMethod, dequeCall, internalDequeCall } from "./deque-methods.js";
+import { callDictMethod, internalDictCall } from "./dictionary-methods.js";
+import { callDequeMethod, internalDequeCall } from "./deque-methods.js";
 import { askDeque, isDequeValue } from "./deques.js";
-import { internalDictCall, isDictValue } from "./dictionaries.js";
+import { isDictValue } from "./dictionaries.js";
 import { COLLECTIONS_MODULE, DATACLASSES_MODULE, isOwnCode, libraryNumber } from "./library.js";
+import { classCall, dictCall } from "./collection-classes.js";
+import { ofCounters } from "./counters.js";
 import { functionOfLibrary } from "./library-calls.js";
 import { runtimeCall } from "./runtime-calls.js";
 import { callSetMethod, lowerSet, setCall } from "./set-methods.js";
@@ -237,6 +239,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   },
   call: (body, at, expected) =>
     setCall(body, at, expected) ??
+    dictCall(body, at, expected) ??
     lowerCall(body, at, expected) ??
     body.objects?.none(body) ??
     refuse("this call returns None, which is no value here", at),
@@ -384,7 +387,7 @@ export function operated(
     return body.callListPrelude("_joined", left, right);
   const tuple = operator === "+" && joinedTuples(body, left, right);
   if (tuple) return tuple;
-  const ofBoth = ofSets(body, operator, left, right, at);
+  const ofBoth = ofSets(body, operator, left, right, at) ?? ofCounters(body, operator, left, right, at);
   if (ofBoth) return ofBoth;
   if (operator === "+" && isDequeValue(left) && left.type === right.type)
     return askDeque(body, "_sum", [left, right], at);
@@ -490,7 +493,7 @@ function callLibrary(
   expected: ValueType | undefined,
 ): PythonValue | undefined {
   const { module, definition } = generic;
-  if (module.name === COLLECTIONS_MODULE) return dequeCall(body, generic, at, expected);
+  if (module.name === COLLECTIONS_MODULE) return classCall(body, generic, at, expected);
   if (module.name === DATACLASSES_MODULE) {
     if (definition.name !== "replace") refuse(`${definition.name}() is only supported in front of or in a class`, at);
     return replaced(body, at, (value, type, { name }) => lowerAs(body, value, type, `the field '${name}'`));

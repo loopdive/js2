@@ -27,7 +27,8 @@ export function convertsByPrototype(instance: AbstractObject, { flow }: KnownTyp
     const isKnown = [...types].every(
       (type) => typeof type === "string" || !type.isBuiltIn || BUILT_IN.has(type.origin.at),
     );
-    return isKnown && !open && own?.includes(name) === false && !isBesideFields(instance, name);
+    const isOnlyAbove = own?.includes(name) === false && !isBesideFields(instance, name);
+    return isKnown && !open && isOnlyAbove;
   };
   return hasNoSymbol(instance) && ["toString", "valueOf"].every(isInherited);
 }
