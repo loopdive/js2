@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Triple DES (FIPS 46-3), which old formats of keys still use. */
-import type { BlockCipher } from "./aes.js";
 import { left } from "./block-hasher.js";
+import type { BlockCipher } from "./blocks.js";
+import { wordAt } from "./blocks.js";
 
 /** The eight boxes, four rows of 16 numbers each. */
 const BOXES = [
@@ -95,10 +96,8 @@ export class TripleDes implements BlockCipher {
   }
   #turn(from: Uint8Array, to: Uint8Array, at: number, encrypts: boolean): void {
     const halves = this.#halves;
-    for (let half = 0; half < 2; half++) {
-      const place = at + 4 * half;
-      halves[half] = (from[place]! << 24) | (from[place + 1]! << 16) | (from[place + 2]! << 8) | from[place + 3]!;
-    }
+    halves[0] = wordAt(from, at);
+    halves[1] = wordAt(from, at + 4);
     for (const step of SORTING) exchange(halves, step);
     // Forth, back and forth again; the other way round from the last key to the first.
     for (let index = 0; index < 3; index++)

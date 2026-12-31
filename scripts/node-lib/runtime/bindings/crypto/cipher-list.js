@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 /** The ciphers that js2 has, by the names that OpenSSL gives them, and what Node tells about each. */
-const anyLength = (length) => length > 0;
 const isTagOfCcm = (length) => length >= 4 && length <= 16 && length % 2 === 0;
 const isTagOfGcm = (length) => length === 4 || length === 8 || (length >= 12 && length <= 16);
 /** The `ivLength` alone, for a cipher that knows no other. */
@@ -15,13 +14,13 @@ const MODES = {
   ofb: {},
   cfb: {},
   cfb8: { mode: "cfb" },
-  gcm: { ivLength: 12, isStart: anyLength, isTag: isTagOfGcm },
+  gcm: { ivLength: 12, isStart: (length) => length >= 1 && length <= 128, isTag: isTagOfGcm },
   ccm: { ivLength: 12, isStart: (length) => length >= 7 && length <= 13, isTag: isTagOfCcm },
   ocb: {
     isOfBlocks: true,
     ivLength: 12,
     isStart: (length) => length >= 1 && length <= 15,
-    isTag: (length) => length <= 16,
+    isTag: (length) => length >= 1 && length <= 16,
   },
   wrap: { blockSize: 8, ...onlyLength({ ivLength: 8 }) },
   "wrap-pad": { blockSize: 8, ...onlyLength({ ivLength: 4 }), mode: "wrap" },
@@ -96,11 +95,13 @@ const cipherNumbered = (number) => [...ciphers().values()].find(({ nid }) => nid
 function getCipherInfo(info, nameOrNumber, keyLength, ivLength) {
   const cipher = typeof nameOrNumber === "string" ? cipherNamed(nameOrNumber) : cipherNumbered(nameOrNumber);
   if (cipher === undefined || (keyLength ?? cipher.keyLength) !== cipher.keyLength) return undefined;
-  const { mode, name, nid, blockSize, isStart } = cipher;
-  if (ivLength !== undefined && !isStart(ivLength)) return undefined;
+  const { kind, mode, name, nid, blockSize, isStart } = cipher;
+  // Node lets OpenSSL judge all but this one.
+  if (ivLength !== undefined && kind !== "gcm" && !isStart(ivLength)) return undefined;
   Object.assign(info, { mode, name, nid });
   if (blockSize !== undefined) info.blockSize = blockSize;
-  if (cipher.ivLength !== 0) info.ivLength = ivLength ?? cipher.ivLength;
+  const startLength = ivLength ?? cipher.ivLength;
+  if (startLength !== 0) info.ivLength = startLength;
   return Object.assign(info, { keyLength: cipher.keyLength });
 }
 

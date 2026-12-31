@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** AES-OCB (RFC 7253): one pass over the message that encrypts it and makes the tag. */
-import type { BlockCipher } from "./aes.js";
-import type { Sealing } from "./cipher-modes.js";
+import type { BlockCipher } from "./blocks.js";
+import { joined, xorInto } from "./blocks.js";
+import type { SealingMode } from "./cipher-modes.js";
 
 const BLOCK = 16;
-
-function xorInto(target: Uint8Array, other: Uint8Array, at = 0): void {
-  for (let index = 0; index < BLOCK; index++) target[index] = target[index]! ^ other[at + index]!;
-}
 
 /** `block` times two, its first bit the highest power. */
 function doubled(block: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -24,9 +21,10 @@ function filled(rest: Uint8Array): Uint8Array<ArrayBuffer> {
   return block;
 }
 
-export class Ocb implements Sealing {
+export class Ocb implements SealingMode {
   readonly unit = BLOCK;
   readonly pads = false;
+  readonly isDataFirst = false;
   readonly #cipher: BlockCipher;
   readonly #encrypts: boolean;
   /** For the end of a message, for the tag, and then for each block by how often two divides its number. */
@@ -72,16 +70,14 @@ export class Ocb implements Sealing {
   #move(offset: Uint8Array, count: number): void {
     const place = 2 + 31 - Math.clz32(count & -count);
     while (this.#masks.length <= place) this.#masks.push(doubled(this.#masks.at(-1)!));
-    xorInto(offset, this.#masks[place]!);
+    xorInto(offset, 0, this.#masks[place]!);
   }
   #hashBlock(block: Uint8Array<ArrayBuffer>): void {
-    xorInto(block, this.#dataOffset);
-    xorInto(this.#dataSum, this.#encrypted(block));
+    xorInto(block, 0, this.#dataOffset);
+    xorInto(this.#dataSum, 0, this.#encrypted(block));
   }
   addData(bytes: Uint8Array): void {
-    const all = new Uint8Array(this.#dataRest.length + bytes.length);
-    all.set(this.#dataRest);
-    all.set(bytes, this.#dataRest.length);
+    const all = joined(this.#dataRest, bytes);
     let at = 0;
     for (; at + BLOCK <= all.length; at += BLOCK) {
       this.#move(this.#dataOffset, ++this.#dataCount);
@@ -93,33 +89,33 @@ export class Ocb implements Sealing {
     const [offset, block] = [this.#offset, new Uint8Array(BLOCK)];
     for (let at = 0; at < bytes.length; at += BLOCK) {
       this.#move(offset, ++this.#count);
-      if (this.#encrypts) xorInto(this.#sum, bytes, at);
+      if (this.#encrypts) xorInto(this.#sum, 0, bytes, at, BLOCK);
       block.set(offset);
-      xorInto(block, bytes, at);
+      xorInto(block, 0, bytes, at, BLOCK);
       if (this.#encrypts) this.#cipher.encrypt(block, block, 0);
       else this.#cipher.decrypt(block, block, 0);
-      xorInto(block, offset);
+      xorInto(block, 0, offset);
       bytes.set(block, at);
-      if (!this.#encrypts) xorInto(this.#sum, bytes, at);
+      if (!this.#encrypts) xorInto(this.#sum, 0, bytes, at, BLOCK);
     }
   }
   turnLast(rest: Uint8Array): void {
-    xorInto(this.#offset, this.#masks[0]!);
+    xorInto(this.#offset, 0, this.#masks[0]!);
     const key = this.#encrypted(new Uint8Array(this.#offset));
-    if (this.#encrypts) xorInto(this.#sum, filled(rest));
+    if (this.#encrypts) xorInto(this.#sum, 0, filled(rest));
     for (let index = 0; index < rest.length; index++) rest[index] = rest[index]! ^ key[index]!;
-    if (!this.#encrypts) xorInto(this.#sum, filled(rest));
+    if (!this.#encrypts) xorInto(this.#sum, 0, filled(rest));
   }
   tag(): Uint8Array<ArrayBuffer> {
     if (this.#dataRest.length > 0) {
-      xorInto(this.#dataOffset, this.#masks[0]!);
+      xorInto(this.#dataOffset, 0, this.#masks[0]!);
       this.#hashBlock(filled(this.#dataRest));
     }
     const block = new Uint8Array(this.#sum);
-    xorInto(block, this.#offset);
-    xorInto(block, this.#masks[1]!);
+    xorInto(block, 0, this.#offset);
+    xorInto(block, 0, this.#masks[1]!);
     const tag = this.#encrypted(block);
-    xorInto(tag, this.#dataSum);
+    xorInto(tag, 0, this.#dataSum);
     return tag;
   }
 }

@@ -4,15 +4,8 @@
  * others can watch the cache.
  */
 import { left } from "./block-hasher.js";
-
-/** What turns single blocks; the modes of `cipher-modes.ts` make a cipher of it. */
-export interface BlockCipher {
-  /** The bytes of a block. */
-  readonly size: number;
-  /** Turns the block of `from` at `at` into the one of `to` at the same place. */
-  encrypt(from: Uint8Array, to: Uint8Array, at: number): void;
-  decrypt(from: Uint8Array, to: Uint8Array, at: number): void;
-}
+import type { BlockCipher } from "./blocks.js";
+import { wordAt } from "./blocks.js";
 
 /** What one direction looks up: the bytes for the last round, and by byte the column that it adds in every other. */
 interface Direction {
@@ -67,9 +60,6 @@ function makeBoxes(): [forth: Uint8Array, back: Uint8Array] {
 const [BOX, BACK_BOX] = makeBoxes();
 const FORTH = direction(4, [2, 1, 1, 3], BOX);
 const BACK = direction(12, [14, 9, 13, 11], BACK_BOX);
-
-const wordAt = (bytes: Uint8Array, at: number): number =>
-  (bytes[at]! << 24) | (bytes[at + 1]! << 16) | (bytes[at + 2]! << 8) | bytes[at + 3]!;
 
 function putWord(bytes: Uint8Array, at: number, word: number): void {
   bytes[at] = word >>> 24;

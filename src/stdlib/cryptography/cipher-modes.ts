@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The modes of NIST SP 800-38A over a cipher of blocks, and what cuts a message into blocks and fills the last. */
-import type { BlockCipher } from "./aes.js";
+import type { BlockCipher } from "./blocks.js";
+import { joined, xorInto } from "./blocks.js";
 
 /** Turns bytes in place. */
 export interface Mode {
@@ -13,15 +14,17 @@ export interface Mode {
   turnLast?(rest: Uint8Array): void;
 }
 
-/** A mode with a tag, which proves the message and what goes with it. First comes what is only proven. */
-export interface Sealing extends Mode {
+/** What proves a message, and what goes with it, by a tag. */
+export interface Sealing {
   addData(bytes: Uint8Array): void;
+  turn(bytes: Uint8Array): void;
   /** Of 16 bytes or, where the mode was made for fewer, of those. */
   tag(): Uint8Array<ArrayBuffer>;
 }
 
-function xorInto(target: Uint8Array, at: number, other: Uint8Array): void {
-  for (let index = 0; index < other.length; index++) target[at + index] = target[at + index]! ^ other[index]!;
+export interface SealingMode extends Mode, Sealing {
+  /** Whether all data has to come before the message. */
+  readonly isDataFirst: boolean;
 }
 
 /** ECB: each block by itself. */
@@ -171,9 +174,7 @@ export class Message {
   }
   update(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     const { unit } = this.#mode;
-    const all = new Uint8Array(this.#pending.length + bytes.length);
-    all.set(this.#pending);
-    all.set(bytes, this.#pending.length);
+    const all = joined(this.#pending, bytes);
     // On the way back the last whole block may be the one that was filled.
     const waits = this.#pads && !this.#encrypts && all.length > 0 ? 1 : 0;
     const whole = Math.floor((all.length - waits) / unit) * unit;
@@ -185,12 +186,14 @@ export class Message {
   /** What is left, or why it is no end: a message of the wrong length, or one that was not filled like that. */
   finish(): Uint8Array<ArrayBuffer> | "length" | "filling" {
     const [rest, mode] = [this.#pending, this.#mode];
+    const { unit } = mode;
     if (!this.#pads) {
-      if (rest.length > 0 && mode.turnLast === undefined) return "length";
-      if (rest.length > 0) mode.turnLast!(rest);
+      // A whole block waits where the caller said only after it that nothing is filled.
+      if (rest.length % unit === 0) mode.turn(rest);
+      else if (mode.turnLast) mode.turnLast(rest);
+      else return "length";
       return rest;
     }
-    const { unit } = mode;
     if (this.#encrypts) {
       const last = new Uint8Array(unit).fill(unit - rest.length);
       last.set(rest);

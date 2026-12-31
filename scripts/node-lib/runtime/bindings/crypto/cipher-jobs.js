@@ -5,14 +5,13 @@ const { library } = requireBuiltin;
 const { bytesOf } = library.internalBinding("crypto/bytes");
 const { blockCipher } = library.internalBinding("crypto/cipher-kinds");
 const { cipherNamed } = library.internalBinding("crypto/cipher-list");
-const { CipherBase, turnKey } = library.internalBinding("crypto/ciphers");
+const { AES_VARIANTS, kWebCryptoCipherEncrypt } = library.internalBinding("crypto/aes-variants");
+const { turnKey } = library.internalBinding("crypto/cipher-messages");
+const { CipherBase } = library.internalBinding("crypto/ciphers");
 const { Counter } = library.internalBinding("cryptography/cipher-modes");
 const { Job } = library.internalBinding("crypto/jobs");
-const kWebCryptoCipherEncrypt = 0;
 const BLOCK = 16;
 
-/** In the order of `kKeyVariantAES_CTR_128` and those after it, three lengths of keys for each. */
-const MODES = ["ctr", "cbc", "gcm", "wrap", "ocb"];
 const failed = () => new Error("Cipher job failed");
 
 function joined(...parts) {
@@ -53,14 +52,13 @@ function chained(name, encrypts, key, data, start) {
 
 class AESCipherJob extends Job {
   constructor(jobMode, use, handle, data, variant, start, length, additional) {
-    const mode = MODES[Math.floor(variant / 3)];
-    const name = `aes-${128 + 64 * (variant % 3)}-${mode}`;
+    const { kind, name } = AES_VARIANTS[variant];
     const encrypts = use === kWebCryptoCipherEncrypt;
     super(jobMode, () => {
       const [key, bytes] = [bytesOf(handle), bytesOf(data)];
-      if (mode === "ctr") return counted(key, bytes, start, length);
-      if (mode === "wrap") return wrapped(name, encrypts, key, bytes);
-      if (mode === "cbc") return chained(name, encrypts, key, bytes, start);
+      if (kind === "ctr") return counted(key, bytes, start, length);
+      if (kind === "wrap") return wrapped(name, encrypts, key, bytes);
+      if (kind === "cbc") return chained(name, encrypts, key, bytes, start);
       return sealed(name, encrypts, key, bytes, start, length, additional);
     });
   }

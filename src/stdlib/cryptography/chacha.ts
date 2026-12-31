@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** ChaCha20, and with Poly1305 the cipher with a tag of RFC 8439. */
-import type { Mode, Sealing } from "./cipher-modes.js";
+import { left } from "./block-hasher.js";
+import { Blocks } from "./blocks.js";
+import type { Mode } from "./cipher-modes.js";
+import type { Code } from "./sealed-stream.js";
+import { SealedStream } from "./sealed-stream.js";
 
 const BLOCK = 64;
 
@@ -27,17 +31,13 @@ export class ChaCha20 implements Mode {
     const block = this.#block;
     let [first, second, third, fourth] = [block[a]! | 0, block[b]! | 0, block[c]! | 0, block[d]! | 0];
     first = (first + second) | 0;
-    fourth ^= first;
-    fourth = (fourth << 16) | (fourth >>> 16);
+    fourth = left(fourth ^ first, 16);
     third = (third + fourth) | 0;
-    second ^= third;
-    second = (second << 12) | (second >>> 20);
+    second = left(second ^ third, 12);
     first = (first + second) | 0;
-    fourth ^= first;
-    fourth = (fourth << 8) | (fourth >>> 24);
+    fourth = left(fourth ^ first, 8);
     third = (third + fourth) | 0;
-    second ^= third;
-    second = (second << 7) | (second >>> 25);
+    second = left(second ^ third, 7);
     block[a] = first;
     block[b] = second;
     block[c] = third;
@@ -102,13 +102,12 @@ function partsOf(view: DataView, at: number, high: number): number[] {
 const numberOf = (parts: ArrayLike<number>): bigint =>
   Array.from(parts).reduceRight((sum, part) => sum * BigInt(PART) + BigInt(part), 0n);
 
-export class Poly1305 {
+class Poly1305 implements Code {
+  readonly blocks = new Blocks(() => this.#add());
   readonly #key: Float64Array;
   readonly #offset: bigint;
+  readonly #view = new DataView(this.blocks.block.buffer);
   #sum = new Float64Array(PARTS);
-  readonly #block = new Uint8Array(16);
-  readonly #view = new DataView(this.#block.buffer);
-  #filled = 0;
 
   constructor(key: Uint8Array) {
     const bytes = new Uint8Array(key);
@@ -119,9 +118,10 @@ export class Poly1305 {
     this.#offset = numberOf(partsOf(view, 16, 0));
   }
 
-  #add(high: number): void {
+  /** A block of the message has a bit above its bytes. */
+  #add(): void {
     const [key, sum] = [this.#key, this.#sum];
-    partsOf(this.#view, 0, high).forEach((part, index) => (sum[index] = sum[index]! + part));
+    partsOf(this.#view, 0, 1).forEach((part, index) => (sum[index] = sum[index]! + part));
     const next = new Float64Array(PARTS);
     let carry = 0;
     for (let place = 0; place < PARTS; place++) {
@@ -140,70 +140,24 @@ export class Poly1305 {
     this.#sum = next;
   }
 
-  update(bytes: Uint8Array): void {
-    for (let at = 0; at < bytes.length; at++) {
-      this.#block[this.#filled++] = bytes[at]!;
-      if (this.#filled < 16) continue;
-      this.#add(1);
-      this.#filled = 0;
-    }
-  }
-  /** Goes on with a new block. */
-  align(): void {
-    if (this.#filled > 0) this.update(new Uint8Array(16 - this.#filled));
-  }
-  finish(): Uint8Array<ArrayBuffer> {
-    if (this.#filled > 0) {
-      this.#block.fill(0, this.#filled);
-      this.#block[this.#filled] = 1;
-      this.#add(0);
-    }
-    const tag = (numberOf(this.#sum) % (2n ** 130n - 5n)) + this.#offset;
+  finish(dataLength: number, length: number): Uint8Array<ArrayBuffer> {
     const bytes = new Uint8Array(16);
     const view = new DataView(bytes.buffer);
+    view.setBigUint64(0, BigInt(dataLength), true);
+    view.setBigUint64(8, BigInt(length), true);
+    this.blocks.update(bytes);
+    const tag = (numberOf(this.#sum) % (2n ** 130n - 5n)) + this.#offset;
     view.setBigUint64(0, BigInt.asUintN(64, tag), true);
     view.setBigUint64(8, BigInt.asUintN(64, tag >> 64n), true);
     return bytes;
   }
 }
 
-export class ChaCha20Poly1305 implements Sealing {
-  readonly unit = 1;
-  readonly pads = false;
-  readonly #encrypts: boolean;
-  readonly #stream: ChaCha20;
-  readonly #code: Poly1305;
-  #dataLength = 0;
-  #length = 0;
-
-  /** `nonce` has 12 bytes. */
-  constructor(key: Uint8Array, encrypts: boolean, nonce: Uint8Array) {
-    const counter = new Uint8Array(16);
-    counter.set(nonce, 4);
-    this.#encrypts = encrypts;
-    this.#stream = new ChaCha20(key, counter);
-    const first = new Uint8Array(BLOCK);
-    this.#stream.turn(first);
-    this.#code = new Poly1305(first.subarray(0, 32));
-  }
-  addData(bytes: Uint8Array): void {
-    this.#code.update(bytes);
-    this.#dataLength += bytes.length;
-  }
-  turn(bytes: Uint8Array): void {
-    if (this.#length === 0) this.#code.align();
-    this.#length += bytes.length;
-    if (!this.#encrypts) this.#code.update(bytes);
-    this.#stream.turn(bytes);
-    if (this.#encrypts) this.#code.update(bytes);
-  }
-  tag(): Uint8Array<ArrayBuffer> {
-    this.#code.align();
-    const lengths = new Uint8Array(16);
-    const view = new DataView(lengths.buffer);
-    view.setBigUint64(0, BigInt(this.#dataLength), true);
-    view.setBigUint64(8, BigInt(this.#length), true);
-    this.#code.update(lengths);
-    return this.#code.finish();
-  }
+/** `nonce` has 12 bytes. */
+export function chaCha20Poly1305(key: Uint8Array, encrypts: boolean, nonce: Uint8Array): SealedStream {
+  const [counter, first] = [new Uint8Array(16), new Uint8Array(BLOCK)];
+  counter.set(nonce, 4);
+  const stream = new ChaCha20(key, counter);
+  stream.turn(first);
+  return new SealedStream(stream, new Poly1305(first.subarray(0, 32)), encrypts);
 }

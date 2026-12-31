@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** AES key wrap: RFC 3394 for keys of whole 8 byte halves of blocks, and RFC 5649, which fills others up. */
-import type { BlockCipher } from "./aes.js";
+import type { BlockCipher } from "./blocks.js";
+import { joined } from "./blocks.js";
+import { equalBytes } from "./equal-bytes.js";
 
 const HALF = 8;
 /** What the first half of a block has to be when it is unwrapped. */
@@ -29,18 +31,9 @@ function turnHalves(cipher: BlockCipher, bytes: Uint8Array<ArrayBuffer>, wraps: 
   return bytes;
 }
 
-const isSame = (bytes: Uint8Array, other: Uint8Array): boolean => {
-  let difference = 0;
-  for (let index = 0; index < other.length; index++) difference |= bytes[index]! ^ other[index]!;
-  return difference === 0;
-};
-
 /** `key` has at least 16 bytes, a multiple of 8. */
 export function wrapKey(cipher: BlockCipher, key: Uint8Array, start: Uint8Array = WHOLE): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(HALF + key.length);
-  bytes.set(start);
-  bytes.set(key, HALF);
-  return turnHalves(cipher, bytes, true);
+  return turnHalves(cipher, joined(start, key), true);
 }
 
 /** The key, or undefined where `wrapped` is not one that was wrapped with this cipher. */
@@ -50,7 +43,7 @@ export function unwrapKey(
   start: Uint8Array = WHOLE,
 ): Uint8Array<ArrayBuffer> | undefined {
   const bytes = turnHalves(cipher, new Uint8Array(wrapped), false);
-  return isSame(bytes, start) ? bytes.slice(HALF) : undefined;
+  return equalBytes(bytes.subarray(0, HALF), start) ? bytes.slice(HALF) : undefined;
 }
 
 /** The start for a key of any length, whose first four bytes the caller may choose. */
@@ -70,9 +63,7 @@ export function wrapFilledKey(
   filled.set(key);
   const start = filledStart(key.length, first);
   if (filled.length > HALF) return wrapKey(cipher, filled, start);
-  const block = new Uint8Array(2 * HALF);
-  block.set(start);
-  block.set(filled, HALF);
+  const block = joined(start, filled);
   cipher.encrypt(block, block, 0);
   return block;
 }
@@ -87,7 +78,8 @@ export function unwrapFilledKey(
   else cipher.decrypt(bytes, bytes, 0);
   const length = new DataView(bytes.buffer).getUint32(4);
   const most = bytes.length - HALF;
-  if (length > most || length <= most - HALF || !isSame(bytes, filledStart(length, first))) return undefined;
+  if (length > most || length <= most - HALF || !equalBytes(bytes.subarray(0, HALF), filledStart(length, first)))
+    return undefined;
   const isFilled = bytes.subarray(HALF + length).every((byte) => byte === 0);
   return isFilled ? bytes.slice(HALF, HALF + length) : undefined;
 }

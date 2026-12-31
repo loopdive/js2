@@ -11,7 +11,9 @@ const { Job, ...jobModes } = library.internalBinding("crypto/jobs");
 const { equalBytes } = library.internalBinding("cryptography/equal-bytes");
 const { Hmac } = library.internalBinding("cryptography/hmac");
 const { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob } = library.internalBinding("crypto/random");
-const { getCipherInfo, getCiphers } = library.internalBinding("crypto/cipher-list");
+const { AES_VARIANTS, ...cipherUses } = library.internalBinding("crypto/aes-variants");
+/** A program holds this only where it asks for a cipher. */
+const cipherList = () => library.internalBinding("crypto/cipher-list");
 const [kSignJobModeSign, kSignJobModeVerify] = [0, 1];
 
 /** `crypto.subtle.digest`. */
@@ -70,10 +72,12 @@ Object.assign(
   library.internalBinding("crypto/derivations"),
   jobModes,
   { randomFillSync, RandomBytesJob, RandomPrimeJob, CheckPrimeJob, HashJob, HmacJob, timingSafeEqual },
-  { getCipherInfo, getCiphers },
+  cipherUses,
   { kSignJobModeSign, kSignJobModeVerify },
   {
     getHashes: () => hashNames,
+    getCiphers: () => cipherList().getCiphers(),
+    getCipherInfo: (...given) => cipherList().getCipherInfo(...given),
     getCurves: () => [],
     getMacs: () => ["hmac"],
     /** Node looks a hash up by a number where C++ has given it one. */
@@ -92,12 +96,7 @@ Object.assign(
   { kKeyFormatRawSeed: 5, kKeyFormatStore: 6 },
   numbered("kKeyEncodingPKCS1", "kKeyEncodingPKCS8", "kKeyEncodingSPKI", "kKeyEncodingSEC1"),
   numbered("kWebCryptoKeyFormatRaw", "kWebCryptoKeyFormatPKCS8", "kWebCryptoKeyFormatSPKI"),
-  numbered("kWebCryptoCipherEncrypt", "kWebCryptoCipherDecrypt"),
-  numbered(
-    ...["CTR", "CBC", "GCM", "KW", "OCB"].flatMap((mode) =>
-      [128, 192, 256].map((bits) => `kKeyVariantAES_${mode}_${bits}`),
-    ),
-  ),
+  numbered(...AES_VARIANTS.map(({ constant }) => constant)),
   numbered("kKeyVariantRSA_SSA_PKCS1_v1_5", "kKeyVariantRSA_PSS", "kKeyVariantRSA_OAEP"),
   numbered("kSigEncDER", "kSigEncP1363"),
   numbered("kTypeArgon2d", "kTypeArgon2i", "kTypeArgon2id"),

@@ -265,20 +265,28 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
 }
 
 /** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
-const ownPart = (library: LibraryFiles, parts: readonly string[], files: readonly LibraryFile[]): OwnPart => ({
+const ownPart = (
+  library: LibraryFiles,
+  parts: readonly string[],
+  files: readonly LibraryFile[],
+  mentions: Mentions,
+): OwnPart => ({
   texts: parts.map((name) => ({ name, text: library.runtime(name)! })),
   process: library.runtime("process")!,
   bindingNames: library.bindingNames(),
   binding(name) {
-    // Keep optional binding code only with its Node caller or direct binding access.
+    // Keep optional binding code only with its Node caller, a name that calls it or direct binding access.
     const callers = OPTIONAL_BINDINGS.get(name);
-    if (callers && !files.some(({ id }) => callers.includes(id) || id === BINDINGS_MODULE)) return undefined;
+    if (callers && !callers.some(mentions) && !files.some(({ id }) => callers.includes(id) || id === BINDINGS_MODULE))
+      return undefined;
     return bindingSource(library, name);
   },
 });
 
 const SECRET_KEY_JOBS = ["internal/crypto/aes", "internal/crypto/chacha20_poly1305"];
+/** By the binding: the files of Node that call it, and the public functions that do where the file has others too. */
 const OPTIONAL_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["crypto/cipher-list", ["internal/crypto/cipher", "getCiphers", ...SECRET_KEY_JOBS]],
   ["crypto/ciphers", ["internal/crypto/cipher", ...SECRET_KEY_JOBS]],
   ["crypto/cipher-jobs", SECRET_KEY_JOBS],
   ["fs/copy", ["internal/fs/cp/cp-sync"]],
@@ -316,7 +324,7 @@ export const shippedFiles = (
     files,
     // js2's own parts, and the program behind them, get `process` as a value.
     parts.length > 0 ? new Map([...modules, [PROCESS, "all"]]) : modules,
-    ownPart(library, parts, files),
+    ownPart(library, parts, files, mentions),
   );
 };
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #10709: the ciphers of Node's `crypto`, against the OpenSSL of the Node that runs the tests.
-import { type CipherGCMTypes, createCipheriv, createDecipheriv, randomBytes, randomInt } from "node:crypto";
+import { type CipherGCMTypes, createCipheriv, createDecipheriv, randomBytes, randomInt, webcrypto } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { shippedFiles } from "../src/node-library/library-text.js";
@@ -9,7 +9,8 @@ import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
 import { nodeBindings } from "./helpers/node-bindings.js";
 import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
-const { CipherBase, getCipherInfo, getCiphers } = nodeBindings().internalBinding("crypto");
+const crypto = nodeBindings().internalBinding("crypto");
+const { CipherBase, getCipherInfo, getCiphers } = crypto;
 const BITS = [128, 192, 256];
 const ofAes = (...modes: string[]) => modes.flatMap((mode) => BITS.map((bits) => `aes-${bits}-${mode}`));
 
@@ -116,10 +117,120 @@ describe("#10709 a cipher", () => {
   });
 });
 
+/** What the calls answer, one after the other. */
+const answers = (cipher: any, calls: readonly (readonly [string, ...unknown[]])[]) =>
+  calls.map(([name, ...given]) => {
+    try {
+      const answer = cipher[name](...given);
+      return Buffer.isBuffer(answer) ? answer.toString("hex") : "done";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  });
+
+describe("#10709 a cipher that is called in an unusual order", () => {
+  const [key, start, block, tag] = [randomBytes(16), randomBytes(12), randomBytes(16), Buffer.alloc(16)];
+  const nothing = Buffer.alloc(0);
+  const sealing = { authTagLength: 16 } as const;
+  const sealed = (name: string) => {
+    const cipher = createCipheriv(name as CipherGCMTypes, key, start, sealing);
+    return { text: Buffer.concat([cipher.update(block), cipher.final()]), tag: cipher.getAuthTag() };
+  };
+  const ccm = sealed("aes-128-ccm");
+  const chain = createCipheriv("aes-128-cbc", key, block).setAutoPadding(false).update(block);
+
+  it.each([
+    ["ccm: the tag after the text", "aes-128-ccm", false, [["update", ccm.text], ["setAuthTag", ccm.tag], ["final"]]],
+    ["ccm: a second text", "aes-128-ccm", true, [["update", block], ["update", block], ["final"]]],
+    ["gcm: no tag", "aes-128-gcm", false, [["update", block], ["final"]]],
+    [
+      "gcm: data after nothing",
+      "aes-128-gcm",
+      true,
+      [["setAAD", tag], ["update", nothing], ["setAAD", start], ["final"], ["getAuthTag"]],
+    ],
+    ["wrap: twice", "aes-128-wrap", true, [["update", block], ["update", block], ["final"]]],
+    ["wrap: nothing", "aes-128-wrap", true, [["update", nothing], ["final"]]],
+    ["cbc: no filling, said late", "aes-128-cbc", false, [["update", chain], ["setAutoPadding", false], ["final"]]],
+  ] as const)("answers as OpenSSL's: %s", (_, name, encrypts, calls) => {
+    const isSealed = /ccm|gcm/.test(name);
+    const first = name.endsWith("cbc") ? block : isSealed ? start : start.subarray(0, 8);
+    const make = encrypts ? createCipheriv : createDecipheriv;
+    const native = make(name as CipherGCMTypes, key, first, isSealed ? sealing : undefined);
+    const ours = new CipherBase(encrypts, name, key, first, isSealed ? 16 : -1);
+    expect(answers(ours, calls)).toEqual(answers(native, calls));
+  });
+
+  it.each(["aes-128-ccm", "aes-128-wrap", "aes-128-cbc"])("keeps its key when the caller clears it: %s", (name) => {
+    const own = Buffer.from(key);
+    const first = name.endsWith("cbc") ? block : name.endsWith("ccm") ? start : start.subarray(0, 8);
+    const make = () => new CipherBase(true, name, own, first, name.endsWith("ccm") ? 16 : -1);
+    const [cleared, expected] = [make(), make().update(block)];
+    own.fill(0);
+    expect(cleared.update(block)).toEqual(expected);
+  });
+
+  it("takes no tag without bytes and no nonce longer than OpenSSL's", () => {
+    expect(() => new CipherBase(false, "aes-128-ocb", key, start, 0)).toThrow("Invalid authentication tag length: 0");
+    expect(() => new CipherBase(true, "aes-128-gcm", key, randomBytes(129), 16)).toThrow(
+      "Invalid initialization vector",
+    );
+  });
+});
+
+describe("#10709 the work of crypto.subtle", () => {
+  const { subtle } = webcrypto;
+  const [start, counter, data] = [randomBytes(12), randomBytes(16), randomBytes(9)];
+  /** The parameters, and what the binding takes for them. */
+  const kinds = [
+    ["CTR", { counter, length: 64 }, [counter, 64]],
+    ["CBC", { iv: counter }, [counter]],
+    ["GCM", { iv: start, additionalData: data, tagLength: 96 }, [start, 12, data]],
+  ] as const;
+
+  it.each(kinds)("encrypts as Node's: AES-%s", async (kind, parameters, given) => {
+    const message = randomBytes(50);
+    for (const bits of BITS) {
+      const key = randomBytes(bits / 8);
+      const algorithm = { name: `AES-${kind}`, ...parameters };
+      const native = await subtle.importKey("raw", key, algorithm.name, false, ["encrypt"]);
+      const expected = Buffer.from(await subtle.encrypt(algorithm, native, message));
+      const work = (use: number, bytes: Buffer) => {
+        const variant = crypto[`kKeyVariantAES_${kind}_${bits}`];
+        return new crypto.AESCipherJob(crypto.kCryptoJobSync, use, key, bytes, variant, ...given).run();
+      };
+      expect(Buffer.from(work(crypto.kWebCryptoCipherEncrypt, message)[1])).toEqual(expected);
+      expect(Buffer.from(work(crypto.kWebCryptoCipherDecrypt, expected)[1])).toEqual(message);
+      if (kind !== "GCM") continue;
+      expected[3]! ^= 1;
+      expect(work(crypto.kWebCryptoCipherDecrypt, expected)[0]).toBeInstanceOf(Error);
+    }
+  });
+
+  it("refuses a counter that would come twice", () => {
+    const work = (length: number) => {
+      const { AESCipherJob, kCryptoJobSync, kWebCryptoCipherEncrypt, kKeyVariantAES_CTR_128 } = crypto;
+      const bytes = Buffer.alloc(33);
+      const job = new AESCipherJob(
+        kCryptoJobSync,
+        kWebCryptoCipherEncrypt,
+        counter,
+        bytes,
+        kKeyVariantAES_CTR_128,
+        counter,
+        length,
+      );
+      return job.run()[0];
+    };
+    expect([work(2), work(1)]).toEqual([undefined, new Error("Cipher job failed")]);
+  });
+});
+
 it("#10709 tells of each cipher what OpenSSL tells", async () => {
   const { getCipherInfo: known } = await import("node:crypto");
   for (const name of getCiphers()) expect({ name, ...getCipherInfo({}, name) }).toEqual({ name, ...known(name) });
   expect(getCipherInfo({}, 895)).toEqual(known(895));
+  expect(getCipherInfo({}, "aes-128-gcm", undefined, 200)).toEqual(known("aes-128-gcm", { ivLength: 200 }));
 });
 
 const PROGRAM = `
@@ -143,6 +254,12 @@ say(failure(() => createCipheriv("aes-256-cbc", key, start)), failure(() => crea
 say(failure(() => createCipheriv("nope", key, start)), failure(() => createCipheriv("aes-256-ccm", key, start)));
 say(failure(() => createCipheriv("aes-256-gcm", key, start, { authTagLength: 3 })));
 say(JSON.stringify(getCipherInfo("AES-256-GCM", { ivLength: 5 })), getCipherInfo("aes-256-cbc", { keyLength: 5 }));
+const { subtle } = globalThis.crypto;
+const web = await subtle.importKey("jwk", { kty: "oct", k: key.toString("base64url") }, "AES-GCM", true, ["encrypt", "decrypt"]);
+const text = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: start }, web, Buffer.from("hello")));
+say("web", Buffer.from(text).toString("hex"));
+text[0] ^= 1;
+await subtle.decrypt({ name: "AES-GCM", iv: start }, web, text).catch(({ name, message }) => say(name, message));
 const stream = createCipheriv("des3", key.subarray(0, 24), Buffer.alloc(8));
 stream.on("readable", () => { const bytes = stream.read(); if (bytes) say("stream", bytes.toString("hex")); });
 stream.end("some text");
@@ -162,5 +279,5 @@ it("#10709 a program that only hashes holds no cipher", () => {
   expect(bindingsOf("createCipheriv")).toEqual(expect.arrayContaining(["crypto/ciphers", "cryptography/aes"]));
   const held = bindingsOf("createHash");
   expect(held).toContain("crypto/hashes");
-  expect(held.filter((name) => /cipher-kinds|ciphers|aes|cipher-jobs/.test(name))).toEqual([]);
+  expect(held.filter((name) => /cipher-|ciphers|cryptography\/(aes|gcm|ccm|ocb)/.test(name))).toEqual([]);
 });
