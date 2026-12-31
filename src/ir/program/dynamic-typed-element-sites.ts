@@ -4,7 +4,7 @@ import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { numberOrNaN, whereNumber } from "./dynamic-index-operations.js";
 import type { MemberAccessBuilders, MemberSite } from "./dynamic-member-access.js";
-import { probeRead } from "./dynamic-read-probes.js";
+import { denseProbe, probed } from "./dynamic-read-probes.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, booleanConst, booleanOf } from "./dynamic-value-types.js";
@@ -43,7 +43,7 @@ export function typedElementOr(b: MemberAccessBuilders, site: MemberSite, other:
     if (!dense && !b.typedArrayWrite) return other(result);
     const index = b.fresh();
     const fallback = b.typedArrayWrite ? typedRead(b, site, index, other) : other;
-    const read = dense ? probeRead(b, "js.object.dense-element", recv, index, fallback) : fallback;
+    const read = dense ? probed(() => denseProbe(b, instr, recv, index), fallback) : fallback;
     return [...numberOrNaN(b, instr, key, index), ...read(result)];
   }
   if (!b.typedArrayWrite || mode.failure === "answer" || !b.kindsOf(mode.value).includes("number"))
