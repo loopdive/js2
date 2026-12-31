@@ -4170,6 +4170,14 @@
       "nextBoundary": "Move with src/cli.ts."
     },
     {
+      "path": "src/cli/training.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "10701",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
       "path": "src/cli/watch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

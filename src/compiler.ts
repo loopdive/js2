@@ -589,6 +589,7 @@ export async function applyOptimize(
   const requested = requestedOptimization(options);
   if (!requested) {
     if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
+    if (options.train) warn("The training run was not used because optimize was not requested.");
     return result;
   }
   if (options.optimizer) {
@@ -607,10 +608,12 @@ export async function applyOptimize(
     options.target === "linear" && options.environment === "wasi" && options.laneWidth === "open" && !options.optimizer
       ? optimizeCommand
       : optimizeBinaryAsync;
+  const { train } = options;
   const optResult = await optimize(result.binary, {
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    train: train && ((exports) => train(exports, result)),
     isWholeProgram: isWholeProgram && ownsItsTypes(result, options),
     sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });

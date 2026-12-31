@@ -107,6 +107,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   callTargetProfiling: "forwarded",
   truthinessProfiling: "forwarded",
   wasmBranchProfile: "read",
+  train: "read",
   coldRegionProfile: "forwarded",
   fieldOrderProfile: "forwarded",
   regExpLink: "forwarded",
