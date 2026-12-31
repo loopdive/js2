@@ -15,6 +15,7 @@ import {
   type IrClassFieldDescriptor,
   type IrClassShape,
   type IrType,
+  PROTOTYPE_SLOT,
   irDynamic,
   irVal,
   irVec,
@@ -27,8 +28,6 @@ import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { sealedFamilies, type SealedFamily } from "./sealed-families.js";
 
-/** The header's one slot. No field slot has this name: theirs start with a dot. */
-export const PROTOTYPE_SLOT = "[[Prototype]]";
 export const slotOf = (key: string): string => `.${key}`;
 
 export const F64 = irVal({ kind: "f64" });

@@ -7,10 +7,11 @@
  * that list is the whole proof: what can hand the instance on, compare it or run code with it is not in the list.
  */
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { instructionsUsing } from "../analysis/function-uses.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import { isA, isKindQuestion, suspendsFunction } from "../core/node-questions.js";
+import { isKindQuestion, suspendsFunction } from "../core/node-questions.js";
 import {
   directUses,
   mapArray,
@@ -21,11 +22,13 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { readSlot, writeSlot } from "../core/statements.js";
-import { irTypeEquals, type IrClassShape } from "../core/types.js";
-import { usersIn } from "../packed/reading.js";
+import { irTypeEquals } from "../core/types.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
+import { failingCode, remadeWhereItFails } from "./failing-code.js";
 import { foldInstanceTests } from "./fold-instance-tests.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { isAnswered, isPlainCreation, usesOfInstance } from "./instance-uses.js";
+import { withoutObjectVariables } from "./object-variables.js";
 import { rewriteBlocks } from "./rewriting.js";
 
 /** Where a field of an instance that is gone has its value: in a slot if the program stores to it. */
@@ -39,8 +42,8 @@ type Fields = ReadonlyMap<string, Field>;
 /** `fn` without its local instances and the tests they answer; the same reference if there is nothing to do. */
 export function scalarizeInstances(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
   if (suspendsFunction(fn)) return fn;
-  const folded = foldInstanceTests(fn);
-  const slots = [...(fn.slots ?? [])];
+  const folded = withoutFailingUses(withoutObjectVariables(foldInstanceTests(fn), registry), registry);
+  const slots = [...(folded.slots ?? [])];
   /** The fields of the instances that go, by each value that holds one. */
   const gone = new Map<IrValueId, Fields>();
   for (const creation of definitionsOf(folded).values()) {
@@ -53,49 +56,27 @@ export function scalarizeInstances(fn: IrFunction, registry?: AllocSiteRegistry)
   return gone.size > 0 ? withoutInstances(folded, gone, slots) : folded;
 }
 
+/** `fn` with instances of their own in failing code, for those that nothing else needs. */
+function withoutFailingUses(fn: IrFunction, registry?: AllocSiteRegistry): IrFunction {
+  const failing = failingCode(fn);
+  if (failing.size === 0) return fn;
+  let next = fn;
+  for (const creation of functionContents(fn).ofKind("class.new")) {
+    if (failing.has(creation) || !isPlainCreation(creation, fn)) continue;
+    const { holders, others } = usesOfInstance(creation.result!, creation.shape, fn);
+    if (others.length > 0 && !isAnswered(holders, fn) && others.every((use) => failing.has(use)))
+      next = remadeWhereItFails(next, creation, holders, others, registry);
+  }
+  return next;
+}
+
 /** The values that hold the instance, or undefined where a use of one needs it. */
 function localHolders(creation: IrInstrClassNew, fn: IrFunction): ReadonlySet<IrValueId> | undefined {
-  const { shape, target, args } = creation;
-  const prototype = definitionsOf(fn).get(args[0]!);
-  // With a target it runs a constructor. Without a prototype it stands for undefined (`sealed-values.ts`).
-  if (target || (prototype?.kind === "const" && prototype.value.kind === "null")) return undefined;
-  const usersOf = instructionsUsing(fn);
-  const { isPassedOn } = usersIn(fn);
-  const holders = new Set([creation.result!]);
-  const uses: IrInstr[] = [];
-  // The set grows while it is walked.
-  for (const holder of holders) {
-    if (isPassedOn[holder]) return undefined;
-    for (const user of usersOf(holder)) {
-      if (user.kind === "coerce.to_externref" || isCastWithin(shape, user)) holders.add(user.result!);
-      else uses.push(user);
-    }
-  }
-  return uses.every((use) => isFieldUse(use, creation, holders, fn)) ? holders : undefined;
-}
-
-/** Whether the cast gives a reference to an instance of `shape`, and not a trap. */
-function isCastWithin(shape: IrClassShape, { kind, resultType: type }: IrInstr): boolean {
-  if (kind !== "coerce.from_externref") return false;
-  if (type?.kind === "class") return isA(shape, type.shape.classId);
-  const named = type?.kind === "val" ? type.typeRef?.binding : undefined;
-  return named?.kind === "class" && isA(shape, named.classId);
-}
-
-function isFieldUse(
-  use: IrInstr,
-  { shape, args }: IrInstrClassNew,
-  holders: ReadonlySet<IrValueId>,
-  fn: IrFunction,
-): boolean {
-  if (use.kind !== "class.get" && use.kind !== "class.set") return isKindQuestion(use);
-  // Then another object keeps it.
-  if (use.kind === "class.set" && holders.has(use.newValue)) return false;
-  const index = shape.fields.findIndex(({ name }) => name === use.fieldName);
-  // A slot has a `val` type, so a store to a string or an array keeps the instance.
-  if (use.kind === "class.set") return shape.fields[index]!.type.kind === "val";
-  const given = irValueTypes(fn).get(args[index]!);
-  return given !== undefined && irTypeEquals(given, use.resultType!);
+  if (!isPlainCreation(creation, fn)) return undefined;
+  const types = irValueTypes(fn);
+  const { shape, args, result } = creation;
+  const { holders, others } = usesOfInstance(result!, shape, fn, (index) => types.get(args[index]!));
+  return others.length > 0 || isAnswered(holders, fn) ? undefined : holders;
 }
 
 /** Adds to `slots` one for each field that is written. */
