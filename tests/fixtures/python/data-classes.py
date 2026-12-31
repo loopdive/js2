@@ -103,3 +103,41 @@ def no_one() -> Loud | None:
 one, four = Loud(1), Loud(4)
 print(one == four, one != four, one == no_one(), no_one() == one, no_one() == no_one())
 print(one > four, one < four, [one] == [four], four in [Loud(2), one])
+
+
+class Never:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __eq__(self, other: Never) -> bool:
+        print("asked", self.value, other.value)
+        return self.value < 5
+
+
+low, high = Never(1), Never(9)
+print(high in [high], [high] == [high], (high, 1) == (high, 1), [high].index(high), {1: high} == {1: high})
+print(low in (high, high), high in (low, high), low in [high], high == high)
+
+
+class Plain:
+    def __init__(self) -> None:
+        self.value = 1
+
+
+@dataclass(order=True)
+class Holder:
+    plain: Plain
+    size: int | None = None
+
+
+print(Holder(Plain()).size)
+
+
+@dataclass(frozen=True)
+class Set:
+    name: str
+    inside: frozenset[Set] = field(default_factory=frozenset)
+
+
+inner = Set("a")
+print(len({inner, Set("b", frozenset([inner])), Set("b", frozenset([Set("a")]))}))

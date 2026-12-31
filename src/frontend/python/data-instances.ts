@@ -18,15 +18,14 @@ export function replaced(
   const value = body.value(of);
   if (!isInstanceValue(value) || !value.type.definition.data?.isInitialized)
     return refuse(`replace() of a value of type ${value.type} is not supported`, of);
-  const instance = checked(body, value, "_conversion_error", "replace() should be called on dataclass instances");
-  const { type } = instance;
+  const { type } = value;
   const { definition, parameters } = type.method("__init__")!;
   const kept: Expression = { kind: "none", position: at.position };
   const wanted = definition.parameters.slice(1).map((each) => ({ ...each, standard: kept }));
-  const values = boundArguments("replace", wanted, { ...at, args: [] }, (value, index) =>
-    value === kept
-      ? readField(body, instance, wanted[index]!.name, at)
-      : lower(value, parameters[index + 1]!, wanted[index]!),
+  const given = boundArguments("replace", wanted, { ...at, args: [] }, (each, index) =>
+    each === kept ? undefined : lower(each, parameters[index + 1]!, wanted[index]!),
   );
+  const instance = checked(body, value, "_conversion_error", "replace() should be called on dataclass instances");
+  const values = given.map((each, index) => each ?? readField(body, instance, wanted[index]!.name, at));
   return construct(body, type, values, at);
 }

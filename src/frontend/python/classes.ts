@@ -65,17 +65,18 @@ export class InstanceType extends ReferenceType {
     return this.definition.isForeign === true;
   }
 
-  private isAsked = false;
+  /** Its fields are not all known yet, or one of them is asked for its hash: an instance in itself says nothing new. */
+  private isOpen = true;
 
-  /** Whether its class and all fields that count have a hash; an instance in one of its own fields says nothing new. */
+  /** Whether its class and all fields that count have a hash. */
   override get canBeKey(): boolean {
     const { hashed } = this.definition.data ?? {};
-    if (!hashed || this.isAsked) return this.isAsked;
-    this.isAsked = true;
+    if (!hashed || this.isOpen) return hashed !== undefined;
+    this.isOpen = true;
     try {
-      return hashed.every((name) => hasHash(this.field(name)!));
+      return hashed.every((name) => hasHash(this.fields.get(name)!));
     } finally {
-      this.isAsked = false;
+      this.isOpen = false;
     }
   }
 
@@ -98,6 +99,7 @@ export class InstanceType extends ReferenceType {
   defineMembers(): void {
     const { fields, methods } = this.definition;
     for (const field of fields) this.defineField(field.name, this.module.typeOf(field.annotation), field);
+    this.isOpen = false;
     for (const method of methods) this.checkSpecial(method);
   }
 
@@ -120,7 +122,7 @@ export class InstanceType extends ReferenceType {
   /** Python calls a method with two underscores in front by itself, or gives it another name. */
   private checkSpecial(definition: FunctionDefinition): void {
     const { name } = definition;
-    if (!name.startsWith("__")) return;
+    if (!name.startsWith("__") || definition.isWritten) return;
     if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
     // The version for instances needs the fields, so `special` checks it.
     if (name === "__init__" || !this.isUntyped(name)) this.checkSignature(this.method(name)!);

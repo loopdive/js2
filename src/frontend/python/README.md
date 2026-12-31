@@ -41,8 +41,10 @@ line and the reason. Known differences:
   as `NameError`.
 - Without `from __future__ import annotations`, a class whose annotation Python
   would evaluate too early is refused; Python raises `NameError` there.
-- The text of an instance whose `__repr__` comes back to the same list ends in a
-  host error; Python writes `[...]` there.
+- The text of an instance whose `__repr__` comes back to the same list, or of a
+  `@dataclass` that holds itself, ends in a host error; Python writes `[...]` or `...` there.
+- `==` between two tuples whose elements are of the type `A | int` asks an `__eq__` of the program also for one
+  and the same instance; Python does not.
 - An `AttributeError` comes without Python's hint "Did you mean".
 - On linear memory nothing is freed yet, so a program that makes instances
   without end runs out of memory.
@@ -76,6 +78,9 @@ classes use too. The fields are those that `__init__` assigns to its first
 parameter and those the class declares (`x: int`); each has to have its value
 before other code can see the instance. A field that `__init__` of one class
 needs before `__init__` of another gave it a type has to be declared.
+
+The parameter of `__eq__`, `__lt__` and its siblings is another instance of the class or None, not `object`. A
+comparison of an instance that has an `__eq__` of the program with a value of another type is refused.
 
 A value of the type `C` can always be None, whether the annotation says
 `C | None` or `C`, because Python does not check annotations either: the access
@@ -658,16 +663,17 @@ refusal inside of a function stands at the call. These names win over a file of 
 | -------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `bisect` | all                                                                                   |                                                  |
 | `colorsys` | all six RGB, HLS, HSV and YIQ conversions on floats, also during evaluation | |
-| `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `KW_ONLY`, `metadata`, a base class |
+| `dataclasses` | `dataclass`, `field`, `replace`, `FrozenInstanceError` | `asdict`, `astuple`, `fields`, `InitVar`, `ClassVar`, `KW_ONLY`, `hash=`, `metadata=`, a base class, a frozen class with its own `__init__`, a default that is no constant, `raise FrozenInstanceError` |
 | `heapq`  | all, also `merge(*runs)`; `merge` is not from CPython's file but from `heap-code.ts` | `merge` of nothing, or of values of several types |
 | `math`   | all functions but `fma`                                                               | an int beyond 2**53 - 1                          |
 | `itertools` | all; `import itertools as it`, `chain.from_iterable` | `chain(*lists)` for a list; `product` of nothing, or of iterables of several types with a `repeat` that only the run knows |
 
-A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it
-(`dataclasses.ts`), before any type is known, so its speed is that of a class written by hand. A `default_factory` is a function that a call without that argument asks. With
-`frozen=True` (or `unsafe_hash=True`) its instances can be keys of a dictionary and elements of a set, if its fields can; such a set has an order of its
-own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of `__init__` and cannot have a variable with the
-name of another field.
+A `@dataclass` ([#10716](../../../plan/issues/10716-python-dataclasses.md)) becomes the class with the methods that Python writes for it,
+before any type is known (`dataclasses.ts`). Its text, `==` and order are a part of the program only if something uses them, so a field can have a
+type without these. A `default_factory` is a lambda without parameters, or the name of a function, of a class or of a type such as `list`: a variable could change. With
+`frozen=True` or `unsafe_hash=True` the instances can be keys of a dictionary and elements of a set, if the fields have a hash; such a set has an order
+of its own, as one of tuples has. A field with `init=False` and without a default gets its value from `__post_init__`, which then is a part of
+`__init__` and cannot use the name of another field for a variable.
 
 CPython's `math` is in C, so `math-code.ts` has it in Python of our own. What CPython calculates itself (`fsum`, `hypot`, `gamma` without its
 powers, …) is the same to the last digit. For the rest it asks the C library of the machine, whose last digit is not the same everywhere.

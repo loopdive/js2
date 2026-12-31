@@ -65,15 +65,7 @@ export function readField(body: PythonBody, object: PythonValue, name: string, a
   return { ...body.shared(type, id), place: instance.type.placeOf(name) };
 }
 
-/** `isOwn`: the `__init__` that Python writes does it, also for a class whose instances do not change. */
-export function writeField(
-  body: PythonBody,
-  object: PythonValue,
-  name: string,
-  value: PythonValue,
-  at: Node,
-  isOwn = false,
-): void {
+export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
   const { instance, type } = fieldOf(body, object, name, at);
   const { isForeign } = instance.type;
   const held = isForeign ? forTypeScript(value, type) : value;
@@ -84,16 +76,23 @@ export function writeField(
     body.call(setter, [owner, held], at);
     return;
   }
-  if (instance.type.definition.data?.isFrozen && !isOwn) {
-    body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);
-    return;
-  }
   const { builder } = body;
   const storage = ownStorage(type);
   const id = body.intoStorage(held, storage);
   const before = isCounted(type) && builder.emitClassGet(owner.id, name, storage);
   builder.emitClassSet(owner.id, name, id);
   if (before) body.ownership.release(before);
+}
+
+/** The same for code of the program outside of `__init__`: the instances of a frozen class do not change. */
+export function changeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
+  if (!isInstanceValue(object) || !object.type.definition.data?.isFrozen) {
+    writeField(body, object, name, value, at);
+    return;
+  }
+  const { instance } = fieldOf(body, object, name, at);
+  checked(body, instance, "_no_attribute_to_set", name);
+  body.callLibrary(DATACLASSES_MODULE, "_refuse_change", [textConstant(body, name)], at);
 }
 
 /** The instance whose method `name` is called: Python looks it up before it evaluates the arguments. */

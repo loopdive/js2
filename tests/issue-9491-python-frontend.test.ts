@@ -143,7 +143,7 @@ it("refuses what it would not run as Python does", () => {
     "print(len('😀'))": /characters beyond U\+FFFF/,
     "class A(B):\n    pass": /extends another one is not supported/,
     "class A:\n    count = 0": /a value of the class itself is not supported/,
-    "class A:\n    def __eq__(self, other: 'A') -> bool:\n        return True": /'__eq__' is not supported/,
+    "class A:\n    def __ne__(self, other: 'A') -> bool:\n        return True": /'__ne__' is not supported/,
     "class A:\n    def __init__(self, n: int):\n        if n:\n            self.x = n":
       /'self.x' may have no value here/,
     "class A:\n    def __init__(self):\n        self.show()\n        self.x = 1\n    def show(self):\n        print(self.x)":

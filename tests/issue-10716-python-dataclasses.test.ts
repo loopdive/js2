@@ -40,6 +40,26 @@ it.each([
     /A as the type of a key/,
   ],
   [
+    "a factory that can change",
+    "@dataclass\nclass R:\n    v: int = 0\n    def new(self) -> int:\n        return 1\nr = R()\n@dataclass\nclass A:\n    b: int = field(default_factory=r.new)",
+    /a default_factory has to be a function/,
+  ],
+  [
+    "a factory that comes later",
+    "@dataclass\nclass A:\n    b: int = field(default_factory=later)\ndef later() -> int:\n    return 1",
+    /a default_factory has to be a function/,
+  ],
+  [
+    "an async __post_init__",
+    "@dataclass\nclass A:\n    b: int = field(init=False)\n    async def __post_init__(self) -> None:\n        self.b = 1",
+    /async functions/,
+  ],
+  [
+    "an own __eq__ with a value of another type",
+    'class A:\n    def __eq__(self, other: "A") -> bool:\n        return True\nprint(A() == 1)',
+    /'==' between A and int/,
+  ],
+  [
     "another decorator",
     "def d(c: int) -> int:\n    return c\n@d\nclass A:\n    b: int",
     /decorators are not supported/,

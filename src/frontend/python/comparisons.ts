@@ -91,7 +91,12 @@ function equal(
   if (hasAnyOutside(body, left, right)) return unless(body, isNegated, askAny(body, "_same", [left, right], at).id);
   if (left.type === "str" && right.type === "str") return body.builder.emitStringEq(left.id, right.id, isNegated);
   if (isInstanceValue(left) && left.type === right.type)
-    return unless(body, isNegated, equalInstances(body, left, { ...right, type: left.type }, at));
+    // The code of the library compares what containers have inside.
+    return unless(
+      body,
+      isNegated,
+      (body.module.origin === "program" ? equalInstances : equalInside)(body, left, { ...right, type: left.type }, at),
+    );
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   const tuples = alikeTuples(body, left, right);
   if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
@@ -109,7 +114,7 @@ function equal(
   if (isUnionValue(left)) return unless(body, isNegated, equalUnion(body, left, right, at));
   if (isUnionValue(right)) return unless(body, isNegated, equalUnion(body, right, left, at));
   if (isOptionalValue(right)) return unless(body, isNegated, equalOptional(body, right, left, at));
-  if (areUnlike(left.type, right.type)) return truthConstant(body, isNegated).id;
+  if (areNeverEqual(left.type, right.type)) return truthConstant(body, isNegated).id;
   return refused(operator, left, right, at);
 }
 
@@ -157,9 +162,24 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   if (container.type === "str" && value.type === "str") return body.callPrelude("_text_contains", container, value).id;
   if (isTupleValue(container)) {
     const element = elementsOf(body, container);
-    return container.type.elements
-      .map((_, index) => equalElements(body, value, element(index), at))
-      .reduce((left, right) => body.builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
+    const { elements } = container.type;
+    const isThere = (index: number): IrValueId => equalParts(body, element(index), value, at);
+    if (!elements.some(isInstance))
+      return elements
+        .map((_, index) => isThere(index))
+        .reduce((left, right) => body.builder.emitBinary("i32.or", left, right, irTypeOf("bool")));
+    // The code of the program that compares two instances only runs up to the first that is equal.
+    const from = (index: number): IrValueId => {
+      const same = isThere(index);
+      if (index + 1 === elements.length) return same;
+      return body.choose(
+        "bool",
+        same,
+        () => same,
+        () => from(index + 1),
+      ).id;
+    };
+    return from(0);
   }
   return refuse(`'in' between ${value.type} and ${withoutNothing(of.type)} is not supported`, at);
 }
@@ -184,7 +204,7 @@ function equalTuples(body: PythonBody, left: TupleValue, right: TupleValue, at: 
   if (length !== right.type.elements.length) return truthConstant(body, false).id;
   const [ofLeft, ofRight] = [elementsOf(body, left), elementsOf(body, right)];
   const from = (index: number): IrValueId => {
-    const same = equalElements(body, ofLeft(index), ofRight(index), at);
+    const same = equalParts(body, ofLeft(index), ofRight(index), at);
     return index + 1 === length
       ? same
       : body.choose(
@@ -213,14 +233,14 @@ function orderedTuples(
     const [one, other] = [ofLeft(index), ofRight(index)];
     const next = (): IrValueId => from(index + 1);
     const decide = (): IrValueId => orderedElements(body, operator, one, other, at);
-    return body.choose("bool", equalElements(body, one, other, at), next, decide).id;
+    return body.choose("bool", equalParts(body, one, other, at), next, decide).id;
   };
   return from(0);
 }
 
 /** Values of two kinds are never equal. */
 function equalElements(body: PythonBody, left: PythonValue, right: PythonValue, at: Expression): IrValueId {
-  return areUnlike(left.type, right.type) ? truthConstant(body, false).id : equal(body, "==", left, right, at);
+  return areNeverEqual(left.type, right.type) ? truthConstant(body, false).id : equal(body, "==", left, right, at);
 }
 
 /** Only the run knows whether the program gets to elements that have no order. */
@@ -236,6 +256,15 @@ function orderedElements(
   raiseForOperator(body, "_no_order", operator, [left, right], at);
   return truthConstant(body, false).id;
 }
+
+function hasOwnEquality(type: InstanceType): boolean {
+  const method = type.special("__eq__");
+  return method !== undefined && !method.definition.isWritten;
+}
+
+/** An `__eq__` of the program can take any value for something. */
+const areNeverEqual = (left: ValueType, right: ValueType): boolean =>
+  areUnlike(left, right) && ![left, right].some((type) => isInstance(type) && hasOwnEquality(type));
 
 /** Whether the values are surely of two kinds. Instances of two classes can both be None. */
 function areUnlike(left: ValueType, right: ValueType): boolean {
@@ -257,18 +286,42 @@ function requireEquality(body: PythonBody, type: ValueType, at: Node): void {
   else if (!isInstance(type)) for (const each of partsOf(type)) requireEquality(body, each, at);
 }
 
+/** What `method` of the instance `one` says about the instance `other`; `otherwise` for None. */
+function asked(
+  body: PythonBody,
+  method: PythonFunction,
+  one: InstanceValue,
+  other: InstanceValue,
+  at: Node,
+  otherwise: () => IrValueId,
+): IrValueId {
+  const ask = (): IrValueId => callSpecial(body, method, [present(body, one), other], at).id;
+  return isPresent(body, one) ? ask() : body.choose("bool", isNotNone(body, one), ask, otherwise).id;
+}
+
 /** Without `__eq__`, two instances are equal if they are the same. None leaves the answer to the other one. */
 function equalInstances(body: PythonBody, left: InstanceValue, right: InstanceValue, at: Node): IrValueId {
   const method = left.type.special("__eq__");
   if (!method) return isSame(body, left, right);
-  const ask = (one: InstanceValue, other: InstanceValue): IrValueId =>
-    callSpecial(body, method, [present(body, one), other], at).id;
-  const unlessNone = (one: InstanceValue, other: InstanceValue, otherwise: () => IrValueId): IrValueId =>
-    isPresent(body, one)
-      ? ask(one, other)
-      : body.choose("bool", isNotNone(body, one), () => ask(one, other), otherwise).id;
-  return unlessNone(left, right, () => unlessNone(right, left, () => truthConstant(body, true).id));
+  const both = (): IrValueId => truthConstant(body, true).id;
+  return asked(body, method, left, right, at, () => asked(body, method, right, left, at, both));
 }
+
+/** Two instances inside of containers: Python only asks whether they are equal if they are not the same. */
+const equalInside = (body: PythonBody, left: InstanceValue, right: InstanceValue, at: Node): IrValueId =>
+  left.type.special("__eq__")
+    ? body.choose(
+        "bool",
+        isSame(body, left, right),
+        () => truthConstant(body, true).id,
+        () => equalInstances(body, left, right, at),
+      ).id
+    : isSame(body, left, right);
+
+const equalParts = (body: PythonBody, left: PythonValue, right: PythonValue, at: Expression): IrValueId =>
+  isInstanceValue(left) && left.type === right.type
+    ? equalInside(body, left, { ...right, type: left.type }, at)
+    : equalElements(body, left, right, at);
 
 const METHODS = {
   "<": ["__lt__", "__gt__"],
@@ -291,24 +344,18 @@ function ordered(
 ): IrValueId | undefined {
   const [ofLeft, ofRight] = orderOf(left.type, operator);
   if (!ofLeft && !ofRight) return undefined;
-  const requirePresent = (value: InstanceValue): void => {
-    if (!isPresent(body, value))
-      body.rarely(body.builder.emitRefIsNull(value.id), () =>
-        raiseForOperator(body, "_no_order", operator, [left, right], at),
-      );
+  const requirePresent = (value: InstanceValue): InstanceValue => {
+    if (isPresent(body, value)) return value;
+    body.rarely(body.builder.emitRefIsNull(value.id), () =>
+      raiseForOperator(body, "_no_order", operator, [left, right], at),
+    );
+    return present(body, value);
   };
   const ask = (method: PythonFunction, one: InstanceValue, other: InstanceValue): IrValueId =>
-    callSpecial(body, method, [present(body, one), other], at).id;
-  const askRight = (): IrValueId => {
-    requirePresent(right);
-    return ask(ofRight!, right, left);
-  };
-  if (!ofLeft) return askRight();
-  const isOfPython = left.type.definition.data?.isOrdered;
-  if (ofRight && !isOfPython && !isPresent(body, left))
-    return body.choose("bool", isNotNone(body, left), () => ask(ofLeft, left, right), askRight).id;
-  requirePresent(left);
-  // The methods that Python writes take no None.
-  if (isOfPython) requirePresent(right);
-  return ask(ofLeft, left, right);
+    callSpecial(body, method, [requirePresent(one), other], at).id;
+  // What Python writes takes no None from either side, and the report has to name `operator`.
+  if (left.type.definition.data?.isOrdered) return ask(ofLeft!, left, requirePresent(right));
+  if (!ofLeft) return ask(ofRight!, right, left);
+  if (!ofRight) return ask(ofLeft, left, right);
+  return asked(body, ofLeft, left, right, at, () => ask(ofRight, right, left));
 }

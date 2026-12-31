@@ -458,8 +458,8 @@ export class PythonModule {
    * without types: its calls say what these are. The same holds for a class whose `__init__` has such.
    */
   requireAll(): void {
-    const requireFunction = (name: string, { foreign }: FunctionDefinition): void => {
-      if (!foreign && !this.isUntyped(name)) this.function(name);
+    const requireFunction = (name: string, { foreign, isWritten }: FunctionDefinition): void => {
+      if (!foreign && !isWritten && !this.isUntyped(name)) this.function(name);
     };
     for (const [name, definition] of this.definitions)
       if (definition.kind === "function") {

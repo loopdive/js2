@@ -220,6 +220,8 @@ export interface FunctionDefinition extends Node, DefinitionName {
   /** There is a `yield` in its code. */
   readonly isGenerator?: boolean;
   readonly isAsync?: boolean;
+  /** Python writes it, for whoever uses it. Its code can need more than the types have. */
+  readonly isWritten?: boolean;
 }
 
 export interface ClassDefinition extends Node, DefinitionName {
@@ -237,11 +239,14 @@ export interface ClassDefinition extends Node, DefinitionName {
   /** Present for a `@dataclass`, whose methods are among the others (`dataclasses.ts`). */
   readonly data?: {
     readonly isFrozen: boolean;
-    /** Python wrote the four methods for its order, or `__init__`. */
+    /** Python writes the four methods for its order. */
     readonly isOrdered: boolean;
+    /** Python writes `__init__`. */
     readonly isInitialized: boolean;
     /** The fields that its hash comes from; undefined if it has none. */
     readonly hashed: readonly string[] | undefined;
+    /** The fields to which the class assigns something: inside of it, that is what their names mean. */
+    readonly assigned: readonly string[];
   };
 }
 

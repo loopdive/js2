@@ -29,3 +29,12 @@ eq 1
 eq 2
 eq 1
 False True True True
+True True True 0 True
+asked 9 1
+asked 9 1
+asked 1 9
+asked 9 1
+asked 9 9
+False True False False
+None
+2
