@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What one source of a program names and leaves unproven, read from its syntax. */
+import { join } from "node:path";
+
 import { CreatedRequire } from "../../src/cjs-created-require.ts";
 import { isWrapperName, memberName, requireCall } from "../../src/cjs-wrapper-names.ts";
 import { lexicalVariableDeclarationOf } from "../../src/ir/analysis/ast-scope.ts";
@@ -46,14 +48,21 @@ const SHORT_CIRCUITS = new Set([
 const isRequire = (node: ts.Node): boolean =>
   ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require";
 
-function specifierOf(node: ts.Node): string | undefined {
+/** The file that a call of `fixtures.path` with literals names, where `fixtures` is the folder it looks in. */
+function fixtureOf(node: ts.Node, fixtures: string | undefined): string | undefined {
+  if (fixtures === undefined || !ts.isCallExpression(node) || node.expression.getText() !== "fixtures.path") return;
+  const parts = node.arguments.filter(ts.isStringLiteralLike).map(({ text }) => text);
+  return parts.length === node.arguments.length ? join(fixtures, ...parts) : undefined;
+}
+
+function specifierOf(node: ts.Node, fixtures?: string): string | undefined {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
     return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
   const loads = node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequire(node);
   const [argument] = node.arguments;
   if (!loads || !argument) return undefined;
-  return ts.isStringLiteralLike(argument) ? argument.text : COMPUTED_SPECIFIER;
+  return ts.isStringLiteralLike(argument) ? argument.text : (fixtureOf(argument, fixtures) ?? COMPUTED_SPECIFIER);
 }
 
 const runsConditionally = (node: ts.Node): boolean =>
@@ -104,7 +113,8 @@ function createdNames(source: ts.SourceFile) {
   return { calls, bound, escapes };
 }
 
-export function sourceFacts(fileName: string, text: string): SourceFacts {
+/** `fixtures` is the folder of the files that Node's tests share. */
+export function sourceFacts(fileName: string, text: string, fixtures?: string): SourceFacts {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
   const inModule = isEsModule(source);
   const created = inModule ? createdNames(source) : undefined;
@@ -120,7 +130,7 @@ export function sourceFacts(fileName: string, text: string): SourceFacts {
         : undefined;
     if (lookup !== undefined) lookups.add(lookup);
     const byName = ts.isCallExpression(node) ? created?.calls.get(node) : undefined;
-    const specifier = byName ?? specifierOf(node);
+    const specifier = byName ?? specifierOf(node, fixtures);
     const declaration = isModuleStatement(node) ? node : undefined;
     if (specifier !== undefined) {
       const required = byName !== undefined || isRequire(node);

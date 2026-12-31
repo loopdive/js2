@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { NodeLibrary } from "../scripts/node-lib/lib-source.mts";
+import { COMPUTED_SPECIFIER, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { givenFiles } from "../scripts/node-tests/given-files.mts";
+import { sourceFacts } from "../scripts/node-tests/source-facts.mts";
 
 describe("#10706 the outputs of a program without a system", () => {
   function outputs() {
@@ -64,4 +65,10 @@ describe("#10706 the files that a test finds", () => {
       "b.pem",
     ]);
   });
+});
+
+it("#10706 a script that a test loads from the fixtures is part of its program", () => {
+  const code = `require(fixtures.path('a', 'b.js')); require(fixtures.path(name)); require(other.path('c.js'));`;
+  const loaded = sourceFacts("main.cjs", code, "/checkout/test/fixtures").references.map(({ specifier }) => specifier);
+  expect(loaded).toEqual(["/checkout/test/fixtures/a/b.js", COMPUTED_SPECIFIER, COMPUTED_SPECIFIER]);
 });

@@ -6,7 +6,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { builtinModules, createRequire, isBuiltin as isNodeModule } from "node:module";
 import { totalmem } from "node:os";
-import { resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { vmForRequires } from "../../src/node-library/vm-module.ts";
@@ -187,7 +187,7 @@ function collectRequests(
     const resolved = new Map<string, RequireResolution>();
     files.set(file, resolved);
     if (file.endsWith(".json")) return;
-    const facts = sourceFacts(file, readFileSync(file, "utf8"));
+    const facts = sourceFacts(file, readFileSync(file, "utf8"), join(root, "test/fixtures"));
     // Fill these first. A real require of the same name replaces the path with a loadable target.
     for (const name of facts.lookups) {
       const builtin = isNodeModule(name) || (isBuiltin(name) && library.ids().includes(name));

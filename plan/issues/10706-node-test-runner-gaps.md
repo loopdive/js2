@@ -25,6 +25,7 @@ related: [8549, 9717]
   write there, and 35 files of `test/parallel` do so themselves.
 - `ENOENT … fixtures/keys/rsa_public.pem`: a program gets the fixtures that its source names in the call. 78 files compute
   the name, most of them of `tls` and `crypto`.
+- `not provided: the module '…/fixtures/aead-vectors.js'`: 39 files load a script with `require(fixtures.path('…'))`.
 
 ## Implementation Plan
 
@@ -32,8 +33,10 @@ related: [8549, 9717]
   lines; the rest comes at the end. A WASI command keeps its real outputs (`wasi/process/output.js`).
 - `scripts/node-tests/given-files.mts`: where a test computes the name of a key, it gets each key that its source spells.
   The reading of literals, which stood there once per use, is one function.
+- `scripts/node-tests/source-facts.mts`: `fixtures.path` with literals names a file as a literal does.
 
 ## Acceptance criteria
 
-- `tests/issue-10706-node-test-runner-gaps.test.ts`: lines, the rest, callbacks, and which keys a test gets.
+- `tests/issue-10706-node-test-runner-gaps.test.ts`: lines, the rest, callbacks, which keys a test gets, and which
+  scripts it loads.
 - What passed before passes.
