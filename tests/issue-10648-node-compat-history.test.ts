@@ -7,12 +7,14 @@ import { measurement, history } from "../scripts/node-compat-history.mjs";
 const source = (file: string) => readFileSync(new URL("../website/" + file, import.meta.url), "utf8");
 const records = JSON.parse(source("public/node-compatibility/history.json"));
 const sample = {
-  node: "v24.24.0",
-  every: 5,
+  node: "v25.0.0",
+  every: 1,
   generatedAt: 12345,
-  areas: { path: [3, 3], http: [2, 2] },
+  areas: { path: [9, 9], http: [8, 8] },
   engines: {
     js2: {
+      node: "v24.24.0",
+      every: 5,
       version: "a".repeat(40),
       measuredAt: 1000,
       runUrl: "https://github.com/js-runtimes/js-runtimes.github.io/actions/runs/12",
@@ -22,11 +24,22 @@ const sample = {
   },
 };
 
-it("counts files for JS² alone and refuses incomplete area results", () => {
+it("counts files for JS² alone and takes what it ran itself", () => {
   const point = measurement(sample);
-  expect(point).toMatchObject({ passed: 2, total: 5, run: "12", measuredAt: 1000, areas: sample.engines.js2.areas });
-  expect(measurement({ ...sample, areas: { path: [3, 3] } })).toBeUndefined();
-  expect(measurement({ ...sample, areas: { ...sample.areas, http: [4, 4] } })).toBeUndefined();
+  expect(point).toMatchObject({
+    passed: 2,
+    total: 5,
+    run: "12",
+    measuredAt: 1000,
+    node: "v24.24.0",
+    every: 5,
+    areas: sample.engines.js2.areas,
+  });
+  const { node, every, ...unnamed } = sample.engines.js2;
+  expect(measurement({ ...sample, engines: { js2: unnamed } })).toBeUndefined();
+  expect(
+    measurement({ ...sample, engines: { js2: { ...sample.engines.js2, areas: { http: [3, 2] } } } }),
+  ).toBeUndefined();
   expect(history([point, { ...point, passed: 6 }, { ...point, total: 0 }, undefined])).toEqual([point]);
 });
 
@@ -65,7 +78,7 @@ it.each([
       constructor: [last.passed - 4, last.total - 10],
     };
     const previous = { ...last, measuredAt: last.measuredAt - 86400000, passed: 0 };
-    window.fetch = async () => Response.json([older, previous, { ...last, areas }]);
+    window.fetch = async () => Response.json([older, previous, { ...last, areas, every: 1 }]);
     window.eval(source("components/trend-chart.js"));
     window.eval(source("components/node-module-rates.js"));
     window.eval(source("components/node-test-results.js"));
@@ -76,6 +89,9 @@ it.each([
     expect(root.querySelector("li a")?.getAttribute("href")).toContain("/runs/" + last.run);
     expect(root.querySelectorAll("li")).toHaveLength(3);
     expect(root.querySelector("trend-chart")?.shadowRoot?.querySelectorAll("circle")).toHaveLength(2);
+    expect(root.querySelector(".scope")?.textContent).toMatch(
+      /runs all test files .* Up to .* it ran one in every 5 test files\.$/,
+    );
     const modules = root.querySelector("node-module-rates")!.shadowRoot!;
     expect([...modules.querySelectorAll("li")].map((row) => row.title)).toEqual([
       "child_process: 2 passed, 3 failed",

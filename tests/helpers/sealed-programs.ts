@@ -32,6 +32,12 @@ const structs = {
   hasArrays: false,
 };
 const { sealedFacts } = facts;
+type SealedAccess = ReturnType<facts.SealedView["accesses"]["get"]> & {};
+/** (#10719) An access under a key that is not spelled has one of these for each name. */
+const accessesIn = ({ accesses, choices }: Pick<facts.SealedView, "accesses" | "choices">) => [
+  ...accesses,
+  ...[...choices].flatMap(([node, each]) => [...each.values()].map((access) => [node, access] as const)),
+];
 vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody) => {
   const real = sealedFacts(known, isVector, replacesBody);
   if (structs.claims === "none") return { ...real, constructors: [], areWorthStructs: false };
@@ -52,10 +58,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
       ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
     ]);
     // `+` on a struct, `new` of a class and accessors have no other way than their direct calls.
-    const running = [...real.accesses.values()].flatMap(({ getters, setters }) => [
-      ...getters.values(),
-      ...setters.values(),
-    ]);
+    const running = accessesIn(real).flatMap(([, { getters, setters }]) => [...getters.values(), ...setters.values()]);
     const needed = new Set([
       ...running,
       ...[...real.addends.values()].flat().map(({ callable }) => callable),
@@ -72,7 +75,7 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.calls = [...new Set(others)].sort();
   structs.named = [...new Set(named)].sort();
   const running = views.flatMap((view) =>
-    [...view.accesses].filter(([, { getters, setters }]) => getters.size + setters.size > 0),
+    accessesIn(view).filter(([, { getters, setters }]) => getters.size + setters.size > 0),
   );
   structs.accessors = [...new Set(running.map(([node]) => node.getText()))].sort();
   const tests = new Map<string, Set<string>>();
@@ -84,8 +87,12 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known, isVector, replacesBody
   structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
-  const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
-  return { ...real, accesses };
+  const wrong = (access: SealedAccess): SealedAccess => ({ ...access, hasOtherReceivers: false });
+  const accesses = new Map([...real.accesses].map(([node, access]) => [node, wrong(access)]));
+  const choices = new Map(
+    [...real.choices].map(([node, each]) => [node, new Map([...each].map(([name, access]) => [name, wrong(access)]))]),
+  );
+  return { ...real, accesses, choices };
 });
 
 const OPTIONS = {

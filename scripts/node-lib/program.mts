@@ -25,16 +25,27 @@ const OWN_FUNCTIONS = {
   __js2wasm_track_rejections: (): void => {},
 };
 
-/** The members of js2's part of Node that `source` makes, from running it here. */
-function membersOf(library: LibraryFiles, source: string): Record<string, unknown> {
+const members = new WeakMap<LibraryFiles, Map<string, Record<string, unknown>>>();
+
+/** The members of js2's part of Node `runtime/<name>.js`, from running it here, once for each library. */
+function membersOf(library: LibraryFiles, name: string): Record<string, unknown> {
+  let known = members.get(library);
+  if (!known) members.set(library, (known = new Map()));
+  let answer = known.get(name);
+  if (!answer) known.set(name, (answer = load(library, name)));
+  return answer;
+}
+
+function load(library: LibraryFiles, name: string): Record<string, unknown> {
   const module = { exports: {} as Record<string, unknown> };
-  const absent = (object: object, members: readonly string[]): void => {
-    for (const member of members) Object.defineProperty(object, member, { value: undefined });
+  const absent = (object: object, names: readonly string[]): void => {
+    for (const member of names) Object.defineProperty(object, member, { value: undefined });
   };
   // A binding may ask for another one when it loads.
-  const internalBinding = (name: string): object => membersOf(library, bindingSource(library, name)!);
-  const requireBuiltin = { library: { internalBinding, process: { cwd: () => "/" }, fileMask: 0 } };
-  new Function(...BINDING_PARAMETERS.split(", "), source)(module, absent, absent, requireBuiltin);
+  const internalBinding = (other: string): object => membersOf(library, `bindings/${other}`);
+  const hasBinding = (other: string): boolean => bindingSource(library, other) !== undefined;
+  const requireBuiltin = { library: { internalBinding, hasBinding, process: { cwd: () => "/" }, fileMask: 0 } };
+  new Function(...BINDING_PARAMETERS.split(", "), library.runtime(name)!)(module, absent, absent, requireBuiltin);
   return module.exports;
 }
 
@@ -49,9 +60,9 @@ function answers(object: object, [name, ...rest]: readonly string[]): boolean {
 
 /** The members of `process` that `file` reads and js2's neither has nor declares absent. */
 export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, "process">): string[] {
-  const members = membersOf(library, library.runtime("process")!);
+  const own = membersOf(library, "process");
   // Any name may be missing from the environment.
-  return file.process.filter((member) => !member.startsWith("env.") && !answers(members, member.split(".")));
+  return file.process.filter((member) => !member.startsWith("env.") && !answers(own, member.split(".")));
 }
 
 /**
@@ -59,17 +70,15 @@ export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, 
  * option without a default: at run time it would read `undefined` and go on.
  */
 export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[]): void {
-  const known = new Map<string, Record<string, unknown>>();
-  const defaults = (membersOf(library, bindingSource(library, "options")!).getCLIOptionsValues as () => object)();
+  const defaults = (membersOf(library, "bindings/options").getCLIOptionsValues as () => object)();
   const unknown: string[] = [];
   for (const file of files) {
     const { id, bindings, options } = file;
     for (const { name, members } of bindings) {
-      const source = bindingSource(library, name);
-      if (source === undefined) continue;
-      if (!known.has(name)) known.set(name, membersOf(library, source));
+      if (bindingSource(library, name) === undefined) continue;
+      const own = membersOf(library, `bindings/${name}`);
       for (const member of members)
-        if (!answers(known.get(name)!, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
+        if (!answers(own, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
     }
     if (file.process.length > 0)
       unknown.push(...unknownOfProcess(library, file).map((member) => `${id}: process.${member}`));

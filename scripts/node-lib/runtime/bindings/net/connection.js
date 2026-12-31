@@ -6,7 +6,7 @@
  * the host (`net/outside.js`). What an end calls of the other: `isClosing`, `receive`, `finish`, `flush`, `fail`.
  */
 const { library } = requireBuiltin;
-const { LONGEST_READ, StreamBase } = library.internalBinding("net/stream-base");
+const { StreamBase } = library.internalBinding("net/stream-base");
 const { completeForSystem, completer } = library.internalBinding("timers");
 const uv = library.internalBinding("uv");
 const { WriteWrap } = library.internalBinding("stream_wrap");
@@ -26,7 +26,6 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
   /** Whether the program writes no more, and whether the other end knows. */
   #isEnded = false;
   #hasEndedPeer = false;
-  #userBuffer;
   /** Writes that wait until the other end has room, and the request to end after them; each with its `complete`. */
   #waiting = [];
 
@@ -54,9 +53,6 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
     this.update();
     return 0;
   }
-  useUserBuffer(buffer) {
-    this.#userBuffer = buffer;
-  }
 
   hasPendingRead() {
     return this.#receivedSize > 0 || this.#outcome !== undefined;
@@ -77,17 +73,11 @@ module.exports.StreamHandle = class StreamHandle extends StreamBase {
       this.give(outcome);
       return;
     }
-    const bytes = this.#take(Math.min(this.#receivedSize, this.#userBuffer?.byteLength ?? LONGEST_READ));
-    this.bytesRead += bytes.length;
+    const bytes = this.#take(Math.min(this.#receivedSize, this.longestRead));
     this.#peer?.flush();
     // The program can stop reading while it looks at these.
     this.#pump();
-    if (this.#userBuffer === undefined) this.give(bytes.length, bytes);
-    else {
-      const { buffer, byteOffset } = this.#userBuffer;
-      new Uint8Array(buffer, byteOffset, bytes.length).set(bytes);
-      this.#userBuffer = this.give(bytes.length) ?? this.#userBuffer;
-    }
+    this.giveBytes(bytes);
   }
   #take(size) {
     const bytes = new Uint8Array(size);

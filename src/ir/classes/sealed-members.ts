@@ -13,7 +13,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, PROTOTYPE_SLOT, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { namedKey, readNamed, storeNamed } from "../dynamic/named-keys.js";
 import { throwUnlessInstance } from "./present-values.js";
 import type { KeptHome, KeptProperty } from "./kept-properties.js";
 import { runBody, type SealedBodies } from "./sealed-calls.js";
@@ -40,9 +40,6 @@ interface Slot {
 
 /** (#9512) Or the getter or setter that the access runs instead. */
 type Place = Slot | { readonly shape: IrClassShape; readonly accessor: SealedCallable };
-
-export const namedKey = (builder: IrFunctionBuilder, key: string): IrValueId =>
-  builder.emitBox(builder.emitStringConst(key), irDynamic(JS_TAG_IDS.String));
 
 /** A slot's content as the site's value. */
 const fromSlot = (builder: IrFunctionBuilder, instance: IrValueId, key: string, storage: SlotStorage): IrValueId =>
@@ -116,6 +113,31 @@ export class MissingMember implements MemberSite {
 
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     builder.emitDynMemberSet(receiver, namedKey(builder, this.key), boxed(builder, value), sloppy);
+  }
+}
+
+/** (#10719) An element access whose key can be several names, by the member that each of them is. */
+export class NamedMembers implements MemberSite {
+  readonly #names: readonly string[];
+
+  constructor(private readonly members: ReadonlyMap<string, SealedMember>) {
+    this.#names = [...members.keys()];
+  }
+
+  read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
+    return readNamed(builder, boxed(builder, key!), this.#names, (name) =>
+      this.members.get(name)!.readDynamic(builder, receiver),
+    );
+  }
+
+  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
+    return this.read(builder, receiver, key);
+  }
+
+  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void {
+    storeNamed(builder, boxed(builder, key!), this.#names, (name) =>
+      this.members.get(name)!.write(builder, receiver, value, sloppy),
+    );
   }
 }
 

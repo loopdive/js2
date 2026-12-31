@@ -15,7 +15,7 @@ import { someInstruction } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
 import { type Packed, packModule } from "../../wasm/physical/packed-code.js";
-import type { StartModule } from "../../wasm/physical/started-module.js";
+import type { ModuleStart } from "../../wasm/physical/started-module.js";
 import { isScalar } from "../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex, physicalFunctionType } from "../../wasm/physical/validate-module.js";
@@ -68,7 +68,7 @@ const MAX_PAGES = 1 << 16;
 interface LinearStart {
   readonly projection?: StartupProjection;
   /** Runs its top-level code now (#9024), and then looks for tests that the whole program does not need (#9617). */
-  readonly start?: StartModule;
+  readonly start?: ModuleStart;
   /** Only with `start`, which makes columns of the code: whether they keep positions for a source map. */
   readonly keepsPositions?: boolean;
   /** See {@link StaticImage}. */

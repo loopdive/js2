@@ -12,7 +12,8 @@ const { streamBaseState } = stream;
 const bufferOf = (text, encoding) => requireBuiltin("buffer").Buffer.from(text, encoding);
 
 /** So many bytes come at once at most. */
-module.exports.LONGEST_READ = 65536;
+const LONGEST_READ = 65536;
+module.exports.LONGEST_READ = LONGEST_READ;
 
 module.exports.StreamBase = class StreamBase extends HandleWrap {
   isStreamBase = true;
@@ -20,6 +21,7 @@ module.exports.StreamBase = class StreamBase extends HandleWrap {
   bytesWritten = 0;
   fd = -1;
   #reader;
+  #userBuffer;
 
   /** Whether nothing comes and goes any more. */
   isGone() {
@@ -31,6 +33,21 @@ module.exports.StreamBase = class StreamBase extends HandleWrap {
   }
   unconsume(reader) {
     if (this.#reader === reader) this.#reader = undefined;
+  }
+  /** The program wants what comes in `buffer`, until it names another one. */
+  useUserBuffer(buffer) {
+    this.#userBuffer = buffer;
+  }
+  /** For the classes below this one: so many bytes `giveBytes` takes at most. */
+  get longestRead() {
+    return this.#userBuffer?.byteLength ?? LONGEST_READ;
+  }
+  giveBytes(bytes) {
+    this.bytesRead += bytes.length;
+    if (this.#userBuffer === undefined) return void this.give(bytes.length, bytes);
+    const { buffer, byteOffset } = this.#userBuffer;
+    new Uint8Array(buffer, byteOffset, bytes.length).set(bytes);
+    this.#userBuffer = this.give(bytes.length) ?? this.#userBuffer;
   }
   /** For the classes below this one: gives on `count` bytes, or the end or an error, which is negative. */
   give(count, bytes) {

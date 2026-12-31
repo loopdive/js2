@@ -57,10 +57,16 @@ export function generateRsa(bits: number, e: bigint, fill: Fill): RsaPrivate {
   }
 }
 
-/** Whether `number` is one that a key with sense turns into another. */
-const takes = ({ n, e }: RsaPublic, number: bigint): boolean => number < n && n % 2n === 1n && e < n;
+/** The bounds of OpenSSL: who shows a key must not choose how long its use takes. */
+const [LONGEST_KEY, LONGEST_WITH_ANY_EXPONENT, LONGEST_EXPONENT] = [16384, 3072, 64];
+const isBounded = ({ n, e }: RsaPublic): boolean =>
+  bitsOf(n) <= LONGEST_KEY && (bitsOf(n) <= LONGEST_WITH_ANY_EXPONENT || bitsOf(e) <= LONGEST_EXPONENT);
 
-/** What anybody can do: undefined where `bytes` are no number below the modulus. */
+/** Whether `number` is one that a key with sense turns into another. */
+const takes = (key: RsaPublic, number: bigint): boolean =>
+  number < key.n && key.n % 2n === 1n && key.e < key.n && isBounded(key);
+
+/** What anybody can do: undefined where `bytes` are no number below the modulus, or the key is out of bounds. */
 export function publicPower(key: RsaPublic, bytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
   const number = numberOfBytes(bytes);
   return takes(key, number) ? bytesOfNumber(powerOf(number, key.e, key.n), rsaSize(key)) : undefined;

@@ -130,8 +130,10 @@ export const popularSpecs = {
       true,
     ),
   }),
-  which: probe("which.sync(command, {nothrow:true})", ["node", "js2-nonexistent-xyz", "npm"], (p, s) =>
-    Number(Boolean(p.sync(s, { nothrow: true }))),
+  which: besideShell(
+    probe("which.sync(command, {nothrow:true,path})", ["sh", "js2-nonexistent-xyz", "ls"], (p, s) =>
+      Number(Boolean(p.sync(s, { nothrow: true, path: "/bin" }))),
+    ),
   ),
   "react-is": probe("isValidElementType(type)", ["div", "", "main"], (p, s) => Number(p.isValidElementType(s || null))),
   postcss: privateNodeSpec(
@@ -175,11 +177,13 @@ export const popularSpecs = {
     ["x", "123", "hello"],
     (p, s) => new p(s).append(";").toString().length,
   ),
-  isexe: probe(
-    "isexe.sync(path)",
-    ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
-    (p, s) => Number(p.sync(s, { ignoreErrors: true })),
-    true,
+  isexe: besideShell(
+    probe(
+      "isexe.sync(path)",
+      ["/bin/sh", "/js2-missing-executable", "/bin/ls"],
+      (p, s) => Number(p.sync(s, { ignoreErrors: true })),
+      true,
+    ),
   ),
   "path-key": probe("pathKey({env,platform})", ["PATH", "Path", "path"], (p, s) =>
     p({ platform: "win32", env: { [s]: "bin" } }).charCodeAt(0),
@@ -222,4 +226,9 @@ export const popularSpecs = {
 /** Package entries and performance drivers share the same instance-local Node modules. */
 export function privateNodeSpec(spec) {
   return Object.freeze({ ...spec, privateFs: true, platform: "node" });
+}
+
+/** (#10743) The driver first puts these two programs, which Node finds on the machine, into its own filesystem. */
+function besideShell(spec) {
+  return privateNodeSpec({ ...spec, guestExecutables: ["/bin/sh", "/bin/ls"] });
 }

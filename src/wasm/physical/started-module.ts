@@ -17,11 +17,27 @@ export interface StartedModule {
   readonly exports: WebAssembly.Exports;
   readonly size: number;
 }
-/** Instantiates a module. Answers nothing when it does not start. */
-export type StartModule = (module: PackedStorage) => StartedModule | undefined;
+/** What a start may cost while compiling. */
+export interface StartLimits {
+  /** Simple instructions that it may take. */
+  readonly steps: bigint;
+  /** The bytes that it may add to a module of so many. */
+  readonly room: (size: number) => number;
+}
+/** How a module is started. */
+export interface ModuleStart extends StartLimits {
+  /** Instantiates a module. Answers nothing when it does not start. */
+  readonly run: (module: PackedStorage) => StartedModule | undefined;
+}
 
-/** Simple instructions a start may take: a few tenths of a second, at most a few seconds. */
-const MAX_STEPS = 3_200_000_000n;
+/** A few tenths of a second, at most a few seconds, and a third of the module's size, within bounds. */
+export const USUAL_START: StartLimits = {
+  steps: 3_200_000_000n,
+  room: (size) => Math.min(1 << 20, Math.max(3 << 16, size / 3)),
+};
+/** (#10738) For a program that asks for it: some minutes, so that one without an end still compiles, and any size. */
+export const WHOLE_START: StartLimits = { steps: 1000n * USUAL_START.steps, room: () => Number.POSITIVE_INFINITY };
+
 /** What the engine does for a new object, which can stay in use, in instructions. */
 const OBJECT_STEPS = 512;
 /** What instructions take that are much slower than the rest. */
@@ -32,9 +48,6 @@ const SLOW_STEPS: ReadonlyMap<number, number> = new Map([
   [opNumber("f64.sqrt"), 16],
 ]);
 const THROW_STEPS = 2048n;
-/** So much may a start that is done already add to a module: a third of its size, within these bounds. */
-const ROOM = { least: 3 << 16, most: 1 << 20 };
-export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
 
 /** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
 const COUNTED: readonly { readonly ops: ReadonlySet<number>; readonly steps: readonly Instr[] }[] = [
@@ -52,7 +65,7 @@ const COUNTED: readonly { readonly ops: ReadonlySet<number>; readonly steps: rea
 const STOP: Instr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
 
 /** `module` with a limit on the steps it takes, and with code of its own. */
-export function withStepLimit(module: PackedStorage): PackedStorage {
+export function withStepLimit(module: PackedStorage, { steps: most }: StartLimits): PackedStorage {
   const left = module.globals.length;
   const spend = (steps: readonly Instr[]): Instr[] => [
     { op: "global.get", index: left },
@@ -95,7 +108,7 @@ export function withStepLimit(module: PackedStorage): PackedStorage {
     name: "steps",
     type: { kind: "i64" },
     mutable: true,
-    init: [{ op: "i64.const", value: MAX_STEPS }],
+    init: [{ op: "i64.const", value: most }],
   };
   return {
     ...module,

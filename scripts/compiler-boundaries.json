@@ -9792,7 +9792,7 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
+      "path": "src/runtime/wasmgc/values/prototype-method-read.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

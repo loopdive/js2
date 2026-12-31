@@ -79,8 +79,8 @@ class HTTPParser {
         this.#hear(ON_BEGIN);
       },
       onHeader: (name, value) => {
-        // A program can say how many it takes, by twice the count.
-        if (this.#fieldCount === 0) this.#mostFields = this.maxHeaderPairs;
+        // A server can say how many it takes, by twice the count. A client's limit is for Node's own file.
+        if (this.#fieldCount === 0) this.#mostFields = this.#parser.isRequest ? this.maxHeaderPairs : undefined;
         this.#fieldCount += 2;
         if (typeof this.#mostFields === "number" && this.#mostFields > 0 && this.#fieldCount > this.#mostFields)
           this.#parser.failForSize();

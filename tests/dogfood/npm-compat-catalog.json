@@ -94,7 +94,9 @@
     "shasum": "b58dc289561c3282db35c210a99379a836a4c28d",
     "integrity": "sha512-U9/cvLzxObKNEZ9+TtdqrHM5/9z3lgl2c+c4BzbqGxFQvQvBAq87yql5A8pQ+rrMbS496MZJeF5enVBndIy2hw==",
     "entryModule": "package/lib/index.js",
-    "shape": "cjs-project"
+    "shape": "cjs-project",
+    "timeoutMs": 3900000,
+    "tightHeap": true
   },
   {
     "name": "uuid",
