@@ -78,7 +78,7 @@ loop of another file (guarded build, a program with a class):
 give. It found that a set of modifiers doubled `hasModifier`, and asked for tests on linear memory and of a call by the
 host; all done.
 
-Second part, two rounds: about 2,300 programs against Node or an emulated guard. The first round found two wrong answers in
+Second part, two rounds: about 2,500 programs against Node or an emulated guard. The first round found two wrong answers in
 guarded builds (an own `__proto__`, a getter made of `Reflect.get`), that Lodash was no longer analysed to the end, and a
 condition written twice. The guard's part was rewritten for that. The second round found the optional call. All are fixed
 and tested.
