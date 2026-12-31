@@ -49,14 +49,6 @@ class UsesWhereExact extends IndexUses {
     );
   }
 
-  /** (#9479) Behind a test that the other way jumps away from. */
-  protected override holdsBehind(branch: number): boolean {
-    const { packed } = this;
-    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
-    const last = packed.lastOf(packed.bufferOf(branch, 1));
-    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
-  }
-
   /** `user` is the test, or a comparison that counts only together with it. Neither does more than answer. */
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;

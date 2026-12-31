@@ -6,9 +6,10 @@
 import { directUses, type IrFunction, type IrInstrBinary, type IrValueId } from "../core/nodes.js";
 import { Kind, Op } from "../packed/codes.js";
 import { type DefinitionOf, type Definitions, definitionsIn } from "../packed/definitions.js";
-import type { PackedFunction } from "../packed/packed-function.js";
-import { readingOf } from "../packed/reading.js";
+import { readingOf, usersIn } from "../packed/reading.js";
+import type { Users } from "../packed/users.js";
 import { IndexUses } from "./index-uses.js";
+import { testedConversion } from "./index-variables.js";
 import { decidedComparisons } from "./slot-tests.js";
 
 /** An i32 that is never negative, or a constant of either size. */
@@ -41,10 +42,16 @@ export interface IndexTest {
 
 /**
  * The number that `value` tells to be an index below `length`. A number that may be a fraction or NaN is asked to be an
- * integer first: `trunc(x) == x && i32(x) < length`, an `if` whose branch may do more than that.
+ * integer first: `trunc(x) == x && i32(x) < length`, an `if` whose branch may do more than that, or
+ * `f64(i32(x)) == x & i32(x) < length`.
  */
 export function indexTestOf(value: IrValueId, defs: Definitions): IndexTest | undefined {
   const kind = defs.kindOf(value);
+  if (defs.operationOf(value) === Op["i32.and"]) {
+    const [conversion, test] = [testedConversion(defs.operandOf(value, 0), defs), defs.operandOf(value, 1)];
+    const below = conversion === undefined ? undefined : indexTestOf(test, defs);
+    return below?.number === (conversion && defs.operandOf(conversion, 0)) ? below : undefined;
+  }
   if (kind === Kind.binary) {
     const length = lengthTestedBy(value, defs);
     if (!length) return undefined;
@@ -80,16 +87,19 @@ export function valuesOfIndexTests(fn: IrFunction): ReadonlySet<IrValueId> {
 
 /** 1 for the i32 of each such conversion. */
 export const indexConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Array =>
-  new UsesBelowLength(readingOf(fn), defs).among(
+  new UsesBelowLength(fn, defs).among(
     [...(defs.order as Iterable<IrValueId>)].filter((value) => defs.operationOf(value) === Op["i32.trunc_sat_f64_s"]),
   );
 
 class UsesBelowLength extends IndexUses {
+  private readonly uses: Users;
+
   constructor(
-    packed: PackedFunction,
+    fn: IrFunction,
     private readonly defs: Definitions,
   ) {
-    super(packed, defs.range);
+    super(readingOf(fn), defs.range);
+    this.uses = usersIn(fn);
   }
 
   /** The i32 that are below a length where `condition` holds. */
@@ -99,7 +109,14 @@ class UsesBelowLength extends IndexUses {
     );
   }
 
-  protected isPartOfTest(user: number): boolean {
-    return lengthTestedBy(this.packed.result[user]! as IrValueId, this.defs) !== undefined;
+  /** (#10748) `f64(i32(x)) == x` does not hold for a number outside of int32 either, whatever the conversion answers. */
+  protected isPartOfTest(user: number, conversion: IrValueId): boolean {
+    const { defs, packed, uses } = this;
+    const result = packed.result[user]! as IrValueId;
+    if (lengthTestedBy(result, defs) !== undefined) return true;
+    if (defs.operationOf(result) !== Op["f64.convert_i32_s"] || uses.isPassedOn[result]) return false;
+    return uses.users
+      .of(result)
+      .every((test) => testedConversion(packed.result[test]! as IrValueId, defs) === conversion);
   }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9925) Which conversions of a number to an i32 are only used where the branches around them say what the i32 is. */
 import type { IrValueId } from "../core/nodes.js";
+import { Kind } from "../packed/codes.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 
@@ -23,9 +24,12 @@ export abstract class IndexUses {
   /** The use of `value` by `user` is a part of such a test. */
   protected abstract isPartOfTest(user: number, value: IrValueId): boolean;
 
-  /** Whether what holds in the first arm of `branch` holds behind it as well. */
-  protected holdsBehind(_branch: number): boolean {
-    return false;
+  /** (#9479) Whether what holds in the first arm of `branch` holds behind it as well, as the other way jumps away. */
+  #holdsBehind(branch: number): boolean {
+    const { packed } = this;
+    if (packed.kindOf(branch) !== Kind["if.stmt"]) return false;
+    const last = packed.lastOf(packed.bufferOf(branch, 1));
+    return last !== NONE && packed.kindOf(last) === Kind["br.label"];
   }
 
   /** 1 for those of `conversions` that nothing else is done with. */
@@ -53,7 +57,7 @@ export abstract class IndexUses {
         this.#visit(packed.firsts[buffer]!);
         if (buffer === start) this.#count(known, -1);
       }
-      if (known.length === 0 || !this.holdsBehind(instr)) continue;
+      if (known.length === 0 || !this.#holdsBehind(instr)) continue;
       this.#count(known, 1);
       behind.push(...known);
     }

@@ -51,7 +51,7 @@ export function canHaveVersions(fn: IrFunction): boolean {
 }
 
 /** The versions that a function can have, whose place here is a part of the unit id. A guessed one can have versions itself. */
-const VERSIONS = ["guessed", "general", "whole"] as const;
+const VERSIONS = ["guessed", "general", "whole", "constant"] as const;
 type VersionName = (typeof VERSIONS)[number];
 
 /** The body of a version: `body`, with places and allocations of its own. */
@@ -142,19 +142,24 @@ export function guessedBody({ body, guesses, guessed }: Version, registry?: Allo
     );
     return { ...param, value, type: KINDS[kind].type };
   });
-  // Field regions and guarded exits need the installed receiver at entry.
-  // Its read takes no arguments, so no parameter needs wrapping before it.
-  const instrs = entry!.instrs.slice();
-  instrs.splice(preparedEntryReceiver(first) ? 1 : 0, 0, ...wrapped);
   return {
     ...body,
     unitId: guessed.id,
     name: `${body.name}$guessed`,
     params,
     exported: false,
-    blocks: [{ ...entry!, instrs }, ...others],
+    blocks: [definingFirst(entry!, wrapped), ...others],
     valueCount: fresh.valueCount,
   };
+}
+
+/** `entry`, the first block of a function, where `made` gives values that parameters gave before. */
+export function definingFirst(entry: IrBlock, made: readonly IrInstr[]): IrBlock {
+  // Field regions and guarded exits need the installed receiver at entry. Its read takes no arguments, so it needs none
+  // of the values.
+  const instrs = entry.instrs.slice();
+  instrs.splice(preparedEntryReceiver(instrs[0]) ? 1 : 0, 0, ...made);
+  return { ...entry, instrs };
 }
 
 /** The version for all other values. */

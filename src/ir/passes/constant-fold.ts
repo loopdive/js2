@@ -34,11 +34,14 @@ import { useCountsIn } from "../analysis/function-uses.js";
 import { foldNumberFunction, foldOperator, isFoldable, truthOf, type Foldable } from "../analysis/operator-results.js";
 import type { IrConst, IrFunction, IrInstr, IrInstrStringConcat, IrInstrStringConst, IrValueId } from "../nodes.js";
 import { BufferWriter } from "../packed/buffer-writer.js";
+import { Op } from "../packed/codes.js";
 import { dropInstruction, renameEverywhere, replaceInstruction } from "../packed/edits.js";
 import { Part } from "../packed/fixed-parts.js";
 import { onPacked } from "../packed/reading.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { objectOf } from "../packed/unpack-function.js";
+
+const ARITHMETIC: ReadonlySet<number> = new Set([Op["f64.add"], Op["f64.sub"], Op["f64.mul"], Op["f64.div"]]);
 
 /** What becomes of an `if` whose condition is constant. */
 export type DecidedBranches = "keep" | "take-arm";
@@ -82,6 +85,8 @@ class ConstantFolding {
   readonly #decided = new Map<number, boolean>();
   /** How often each value was used before anything folded. Counted at the start, as the columns change in place. */
   readonly #useCounts: Uint32Array | undefined;
+  /** The results of f64 arithmetic so far: a NaN among them is a quiet one. */
+  readonly #calculated = new Set<number>();
   #changed = false;
 
   constructor(
@@ -151,6 +156,13 @@ class ConstantFolding {
   #instruction(instr: number): number {
     const { packed, choices } = this;
     const flags = packed.flagsOf(instr);
+    const same = this.#unchangedOperand(instr);
+    if (same !== undefined) {
+      this.#taken.set(packed.result[instr]!, this.#taken.get(same) ?? same);
+      dropInstruction(packed, instr, choices.registry);
+      this.#changed = true;
+      return NONE;
+    }
     this.#tryFold(instr, flags);
     this.#record(instr);
     if (!packed.bufferCount[instr]) return instr;
@@ -159,6 +171,27 @@ class ConstantFolding {
       return instr;
     }
     return this.#branch(instr);
+  }
+
+  /**
+   * The operand that `x * 1`, `1 * x` or `x / 1` answers. It has to come from arithmetic: other numbers can be a marker
+   * of `undefined`, whose bits the operation changes.
+   */
+  #unchangedOperand(instr: number): number | undefined {
+    const { packed } = this;
+    const operator = packed.operationOf(instr);
+    if (!ARITHMETIC.has(operator)) return undefined;
+    this.#calculated.add(packed.result[instr]!);
+    const isProduct = operator === Op["f64.mul"];
+    if (!isProduct && operator !== Op["f64.div"]) return undefined;
+    const [lhs, rhs] = [packed.operandOf(instr, 0), packed.operandOf(instr, 1)];
+    if (this.#isOne(rhs) && this.#calculated.has(lhs)) return lhs;
+    return isProduct && this.#isOne(lhs) && this.#calculated.has(rhs) ? rhs : undefined;
+  }
+
+  #isOne(value: number): boolean {
+    const constant = this.#constantOf(value as IrValueId);
+    return constant?.kind === "f64" && constant.value === 1;
   }
 
   #tryFold(instr: number, flags: number): void {

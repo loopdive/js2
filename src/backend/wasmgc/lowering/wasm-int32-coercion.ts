@@ -18,10 +18,9 @@ export interface WasmInt32CoercionScratch {
  * afterwards. The low word of `number + INTEGER_BIAS`, converted back, equals the number exactly where the number is an
  * int32, and is then the answer: that needs no truncation, whose range an engine has to check (#9412).
  *
- * Any other number is truncated. Below 2**31 the truncated value fits an i32, which engines convert to
- * several times faster than to an i64, and below 2**63 an i64, whose low word is the
- * answer. From there on the bits of the IEEE-754 significand are shifted into place;
- * NaN and the infinities have the greatest exponent and give 0.
+ * Any other number is truncated to an i64, whose low word is the answer. Where the i64 is the greatest or the least
+ * one, the number may lie beyond: there the bits of the IEEE-754 significand are shifted into place. NaN gives 0, and
+ * so do the infinities, which have the greatest exponent.
  */
 export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   if (replaceInt32Producer(out)) return;
@@ -58,29 +57,27 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     then,
     else: otherwise,
   });
-  /** The i32 of `below` for a number below 2**power, and that of `others` for any other one. */
-  const choice = (power: bigint, below: NeutralInstr[], others: NeutralInstr[]): NeutralInstr[] => [
-    { op: "local.get", index: exponent },
-    { op: "i64.const", value: 1023n + power },
-    { op: "i64.lt_u" },
-    either(below, others),
-  ];
-  const truncated: NeutralInstr[] = [
+  const beyondInt64: NeutralInstr[] = [
     ...bits,
     { op: "i64.const", value: 52n },
     { op: "i64.shr_u" },
     { op: "i64.const", value: 0x7ffn },
     { op: "i64.and" },
-    { op: "local.set", index: exponent },
-    ...choice(
-      31n,
-      [number, { op: "i32.trunc_f64_s" }],
-      choice(
-        63n,
-        [number, { op: "i64.trunc_f64_s" }, { op: "i32.wrap_i64" }],
-        choice(84n, shifted, [{ op: "i32.const", value: 0 }]),
-      ),
-    ),
+    { op: "local.tee", index: exponent },
+    { op: "i64.const", value: 1023n + 84n },
+    { op: "i64.lt_u" },
+    either(shifted, [{ op: "i32.const", value: 0 }]),
+  ];
+  const truncated: NeutralInstr[] = [
+    number,
+    { op: "i64.trunc_sat_f64_s" },
+    { op: "local.tee", index: biased },
+    // The greatest int64 becomes 0 and the least one 1.
+    { op: "i64.const", value: -(2n ** 63n) + 1n },
+    { op: "i64.add" },
+    { op: "i64.const", value: 2n },
+    { op: "i64.lt_u" },
+    either(beyondInt64, word),
   ];
   out.push(
     { op: "local.tee", index: input },
