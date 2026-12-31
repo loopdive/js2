@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** DATA frames: their body goes to the owner as it comes in, before the frame is whole. */
-import type { ByteQueue } from "./byte-queue.js";
+import type { ByteQueue } from "../bytes/byte-queue.js";
 import type { Connection } from "./connection.js";
 import { CODE, ERROR, FLAG, type Frame } from "./protocol.js";
 import { CLOSING, OPENED, RESERVED } from "./stream.js";

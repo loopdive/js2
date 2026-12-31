@@ -43,7 +43,9 @@ export const nameOf = (type: ValueType): string =>
         : isCollection(type)
           ? type.name
           : isLambda(type)
-            ? "function"
+            ? type.partial
+              ? "partial"
+              : "function"
             : `${type}`;
 
 /** The name in the messages of Python itself, which has the module for these two classes. */

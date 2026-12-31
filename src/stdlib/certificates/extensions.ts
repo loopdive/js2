@@ -7,7 +7,10 @@ import type { GeneralName } from "./general-names.js";
 import { readGeneralName, readGeneralNames } from "./general-names.js";
 import { dotted } from "./object-names.js";
 
+export const KEY_USAGE = "2.5.29.15";
 export const ALTERNATIVE_NAMES = "2.5.29.17";
+export const CONSTRAINTS = "2.5.29.19";
+export const NAME_CONSTRAINTS = "2.5.29.30";
 export const ACCESS = "1.3.6.1.5.5.7.1.1";
 
 /** What a certificate says of the key of its issuer. */
@@ -17,11 +20,14 @@ interface Authority {
   readonly serial: string | undefined;
 }
 
-/** Whether others may be issued with the key; and how many may stand between, which js2 does not use yet. */
-function readConstraints(reader: DerReader): boolean {
+/** Whether others may be issued with the key, and how many issuers may stand below this one. */
+interface Constraints {
+  readonly isIssuer: boolean;
+  readonly below: number;
+}
+function readConstraints(reader: DerReader): Constraints {
   const isIssuer = reader.flag();
-  if (reader.kind !== undefined) reader.integer();
-  return isIssuer;
+  return { isIssuer, below: reader.kind === undefined ? Infinity : Number(reader.integer()) };
 }
 function readAuthority(reader: DerReader): Authority {
   const key = reader.kind === 0x80 ? reader.contents() : undefined;
@@ -29,16 +35,28 @@ function readAuthority(reader: DerReader): Authority {
   const serial = reader.kind === 0x82 ? serialOf(checkedInteger(reader.contents())) : undefined;
   return { key, names, serial };
 }
-/** Only whether they can be read: names that those below may have, or not. */
-function checkNameConstraints(reader: DerReader): void {
-  for (const number of [0, 1])
-    if (reader.has(number))
-      reader.numbered(number).all((trees) =>
-        trees.sequence().exactly((tree) => {
-          readGeneralName(tree);
-          for (const kind of [0x80, 0x81]) if (tree.kind === kind) checkedInteger(tree.contents());
-        }),
-      );
+/** All names below one. */
+export interface Subtree {
+  readonly base: GeneralName;
+  /** Whether it says from which depth to which: RFC 5280 forbids that, and nobody knows what it means. */
+  readonly hasBounds: boolean;
+}
+/** The names that those below may have, and those that they may not. */
+export interface NameConstraints {
+  readonly permitted: readonly Subtree[];
+  readonly excluded: readonly Subtree[];
+}
+function readSubtree(reader: DerReader): Subtree {
+  const base = readGeneralName(reader);
+  const least = reader.kind === 0x80 ? checkedInteger(reader.contents()) : undefined;
+  const most = reader.kind === 0x81 ? checkedInteger(reader.contents()) : undefined;
+  return { base, hasBounds: most !== undefined || (least !== undefined && least.some((byte) => byte !== 0)) };
+}
+function readNameConstraints(reader: DerReader): NameConstraints {
+  const [permitted, excluded] = [0, 1].map((number) =>
+    reader.has(number) ? reader.numbered(number).all((one) => one.sequence().exactly(readSubtree)) : [],
+  ) as [Subtree[], Subtree[]];
+  return { permitted, excluded };
 }
 /** All names of a place, or what its name has more than that of the issuer. */
 function checkPlace(reader: DerReader): void {
@@ -68,13 +86,15 @@ const alone =
 /** Those that decide what a certificate is good for. */
 const READERS = {
   "2.5.29.14": alone((reader) => reader.octets()),
-  "2.5.29.15": alone((reader) => reader.anyBits()),
+  [KEY_USAGE]: alone((reader) => reader.anyBits()),
   [ALTERNATIVE_NAMES]: readGeneralNames,
-  "2.5.29.19": inSequence(readConstraints),
-  "2.5.29.30": inSequence(checkNameConstraints),
+  [CONSTRAINTS]: inSequence(readConstraints),
+  [NAME_CONSTRAINTS]: inSequence(readNameConstraints),
   "2.5.29.31": inSequence(checkPlaces),
   "2.5.29.35": inSequence(readAuthority),
   "2.5.29.37": inSequence((reader) => reader.all((one) => dotted(one.identifier()))),
+  // Netscape's kind of certificate, from before the usage above.
+  "2.16.840.1.113730.1.1": alone((reader) => reader.anyBits()),
 } as const;
 type Readers = typeof READERS;
 
@@ -86,10 +106,12 @@ const readerOf =
   };
 // Each throws where the extension cannot be read, and answers undefined where it is not there.
 export const subjectKeyOf = readerOf("2.5.29.14");
-export const keyUsageOf = readerOf("2.5.29.15");
-export const constraintsOf = readerOf("2.5.29.19");
+export const keyUsageOf = readerOf(KEY_USAGE);
+export const constraintsOf = readerOf(CONSTRAINTS);
 export const authorityOf = readerOf("2.5.29.35");
 export const furtherUses = readerOf("2.5.29.37");
+export const nameConstraintsOf = readerOf(NAME_CONSTRAINTS);
+export const netscapeUses = readerOf("2.16.840.1.113730.1.1");
 
 /** Throws where one of the extensions cannot be read: such a certificate is good for nothing. */
 export function checkExtensions({ extensions }: Certificate): void {

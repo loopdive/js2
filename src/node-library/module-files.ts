@@ -321,7 +321,8 @@ export function joinNodeModules(program: ProgramFiles, options: NodeImportOption
     if (ofProcess !== undefined && ofProcess !== "all" && (ofProcess.has("stdout") || ofProcess.has("stderr")))
       addUse(uses, PROCESS, readEmitterMethods(program.files));
     const ownProcess = isCommand ? commandProcess(uses) : undefined;
-    const taking = new Map([...(ownProcess?.modules ?? []), ...uses]);
+    const taking = new Map(uses);
+    for (const [id, members] of ownProcess?.modules ?? []) addUse(taking, id, members);
     const text = libraryText(library, taking, (name) => words.has(name), ownProcess?.parts);
     // Each of these calls Node's timers, also in a file that runs before the first import of a module of Node.
     if (ownProcess)

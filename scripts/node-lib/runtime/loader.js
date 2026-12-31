@@ -75,6 +75,7 @@ module.exports = function createLoader(library, builtinIds) {
   library.fileMask = 0o22;
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
+  library.hasBinding = (name) => name in library.bindings;
   library.require = (id) => loadBuiltin(library, id);
   library.require.library = library;
   library.process = runPart(library, "process", library.process, { exports: {} }, library.require, library.cwd);

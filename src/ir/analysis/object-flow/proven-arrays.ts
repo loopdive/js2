@@ -46,6 +46,8 @@ export interface ProvenArrays {
   /** What the array holds that `node` makes, where it makes such an array and nothing else. */
   kindMadeAt(node: ts.Expression): ArrayKind | undefined;
   methodAt(call: ts.CallExpression): ArrayMethod | undefined;
+  /** (#10758) Whether some code can tell two arrays that `node` makes from each other, by more than what they hold. */
+  isCompared(node: ts.Expression): boolean;
 }
 
 const NO_ARRAYS: ReadonlySet<AbstractObject> = new Set();
@@ -173,6 +175,7 @@ export function provenArrays(known: KnownTypes, isVector: (allocation: ts.NewExp
     leastLength: (value) => Math.min(...objectsOf(value).map(leastLengthOf)),
     kindMadeAt: (node) => (madeAt.has(node) ? kindOf(known.expression(node)) : undefined),
     methodAt,
+    isCompared: (node) => uses.isCompared(node),
   };
 
   function isOnly({ types, open }: Known, object: AbstractObject): boolean {

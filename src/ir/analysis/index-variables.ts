@@ -12,7 +12,6 @@ import type { Definitions } from "../packed/definitions.js";
 import { Part } from "../packed/fixed-parts.js";
 import { NONE, type PackedFunction } from "../packed/packed-function.js";
 import { readingOf, usersIn } from "../packed/reading.js";
-import type { Users } from "../packed/users.js";
 import { IndexUses } from "./index-uses.js";
 import { decidedComparisons } from "./slot-tests.js";
 
@@ -32,16 +31,6 @@ export const testedConversionsOf = (fn: IrFunction, defs: Definitions): Uint8Arr
   );
 
 class UsesWhereExact extends IndexUses {
-  private readonly uses: Users;
-
-  constructor(
-    fn: IrFunction,
-    private readonly defs: Definitions,
-  ) {
-    super(readingOf(fn), defs.range);
-    this.uses = usersIn(fn);
-  }
-
   /** The conversions that are exact where `condition` holds. */
   protected knownWhere(condition: IrValueId): readonly IrValueId[] {
     return decidedComparisons(condition, true, this.defs).flatMap(
@@ -61,9 +50,8 @@ class UsesWhereExact extends IndexUses {
   protected isPartOfTest(user: number, conversion: IrValueId): boolean {
     const { packed } = this;
     const isAnswer = packed.kindOf(user) === Kind.unary || comparisonOf(packed.operationOf(user)) !== undefined;
-    const result = packed.result[user]!;
-    if (!isAnswer || this.uses.isPassedOn[result]) return false;
-    return this.uses.users.of(result).every((own) => this.isJoinedWithTest(own, conversion));
+    const result = packed.result[user]! as IrValueId;
+    return isAnswer && this.isOnlyUsedWhere(result, (own) => this.isJoinedWithTest(own, conversion));
   }
 
   private isJoinedWithTest(user: number, conversion: IrValueId): boolean {

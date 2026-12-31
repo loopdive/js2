@@ -15,7 +15,6 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
     ["getPrototypeOf", N, "Object.getPrototypeOf(new N(1)) === N.prototype"],
     ["a conversion to text", `${N} N.prototype.toString = function () { return "N" + this.x; };`, "String([new N(1)])"],
     ["Object.prototype.toString", N, "Object.prototype.toString.call(new N(1))"],
-    ["Array.isArray", N, "Array.isArray(new N(1))"],
     ["isPrototypeOf", N, "N.prototype.isPrototypeOf(new N(1))"],
     ["valueOf of every object", N, "new N(1).valueOf().x"],
     ["concat", N, "[0].concat(new N(1)).length"],
@@ -63,6 +62,7 @@ describe("#8948 uses that keep a constructor from having a struct", { timeout: 1
   });
 
   it.each([
+    ["Array.isArray", N, "Array.isArray(new N(1))"],
     ["a conversion to a number", `${N} N.prototype.valueOf = function () { return this.x; };`, "new N(1) + 1"],
     ["a key", `${N} N.prototype.toString = function () { return "k"; };`, "({ k: 4 })[new N(1)]"],
   ])("(#10199) makes structs of a constructor with %s", (_what, declaration, value) =>

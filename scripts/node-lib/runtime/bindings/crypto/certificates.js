@@ -18,10 +18,11 @@ const { base64Of, fromBase64 } = library.internalBinding("crypto/key-texts");
 const { KeyObjectHandle } = library.internalBinding("crypto/keys");
 const { bitsOf } = library.internalBinding("cryptography/number-bytes");
 const { hashOf } = library.internalBinding("cryptography/hmac");
-const { readPem, writePem } = library.internalBinding("cryptography/pem");
+const { readPem, readPems, writePem } = library.internalBinding("cryptography/pem");
 const { bytesOfIPv6, isIPv4 } = library.internalBinding("net/addresses");
 
 const LABELS = ["CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE"];
+const isLabel = (label) => LABELS.includes(label);
 /** The names that NIST has for curves. */
 const NIST = {
   prime192v1: "P-192",
@@ -50,14 +51,28 @@ function readWhole(bytes) {
 /** The certificate in a text or a document. */
 function parsed(view) {
   const bytes = new Uint8Array(bytesOf(view));
-  const text = readPem(base64Of(bytes, "latin1"), (label) => LABELS.includes(label));
+  const text = readPem(base64Of(bytes, "latin1"), isLabel);
   const certificate =
     (text && readable(() => readWhole(fromBase64(text.base64)))) ?? readable(() => readCertificate(bytes));
   if (certificate === undefined) throw opensslFailure("0480006C", "PEM routines", "no start line", "PEM_");
   return certificate;
 }
 
-const keyOf = (certificate) => readKey([certificate.key, kKeyFormatDER, kKeyEncodingSPKI], false);
+/** All certificates in a text, up to the first that cannot be read; `refuse` may throw at that. */
+function certificatesIn(view, refuse) {
+  const certificates = [];
+  for (const { base64 } of readPems(base64Of(new Uint8Array(bytesOf(view)), "latin1"), isLabel)) {
+    const certificate = readable(() => readWhole(fromBase64(base64)));
+    if (certificate === undefined) {
+      refuse?.();
+      break;
+    }
+    certificates.push(certificate);
+  }
+  return certificates;
+}
+
+const publicKeyOf = (certificate) => readKey([certificate.key, kKeyFormatDER, kKeyEncodingSPKI], false);
 
 function fingerprint(certificate, name) {
   const digits = base64Of(hashOf(digestNamed(name).make, certificate.bytes), "hex");
@@ -86,7 +101,7 @@ function keyMembers(pair) {
 
 /** The certificate as TLS has always told it, its members in their order. */
 function legacyOf(certificate) {
-  const key = keyMembers(readable(() => keyOf(certificate)));
+  const key = keyMembers(readable(() => publicKeyOf(certificate)));
   return {
     subject: objectOf(certificate.subject),
     issuer: objectOf(certificate.issuer),
@@ -132,15 +147,15 @@ function addressOf(text) {
   return bytes;
 }
 
-/** By the object of `NativeX509Certificate`. */
+/** By the object of `NativeX509Certificate`: its certificate, and the object of its issuer where a connection knows it. */
 const kept = new WeakMap();
-const certificateOf = (value) => kept.get(value);
+const certificateOf = (value) => kept.get(value)?.certificate;
 const isX509Certificate = (value) => kept.has(value);
 
 /** Node takes the methods from the prototype and calls them on its own objects. */
 class NativeX509Certificate {
-  constructor(source) {
-    kept.set(this, kept.get(source) ?? parsed(source));
+  constructor(source, known = kept.get(source) ?? { certificate: parsed(source) }) {
+    kept.set(this, known);
   }
   subject() {
     return linesOf(certificateOf(this).subject);
@@ -197,7 +212,7 @@ class NativeX509Certificate {
     return copyOf(certificateOf(this).bytes);
   }
   publicKey() {
-    return KeyObjectHandle.ofPair(kKeyTypePublic, keyOf(certificateOf(this)));
+    return KeyObjectHandle.ofPair(kKeyTypePublic, publicKeyOf(certificateOf(this)));
   }
 
   checkCA() {
@@ -217,10 +232,12 @@ class NativeX509Certificate {
   }
   checkIssued(other) {
     const [certificate, issuer] = [this, other].map(certificateOf);
-    return readable(() => canHaveIssued(issuer, certificate) && fitsAlgorithm(certificate, keyOf(issuer))) === true;
+    return (
+      readable(() => canHaveIssued(issuer, certificate) && fitsAlgorithm(certificate, publicKeyOf(issuer))) === true
+    );
   }
   checkPrivateKey({ pair }) {
-    return readable(() => keyOf(certificateOf(this)).equals(pair)) === true;
+    return readable(() => publicKeyOf(certificateOf(this)).equals(pair)) === true;
   }
   verify({ pair }) {
     return readable(() => isSignedBy(certificateOf(this), pair)) === true;
@@ -229,9 +246,20 @@ class NativeX509Certificate {
     return legacyOf(certificateOf(this));
   }
   getIssuerCert() {
-    // Only TLS finds one.
-    return undefined;
+    return kept.get(this).issuer;
   }
 }
 
-module.exports = { createX509CertificateClass: (create) => create(NativeX509Certificate), isX509Certificate };
+/** The object of a certificate that is read already, whose issuer has the object `issuer`. */
+const nativeOf = (certificate, issuer) => new NativeX509Certificate(undefined, { certificate, issuer });
+
+module.exports = {
+  certificatesIn,
+  createX509CertificateClass: (create) => create(NativeX509Certificate),
+  isX509Certificate,
+  legacyOf,
+  nativeOf,
+  parsed,
+  readable,
+  publicKeyOf,
+};

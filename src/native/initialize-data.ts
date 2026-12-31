@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isMemoryImage } from "./memory-image.js";
 import { NativeUnsupportedError, type NativeModule, type Initializer } from "./decode-module.js";
 
 // LLVM expands constant copies into loads and stores. Scheduling all of them in one block is costly for large images.
@@ -19,7 +20,9 @@ export function initializeData(module: NativeModule, address: (offset: Initializ
       copies: segments.flatMap(({ i, memory, at, length }) => [
         `  %base${i} = load ptr, ptr @memory${memory}`,
         `  %at${i} = getelementptr i8, ptr %base${i}, i64 ${at}`,
-        `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${length}, i1 false)`,
+        isMemoryImage(length)
+          ? `  call void @js2_memory_image(ptr %at${i}, ptr @data${i}, i64 ${length})`
+          : `  call void @llvm.memcpy.p0.p0.i64(ptr %at${i}, ptr @data${i}, i64 ${length}, i1 false)`,
       ]),
     };
 

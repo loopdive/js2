@@ -45,6 +45,7 @@ describe("npm popular packages", () => {
     for (const name of ["isexe", "which"]) {
       const spec = popularSpecs[name];
       expect(spec).toMatchObject({ platform: "node", privateFs: true });
+      expect(packagePerfLimits(name)).toEqual(PACKAGE_ENTRY_LIMITS);
       const driver = buildNpmCompatPerfDriver(spec, "x", "standalone-dynamic");
       expect(driver).toContain('writeFileSync("/bin/sh", "", { mode: 0o755 });');
       expect(driver).toContain('writeFileSync("/bin/ls", "", { mode: 0o755 });');
