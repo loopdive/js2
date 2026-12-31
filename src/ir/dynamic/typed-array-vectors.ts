@@ -6,7 +6,7 @@
  */
 import type { ts } from "../../ts-api.js";
 import { callsInSight } from "../functions/calls-in-sight.js";
-import { typedArraysOfCalls } from "../functions/proven-types.js";
+import { keepsInitializer, typedArraysOfCalls } from "../functions/proven-types.js";
 import type { TypedArrayFlow } from "../functions/typed-array-flow.js";
 import { isInitializedInModule } from "../modules/module-binding-script-var.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
@@ -21,7 +21,7 @@ export function typedArrayVectors(
 ): (allocation: ts.NewExpression) => boolean {
   const oracle = checkerOracleOf(checker);
   const bufferIn = moduleNumberBuffers({
-    oracle,
+    ranges: { oracle, keepsInitializer: (variable) => keepsInitializer(variable, checker) },
     isPristineGlobal: pristineBuiltinGlobal(checker, sources),
     isInitializedInModule: (variable) => isInitializedInModule(variable, checker),
   });

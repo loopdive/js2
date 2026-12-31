@@ -86,7 +86,7 @@ export function privateTable(declaration: ts.VariableDeclaration, program: Modul
       !ts.isElementAccessExpression(row) ||
       row.expression !== ref ||
       row.questionDotToken ||
-      program.oracle.variableDeclarationOf(ref) !== declaration
+      program.ranges.oracle.variableDeclarationOf(ref) !== declaration
     )
       return undefined;
     accesses.push(row);
@@ -115,7 +115,7 @@ function columnsOf(declaration: ts.VariableDeclaration, program: ModuleVariables
   for (const row of accesses) {
     const field = projection(row);
     if (!field) return undefined;
-    const range = staticIntegerRange(program, row.argumentExpression);
+    const range = staticIntegerRange(program.ranges, row.argumentExpression);
     if (!range || range.min < 0 || range.max >= rows.length) return undefined;
     const { member, index, length } = field;
     const key = `${index}:${length}`;
@@ -139,7 +139,7 @@ export function projectedTables(program: ModuleVariables): ColumnOf {
     if (!ts.isElementAccessExpression(read)) return undefined;
     const row = ts.isElementAccessExpression(read.expression) ? read.expression : read;
     if (!ts.isIdentifier(row.expression) || member === row) return undefined;
-    const declaration = program.oracle.variableDeclarationOf(row.expression);
+    const declaration = program.ranges.oracle.variableDeclarationOf(row.expression);
     if (!declaration) return undefined;
     if (!known.has(declaration)) known.set(declaration, columnsOf(declaration, program));
     return known.get(declaration)?.get(member);
