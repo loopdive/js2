@@ -168,17 +168,18 @@ const fixedArrayShape = (classId: IrClassId, elements: IrType): StructShape => (
   slots: new Map(),
 });
 
-function growingArrayShape(classId: IrClassId, element: IrType, header: IrClassShape): StructShape {
+function growingArrayShape(classId: IrClassId, kind: ElementKind, header: IrClassShape): StructShape {
+  const element = ELEMENT_TYPES[kind];
   const elements = { kind: "elements", type: irVec(element), element } as const;
   const hidden: [name: string, storage: HiddenStorage][] = [
     [ELEMENTS_SLOT, elements],
     [OTHERS_SLOT, OBJECT_OR_NULL],
   ];
-  if (element === ELEMENT_TYPES.int32) hidden.push([FAR_SLOT, FAR_NUMBERS]);
-  const fields = hidden.map(
-    ([name, { type }]): IrClassFieldDescriptor =>
-      name === FAR_SLOT ? { name, type, isReplaced: true } : { name, type },
-  );
+  const fields: IrClassFieldDescriptor[] = hidden.map(([name, { type }]) => ({ name, type }));
+  if (kind === "int32") {
+    hidden.push([FAR_SLOT, FAR_NUMBERS]);
+    fields.push({ name: FAR_SLOT, type: FAR_NUMBERS.type, isReplaced: true });
+  }
   return {
     shape: shapeOf(classId, "ProvenArray", [HEADER, ...fields], header),
     slots: new Map(hidden.map(([name, storage]) => [name, { storage }])),
@@ -209,13 +210,13 @@ export function arrayShapes(parentId: IrUnitId): Pick<SealedShapes, "header" | "
   const header = headerShape(parentId);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
   const growing = (first: number) => ({
-    number: growingArrayShape(arrayId(first), ELEMENT_TYPES.number, header),
-    value: growingArrayShape(arrayId(first + 1), ELEMENT_TYPES.value, header),
+    number: growingArrayShape(arrayId(first), "number", header),
+    value: growingArrayShape(arrayId(first + 1), "value", header),
   });
   const arrays = {
     growing: {
       ...growing(0),
-      int32: growingArrayShape(arrayId(7 + NUMBER_BUFFER_ELEMENTS.length), ELEMENT_TYPES.int32, header),
+      int32: growingArrayShape(arrayId(7 + NUMBER_BUFFER_ELEMENTS.length), "int32", header),
     },
     fixed: {
       number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),

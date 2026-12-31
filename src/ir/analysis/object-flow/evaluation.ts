@@ -20,9 +20,10 @@ import {
   type Known,
   logical,
   NONE,
-  NUMBER,
   INT32,
   map,
+  isNumber,
+  keep,
   numeric,
   only,
   objectsOf,
@@ -505,7 +506,7 @@ export class Evaluation {
     const value = this.expression(node.operand);
     if (node.operator === api.SyntaxKind.ExclamationToken) return BOOLEAN;
     this.flow.conversions.addOperands(value);
-    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : NUMBER;
+    if (node.operator === api.SyntaxKind.PlusToken) return isOnlyInt32(value) ? value : keep(numeric(value), isNumber);
     if (node.operator === api.SyntaxKind.TildeToken) return toInt32(value);
     if (isNegativeInt32(node)) return INT32;
     const result = this.#stepped(node, value);

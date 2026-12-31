@@ -107,7 +107,7 @@ function parentOf(path: string): string | undefined {
 /** Constructors that a call without `new` runs too, or runs alike. */
 const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
-/** Getters of collections, buffers and views that give a number. */
+/** Properties and getters of arrays, functions, collections, buffers and views that give a number. */
 const SIZES: ReadonlySet<string> = new Set(["size", "length", "byteLength", "byteOffset", "maxByteLength"]);
 
 export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
@@ -192,7 +192,7 @@ export class BuiltIns {
     return {
       name: "Function",
       prototype: this.prototype("Function"),
-      inherent: (name) => (name === "name" ? STRING : name === "length" ? NUMBER : undefined),
+      inherent: (name) => (name === "name" ? STRING : name === "length" ? WHOLE : undefined),
       // Before Node 25, V8 gives a sloppy function the first two itself.
       inherentNames: ["arguments", "caller", "name", "length"],
     };
@@ -413,6 +413,7 @@ export class BuiltIns {
       return this.global(owner) ?? open("constructor without a name", this.source, From.reached | From.code);
     const kind = name === "__proto__" ? undefined : engineProperty(path, name);
     if (kind === undefined) return undefined;
+    if (kind === "number" && SIZES.has(name)) return WHOLE;
     return kind === "get" ? this.#getter(path, name) : this.#value(`${path}.${name}`, kind);
   }
 
@@ -630,7 +631,7 @@ export class BuiltIns {
   #result(path: string, call: Call): Known {
     const { self, args, at } = call;
     const { machine } = this;
-    if (WRITES_LAST_INDEX.test(path)) machine.store(self, "lastIndex", NUMBER);
+    if (WRITES_LAST_INDEX.test(path)) machine.store(self, "lastIndex", WHOLE);
     const row = this.#rowOf(path);
     const makesAnother = MAKES_ANOTHER.test(asOfArray(path));
     const maker = makesAnother ? this.#maker(path, self, at) : NONE;

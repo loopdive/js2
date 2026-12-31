@@ -182,7 +182,7 @@ export class GrowingArray extends ProvenArray {
     clearElements(this.builder, this.elements, this.vector, start, end);
   }
 
-  /** The same for a store. */
+  /** Stores under an index of the source below a length that the array has for certain. */
   writePresent(index: number, content: IrValueId): void {
     this.set(word(this.builder, index), content);
   }

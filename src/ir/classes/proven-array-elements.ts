@@ -92,6 +92,7 @@ export function exactWord(builder: IrFunctionBuilder, content: IrValueId) {
   return { word, isExact: builder.emitBinary("i32.and", isSame, isWord(builder, word), I32) };
 }
 
+/** What the vector holds of an element. A number that is no int32 has to go into the far vector too, as `WordArray` does. */
 const mostlyInt32s = (builder: IrFunctionBuilder): ElementConversions => ({
   ...int32s(builder),
   stored(content) {

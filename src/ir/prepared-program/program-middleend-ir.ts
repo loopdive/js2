@@ -368,7 +368,7 @@ function hasIntegerMath(fn: IrFunction): boolean {
   });
 }
 
-/** `x + -0` makes a NaN quiet. */
+/** One can be the operand of `x + -0`, which is no work for an integer. */
 const isNegativeZero = (instr: IrInstr): boolean =>
   instr.kind === "const" && instr.value.kind === "f64" && Object.is(instr.value.value, -0);
 

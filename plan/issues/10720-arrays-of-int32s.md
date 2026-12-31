@@ -54,4 +54,23 @@ do too, crypto gets faster, and no other Octane program gets slower.
 
 - A dense array (one that the console prints) stays a vector of f64.
 - An array with another one of fractions in the same place is a vector of f64, as are both.
+- An array that once got a number which is no int32 keeps its second vector, and `slice` copies it element by element.
 - A list of Python (#9872) shares its storage only with a vector of f64. An array of int32s is copied there element by element.
+
+## Result
+
+Least CPU time per run, alternating with the base (PR 10475's head d6e3a5ec39), 2026-12-31, Node 22, in ms:
+
+| Program | Base | Now |
+| --- | --- | --- |
+| crypto | 3.96 | 3.35 |
+| raytrace | 0.807 | 0.718 |
+| splay | 2.37 | 2.21 |
+| deltablue | 0.195 | 0.182 |
+| box2d | 5.92 | 5.81 |
+| navier-stokes | 3.85 | 3.88 |
+| richards | 0.076 | 0.079 |
+| earley-boyer | same code | same code |
+
+V8 runs crypto in 2.28 ms on the same machine. The differences of the programs other than crypto are within the noise of the machine.
+Compiling crypto takes 35.9 s instead of 33.9 s (two runs each).

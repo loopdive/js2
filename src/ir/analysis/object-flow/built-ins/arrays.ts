@@ -11,7 +11,7 @@ import {
   keep,
   type Known,
   NONE,
-  NUMBER,
+  WHOLE,
   objectsOf,
   only,
   ownObjects,
@@ -26,8 +26,8 @@ import { type Call, each, element, elementsOf, first, insert, itself, listedIn, 
 function append(call: Call, added: Known): Known {
   insert(call, added);
   const others = keep(call.self, (type) => typeof type !== "string" && !type.isIterable);
-  call.in.machine.store(others, "length", NUMBER);
-  return NUMBER;
+  call.in.machine.store(others, "length", WHOLE);
+  return WHOLE;
 }
 
 /** An element can end up under any other index; an object like an array can lose one. */
@@ -89,7 +89,7 @@ const reduce: Row = (call) => {
   const { machine } = call.in;
   const total = machine.cellAt(at, "total");
   total.add(args.listed.length > 1 || args.more ? argument(args, 1) : elementsOf(call));
-  const listed = [total, elementsOf(call), NUMBER, itself(call)];
+  const listed = [total, elementsOf(call), WHOLE, itself(call)];
   total.add(machine.call(first(call), UNDEFINED, { listed }, at));
   return total;
 };
@@ -112,7 +112,7 @@ const joined: Row = (call) => {
   return join(STRING, machine.call(only(...ownObjects(machine.stored(self, "join", at))), self, { listed: [] }, at));
 };
 
-export const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => NUMBER);
+export const forEach = (result: (call: Call, given: Known) => Known): Row => each(result, () => WHOLE);
 
 /** The elements that `from` makes its array of. */
 export function elementsForFrom(call: Call): Known {
@@ -123,7 +123,7 @@ export function elementsForFrom(call: Call): Known {
   const given = join(listedIn(call, first(call)), isLike ? UNDEFINED : NONE);
   const mapper = argument(args, 1);
   const isMapped = mapper.open || objectsOf(mapper).length > 0;
-  return isMapped ? machine.call(mapper, argument(args, 2), { listed: [given, NUMBER] }, at) : given;
+  return isMapped ? machine.call(mapper, argument(args, 2), { listed: [given, WHOLE] }, at) : given;
 }
 
 export const ARRAYS: Record<string, Row> = {
@@ -175,13 +175,13 @@ export const ARRAYS: Record<string, Row> = {
   "Array.prototype.every": forEach(() => BOOLEAN),
   "Array.prototype.find": forEach(element),
   "Array.prototype.findLast": forEach(element),
-  "Array.prototype.findIndex": forEach(() => NUMBER),
-  "Array.prototype.findLastIndex": forEach(() => NUMBER),
+  "Array.prototype.findIndex": forEach(() => WHOLE),
+  "Array.prototype.findLastIndex": forEach(() => WHOLE),
   "Array.prototype.reduce": reduce,
   "Array.prototype.reduceRight": reduce,
   "Array.prototype.values": (call) => call.in.iterator(call.at, elementsOf(call)),
-  "Array.prototype.keys": (call) => call.in.iterator(call.at, NUMBER),
-  "Array.prototype.entries": (call) => call.in.iterator(call.at, call.in.pair(call.at, NUMBER, elementsOf(call))),
+  "Array.prototype.keys": (call) => call.in.iterator(call.at, WHOLE),
+  "Array.prototype.entries": (call) => call.in.iterator(call.at, call.in.pair(call.at, WHOLE, elementsOf(call))),
   "Array.from": (call) => call.in.array(call.at, elementsForFrom(call)),
   "Array.prototype.toString": joined,
   "Array.of": (call) => call.in.array(call.at, argumentsFrom(call.args, 0)),

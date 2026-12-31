@@ -2,7 +2,8 @@
 /** #10720: an array whose numbers are mostly int32s has a vector of them, and answers as before for every other number. */
 import { describe, expect, it } from "vitest";
 import { checkArrays } from "./helpers/array-claims.js";
-import { answerAndTextOf, engineAnswerOf } from "./helpers/sealed-programs.js";
+import { randomWordArrayProgram } from "./helpers/random-array-program.js";
+import { answerAndTextOf, engineAnswerOf, hadArrays, POINT } from "./helpers/sealed-programs.js";
 
 const TIMEOUT = { timeout: 120_000 };
 
@@ -12,6 +13,9 @@ function wordArraysIn(source: string): number {
   expect(wrong).toEqual([]);
   return ofWords.length;
 }
+
+/** Arrays have a form of their own only in a program with constructors (#9115). */
+const CONSTRUCTORS = `${POINT} var name = new P(1, 2).who();`;
 
 /** Each of these is no int32, or the one that stands for none in a vector, by operations that mostly give int32s. */
 const VALUES = `
@@ -29,9 +33,10 @@ const VALUES = `
 const NAMES = ["word", "least", "most", "above", "below", "huge", "negativeZero", "nan", "half", "infinite"];
 
 async function answersAsEngine(body: string, isOfWords = true): Promise<void> {
-  const source = `${VALUES}\n function test() { ${body} }`;
+  const source = `${CONSTRUCTORS} ${VALUES}\n function test() { ${body} }`;
   const { answer } = await answerAndTextOf(source, "test");
   expect(answer).toBe(engineAnswerOf(source));
+  expect(hadArrays()).toBe(true);
   if (isOfWords) expect(wordArraysIn(source)).toBeGreaterThan(0);
 }
 
@@ -106,6 +111,30 @@ describe("#10720 arrays of mostly int32s", TIMEOUT, () => {
     );
   });
 
+  it.each([3, 14, 34])("answers random program %i as the engine", async (seed) => {
+    const source = randomWordArrayProgram(seed, 8);
+    const { answer } = await answerAndTextOf(source, "test");
+    expect(answer.split("\n")).toEqual(engineAnswerOf(source).split("\n"));
+    expect(wordArraysIn(source)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["none for a product that is an int32", "(x & 1023) * (i & 1023) + 1", false],
+    ["one for a product that can be -0", "x * (i & 1023)", true],
+    ["one for a product that can be too large", "(x | 0) * (i & 1023) + 1", true],
+  ])("tests a stored number: %s", async (_, value, isTested) => {
+    const source = `${CONSTRUCTORS}
+      function fill(x, n) { var a = [1, 2]; for (var i = 0; i < n; i++) a[i] = ${value}; return a; }
+      function test() { var i = "x".length; return fill(5 * i, 6).join() + fill(-i, 5).join() + fill(-i, 1 / fill(-i, 5)[0] < 0 ? 3 : 4).length; }`;
+    const { answer, text } = await answerAndTextOf(source, "fill");
+    expect(answer).toBe(engineAnswerOf(source));
+    expect(wordArraysIn(source)).toBeGreaterThan(0);
+    expect(hadArrays()).toBe(true);
+    // V8 leaves out a comparison of a value with itself, and one with the mark of a hole is about undefined.
+    const others = text.replace(/local\.(?:get|tee) (\S+)\s+local\.get \1\s+i64\.eq|i64\.const \d+\s+i64\.eq/g, "");
+    expect(/i64\.eq/.test(others)).toBe(isTested);
+  });
+
   it("prints it", async () => {
     await answersAsEngine(
       `var a = [1, 2]; a[2] = values.half; a.push(values.above); return JSON.stringify([a.length, a[2], a[3]]);`,
@@ -116,11 +145,20 @@ describe("#10720 arrays of mostly int32s", TIMEOUT, () => {
 
 describe("#10720 which arrays are of int32s", TIMEOUT, () => {
   it.each([
+    ["indexes of callbacks", "var a = []; [5, 6].forEach(function (e, i) { a.push(i * 2); }); return a.join();"],
+    ["lengths", "var a = [], b = [0.5]; a.push(b.push(1.5)); a.push(b.length, +a[0]); return a.join();"],
+  ])("knows %s", async (_, body) => {
+    const source = `${CONSTRUCTORS} function test() { ${body} }`;
+    expect((await answerAndTextOf(source, "test")).answer).toBe(engineAnswerOf(source));
+    expect(wordArraysIn(source)).toBeGreaterThan(0);
+  });
+
+  it.each([
     ["fractions", "var a = []; for (var i = 0; i < 9; i++) a[i] = i / 4; return a.join();"],
     ["results of >>>", "var a = []; for (var i = 0; i < 9; i++) a[i] = (i * 0x9e3779b1) >>> 0; return a.join();"],
     ["roots", "var a = []; for (var i = 0; i < 9; i++) a.push(Math.sqrt(i)); return a.join();"],
   ])("keeps doubles for %s", async (_, body) => {
-    const source = `function test() { ${body} }`;
+    const source = `${CONSTRUCTORS} function test() { ${body} }`;
     expect((await answerAndTextOf(source, "test")).answer).toBe(engineAnswerOf(source));
     expect(wordArraysIn(source)).toBe(0);
   });

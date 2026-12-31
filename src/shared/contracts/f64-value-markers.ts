@@ -3,7 +3,7 @@
 // The f64 `undefined` and absence markers, shared by the legacy codegen
 // (`codegen/value-tags.ts` re-exports them) and the IR lowering, which reads and
 // writes the same vec slots (#7106). One definition, so the two can never
-// disagree on a bit pattern.
+// disagree on a bit pattern. `NO_WORD` is their like for a vector of int32s.
 
 /**
  * The undefined-in-f64 sentinel. It is a SIGNALING NaN — JS arithmetic only
