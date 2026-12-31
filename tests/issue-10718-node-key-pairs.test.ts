@@ -147,22 +147,18 @@ describe("#10718 a key", () => {
       expect(failure(() => handleOf(kKeyTypePrivate, text, kKeyFormatPEM))).toEqual(
         failure(() => native.createPrivateKey(text)),
       );
-    for (const key of [
-      { ...jwk, d: undefined },
-      { ...jwk, d: other.d },
-      { ...jwk, crv: "no" },
+    // As Node 24 says it: Node 25 looks at some members itself, and takes a pair whose halves do not belong together.
+    const INVALID = "ERR_CRYPTO_INVALID_JWK";
+    for (const [key, code, message] of [
+      [{}, INVALID, "Invalid JWK format"],
+      [{ kty: "no" }, INVALID, "no is not a supported JWK key type"],
+      [{ ...jwk, d: undefined }, INVALID, "JWK does not contain private key material"],
+      [{ ...jwk, d: other.d }, INVALID, "Invalid JWK EC key"],
+      [{ ...jwk, crv: "no" }, "ERR_CRYPTO_INVALID_CURVE", "Invalid EC curve name"],
     ])
-      expect(failure(() => handleOf(kKeyTypePrivate, key, kKeyFormatJWK))).toEqual(
-        failure(() => native.createPrivateKey({ key, format: "jwk" })),
-      );
-    // As Node 24 says it; Node 25 looks at the kind before it asks OpenSSL.
-    for (const [key, message] of [
-      [{}, "Invalid JWK format"],
-      [{ kty: "no" }, "no is not a supported JWK key type"],
-    ] as const)
       expect(failure(() => handleOf(kKeyTypePrivate, key, kKeyFormatJWK))).toEqual({
         name: "TypeError",
-        code: "ERR_CRYPTO_INVALID_JWK",
+        code,
         message,
       });
   });
