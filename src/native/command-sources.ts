@@ -19,7 +19,26 @@ const MIN_PARTITIONED_CODE = 1_000_000;
 const PART_BYTES = 175_000;
 const MAX_PARTS = 16;
 // Include short record initializers with their address calculations and store metadata.
-const INLINE_BYTES = 3_500;
+export const SHORT_BODY = 3_500;
+
+/** (#10862) How a program and the library that it is linked with share the functions of one module. */
+export interface Division {
+  /** Whether this module defines the variables of both. */
+  readonly hasVariables: boolean;
+  /** Whether this module defines `fn`. */
+  has(fn: LlvmFunction): boolean;
+  /** How it does, if the other one names it too. */
+  linkage(fn: LlvmFunction): "hidden" | "weak hidden" | undefined;
+  /** The form of `fn` that callers may copy, if it is known and final. */
+  copyOf(fn: LlvmFunction): LlvmFunction | undefined;
+}
+
+const UNDIVIDED: Division = {
+  hasVariables: true,
+  has: () => true,
+  linkage: () => undefined,
+  copyOf: (fn) => fn,
+};
 
 interface Part {
   readonly file: string;
@@ -34,14 +53,16 @@ const part = (file: string, ...own: LlvmFunction[]): Part => ({ file, own: new S
  * A change deep in the module graph can affect only the inlined code at the entry. Keep it
  * separate. In large programs keep nearby functions together, independently of the job count.
  */
-function partition({ functions, commandStart }: TranslatedModule): Part[] {
-  const entry = commandStart === undefined ? undefined : functions[commandStart];
-  const size = functions.reduce((sum, fn) => sum + fn.body.length, 0) - (entry?.body.length ?? 0);
+function partition({ functions, commandStart }: TranslatedModule, { has }: Division): Part[] {
+  const own = functions.filter(has);
+  const start = commandStart === undefined ? undefined : functions[commandStart];
+  const entry = start && has(start) ? start : undefined;
+  const size = own.reduce((sum, fn) => sum + fn.body.length, 0) - (entry?.body.length ?? 0);
   const split = entry && size >= MIN_OTHER_CODE ? entry : undefined;
   const limit = size >= MIN_PARTITIONED_CODE ? Math.max(PART_BYTES, size / MAX_PARTS) : Infinity;
   const parts = [part("program.ll")];
   let bytes = 0;
-  for (const fn of functions) {
+  for (const fn of own) {
     if (fn === split) continue;
     if (bytes >= limit) {
       parts.push(part(`code-${parts.length}.ll`));
@@ -61,9 +82,9 @@ const nameOf = (fn: LlvmFunction) => /@[\w.]+/.exec(fn.head)![0];
  * Give clang the bodies of short callees too. Follow their dependencies through cycles, keeping
  * one definition of each symbol for the linker, including functions whose address a table holds.
  */
-function references(program: TranslatedModule, parts: readonly Part[]) {
+function references(program: TranslatedModule, parts: readonly Part[], division: Division) {
   const shared = new Set<string>();
-  const names = parts.length > 1 ? program.functions.map(nameOf) : [];
+  const names = parts.length > 1 || division !== UNDIVIDED ? program.functions.map(nameOf) : [];
   if (!names.length) return { shared, names };
   // Copying the entry into its wrapper would invalidate both objects on every edit.
   const entry = program.commandStart === undefined ? undefined : program.functions[program.commandStart];
@@ -74,8 +95,8 @@ function references(program: TranslatedModule, parts: readonly Part[]) {
       for (const [name] of text.matchAll(/@[\w.]+/g)) {
         const fn = named.get(name);
         if (uses.has(name) || (fn && own.has(fn))) continue;
-        const imported = fn && fn !== entry && canImportBody(fn, INLINE_BYTES) ? fn : undefined;
-        uses.set(name, imported);
+        const copy = fn && fn !== entry ? division.copyOf(fn) : undefined;
+        uses.set(name, copy && canImportBody(copy, SHORT_BODY) ? copy : undefined);
         // Variables live beside the wrappers and initializers in the first part.
         if (fn || current !== parts[0]) shared.add(name);
       }
@@ -91,13 +112,16 @@ function references(program: TranslatedModule, parts: readonly Part[]) {
   return { shared, names };
 }
 
-export function commandSources(program: TranslatedModule): Record<string, string> & { "program.ll": string } {
+export function commandSources(
+  program: TranslatedModule,
+  division = UNDIVIDED,
+): Record<string, string> & { "program.ll": string } {
   const { functions, variables, start, frame } = program;
-  const parts = partition(program);
-  const { shared, names } = references(program, parts);
+  const parts = partition(program, division);
+  const { shared, names } = references(program, parts, division);
   const data: string[] = [];
   const definitions: string[] = [];
-  for (const variable of variables) {
+  for (const variable of division.hasVariables ? variables : []) {
     if (variable.kind === "constant" && variable.name.startsWith("@data")) {
       data.push(defineVariable(variable, "hidden"));
       definitions.push(declareVariable(variable));
@@ -105,18 +129,24 @@ export function commandSources(program: TranslatedModule): Record<string, string
     }
     // Constant reads are folded into their users. An unused definition in program.ll
     // would invalidate the main object even when only the separate entry changed.
-    const external = shared.has(variable.name);
+    const external = division !== UNDIVIDED || shared.has(variable.name);
     if (parts.length > 1 && variable.kind === "constant" && !external && !parts[0]!.uses.has(variable.name)) continue;
     definitions.push(defineVariable(variable, external ? "hidden" : "internal"));
   }
   const render = (current: Part) => {
     const main = current === parts[0];
-    const lines = main ? definitions : variables.filter((v) => current.uses.has(v.name)).map(declareVariable);
+    const lines =
+      main && division.hasVariables
+        ? [...definitions]
+        : variables.filter((v) => current.uses.has(v.name)).map(declareVariable);
     for (const [index, fn] of functions.entries()) {
       const name = names[index] ?? "";
-      if (current.own.has(fn)) lines.push(defineFunction(fn, shared.has(name) ? "hidden" : "internal"));
-      else if (current.uses.has(name))
-        lines.push(current.uses.get(name) ? defineFunction(fn, "available_externally hidden") : declareFunction(fn));
+      if (current.own.has(fn))
+        lines.push(defineFunction(fn, division.linkage(fn) ?? (shared.has(name) ? "hidden" : "internal")));
+      else if (current.uses.has(name)) {
+        const copy = current.uses.get(name);
+        lines.push(copy ? defineFunction(copy, "available_externally hidden") : declareFunction(fn));
+      }
     }
     if (main) lines.push(...start);
     return frame(lines);

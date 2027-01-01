@@ -106,7 +106,7 @@ export function anyValueTruth(type: number): NeutralInstr[] {
 }
 
 /** Ordered comparison rejects both signs of zero and every NaN. */
-function numberTruth(booleanFirst: boolean): NeutralInstr[] {
+export function numberTruth(booleanFirst: boolean): NeutralInstr[] {
   return booleanFirst
     ? [{ op: "f64.abs" }, { op: "f64.const", value: 0 }, { op: "f64.gt" }]
     : [

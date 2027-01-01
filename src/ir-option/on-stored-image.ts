@@ -7,7 +7,8 @@ import { DEFERRING_GLOBALS, RUNS_LATER } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
 import { CONSOLE_IMAGE, INTL_IMAGE, type LibraryImageSource, WEB_IMAGE } from "../compiler/library-image.js";
 import { LibraryBodies } from "../compiler/library-bodies.js";
-import type { LinkerLibrary } from "../compiler/linker-library.js";
+import type { StoredLibrary } from "../backend/linear/kept-library.js";
+import { givenPlaces, type LinkerLibrary } from "../compiler/linker-library.js";
 import { filesOnImage, NODE_IMAGE, NODE_LIBRARY, NODE_ON_IMAGE } from "../node/node-image.js";
 import type { CompiledLibrary } from "../compiler/program-library.js";
 import { obtainableGlobals } from "../compiler/run-time-names.js";
@@ -119,26 +120,46 @@ async function compileOnNode(file: string, compileWith: CompileWith): Promise<Qu
   return { result, warnings: result.success ? slowerBuild(file, quick.errors[0]!.message) : [] };
 }
 
+/**
+ * (#10862) The program whose module every other one is linked with. It is none of the user's, whose functions would
+ * otherwise come from there, where clang cannot optimize them with their callers.
+ */
+const FIRST_PROGRAM = "console.log({});";
+
 /** (#10767) The compile of a program that the linker adds the library to, or of a whole one where that cannot be. */
 async function compileForLinker(
   source: ImageSource,
   library: CompiledLibrary & { readonly bodies: LibraryBodies },
+  entry: string,
   compileWith: CompileWith,
 ): Promise<Pick<QuickCompile, "result" | "nativeLibrary">> {
-  const linked = linkedModule(source);
-  const linker: LinkerLibrary = { stored: linked?.stored };
-  const bodies = new LibraryBodies(library.bodies.text, linker);
-  const result = await compileWith({ libraryImages: [{ source, load: () => ({ ...library, bodies }) }] });
-  const { serves } = linker;
+  const compileOnto = async (stored?: StoredLibrary, files?: OnImage["files"]) => {
+    const linker: LinkerLibrary = { stored };
+    const bodies = new LibraryBodies(library.bodies.text, linker);
+    const result = await compileWith({ files, libraryImages: [{ source, load: () => ({ ...library, bodies }) }] });
+    return { result, serves: linker.serves };
+  };
+  let linked = linkedModule(source);
+  if (!linked) {
+    const { result, serves } = await compileOnto(undefined, { [entry]: FIRST_PROGRAM });
+    if (!result.success || !serves) return { result: await compileWith({}) };
+    linked = { module: result.binary, stored: serves };
+    keepLinkedModule(source, linked);
+  }
+  const { module, stored } = linked;
+  const { result, serves } = await compileOnto(stored);
   if (!result.success || serves === undefined) return { result };
   if (serves === false) return { result: await compileWith({}) };
-  const module = linked?.module ?? result.binary;
-  if (!linked) keepLinkedModule(source, { module, stored: serves });
-  return { result, nativeLibrary: { module, functions: serves.functions.length } };
+  return { result, nativeLibrary: { module, given: givenPlaces(stored) } };
 }
 
 /** On the image of `source`, whose library this build makes where the store lacks it. */
-async function compileOn(source: ImageSource, file: string, compileWith: CompileWith): Promise<QuickCompile> {
+async function compileOn(
+  source: ImageSource,
+  file: string,
+  entry: string,
+  compileWith: CompileWith,
+): Promise<QuickCompile> {
   let warnings: CompileError[] = [];
   const library = await compiledLibrary(source).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
@@ -146,7 +167,7 @@ async function compileOn(source: ImageSource, file: string, compileWith: Compile
     return undefined;
   });
   const bodies = source.isForCommands && library?.bodies;
-  if (bodies) return { ...(await compileForLinker(source, { ...library, bodies }, compileWith)), warnings };
+  if (bodies) return { ...(await compileForLinker(source, { ...library, bodies }, entry, compileWith)), warnings };
   const libraryImages = library && [{ source, load: () => library }];
   return { result: await compileWith({ libraryImages }), warnings };
 }
@@ -159,10 +180,11 @@ async function compileOn(source: ImageSource, file: string, compileWith: Compile
  */
 export async function compileOnStoredImage(
   file: string,
+  entry: string,
   image: ImageChoice | undefined,
   compileWith: CompileWith,
 ): Promise<QuickCompile> {
   if (image === NODE_LIBRARY) return compileOnNode(file, compileWith);
-  if (image) return compileOn(image, file, compileWith);
+  if (image) return compileOn(image, file, entry, compileWith);
   return { result: await compileWith({}), warnings: [] };
 }
