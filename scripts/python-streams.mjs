@@ -315,9 +315,12 @@ export function pythonStreams(archive, linesOf) {
     dis: generated(
       source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
-    introspection: generated(
+    functools: generated(
+      source("WRAPPERS", extract(functools, "WRAPPER_ASSIGNMENTS = ", "########################")),
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
       source("CACHED_PROPERTY", extract(functools, "_NOT_FOUND = object()", "def _warn_python_reduce_kwargs(")),
+    ),
+    introspection: generated(
       source(
         "SIGNAL_PY",
         checked(files, "signal.py", "0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a"),
@@ -381,7 +384,6 @@ export function pythonStreams(archive, linesOf) {
         extract(enumClass, "    def __repr__(self):", "    def __dir__(self):") +
           extract(enumClass, "    @property\n    def name(self):", "class ReprEnum("),
       ),
-      // Only modules that provide the required Python protocols. ExitStack needs deque.
       source(
         "FUTURE_FEATURES",
         checked(files, "__future__.py", "981d4c398849f9ebcab72300d9c1fe288fd6d7f28957b3b3fa3a493a5836d95c"),
@@ -389,12 +391,6 @@ export function pythonStreams(archive, linesOf) {
       source(
         "COPY_MODULE",
         checked(files, "copy.py", "15154fde290d6e65b5007905689a47a9a5a724822c5e06eec35d9ffbb2a3aa69"),
-      ),
-      source(
-        "CONTEXT_MANAGERS",
-        "import abc, _collections_abc, sys\nfrom functools import wraps\nfrom types import GenericAlias\n" +
-          extract(contexts, "class AbstractContextManager(", "class _BaseExitStack:") +
-          extract(contexts, "class nullcontext(", "class chdir("),
       ),
       source(
         "SUSPENSION_STATES",
@@ -414,6 +410,7 @@ export function pythonStreams(archive, linesOf) {
         ),
       ),
     ),
+    contextlib: generated(source("CONTEXT_MANAGERS", contexts)),
     warnings: generated(source("WARNING_CODE", warningCode), source("LINE_CACHE", lineCache)),
     binary: generated(
       source("MEMORY_IO", streams),

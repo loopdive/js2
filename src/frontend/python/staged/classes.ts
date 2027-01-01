@@ -21,6 +21,7 @@ function baseClasses(run: Evaluator, bases: readonly Value[], at: Node): ClassOb
   for (const value of bases) {
     if (value.kind === "builtin" && value.name === "TypeAliasType")
       return raise("TypeError", "type 'typing.TypeAliasType' is not an acceptable base type", at);
+    if (value === run.builtins.get("bool")) return raise("TypeError", "type 'bool' is not an acceptable base type", at);
     if (value === run.object || value.kind === "annotation") continue;
     const base = value.kind === "class" ? value : run.builtinBases.get(value);
     if (!base) return refuse("only a class of the program can be extended", at);
@@ -147,6 +148,8 @@ function finishClass(
     if (!isLibrary && /^__\w+__$/.test(name) && !SPECIAL_NAMES.has(name))
       refuse(`${name} in a class is not supported`, at);
   }
+  // A class without a docstring masks its base's __doc__ on instances too.
+  if (!type.cells.has("__doc__")) type.cells.set("__doc__", NONE);
   if (type.cells.has("__eq__") && !type.cells.has("__hash__")) type.cells.set("__hash__", NONE);
   const slots = type.cells.get("__slots__");
   if (slots) installSlots(run, type, slots, at);

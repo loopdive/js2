@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkpointInputs, saveCheckpoint, readCheckpoint } from "./checkpoint.mjs";
+import { checkpointInputs, saveCheckpoint, readCheckpoint, workerInput } from "./checkpoint.mjs";
 import { buildInputs, checkAnswers, checked, order, reference, requireMatchingBuilds, summary } from "./run.mjs";
 
 test("the pinned compiler produces Build 418's diagnostic summary and emitted JS", () => {
@@ -86,6 +86,8 @@ test("native timing includes the final UTF-16 answer and all eight warm calls", 
   const row = checked(encode(original), true, original);
   assert.equal(row.firstMs, 90);
   assert.equal(row.warmMs, 4.5);
+  assert.equal(row.lateMs, 6.5);
+  assert.equal(row.totalMs, 186);
   assert.throws(() => checked(encode("A🌐X"), true, original));
   assert.throws(() => checked(encode(original, times.slice(1)), true, original));
   assert.throws(() => checked(encode(original, times.with(6, 0)), true, original));
@@ -107,7 +109,7 @@ test("each executable both precedes and follows each other once per block", () =
 
 test("speed is the median of paired ratios and a partial block has no score", () => {
   function row(warmMs) {
-    return { warmMs, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
+    return { warmMs, lateMs: warmMs / 2, firstMs: 14, processMs: 90, peakKiB: 512, residualMs: 2 };
   }
   const keys = ["Node", "plain"];
   const groups = [
@@ -116,7 +118,10 @@ test("speed is the median of paired ratios and a partial block has no score", ()
     [2, 1],
     [18, 30],
   ].map(([node, plain]) => ({ Node: row(node), plain: row(plain) }));
-  assert.equal(summary(groups, keys).plain.vs.Node, 1.5);
+  const { plain } = summary(groups, keys);
+  assert.equal(plain.vs.Node, 1.5);
+  assert.equal(plain.lateMs, 1);
+  assert.equal(plain.vsLate.Node, 1.5);
   assert.throws(() => summary(groups.slice(1), keys));
   delete groups[2].plain;
   assert.throws(() => summary(groups, keys));
@@ -154,15 +159,25 @@ test("the full graph includes the installed TypeScript compiler and the typed en
   );
 });
 
-test("reject fixture results and differences in toolchain, budget or compile options", () => {
+test("reject fixture results and differences in resolved input, toolchain, budget or compile options", () => {
   const native = {
     system: "aarch64",
     tool: { compiler: "clang", version: "22" },
     maxTrainingBodyBytes: 32 * 1024 * 1024,
   };
-  const real = { fixture: false, native, options: { target: "linear", laneWidth: "open" } };
-  const pinned = (fixedRankSha256) => ({ ...real, training: { fixedRankSha256 } });
-  requireMatchingBuilds([real, pinned("a"), pinned("a")]);
+  const options = { target: "linear", laneWidth: "open" };
+  const files = { "entry.js": 'import "dep"', "a.js": "export {}", "b.js": "export {}" };
+  const resolved = (dep) => workerInput({ files, projectResolutions: { "entry.js": { dep } } }, options);
+  const graph = resolved("a.js");
+  const other = resolved("b.js");
+  assert.equal(graph.bytes, other.bytes);
+  const real = { fixture: false, native, options, graph };
+  const pinned = (fixedRankSha256) => ({ ...real, training: { graph, fixedRankSha256 } });
+  requireMatchingBuilds([real, pinned(), pinned("a"), pinned("a")]);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, graph: other }]), /resolved worker inputs/);
+  assert.throws(() => requireMatchingBuilds([real, { ...real, training: { graph: other } }]), /field training graph/);
+  for (const invalid of [undefined, { ...graph, bytes: 0 }, { ...graph, sha256: "bad" }])
+    assert.throws(() => requireMatchingBuilds([{ ...real, graph: invalid }]), /invalid graph/);
   assert.throws(() => requireMatchingBuilds([real, pinned("a"), pinned("b")]), /different fixed/);
   for (const mismatch of [
     { fixture: true },
@@ -256,6 +271,9 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
   const { requestedJobs } = await import("./build.mjs");
   assert.equal(requestedJobs(undefined), undefined);
   assert.equal(requestedJobs("3"), 3);
+  assert.equal(requestedJobs("2", ".tmp/objects"), 2);
+  assert.throws(() => requestedJobs(undefined, ".tmp/objects"), /JS2_LLVM_JOBS/);
+  assert.throws(() => requestedJobs("2", "  "), /JS2_LLVM_OBJECTS/);
   for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
     assert.throws(() => requestedJobs(value), /JS2_LLVM_JOBS/);
 });
