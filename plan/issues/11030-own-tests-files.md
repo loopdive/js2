@@ -47,6 +47,8 @@ No compiler change, and no code for a single package.
 
 ## Result
 
+The directories are tested in `tests/issue-11027-npm-own-tests.test.ts`, with the rest of the setup.
+
 Standalone WasmGC, Node 24.24.0, 2027-01-01, main 2429e2ccc and this change:
 
 | Package | Before | Now |
