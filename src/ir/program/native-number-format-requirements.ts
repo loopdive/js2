@@ -146,7 +146,7 @@ export function deriveNativeNumberFormatRequirements(
   for (const { bufferIndex, instructionIndex, instruction } of occurrencesOfKind(census, ["call"])) {
     const declaration = entryOf(instruction.target);
     if (!declaration) continue;
-    const buffer = census.buffers[bufferIndex]!;
+    const buffer = census.buffers.at(bufferIndex)!;
     if (
       preparedIrDataMismatch(instruction.target, declaration.ref) !== undefined ||
       instruction.args.length !== declaration.params.length ||

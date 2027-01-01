@@ -2,6 +2,7 @@
 
 import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
+import { FrozenList } from "./frozen-list.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { hasCollectionSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
@@ -142,10 +143,10 @@ function genuineFrozenCollection(value: object): FrozenCollectionKind | undefine
   return undefined;
 }
 
-/** The keys and values of a genuine frozen collection, or undefined for anything else. */
+/** The keys and values of a genuine frozen collection, the parts of a frozen list, or undefined for anything else. */
 export function preparedIrFrozenCollectionMembers(value: object): readonly unknown[] | undefined {
   const kind = genuineFrozenCollection(value);
-  if (kind === undefined) return undefined;
+  if (kind === undefined) return FrozenList.partsOf(value);
   return kind === "map" ? [...(value as ReadonlyMap<unknown, unknown>)].flat() : [...(value as ReadonlySet<unknown>)];
 }
 
@@ -183,6 +184,11 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string | 
       if (!expectedSet || !actualSet) return " (set kind)";
       const mismatch = compare([...expected], [...actual]);
       return mismatch === undefined ? undefined : ".values" + mismatch;
+    }
+    const lists = [expected, actual].map(FrozenList.contentsOf);
+    if (lists[0] && lists[1]) {
+      const sameKind = Object.getPrototypeOf(expected) === Object.getPrototypeOf(actual);
+      return sameKind ? compare(lists[0], lists[1]) : " (list kind)";
     }
     if (Array.isArray(expected) !== Array.isArray(actual)) return " (array kind)";
     if (isNonDataObject(expected) || isNonDataObject(actual)) return " (non-data object)";

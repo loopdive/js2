@@ -29,14 +29,16 @@ import {
   callbackCall,
   callWithList,
   closureCall,
+  fixedPrototype,
   realmCall,
+  realmConstructorOf,
   typeErrorAnswer,
   typeErrorThen,
   vectorOf,
   type ErrorAnswerBuilders,
 } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, I32, booleanConst, booleanOf, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
   article,
@@ -52,6 +54,7 @@ import {
   boundFunctionTest,
   builtinMethodChain,
   identityTest,
+  isRealmFunction,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
@@ -521,8 +524,23 @@ function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId):
 }
 
 /** `v instanceof C` (§13.10.2 InstanceofOperator). */
-export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
-  return instanceofOperator(b, instr, instr.value, instr.target)(instr.result!);
+export function dynamicInstanceOf(builders: ObjectStaticBuilders, instr: InstanceOf): IrInstr[] {
+  const { functionOperations: b, definitions } = builders;
+  const { value, target } = instr;
+  const ctor = crossesRealms(b.program) ? undefined : realmConstructorOf(target, definitions);
+  const id = fixedPrototype(ctor, b.program.objects);
+  if (id === undefined) return instanceofOperator(b, instr, value, target)(instr.result!);
+  // A direct realm constructor is callable and unbound. Look up @@hasInstance before testing even a primitive.
+  const check: Arm = (r) => {
+    const prototype = b.fresh();
+    return [...b.realmIntrinsic(id, prototype), ...inheritsFrom(b, instr, value, prototype)(r)];
+  };
+  const isObject = (kind: CarrierKind) => IS_OBJECT[kind];
+  const ordinary: Arm = (r) =>
+    b.answeringProxies.splitKinds(instr, value, isObject, check, () => notInstance, r, BOOLEAN);
+  const ask = askHasInstance(b, instr, value, target);
+  const test = b.admitted.includes("symbol") ? byHasInstance(b, instr, target, () => ordinary, ask) : ordinary;
+  return test(instr.result!);
 }
 
 const unread = (r: IrValueId) => booleanConst(false, r);
@@ -552,26 +570,23 @@ function instanceofOperator(b: Builders, instr: IrInstr, value: IrValueId, targe
   return (r) => {
     const [none, method, inherited] = [b.fresh(), b.fresh(), b.fresh()];
     const walk = unwrapBound(b, instr, target, { unwraps: inheritsMethod });
+    const ordinary = unboundInstanceof(b, instr, value, walk.target);
+    const custom = askHasInstance(b, instr, value, walk.target)(method);
     return [
       b.intrinsic(instr, "js.value.undefined", [], none),
       writeSlot(slot, none),
       ...walk.instrs,
       readSlot(slot, method, CARRIER),
       ...b.anyKind(instr, ["undefined"], method, inherited),
-      b.branch(
-        inherited,
-        unboundInstanceof(b, instr, value, walk.target),
-        askHasInstance(b, instr, value, walk.target, method),
-        r,
-        BOOLEAN,
-      ),
+      b.branch(inherited, ordinary, custom, r, BOOLEAN),
     ];
   };
 }
 
 /** ToBoolean of `target`'s @@hasInstance `method` called with `value`. */
 const askHasInstance =
-  (b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId, method: IrValueId): Arm =>
+  (b: Builders, instr: IrInstr, value: IrValueId, target: IrValueId) =>
+  (method: IrValueId): Arm =>
   (r) => {
     const answer = b.fresh();
     return [
@@ -590,12 +605,14 @@ function byHasInstance(
 ): Arm {
   return (r) => {
     const [method, absent] = [b.fresh(), b.fresh()];
-    const test = ordinaryHasInstanceTest(b, instr, method, absent);
-    return [
-      ...getMethod(b, instr, target, "hasInstance", method, absent),
-      ...test.instrs,
-      b.branch(test.cond, ordinary(absent), replaced(method), r, BOOLEAN),
-    ];
+    // (#8589, #8972, #8541) A symbol read, an own-key query or proxy access can expose the realm's own method.
+    const { objects } = b.program;
+    const exposed = readsSymbolKey(objects, "hasInstance") || objects.queriesOwnKeys || b.admitted.includes("proxy");
+    const own = exposed ? isRealmFunction(b, instr, HAS_INSTANCE_ID, method) : undefined;
+    const cond = own ? b.fresh() : absent;
+    const read = getMethod(b, instr, target, "hasInstance", method, absent);
+    if (own) read.push(...own.instrs, booleanOf("i32.or", absent, own.cond, cond));
+    return [...read, b.branch(cond, ordinary(absent), replaced(method), r, BOOLEAN)];
   };
 }
 
@@ -614,45 +631,14 @@ function unboundInstanceof(b: Builders, instr: IrInstr, value: IrValueId, target
     (steps: (refusal: Arm) => Arm): Arm =>
     (r) => {
       const object = b.holds(instr, target, b.objects);
-      const answer = byHasInstance(
-        b,
-        instr,
-        target,
-        (absent) => steps((s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)]),
-        (method) => askHasInstance(b, instr, value, target, method),
-      );
+      const ordinary = (absent: IrValueId) => steps((s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)]);
+      const answer = byHasInstance(b, instr, target, ordinary, askHasInstance(b, instr, value, target));
       const notObject = throwing(b, "Right-hand side of 'instanceof' is not an object", unread);
       return [...object.instrs, b.branch(object.cond, answer, notObject, r, BOOLEAN)];
     };
   const ordinary = (refusal: Arm): Arm => hasInstanceSteps(b, instr, value, target, refusal);
   if (mayDefineUnder(b, "hasInstance")) return byMethod(ordinary);
   return ordinary(byMethod((refusal) => refusal));
-}
-
-/**
- * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
- * its own where the source reads `Symbol.hasInstance`, and (#8541) may hold it in a program with proxies, whose shared
- * [[Get]] reads any key, or (#8972) in one that queries every own key of a value, whose Function.prototype row is
- * complete.
- */
-function ordinaryHasInstanceTest(
-  b: Builders,
-  instr: IrInstr,
-  method: IrValueId,
-  absent: IrValueId,
-): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
-  const { objects } = b.program;
-  if (!readsSymbolKey(objects, "hasInstance") && !objects.queriesOwnKeys && !b.admitted.includes("proxy"))
-    return { instrs: [], cond: absent };
-  const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
-  const cond = b.fresh();
-  return {
-    instrs: [
-      ...realms.instrs,
-      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: cond, resultType: BOOLEAN },
-    ],
-    cond,
-  };
 }
 
 /**
@@ -689,17 +675,13 @@ function hasInstanceSteps(b: Builders, instr: IrInstr, value: IrValueId, target:
     const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
     const prototypeObject = b.holds(instr, prototype, b.objects);
-    const ordinary = (s: IrValueId): IrInstr[] => [
+    const inherits = inheritsFrom(b, instr, value, prototype);
+    const invalid = throwing(b, "Function has non-object prototype in instanceof check", unread);
+    const ordinary: Arm = (s) => [
       ...read.instrs,
       read.get,
       ...prototypeObject.instrs,
-      b.branch(
-        prototypeObject.cond,
-        inheritsFrom(b, instr, value, prototype),
-        throwing(b, "Function has non-object prototype in instanceof check", unread),
-        s,
-        BOOLEAN,
-      ),
+      b.branch(prototypeObject.cond, inherits, invalid, s, BOOLEAN),
     ];
     return [...objectValue.instrs, b.branch(objectValue.cond, ordinary, notInstance, r, BOOLEAN)];
   };

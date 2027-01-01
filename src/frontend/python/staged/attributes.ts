@@ -26,8 +26,8 @@ import { hashMethod } from "./number-hash.js";
 import { readSlot } from "./slots.js";
 import { Slot } from "./values.js";
 import { hasClass } from "./objects.js";
-import { descriptorAttribute, descriptorOf } from "./descriptors.js";
-import { isKnownTrue } from "./operators.js";
+import { descriptorAttribute, descriptorOf, isDataDescriptor } from "./descriptors.js";
+import { isKnownTrue, objectComparison } from "./operators.js";
 import {
   type Builtin,
   type ClassObject,
@@ -67,7 +67,7 @@ const dictOfKeys = (run: Evaluator): Builtin => ({
   name: "fromkeys",
   call: ({ values: [keys, value = NONE] }, at) => {
     const dict = dictOf([]);
-    for (const key of run.iterate(keys!, at)) enter(dict, key, value, at);
+    for (const key of run.iterate(keys!, at)) enter(dict, key, value, at, run);
     return dict;
   },
 });
@@ -78,7 +78,7 @@ function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at:
     return readSlot(found, self, at) ?? raise("AttributeError", found.member, at);
   if (found.kind === "function") return { kind: "method", self, callee: found };
   const wrapped = descriptorOf(found);
-  if (!wrapped) return found;
+  if (!wrapped) return run.special(found, "__get__", [self, type], at) ?? found;
   const { role, callee } = wrapped;
   if (role === "property") {
     if (callee.kind === "none") return raise("AttributeError", "property has no getter", at);
@@ -180,17 +180,18 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (name === "__dict__") return dictOf(object.cells);
       if (name === "__annotate__" && object !== run.object) return annotationProvider(run, object);
       if (name === "__annotations__" && object !== run.object) return classAnnotations(run, object, at);
-      if (name === "__bases__")
-        return tuple(
-          object.bases.length
-            ? object.bases.map((base) => base.builtin ?? base)
-            : object === run.object
-              ? []
-              : [run.object],
-        );
+      if (name === "__bases__" || name === "__base__") {
+        const bases = object.bases.length
+          ? object.bases.map((base) => base.builtin ?? base)
+          : object === run.object
+            ? []
+            : [run.object];
+        return name === "__bases__" ? tuple(bases) : (bases[0] ?? NONE);
+      }
       if (name === "__abstractmethods__") return object.cells.get(name);
       const found =
         object.find(name) ??
+        (name === "__eq__" || name === "__ne__" ? objectComparison(run, name) : undefined) ??
         (["__new__", "__init__", "__lt__", "__le__", "__gt__", "__ge__"].includes(name)
           ? run.object.find(name)
           : undefined);
@@ -208,7 +209,10 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (!found && name === "__subclasses__" && object.definition)
         return { kind: "builtin", name, call: () => new ListObject([...object.subclasses.values()]) };
       const wrapped = descriptorOf(found);
-      return found && wrapped && wrapped.role !== "property" ? bound(run, found, object, object, at) : found;
+      if (found && wrapped && wrapped.role !== "property") return bound(run, found, object, object, at);
+      if (found?.kind === "instance" && !(found instanceof Slot) && !wrapped)
+        return run.special(found, "__get__", [NONE, object], at) ?? found;
+      return found;
     }
     case "builtin":
       if (name === "__repr__" && isType(object)) return builtinRepr(run, object);
@@ -325,6 +329,7 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       const found = object.type.find(name);
       if (found && descriptorOf(found)?.role === "property") return bound(run, found, object, object.type, at);
       if (found instanceof Slot) return readSlot(found, object, at);
+      if (isDataDescriptor(found) && found.type.find("__get__")) return bound(run, found, object, object.type, at);
       if (object instanceof Slot && found?.kind === "builtin" && name !== "__new__")
         return { kind: "method", self: object, callee: found };
       const own = object.cells.get(name);
@@ -342,6 +347,8 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
       if (object.tupleValue && found?.kind === "builtin" && name !== "__new__" && found === run.tupleBase.find(name))
         return { kind: "method", self: object, callee: found };
       if (found) return bound(run, found, object, object.type, at);
+      if (name === "__eq__" || name === "__ne__")
+        return { kind: "method", self: object, callee: objectComparison(run, name) };
       if (name === "__reduce_ex__") return { kind: "method", self: object, callee: run.object.find(name) as Builtin };
       const fallback = object.type.find("__getattr__");
       return fallback && run.call(fallback, { values: [object, str(name)], keywords: new Map() }, at);
