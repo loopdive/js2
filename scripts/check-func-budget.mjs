@@ -1,61 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// scripts/check-func-budget.mjs — R-FUNC per-FUNCTION LOC ceiling ratchet
-// (#3400, implements #3102 slice 2).
-//
-// WHY THIS EXISTS
-// ---------------
-// `check-loc-budget.mjs` (#3102/#3131) enforces a FILE-size ceiling (1,500 LOC,
-// shrink-only). Nothing enforces a FUNCTION-size ceiling. The 2026-07-18 census
-// (#3399 §2) found 166 top-level functions over 300 LOC, including five
-// call-shape functions of 1,800–3,100 LOC that #742's split of
-// `compileCallExpression` produced (a 12,210-LOC god function fractured into
-// five smaller gods, each an order of magnitude over the "no function > 300 LOC"
-// elegance criterion). Every decomposition PR (#3108, #3111) shrinks functions,
-// but without a ratchet the shrinkage is not banked and the next feature PR
-// regrows them — the exact dynamic #3102 documents for files. R-FUNC is the
-// function-granularity twin that banks that work permanently.
-//
-// This is the structural twin of check-loc-budget.mjs; the ONLY new piece is the
-// measurement (functions instead of files, via the TypeScript AST). The
-// change-scoping, grandfathering, banking, and allow-key logic transfer 1:1,
-// and both read the tree and the change-set through scripts/lib/sources.mjs.
-//
-// CHANGE-SCOPED AND SELF-CONTAINED (merge-queue AND merge-conflict safe):
-//   - FAILS when the change-set grows a function that was already over 300 at
-//     its base (regrowth), newly pushes a function over 300, or adds a
-//     brand-new function over 300.
-//   - GRANDFATHERS every function at its base size — blocks *growth of what you
-//     touch*, never demands shrinkage; a decomposition PR that only shrinks
-//     passes with zero ceremony.
-//   - BANKS shrinkage automatically: once a shrink merges, every later
-//     change-set's base already contains the smaller function.
-//   - INTENTIONAL over-limit is granted per change-set via a `func-budget-allow:`
-//     frontmatter key in the change-set's own plan/issues/*.md file (visible in
-//     the diff; no shared-file conflict). Value = list of `"<relpath>::<name>"`
-//     function keys.
-//   - `--all` ignores change-scoping and audits the whole tree against the
-//     committed baseline (local use).
-//   - `--update` reseeds the committed baseline from current sizes — POST-MERGE/
-//     main use only; skips the write when only the `generated` date would change.
-//   - `--update-on-decrease` banks shrinkage into the committed baseline
-//     (lowers, never raises) — the post-merge writer + local use.
-//
-// The committed baseline scripts/func-budget-baseline.json is the whole-tree
-// snapshot for the `--all` audit + the no-git fallback ONLY; PRs must NOT commit
-// changes to it (baseline-summary-sync.yml reseeds it, same as loc-budget).
-//
-// MEASUREMENT (the one new piece): a "function unit" is any TS AST node with a
-// body — FunctionDeclaration, FunctionExpression, ArrowFunction (block body
-// only), MethodDeclaration, GetAccessor, SetAccessor, Constructor. Size = the
-// 1-based inclusive line span (endLine - startLine + 1), matching how a human
-// reads "how long is this function". Nested functions are measured
-// INDEPENDENTLY and a parent's span is NOT reduced by its children's (an outer
-// 800-LOC function with a 400-LOC inner arrow is TWO entries). The TS compiler
-// API is used (not a regex) so data-literal blocks are never mislabelled. The
-// key `"<relpath>::<qualifiedName>"` is stable across edits above the function
-// (no line number in the key); same-name collisions within a file get an
-// ordinal suffix (`#2`, `#3`) in source order.
+// Measure the inclusive span of each function, including nested functions.
+// A function above 80 lines can only shrink. Its key is the file, qualified
+// name and source ordinal for duplicate names. Each merge banks reductions
+// for the next change. Only whole-tree audits need the post-merge baseline.
 //
 // USAGE
 //   pnpm run check:func-budget                           # gate the change-set
@@ -68,22 +16,15 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { allowancesIn, resolveChangeBase } from "./lib/change-scope.mjs";
-import { listSources, readChangeSet } from "./lib/sources.mjs";
+import { resolveChangeBase } from "./lib/change-scope.mjs";
+import { changedUnits, listSources, readChangeSet } from "./lib/sources.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
 const BASELINE = "scripts/func-budget-baseline.json";
 const BASELINE_PATH = join(REPO_ROOT, BASELINE);
 
-// A function crossing this many lines becomes a tracked over-budget unit. 300
-// LOC is the #3399 elegance criterion — the point past which a single function
-// stops being readable in one sitting. Like loc-budget's 1,500, this is a
-// ratchet floor ("shrink-only, no new over-limit function"), not a claim that
-// 300 is magic.
-const THRESHOLD = 300;
-
-// ── Measurement (the one new piece vs check-loc-budget.mjs) ─────────────────
+const THRESHOLD = 80;
 
 function propName(name) {
   if (!name) return "<anon>";
@@ -125,20 +66,9 @@ function functionName(node, className) {
   return "<anonymous>";
 }
 
-/** True for a function-like node that carries a body (an ArrowFunction only if block-bodied). */
+/** Exclude overload signatures and declarations without implementations. */
 function isFunctionUnit(node) {
-  if (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isConstructorDeclaration(node)
-  ) {
-    return node.body !== undefined;
-  }
-  if (ts.isArrowFunction(node)) return node.body !== undefined && ts.isBlock(node.body);
-  return false;
+  return ts.isFunctionLike(node) && node.body !== undefined;
 }
 
 /**
@@ -190,10 +120,11 @@ function measure() {
 }
 
 /** Build a fresh baseline: only functions over THRESHOLD (the grandfathered set). */
-function seedBaseline(measured) {
+export function seedBaseline(measured, previous) {
   const functions = {};
   for (const [key, size] of Object.entries(measured.functions).sort()) {
-    if (size > THRESHOLD) functions[key] = size;
+    // During a threshold migration, never forgive existing regrowth.
+    if (size > THRESHOLD) functions[key] = Math.min(size, previous?.functions[key] ?? size);
   }
   return {
     generated: new Date().toISOString().slice(0, 10),
@@ -229,51 +160,19 @@ function failWith({ regrown, newGiants }) {
       process.stderr.write(`    ${g.key}: ${g.size} (> ${THRESHOLD}, +${g.delta})\n`);
     }
   }
-  process.stderr.write(
-    `\nSplit the function into smaller units — see plan/log/compiler-consolidation-plan.md\n` +
-      `and #3399. If the growth is genuinely intended, grant THIS change-set an\n` +
-      `allowance: list the function key(s) under a \`func-budget-allow:\` key in the\n` +
-      `YAML frontmatter of this PR's own issue file (any plan/issues/*.md the PR adds\n` +
-      `or modifies), e.g.\n\n` +
-      `  func-budget-allow:\n` +
-      `    - src/ir/from-ast.ts::lowerCall\n\n` +
-      `Do NOT commit changes to scripts/func-budget-baseline.json in a PR — the\n` +
-      `baseline is refreshed post-merge on main only (#3131/#3400).\n`,
-  );
+  process.stderr.write("\nExtract smaller functions by responsibility. Function grants do not apply.\n");
   process.exit(1);
 }
 
-/**
- * Pure per-file verdict — the heart of the change-scoped gate, exported for
- * unit testing. Given the current and base function-size maps for ONE file plus
- * the change-set's allow set, classify each current function:
- *   - regrown   : was already over `threshold` at base AND grew (unallowed)
- *   - newGiants : newly crossed `threshold` (prior <= threshold) or brand-new
- *                 over it (unallowed)
- *   - granted   : would fault but is listed in `allow`
- *   - shrunk    : dropped below its base size (banking candidate)
- * A shrunk-or-unchanged function never faults; a still-over-limit function that
- * shrank is grandfathered (only growth is blocked).
- *
- * @param {Map<string,number>} curFns
- * @param {Map<string,number>} baseFns
- * @param {Map<string,unknown>|Set<string>|null} allow
- * @param {number} threshold
- */
-export function classifyFunctionChanges(curFns, baseFns, allow, threshold = THRESHOLD) {
+/** Compare a file's functions with the base and collect reductions for banking. */
+export function classifyFunctionChanges(curFns, baseFns, threshold = THRESHOLD) {
   const regrown = [];
   const newGiants = [];
-  const granted = [];
   const shrunk = [];
-  const allowed = (key) => Boolean(allow && typeof allow.has === "function" && allow.has(key));
   for (const [key, size] of curFns) {
     const prior = baseFns.get(key); // undefined ⇒ new function
     if (prior !== undefined && size < prior) shrunk.push([key, size]);
     if (prior !== undefined && size <= prior) continue; // shrink/unchanged never faults
-    if (allowed(key)) {
-      granted.push({ key, prior: prior ?? 0, size });
-      continue;
-    }
     if (prior !== undefined && prior > threshold) {
       regrown.push({ key, ceiling: prior, size, delta: size - prior });
     } else if (size > threshold) {
@@ -281,7 +180,7 @@ export function classifyFunctionChanges(curFns, baseFns, allow, threshold = THRE
       newGiants.push({ key, size, delta: size - threshold });
     }
   }
-  return { regrown, newGiants, granted, shrunk };
+  return { regrown, newGiants, shrunk };
 }
 
 /**
@@ -292,39 +191,27 @@ export function classifyFunctionChanges(curFns, baseFns, allow, threshold = THRE
 function gateScoped(base, how, mode) {
   const changeSet = readChangeSet(REPO_ROOT, base);
   if (changeSet === undefined) return false;
-  const allow = allowancesIn(changeSet.issueFiles, "func-budget-allow");
 
   const regrown = [];
   const newGiants = [];
-  const granted = [];
   const shrunk = []; // for --update-on-decrease banking
 
-  for (const { path, before, after } of changeSet.sources) {
+  const moves = new Map();
+  for (const { path, before, after } of changedUnits(changeSet.sources, moves)) {
     const curFns = after === undefined ? new Map() : collectFunctionSizes(after, path); // deleted by this change-set
     const baseFns = before === undefined ? new Map() : collectFunctionSizes(before, path);
 
-    const v = classifyFunctionChanges(curFns, baseFns, allow, THRESHOLD);
+    const v = classifyFunctionChanges(curFns, baseFns);
     regrown.push(...v.regrown);
     newGiants.push(...v.newGiants);
     shrunk.push(...v.shrunk);
-    for (const g of v.granted) {
-      granted.push(
-        `    ${g.key}: ${g.prior} → ${g.size} (+${g.size - g.prior}) granted by ${allow.get(g.key).join(", ")}`,
-      );
-    }
-  }
-
-  if (granted.length > 0) {
-    process.stdout.write(
-      `\nFunction budget gate: intentional growth allowed by this change-set's issue file:\n${granted.join("\n")}\n`,
-    );
   }
 
   if (regrown.length > 0 || newGiants.length > 0) {
     failWith({ regrown, newGiants });
   }
 
-  if (mode === "update-on-decrease" && shrunk.length > 0) bankDecreases(new Map(shrunk));
+  if (mode === "update-on-decrease" && (shrunk.length || moves.size)) bankDecreases(new Map(shrunk), moves);
 
   process.stdout.write(
     `\nFunction budget gate: OK — no unallowed growth in ${changeSet.sources.length} changed src file(s) (base: ${how}).\n`,
@@ -343,7 +230,7 @@ function gateLegacy(measured, mode, auditAll) {
     process.stderr.write(`No baseline at ${BASELINE}. Run with --update to create it.\n`);
     process.exit(1);
   }
-  const threshold = baseline.threshold ?? THRESHOLD;
+  const threshold = Math.min(THRESHOLD, baseline.threshold ?? THRESHOLD);
   const baseFns = baseline.functions ?? {};
 
   const regrown = [];
@@ -374,13 +261,22 @@ function gateLegacy(measured, mode, auditAll) {
  * entirely (it is no longer tracked). Post-merge writer / local use only — PRs
  * must not commit the result (#3131).
  */
-function bankDecreases(currentSizes) {
+function bankDecreases(currentSizes, moves = new Map()) {
   const baseline = loadBaseline();
   if (!baseline) return;
   const baseFns = baseline.functions ?? {};
-  const threshold = baseline.threshold ?? THRESHOLD;
+  const threshold = Math.min(THRESHOLD, baseline.threshold ?? THRESHOLD);
   const nextFns = { ...baseFns };
   let any = false;
+  for (const [key, size] of Object.entries(baseFns)) {
+    const split = key.indexOf("::");
+    const path = moves.get(key.slice(0, split));
+    if (!path) continue;
+    const target = path + key.slice(split);
+    nextFns[target] = Math.min(nextFns[target] ?? size, size);
+    delete nextFns[key];
+    any = true;
+  }
   for (const [key, size] of currentSizes) {
     if (key in nextFns && size < nextFns[key]) {
       if (size > threshold) nextFns[key] = size;
@@ -412,9 +308,9 @@ function main() {
     return;
   }
 
-  if (mode === "update") {
+  if (mode === "update" || (mode === "update-on-decrease" && loadBaseline()?.threshold !== THRESHOLD)) {
     const prev = loadBaseline();
-    const next = seedBaseline(measure());
+    const next = seedBaseline(measure(), mode === "update-on-decrease" ? prev : undefined);
     if (
       prev &&
       prev.threshold === next.threshold &&

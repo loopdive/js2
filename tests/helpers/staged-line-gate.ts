@@ -12,6 +12,9 @@ const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const GATE = "scripts/check-loc-budget.mjs";
 const GATE_FILES = [
   GATE,
+  "scripts/check-func-budget.mjs",
+  "scripts/weekly-layer-limits.json",
+  "scripts/lib/weekly-limits.mjs",
   "scripts/lib/change-scope.mjs",
   "scripts/lib/layer-budget.mjs",
   "scripts/lib/line-counts.mjs",
@@ -46,8 +49,8 @@ export function stageLineGate() {
       return git("write-tree");
     },
     /** Run the gate on the working tree against `base`. */
-    gate: (base: string) =>
-      spawnSync(process.execPath, [GATE], { cwd, env: { ...CLEAN_ENV, LOC_GATE_BASE: base }, encoding: "utf8" }),
+    gate: (base: string, command: string[] = [GATE]) =>
+      spawnSync(process.execPath, command, { cwd, env: { ...CLEAN_ENV, LOC_GATE_BASE: base }, encoding: "utf8" }),
     dispose: () => rmSync(cwd, { recursive: true, force: true }),
   };
 }

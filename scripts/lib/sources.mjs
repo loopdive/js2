@@ -50,3 +50,25 @@ export function readChangeSet(repoRoot, base) {
     });
   return { sources, issueFiles: issueFilesAmong(repoRoot, changed) };
 }
+
+/** A byte-for-byte move adds no unit. Match each deletion once, so copies
+ * still pay. Layers and direct folder counts always use the original paths. */
+export function changedUnits(sources, moves = new Map()) {
+  const removed = new Map();
+  for (const source of sources) {
+    if (source.after !== undefined) continue;
+    if (!removed.has(source.before)) removed.set(source.before, []);
+    removed.get(source.before).push(source);
+  }
+  const moved = new Set();
+  for (const source of sources) {
+    if (source.before !== undefined) continue;
+    const origin = removed.get(source.after)?.pop();
+    if (origin) {
+      moves.set(origin.path, source.path);
+      moved.add(origin);
+      moved.add(source);
+    }
+  }
+  return sources.filter((source) => !moved.has(source));
+}

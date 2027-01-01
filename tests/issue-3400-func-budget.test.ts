@@ -4,12 +4,12 @@
 // tests lock in the two pure pieces the gate is built on:
 //   • collectFunctionSizes — the TS-AST measurement (line span per function
 //     unit; nested functions counted independently; contextual/qualified
-//     naming; ordinal disambiguation; block-body arrows only), and
+//     naming; ordinal disambiguation; both kinds of arrows), and
 //   • classifyFunctionChanges — the change-scoped verdict (grandfather base,
-//     fail on regrowth / newly-over / brand-new-over, honor the allow set,
+//     fail on regrowth / newly-over / brand-new-over,
 //     collect shrink-banking candidates).
 import { describe, it, expect } from "vitest";
-import { collectFunctionSizes, classifyFunctionChanges } from "../scripts/check-func-budget.mjs";
+import { collectFunctionSizes, classifyFunctionChanges, seedBaseline } from "../scripts/check-func-budget.mjs";
 
 /** A function declaration whose body spans exactly `bodyLines` blank lines. */
 function fnOf(name: string, bodyLines: number): string {
@@ -61,9 +61,9 @@ describe("#3400 collectFunctionSizes — measurement", () => {
     expect(sizes.has("x.ts::dup#2")).toBe(true);
   });
 
-  it("excludes expression-bodied arrows (block body only)", () => {
+  it("includes expression-bodied arrows", () => {
     const sizes = collectFunctionSizes(`const add = (a: number, b: number) => a + b;\n`, "x.ts");
-    expect(sizes.size).toBe(0);
+    expect(sizes.get("x.ts::add")).toBe(1);
   });
 });
 
@@ -75,7 +75,7 @@ describe("#3400 classifyFunctionChanges — change-scoped verdict", () => {
 
   it("passes a shrink of an already-over-limit function (grandfathered)", () => {
     const cur = new Map([["f.ts::grandfathered", 320]]); // 350 -> 320, still over but shrank
-    const v = classifyFunctionChanges(cur, base, null, 300);
+    const v = classifyFunctionChanges(cur, base, 300);
     expect(v.regrown).toHaveLength(0);
     expect(v.newGiants).toHaveLength(0);
     expect(v.shrunk).toEqual([["f.ts::grandfathered", 320]]);
@@ -83,35 +83,45 @@ describe("#3400 classifyFunctionChanges — change-scoped verdict", () => {
 
   it("fails regrowth of an already-over-limit function", () => {
     const cur = new Map([["f.ts::grandfathered", 360]]); // 350 -> 360
-    const v = classifyFunctionChanges(cur, base, null, 300);
+    const v = classifyFunctionChanges(cur, base, 300);
     expect(v.regrown).toEqual([{ key: "f.ts::grandfathered", ceiling: 350, size: 360, delta: 10 }]);
   });
 
   it("fails a brand-new function over the threshold", () => {
     const cur = new Map([["f.ts::brandNew", 350]]); // not in base
-    const v = classifyFunctionChanges(cur, base, null, 300);
+    const v = classifyFunctionChanges(cur, base, 300);
     expect(v.newGiants).toEqual([{ key: "f.ts::brandNew", size: 350, delta: 50 }]);
   });
 
   it("fails a function that newly crosses the threshold", () => {
     const cur = new Map([["f.ts::normal", 350]]); // 250 -> 350
-    const v = classifyFunctionChanges(cur, base, null, 300);
+    const v = classifyFunctionChanges(cur, base, 300);
     expect(v.newGiants).toEqual([{ key: "f.ts::normal", size: 350, delta: 50 }]);
   });
 
   it("passes a new under-threshold function", () => {
     const cur = new Map([["f.ts::small", 200]]);
-    const v = classifyFunctionChanges(cur, base, null, 300);
+    const v = classifyFunctionChanges(cur, base, 300);
     expect(v.regrown).toHaveLength(0);
     expect(v.newGiants).toHaveLength(0);
   });
 
-  it("honors the allow set (func-budget-allow) instead of faulting", () => {
-    const cur = new Map([["f.ts::brandNew", 350]]);
-    const allow = new Map([["f.ts::brandNew", ["plan/issues/3400-...md"]]]);
-    const v = classifyFunctionChanges(cur, base, allow, 300);
-    expect(v.newGiants).toHaveLength(0);
-    expect(v.regrown).toHaveLength(0);
-    expect(v.granted).toEqual([{ key: "f.ts::brandNew", prior: 0, size: 350 }]);
+  it("accepts 80 lines and rejects the 81st, including in an expression arrow", () => {
+    const cur = collectFunctionSizes(
+      fnOf("atLimit", 78) + "\nconst excess = () => [\n" + "0,\n".repeat(79) + "];",
+      "x.ts",
+    );
+    expect(classifyFunctionChanges(cur, new Map()).newGiants).toEqual([{ key: "x.ts::excess", size: 81, delta: 1 }]);
   });
+});
+
+it("migrates to 80 lines without raising previously banked ceilings", () => {
+  const previous = { threshold: 300, functions: { grew: 330, shrank: 390 } };
+  const measured = { functions: { grew: 400, shrank: 320, tracked: 81, small: 80 } };
+  expect(seedBaseline(measured, previous)).toMatchObject({
+    threshold: 80,
+    functions: { grew: 330, shrank: 320, tracked: 81 },
+  });
+  expect(seedBaseline(measured, previous).functions).not.toHaveProperty("small");
+  expect(seedBaseline(measured).functions.grew).toBe(400);
 });

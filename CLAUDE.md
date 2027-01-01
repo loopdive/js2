@@ -102,7 +102,10 @@ Generated sources and the rest of `src/` are not budgeted.
     count: 412
     reason: "2026-12-31: why this cannot be offset here"
   ```
-  One key per layer: `-middle`, `-built-ins`, `-output`.
+  One key per layer: `-middle`, `-built-ins`, `-output`. Grants can only use room
+  below the weekly ceilings in `scripts/weekly-layer-limits.json`. At each weekly review
+  lower each ceiling to the smaller of its previous value and the measured size.
+  If a layer already exceeds its ceiling, reduce it in stages without further growth.
 - `node scripts/check-loc-budget.mjs --layers` prints the size of each layer;
   `scripts/lib/layer-budget.mjs` defines them.
 
@@ -129,10 +132,9 @@ What "clean" means here:
   - no speculative abstractions with one user;
   - no dead parameters;
   - no comments that narrate the code instead of explaining why.
-- **Size budgets are a ceiling, not a target.** A `func-budget-allow:`,
-  `loc-budget-allow:` or `layer-budget-allow-<layer>:` grant is the exception,
-  and the review must agree that the growth cannot reasonably be split or
-  offset.
+- **Keep compiler units small.** Up to 80 lines per function, 500 per file,
+  and 40 direct TypeScript sources per folder, including package sources.
+  Existing oversized units can only shrink. Grants cannot override these limits.
 
 How it is enforced:
 
