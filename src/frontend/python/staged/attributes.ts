@@ -719,9 +719,10 @@ export function attributeIfAny(run: Evaluator, object: Value, name: string, at: 
   )
     return found;
   if (name === "__annotate__" && (object === run.object || object.kind === "builtin")) return found;
-  if (name === "st_file_attributes" && object.kind === "class") {
+  if (name.startsWith("st_") && (object.kind === "class" || object.kind === "instance")) {
     const posix = run.modules.get("posix");
-    if (posix?.kind === "module" && object === posix.cells.get("stat_result")) return found;
+    const type = object.kind === "class" ? object : object.type;
+    if (posix?.kind === "module" && type === posix.cells.get("stat_result")) return found;
   }
   if (name === "__module__" && object.kind === "str") return found;
   if (
