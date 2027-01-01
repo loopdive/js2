@@ -7,6 +7,7 @@ import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-run
 import { laneOptions } from "./helpers/backend-parity.js";
 import { BACKENDS } from "./helpers/neutral-programs.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { LARGE_PROTOTYPE } from "./helpers/value-list-programs.js";
 import { watCallTargets, watFunction } from "./helpers/wat-functions.js";
@@ -50,8 +51,9 @@ Object.getPrototypeOf = original;
 out += ":" + (readProto([]) === Array.prototype) + ":" + calls;
 `;
 
-// A record-enabled program adds earlier checks to the ordinary getter.
+// Keep the compact-record probe in Get even when a constructor could use a struct.
 const records = `"use strict";
+${ORDINARY_INSTANCES}
 ${LARGE_PROTOTYPE}
 function Record(a) { this.x = a; this.y = 2; this.z = 3; }
 `;
@@ -83,7 +85,7 @@ it.each(
 
     // General Get alone would produce the same output. Check the inlined lookup and its miss continuation.
     const wat = result.wat!;
-    if (withRecords) expect(wat.includes("(func $__create_compact_record ")).toBe(true);
+    expect(wat.includes("(func $__create_compact_record ")).toBe(withRecords);
     const read = watFunction(wat, "readProto");
     // A shadowing object may still load its own field. Look for the entry key.
     const lookup = backend === "wasmgc" ? "array.get" : "i64.load offset=0";
