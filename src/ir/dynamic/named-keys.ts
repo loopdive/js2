@@ -11,18 +11,23 @@ export const namedKey = (builder: IrFunctionBuilder, name: string): IrValueId =>
 const isNamed = (builder: IrFunctionBuilder, key: IrValueId, name: string): IrValueId =>
   builder.emitDynEq(key, namedKey(builder, name), { loose: false, negate: false });
 
-/** What `read` gives for the one of `names` that `key` is. The last needs no test. */
+/**
+ * What `read` gives for the one of `names` that `key` is, and (#10751) `otherwise` for another key. Without `otherwise`
+ * the last name needs no test.
+ */
 export function readNamed(
   builder: IrFunctionBuilder,
   key: IrValueId,
   [name, ...others]: readonly string[],
   read: (name: string) => IrValueId,
+  otherwise?: () => IrValueId,
 ): IrValueId {
-  if (others.length === 0) return read(name!);
+  if (name === undefined) return otherwise!();
+  if (others.length === 0 && !otherwise) return read(name);
   return builder.emitIfElseValue(
-    isNamed(builder, key, name!),
-    () => read(name!),
-    () => readNamed(builder, key, others, read),
+    isNamed(builder, key, name),
+    () => read(name),
+    () => readNamed(builder, key, others, read, otherwise),
     irDynamic(),
   );
 }

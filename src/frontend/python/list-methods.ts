@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** `items.append(value)` and the other methods of lists, and `del items[place]`. */
+import { plain } from "./mixed-members.js";
 import { boundArguments, refuseKeywords } from "./arguments.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { eachOf, isGenerator } from "./comprehensions.js";
@@ -74,7 +75,8 @@ function callForList(
   const args = boundArguments(name, generic.definition.parameters, { ...at, args: [object, ...at.args] }, (arg) => {
     if (arg === object) return list;
     const isElement = arg.kind === "none" || (name === "insert" && arg === at.args[1]);
-    return body.value(arg, isElement ? list.type.element : undefined);
+    const value = body.value(arg, isElement ? list.type.element : undefined);
+    return name === "pop" ? plain(body, value) : value;
   });
   return callInstance(body, generic, args, at);
 }

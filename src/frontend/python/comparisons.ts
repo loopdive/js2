@@ -13,6 +13,7 @@ import { type InstanceValue, isInstanceValue, isNotNone, isPresent, isSame, pres
 import { elementsIn, readable } from "./long-tuples.js";
 import type { PythonFunction } from "./module.js";
 import { textsOrdered } from "./numbers.js";
+import { isMixed, mixedType, plain, plainOrNone } from "./mixed-members.js";
 import { raiseForOperator, required, requiredForOperator } from "./operands.js";
 import {
   isMissing,
@@ -24,7 +25,7 @@ import {
   withoutNothing,
 } from "./optionals.js";
 import { alikeTuples } from "./tuple-operations.js";
-import { eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
+import { canHold, eachArm, heldBy, isUnion, isUnionValue, type UnionValue } from "./unions.js";
 import { areSame, askDict, isDict, isDictValue, isView } from "./dictionaries.js";
 import { askSet, isSet, isSetValue, type SetValue } from "./sets.js";
 import { callSpecial } from "./special-methods.js";
@@ -107,6 +108,8 @@ function equal(
       isNegated,
       (body.module.origin === "program" ? equalInstances : equalInside)(body, left, { ...right, type: left.type }, at),
     );
+  if (isMixed(left) || isMixed(right))
+    return equal(body, operator, plainOrNone(body, left), plainOrNone(body, right), at);
   if (isTupleValue(left) && isTupleValue(right)) return unless(body, isNegated, equalTuples(body, left, right, at));
   const tuples = alikeTuples(body, left, right);
   if (tuples) return equal(body, operator, elementsIn(tuples[0]), elementsIn(tuples[1]), at);
@@ -169,7 +172,15 @@ function contains(body: PythonBody, of: PythonValue, given: PythonValue, at: Exp
   const canBeUnlike = isList(type) || isSet(type) || type === "str" || (isDict(type) && type.keyType === "str");
   if (hasAny(container) || (canBeUnlike && hasAny(given))) return askAny(body, "_contains", [container, given], at).id;
   if (isSetValue(container)) return setContains(body, container, given, at);
-  const value = isDict(type) || isList(type) || isDequeValue(container) ? heldBy(body, type, 0, given) : given;
+  if (type === "str" && isMixed(given)) return contains(body, container, plain(body, given), at);
+  const holds = isDict(type) || isList(type) || isDequeValue(container);
+  if (holds && isMixed(given) && !canHold(partsOf(type)[0]!, given.type)) {
+    const inside = (value: PythonValue): IrValueId => contains(body, container, value, at);
+    const member = plainOrNone(body, given);
+    if (!isOptionalValue(member) || isOptional(partsOf(type)[0]!)) return inside(member);
+    return mapped(body, member, "bool", inside, () => truthConstant(body, false).id).id;
+  }
+  const value = holds ? heldBy(body, type, 0, given) : given;
   if (isDictValue(container) && value.type === container.type.keyType)
     return askDict(body, "_contains", [container, value], at).id;
   if (isListValue(container) && value.type === container.type.element) {
@@ -214,7 +225,10 @@ function setContains(body: PythonBody, set: SetValue, given: PythonValue, at: Ex
 }
 
 function equalOptional(body: PythonBody, left: OptionalValue, right: PythonValue, at: Expression): IrValueId {
-  const missing = (): IrValueId => (isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id);
+  const missing = (): IrValueId => {
+    if (isInstanceValue(right)) return unless(body, true, isNotNone(body, right));
+    return isOptionalValue(right) ? isMissing(body, right) : truthConstant(body, false).id;
+  };
   return mapped(body, left, "bool", (inside) => equalElements(body, inside, right, at), missing).id;
 }
 
@@ -273,7 +287,11 @@ function orderedElements(
   right: PythonValue,
   at: Expression,
 ): IrValueId {
-  const hasNoOrder = isInstanceValue(left) && left.type === right.type && !orderOf(left.type, operator).some(Boolean);
+  const hasNoOrder =
+    isInstanceValue(left) &&
+    !mixedType(left.type) &&
+    left.type === right.type &&
+    !orderOf(left.type, operator).some(Boolean);
   if (!hasNoOrder && !areUnlike(left.type, right.type)) return inOrder(body, operator, left, right, at);
   raiseForOperator(body, "_no_order", operator, [left, right], at);
   return truthConstant(body, false).id;
@@ -296,7 +314,8 @@ function areUnlike(left: ValueType, right: ValueType): boolean {
   return kindOf(left) !== kindOf(right);
 }
 
-function kindOf(type: ValueType): string {
+function kindOf(given: ValueType): string {
+  const type = mixedType(given) ?? given;
   if (isNumeric(type) || isInt(type)) return "number";
   if (isDict(type)) return "dict";
   // The keys and the entries of a dictionary can be equal to a set.

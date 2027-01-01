@@ -166,11 +166,13 @@ export const popularSpecs = {
   "color-convert": probe("hex.rgb(text)[0]", ["FF0011", "003300", "abc"], (p, s) => p.hex.rgb(s)[0]),
   "glob-parent": probe("globParent(pattern).length", ["src/*", "public/js/*.js", "*.md"], (p, s) => p(s).length),
   "mime-types": probe("lookup(file).length", ["a.txt", "file.html", "x.json"], (p, s) => p.lookup(s).length),
-  ws: probe(
-    "WebSocketServer.shouldHandle(request)",
-    ["/ws", "/ws?a=3", "/other"],
-    (p, s) => Number(new p.WebSocketServer({ noServer: true, path: "/ws" }).shouldHandle({ url: s })),
-    true,
+  ws: privateNodeSpec(
+    probe(
+      "WebSocketServer.shouldHandle(request)",
+      ["/ws", "/ws?a=3", "/other"],
+      (p, s) => Number(new p.WebSocketServer({ noServer: true, path: "/ws" }).shouldHandle({ url: s })),
+      true,
+    ),
   ),
   "magic-string": probe(
     "MagicString.append().toString()",

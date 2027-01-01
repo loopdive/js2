@@ -303,7 +303,7 @@ function remove(body: PythonBody, target: ExpressionOf<"index">): void {
   else if (isDequeValue(object))
     runDeque(body, "_delete_item", [object, placeIn(body, lowerExpression(body, target.index), target)], target);
   else if (!isDictValue(object)) refuse(ONLY_ELEMENTS, target);
-  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key"), target);
+  else removeItem(body, object, lowerPart(body, target.index, object.type, 0, "the key", true), target);
 }
 
 /** `target operator= value` */
