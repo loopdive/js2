@@ -6,15 +6,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 
-import { fingerprint } from "./checkpoint.mjs";
+import { artifacts, fingerprint, fingerprints, programs, verifiedBuild } from "./checkpoint.mjs";
 
 const here = import.meta.dirname;
 const caller = join(here, "measure.mjs");
 const answer = "bc938e475e3dc3c8fa7937f879adcbb99ccd122a151044ff6c0026ce77e2d80c";
 const diagnosticAnswer = "46f6db2896e0eaac1d931e4d2ed86c1fb507966e7b721fa4deb0732956924de6";
 const inputs = ["workload.mjs", "entry.mjs", "measure.mjs", "native.c", "run.mjs", "build.mjs", "checkpoint.mjs"];
-const programs = ["plain", "trained"];
-const artifacts = [...programs, "raw.wasm"];
 const calls = 12;
 const host = () => ({
   cpu: cpus()[0].model,
@@ -23,15 +21,6 @@ const host = () => ({
   node: process.version,
   v8: process.versions.v8,
 });
-
-function fingerprints(dir, names) {
-  return Object.fromEntries(
-    names.map((name) => {
-      const data = readFileSync(join(dir, name));
-      return [name, fingerprint(data)];
-    }),
-  );
-}
 
 export function checkAnswers(output, expected, verification) {
   const answer = Buffer.from(expected, "utf16le");
@@ -142,7 +131,7 @@ function compilerCommit() {
   const options = { cwd: resolve(here, "../.."), encoding: "utf8" };
   const changes = execFileSync(
     "git",
-    ["--no-optional-locks", "status", "--short", "--", "src", "scripts/lib"],
+    ["--no-optional-locks", "status", "--short", "--", "src", "packages", "scripts/lib"],
     options,
   );
   assert.equal(changes, "", "compiler changes during benchmark or uncommitted inputs");
@@ -174,15 +163,24 @@ export function buildInputs(mode, [out, ...folders]) {
     return resolve(path);
   };
   const dir = directory(out);
-  const resume = mode.endsWith("resume") ? directory(folders.shift()) : undefined;
+  const rebuild = mode.endsWith("rebuild");
+  const resume = rebuild || mode.endsWith("resume") ? directory(folders.shift()) : undefined;
   assert(folders.length <= (rank ? 0 : 2), "unexpected training arguments");
   const trainingDir = folders.length ? directory(folders[0]) : undefined;
   const flag = folders[1];
   if (flag !== undefined) assert.match(flag, /^--fixed-rank=[0-9a-f]{64}$/);
-  return { dir, fixture: mode.startsWith("fixture"), rank, resume, trainingDir, fixedRankSha256: flag?.split("=")[1] };
+  return {
+    dir,
+    fixture: mode.startsWith("fixture"),
+    rank,
+    resume,
+    rebuild,
+    trainingDir,
+    fixedRankSha256: flag?.split("=")[1],
+  };
 }
 
-async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 }) {
+async function build({ dir, fixture, rank, trainingDir, resume, rebuild, fixedRankSha256 }) {
   const { text: expected, verification } = fixture ? { text: "OK🌐", verification: "OK🌐" } : reference();
   const commit = compilerCommit();
   const sources = fingerprints(here, inputs);
@@ -201,6 +199,7 @@ async function build({ dir, fixture, rank, trainingDir, resume, fixedRankSha256 
     identity,
     training,
     resume,
+    rebuild,
     assertCurrent,
     verification,
   });
@@ -271,13 +270,7 @@ export function buildBunAot(dir) {
 function compare(dir, folders) {
   const { text, verification } = reference();
   const sources = fingerprints(here, inputs);
-  const builds = folders.map((folder) => {
-    const build = JSON.parse(readFileSync(join(folder, "build.json")));
-    assert.deepEqual(build.host, host());
-    assert.deepEqual(build.sources, sources);
-    assert.deepEqual(build.artifacts, fingerprints(folder, artifacts));
-    return build;
-  });
+  const builds = folders.map((folder) => verifiedBuild(folder, { host: host(), sources }));
   requireMatchingBuilds(builds);
   mkdirSync(dir);
   const referenceBuild = buildBunAot(dir);
@@ -318,7 +311,11 @@ function compare(dir, folders) {
 if (import.meta.main) {
   const [mode, out, ...folders] = process.argv.slice(2);
   if (mode === "reference" && !out) console.log(reference().row);
-  else if (["rank", "fixture-rank", "build", "fixture", "resume", "fixture-resume"].includes(mode))
+  else if (
+    ["rank", "fixture-rank", "build", "fixture", "resume", "fixture-resume", "rebuild", "fixture-rebuild"].includes(
+      mode,
+    )
+  )
     console.log(await build(buildInputs(mode, [out, ...folders])));
   else if (mode === "compare" && out && folders.length)
     console.log(
@@ -329,6 +326,6 @@ if (import.meta.main) {
     );
   else
     throw new Error(
-      "expected reference | [fixture-]rank DIR | (fixture | build | [fixture-]resume NEW_DIR) DIR [RANK_DIR [--fixed-rank=SHA256]] | compare REPORT_DIR BUILD_DIR [...]",
+      "expected reference | [fixture-]rank DIR | (fixture | build) DIR [RANK_DIR [--fixed-rank=SHA256]] | [fixture-](resume | rebuild) NEW_DIR SOURCE_DIR [RANK_DIR [--fixed-rank=SHA256]] | compare REPORT_DIR BUILD_DIR [...]",
     );
 }
