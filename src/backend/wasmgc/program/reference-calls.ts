@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Who calls whom with references, and what each function may write, for `local-reference-facts.ts`. */
-import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
+import type { FuncTypeDef, InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { PackedCode, PackedStorage } from "../../../wasm/physical/packed-code.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { type Argument, reference } from "./reference-proofs.js";
+import { truthInput } from "./truthiness-profile.js";
 import type { ReferenceTypes } from "./reference-types.js";
 
 // Undefined means no relevant struct writes. Null means arbitrary effects.
@@ -98,13 +99,17 @@ function spreadWrites(writes: StructWrites[], callers: readonly ReadonlySet<numb
 // Populations are complete before analysis. An unvisited call (e.g. in a
 // shared body or EH arm) still contributes the declared parameter floors.
 export function callGraph(
-  mod: PackedStorage,
+  mod: PackedStorage & { invocationContext?: InvocationContextSlots },
   signatures: readonly (FuncTypeDef | undefined)[],
-  { writesReference }: ReferenceTypes,
+  { writesReference, booleanLayout }: ReferenceTypes,
 ) {
   const { code } = mod;
   const exposed = new Set<number>();
   const index = (id: number) => physicalFunctionIndex(mod, id);
+  const demand = mod.invocationContext?.booleanDemand;
+  const check = demand && index(demand.check);
+  const type = check !== undefined && truthInput(signatures[check]) ? booleanLayout() : undefined;
+  const truth = type !== undefined && check !== undefined ? { check, type } : undefined;
   for (const { desc } of mod.exports) if (desc.kind === "func") exposed.add(index(desc.index));
   if (mod.startFuncIdx !== undefined) exposed.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) exposed.add(index(id));
@@ -135,6 +140,7 @@ export function callGraph(
         case "return_call": {
           const target = index(code.word(row, 0));
           callers[target]!.add(owner);
+          if (target === truth?.check && code.name(row) === "call") hasTest = true;
           (calls ??= new Map()).set(row, { target, list });
           break;
         }
@@ -189,5 +195,5 @@ export function callGraph(
   });
 
   spreadWrites(writes, callers);
-  return { contents, followed, incoming, callers, argumentTypes, structWrites: writes };
+  return { truth, contents, followed, incoming, callers, argumentTypes, structWrites: writes };
 }

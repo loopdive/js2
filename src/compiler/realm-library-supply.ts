@@ -199,6 +199,10 @@ export function withLibrarySources(
   return joined;
 }
 
+/** (#10137) Whether it is stored of the text, or of each of its parts, that it leaves the realm's built-ins alone. */
+export const isProven = ({ text, parts }: SourceSupply): boolean =>
+  (parts?.map((part) => part.text) ?? [text]).every((each) => LEAVES_BUILT_INS.has(fnv1a64(each)));
+
 /**
  * Tells the front end that `source` is a library's, if it is one, before anything asks what the program's types are.
  * (#10137) What is proven of a library's text does not hold where more follows, as in a build that freezes.
@@ -206,9 +210,7 @@ export function withLibrarySources(
 export function markSuppliedSource(source: ts.SourceFile, supplies: readonly SourceSupply[]): void {
   const supply = supplies.find(({ library }, place) => source.fileName.endsWith(libraryFileName(library, place)));
   if (supply === undefined) return;
-  const { text, parts = [supply] } = supply;
-  const leavesBuiltIns =
-    source.text === UNCHECKED + text && parts.every((part) => LEAVES_BUILT_INS.has(fnv1a64(part.text)));
+  const leavesBuiltIns = source.text === UNCHECKED + supply.text && isProven(supply);
   markLibrarySource(source, { ...supply.library, leavesBuiltIns });
 }
 

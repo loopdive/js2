@@ -9,6 +9,8 @@ import {
 } from "../core/nodes.js";
 import { INSTRUCTION_KINDS, kindNumber } from "../core/instruction-fields.js";
 import type { IrAsyncStateId } from "../core/async-plan.js";
+import { GrowingWords } from "../packed/growing-words.js";
+import { FrozenList, type ListOf, NumberColumn } from "./frozen-list.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import type { AllocRegistrySnapshot, AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
 import { ALLOC_NAMESPACES } from "../analysis/alloc-registry.js";
@@ -31,12 +33,7 @@ export type NativeStringValueBufferRoot =
       readonly id: IrBlockId;
     }
   | {
-      readonly kind: "async-plan";
-      readonly index: number;
-      readonly id: IrAsyncStateId;
-    }
-  | {
-      readonly kind: "async-runtime";
+      readonly kind: "async-plan" | "async-runtime";
       readonly index: number;
       readonly id: IrAsyncStateId;
     };
@@ -76,10 +73,101 @@ export interface NativeStringValueOccurrence {
  * its buffer.
  */
 export interface NativeStringValueOccurrences {
-  readonly bufferIndices: readonly number[];
-  readonly instructionIndices: readonly number[];
+  readonly bufferIndices: ListOf<number>;
+  readonly instructionIndices: ListOf<number>;
   /** (#9921) The number of the instruction's kind (`kindNumber`). */
-  readonly kinds: readonly number[];
+  readonly kinds: ListOf<number>;
+}
+
+type BufferPlace = Pick<NativeStringValueBuffer, "ownerUnitId" | "view" | "root">;
+interface BufferColumns {
+  /** Where the buffers of a root stand. */
+  readonly places: readonly BufferPlace[];
+  readonly placeIndices: ListOf<number>;
+  /** The occurrence of the instruction that holds a buffer, and one more. 0 for a root buffer. */
+  readonly holders: ListOf<number>;
+  readonly childBufferIndices: ListOf<number>;
+  readonly instructions: readonly (readonly IrInstr[])[];
+  readonly occurrences: NativeStringValueOccurrences;
+}
+
+/** Of twice as many paths the last asked for are kept: the buffers that lie in one another are asked about together. */
+const KEPT_PATHS = 2048;
+
+/** (#10839) A large program has millions of buffers too. Their rows and paths are made for who asks. */
+class CensusBuffers extends FrozenList<NativeStringValueBuffer> {
+  readonly #columns: BufferColumns;
+  #paths = new Map<number, NativeStringValueBufferPath>();
+  #olderPaths = this.#paths;
+  /** Neighbouring instructions ask for the same one. */
+  #last: { readonly index: number; readonly row: NativeStringValueBuffer } | undefined;
+
+  constructor(columns: BufferColumns) {
+    super(columns.instructions.length, [columns]);
+    this.#columns = columns;
+    Object.freeze(this);
+  }
+
+  at(index: number): NativeStringValueBuffer | undefined {
+    if (this.#last?.index === index) return this.#last.row;
+    const { places, placeIndices, instructions } = this.#columns;
+    const place = places[placeIndices.at(index)!];
+    if (!place) return undefined;
+    const row = new CensusBuffer(place, instructions[index]!, () => this.#pathOf(index));
+    this.#last = { index, row };
+    return row;
+  }
+
+  #pathOf(index: number): NativeStringValueBufferPath | undefined {
+    const { holders, childBufferIndices, occurrences } = this.#columns;
+    const missing: number[] = [];
+    let path: NativeStringValueBufferPath | undefined;
+    for (let at = index; holders.at(at); at = occurrences.bufferIndices.at(holders.at(at)! - 1)!) {
+      path = this.#paths.get(at) ?? this.#olderPaths.get(at);
+      if (path) {
+        this.#keepPath(at, path);
+        break;
+      }
+      missing.push(at);
+    }
+    for (const at of missing.reverse()) {
+      const instructionIndex = occurrences.instructionIndices.at(holders.at(at)! - 1)!;
+      path = Object.freeze({ within: path, instructionIndex, childBufferIndex: childBufferIndices.at(at)! });
+      this.#keepPath(at, path);
+    }
+    return path;
+  }
+
+  #keepPath(index: number, path: NativeStringValueBufferPath): void {
+    if (this.#paths.size >= KEPT_PATHS) {
+      this.#olderPaths = this.#paths;
+      this.#paths = new Map();
+    }
+    this.#paths.set(index, path);
+  }
+}
+
+class CensusBuffer implements NativeStringValueBuffer {
+  readonly ownerUnitId: IrUnitId;
+  readonly view: NativeStringValueView;
+  readonly root: NativeStringValueBufferRoot;
+  readonly #path: () => NativeStringValueBufferPath | undefined;
+
+  constructor(
+    { ownerUnitId, view, root }: BufferPlace,
+    readonly instructions: readonly IrInstr[],
+    path: () => NativeStringValueBufferPath | undefined,
+  ) {
+    this.ownerUnitId = ownerUnitId;
+    this.view = view;
+    this.root = root;
+    this.#path = path;
+    Object.freeze(this);
+  }
+
+  get path(): NativeStringValueBufferPath | undefined {
+    return this.#path();
+  }
 }
 
 export interface NativeStringValueAllocationEvidence {
@@ -132,7 +220,7 @@ export interface NativeStringValueDemands {
   /** Preserve the complete snapshot, including unused namespaces/rows. */
   readonly allocations: AllocRegistrySnapshot;
 
-  readonly buffers: readonly NativeStringValueBuffer[];
+  readonly buffers: ListOf<NativeStringValueBuffer>;
   readonly occurrences: NativeStringValueOccurrences;
   readonly literals: readonly NativeStringValueLiteralDemand[];
 }
@@ -166,7 +254,7 @@ export function forEachChildBuffer(
 
 /** The buffer that holds an occurrence of the census. */
 export const occurrenceBuffer = (demands: NativeStringValueDemands, occurrence: number): NativeStringValueBuffer =>
-  demands.buffers[demands.occurrences.bufferIndices[occurrence]!]!;
+  demands.buffers.at(demands.occurrences.bufferIndices.at(occurrence)!)!;
 
 /** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
 export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
@@ -177,10 +265,10 @@ export function occurrenceAt(
   demands: NativeStringValueDemands,
   occurrence: number,
 ): NativeStringValueOccurrence | undefined {
-  const bufferIndex = demands.occurrences.bufferIndices[occurrence];
+  const bufferIndex = demands.occurrences.bufferIndices.at(occurrence);
   if (bufferIndex === undefined) return undefined;
-  const instructionIndex = demands.occurrences.instructionIndices[occurrence]!;
-  const instruction = demands.buffers[bufferIndex]!.instructions[instructionIndex]!;
+  const instructionIndex = demands.occurrences.instructionIndices.at(occurrence)!;
+  const instruction = demands.buffers.at(bufferIndex)!.instructions[instructionIndex]!;
   return { occurrence, bufferIndex, instructionIndex, instruction };
 }
 
@@ -208,7 +296,7 @@ export function* occurrencesOfKind<Kind extends IrInstr["kind"]>(
   if (unitId !== undefined && !range) return;
   const end = range?.end ?? numbers.length;
   for (let occurrence = range?.start ?? 0; occurrence < end; occurrence++) {
-    if (isWanted[numbers[occurrence]!])
+    if (isWanted[numbers.at(occurrence)!])
       yield occurrenceAt(demands, occurrence) as NativeStringValueOccurrence & {
         readonly instruction: Extract<IrInstr, { readonly kind: Kind }>;
       };
@@ -228,6 +316,7 @@ export function* projectedOfKind<Kind extends IrInstr["kind"]>(
  * literals. A copy with equal data is no evidence about the program that is compiled.
  */
 export function borrowsSameObjects(census: NativeStringValueDemands, other: NativeStringValueDemands): boolean {
+  if (census === other) return true;
   return (
     census.program === other.program &&
     census.projection === other.projection &&
@@ -237,7 +326,7 @@ export function borrowsSameObjects(census: NativeStringValueDemands, other: Nati
         row.programFunction === other.owners[index]?.programFunction &&
         row.projectedFunction === other.owners[index]?.projectedFunction,
     ) &&
-    census.buffers.every((row, index) => row.instructions === other.buffers[index]?.instructions) &&
+    [...census.buffers].every((row, index) => row.instructions === other.buffers.at(index)?.instructions) &&
     census.literals.every((row, index) => {
       const peer = other.literals[index];
       if (row.kind !== "string.const") return true;
@@ -364,30 +453,31 @@ function buildInventory(
     evidences.set(id, found);
     return found;
   }
-  const buffers: NativeStringValueBuffer[] = [],
-    bufferIndices: number[] = [],
-    instructionIndices: number[] = [],
-    kinds: number[] = [],
+  const places: BufferPlace[] = [],
+    lists: (readonly IrInstr[])[] = [],
     literals: NativeStringValueLiteralDemand[] = [];
+  const placeIndices = new GrowingWords(),
+    holders = new GrowingWords(),
+    childBufferIndices = new GrowingWords();
+  const bufferIndices = new GrowingWords(),
+    instructionIndices = new GrowingWords(),
+    kinds = new GrowingWords();
   // Active-path detection rejects cycles without deduplicating shared siblings,
   // roots, states, functions or the two prepared views.
   const active = new Set<readonly IrInstr[]>();
-  function visit(
-    ownerUnitId: IrUnitId,
-    view: NativeStringValueView,
-    root: NativeStringValueBufferRoot,
-    path: NativeStringValueBuffer["path"],
-    instructions: readonly IrInstr[],
-  ): void {
+  /** `holder`, `childBufferIndex`: as in `BufferColumns`. */
+  function visit(instructions: readonly IrInstr[], holder: number, childBufferIndex: number): void {
     if (!Array.isArray(instructions)) fail("missing instruction buffer");
     if (active.has(instructions)) fail("cyclic nested instruction buffer");
     active.add(instructions);
-    const bufferIndex = buffers.length;
-    buffers.push(Object.freeze({ ownerUnitId, view, root, path, instructions }));
+    const bufferIndex = lists.push(instructions) - 1;
+    placeIndices.push(places.length - 1);
+    holders.push(holder);
+    childBufferIndices.push(childBufferIndex);
     for (let instructionIndex = 0; instructionIndex < instructions.length; instructionIndex++) {
       const instruction = instructions[instructionIndex];
       if (!instruction || !Object.hasOwn(instructions, instructionIndex)) fail("missing instruction occurrence");
-      const occurrence = bufferIndices.push(bufferIndex) - 1;
+      const occurrence = bufferIndices.push(bufferIndex);
       instructionIndices.push(instructionIndex);
       kinds.push(kindNumber(instruction.kind));
       if (instruction.kind === "string.const")
@@ -398,47 +488,54 @@ function buildInventory(
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "pattern", value: instruction.pattern }));
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "flags", value: instruction.flags }));
       }
-      forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) =>
-        visit(ownerUnitId, view, root, childPath, child),
-      );
+      let child = 0;
+      forEachNestedBuffer(instruction, (nested) => visit(nested, occurrence + 1, child++));
     }
     active.delete(instructions);
   }
-  for (const owner of owners) {
+  for (const { unitId: ownerUnitId, programFunction, projectedFunction } of owners) {
     for (const [view, fn] of [
-      ["program", owner.programFunction],
-      ["projection", owner.projectedFunction],
+      ["program", programFunction],
+      ["projection", projectedFunction],
     ] as const) {
-      dense(fn.blocks, "blocks").forEach((block, index) =>
-        visit(owner.unitId, view, Object.freeze({ kind: "block", index, id: block.id }), undefined, block.instrs),
-      );
-      if (fn.asyncPlan)
-        dense(fn.asyncPlan.states, "async-plan states").forEach((state, index) =>
-          visit(owner.unitId, view, Object.freeze({ kind: "async-plan", index, id: state.id }), undefined, state.body),
-        );
-      if (fn.asyncRuntime)
-        dense(fn.asyncRuntime.states, "async-runtime states").forEach((state, index) =>
-          visit(
-            owner.unitId,
-            view,
-            Object.freeze({ kind: "async-runtime", index, id: state.id }),
-            undefined,
-            state.body,
-          ),
-        );
+      const visitRoots = (
+        kind: NativeStringValueBufferRoot["kind"],
+        roots: readonly { readonly id: IrBlockId | IrAsyncStateId }[],
+        instructionsOf: (index: number) => readonly IrInstr[],
+      ) =>
+        dense(roots, `${kind} roots`).forEach(({ id }, index) => {
+          const root = Object.freeze({ kind, index, id }) as NativeStringValueBufferRoot;
+          places.push(Object.freeze({ ownerUnitId, view, root }));
+          visit(instructionsOf(index), 0, 0);
+        });
+      visitRoots("block", fn.blocks, (index) => fn.blocks[index]!.instrs);
+      const { asyncPlan, asyncRuntime } = fn;
+      if (asyncPlan) visitRoots("async-plan", asyncPlan.states, (index) => asyncPlan.states[index]!.body);
+      if (asyncRuntime) visitRoots("async-runtime", asyncRuntime.states, (index) => asyncRuntime.states[index]!.body);
     }
   }
+  const column = ({ words }: GrowingWords) => new NumberColumn(words);
+  const occurrences = Object.freeze({
+    bufferIndices: column(bufferIndices),
+    instructionIndices: column(instructionIndices),
+    kinds: column(kinds),
+  });
   return Object.freeze({
     program,
     projection,
     owners: Object.freeze(owners),
     allocations: program.allocations,
-    buffers: Object.freeze(buffers),
-    occurrences: Object.freeze({
-      bufferIndices: Object.freeze(bufferIndices),
-      instructionIndices: Object.freeze(instructionIndices),
-      kinds: Object.freeze(kinds),
-    }),
+    buffers: new CensusBuffers(
+      Object.freeze({
+        places: Object.freeze(places),
+        placeIndices: column(placeIndices),
+        holders: column(holders),
+        childBufferIndices: column(childBufferIndices),
+        instructions: Object.freeze(lists),
+        occurrences,
+      }),
+    ),
+    occurrences,
     literals: Object.freeze(literals),
   });
 }
@@ -451,7 +548,7 @@ export function nativeStringsReachCarrier(demands: NativeStringValueDemands): bo
   const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
   for (const row of occurrencesOfKind(demands, ["coerce.to_externref"])) {
-    const buffer = demands.buffers[row.bufferIndex]!;
+    const buffer = demands.buffers.at(row.bufferIndex)!;
     if (buffer.view !== "projection") continue;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     if (!types.has(owner.unitId)) types.set(owner.unitId, irValueTypes(owner.projectedFunction));

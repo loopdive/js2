@@ -77,7 +77,7 @@ describe("descriptive projection planning", () => {
     for (const use of outcome.plan.literalUses) {
       const demand = demands.literals[use.demandIndex]!;
       const occurrence = occurrenceAt(demands, demand.occurrence)!;
-      expect(demands.buffers[occurrence.bufferIndex]!.view).toBe("projection");
+      expect(demands.buffers.at(occurrence.bufferIndex)!.view).toBe("projection");
       expect(use.cacheKey).toBe("u16: hello ");
     }
     expect(demands.literals.length).toBeGreaterThan(outcome.plan.literalUses.length);
