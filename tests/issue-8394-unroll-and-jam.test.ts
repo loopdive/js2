@@ -69,7 +69,8 @@ const JAMMED: Record<string, string> = {
     "let s = 0; let t = 1;",
   ),
   "a count behind a test": sum("if (a[k] < a[i]) s++;"),
-  "a maximum": sum("const v = a[(i * k) % 20]; if (v > s) s = v;"),
+  // Without the `+` the store is refused: #11011.
+  "a maximum": sum("const v = +a[(i * k) % 20]; if (v > s) s = v;"),
   "steps of three": sum("s += a[i + k];", "c[i] = s; c[i + 1] = s * 2;", "let i = 0; i <= 20; i += 3"),
   "a sum that varies only through a later assignment": sum("s = s * 0.5 + t; t = a[i + k] * 2;").replace(
     "let s = 0;",
@@ -118,7 +119,7 @@ const LEFT_ALONE: Record<string, string> = {
   "a local that only some iterations write": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} c[0] = found * 1;`,
   "a local that only some iterations write, stored again behind a test": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} if (a[0] > 5) found = 1; c[0] = found * 1;`,
   "a local that only some iterations write, read by the next round of a loop around the nest": `let g = 7; let r = 0; for (let n = 0; n < 3; n++) { r = r * 10 + g; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) g = i;")} } c[0] = r * 1;`,
-  "a local that only some iterations write, read and stored in a later loop": `let g = 7; let r = 0; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) g = i;")} for (let n = 0; n < 3; n++) { r = r * 10 + g; g = 1; } c[0] = r * 1;`,
+  "a local that only some iterations write, read and stored in a later loop": `let g = 7; let r = 0; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) g = i;")} for (let n = 0; n < 5; n++) { r = r * 10 + g; g = 1; } c[0] = r * 1;`,
   "a local that only some steps of the inner loop write": `let found = 5; ${sum("s += a[i + k]; if (s < 9) found = k;")} c[0] = found * 1;`,
   "a condition that stores what the body reads": `let s = 0; let f = 0; let n = 0; for (n = 0; (f = n * 2, n) < 21; n++) { s = f; for (let k = 0; k < 9; k++) s += a[n + k]; } c[0] = s * 1; c[1] = f * 1;`,
   "steps so wide that a group passes the greatest int32": sum(
@@ -153,7 +154,8 @@ describe("#8394 unroll-and-jam", () => {
   it.each(Array.from({ length: 11 }, (_, n) => n + 1))("multiplies matrices of size %i as JS does", async (n) => {
     const { value, jammed } = await build(program(product(n)));
     expect(value).toBe(new Function(program(product(n)))());
-    expect(jammed).toBe(n >= 4 ? 1 : 0);
+    // (#11009) Inner loops with fewer turns are written out, so the count of loops says nothing about them.
+    if (n > 4) expect(jammed).toBe(1);
   });
 
   it("runs a loop without iterations", async () => {

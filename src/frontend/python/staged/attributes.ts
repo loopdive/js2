@@ -4,6 +4,7 @@ import { builtinMetadata } from "./builtin-metadata.js";
 import { classAnnotations, resolutionOrder, typeNamespace } from "./objects.js";
 import { annotationAttribute } from "./type-parameters.js";
 import { aliasAttribute, aliasType } from "./generics.js";
+import { localNames } from "../names.js";
 import { codePositions } from "./code-positions.js";
 import { suspensionFlags } from "./closures.js";
 import { machineOf, suspensionAttribute, suspensionType } from "./suspension.js";
@@ -404,8 +405,11 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
           return str(object.qualifiedName);
         case "co_freevars":
           return tuple(object.free.map(str));
-        case "co_varnames":
-          return tuple([...args, ...object.parameters.filter((p) => p.rest)].map((p) => str(p.name)));
+        case "co_varnames": {
+          const names = [...args, ...object.parameters.filter((p) => p.rest)].map((p) => p.name);
+          if (object.name === "<genexpr>") names.push(...localNames(object.body));
+          return tuple(names.map(str));
+        }
         case "co_argcount":
           return int(args.filter((p) => p.only !== "keyword").length);
         case "co_posonlyargcount":
@@ -935,6 +939,7 @@ function reportedInstance(run: Evaluator, value: Value, type: Value, at: Node): 
 
 /** The metaclass can have an answer of its own. */
 function isKnownInstance(run: Evaluator, value: Value, type: ClassObject, at: Node): boolean {
+  if (value.kind === "iterator" && pythonType(run, value) === type) return true;
   const answer = run.special(type, "__instancecheck__", [value], at);
   return answer ? isKnownTrue(run, answer, at) : hasClass(value, type) || reportedInstance(run, value, type, at);
 }

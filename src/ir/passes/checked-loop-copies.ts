@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9659) Puts a check in front of a loop, and a copy of the loop behind each of its answers. */
-import { type AllocSiteRegistry, forkAllocInInstr } from "../analysis/alloc-registry.js";
-import { LabelRanges, LoopCopy, OwnSlots, type CopyLabels, withoutInstructions } from "../analysis/loop-copies.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { LabelRanges, OwnSlots, SecondCopy, withoutInstructions } from "../analysis/loop-copies.js";
 import type { IrLoop } from "../analysis/slot-ssa.js";
 import type { StringFill } from "../analysis/string-fill.js";
 import type { UnprovenBounds } from "../analysis/unproven-bounds.js";
-import { labelOf } from "../core/labels.js";
 import {
   flatMapArray,
   mapArray,
@@ -46,7 +45,7 @@ export function withChecks(fn: IrFunction, loops: readonly CheckedLoop[], alloca
   const labels = new LabelRanges(fn);
   const copies = new Map<IrInstr, readonly IrInstr[]>();
   for (const checked of loops) {
-    const second = new SecondCopy(labels.next(), values, checked.labels, allocations);
+    const second = new SecondCopy(labels.next(), () => values.next(), checked.labels, allocations);
     copies.set(checked.loop, inTwoCopies(checked, second, slots, values));
   }
   const replaced = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
@@ -95,28 +94,3 @@ const onOwnSlots = (copy: readonly IrInstr[], own: OwnSlots, labels: ReadonlySet
   }),
   ...own.handedBack(),
 ];
-
-/** The loop once more. A jump out of it still finds its target. */
-class SecondCopy extends LoopCopy {
-  constructor(
-    labels: CopyLabels,
-    values: NewValues,
-    private readonly own: ReadonlySet<IrLabelId>,
-    private readonly allocations: AllocSiteRegistry | undefined,
-  ) {
-    super(labels, () => values.next());
-  }
-
-  of(loop: IrInstr): IrInstr[] {
-    return this.copied(loop);
-  }
-
-  protected copied(instr: IrInstr): IrInstr[] {
-    return [forkAllocInInstr(this.renamed(instr), this.allocations)];
-  }
-
-  protected override withOwnLabel(instr: IrInstr): IrInstr {
-    const label = labelOf(instr);
-    return label !== undefined && this.own.has(label) ? super.withOwnLabel(instr) : instr;
-  }
-}

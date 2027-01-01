@@ -16,6 +16,7 @@ import {
 import { readSlot, writeSlot } from "../core/statements.js";
 import type { IrType } from "../core/types.js";
 import { readingOf, usersIn } from "../packed/reading.js";
+import { type AllocSiteRegistry, forkAllocInInstr } from "./alloc-registry.js";
 import type { IrLoop } from "./slot-ssa.js";
 
 /** The instructions of the loops that a pass may put into one function a second time, or do anything else with. */
@@ -192,5 +193,30 @@ export abstract class LoopCopy {
     const defined = this.fresh();
     this.values.set(result!, defined);
     return defined;
+  }
+}
+
+/** A copy of a loop, or of a turn of it. `own` are the labels that the loop sets: a jump out of it still finds its target. */
+export class SecondCopy extends LoopCopy {
+  constructor(
+    labels: CopyLabels,
+    fresh: () => IrValueId,
+    private readonly own: ReadonlySet<IrLabelId>,
+    private readonly allocations: AllocSiteRegistry | undefined,
+  ) {
+    super(labels, fresh);
+  }
+
+  of(instr: IrInstr): IrInstr[] {
+    return this.copied(instr);
+  }
+
+  protected copied(instr: IrInstr): IrInstr[] {
+    return [forkAllocInInstr(this.renamed(instr), this.allocations)];
+  }
+
+  protected override withOwnLabel(instr: IrInstr): IrInstr {
+    const label = labelOf(instr);
+    return label !== undefined && this.own.has(label) ? super.withOwnLabel(instr) : instr;
   }
 }

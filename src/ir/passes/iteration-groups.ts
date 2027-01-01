@@ -45,7 +45,7 @@ export function groupIterations<Plan>(
 }
 
 /** What `planOf` answers, by loop. Outer loops are asked first, and what is inside of a loop with a plan is not. */
-function plansFor<Plan>(
+export function plansFor<Plan>(
   fn: IrFunction,
   planOf: (loop: IrInstrForLoop, facts: SlotFacts) => Plan | undefined,
 ): ReadonlyMap<IrInstrForLoop, Plan> {

@@ -349,5 +349,6 @@ export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Valu
     checkArguments(name, signature, args, at);
     return signature.call(run, self, args.values, at, args.keywords);
   };
-  return { kind: "builtin", name, call, self };
+  const doc = name === "__next__" && self.kind === "iterator" ? "Implement next(self)." : undefined;
+  return { kind: "builtin", name, call, self, doc };
 }

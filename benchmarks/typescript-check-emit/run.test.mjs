@@ -142,25 +142,43 @@ test("speed is the median of paired ratios and a partial block has no score", ()
   assert.throws(() => summary(groups, keys));
 });
 
-test("plain LLVM input order includes the exact reused object and the shared runtime", async () => {
-  const { controlInputs } = await import("./build.mjs");
-  const names = [
-    "program-10.ll",
-    "quick-2.ll",
-    "runtime.c",
-    "program.ll",
-    "training",
-    "shared-bytes.ll",
-    "quick-2.ll.o",
+test("bounded and file-backed LLVM inputs hash the same link units in order", async (t) => {
+  const { nativeInputs } = await import("./build.mjs");
+  const dir = scratch(t);
+  const units = [
+    ["program.ll", "; 🌐"],
+    ["quick-2.ll.o", Uint8Array.of(0, 255, 128)],
+    ["program-10.ll", "; later"],
+    ["shared-bytes.ll", "; shared"],
+    ["runtime.c", "int main() {}"],
   ];
-  assert.deepEqual(controlInputs(names), [
-    "program.ll",
-    "quick-2.ll.o",
-    "program-10.ll",
-    "shared-bytes.ll",
-    "runtime.c",
-  ]);
-  assert.throws(() => controlInputs([...names, "unexpected.ll"]));
+  const expected = units.map(([name, data]) => [name, fingerprint(Buffer.from(data)).sha256]);
+  function reported(entries) {
+    const inputs = nativeInputs(true);
+    for (const [name, data] of entries) inputs.onImmutableInput(name, data);
+    return inputs;
+  }
+  const bounded = reported(units);
+  for (const name of ["program.ll.o", "quick-2.ll.o", "shared-bytes.ll.o", "runtime.c.o"])
+    writeFileSync(join(dir, name), "");
+  assert.throws(() => bounded.finish(dir), /compiled link order/);
+  writeFileSync(join(dir, "program-10.ll.o"), "");
+  assert.deepEqual(Object.entries(bounded.finish(dir)), expected);
+  assert.throws(() => reported(units.toReversed()).finish(dir), /compiled link order/);
+  assert.throws(() => reported(units.slice(1)).finish(dir), /compiled link order/);
+  assert.throws(() => bounded.onImmutableInput(...units[0]), /duplicate LLVM input/);
+
+  for (const [name, data] of units) writeFileSync(join(dir, name), data);
+  writeFileSync(join(dir, "quick-2.ll"), "; compiled once");
+  writeFileSync(join(dir, "training"), "");
+  const files = nativeInputs(false);
+  assert.equal(files.onImmutableInput, undefined);
+  assert.deepEqual(Object.entries(files.finish(dir)), expected);
+  assert.throws(() => bounded.finish(dir), /temporary LLVM sources/);
+  // An older compiler may silently ignore the callback and leave all the files.
+  assert.throws(() => nativeInputs(true).finish(dir), /missing LLVM inputs/);
+  writeFileSync(join(dir, "unexpected.ll"), "");
+  assert.throws(() => nativeInputs(false).finish(dir), /unknown translation unit/);
 });
 
 test("the full graph includes the installed TypeScript compiler and the typed entry", async () => {
@@ -291,6 +309,10 @@ test("parallel LLVM training is opt-in and rejects invalid limits before code ge
   assert.equal(requestedJobs(undefined), undefined);
   assert.equal(requestedJobs("3"), 3);
   assert.equal(requestedJobs("2", ".tmp/objects"), 2);
+  assert.equal(requestedJobs("2", ".tmp/objects", "1"), 2);
+  assert.throws(() => requestedJobs(undefined, undefined, "1"), /JS2_LLVM_JOBS/);
+  for (const invalid of ["", "0", "true", "2", " 1"])
+    assert.throws(() => requestedJobs("2", undefined, invalid), /JS2_LLVM_BOUNDED_INPUTS/);
   assert.throws(() => requestedJobs(undefined, ".tmp/objects"), /JS2_LLVM_JOBS/);
   assert.throws(() => requestedJobs("2", "  "), /JS2_LLVM_OBJECTS/);
   for (const value of ["", "0", "-3", "1.5", "3x", " 2", "9007199254740992"])
