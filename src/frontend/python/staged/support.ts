@@ -3,6 +3,7 @@
 import { monitoringModule } from "./standard/monitoring.js";
 import { binascii } from "./standard/binascii.js";
 import { SRE_CALLS } from "./standard/sre.js";
+import { opcodeTest, opcodeEffect, opcodeExecutor } from "./standard/opcode.js";
 import { suspensionType, machineOf } from "./suspension.js";
 import { dereference, refsTo, weakReference } from "./weak-references.js";
 import { requireIndex } from "./indices.js";
@@ -134,6 +135,9 @@ const nameIn = (value: Value | undefined, at: Node): string =>
 export function stagedModule(run: () => Evaluator, accelerator: Accelerator | undefined): ModuleObject {
   const calls: Readonly<Record<string, (args: Arguments, at: Node) => Value>> = {
     ...SRE_CALLS,
+    opcode_test: (args, at) => opcodeTest(run(), args, at),
+    opcode_effect: (args, at) => opcodeEffect(run(), args, at),
+    opcode_executor: (args, at) => opcodeExecutor(run(), args, at),
     binascii: (args, at) => binascii(run(), args, at),
     monitoring: (_, at) => monitoringModule(run(), at),
     index: ({ values: [value] }, at) => requireIndex(run(), value!, at),

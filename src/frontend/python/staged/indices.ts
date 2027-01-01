@@ -17,14 +17,38 @@ export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
   run.special(value, "__index__", [], at) ?? value;
 
 /** operator.index, range and integer base conversion require an integer result. */
-export function requireIndex(run: Evaluator, value: Value, at: Node) {
+export function requireIndex(run: Evaluator, value: Value, at: Node, error?: string) {
   const given = indexOf(run, value, at);
   const bound = given.kind === "instance" && given.scalarValue?.kind === "int" ? given.scalarValue : given;
   if (bound.kind === "bool") return int(Number(bound.value));
   if (bound.kind === "int" || bound.kind === "wide" || (bound.kind === "dynamic" && bound.type === "int")) return bound;
   if (value.kind === "instance" && value.type.find("__index__"))
     return raise("TypeError", "__index__ returned non-int (type " + typeName(given) + ")", at);
-  return raise("TypeError", "'" + typeName(value) + "' object cannot be interpreted as an integer", at);
+  return raise("TypeError", error ?? "'" + typeName(value) + "' object cannot be interpreted as an integer", at);
+}
+
+/** CPython converts both C int and long to signed 32-bit values on WASI. */
+export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+  const x = requireIndex(run, value, at, error);
+  if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
+  return Number(x.value);
+}
+
+export function cInteger(
+  run: Evaluator,
+  value: Value,
+  at: Node,
+  type: "int" | "long" | "ssize_t" = "int",
+  what?: string,
+): number {
+  const size = numericIndex(
+    run,
+    value,
+    at,
+    "'" + typeName(value) + "' object cannot be interpreted as an integer",
+    what,
+  );
+  return ssize(size, at, "Python int too large to convert to C " + type);
 }
 
 export const indexIn = (run: Evaluator, index: Value, at: Node): Value =>

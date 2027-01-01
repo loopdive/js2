@@ -13,7 +13,7 @@ import { ARRAY_METHODS, HEX_METHOD, JOIN_METHOD, VIEW_METHODS } from "./buffer-m
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { allKeysIn, storeKey, enter, enterAll, lookupName, memberName, missingKey } from "./dicts.js";
+import { allKeysIn, storeKey, enter, enterAll, lookupName, memberName, missingKey, setFrom } from "./dicts.js";
 import { hasKey, itemOf } from "./items.js";
 import { elementsOf, gathered, iteratorOf, nextItem, valuesOf } from "./iteration.js";
 import { COUNT, elementOf, INDEX, itemsOf, LIST_METHODS, readExpression } from "./lists.js";
@@ -225,11 +225,33 @@ const CONTAINS: Signature<MethodOf<DictObject>> = takes(1, (run, self, [key], at
   comparison(run, "in", key!, self, at),
 );
 
-const FROZEN: typeof TABLE = { __contains__: CONTAINS, copy: takes(0, (_, self) => self) };
+/** These predicates accept any iterable. A failing item leaves the rest untouched. */
+function setPredicate(expected: boolean): Signature<MethodOf<DictObject>> {
+  return takes(1, (run, self, [source], at) => {
+    if (isSet(source!)) return bool(allKeysIn(run, source!, self, at, expected));
+    for (const item of valuesOf(iteratorOf(run, source!, at), at)) {
+      if (self.cells.has(lookupName(run, self, item, at)) !== expected) return bool(false);
+    }
+    return bool(true);
+  });
+}
+const SET_OPERATIONS: typeof TABLE = {
+  issuperset: setPredicate(true),
+  isdisjoint: setPredicate(false),
+  issubset: takes(1, (run, self, [source], at) => {
+    const other = isSet(source!) ? source! : setFrom(run, "set", [source!], at);
+    return bool(allKeysIn(run, self, other, at));
+  }),
+  __contains__: CONTAINS,
+  union: takes([0, Infinity], (run, self, sources, at) =>
+    setFrom(run, self.kind === "frozenset" ? "frozenset" : "set", [self, ...sources], at),
+  ),
+};
+const FROZEN: typeof TABLE = { ...SET_OPERATIONS, copy: takes(0, (_, self) => self) };
 
 const SET: typeof TABLE = {
   ...TABLE,
-  __contains__: CONTAINS,
+  ...SET_OPERATIONS,
   add: takes(1, (run, self, [value], at) => {
     enter(self, value!, NONE, at, run, true);
     return NONE;
@@ -271,27 +293,6 @@ const BYTES: Readonly<Record<string, Signature<MethodOf<ByteArray | Extract<Valu
   join: JOIN_METHOD,
 };
 
-/** These predicates accept any iterable. A failing item leaves the rest untouched. */
-function setPredicate(expected: boolean): Signature<MethodOf<DictObject>> {
-  return takes(1, (run, self, [source], at) => {
-    if (isSet(source!)) return bool(allKeysIn(run, source!, self, at, expected));
-    for (const item of valuesOf(iteratorOf(run, source!, at), at)) {
-      if (self.cells.has(lookupName(run, self, item, at)) !== expected) return bool(false);
-    }
-    return bool(true);
-  });
-}
-const SET_PREDICATES: typeof TABLE = {
-  issuperset: setPredicate(true),
-  isdisjoint: setPredicate(false),
-  issubset: takes(1, (run, self, [source], at) => {
-    if (isSet(source!)) return bool(allKeysIn(run, self, source!, at));
-    const other = new DictObject("set");
-    for (const item of valuesOf(iteratorOf(run, source!, at), at)) enter(other, item, NONE, at, run);
-    return bool(allKeysIn(run, self, other, at));
-  }),
-};
-
 const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Signature<MethodOf<never>>>>>>> = {
   bool: {
     ...INT,
@@ -313,8 +314,8 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
     __next__: takes<MethodOf<IteratorObject>>(0, (run, self, _, at) => nextItem(run, self, at)),
   },
   dict: DICT,
-  set: { ...SET, ...SET_PREDICATES },
-  frozenset: { ...FROZEN, ...SET_PREDICATES },
+  set: SET,
+  frozenset: FROZEN,
 };
 
 const isPlain = (signature: Signature<unknown>, args: Arguments): boolean =>

@@ -55,6 +55,8 @@ for (const [target, output] of [
   [path("src/stdlib/generated/python-threading.ts"), streams.threading],
   [path("src/stdlib/generated/python-dataclasses.ts"), streams.dataclasses],
   [path("src/stdlib/generated/python-introspection.ts"), streams.introspection],
+  [path("src/stdlib/generated/python-opcode-tables.ts"), streams.opcode],
+  [path("src/stdlib/generated/python-dis.ts"), streams.dis],
   [path("src/stdlib/generated/python-containers.ts"), streams.containers],
   [path("src/stdlib/generated/python-paths.ts"), streams.paths],
   [path("src/stdlib/generated/python-warnings.ts"), streams.warnings],

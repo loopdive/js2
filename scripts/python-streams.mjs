@@ -101,7 +101,13 @@ export function pythonStreams(archive, linesOf) {
     "import errno, stat\nfrom _thread import allocate_lock as Lock\n_setmode = None\nvalid_seek_flags = {0, 1, 2}\n",
     part("def open(", "def _open_code_with_warning("),
     part("class _BufferedIOMixin(", "class BytesIO("),
-    part("class BufferedReader(", "class TextIOBase("),
+    // FileIO.readall's final resize only discards unused capacity. Copy the
+    // populated prefix instead. Suspended callers may prevent the evaluator
+    // from proving that all temporary readinto views have expired.
+    part("class BufferedReader(", "class TextIOBase(").replace(
+      "        result.resize(bytes_read)\n        return bytes(result)",
+      "        return bytes(memoryview(result)[:bytes_read])",
+    ),
   ].join("\n");
   const textStreams = [
     "import codecs, os, sys\n",
@@ -298,6 +304,19 @@ export function pythonStreams(archive, linesOf) {
         "DATACLASSES",
         checked(files, "dataclasses.py", "2dedf70270f45c6a909ae1eac734fcf3ae3f2764bb71a330f4825aca3a79784b"),
       ),
+    ),
+    opcode: generated(
+      source(
+        "OPCODE_METADATA",
+        checked(files, "_opcode_metadata.py", "d9badc5ab19a66415e230bf8f4299491b2207d584981a92b6e7c447cfa1aeac3"),
+      ),
+      source(
+        "OPCODE_PY",
+        checked(files, "opcode.py", "1036d90c917bb27c540ac3205d22896ee747214df1f2682458ab915758e4fdf2"),
+      ),
+    ),
+    dis: generated(
+      source("DIS", checked(files, "dis.py", "17d4d9a9195c9ee5aa27a96f3e0871f9363fd501e3a64ef20cb1cc876d7ad553")),
     ),
     introspection: generated(
       source("ORDERING", extract(functools, "def _gt_from_lt(", "try:")),
