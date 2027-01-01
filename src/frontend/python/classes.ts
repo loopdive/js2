@@ -5,7 +5,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { NUMBER_METHODS } from "./number-calls.js";
 import { refuse } from "./diagnostics.js";
-import { getterOf, setterOf, writtenMember } from "./names.js";
+import { getterOf, setterOf, writtenMember } from "./member-names.js";
 import { EQUALS_OTHERS } from "./own-equality.js";
 import { type StructTypes, structTypes } from "./structs.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
@@ -132,7 +132,7 @@ export class InstanceType extends ReferenceType {
   /** Python calls a method with two underscores in front by itself, or gives it another name. */
   private checkSpecial(definition: FunctionDefinition): void {
     const { name } = definition;
-    if (this.isProperty(writtenMember(name))) this.checkProperty(writtenMember(name), definition);
+    if (name === getterOf(writtenMember(name))) this.checkProperty(writtenMember(name), definition);
     if (!name.startsWith("__") || definition.isWritten) return;
     if (!SPECIAL_METHODS.has(name)) refuse(`the method '${name}' is not supported`, definition);
     // The version for instances needs the fields, so `special` checks it.

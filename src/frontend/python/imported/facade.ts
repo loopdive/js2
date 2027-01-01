@@ -8,7 +8,7 @@ import { type InstanceType, isInstance } from "../classes.js";
 import type { IrClassShape } from "../../../ir/core/nodes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
-import { writtenMember } from "../names.js";
+import { writtenMember } from "../member-names.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
 import type { Annotation, Definition, Expression, ExpressionOf, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
@@ -190,9 +190,11 @@ class FacadeText {
     const hasText = Boolean(type.method("__str__") ?? type.method("__repr__"));
     const taken = hasText ? ["constructor", "toString"] : ["constructor"];
     for (const member of taken)
-      if (type.knows(member) || type.method(member))
+      if (type.knows(member) || type.hasMethod(member) || type.isProperty(member))
         refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
-    const properties = [...type.propertyNames];
+    const properties = type.propertyNames;
+    if (type.isStatic("prototype"))
+      refuse(`the static method 'prototype' of ${name} means something else in JavaScript`, type.definition);
     for (const field of [...type.fieldNames, ...properties])
       if (isPublic(field) && canCross(type.field(field)!)) members.push(...this.fieldText(type, field));
     for (const method of type.definition.methods) {

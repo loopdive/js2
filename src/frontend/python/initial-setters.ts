@@ -3,12 +3,13 @@
  * `self.x = value` in `__init__` where `x` is a property: the code of its setter stands there instead of a call, as it
  * mostly is what gives a field its first value.
  */
-import { eachStatement, localNames, mentions, renamed, setterOf } from "./names.js";
-import type { Expression, FunctionDefinition, Parameter, Statement, StatementOf } from "./syntax.js";
+import { setterOf } from "./member-names.js";
+import { eachStatement, localNames, mentions, renamed } from "./names.js";
+import type { Annotation, Expression, FunctionDefinition, Parameter, Statement, StatementOf } from "./syntax.js";
 
 /** What a setter can consist of: no `return`, and nothing that binds a name in a way of its own. */
 const SIMPLE: ReadonlySet<Statement["kind"]> = new Set(
-  "assert assign augmented break continue expression for if pass raise while".split(" ") as Statement["kind"][],
+  "assign augmented break continue expression for if pass raise while".split(" ") as Statement["kind"][],
 );
 
 /** `methods` with the setters that `__init__` uses as a part of it. */
@@ -61,13 +62,23 @@ class Initializer {
     const { count } = this;
     this.count += 1;
     // No program can write these names.
-    const inner = (name: string): string => `${name} of ${setter.name} ${count}`;
+    const inner = (name: string): string => `${name} in the setter of ${target.name}${count ? ` (${count + 1})` : ""}`;
     const names = new Map([given.name, ...localNames(setter.body)].map((name) => [name, inner(name)]));
     if (names.has(instance.name)) return undefined;
-    if (instance.name !== this.self) names.set(instance.name, this.self);
-    const body = renamed(setter.body, names);
+    if (instance.name !== this.self) {
+      if (mentions(setter.body, this.self)) return undefined;
+      names.set(instance.name, this.self);
+    }
+    const body = renamed(setter.body, names).map((each) => withType(each, inner(given.name), given.annotation));
     if ([...this.own, ...names.keys()].some((name) => mentions(body, name))) return undefined;
     const first: Expression = { kind: "name", name: inner(given.name), position: target.position };
     return [{ kind: "assign", target: first, annotation: given.annotation, value, position }, ...body];
   }
+}
+
+/** `self.x = value` of a setter with the type of its parameter `value`, as `__init__` gives a value of one type alone. */
+function withType(statement: Statement, value: string, annotation: Annotation | undefined): Statement {
+  if (statement.kind !== "assign" || statement.also || statement.target.kind !== "attribute") return statement;
+  const isGiven = statement.value.kind === "name" && statement.value.name === value;
+  return isGiven && !statement.annotation ? { ...statement, annotation } : statement;
 }

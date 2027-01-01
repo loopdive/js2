@@ -17,3 +17,5 @@ None 7
 [Order(number=2, prices=[1.5, 2.5]), Order(number=1, prices=[9.0])] [4.0, 9.0] {'number': 1, 'prices': [9.0]}
 9.0 2
 green Color.RED None Color.RED ['red', 'green']
+9 -3 1
+None 5 10

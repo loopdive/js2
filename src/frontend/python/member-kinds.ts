@@ -6,22 +6,27 @@
  */
 import { refuse } from "./diagnostics.js";
 import { withInitialSetters } from "./initial-setters.js";
-import { getterOf, innerNames, localNames, renamed, setterOf, typedInstance } from "./names.js";
-import type { ClassDefinition, FunctionDefinition, Statement } from "./syntax.js";
+import { getterOf, setterOf, typedInstance } from "./member-names.js";
+import { innerNames, localNames, renamed } from "./names.js";
+import type { ClassDefinition, Expression, FunctionDefinition, Statement } from "./syntax.js";
 import { writtenName } from "./written-code.js";
 
 /** `statements` with other methods in the place of those with these decorators. */
 export function withMemberKinds(statements: readonly Statement[]): readonly Statement[] {
   const isPlain = ({ decorators }: FunctionDefinition): boolean => !decorators?.length;
   if (!statements.some((each) => each.kind === "class" && !each.methods.every(isPlain))) return statements;
-  return statements.map((statement) => (statement.kind === "class" ? withPlainMethods(statement) : statement));
+  const names = localNames(statements);
+  return statements.map((statement) => (statement.kind === "class" ? withPlainMethods(statement, names) : statement));
 }
 
-function withPlainMethods(definition: ClassDefinition): ClassDefinition {
+/** `names`: those that the module defines, which can be other decorators. */
+function withPlainMethods(definition: ClassDefinition, names: ReadonlySet<string>): ClassDefinition {
   const properties = new Set<string>();
   const methods = new Set(definition.methods.filter(({ decorators }) => !decorators?.length).map(({ name }) => name));
   const made = new Map<Statement, FunctionDefinition>();
-  for (const method of definition.methods) made.set(method, plainMethod(definition.name, method, properties));
+  const isOther = (decorator: Expression): boolean => [names, methods].some((all) => all.has(writtenName(decorator)));
+  for (const method of definition.methods)
+    made.set(method, method.decorators?.some(isOther) ? method : plainMethod(definition.name, method, properties));
   const twice = definition.methods.find(({ name }) => properties.has(name) && methods.has(name));
   if (twice) refuse(`'${twice.name}' is a property and a method`, twice);
   return {
@@ -37,8 +42,12 @@ function plainMethod(className: string, method: FunctionDefinition, properties: 
   if (!decorator || others.length || name.startsWith("__")) return method;
   const plain = { ...method, decorators: undefined };
   const accessor = (accessorName: string, count: number): FunctionDefinition => {
-    if (parameters.length !== count) refuse(`'${name}' takes ${count} parameters as a part of a property`, method);
     const [self, ...given] = parameters;
+    if (parameters.length !== count || self?.standard || given.some(({ only }) => only === "keyword"))
+      refuse(
+        `'${name}' takes ${count === 1 ? "the instance alone" : "the instance and a value"} as a part of a property`,
+        method,
+      );
     return { ...plain, name: accessorName, parameters: [typedInstance(className, self!), ...given] };
   };
   switch (writtenName(decorator)) {

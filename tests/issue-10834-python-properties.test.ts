@@ -20,7 +20,11 @@ it.each([
   ["a setter without a property", inClass("@x.setter\ndef x(self, v: int) -> None: pass"), /no property 'x' in front/],
   ["a deleter", inClass(`${X}@x.deleter\ndef x(self) -> None: pass`), /decorators are not supported/],
   ["a property that gives nothing", inClass("@property\ndef x(self) -> None: pass"), /has to return a value/],
-  ["a property with an argument", inClass("@property\ndef x(self, y: int) -> int: return y"), /takes 1 parameters/],
+  [
+    "a property with an argument",
+    inClass("@property\ndef x(self, y: int) -> int: return y"),
+    /takes the instance alone/,
+  ],
   ["a property and a method", inClass(`${X}def x(self) -> int: return 2`), /a property and a method/],
   ["a property and a field", inClass(`x: int\n${X}`), /a field and a method/],
   ["a property twice", inClass(X + X), /defined twice/],

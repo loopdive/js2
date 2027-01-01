@@ -2,7 +2,8 @@
 /** Python's statements. */
 import { checkDirectives } from "./declarations.js";
 import { FEATURES } from "./future.js";
-import { expressionsIn, typedInstance } from "./names.js";
+import { typedInstance } from "./member-names.js";
+import { expressionsIn } from "./names.js";
 import { KEYWORDS, type AstPositions } from "./expressions.js";
 import { invalid, invalidDeclaration, refuse } from "./diagnostics.js";
 import { checkAssignments } from "./named-expressions.js";

@@ -279,6 +279,8 @@ export class PythonBody {
     const constant = this.constants.get(name);
     if (constant?.kind === "number") return intConstant(this, constant.value);
     if (constant) refuse(`'${name}' is None or a function here, which is no value`, at);
+    if (!place && this.module.isOwnFunction(name))
+      refuse(`the class or function '${name}' is not supported as a value here`, at);
     if (!place) return this.numberNamed(name, at) ?? refuse(`the name '${name}' is not defined`, at);
     if (place.kind === "global") this.useOfModule(name, at);
     else this.checkBound(name, at);

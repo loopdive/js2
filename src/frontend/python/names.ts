@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The names that statements assign, by the text alone: once for each place that does. */
-import type { Annotation, Expression, ExpressionOf, Parameter, Statement, StatementOf } from "./syntax.js";
+/** The names in code, by the text alone: which ones it assigns, once for each place that does, and which it uses. */
+import type { Annotation, Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 
 /** Use the lexical class spelling for both attribute tokens and slot declarations. */
 export function privateName(className: string | undefined, name: string): string {
@@ -183,13 +183,6 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
   return new Set(locals.filter((name) => !outer.includes(name)));
 }
 
-/** The first parameter of a method, which mostly has no annotation. */
-export function typedInstance(className: string, first: Parameter): Parameter {
-  if (first.annotation || first.standard) return first;
-  const { position } = first;
-  return { ...first, annotation: { kind: "quoted", type: { kind: "name", name: className, position }, position } };
-}
-
 /** Whether `name` stands anywhere in `part`, also where a statement or a `lambda` gives it a value. */
 export function mentions(part: unknown, name: string): boolean {
   if (typeof part !== "object" || part === null) return part === name;
@@ -217,9 +210,3 @@ export function innerNames(part: unknown): readonly string[] {
   if (node.kind === "comprehension") own.push(...node.clauses.flatMap(({ target }) => namesIn(target)));
   return [...own, ...Object.values(part).flatMap(innerNames)];
 }
-
-/** The methods that read and write a property, or a field of an object of TypeScript. No program can write their names. */
-export const getterOf = (property: string): string => `get ${property}`;
-export const setterOf = (property: string): string => `set ${property}`;
-/** The name that the program gives the method `name`. */
-export const writtenMember = (name: string): string => name.slice(name.indexOf(" ") + 1);

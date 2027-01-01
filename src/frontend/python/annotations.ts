@@ -2,7 +2,7 @@
 /** Annotations where Python evaluates them: what they name has to be bound there, and to be the type it looks like. */
 import type { PythonBody } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import { writtenMember } from "./names.js";
+import { writtenMember } from "./member-names.js";
 import type { Annotation, ClassDefinition, FunctionDefinition } from "./syntax.js";
 
 /** The types that `annotation` is made of. */

@@ -158,3 +158,56 @@ class Color(Enum):
 
 
 print(Color.GREEN.label, Color.find("red"), Color.find("blue"), Color.first(), [each.label for each in Color])
+
+
+this = 7
+
+
+class Clamped:
+    """Its setters use names that `__init__` has too."""
+
+    def __init__(this, n: int, low: int = 2) -> None:
+        this._seen = 0
+        this._low = 0
+        this.limit = n
+        this.n = n
+        this.low = low
+
+    @staticmethod
+    def clamp(n: int) -> int:
+        return max(0, n)
+
+    @property
+    def low(self) -> int:
+        return self._low
+
+    @low.setter
+    def low(self, value: int) -> None:
+        self._low = value + this
+
+    @property
+    def limit(self) -> int | None:
+        return self._limit
+
+    @limit.setter
+    def limit(self, limit: int | None) -> None:
+        self._limit = limit
+
+    @property
+    def n(self) -> int:
+        return self._n
+
+    @n.setter
+    def n(self, n: int) -> None:
+        n = self.clamp(n)
+        for each in range(2):
+            n += each
+        self._n = n
+        self._seen += sum([one for one in range(n)])
+
+
+clamped = Clamped(-3)
+print(clamped.low, clamped.limit, clamped.n)
+clamped.limit = None
+clamped.n = 4
+print(clamped.limit, clamped.n, clamped._seen)
