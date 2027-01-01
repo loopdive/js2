@@ -850,6 +850,20 @@ closure cells for `exec`. Nested source evaluation, arbitrary mappings,
 bytecode construction and changes between generator and regular code
 are outside this subset.
 
+### Monitoring in evaluated programs
+
+`from sys import monitoring` exposes the CPython 3.14 event constants
+and six tool IDs. Use `register_callback` and `set_local_events` on an
+ordinary function's `__code__` to receive `LINE` events at statement
+boundaries and loop back edges during evaluation. Callbacks run in
+descending tool ID order. Returning `DISABLE` suppresses that site for
+the tool until `restart_events()`.
+
+The evaluator can inspect global event masks. It rejects active global
+callbacks, other local events and monitoring of suspended functions.
+Line positions follow source statements. There is no bytecode line table
+or instrumentation in the emitted Wasm.
+
 ### Warnings in evaluated programs
 
 `warnings` uses CPython 3.14.6's Python filters, registries, warning
