@@ -16,6 +16,7 @@ trap 'rm -rf "$QUALITY_RATCHETS_OUT"' EXIT
 # The slow ones first, so that no worker is left with one at the end.
 gates="
 import-cycles
+package-imports
 ir-dialect
 prepared-closure
 done-status-integrity

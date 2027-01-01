@@ -12,8 +12,8 @@
 #
 # Prettier's cost is per file, so the fix is to check only the files this push
 # changes: `git diff --name-only <merge-base>..HEAD`, filtered to the globs
-# `format:check` covers (`src/**/*.ts`, `tests/**/*.ts`, `scripts/**/*.ts` — see
-# package.json). That is seconds, so it runs unbounded and its verdict is final.
+# `format:check` covers (`src/**/*.ts`, `packages/*/src/**/*.ts`, `tests/**/*.ts`,
+# `scripts/**/*.ts` — see package.json). That is seconds, so it runs unbounded and its verdict is final.
 # CI's `quality` job still runs the whole-tree `format:check`.
 #
 # (#3409's portable-watchdog logic lived here before; with no watchdog there is
@@ -42,7 +42,7 @@ format_gate_base() {
 # errors on a path it cannot read; a deleted file has nothing to format).
 format_changed_files() {
   git diff --name-only --diff-filter=d "$1..HEAD" -- 2>/dev/null |
-    grep -E '^(src|tests|scripts)/.+\.ts$' |
+    grep -E '^(src|packages/[^/]+/src|tests|scripts)/.+\.ts$' |
     while IFS= read -r _fg_file; do
       [ -f "$_fg_file" ] && printf '%s\n' "$_fg_file"
     done
@@ -63,7 +63,7 @@ run_format_gate() {
   fi
   _fg_files=$(format_changed_files "$_fg_base")
   if [ -z "$_fg_files" ]; then
-    echo "Pre-push: no changed src/tests/scripts *.ts files since $(echo "$_fg_base" | cut -c1-10) — nothing to format-check."
+    echo "Pre-push: no changed src/packages/tests/scripts *.ts files since $(echo "$_fg_base" | cut -c1-10) — nothing to format-check."
     return 0
   fi
   _fg_count=$(printf '%s\n' "$_fg_files" | wc -l | tr -d ' ')
