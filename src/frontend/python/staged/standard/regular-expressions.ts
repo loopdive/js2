@@ -26,13 +26,8 @@ class _Immutable:
 class Match(_Immutable):
     __module__ = "re"
 
-    def __init__(self, pattern, string, pos, endpos, result):
-        self.re = pattern
-        self.string = string
-        self.pos = pos
-        self.endpos = endpos
-        self.lastindex, self.regs = result
-        self.lastgroup = None if self.lastindex is None else pattern._names[self.lastindex]
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create 're.Match' instances")
 
     def __repr__(self):
         return f"<re.Match object; span={self.span()}, match={self[0]!r}>"
@@ -130,7 +125,7 @@ class Pattern(_Immutable):
         endpos = max(0, min(len(text), endpos))
         result = _staged.sre_execute(self._code, self.groups, text, pos, endpos, mode, advance)
         if result is not None:
-            return Match(self, string, pos if begin is None else begin, endpos, result)
+            return _staged.sre_match(Match, self, string, pos if begin is None else begin, endpos, result)
 
     def search(self, string, pos=0, endpos=2147483647):
         return self._search(string, pos, endpos, 0)
@@ -178,23 +173,19 @@ class Pattern(_Immutable):
 
     def _parts(self, string, limit, repl, split):
         scan = self.scanner(string)
-        parts = []
-        last = n = 0
-        while not limit or n < limit:
-            m = scan.search()
-            if m is None:
-                break
-            parts.append(scan._text[last:m.start()])
+        def collect(result):
+            m = _staged.sre_match(Match, self, string, 0, scan._end, result)
             if split:
-                parts.extend(m.groups())
-            else:
-                part = repl(m)
-                if part is not None:
-                    parts.append(part)
-            last = m.end()
-            n += 1
-        parts.append(scan._text[last:])
-        return parts, n
+                return m.groups()
+            part = repl(m)
+            return () if part is None else (part,)
+
+        def refresh():
+            return self._text(string)
+
+        mutable = isinstance(string, (bytearray, memoryview))
+        return _staged.sre_parts(self._code, self.groups, scan._text, limit,
+                                 collect, refresh if mutable else None)
 
 class _Scanner:
     def __init__(self, pattern, string, pos, endpos):

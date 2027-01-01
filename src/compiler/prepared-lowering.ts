@@ -37,13 +37,14 @@ import { startupProjection } from "../backend/wasmgc/startup/own-data-rows.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { withStoredTexts } from "../backend/wasmgc/texts/stored-texts.js";
 import { emitBinary } from "../emit/binary.js";
-import { type FinishedModule, unpacked } from "../emit/finished-module.js";
+import { type FinishedModule, unpacked, unpackedWhenRead } from "../emit/finished-module.js";
 import { createEmptyModule, type WasmModule } from "../ir/types.js";
 import { buildLimits } from "../shared/contracts/build-preference.js";
 import type { LibraryModule } from "../shared/contracts/library-link.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import { emittedFunctionBodies } from "../wasm/code-immediates.js";
 import { countStackDepth } from "../wasm/physical/count-stack-depth.js";
+import { unpackWhenRead } from "../wasm/physical/stored-bodies.js";
 import { compactReferenceFrames } from "../wasm/physical/large-reference-frames.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
@@ -375,10 +376,10 @@ export function lowerPreparedProgram(
       );
     }
     const shared = share(program);
-    // Closed WASI commands can have the same oversized startup frames as a standalone module.
-    const framed = command || environment === "none" ? compactReferenceFrames(shared, command && !optimizes) : shared;
+    // A quick build has shared no locals yet. V8 keeps the state of all of them for every branch of a function.
+    const framed = command || environment === "none" ? compactReferenceFrames(shared, !optimizes) : shared;
     return lowerToGc(
-      overflow !== undefined ? packModule(counted(unpackModule(framed)), keepsPositions, "neutral") : framed,
+      overflow !== undefined ? packModule(counted(unpackWhenRead(framed)), keepsPositions, "neutral") : framed,
       start,
     );
   };
@@ -405,7 +406,7 @@ export function lowerPreparedProgram(
   const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
   if (!services && !separate && !usesSharedBytes(module)) return { module, started };
   // All three renumber functions, and read the numbers from GC instructions.
-  const lowered = gcProgram(unpacked(module));
+  const lowered = gcProgram(unpackedWhenRead(module));
   const finished = connectSharedBytes(
     services ? withHostServices(lowered, hidesTime, services === "random", options) : lowered,
   );
