@@ -5,15 +5,18 @@
  * - An array of numbers holds an f64, and `HOLE_F64_BITS` for undefined and for a hole. (#9480) A fixed one of int32 has
  *   neither, and (#10720) a growing one holds `NO_WORD` for what is no int32 (`proven-array-words.ts`). Outside the array,
  *   all these elements are the same.
+ * - (#10837) An array of instances holds references to them (`instances`).
  * - Every other array holds the dynamic value, and null for undefined and for a hole, because that is what a vector
  *   starts with. The value null itself is the dynamic undefined there. So the reference to an instance goes in and out
  *   as it is.
  */
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
+import { holdsInstances } from "../analysis/object-flow/array-forms.js";
 import { NO_WORD } from "../../shared/contracts/f64-value-markers.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
+import { SEALED_HEADER } from "../core/sealed-header.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
@@ -26,15 +29,18 @@ import {
   I64,
   OPTIONAL_NUMBER,
   type ReferenceStorage,
+  referenceTo,
   type SealedShapes,
 } from "./sealed-shapes.js";
 import {
+  absenceTest,
   boxed,
   emitNull,
   emptyContent,
   fromContent,
   intoContent,
   fromReference,
+  nullOf,
   referenceIn,
 } from "./sealed-values.js";
 
@@ -50,6 +56,8 @@ export interface ArrayElements {
   readonly from: (content: IrValueId) => IrValueId;
   readonly stored: (content: IrValueId) => IrValueId;
   readonly loaded: (element: IrValueId) => IrValueId;
+  /** What a vector starts with and has behind its end, where that is no hole. */
+  readonly blank?: () => IrValueId;
 }
 
 /** What each kind of element supplies; the type in the vector goes by the kind (`ELEMENT_TYPES`). */
@@ -152,6 +160,31 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
   };
 }
 
+/**
+ * (#10837) A reference as a slot holds it that can have any instance. Where the array can hold null too, null is that, and
+ * undefined and a hole are an instance without a prototype.
+ */
+function instances(
+  builder: IrFunctionBuilder,
+  element: FieldType,
+  { root, storageOf }: SealedShapes,
+  holdsNull: boolean,
+): ElementConversions {
+  const any = referenceTo(SEALED_HEADER.classId, () => root, holdsNull ? "both" : "undefined");
+  const storage = storageOf({ ...element, nullable: any.absent });
+  const valueIn = (content: IrValueId) => fromContent(builder, content, any);
+  return {
+    content: any.type,
+    hole: () => emptyContent(builder, any),
+    isHole: (content) => absenceTest(builder, valueIn(content), "undefined")!,
+    into: (value) => intoContent(builder, value, any),
+    from: (content) => fromContent(builder, intoContent(builder, valueIn(content), storage), storage),
+    stored: same,
+    loaded: same,
+    ...(holdsNull && { blank: () => nullOf(builder, any.type) }),
+  };
+}
+
 export function arrayElements(
   builder: IrFunctionBuilder,
   { form, elements, element }: SealedArray,
@@ -159,12 +192,14 @@ export function arrayElements(
 ): ArrayElements {
   const type = ELEMENT_TYPES[elements];
   if (elements === "value") return { type, ...values(builder, element, shapes) };
+  if (holdsInstances(elements))
+    return { type, ...instances(builder, element, shapes, elements === "instance-or-null") };
   if (elements === "number") return optionalNumbers(builder);
   return { type, ...(form === "fixed" ? int32s : mostlyInt32s)(builder) };
 }
 
-/** Grows the vector where it has no such index yet. */
-export const setElement = (
+/** Grows the vector where it has no such index yet. What is before the index and behind the end so far starts anew. */
+export const storeElement = (
   builder: IrFunctionBuilder,
   { type, stored }: Pick<ArrayElements, "type" | "stored">,
   vector: IrValueId,
@@ -172,16 +207,44 @@ export const setElement = (
   content: IrValueId,
 ): void => void builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(type)), [vector, index, stored(content)], null);
 
-/** Makes holes of the elements from `start` to `end`. */
-export const clearElements = (
+/** The same, and the elements between the two are holes. */
+export function setElement(
   builder: IrFunctionBuilder,
-  { type, stored, hole }: ArrayElements,
+  elements: ArrayElements,
   vector: IrValueId,
+  index: IrValueId,
+  content: IrValueId,
+): void {
+  const end = elements.blank && builder.emitVecLenI32(vector);
+  storeElement(builder, elements, vector, index, content);
+  if (end === undefined) return;
+  const gap = builder.collectBodyInstrs(() => fillElements(builder, elements, vector, elements.hole(), end, index));
+  builder.emitIfStmt({ cond: builder.emitBinary("i32.gt_u", index, end, I32), then: gap, else: [], rare: "then" });
+}
+
+/** Gives the elements from `start` to `end` the same content. */
+const fillElements = (
+  builder: IrFunctionBuilder,
+  { type, stored }: ArrayElements,
+  vector: IrValueId,
+  content: IrValueId,
   start: IrValueId,
   end: IrValueId,
 ): void =>
   void builder.emitCall(
     irIntrinsicFuncRef(irVecOperationSymbol("fill", type)),
-    [vector, stored(hole()), start, end],
+    [vector, stored(content), start, end],
     null,
   );
+
+/** What an element has from now on that the array no longer has. */
+export const blankContent = ({ blank, hole }: ArrayElements): IrValueId => (blank ?? hole)();
+
+/** Empties the elements from `start` to `end`, which is that of the vector. */
+export const clearElements = (
+  builder: IrFunctionBuilder,
+  elements: ArrayElements,
+  vector: IrValueId,
+  start: IrValueId,
+  end: IrValueId,
+): void => fillElements(builder, elements, vector, blankContent(elements), start, end);

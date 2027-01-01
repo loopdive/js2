@@ -14,7 +14,7 @@ import { createIrBindingId } from "./identity-values.js";
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "./identity.js";
 import type { IrGlobalBinding, IrGlobalRef, IrTypeRef } from "./nodes.js";
 import { typeRef } from "./core/type-references.js";
-export { irSupportTypeRef } from "./core/type-references.js";
+export { irClassTypeRef, irSupportTypeRef } from "./core/type-references.js";
 
 type IrBindingOwnerId = IrSourceId | IrUnitId | IrClassId;
 
@@ -85,15 +85,5 @@ export function irSourceTypeRef(
       role: checkedRole,
       ordinal,
     }),
-  });
-}
-
-/** Reference the exact layout intention for one source-qualified class. */
-export function irClassTypeRef(classId: IrClassId, adapterName: string): IrTypeRef {
-  const checkedClassId = requireNonEmpty(classId, "class type identity") as IrClassId;
-  return typeRef(adapterName, {
-    kind: "class",
-    classId: checkedClassId,
-    bindingId: createIrBindingId({ ownerId: checkedClassId, domain: "class", role: "layout" }),
   });
 }
