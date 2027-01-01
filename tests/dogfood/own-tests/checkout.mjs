@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// A package's repository at the tag of the measured release, made ready to run: what only the release contains is added
+// to it, and its test files import the test frameworks of `frameworks/` in place of the real ones.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, extname, join, relative } from "node:path";
+
+import { cacheRoot, installOnce, setupPopular } from "../popular/setup.mjs";
+import { REGISTRY_SOURCE } from "./registry.mjs";
+
+const HERE = import.meta.dirname;
+const FRAMEWORKS = {
+  assert: "assert",
+  "node:assert": "assert",
+  "assert/strict": "assert-strict",
+  "node:assert/strict": "assert-strict",
+  ava: "ava",
+  tap: "tap",
+  tape: "tap",
+  "node:test": "node-test",
+  ubqtest: "ubqtest",
+  uvu: "uvu",
+  "uvu/assert": "uvu-assert",
+  vitest: "vitest",
+};
+/** CommonJS gets these as the function that they are. */
+const CALLABLE = new Set(["assert", "assert-strict", "ava", "node-test", "tap"]);
+const MOCHA = ["after", "afterEach", "before", "beforeEach", "context", "describe", "it", "specify"];
+const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g;
+const SPECIFIER_AND_END = new RegExp(`${SPECIFIER.source}(\\s*\\))?`, "g");
+const SCRIPT = /\.[cm]?[jt]sx?$/;
+
+const git = (root, ...args) =>
+  execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+/** The tests' own dependencies, installed once for each lockfile beside the packages themselves. */
+function testDependencies() {
+  const hash = createHash("sha256")
+    .update(readFileSync(join(HERE, "package-lock.json")))
+    .digest("hex")
+    .slice(0, 16);
+  return installOnce(HERE, join(cacheRoot(), `own-tests-${hash}`));
+}
+
+/** The repository at the commit of the pin, as it was there: an earlier run changed its tests. */
+function clone(root, { repo, tag, commit }) {
+  if (existsSync(root)) return git(root, "checkout", "-q", "-f", commit);
+  mkdirSync(dirname(root), { recursive: true });
+  const fresh = mkdtempSync(join(dirname(root), "clone-"));
+  try {
+    execFileSync("git", ["clone", "-q", "--depth", "1", "--branch", tag, repo, fresh], { stdio: "pipe" });
+    const head = git(fresh, "rev-parse", "HEAD");
+    if (head !== commit) throw new Error(`${repo} ${tag} is ${head}, expected ${commit}`);
+    renameSync(fresh, root);
+  } finally {
+    rmSync(fresh, { recursive: true, force: true });
+  }
+}
+
+/** Adds the files of the published package that its repository does not have: what its build writes. */
+function addPublishedFiles(from, to) {
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const [source, target] = [join(from, entry.name), join(to, entry.name)];
+    if (entry.name === "node_modules") {
+      // The versions that this package, and no other of the installation, depends on.
+      if (!existsSync(target)) symlinkSync(source, target, "dir");
+    } else if (!existsSync(target)) cpSync(source, target, { recursive: true });
+    else if (entry.isDirectory()) addPublishedFiles(source, target);
+  }
+}
+
+/** The module that says which file's tests come next, inside the folder of frameworks. */
+export const announcementOf = (file) => `begin/${file.replaceAll("/", "__")}.js`;
+
+const IS_MODULE = /^\s*(?:import\s*["'{*\w]|export\s)/m;
+
+export function rewriteTest(source, { toFrameworks, usesMocha, announcement }) {
+  const rewritten = source.replace(SPECIFIER_AND_END, (match, head, quote, name, end = "") => {
+    if (!Object.hasOwn(FRAMEWORKS, name)) return match;
+    const framework = FRAMEWORKS[name];
+    const isCall = head.startsWith("require") && CALLABLE.has(framework);
+    return `${head}${quote}${toFrameworks}/${framework}.js${quote}${end}${isCall ? ".default" : ""}`;
+  });
+  const isModule = IS_MODULE.test(source);
+  // A module waits for what it imports: so for the test file before it, even one that awaits.
+  const first = isModule && announcement ? `import "${toFrameworks}/${announcement}";` : "";
+  if (!usesMocha) return first + rewritten;
+  const names = MOCHA.filter((name) => new RegExp(`\\b${name}\\b`).test(source));
+  const line = isModule
+    ? `import { ${names.join(", ")} } from "${toFrameworks}/mocha.js";`
+    : `var { ${names.join(", ")} } = require("${toFrameworks}/mocha.js");`;
+  const directive = /^(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*(["'])use strict\1;?/.exec(rewritten)?.[0] ?? "";
+  return `${directive}${first}${line}${rewritten.slice(directive.length)}`;
+}
+
+/** Puts the test frameworks beside the package's files and answers where. */
+export function addFrameworks(root) {
+  const frameworks = join(root, ".own-tests");
+  rmSync(frameworks, { recursive: true, force: true });
+  cpSync(join(HERE, "frameworks"), frameworks, { recursive: true });
+  copyFileSync(join(HERE, "../standalone-node-assert.js"), join(frameworks, "assert.js"));
+  writeFileSync(join(frameworks, "registry-of-node.ts"), REGISTRY_SOURCE);
+  writeFileSync(join(frameworks, "package.json"), '{ "type": "module" }\n');
+  mkdirSync(join(frameworks, "begin"));
+  return frameworks;
+}
+
+/**
+ * @returns {{ root: string, version: string, testFiles: string[], deferred: Map<string, string> }} `deferred`: the test
+ * files that do not run here, each with the reason
+ */
+export function setupOwnTests(name, pin) {
+  const release = setupPopular(name);
+  const root = join(testDependencies(), "packages", `${name}-${pin.commit.slice(0, 12)}`);
+  clone(root, pin);
+  const files = git(root, "ls-files").split("\n");
+  const pattern = new RegExp(pin.tests);
+  const testFiles = files.filter((file) => pattern.test(file)).sort();
+  if (testFiles.length === 0) throw new Error(`${name} ${pin.tag} has no test file ${pin.tests}`);
+
+  const base = join(root, pin.directory ?? "");
+  addPublishedFiles(release.root, base);
+  const frameworks = addFrameworks(root);
+
+  for (const file of testFiles) writeFileSync(join(frameworks, announcementOf(file)), "");
+  const isTestCode = (file) => pattern.test(file) || /(?:^|\/)(?:tests?|specs?|__tests__|__utils)\//.test(file);
+  const deferred = new Map(Object.entries(pin.deferred ?? {}));
+  for (const file of files.filter((path) => SCRIPT.test(extname(path)) && isTestCode(path))) {
+    const path = join(root, file);
+    const toFrameworks = relative(dirname(path), frameworks).replaceAll("\\", "/");
+    const usesMocha = pin.framework === "mocha" && pattern.test(file);
+    writeFileSync(
+      path,
+      rewriteTest(readFileSync(path, "utf8"), {
+        toFrameworks:
+          toFrameworks.startsWith(".") && !toFrameworks.startsWith(".own") ? toFrameworks : `./${toFrameworks}`,
+        usesMocha,
+        announcement: pattern.test(file) ? announcementOf(file) : undefined,
+      }),
+    );
+  }
+  return { root, version: release.version, testFiles, deferred };
+}

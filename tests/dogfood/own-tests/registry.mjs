@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// The list of tests of one program, as a module that every test framework here registers with. It is the shared shim
+// of the upstream suites (`upstream-suite-runner.mjs`) plus the names of the files and groups a test belongs to.
+import { UPSTREAM_TEST_STANDALONE_EXPORTS } from "../upstream-standalone-lane.mjs";
+import { UPSTREAM_TEST_EXPORTS, UPSTREAM_TEST_SHIM_NODE } from "../upstream-suite-runner.mjs";
+
+/** Stands between the file and the name of a test in the name that the program reports. */
+export const FILE_END = "\t";
+
+const NAMED_REGISTRATION = `
+const currentGroups: string[] = [];
+let currentFile = "";
+/** What follows belongs to this file, and the hooks of the one before do not. */
+export function beginFile(name: string): void {
+  currentFile = name;
+  for (const hooks of [__upstreamBeforeEach, __upstreamAfterEach, __upstreamBeforeAll, __upstreamAfterAll] as any[])
+    hooks.length = 0;
+}
+export const fileName = (): string => currentFile;
+export function register(name: string, body: any): void {
+  __upstreamRegister(currentFile + ${JSON.stringify(FILE_END)} + currentGroups.concat(String(name)).join(" > "), body);
+}
+/** Runs the body of a suite, whose tests and hooks belong to it. */
+export function group(name: any, body: any): void {
+  currentGroups.push(typeof name === "function" ? name.name : String(name));
+  describe("", body);
+  currentGroups.pop();
+}
+/** One test or suite for each row, as Jest and Vitest make them. */
+export function tableTests(add: any, cases: any, ...values: any[]): any {
+  const rows = cases.raw ? __upstreamTableRows(cases, values) : cases;
+  return (name: string, body: any) => {
+    for (const row of rows) {
+      const args = Array.isArray(row) ? row : [row];
+      let next = 0;
+      const title = String(name).replace(/%[sdifjo]/g, () => String(args[next++]));
+      add(title, () => body(...args));
+    }
+  };
+}
+export const text = __upstreamValue;
+export const matcher = __upstreamMatcher;
+export const same = (actual: any, expected: any): boolean => __upstreamSame(actual, expected);
+export { afterAll, afterEach, beforeAll, beforeEach, expect, expectTypeOf, vi };
+`;
+
+export const REGISTRY_SOURCE = [
+  UPSTREAM_TEST_SHIM_NODE,
+  UPSTREAM_TEST_EXPORTS,
+  NAMED_REGISTRATION,
+  UPSTREAM_TEST_STANDALONE_EXPORTS,
+].join("\n");
+
+/** What the entry of a program hands on, for Node (`runNative`) and for the compiled module. */
+export const REGISTRY_EXPORTS = [
+  ...[...UPSTREAM_TEST_EXPORTS.matchAll(/export (?:async )?function (\w+)/g)].map((match) => match[1]),
+  ...[...UPSTREAM_TEST_STANDALONE_EXPORTS.matchAll(/export function (\w+)/g)].map((match) => match[1]),
+];
+
+/** Where Node finds the registry: its loaders for the two kinds of modules would each make one of their own. */
+export const REGISTRY_IN_NODE = Symbol.for("js2.own-tests");
+const NAMES = REGISTRY_SOURCE.matchAll(/^export (?:async )?(?:function|const) (\w+)|^export \{(.*)\};$/gm);
+const EXPORTS = [...NAMES].flatMap(([, name, list]) => (name ? [name] : list.split(",").map((part) => part.trim())));
+export const REGISTRY_IN_NODE_SOURCE = `
+const registry = (globalThis as any)[Symbol.for("${REGISTRY_IN_NODE.description}")];
+export const { ${EXPORTS.join(", ")} } = registry;
+`;
