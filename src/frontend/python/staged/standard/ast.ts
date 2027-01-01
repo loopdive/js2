@@ -41,6 +41,12 @@ const compare: Record<ComparisonOperator, string> = {
 };
 const unary = { negate: "USub", plus: "UAdd", not: "Not", invert: "Invert" };
 
+function statementEnd(s: Statement): PythonPosition | undefined {
+  if (s.kind === "if") return statementEnd(s.otherwise.at(-1) ?? s.then.at(-1)!);
+  if ((s.kind === "function" || s.kind === "class") && s.body?.length) return statementEnd(s.body.at(-1)!);
+  return endOf(s);
+}
+
 export function syntaxTree(
   run: Evaluator,
   text: string,
@@ -82,6 +88,8 @@ export function syntaxTree(
   const expr = (e: Expression, store = false): Value => location(e, convert(e, store), end(e));
   const many = (items: readonly Expression[], store = false) => new ListObject(items.map((e) => expr(e, store)));
   const optional = (e?: Expression) => (e ? expr(e) : NONE);
+  const keywords = (pairs: Extract<Expression, { kind: "call" }>["keywords"]) =>
+    new ListObject(pairs.map((k) => make("keyword", k.name ? str(k.name) : NONE, expr(k.value))));
   function convert(e: Expression, store: boolean): Value {
     const ctx = () => make(store ? "Store" : "Load");
     switch (e.kind) {
@@ -134,12 +142,7 @@ export function syntaxTree(
           many(e.operands.slice(1)),
         );
       case "call":
-        return make(
-          "Call",
-          expr(e.callee),
-          many(e.args),
-          new ListObject(e.keywords.map((k) => make("keyword", k.name ? str(k.name) : NONE, expr(k.value)))),
-        );
+        return make("Call", expr(e.callee), many(e.args), keywords(e.keywords));
       case "format": {
         if (e.template) return refuse("template strings in ast.parse are not supported", e);
         return make(
@@ -201,16 +204,24 @@ export function syntaxTree(
       new ListObject(defaults),
     );
   }
-  function statementEnd(s: Statement): PythonPosition | undefined {
-    if (s.kind === "pass") return behind(s.position, "pass");
-    if (s.kind === "assign" || s.kind === "expression") return end(s.value);
-    if (s.kind === "raise") return s.error ? end(s.cause ?? s.error) : behind(s.position, s.kind);
-    if (s.kind === "assert") return end(s.message ?? s.condition);
-    if (s.kind === "return") return s.value ? end(s.value) : behind(s.position, s.kind);
-    if (s.kind === "function" && s.body.length) return statementEnd(s.body.at(-1)!);
-    return undefined;
-  }
+  const suite = (statements: readonly Statement[]) => new ListObject(statements.map(statement));
   function statement(s: Statement): Value {
+    if (s.kind === "if")
+      return location(s, make("If", expr(s.condition), suite(s.then), suite(s.otherwise)), statementEnd(s));
+    if (s.kind === "class" && s.body && !s.typeParameters) {
+      return location(
+        s,
+        make(
+          "ClassDef",
+          str(s.declaredName ?? s.name),
+          many(s.bases ?? []),
+          keywords(s.classKeywords ?? []),
+          suite(s.body),
+          many(s.decorators ?? []),
+        ),
+        statementEnd(s),
+      );
+    }
     if (s.kind === "function" && !s.typeParameters) {
       const returns = s.returns && ends.annotations.get(s.returns);
       return location(
@@ -219,7 +230,7 @@ export function syntaxTree(
           s.isAsync ? "AsyncFunctionDef" : "FunctionDef",
           str(s.declaredName ?? s.name),
           parameters(s.parameters),
-          new ListObject(s.body.map(statement)),
+          suite(s.body),
           many(s.decorators ?? []),
           optional(returns),
         ),
@@ -230,16 +241,17 @@ export function syntaxTree(
     if (s.kind === "assert")
       return location(s, make("Assert", expr(s.condition), optional(s.message)), statementEnd(s));
     if (s.kind === "return") return location(s, make("Return", optional(s.value)), statementEnd(s));
-    if (s.kind === "import")
-      return location(
-        s,
-        make("Import", new ListObject([make("alias", str(s.module), s.local && !s.bindRoot ? str(s.local) : NONE)])),
+    if (s.kind === "import" || s.kind === "from" || s.kind === "future") {
+      const aliases = new ListObject(
+        ends.imports
+          .get(s)!
+          .map((a) => location(a, make("alias", str(a.name), a.asname ? str(a.asname) : NONE), endOf(a))),
       );
-    if (s.kind === "from") {
-      const level = s.module.match(/^\.+/)?.[0].length ?? 0;
-      const name = s.module.slice(level);
-      const aliases = s.names.map((n) => make("alias", str(n.name), n.local === n.name ? NONE : str(n.local)));
-      return location(s, make("ImportFrom", name ? str(name) : NONE, new ListObject(aliases), int(level)));
+      if (s.kind === "import") return location(s, make("Import", aliases), endOf(s));
+      const module = s.kind === "future" ? "__future__" : s.module;
+      const level = module.match(/^\.+/)?.[0].length ?? 0;
+      const name = module.slice(level);
+      return location(s, make("ImportFrom", name ? str(name) : NONE, aliases, int(level)), endOf(s));
     }
     if (s.kind === "expression") return location(s, make("Expr", expr(s.value)), end(s.value));
     if (s.kind === "assign" && !s.annotation)
@@ -247,7 +259,7 @@ export function syntaxTree(
     if (s.kind === "pass") return location(s, make("Pass"), statementEnd(s));
     return refuse(`ast.parse does not support ${s.kind} statements`, s);
   }
-  if (mode === "exec") return make("Module", new ListObject(body.map(statement)), new ListObject([]));
+  if (mode === "exec") return make("Module", suite(body), new ListObject([]));
   const first = body[0];
   return first?.kind === "expression"
     ? make("Expression", expr(first.value))

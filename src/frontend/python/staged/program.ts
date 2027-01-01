@@ -18,7 +18,7 @@ import { Ended, NeedsFirstPass, raise, Raised } from "./errors.js";
 import { isSubclass } from "./attributes.js";
 import { Evaluator, type Live, type LoopMemory, positional } from "./evaluator.js";
 import { type FindForeign, foreignModule } from "./foreign.js";
-import { packageOf, parentOf } from "./imports.js";
+import { moduleLocation, packageOf, parentOf } from "./imports.js";
 import { libraryWith } from "./libraries.js";
 import { openSource, readSource, sourceInfo, sourceChildren } from "./standard/source-io.js";
 import { installWarnings } from "./standard/warnings.js";
@@ -134,9 +134,7 @@ export function evaluation({
     ]);
     if (!isLibrary && run.builtinNamespace)
       cells.set("__builtins__", name === "__main__" ? run.builtinNamespace : run.builtinNamespace.dict);
-    // Supplied files live under the virtual root. Their paths survive chdir.
-    if (!isLibrary && fileName && !fileName.startsWith("<"))
-      cells.set("__file__", str(fileName.startsWith("/") ? fileName : "/" + fileName));
+    if (!isLibrary) moduleLocation(cells, fileName, name === packageName);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program", fileName);
     return { module, scope: new FileScope(cells, fileName, isLibrary, packageName, module) };
   };
