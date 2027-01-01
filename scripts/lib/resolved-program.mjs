@@ -2,9 +2,9 @@
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { ModuleResolver } from "../../src/index.ts";
 import { projectGraphRoot, projectGuestFiles } from "../../src/project-resolution.ts";
-import { privateFileError } from "../../src/node-library/private-files.ts";
-import { withNodeModules } from "../../src/node-library/with-node-modules.ts";
-import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
+import { privateFileError } from "../../src/node/library/private-files.ts";
+import { withNodeModules } from "../../src/node/library/with-node-modules.ts";
+import { resolveCjsLoaderGraph } from "../../src/node/commonjs/cjs-loader-graph.ts";
 
 /**
  * The program of the file `path`, resolved from the packages installed in `root` (standalone: ESM `exports` maps, the

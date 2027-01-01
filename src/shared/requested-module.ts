@@ -6,17 +6,24 @@ import { moduleBesideScript, MODULE_TYPES, type ModuleType, typedModuleName } fr
 /** `other`: an attribute or a type no module has, or attributes only the run time knows. */
 export type RequestedType = ModuleType | "javascript" | "other";
 
-export function requestedType({ parent }: ts.Node): RequestedType {
-  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))
-    return typeOfAttributes(parent.attributes?.elements.map(({ name, value }) => [name, value]) ?? []);
-  const options = ts.isCallExpression(parent) ? parent.arguments[1] : undefined;
-  if (!options) return "javascript";
-  const written = entriesOf(options);
-  if (!written) return "other";
-  if (written.length === 0) return "javascript";
-  const [[name, value]] = written as [Attribute];
-  const attributes = written.length === 1 && name.text === "with" ? entriesOf(value) : undefined;
+export function requestedType(node: ts.Node): RequestedType {
+  const attributes = requestedAttributes(node);
   return attributes ? typeOfAttributes(attributes) : "other";
+}
+
+/** Literal attributes in source order. A caller that needs the values
+ * must still check each initializer. */
+export function requestedAttributes({ parent }: ts.Node, ignoreOtherOptions = false): readonly Attribute[] | undefined {
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))
+    return parent.attributes?.elements.map(({ name, value }) => [name, value] as const) ?? [];
+  const options = ts.isCallExpression(parent) ? parent.arguments[1] : undefined;
+  if (!options) return [];
+  const written = entriesOf(options);
+  if (!written || (ignoreOtherOptions && written.some(([name]) => name.text === "__proto__"))) return;
+  const entries = ignoreOtherOptions ? written.filter(([name]) => name.text === "with") : written;
+  if (!entries.length) return [];
+  const [[name, value]] = entries as [Attribute];
+  return entries.length === 1 && name.text === "with" ? entriesOf(value) : undefined;
 }
 
 /**

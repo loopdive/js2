@@ -68,7 +68,7 @@
   },
   "overrides": [
     {
-      "include": ["src/stdlib/web/**"],
+      "include": ["src/stdlib/web/**", "src/node/stdlib/web/**"],
       "linter": { "rules": { "style": { "noArguments": "off" } } }
     },
     {

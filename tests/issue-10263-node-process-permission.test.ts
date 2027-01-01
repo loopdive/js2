@@ -2,12 +2,12 @@
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 import { resolveProject } from "../src/project-resolution.js";
 import { expect, it } from "vitest";
 import { buildCompiledImports } from "../src/runtime.js";
 import { compileApart } from "./helpers/child-compile.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 
 it("denies execution and imports only clock services", { timeout: 300000 }, async () => {
   const built = await compileApart(

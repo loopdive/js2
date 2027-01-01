@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { wasiFormat } from "../src/shared/contracts/wasi-version.js";
+import { wasiFormat } from "../src/wasi/contracts/wasi-version.js";
 
 const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const homepage = read("website/index.html");
@@ -15,7 +15,7 @@ it("links the homepage to the measured cases, runner instructions and pinned ups
   expect(homepage).toContain('href="#wasi-compatibility"');
   expect(section).toContain('href="./wasi-compatibility.csv" download');
   expect(section).toContain("docs/wasi-compatibility.md");
-  const revision = read("scripts/wasi-compat.mjs").match(/const revision = "([a-f0-9]{40})"/)?.[1];
+  const revision = read("scripts/wasi/compat.mjs").match(/const revision = "([a-f0-9]{40})"/)?.[1];
   expect(revision).toBeTruthy();
   for (const text of [section, read("docs/wasi-compatibility.md")]) {
     expect(text).toContain("WebAssembly/wasi-testsuite/tree/" + revision);

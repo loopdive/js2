@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { nodePartOf } from "../src/checker/node-library.js";
+import { nodePartOf } from "../src/node/checker/node-library.js";
 import { compile } from "../src/index.js";
 import { runOnIrPath } from "./helpers/ir-path-program.js";
 
@@ -36,8 +36,10 @@ describe("#9832 the globals of a program made for Node", () => {
     { timeout: 120_000 },
     async () => {
       for (const [source, name] of [
-        ["export function get(url: string) { return fetch(url); }", "fetch"],
-        ["const has = typeof fetch === 'function'; export const get = () => (has ? fetch('x') : null);", "fetch"],
+        [
+          "const has = typeof WebSocket === 'function'; export const get = () => has ? new WebSocket('ws://x') : null;",
+          "WebSocket",
+        ],
         ["export function open(url: string) { return new WebSocket(url); }", "WebSocket"],
       ]) {
         const { success, errors } = await compile(source!, { ...NODE, checkTypes: true });
@@ -53,9 +55,8 @@ it("#9832 takes the types that the globals name, and none that only a page has",
   const part = nodePartOf(readFileSync(library, "utf8"));
   const declares = (name: string) =>
     new RegExp(`^(?:interface|type|declare var|declare function) ${name}\\b`, "m").test(part);
-  for (const name of ["URL", "Console", "RequestInit", "BodyInit", "Performance"])
+  for (const name of ["URL", "Console", "RequestInit", "BodyInit", "Performance", "fetch"])
     expect(declares(name), name).toBe(true);
-  for (const name of ["Window", "Document", "Node", "HTMLElement", "name", "fetch"])
-    expect(declares(name), name).toBe(false);
+  for (const name of ["Window", "Document", "Node", "HTMLElement", "name"]) expect(declares(name), name).toBe(false);
   expect(part).not.toContain("declare var WebSocket");
 });

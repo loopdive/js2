@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 import { buildNpmCompatPerfDriver, getNpmCompatPerfSpec } from "./dogfood/npm-compat-perf-specs.mjs";
 import { packageEntryCompileOptions } from "./dogfood/package-entry-harness.mjs";
 

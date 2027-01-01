@@ -3,9 +3,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
-import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
-import { CHECKOUT } from "../../scripts/node-tests/fetch.mjs";
-import { loadTestGraph } from "../../scripts/node-tests/graph.mts";
+import { NodeLibrary } from "../../scripts/node/lib/lib-source.mts";
+import { CHECKOUT } from "../../scripts/node/tests/fetch.mjs";
+import { loadTestGraph } from "../../scripts/node/tests/graph.mts";
 import { compileMulti } from "../../src/index.ts";
 
 const pathOf = (name: string): string => fileURLToPath(new URL(name, import.meta.url));

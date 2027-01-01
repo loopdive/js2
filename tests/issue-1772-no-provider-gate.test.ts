@@ -1,6 +1,6 @@
 // #1772 Phase 2 / Slice P2-a — wire the "no provider" codegen gate.
 //
-// `src/checker/node-capability-map.ts` (#2634) provides `isMemberSatisfiable`,
+// `src/node/checker/node-capability-map.ts` (#2634) provides `isMemberSatisfiable`,
 // but until this slice it was DEAD CODE — nothing in `src/codegen/` consulted it,
 // so a path-based `node:fs` member (`readFileSync(path)`) under `--target wasi`
 // produced only the generic #1035 error / a silent link failure, not the precise

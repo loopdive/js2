@@ -196,7 +196,7 @@ import { ENGINE_ROWS } from "./native-engine.js";
 import { PAGE_ROWS } from "./native-page.js";
 import { RANDOM_ROWS } from "./native-random.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
-import { SYSTEM_ROWS } from "./native-system-calls.js";
+import { SYSTEM_ROWS } from "../../../wasi/wasmgc/native-system-calls.js";
 import { IO_ROWS } from "./native-realm-io.js";
 import { STRING_ROWS } from "./native-string-rows.js";
 import { TIME_ROWS } from "./native-realm-time.js";

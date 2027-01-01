@@ -18,7 +18,7 @@ import type { EveryRealmLibrary } from "../ir/realm/realm-library-text.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 import { fnv1a64 } from "../shared/contracts/text-digest.js";
 import { LEAVES_BUILT_INS } from "../stdlib/generated/library-facts.js";
-import { filesOfProgram, isNodeLibraryFile } from "../shared/contracts/node-library-files.js";
+import { filesOfProgram, isNodeLibraryFile } from "../node/contracts/node-library-files.js";
 import type { CompiledLibrary } from "./program-library.js";
 
 export interface SourceSupply {
@@ -34,6 +34,8 @@ export interface SourceSupply {
   readonly inner?: readonly string[];
   /** (#10194) The supplies whose texts are joined to `text`. */
   readonly parts?: readonly SourceSupply[];
+  /** Connect a source to other compiler-provided modules after all file names are known. */
+  readonly link?: (files: Record<string, string>, name: string, sources: ReadonlyMap<string, string>) => void;
 }
 
 interface CompiledSupply {
@@ -186,10 +188,15 @@ export function withLibrarySources(
       texts.pop()! + freezing(supplies.flatMap(({ library }) => library.globals.map((name) => `globalThis.${name}`))),
     );
   }
-  return {
-    ...files,
-    ...Object.fromEntries(supplies.map(({ library }, place) => [libraryFileName(library, place), texts[place]!])),
-  };
+  const joined = { ...files };
+  const names = new Map<string, string>();
+  supplies.forEach(({ library }, place) => {
+    const name = libraryFileName(library, place);
+    names.set(library.name, name);
+    joined[name] = texts[place]!;
+  });
+  for (const { library, link } of supplies) link?.(joined, names.get(library.name)!, names);
+  return joined;
 }
 
 /** (#10137) Whether it is stored of the text, or of each of its parts, that it leaves the realm's built-ins alone. */

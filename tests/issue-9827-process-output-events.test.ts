@@ -4,9 +4,9 @@
 // holds Node's `events` for it.
 
 import { describe, expect, it } from "vitest";
-import { joinNodeModules } from "../src/node-library/module-files.js";
+import { joinNodeModules } from "../src/node/library/module-files.js";
 import { buildCompiledImports } from "../src/runtime.js";
-import { LIBRARY_FILE } from "../src/shared/contracts/node-library-files.js";
+import { LIBRARY_FILE } from "../src/node/contracts/node-library-files.js";
 import { compileApart } from "./helpers/child-compile.js";
 
 describe("#9827 the outputs of process", () => {

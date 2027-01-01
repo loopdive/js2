@@ -8,10 +8,10 @@ import { buildCompiledImports } from "../src/runtime.js";
 import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
 import { compile, compileProject } from "../src/index.js";
 import { packageEntryCompileOptions } from "./dogfood/package-entry-harness.mjs";
-import { moduleFile } from "../src/shared/contracts/node-library-files.js";
+import { moduleFile } from "../src/node/contracts/node-library-files.js";
 import { yieldToRpc } from "./helpers/yield-to-rpc.js";
-import { shippedModule } from "../src/node-library/shipped-modules.js";
-import { withNodeModules } from "../src/node-library/with-node-modules.js";
+import { shippedModule } from "../src/node/library/shipped-modules.js";
+import { withNodeModules } from "../src/node/library/with-node-modules.js";
 import { resolveProject } from "../src/project-resolution.js";
 
 it("admits only file modules from the system library when storage is private", () => {

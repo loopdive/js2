@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileProject } from "../src/index.ts";
-import { foldStandaloneProcessEnvBranches } from "../src/cjs-standalone-env-fold.ts";
+import { foldStandaloneProcessEnvBranches } from "../src/node/commonjs/cjs-standalone-env-fold.ts";
 
 let dir = "";
 
