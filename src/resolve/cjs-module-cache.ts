@@ -98,6 +98,7 @@ export class ModuleCache {
     private readonly mapped?: "entry" | "module",
     readonly guest = false,
     private readonly requests?: ReadonlySet<string>,
+    private readonly paths?: readonly string[],
   ) {
     this.name = binding + ".cache";
     this.owner = binding + "_owner";
@@ -174,7 +175,7 @@ function ${loader}() {
   ${lookup}
   ${requireText}const __cjs_module = ${this.binding}.record(${id}, ${file}, ${directory}, ${this.entry === true ? "parent ?? null" : "parent"});
   ${requireText || this.guest ? `const ${this.owner} = __cjs_module;` : ""}
-  ${exposeRequire ? "__cjs_module.require = require;" : ""}
+  ${this.paths ? `__cjs_module.paths = ${JSON.stringify(this.paths)};\n  ` : ""}${exposeRequire ? "__cjs_module.require = require;" : ""}
   ${this.binding}.link(parent, __cjs_module);
   ${script ? "" : `${slot} = __cjs_module;`}
   ${this.entry === true ? `${this.main} ??= __cjs_module;` : ""}

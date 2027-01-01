@@ -62,7 +62,7 @@ export class ComputedRequests {
 
   constructor(
     private readonly paths: ProjectPaths,
-    helpers: Pick<RequestContext, "source" | "readJson">,
+    helpers: Pick<RequestContext, "source" | "readJson" | "forwarded">,
     private readonly supplies: (name: string) => boolean,
     moduleEval?: string,
   ) {

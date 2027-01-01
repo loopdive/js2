@@ -9,13 +9,14 @@
 // with its importers, before the `require` runs: ES modules have no lazy evaluation.
 
 import * as path from "path";
+import { modulePaths } from "./cjs-lookup-paths.js";
 import { ModuleConsumers } from "./cjs-loader-bindings.js";
 import { evalScriptText, needsEvalBindings } from "./eval-script.js";
 import { rejectedEntry } from "../shared/contracts/eval-command.js";
 import { requireFactory, requireProperties, factorySource, type RequireFactory } from "./cjs-require-factory.js";
 import { mayChangeEnvironment, type OtherNames } from "../cjs-standalone-env-fold.js";
 import { cjsExportNames } from "../cjs-export-names.js";
-import type { ImportChoices } from "./node-import-arguments.js";
+import { ForwardedRequests, type ImportChoices } from "./node-import-arguments.js";
 import { NodeDynamicImports } from "./node-dynamic-imports.js";
 import { guestImportEdits } from "./guest-imports.js";
 import { ComputedRequests, computedCalls } from "./cjs-computed-require.js";
@@ -130,6 +131,7 @@ class CjsLoaderGraph {
   readonly dependencies?: DependencyFilenames;
   private dynamicGuest = false;
   private readonly dynamicImports?: NodeDynamicImports;
+  private readonly forwarded?: ForwardedRequests;
   private readonly dataImports = new Set<string>();
   private readonly guestPaths?: ReturnType<typeof projectGuestPaths>;
   /** Every module, those made for a file included, after what it imports. */
@@ -159,15 +161,16 @@ class CjsLoaderGraph {
     if (!resolver.browserFiles && (kind.hasSystem || kind.privateFs)) {
       if (kind.privateFs && kind.hasProcess) this.dependencies = new DependencyFilenames();
       this.guestPaths = projectGuestPaths(rootDir, resolver, this.dependencies, kind.hasSystem);
-      if (kind.hasSystem && kind.hasProcess && !kind.guestLoader)
+      if (kind.hasSystem && kind.hasProcess && !kind.guestLoader) {
+        this.forwarded = new ForwardedRequests(kind.importChoices);
         this.dynamicImports = new NodeDynamicImports(
           () => this.canonicalize(rootDir),
           this.guestPaths,
           () => this.linker().context,
           (id, file) => (supplies(id, this.kind) ? undefined : resolver.dynamicPackage(id, file)),
           kind.evalEntry?.file,
-          kind.importChoices,
         );
+      }
     }
   }
 
@@ -187,8 +190,11 @@ class CjsLoaderGraph {
     const entryModule = this.importTarget(entry);
     // An exported factory also serves calls in its importers. Collect those edges before emitting it.
     let consumers: ModuleConsumers | undefined;
+    let withPaths = false;
     if (this.cacheFile)
       for (const [path, file] of this.visited) {
+        // A caller can read a cached child's paths before its body returns.
+        withPaths ||= /\bpaths\b|\\u/.test(file.text);
         if (file.factory?.exports.size) {
           if (!consumers || consumers.size !== this.visited.size) consumers = new ModuleConsumers(this.visited);
           consumers.collect(path, file.factory.exports, file.factory.collect);
@@ -196,10 +202,11 @@ class CjsLoaderGraph {
           if (!file.isCommonJs) this.files.set(path, file.factoryText + this.files.get(path)!);
         }
       }
-    const importChoices = this.dynamicImports?.forwarded(() =>
+    const importChoices = this.forwarded?.collect(() =>
       consumers?.size === this.visited.size ? consumers : new ModuleConsumers(this.visited),
     );
-    if (!importChoices && !this.observesCache && !this.relinkEntry && this.visited.has(entry)) this.emitCommonJs(entry);
+    if (!importChoices && !this.observesCache && !this.relinkEntry && this.visited.has(entry))
+      this.emitCommonJs(entry, withPaths);
     // Options such as { paths } can expose the first map failure during
     // wrapper emission. Reuse the memoized answers to link all wrappers consistently.
     const lateFailure = this.cacheFile && !hadErrors && this.resolver.packageErrors?.length;
@@ -277,7 +284,7 @@ class CjsLoaderGraph {
     };
   }
 
-  private cache(file: string, source?: ts.SourceFile, main = false): ModuleCache | undefined {
+  private cache(file: string, source?: ts.SourceFile, main = false, withPaths = false): ModuleCache | undefined {
     if (!this.cacheFile) return;
     const paths = this.guestPaths?.(file);
     if (paths)
@@ -288,10 +295,11 @@ class CjsLoaderGraph {
         this.resolver.packageErrors?.length ? (main ? "entry" : "module") : undefined,
         !!this.kind.guestLoader,
         this.resolver.packageRequests,
+        withPaths ? modulePaths(path.posix.dirname(paths.filename)) : undefined,
       );
   }
 
-  private emitCommonJs(entry: string): void {
+  private emitCommonJs(entry: string, withPaths: boolean): void {
     const inOrder = this.cacheFile ? new Set<string>() : modulesLoadedInOrder(entry, this.visited);
     const first = this.visited.get(entry)!;
     const emit = (filePath: string, paths: CommonJsLinks["paths"]) => {
@@ -303,7 +311,7 @@ class CjsLoaderGraph {
         this.visited.size === (filePath === entry ? 1 : 2) &&
         (filePath === entry || (!first.isCommonJs && first.loads[0]?.target === filePath)) &&
         loads.length === 0;
-      const cache = this.cache(filePath, source, filePath === entry);
+      const cache = this.cache(filePath, source, filePath === entry, withPaths);
       const dynamic = cache?.guest
         ? guestImportEdits(
             source,
@@ -654,6 +662,7 @@ class CjsLoaderGraph {
     return (this.computed ??= new ComputedRequests(
       this.guestPaths!,
       {
+        forwarded: this.forwarded,
         source: (file, id) => this.builder(file, id),
         readJson: (file, id) => {
           const target = this.helperTarget(file, id);

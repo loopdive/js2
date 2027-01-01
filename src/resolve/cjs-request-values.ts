@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Candidate strings for a computed module request. Never replace the argument by a prediction.
  * The original code runs and the loader checks its result against the linked names. */
+import type { ForwardedRequests } from "./node-import-arguments.js";
 import type * as path from "path";
 import { isLocalResolve, lookupDirectories } from "./cjs-lookup-paths.js";
 import { isComputedCall, memberName } from "../cjs-wrapper-names.js";
@@ -17,11 +18,12 @@ import {
   type Builder,
   type BuilderContext,
 } from "./cjs-request-builders.js";
-import { dataNames, REQUEST_LIMIT as LIMIT, type ReadJson } from "./cjs-request-data.js";
+import { dataNames, firstCallbackValues, REQUEST_LIMIT as LIMIT, type ReadJson } from "./cjs-request-data.js";
 export { importedId };
 
 export interface RequestContext extends BuilderContext {
   readonly moduleEval?: string;
+  readonly forwarded?: ForwardedRequests;
   readonly readJson?: ReadJson;
   readonly inputs?: ReadonlyMap<ts.ParameterDeclaration, readonly ts.Expression[]>;
   readonly created?: {
@@ -151,7 +153,7 @@ class RequestValues {
   private parameter(use: ts.Identifier): Choices | undefined {
     const param = unwrittenBindingOf(use);
     if (!param || !ts.isParameter(param) || param.dotDotDotToken || param.initializer) return;
-    const inputs = this.context.inputs?.get(param);
+    const inputs = this.context.inputs?.get(param) ?? firstCallbackValues(use, param);
     if (inputs) {
       if (inputs.length > LIMIT || this.context.created?.forwarded.has(param)) return;
       const names = new Set<string>();
@@ -240,6 +242,8 @@ class RequestValues {
       if (yes && no && yes.length + no.length <= LIMIT) return [...new Set([...yes, ...no])];
       return;
     }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      return this.values(node.right, env);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
       return this.list([node.left, node.right], env)?.map((parts) => parts.join(""));
     if (ts.isTemplateExpression(node) && node.end - node.pos <= MAX_LENGTH)
@@ -476,10 +480,13 @@ export function lookupCall(access: ts.Node): ts.CallExpression | undefined {
 }
 
 export function requestValues(argument: ts.Expression, context: RequestContext): Choices | undefined {
+  const known = context.forwarded?.lookup(argument);
+  if (known) return known;
   const values = new RequestValues(context).values(argument, new Map());
   // An empty set means parsing or argument validation fails before lookup.
   // Preserve the argument and its guard even though there is no file edge.
-  return values && [...new Set(values)];
+  if (values) return [...new Set(values)];
+  context.forwarded?.defer(argument, context);
 }
 
 export function requestDirectories(options: ts.Expression, context: RequestContext) {

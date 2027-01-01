@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ModuleResolver } from "../resolve.js";
-import type { ModuleConsumers } from "./cjs-loader-bindings.js";
-import { importArguments, type ImportChoices } from "./node-import-arguments.js";
 import { posix } from "node:path";
 import { requestGuard } from "./cjs-computed-require.js";
 import { requestValues, type RequestContext } from "./cjs-request-values.js";
@@ -43,18 +41,12 @@ export class NodeDynamicImports {
   private readonly targets = new Map<string, Map<string, string>>();
   private readonly helpers = new Map<string, { id: string; names: Map<string, string> }>();
   private context?: RequestContext;
-  private readonly pending = new Map<ts.SourceFile, ts.Expression[]>();
-  forwarded(consumers: () => ModuleConsumers) {
-    if (this.pending.size) return importArguments(this.pending, consumers(), this.requestContext(), this.known);
-  }
-
   constructor(
     private readonly root: () => string,
     private readonly paths: Paths,
     private readonly requests: () => RequestContext,
     private readonly packageFile: ModuleResolver["dynamicPackage"],
     private readonly evalFile?: string,
-    private readonly known?: ImportChoices,
   ) {}
 
   private requestContext() {
@@ -108,13 +100,8 @@ export class NodeDynamicImports {
         return;
       }
 
-      const ids = this.known?.get(file)?.get(arg.pos) ?? requestValues(arg, this.requestContext());
-      if (!ids) {
-        const args = this.pending.get(source) ?? [];
-        args.push(arg);
-        this.pending.set(source, args);
-        return;
-      }
+      const ids = requestValues(arg, this.requestContext());
+      if (!ids) return;
       const choices = new Map<string, LocalTarget>();
       for (const id of ids) {
         const target = probe(id);
