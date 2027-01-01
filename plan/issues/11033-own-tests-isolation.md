@@ -1,9 +1,10 @@
 ---
 id: 11033
 title: "Own tests of npm packages: a working directory per file, classes in tap's patterns"
-status: in-progress
+status: done
 created: 2027-01-01
 updated: 2027-01-01
+completed: 2027-01-01
 priority: high
 feasibility: easy
 reasoning_effort: medium
@@ -43,7 +44,16 @@ there, so they do not count:
 
 ## Result
 
-Tests that count in Node, measured 2027-01-01 (before: with the directories of [#11030](11030-own-tests-files.md)):
+Tests that count in Node, measured 2027-01-01 (before: b7fb5c9e64, which has the mocks of
+[#11029](11029-own-tests-snapshots-and-mocks.md)):
 
-| Package | Before | After |
-| ------- | ------ | ----- |
+| Package | Before | After | Of  |
+| ------- | ------ | ----- | --- |
+| glob    | 344    | 370   | 373 |
+| semver  | 132    | 135   | 139 |
+
+- The three of glob that stay out: two compare with a snapshot that holds the name of ubqtest's own test directory, and
+  one skips itself.
+- The four of semver compare with stored snapshots of a started process.
+- minimatch (501) and picomatch (1,983) count as many as before.
+- Test: `tests/issue-11027-npm-own-tests.test.ts`.
