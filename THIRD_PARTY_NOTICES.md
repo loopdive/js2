@@ -676,6 +676,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## CPython 3.14
 
+`src/stdlib/generated/python-enum.ts` includes the automatic member values,
+namespace and lookup helpers from CPython 3.14.6's `Lib/enum.py`.
+`src/stdlib/generated/python-async-abc.ts` includes the asynchronous
+protocol classes from the same release's `Lib/_collections_abc.py`.
+
 `src/stdlib/generated/python-collections.ts` uses selected definitions
 from CPython 3.14.6's `Lib/_collections_abc.py`, `Lib/collections/__init__.py`,
 `Lib/enum.py` and `Lib/inspect.py` as well as the full
