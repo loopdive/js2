@@ -5,12 +5,19 @@ import { type PlacedFunctions, placeFunctions, segmentsOf } from "../../../link/
 import { HOST_KERNELS, PYTORCH } from "../../../shared/contracts/compiled-functions.js";
 import type { HostStub } from "../../../shared/contracts/host-stub.js";
 import type { DataSegment, ModuleHome } from "../../addressed-module.js";
-import { Code, type CValue } from "../../c/code.js";
+import { Code, type CValue } from "../../../../packages/frontend-c/src/code.js";
 import { COMPLEX_KERNELS } from "../../../stdlib/generated/python-complex.js";
-import { CModule, HOSTS } from "../../c/module.js";
-import { cUnits } from "../../c/program.js";
-import type { TranslationUnit } from "../../c/syntax.js";
-import { type CType, DOUBLE, kindOf, type PointerType, type ScalarType, UNSIGNED } from "../../c/types.js";
+import { CModule, HOSTS } from "../../../../packages/frontend-c/src/module.js";
+import { cUnits } from "../../../../packages/frontend-c/src/program.js";
+import type { TranslationUnit } from "../../../../packages/frontend-c/src/syntax.js";
+import {
+  type CType,
+  DOUBLE,
+  kindOf,
+  type PointerType,
+  type ScalarType,
+  UNSIGNED,
+} from "../../../../packages/frontend-c/src/types.js";
 import { irTypeOf } from "../../machine-code.js";
 import type { ForeignCode } from "../code.js";
 import { refuse } from "../diagnostics.js";

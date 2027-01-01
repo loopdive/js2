@@ -397,6 +397,21 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
 
 <!-- AUTO:conformance-end -->
 
+## Packages
+
+The compiler is moving from `src/` into packages of this repository, one each
+for the IR, every front end and every backend (project-lead decision,
+2027-01-01, #10820). [packages/README.md](packages/README.md) says how a
+package is declared and how a folder moves into one.
+
+- A file below `packages/` imports another package by its name
+  (`@loopdive/js2-core/ir/builder.js`). A file in `src/`, a test or a script
+  imports a package's file by its path.
+- `pnpm run check:package-imports` holds every import between packages to the
+  packages' manifests: `dependencies` and `exports`.
+- Move a folder with `node scripts/move-to-package.mjs`, never by hand. A
+  branch that was open during a move merges `main` and runs the same command.
+
 ## Codegen patterns
 
 - **New code that needs type info uses the oracle (`src/checker/oracle.ts`),

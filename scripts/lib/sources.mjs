@@ -6,14 +6,20 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { baseBlob, changedPaths, issueFilesAmong } from "./change-scope.mjs";
+import { isInSources, sourceFolders } from "./workspace-packages.mjs";
 
-/** A compiler source: TypeScript under `src/`, declaration files left out. Paths are repo-relative with `/`. */
-export const isSource = (path) => path.startsWith("src/") && path.endsWith(".ts") && !path.endsWith(".d.ts");
+/**
+ * A compiler source: TypeScript in `src/` or in the `src/` of a package (#10820), declaration files left out. Paths
+ * are repo-relative with `/`.
+ */
+export const isSource = (path) => isInSources(path) && path.endsWith(".ts") && !path.endsWith(".d.ts");
 
 /** Every source of the tree, sorted. */
 export function listSources(repoRoot) {
-  return readdirSync(join(repoRoot, "src"), { recursive: true })
-    .map((name) => `src/${name.split(sep).join("/")}`)
+  return sourceFolders(repoRoot)
+    .flatMap((folder) =>
+      readdirSync(join(repoRoot, folder), { recursive: true }).map((name) => `${folder}/${name.split(sep).join("/")}`),
+    )
     .filter(isSource)
     .sort();
 }
@@ -29,7 +35,7 @@ export function listSources(repoRoot) {
  * } | undefined}
  */
 export function readChangeSet(repoRoot, base) {
-  const changed = changedPaths(repoRoot, base, "src", "plan/issues");
+  const changed = changedPaths(repoRoot, base, "src", "packages", "plan/issues");
   if (!changed) return undefined;
   const sources = [...changed]
     .filter(isSource)

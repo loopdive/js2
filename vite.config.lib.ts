@@ -1,8 +1,11 @@
 import { builtinModules } from "node:module";
+import { relative, resolve } from "node:path";
 import { DiagnosticCategory } from "typescript";
-import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from "vite";
+import { defineConfig, normalizePath, type ConfigEnv, type Plugin, type UserConfig } from "vite";
 import { compilerChunk } from "./scripts/build/compiler-chunk";
+import { declarationPlaces } from "./scripts/build/declaration-places.mjs";
 import { separateLibraryDeclarations } from "./scripts/build/library-phases";
+import { sourceFolders } from "./scripts/lib/workspace-packages.mjs";
 import dts from "vite-plugin-dts";
 
 // Library build config for npm publishing as @loopdive/js2.
@@ -11,10 +14,12 @@ import dts from "vite-plugin-dts";
 // bare `node:*` / `fs` / `path` imports are preserved as externals.
 const nodeBuiltins = [...builtinModules, ...builtinModules.map((m) => `node:${m}`)];
 const PROCESS_ENV_BINDING = "__js2wasmProcessEnv";
+const OUT_DIR = resolve(import.meta.dirname, "dist");
 const declarationSources = {
-  include: ["src/**/*.ts"],
-  exclude: ["src/**/*.test.ts"],
+  include: sourceFolders(import.meta.dirname).map((folder) => `${folder}/**/*.ts`),
+  exclude: sourceFolders(import.meta.dirname).map((folder) => `${folder}/**/*.test.ts`),
 };
+const places = declarationPlaces(import.meta.dirname);
 
 export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, declarationOnly = false } = {}) {
   const jsrBuild = mode === "jsr";
@@ -23,8 +28,14 @@ export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, 
     ? [
         dts({
           ...(declarationOnly ? { declarationOnly: true } : {}),
-          entryRoot: "src",
+          // The plugin lays the declarations out as the repository is; `declarationPlaces` says where each is
+          // published and how it names the others (#10820).
+          entryRoot: ".",
           ...declarationSources,
+          beforeWriteFile(filePath, content) {
+            const path = normalizePath(relative(OUT_DIR, filePath));
+            return { filePath: resolve(OUT_DIR, places.placeOf(path)!), content: places.textOf(path, content) };
+          },
           rollupTypes: false,
           // The declarations of the copied parser (src/frontend/typescript-syntax), which the public ones refer to.
           copyDtsFiles: true,
@@ -57,7 +68,7 @@ export function createLibraryConfig({ mode }: ConfigEnv, { declarations = true, 
     esbuild: jsrBuild ? { keepNames: true, legalComments: "none" } : undefined,
     build: {
       target: "node20",
-      outDir: "dist",
+      outDir: OUT_DIR,
       emptyOutDir: true,
       sourcemap: false,
       minify: jsrBuild ? "esbuild" : false,

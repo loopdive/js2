@@ -20,7 +20,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
  */
 export function runNetGrowthGate({ name, folders, patterns, advice }) {
   const { base, how } = resolveChangeBase(REPO_ROOT);
-  const changed = base && changedPaths(REPO_ROOT, base, "src");
+  const changed = base && changedPaths(REPO_ROOT, base, "src", "packages");
   if (!changed) {
     console.error(`${name} gate: FAILED - no base to compare with (${how}). Fetch main.`);
     process.exit(1);
