@@ -43,3 +43,18 @@ variables of `createTypeChecker`, which `checkTypeRelatedTo` has in its own envi
 - The fields of a new environment are collected in `environment-fields.ts`, for this pass and for #10433.
 - Acceptance: answers as the JS engine over several levels, for closures in loops, generators, functions that are objects and versions,
   on both backends; the function that makes the closures no longer reads what it only hands on; tsc faster.
+
+## Result
+
+In tsc 587 closures refer to their maker's environment, and the captures that they copy fell from 4,475 to 2,032 (log of the compile,
+2027-01-01). Making and calling closures in a small native program: 43.6 ns before, 41.8 ns after, 72 ns in Node 25.9.
+
+Measured together with #10912 and the main of 2027-01-01 (the version before had #10909, not these):
+
+| tsc 5.9.3 as a trained native program (2027-01-01, in turns on one box; Node 25.9) | before | after | Node |
+|---|---|---|---|
+| native program | 175.0 MB | 173.0 MB | |
+| 675 files, median of 3 | 1.54 s, 666 MB | 1.24 s, 637 MB | 1.99 s (one run) |
+| project with very large types, 2 runs | 15.89 / 15.53 s, 2,423 MB | 14.17 / 14.16 s, 2,183 MB | 13.78 s (one run, beside a compile) |
+
+Output and status are the same as Node's on the 2 files and the 675 files.
