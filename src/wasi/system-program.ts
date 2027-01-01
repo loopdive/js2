@@ -3,7 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { checkedModule } from "../ir/modules/module-export-resolution.js";
 import type { ProvidedModule } from "../node/library/provided-modules.js";
-import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../node/contracts/cjs-loader-abi.js";
 import { ts } from "../ts-api.js";
 import { isAmbient, type JavaScriptProgram, ownSources } from "../ir-option/javascript-program.js";
 import type { ProgramNeed } from "../ir-option/program-needs.js";

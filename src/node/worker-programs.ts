@@ -6,7 +6,7 @@
  */
 import { withCustomSection } from "../emit/wasm-sections.js";
 import { workerTexts, type LinkWorker } from "./worker-sites.js";
-import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "./contracts/cjs-loader-abi.js";
 import {
   isWorkerThreadsModule,
   SHARED_BYTES_SECTION,

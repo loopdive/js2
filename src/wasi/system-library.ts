@@ -2,7 +2,7 @@
 /** (#9287) `process` and `node:fs` for a WASI command: the modules of `src/wasi/stdlib/system` with what a program uses of them. */
 import { ITERATION } from "../node/library/provided-modules.js";
 import { HOST_AREA } from "./platform/host-area.js";
-import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../node/contracts/cjs-loader-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import {
   ENDING,

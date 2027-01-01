@@ -15,7 +15,7 @@ export const LAYERS = [
   {
     id: "middle",
     what: "from the syntax tree to the decision about every value: IR, analyses, passes",
-    prefixes: ["src/ir/"],
+    prefixes: ["src/ir/", "src/node/ir/"],
   },
   {
     id: "built-ins",

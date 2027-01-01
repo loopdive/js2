@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { loadedCommonJs, requiredSpecifiers } from "./cjs-module-loader.js";
 import { wrapperNames } from "./cjs-wrapper-names.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import { virtualFilename } from "../../shared/contracts/virtual-filename.js";
 import { ts } from "../../ts-api.js";
 import { parseModule } from "../../resolve/module-specifiers.js";

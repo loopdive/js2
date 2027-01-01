@@ -11,7 +11,7 @@ import {
   lexicalVariableDeclarationOf,
   resolvesToSourceBinding,
 } from "../../ir/analysis/ast-scope.js";
-import { moduleAliasAccess, type ModuleAliasAccess } from "../../ir/modules/cjs-closed-module-alias.js";
+import { moduleAliasAccess, type ModuleAliasAccess } from "../ir/cjs-closed-module-alias.js";
 import { identifierWritesOf, isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";

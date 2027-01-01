@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { jsonInitializer } from "../../../src/shared/json-initializer.ts";
-import { missingModule, throwRequestError, type RequestError } from "../../../src/shared/cjs-request-error.ts";
+import { missingModule, throwRequestError, type RequestError } from "../../../src/node/commonjs/cjs-request-error.ts";
 import type { LibraryFile, Mentions } from "../../../src/node/library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
 import {

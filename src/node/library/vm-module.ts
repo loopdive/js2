@@ -2,7 +2,7 @@
 /** (#10064) An imported vm call is the boundary of a Script, not an eval in the importing module. */
 import { sloppyScriptOrError } from "../../frontend/eval/script.js";
 import { resolvesBelowScript } from "../../ir/analysis/ast-scope.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import { countRealmSites } from "../../ir/realm/realm-entry.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";

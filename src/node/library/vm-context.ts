@@ -6,7 +6,7 @@ import { STANDALONE_GLOBAL_NAMES } from "../../ir/program/builtin-prototype-keys
 import { REALM_CODE_STOP } from "../../ir/program/dynamic-realm-code.js";
 import { CREATE_REALM_ENTRY } from "../../ir/program/host-realm-entry.js";
 import { withRealmCode } from "../../ir/realm/realm-code-text.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import { LIBRARY_FILE } from "../contracts/node-library-files.js";
 
 export interface VmUses {

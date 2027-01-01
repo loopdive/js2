@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { resolvesToSourceBinding } from "../../ir/analysis/ast-scope.js";
 import {
   isAssignmentOperator,
   isDeclaredLocalName,

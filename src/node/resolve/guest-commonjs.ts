@@ -14,7 +14,7 @@ import {
 } from "../library/generated/commonjs.js";
 import { projectGuestFilename } from "../../resolve/keyed-project-graph.js";
 import { parseModule } from "../../resolve/module-specifiers.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import { commonJsWrapper } from "../commonjs/commonjs-wrapper.js";
 import { embeddedModules } from "./guest-data.js";
 import { guestEsModule, templateImports } from "./guest-esm.js";

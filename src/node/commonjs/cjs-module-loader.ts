@@ -12,7 +12,7 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
-import { invalidRequire, throwRequestError } from "../../shared/cjs-request-error.js";
+import { invalidRequire, throwRequestError } from "./cjs-request-error.js";
 import type { ModuleCache } from "./cjs-module-cache.js";
 import { DEFAULT_EXPORT } from "./cjs-rewrite.js";
 import {
@@ -31,7 +31,7 @@ import {
   isStoreTarget,
 } from "../../shared/binding-writes.js";
 import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
-import { COMMONJS_BODY, LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { COMMONJS_BODY, LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "../../shared/contracts/unsupported-call.js";
 import { jsonInitializer } from "../../shared/json-initializer.js";
 import { ts } from "../../ts-api.js";

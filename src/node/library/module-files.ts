@@ -4,7 +4,7 @@
  * what they load, and a file for each module that exports its members.
  */
 import type { CompiledLibrary } from "../../compiler/program-library.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 import {
   normalizeMultiFileName,
   type ProjectModuleResolutions,

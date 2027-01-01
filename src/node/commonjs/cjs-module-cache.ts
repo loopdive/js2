@@ -3,9 +3,9 @@
 import * as path from "path";
 import { packageErrorSource, type PackageErrors } from "../resolve/package-errors.js";
 import { EXPERIMENTAL_WARNING, REQUIRE_ADDRESS } from "../library/generated/commonjs.js";
-import { missingModule } from "../../shared/cjs-request-error.js";
+import { missingModule } from "./cjs-request-error.js";
 import { getDefaultEnvironment } from "../../env.js";
-import { LOADER_EXPORT } from "../../shared/contracts/cjs-loader-abi.js";
+import { LOADER_EXPORT } from "../contracts/cjs-loader-abi.js";
 
 export const CACHE_SPECIFIER = "cjs:cache";
 function warningSource(requests?: ReadonlySet<string>, startup?: "quiet" | "warn") {

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A request the linker can prove invalid even without looking for a file. */
-import { getDefaultEnvironment } from "../env.js";
+import { getDefaultEnvironment } from "../../env.js";
 
 export interface RequestError {
   readonly code: "ERR_UNKNOWN_BUILTIN_MODULE" | "ERR_INVALID_ARG_VALUE" | "MODULE_NOT_FOUND";

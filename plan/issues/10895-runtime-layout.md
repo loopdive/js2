@@ -23,7 +23,7 @@ import-cycles-allow:
   - backend->wasi: 1 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - checker->node: 2 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - compiler->node: 6 # 2027-01-01 (#10895): existing imports regrouped by runtime
-  - ir->node: 4 # 2027-01-01 (#10895): existing imports regrouped by runtime
+  - ir->node: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - ir->wasi: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - ir-option->wasi: 7 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - native->wasi: 10 # 2027-01-01 (#10895): existing imports regrouped by runtime
@@ -34,14 +34,14 @@ import-cycles-allow:
   - node->resolve: 20 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - node->wasi: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - project-resolution.ts->node: 2 # 2027-01-01 (#10895): existing imports regrouped by runtime
-  - resolve->node: 4 # 2027-01-01 (#10895): existing imports regrouped by runtime
+  - resolve->node: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - runtime->wasi: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - stdlib->wasi: 1 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->backend: 2 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->ir: 3 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->ir-option: 1 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->native: 2 # 2027-01-01 (#10895): existing imports regrouped by runtime
-  - wasi->node: 3 # 2027-01-01 (#10895): existing imports regrouped by runtime
+  - wasi->node: 5 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->runtime: 17 # 2027-01-01 (#10895): existing imports regrouped by runtime
   - wasi->stdlib: 2 # 2027-01-01 (#10895): existing imports regrouped by runtime
 ---
@@ -61,7 +61,7 @@ import-cycles-allow:
 
 ## Result
 
-Moved 395 files. The directory map and entry points are in docs/compiler.md.
+Moved 398 files. The directory map and entry points are in docs/compiler.md.
 Node tools share one repository root. Library source lookup maps virtual
 WASI names to scripts/wasi/node for both reads and directory enumeration.
 The realm generator uses one owner map for source and output directories.

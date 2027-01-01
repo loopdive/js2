@@ -18,7 +18,7 @@ import { parseModule } from "../../../src/resolve/module-specifiers.ts";
 import { searchFunction, type SearchCall } from "../../../src/node/commonjs/cjs-search.ts";
 import type { RequestContext } from "../../../src/node/commonjs/cjs-request-values.ts";
 import { requestedType } from "../../../src/shared/requested-module.ts";
-import { invalidRequire } from "../../../src/shared/cjs-request-error.ts";
+import { invalidRequire } from "../../../src/node/commonjs/cjs-request-error.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../../src/resolve.ts";
 import {
   commonJsProgram,

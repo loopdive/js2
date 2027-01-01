@@ -23,7 +23,7 @@ import { isWrapperName, wrapperNames } from "./cjs-wrapper-names.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { PositionMap } from "../../position-map.js";
-import { invalidRequire } from "../../shared/cjs-request-error.js";
+import { invalidRequire } from "./cjs-request-error.js";
 import { isNodeBuiltin, normalizeNodeBuiltin } from "../../import-resolver.js";
 
 /** The variable that holds `module.exports` of a CommonJS module that became an ES module. */
