@@ -16,6 +16,31 @@ export function ssize(n: number, at: Node, message = "Python int too large to co
 export const indexOf = (run: Evaluator, value: Value, at: Node): Value =>
   run.special(value, "__index__", [], at) ?? value;
 
+/** CPython converts both C int and long to signed 32-bit values on WASI. */
+export function numericIndex(run: Evaluator, value: Value, at: Node, error: string, what = "an index"): number {
+  const x = indexOf(run, value, at);
+  if (x.kind === "dynamic") return refuse(what + " known only at run time is not supported", at);
+  if (x.kind === "int" || x.kind === "bool" || x.kind === "wide") return Number(x.value);
+  return raise("TypeError", x === value ? error : "__index__ returned non-int (type " + typeName(x) + ")", at);
+}
+
+export function cInteger(
+  run: Evaluator,
+  value: Value,
+  at: Node,
+  type: "int" | "long" | "ssize_t" = "int",
+  what?: string,
+): number {
+  const size = numericIndex(
+    run,
+    value,
+    at,
+    "'" + typeName(value) + "' object cannot be interpreted as an integer",
+    what,
+  );
+  return ssize(size, at, "Python int too large to convert to C " + type);
+}
+
 export const indexIn = (run: Evaluator, index: Value, at: Node): Value =>
   index.kind === "slice"
     ? {

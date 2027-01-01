@@ -6,6 +6,7 @@ import { ERROR_CAPTURE_STACK_TRACE } from "../../../runtime/contracts/realm-erro
 import type { ts } from "../../../ts-api.js";
 import { asOfArray } from "./engine-properties.js";
 import { isPrimitive, isText, join, keep, type Known, NONE, objectsOf, only, type Type } from "./known.js";
+import { holdsNumbers } from "./built-ins/buffers-and-views.js";
 import { textOfNames } from "./listed-names.js";
 import {
   type AbstractObject,
@@ -127,6 +128,8 @@ export function convertedBy(path: string, self: Known, args: Arguments): Known {
   if (path === `Error.${ERROR_CAPTURE_STACK_TRACE}`) return argument(args, 0);
   // (#9848) It hands the elements to the function and keeps what that gives. Another constructor can convert that.
   if (path === "Array.from" && isOnlyArray(self)) return likeArrays(argument(args, 0));
+  // (#10800) Their row takes the elements, and what it gets of them is converted there.
+  if (holdsNumbers(path)) return join(likeArrays(argument(args, 0)), argumentsFrom(args, 1));
   if (ON_PROMISES.test(path)) return self;
   if (REPLACES.test(path)) return join(self, argument(args, 0), keep(argumentsFrom(args, 1), isNoFunction));
   if (path === JOIN) return join(likeArrays(self), argument(args, 0));

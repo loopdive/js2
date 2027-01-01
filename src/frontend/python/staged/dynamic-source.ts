@@ -19,6 +19,7 @@ import {
   Cells,
   type ClosureCell,
   type CodeObject,
+  moduleCode,
   type DictObject,
   FunctionObject,
   int,
@@ -159,18 +160,7 @@ export function compileSource(
     if (error instanceof PythonSyntaxError) sourceError(run, error, text, fileName, mode, at);
     throw error;
   }
-  return {
-    kind: "code",
-    futureFlags: flags | importedFlags(body),
-    name: "<module>",
-    qualifiedName: "<module>",
-    definition: at,
-    parameters: [],
-    free: [],
-    body,
-    sourceMode: mode,
-    fileName,
-  };
+  return moduleCode(fileName, flags | importedFlags(body), mode, body);
 }
 
 export function executeSource(
