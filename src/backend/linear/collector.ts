@@ -51,7 +51,10 @@ const LEAST_AT_END = { "collects in recursion": 1 << 20, collects: 1 << 24 } as 
  * of it. Its end would mostly read and move what stays, and often no more memory is needed after it (#10793).
  */
 const SIZE_AT_END = 4;
-/** A loop's limit may stay as high as this, however small the heap is, and in a larger heap no function leaves garbage. */
+/**
+ * A loop's limit may stay as high as this, however small the heap is. In a larger heap a function that ends leaves its
+ * garbage only until the heap has grown by half of what is in use, or of the addresses that are left (#10896).
+ */
 const SAFE_LIMIT = 1 << 30;
 /**
  * So many calls inside each other have to fit on the stack before anything moves. The collector's own go up to ten deep,
@@ -251,12 +254,21 @@ export class Collector {
   #isDueAfterResult(): Instr {
     const { top } = this.#allocator;
     const [start, newest, allocated, survived, work] = [0, 1, 2, 3, 4];
-    const [settled, repeats] = [this.#own.read("settled"), this.#own.read("repeats")];
+    const [settled, repeats, inUse] = [this.#own.read("settled"), this.#own.read("repeats"), this.#own.read("inUse")];
     const isHalf = [get(work), i32(1), op("i32.shr_u"), op("i32.ge_u")];
     const body = (): Instr[] => [
-      // What the last collection kept behind `start` was often a result that nobody needs any more.
-      ...[top, i32(SIZE_AT_END), op("i32.div_u"), ...minimum(this.#own.read("inUse"), get(start)), op("i32.lt_u")],
-      ...[top, i32(SAFE_LIMIT), op("i32.lt_u"), op("i32.and"), when([i32(0), op("return")])],
+      ...[top, i32(SAFE_LIMIT), op("i32.lt_u")],
+      when(
+        // What the last collection kept behind `start` was often a result that nobody needs any more.
+        [top, i32(SIZE_AT_END), op("i32.div_u"), ...minimum(inUse, get(start)), op("i32.lt_u")],
+        // In a large heap each collection takes long, and one shortly after another has little to find.
+        [
+          ...[top, inUse, op("i32.sub"), tee(allocated), inUse, i32(1), op("i32.shr_u"), op("i32.lt_u")],
+          ...[get(allocated), ...this.#rest(2), op("i32.lt_u"), op("i32.and")],
+        ],
+        I32,
+      ),
+      when([i32(0), op("return")]),
       ...[top, get(start), op("i32.sub"), set(allocated)],
       // A smaller inner phase can use the space just reclaimed. Always reconsider
       // the outer region, or a heap that shrank below the previous start.
