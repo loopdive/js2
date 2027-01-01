@@ -21,11 +21,13 @@ import {
   I32,
   Locals,
   block,
+  br,
   brIf,
   loop,
   resolveLabels,
   sel,
   add,
+  mul,
   gt,
   inc,
   eq,
@@ -313,7 +315,9 @@ function repeatCost(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
     ...set(REPEAT_COST, c(2)),
     ...brIf("cost", eq(add(get(A), c(1)), get(PC))),
     ...set(REPEAT_COST, c(0)),
-    ...brIf("cost", ne(after(0), c(ReOp.JMP))),
+    // Only a single hit can pass its successor to preferredAssertion.
+    // Repeated paths still need the original unit opcode for the next turn.
+    ...if_(ne(tee(EXIT_PC, after(0)), c(ReOp.JMP)), [...set(OP, get(EXIT_PC)), ...br("cost")]),
     ...if_(eq(tee(EXIT_PC, after(1)), get(PC)), set(REPEAT_COST, c(3))),
     ...brIf("cost", get(REPEAT_COST)),
     ...brIf("cost", ne(at(0), c(ReOp.SPLIT))),
@@ -359,9 +363,6 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   if (operands.deferBacktrackFrames === false) return [];
   const canFuse = lt(get(STEPS), get(BUDGET));
   const units = andThen(canFuse, loadUnitOpcode(operands));
-  // If only one step remains, OP still holds SPLIT, so the assertion
-  // check skips both the operand read and the additional step.
-  const choose = [...set(PC, get(A)), ...preferredAssertion(operands)];
   // A miss goes straight to B. Remember only the successful units,
   // newest first. An unfused split keeps just the original position.
   // If a full cycle would cross the budget, PC already points at the
@@ -376,7 +377,8 @@ function branchStep(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
     ...if_(eq(get(OP), c(ReOp.JMP)), [...set(PC, get(A)), { op: "br", depth: 1 }]),
     ...if_(eq(get(OP), c(ReOp.SPLIT)), [
       ...set(TMPI, get(SP)),
-      ...if_(units, scanChoice(operands), choose),
+      ...if_(units, scanChoice(operands), set(PC, get(A))),
+      ...preferredAssertion(operands),
       ...if_(eqz(get(FAILED)), remember),
       { op: "br", depth: 1 },
     ]),
@@ -489,45 +491,22 @@ function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
 export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegExpVmBody {
   const { i32ArrayTypeIdx: i32Arr, stepCapThrow } = operands;
   const alternatives = backtracking(operands);
+  const limit = c(REGEX_STEP_CAP_LEN_SATURATION);
+  const units: NeutralInstr[] = [...get(SLEN), ...limit, ...lt(get(SLEN), limit), { op: "select" }];
   const body: NeutralInstr[] = [
-    // pc = entryPc (#1911 — 0 for the main program); sp = start; steps = 0
     ...set(PC, get(ENTRYPC)),
     ...set(SP, get(START)),
     ...set(STEPS, c(0)),
-    // (#3549) budget = CAP + PER_UNIT * min(slen, SATURATION) — length-scaled
-    // so legitimate LINEAR matches over long subjects (measured ~5 steps/unit
-    // for `^\p{L}+$`(u); the property-escapes complement subjects are ~1.1M
-    // units) fit, while runaway backtracking (Ω(n²)/Ω(2ⁿ)) still exceeds it.
-    // Mirrors regexStepBudget in regex/vm.ts — keep the two in lockstep.
-    { op: "local.get", index: SLEN },
-    { op: "i32.const", value: REGEX_STEP_CAP_LEN_SATURATION },
-    { op: "local.get", index: SLEN },
-    { op: "i32.const", value: REGEX_STEP_CAP_LEN_SATURATION },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "i32.const", value: REGEX_STEP_CAP_PER_UNIT },
-    { op: "i32.mul" },
-    { op: "i32.const", value: REGEX_STEP_CAP },
-    { op: "i32.add" },
-    { op: "local.set", index: BUDGET },
+    // Match regexStepBudget, saturating the length before multiplying.
+    ...set(BUDGET, add(mul(units, c(REGEX_STEP_CAP_PER_UNIT)), c(REGEX_STEP_CAP))),
     ...stackCheckout(operands),
     ...alternatives.init,
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: TOP },
+    ...set(TOP, c(0)),
     {
       op: "loop",
       blockType: { kind: "empty" },
       body: [
-        // steps++; if steps > budget throw RangeError (#2091 — was a silent
-        // `return 0`, indistinguishable from a genuine no-match; #3549 — the
-        // flat cap became the length-scaled BUDGET local computed at entry).
-        { op: "local.get", index: STEPS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.tee", index: STEPS },
-        { op: "local.get", index: BUDGET },
-        { op: "i32.gt_s" },
-        { op: "if", blockType: { kind: "empty" }, then: [...linearHandoff(operands), ...stepCapThrow] },
+        ...if_(gt(tee(STEPS, add(get(STEPS), c(1))), get(BUDGET)), [...linearHandoff(operands), ...stepCapThrow]),
         ...set(FAILED, c(0)),
         ...set(OP, readProg(i32Arr, 0)),
         ...set(A, readProg(i32Arr, 1)),
