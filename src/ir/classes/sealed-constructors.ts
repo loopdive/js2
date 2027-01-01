@@ -155,7 +155,8 @@ function classesOf(maker: AbstractObject): readonly AbstractObject[] | undefined
 
 /** Whether `new` of the class makes the object and does nothing but run constructors on it that can take direct calls. */
 function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: KnownTypes, code: CodeFacts): boolean {
-  const classes = classesOf(maker) ?? [];
+  const classes = classesOf(maker);
+  if (!classes) return false;
   const isPlain = (each: AbstractObject): boolean => {
     const fn = codeOf(each.origin.at as ts.ClassLikeDeclaration);
     const givesNothing = api.isClassLike(fn) || isNothing(known.declared(fn as ts.ConstructorDeclaration));
@@ -166,8 +167,7 @@ function isPlainClass(maker: AbstractObject, instance: AbstractObject, known: Kn
   const areApart =
     new Set(elements.map(({ name }) => name.text)).size === new Set(elements.map(({ name }) => elementOf(name))).size;
   const areFixed = elements.every((element) => code.privateNames.isFixedIn(instance, element));
-  const withCode = classes.filter((each) => !hasNoCode(each));
-  return withCode.length > 0 && withCode.every(isPlain) && areApart && areFixed;
+  return classes.every((each) => hasNoCode(each) || isPlain(each)) && areApart && areFixed;
 }
 
 const privateElementsOf = ({ origin }: AbstractObject): readonly PrivateElementDeclaration[] =>

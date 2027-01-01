@@ -78,7 +78,9 @@ export interface SealedCallable {
 export interface Callables {
   /** The function, or the constructor of the class. */
   of(made: AbstractObject): SealedCallable | undefined;
-  /** What `super(…)` runs in the constructor of the class: "none" where no parent has code. */
+  /** What `new` of the function or class runs: "none" where neither the class nor a parent of it has code. */
+  ofNew(made: AbstractObject): SealedCallable | "none" | undefined;
+  /** The same of `super(…)` in the constructor of the class. */
   ofParent(made: AbstractObject): SealedCallable | "none" | undefined;
   /** (#9530) The code of the class's instance fields, which `super(…)` runs once the parent is done. */
   fieldsOf(node: ts.ClassLikeDeclaration): SealedCallable | undefined;
@@ -150,10 +152,13 @@ export function sealedCallables(
     if (!own || !before) return undefined;
     return before === "none" ? own : { ...own, parameters: before.parameters, before };
   };
+  const ofNew = (made: AbstractObject): SealedCallable | "none" | undefined => {
+    if (!hasNoCode(made)) return of(made);
+    return classHeritage(made.origin.at as ts.ClassLikeDeclaration) ? ofParent(made) : "none";
+  };
   const ofParent = (made: AbstractObject): SealedCallable | "none" | undefined => {
     const parent = parentOf(made);
-    if (!parent || !hasNoCode(parent)) return parent && of(parent);
-    return classHeritage(parent.origin.at as ts.ClassLikeDeclaration) ? ofParent(parent) : "none";
+    return parent && ofNew(parent);
   };
 
   /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
@@ -173,7 +178,7 @@ export function sealedCallables(
     }
     return found.get(made);
   };
-  return { of, ofParent, fieldsOf };
+  return { of, ofNew, ofParent, fieldsOf };
 }
 
 /** Whether the class has neither a constructor nor fields, so that only its parents run code for a new instance. */

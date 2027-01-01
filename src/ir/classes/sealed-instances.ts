@@ -339,9 +339,10 @@ export function sealedSites(
       const known = constructions.get(node);
       if (!known) return undefined;
       const { maker, callable, ...rest } = known;
-      const body = callable && bodies.get(callable)!;
       const run: SealedConstructionSite["run"] =
-        body && ((builder, instance, given) => runBody(builder, body, instance, given));
+        callable &&
+        ((builder, instance, given) =>
+          callable === "none" ? instance : runBody(builder, bodies.get(callable)!, instance, given));
       const prototypeHome = homes.prototype(maker);
       return { ...shapes.of.get(maker)!, prototypeHome, run, ...rest };
     },

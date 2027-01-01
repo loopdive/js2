@@ -85,8 +85,8 @@ export interface SealedAccess {
 /** A `new` that makes an instance of a sealed constructor. */
 export interface SealedConstruction {
   readonly maker: SealedConstructor;
-  /** The constructor's code, where it has a body for direct calls. */
-  readonly callable: SealedCallable | undefined;
+  /** The constructor's code, where it has a body for direct calls, or "none" for a class that runs none. */
+  readonly callable: SealedCallable | "none" | undefined;
   /** (#10771) Whether the callee can be undefined or null. */
   readonly mayBeNullish: boolean;
   /** With `callable`: whether the callee needs no evaluation, since it is there for good. */
@@ -457,7 +457,7 @@ function factsWith(
     if (!maker) return undefined;
     const fn = makerOf(instance)!;
     const { context, at } = fn.origin;
-    const callable = spreads(node) ? undefined : callables.of(fn);
+    const callable = spreads(node) ? undefined : callables.ofNew(fn);
     const result = contexts.within(context, () => known.declared(codeOf(at as ts.Node) as SealedFunction));
     return {
       maker,
@@ -548,7 +548,9 @@ function factsWith(
     const { calls, constructions, generalConstructions, addends } = view;
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = [...run.map(({ callable }) => callable), ...[...calls.values()].flatMap(({ after }) => after ?? [])];
-    const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
+    const constructing = [...constructions.values()].flatMap(({ callable }) =>
+      callable === "none" ? [] : (callable ?? []),
+    );
     for (const callable of [...called, ...constructing, ...generalConstructions.values(), ...accessorsIn(view)])
       addBody(callable);
   };
