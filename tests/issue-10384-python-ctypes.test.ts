@@ -127,4 +127,26 @@ del code
 print(events)`;
     expect(await linesOf(program)).toEqual(["True 13", "[1234]", "True", "True", "0", "0", "[1234, 200, 300]"]);
   });
+  it("passes a floating-point vector to guest math and bounds recursive _as_parameter_ conversions", async () => {
+    const program = `import ctypes as c
+class Vector(c.Structure):
+    _fields_ = [("y", c.c_double), ("x", c.c_double)]
+
+math = c.CDLL(None)
+math.hypot.argtypes = [Vector]
+math.hypot.restype = c.c_double
+print(math.hypot(Vector(3, 4)))
+
+class Wrapper: pass
+a = Wrapper()
+b = Wrapper()
+a._as_parameter_, b._as_parameter_ = b, a
+try:
+    c.c_int.from_param(a)
+except RecursionError:
+    print("cycle")
+b._as_parameter_ = 42
+print(c.c_int.from_param(a) is not None)`;
+    expect(await linesOf(program)).toEqual(["5.0", "cycle", "True"]);
+  });
 });
