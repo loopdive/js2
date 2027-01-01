@@ -256,6 +256,10 @@ export class StaticImage {
 }
 
 const STORE: Record<FieldLayout["storage"], (view: DataView, at: number, value: number | bigint) => void> = {
+  identity: (view, at, value) => {
+    if (value < 0 || value > 0xffffffff) throw new Error("linear backend: invalid static identity");
+    view.setUint32(at, Number(value), true);
+  },
   i8: (view, at, value) => view.setInt8(at, Number(value)),
   i16: (view, at, value) => view.setInt16(at, Number(value), true),
   i32: (view, at, value) => view.setInt32(at, Number(value), true),

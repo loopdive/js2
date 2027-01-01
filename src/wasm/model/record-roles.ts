@@ -27,3 +27,6 @@ export type RecordRole =
   | "cache"
   | "js-object"
   | "object";
+
+/** The optional mutable eqref of an ordinary js-object. It holds only null or a boxed i31. */
+export const IDENTITY_HASH = "[[IdentityHash]]";

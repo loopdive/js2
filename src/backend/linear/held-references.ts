@@ -39,11 +39,16 @@ export class HeldReferences {
 
   /** The objects from the block at `start` to the end of the memory. */
   inObjects(start: number): void {
-    const { types, places } = this.#shapes;
+    const { places } = this.#shapes;
     for (let at = start; at < this.#memory.byteLength; ) {
       const object = this.#blocks.object(this.#memory, objectIn(at));
-      for (const { type, field, at } of this.#blocks.slots(object, isReference)) {
-        const value = types.isValue(type) ? this.#memory.getBigInt64(at, true) : this.#memory.getInt32(at, true);
+      for (const { type, field, at, storage } of this.#blocks.slots(object, isReference)) {
+        const value =
+          storage === "identity"
+            ? BigInt(this.#memory.getUint32(at, true))
+            : storage === "i64"
+              ? this.#memory.getBigInt64(at, true)
+              : this.#memory.getInt32(at, true);
         const known = this.#known(type, value);
         if (field !== undefined) this.#facts.write(places.field(object.type, field), type, known);
       }

@@ -12,8 +12,9 @@
 import { constant } from "../../wasm/model/constants.js";
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
+import { isPacked, isScalar } from "../../wasm/physical/numeric-signatures.js";
 import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
-import type { RecordRole } from "../../wasm/model/record-roles.js";
+import { IDENTITY_HASH, type RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes, isExtensible } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
@@ -42,6 +43,7 @@ export class DeclaredTypes {
    */
   readonly #ranges: Interval[] = [];
 
+  readonly #identities = new Map<number, number>();
   readonly encoding: ValueEncoding;
 
   /**
@@ -66,6 +68,16 @@ export class DeclaredTypes {
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     this.encoding = this.#encoding(closed);
+    // Canonical types ignore field names. Every alias must agree on the same slot.
+    if (this.encoding === PRIVATE_ENCODING) {
+      for (const type of this.objects()) {
+        const d = this.definition(type);
+        if (d.kind !== "struct" || d.role !== "js-object" || this.parent(type) !== undefined) continue;
+        const id = this.#canonical[type]!;
+        const index = d.fields.findIndex((f) => f.name === IDENTITY_HASH && f.mutable && f.type.kind === "eqref");
+        this.#identities.set(id, (this.#identities.get(id) ?? index) === index ? index : -1);
+      }
+    }
   }
 
   /**
@@ -117,6 +129,10 @@ export class DeclaredTypes {
     return privateTags ? PRIVATE_ENCODING : PUBLIC_ENCODING;
   }
 
+  /** A closed program can store the whole encoded value of this field in one word. */
+  identityField(type: number): number | undefined {
+    return this.#identities.get(this.#canonical[type]!);
+  }
   /** Every record and sequence type. */
   objects(): readonly number[] {
     return this.#objects;
@@ -165,7 +181,10 @@ export class DeclaredTypes {
 
   /** What the code of a library with so many types asks about them where the rest of the program decides. */
   answers(count: number): readonly unknown[] {
-    return [this.encoding === PRIVATE_ENCODING, Array.from({ length: count }, (_, type) => this.range(type))];
+    return [
+      this.encoding === PRIVATE_ENCODING,
+      Array.from({ length: count }, (_, type) => [this.range(type), this.identityField(type)]),
+    ];
   }
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
   range(type: number): Interval {
@@ -208,19 +227,10 @@ export class DeclaredTypes {
   }
   /** Whether a value of `type` is a whole `JSValue`. */
   isValue(type: ValType): boolean {
-    switch (type.kind) {
-      case "anyref":
-      case "eqref":
-      case "externref":
-      case "ref_extern":
-        return true;
-      case "ref":
-      case "ref_null":
-        if (type.typeIdx < 0) return type.typeIdx !== NO_OBJECT;
-        return this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
-      default:
-        return false;
-    }
+    if (type.kind !== "ref" && type.kind !== "ref_null")
+      return type.kind === "anyref" || type.kind === "eqref" || type.kind === "externref" || type.kind === "ref_extern";
+    if (type.typeIdx < 0) return type.typeIdx !== NO_OBJECT;
+    return this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
   }
   /** Whether a value of `type` can be the address of an object. */
   isReference(type: ValType): boolean {
@@ -234,19 +244,9 @@ export class DeclaredTypes {
   }
   /** The core Wasm type of a local, global, parameter or result of `type`. */
   carrier(type: ValType): ValType {
-    switch (type.kind) {
-      case "i32":
-      case "i64":
-      case "f32":
-      case "f64":
-      case "v128":
-        return type;
-      case "i8":
-      case "i16":
-        return fail(`a value of type ${type.kind} is not supported`);
-      default:
-        return this.isValue(type) ? I64 : I32;
-    }
+    if (isScalar(type) || type.kind === "v128") return type;
+    if (isPacked(type)) return fail(`a value of type ${type.kind} is not supported`);
+    return this.isValue(type) ? I64 : I32;
   }
 }
 
